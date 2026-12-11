@@ -8,7 +8,7 @@ globalThis.window = { sessionStorage: { getItem: key => preparationStorage.get(k
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 const src = fileURLToPath(new URL('../src/', import.meta.url));
-const bundle = await build({ stdin: { contents: `export {Service} from './pages';`, resolveDir: src }, bundle: true,
+const bundle = await build({ stdin: { contents: `export {Service} from './service';`, resolveDir: src }, bundle: true,
   write: false, platform: 'node', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact',
   plugins: [{ name: 'lifecycle-host', setup(plugin) {
     plugin.onResolve({ filter: /^preact\/hooks$/ }, () => ({ path: 'hooks', namespace: 'lifecycle' }));
@@ -34,63 +34,141 @@ function host(editor = false) {
   return { hooks, render() { globalThis.__lifecycleHooks = hooks; hooks.cursor = 0; const tree = actual.Service({ editor, onLifecycle() {} });
     for (const effect of hooks.effects.splice(0)) effect(); return tree; }, close() { for (const slot of hooks.slots) slot?.cleanup?.(); } };
 }
-const confirm = (tree, action = 'Stop') => nodes(tree).find(node => node.props?.phrase === `${action.toLowerCase()} service`).props.onConfirm;
+const confirm = (tree, action = 'stop') => nodes(tree).find(node => node.props?.phrase === action + ' service')?.props.onConfirm;
+const trigger = (tree, action) => nodes(tree).find(node => node.type === 'button' && text(node) === 'Review ' + action);
+function review(mounted, action) {
+  const button = trigger(mounted.render(), action);
+  assert.ok(button && !button.props.disabled, 'Enabled review for ' + action);
+  button.props.onClick({ currentTarget: { focus() {} } });
+  const tree = mounted.render();
+  assert.ok(confirm(tree, action), 'Typed confirmation for ' + action);
+  return tree;
+}
+
 async function settle(hooks) {
   const deadline = Date.now() + 1000;
   while (hooks.slots.some(slot => slot?.phase === 'pending') && Date.now() < deadline) await new Promise(resolve => setImmediate(resolve));
   assert.equal(hooks.slots.some(slot => slot?.phase === 'pending'), false);
 }
-// The removed Signed export rendered a standalone gate. Production browser recovery tests
-// exercise post-dispatch guidance inside the Management shell.
-test('restart guidance explains the local start before confirmation',()=>{
-  globalThis.__lifecycleSession={csrf:'private-fixture',serviceInstance:'fixture'};
-  const mounted=host(),editor=host(true);
+
+const fixture = () => ({ kind: 'browser', space: 'service', serviceInstance: '34'.repeat(16) });
+const reply = (operation, result) => ({
+  status: 200, text: async () => JSON.stringify({ schema: 'airk-admin/1', ok: true, operation, result }),
+});
+function lifecycleFetch(onMutation) {
+  return async (url, init) => {
+    const operation = String(url).split('/').at(-1);
+    if (operation === 'service.health') return reply(operation, { observation: { instance: fixture().serviceInstance } });
+    if (operation === 'service.resources') return reply(operation, { status: 'resources' });
+    return onMutation(operation, JSON.parse(init.body));
+  };
+}
+async function ready(mounted) {
+  mounted.render();
+  await settle(mounted.hooks);
+}
+
+test('restart review explains the local start for each host', async () => {
+  const fetch = globalThis.fetch;
+  globalThis.__lifecycleSession = fixture();
+  globalThis.fetch = lifecycleFetch(() => { assert.fail('The review must not send a mutation'); });
+  const mounted = host(), editor = host(true);
   try {
-    const tree=mounted.render(),guidance=text(tree).replace(/\s+/g,' ');
-    assert.match(guidance,/Both actions stop the service and end this management session/);
-    assert.match(guidance,/this page does not start a replacement service/i);
-    assert.match(guidance,/airk service start.*airk open/);
-    const editorGuidance=text(editor.render()).replace(/\s+/g,' ');
-    assert.match(editorGuidance,/Start AIRK Service in the VS Code Command Palette and reconnect to management/);
-    assert.doesNotMatch(editorGuidance,/airk open/);
-    const control=nodes(tree).find(node=>node.props?.phrase==='restart service');
-    assert.equal(control.props.action,'Stop for restart');
-  }finally{mounted.close();editor.close();}
+    await ready(mounted);
+    await ready(editor);
+    const tree = review(mounted, 'restart');
+    const guidance = text(tree).replace(/\s+/g, ' ');
+    assert.match(guidance, /Stopping ends the service connection/);
+    assert.match(guidance, /airk service start.*airk open/);
+    const editorGuidance = text(review(editor, 'restart')).replace(/\s+/g, ' ');
+    assert.match(editorGuidance, /Start AIRK Service in the VS Code Command Palette, then reconnect/);
+    assert.doesNotMatch(editorGuidance, /airk open/);
+    assert.equal(nodes(tree).find(node => node.props?.phrase === 'restart service').props.action, 'Stop for restart');
+  } finally { mounted.close(); editor.close(); globalThis.fetch = fetch; }
 });
 
 test('R20 lifecycle body-loss unknown blocks fresh Stop and Restart keys', async () => {
-  const fetch = globalThis.fetch; let calls = 0;
-  globalThis.__lifecycleSession = { csrf: 'private-fixture', serviceInstance: 'fixture' };
-  globalThis.fetch = async url => { if (!String(url).endsWith('/service.resources')) calls++; return { status: 200, text: async () => { throw Error('body rejected'); } }; };
+  const fetch = globalThis.fetch;
+  const calls = [];
+  globalThis.__lifecycleSession = fixture();
+  globalThis.fetch = lifecycleFetch(operation => {
+    calls.push(operation);
+    return { status: 200, text: async () => { throw Error('body rejected'); } };
+  });
   const mounted = host();
-  try { confirm(mounted.render())(); await settle(mounted.hooks); confirm(mounted.render())(); confirm(mounted.render(), 'Restart')(); await settle(mounted.hooks); assert.equal(calls, 1); }
-  finally { mounted.close(); globalThis.fetch = fetch; }
-});
-test('R20 lifecycle same-session remount retains unknown original action and full transport status', async () => {
-  const fetch = globalThis.fetch; let calls = 0;
-  globalThis.__lifecycleSession = { csrf: 'private-fixture', serviceInstance: 'fixture' };
-  globalThis.fetch = async url => { if (!String(url).endsWith('/service.resources')) calls++; return { status: 202, text: async () => { throw Error('body rejected'); } }; };
-  const first = host(), next = host();
   try {
-    confirm(first.render())(); await settle(first.hooks); first.close();
-    confirm(next.render(), 'Restart')(); await settle(next.hooks); assert.equal(calls, 1);
-    const retained = nodes(next.render()).find(node => node.props?.state?.result?.kind === 'transport');
-    assert.ok(retained); assert.equal(retained.props.state.result.status, 202);
-  } finally { next.close(); globalThis.fetch = fetch; }
-});
-test('R20 lifecycle admits one in-flight original action before rendering', async () => {
-  const fetch = globalThis.fetch; let calls = 0, release;
-  const pending = new Promise((_resolve, reject) => { release = () => reject(Error('body rejected')); });
-  globalThis.__lifecycleSession = { csrf: 'private-fixture', serviceInstance: 'fixture' };
-  globalThis.fetch = async url => { if (!String(url).endsWith('/service.resources')) calls++; return { status: 200, text: () => pending }; };
-  const mounted = host();
-  try { const tree = mounted.render(); confirm(tree)(); confirm(tree, 'Restart')(); const observed = calls; release(); await settle(mounted.hooks); assert.equal(observed, 1); }
-  finally { mounted.close(); globalThis.fetch = fetch; }
+    await ready(mounted);
+    const original = confirm(review(mounted, 'stop'));
+    await original();
+    await settle(mounted.hooks);
+    const settled = mounted.render();
+    assert.equal(trigger(settled, 'stop').props.disabled, true);
+    assert.equal(trigger(settled, 'restart').props.disabled, true);
+    await original();
+    assert.deepEqual(calls, ['service.stop']);
+  } finally { mounted.close(); globalThis.fetch = fetch; }
 });
 
-test('Service reads resources on opening, independently of lifecycle mutations', async () => {
- const fetch=globalThis.fetch,urls=[];globalThis.__lifecycleSession={csrf:'private-fixture',serviceInstance:'resource-fixture'};
- globalThis.fetch=async url=>{urls.push(String(url));return {status:200,text:async()=>{throw Error('offline');}};};
- const mounted=host();try {mounted.render();await settle(mounted.hooks);assert.deepEqual(urls,['/admin/api/v1/call/service.resources']);mounted.render();assert.equal(urls.length,1);}
- finally {mounted.close();globalThis.fetch=fetch;}
+test('R20 lifecycle same-session remount retains unknown original action and full transport status', async () => {
+  const fetch = globalThis.fetch;
+  const calls = [];
+  globalThis.__lifecycleSession = fixture();
+  globalThis.fetch = lifecycleFetch(operation => {
+    calls.push(operation);
+    return { status: 202, text: async () => { throw Error('body rejected'); } };
+  });
+  const first = host(), next = host();
+  try {
+    await ready(first);
+    await confirm(review(first, 'stop'))();
+    await settle(first.hooks);
+    first.close();
+    await ready(next);
+    const retained = next.render();
+    assert.equal(trigger(retained, 'restart').props.disabled, true);
+    assert.deepEqual(calls, ['service.stop']);
+    const technical = nodes(retained).find(node => node.props?.state?.result?.kind === 'transport');
+    assert.ok(technical);
+    assert.equal(technical.props.state.result.status, 202);
+  } finally { next.close(); globalThis.fetch = fetch; }
+});
+
+test('R20 lifecycle admits one in-flight original action before rendering', async () => {
+  const fetch = globalThis.fetch;
+  const calls = [];
+  let release;
+  const pending = new Promise((_resolve, reject) => { release = () => reject(Error('body rejected')); });
+  globalThis.__lifecycleSession = fixture();
+  globalThis.fetch = lifecycleFetch(operation => {
+    calls.push(operation);
+    return { status: 200, text: () => pending };
+  });
+  const mounted = host();
+  try {
+    await ready(mounted);
+    const stop = confirm(review(mounted, 'stop'));
+    const restart = confirm(review(mounted, 'restart'), 'restart');
+    const inFlight = stop();
+    await restart();
+    release();
+    await inFlight;
+    await settle(mounted.hooks);
+    assert.deepEqual(calls, ['service.stop']);
+  } finally { mounted.close(); globalThis.fetch = fetch; }
+});
+
+test('Service reads health and resources on opening, independently of lifecycle mutations', async () => {
+  const fetch = globalThis.fetch, urls = [];
+  globalThis.__lifecycleSession = fixture();
+  globalThis.fetch = async url => {
+    urls.push(String(url));
+    return { status: 200, text: async () => { throw Error('offline'); } };
+  };
+  const mounted = host();
+  try {
+    await ready(mounted);
+    assert.deepEqual(urls, ['/admin/api/v1/call/service.resources', '/admin/api/v1/call/service.health']);
+    mounted.render();
+    assert.equal(urls.length, 2);
+  } finally { mounted.close(); globalThis.fetch = fetch; }
 });

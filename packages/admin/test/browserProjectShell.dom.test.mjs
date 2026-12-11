@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
-import { indexes, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { describe, indexes, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { logBinding, picker, projectBase, projectName, projectRoot, projectShellFixture } from './projectShellFixture.mjs';
@@ -27,13 +27,56 @@ const files = {
   'test.css': { bytes: style, type: 'text/css' },
 };
 
+test('browser policy locates ignored settings and keeps the observed defaults and exact diagnostics', { skip: !browserAvailable }, async t => {
+  const problems = [
+    { section: '[profile:small]', key: 'hooks.deadlineMs.start', code: 'invalid_value', detail: 'must be from 50 to 60000' },
+    { section: '[repository:C:/Reports]', key: 'hooks.events.sessionStart', code: 'global_only', detail: 'setting applies globally' },
+  ];
+  const entries = [
+    { key: problems[0].key, group: 'Hooks', description: 'Session start deadline', kind: 'integer', default: 5000, value: 5000, stored: false, global_only: false, minimum: 50, maximum: 60000 },
+    { key: problems[1].key, group: 'Hooks', description: 'Record session start', kind: 'boolean', default: true, value: true, stored: false, global_only: true },
+  ];
+  const settings = { status: 'agent_settings', document: {
+    schema: 'airk.agent.settings/1', path: 'C:/Fictional/agent-settings.json', exists: true,
+    revision: '0123456789abcdef', digest: 'fedcba9876543210', section: '', entries, sections: [], problems,
+  } };
+  const fixture = await projectShellFixture(files, { scopedResult: ({ operation }) => operation === 'agents.settings' ? settings : undefined });
+  let browser;
+  try {
+    browser = await browserHarness();
+    await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/manage/agent-settings' });
+    const alert = 'document.querySelector(".au-problems")';
+    await browser.observed(alert + '?.innerText.includes("Profile small")');
+    const visible = await browser.evaluate(alert + '.innerText');
+    assert.match(visible, /Session start deadline.*Profile small.*outside the allowed range.*50–60,000 ms/);
+    assert.match(visible, /Record session start.*Repository C:\/Reports.*applies to the whole service/);
+    assert.doesNotMatch(visible, /hooks\.deadlineMs|invalid_value|global_only/);
+    const card = alert + '.parentElement';
+    const details = card + '.querySelector("details.airk-technical-details")';
+    assert.equal(await browser.evaluate(details + '.open'), false);
+    const directory = process.env.AIRK_MANAGEMENT_BROWSER_AUDIT_CAPTURE;
+    if (directory) t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, {
+      origin: fixture.origin, directory, scene: 'browser-audit-ignored-policy',
+    }) }));
+    await browser.evaluate(details + '.querySelector("summary").click()');
+    for (const problem of problems) assert.ok((await browser.evaluate(details + '.innerText')).includes(problem.code));
+    const scope = fixture.requests.find(call => call.operation === 'agents.settings');
+    assert.deepEqual(scope.body, { agent_settings: { section: '' } });
+    assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".au-setting output")].map(node => node.textContent)'),
+      ['5,000 ms', 'On']);
+  } finally {
+    await browser?.close();
+    await fixture.close();
+  }
+});
+
 test('every project bookmark uses the Workbench shell and retains its destination and page content',
   { skip: !browserAvailable, timeout: 60_000 }, async () => {
     const record = '77'.repeat(16);
     const cases = [
-      ['manage/overview', 'Workspaces', projectRoot],
-      ['manage/agents', 'Agents', 'List trail sessions'],
-      ['manage/logs', 'Jobs and logs', 'Load project logs'],
+      ['manage/overview', 'Workspaces', 'payout'],
+      ['manage/agents', 'Agents', 'Check saved sessions'],
+      ['manage/logs', 'Jobs and logs', 'Check folder logs'],
       ['manage/agent-settings', 'Policy settings', 'Refresh policy'],
       ['manage/help', 'Help', 'Report a problem'],
       ['manage/index-library', null, 'Open the installation-wide index library page'],
@@ -85,21 +128,36 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
       await browser.evaluate(`[...document.querySelectorAll('.wk-rail a')].find(node => node.textContent === 'Jobs and logs').click()`);
       await browser.observed('location.pathname.endsWith("/manage/logs") && document.activeElement.matches(".wk-main")');
       assert.equal(fixture.requests.filter(request => request.operation === 'project.describe').length, start);
-      const logField = `[...document.querySelectorAll('label')].find(node => node.textContent === 'Project binding (optional)')?.querySelector('input')`;
-      await browser.observed('!!(' + logField + ')');
-      await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
-      await browser.evaluate(logField + '.focus()');
-      await browser.call('Input.insertText', { text: logBinding });
-      const loadLogs = `[...document.querySelectorAll('button')].find(node => node.textContent === 'Load project logs')`;
-      assert.equal(await browser.evaluate(logField + '.value'), logBinding, 'scoped Logs retains the typed binding');
+      const logField = 'document.querySelector(".wk-main select")';
+      const loadLogs = '[...document.querySelectorAll(".wk-main button")].find(node => node.textContent.trim() === "Check folder logs")';
+      await browser.observed(logField + ' && ' + loadLogs + '?.disabled === true');
+      assert.deepEqual(await browser.evaluate('[...(' + logField + ').options].map(option => option.textContent)'), ['Choose a folder', 'Payout export']);
+      await browser.evaluate('{ const picker = ' + logField + '; picker.selectedIndex = 1; picker.dispatchEvent(new Event("change", { bubbles: true })); }');
       await browser.observed(loadLogs + '?.disabled === false');
+      assert.equal(await browser.evaluate(logField + '.selectedOptions[0].textContent'), 'Payout export');
+      assert.equal(await browser.evaluate('document.querySelector(".wk-main").innerText.includes(' + JSON.stringify(logBinding) + ')'), false);
+      const detail = fixture.requests.find(request => request.operation === 'catalog.detail');
+      assert.equal(detail?.body?.catalog_detail?.entity?.id, await browser.evaluate(logField + '.value'));
       await browser.evaluate(loadLogs + '.click()');
-      await browser.observed('document.querySelector(".wk-main").innerText.includes("0 of 0 loaded records shown")');
+      await browser.observed('document.querySelector(".wk-main").innerText.includes("No recent log entries for Payout export.")');
+      const projectPanel = 'document.querySelector(".wb-project-coverage")';
+      assert.equal(await browser.evaluate(projectPanel + '.innerText.includes(' + JSON.stringify(projectRoot) + ')'), false);
+      assert.equal(await browser.evaluate('document.querySelector(".wk-main").innerText.includes("0 of 0 loaded entries shown")'), false);
+      const pathDisclosure = projectPanel + '.querySelector(".airk-source-path")';
+      assert.equal(await browser.evaluate(pathDisclosure + '.open'), false);
+      assert.equal(await browser.evaluate(pathDisclosure + '.querySelector("summary").innerText'), 'Show folder path');
+      await browser.evaluate(pathDisclosure + '.querySelector("summary").click()');
+      assert.equal(await browser.evaluate(pathDisclosure + '.querySelector("p").innerText'), projectRoot);
+      await browser.evaluate(pathDisclosure + '.querySelector("summary").click()');
       const project = projectBase.split('/').at(-1);
       assert.deepEqual(fixture.requests.find(request => request.operation === 'logs.project_recent'), {
         path: '/admin/api/v1/spaces/' + project + '/call/logs.project_recent', operation: 'logs.project_recent',
         body: { scoped_logs: { request: { project: logBinding, limit: 32 } } },
       });
+      const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+      if (directory && process.env.AIRK_UI_REVIEW_SCENES?.split(',').includes('project-folder-logs')) {
+        for (const path of await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-folder-logs' })) console.log(path);
+      }
       await browser.evaluate('history.back()');
       await browser.observed('location.pathname.endsWith("/manage/overview") && document.querySelector(".wk-header h1")?.textContent === "Project overview"');
     } finally {
@@ -253,6 +311,93 @@ test('Workspace switching has a saved Management destination and keeps its navig
       await browser.evaluate(entry('Overview') + '.click()');
       await browser.observed('document.querySelector(".admin-overview")');
     } finally {
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+test('Management subviews keep one shared toolbar and retain bookmark selection',
+  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+    const fixture = await projectShellFixture(files);
+    const base = '/admin/spaces/service/manage/';
+    const toolbar = label => 'document.querySelector(' + JSON.stringify('main [role=group][aria-label="' + label + '"]') + ')';
+    const tab = (label, button) => '[...' + toolbar(label) + '.querySelectorAll("button")].find(node => node.textContent.trim() === ' + JSON.stringify(button) + ')';
+    const active = (label, button) => tab(label, button) + '?.getAttribute("aria-pressed") === "true"';
+    const jobs = 'Jobs and logs views';
+    const service = 'Service and recovery views';
+    let browser;
+    try {
+      browser = await browserHarness();
+      await browser.call('Page.navigate', { url: fixture.origin + base + 'activity#activity?tab=requests' });
+      await browser.observed(toolbar(jobs) + ' && ' + active(jobs, 'Requests'));
+      assert.equal(await browser.evaluate('location.hash'), '#activity?tab=requests');
+      assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Activity views"]\')'), null);
+      await browser.evaluate(tab(jobs, 'Events') + '.click()');
+      await browser.observed(active(jobs, 'Events') + ' && location.hash === "#activity?tab=events"');
+      await browser.evaluate(tab(jobs, 'Usage') + '.click()');
+      await browser.observed(active(jobs, 'Usage') + ' && location.pathname.endsWith("/usage")');
+      await browser.observed('document.querySelector(".admin-usage")');
+      await browser.evaluate('history.back()');
+      await browser.observed(active(jobs, 'Events') + ' && location.hash === "#activity?tab=events"');
+      await browser.call('Page.navigate', { url: fixture.origin + base + 'logs#logs?job=' + '63'.repeat(32) });
+      await browser.observed(toolbar(jobs) + ' && ' + active(jobs, 'Logs'));
+      await browser.observed('document.querySelector("main").innerText.includes("Selected job")');
+      assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes(' + JSON.stringify('63'.repeat(32)) + ')'), false);
+
+      await browser.call('Page.navigate', { url: fixture.origin + base + 'storage' });
+      await browser.observed(toolbar(service) + ' && ' + active(service, 'Storage'));
+      assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Service views"]\')'), null);
+      await browser.evaluate(tab(service, 'Verification') + '.click()');
+      await browser.observed(active(service, 'Verification') + ' && location.pathname.endsWith("/recovery")');
+      assert.equal(await browser.evaluate('document.querySelector("main h1").textContent'), 'Service and recovery');
+      await browser.evaluate('history.back()');
+      await browser.observed(active(service, 'Storage') + ' && location.pathname.endsWith("/storage")');
+      await browser.evaluate('document.querySelector(\'#console-navigation button[aria-label="Overview"]\').click()');
+      await browser.observed('document.querySelector(".admin-overview")');
+    } finally {
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+test('Record settings provides read-only policy beside the same scoped project picker',
+  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+    const policy = Promise.withResolvers();
+    const revision = 'c7'.repeat(8);
+    const setting = (name, value) => ({
+      key: 'workbench.records.conversation.' + name, value, kind: 'choice', group: 'Records', default: value,
+      description: '', global_only: true, stored: true,
+    });
+    const result = { document: { schema: 'airk.agent-settings/1', revision, section: '', digest: 'ab'.repeat(32),
+      path: 'C:/Example/settings.conf', exists: true, sections: [], problems: [],
+      entries: [setting('capture', 'outline'), setting('retention', 'days_90')],
+    } };
+    const fixture = await projectShellFixture(files, { exchange: async ({ operation }) => {
+      if (operation === 'agents.settings') {
+        await policy.promise;
+        return { envelope: { result } };
+      }
+    } });
+    const policyView = 'document.querySelector(\'main section[aria-label="Record settings"]\')';
+    let browser;
+    try {
+      browser = await browserHarness();
+      await browser.call('Page.navigate', { url: fixture.origin + '/admin/spaces/service/manage/records' });
+      await browser.observed(policyView + '?.innerText.includes("Reading saved settings")');
+      await browser.observed('document.querySelector(\'#console-navigation [aria-label="Record settings"][aria-current=page]\')');
+      policy.resolve();
+      await browser.observed(policyView + '?.innerText.includes("The policy applies to this AIRK installation.")');
+      const selects = await browser.evaluate('[...' + policyView + '.querySelectorAll("select")].map(node=>[node.selectedOptions[0].textContent,node.disabled])');
+      assert.deepEqual(selects, [['Conversation records', false], ['Outline only', true], ['90 days', true]]);
+      assert.equal(await browser.evaluate(policyView + '.querySelector(".airk-technical-details").open'), false);
+      assert.equal(await browser.evaluate(policyView + '.innerText.includes(' + JSON.stringify(revision) + ')'), false);
+      assert.deepEqual(fixture.requests.find(request => request.operation === 'agents.settings')?.body, { agent_settings: { section: '' } });
+      const picker = 'document.querySelector(' + JSON.stringify('a[href="' + projectBase + '/workbench/records"]') + ')';
+      await browser.observed(picker);
+      assert.deepEqual(fixture.requests.map(request => request.operation).sort(), ['agents.settings', 'catalog.page', 'service.health']);
+      await browser.evaluate(picker + '.click()');
+      await browser.observed('document.getElementById("project-records")');
+      assert.ok(fixture.requests.some(request => request.operation === 'project.describe'));
+    } finally {
+      policy.resolve();
       try { await browser?.close(); } finally { await fixture.close(); }
     }
   });
@@ -560,6 +705,86 @@ test('unavailable project keeps the shared shell and a picker recovery link',
       await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/workbench/search' });
       await browser.observed('document.querySelector(".wk-shell .wk-main h1")?.textContent === "Project space not found"');
       assert.equal(await browser.evaluate('document.querySelector(".wk-main section a").getAttribute("href")'), picker);
+    } finally {
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+test('project Overview and Workbench project actions keep named missing folders and reveal their exact paths',
+  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+    const observation = describe([{ ...indexes[0], root: projectRoot, name: 'Payout export' }], { state: 'partial', name: projectName });
+    observation.members[0].roots[0].state = 'missing';
+    const fixture = await projectShellFixture(files, {
+      exchange: ({ operation }) => operation === 'project.describe' ? { envelope: { result: observation } } : undefined,
+    });
+    let browser;
+    try {
+      browser = await browserHarness();
+      for (const [route, workbench, scene] of [
+        ['/manage/overview', false, 'project-overview-folder'],
+        ['/workbench/search', true, 'project-workbench-folder'],
+      ]) {
+        await browser.call('Page.navigate', { url: fixture.origin + projectBase + route });
+        const area = 'document.querySelector(".wb-project-coverage")';
+        await browser.observed(area + '?.textContent.includes("payout · Folder missing")');
+        if (workbench) {
+          await browser.evaluate('document.querySelector(".wk-project-actions > summary").click()');
+        }
+        assert.equal(await browser.evaluate(area + '.checkVisibility()'), true);
+        assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(projectRoot) + ')'), false);
+        assert.match(await browser.evaluate(area + '.innerText'), /payout · Folder missing/);
+        const path = area + '.querySelector(".airk-source-path")';
+        assert.equal(await browser.evaluate(path + '.open'), false);
+        assert.equal(await browser.evaluate(path + '.querySelector("summary").innerText'), 'Show folder path');
+        await browser.evaluate(path + '.querySelector("summary").click()');
+        assert.equal(await browser.evaluate(path + '.querySelector("p").innerText'), projectRoot);
+        assert.match(await browser.evaluate(area + '.innerText'), /payout · Folder missing/);
+        await browser.evaluate(path + '.querySelector("summary").click()');
+        const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+        const selected = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
+        if (workbench) {
+          assert.equal(await browser.evaluate('getComputedStyle(' + path + '.querySelector("summary")).display'), 'list-item');
+        }
+        if (directory && selected?.includes(scene)) {
+          const scrolled = workbench ? {
+            ...browser,
+            async call(method, parameters) {
+              if (method === 'Page.captureScreenshot') {
+                const contrast = await browser.evaluate(`(() => {
+                  const summary = (${path}).querySelector("summary");
+                  const text = getComputedStyle(summary).color;
+                  const card = getComputedStyle(${area}).backgroundColor;
+                  const luminance = color => color.match(/\\d+/g).slice(0, 3).map(Number)
+                    .map(byte => byte / 255).map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4)
+                    .reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0);
+                  const tones = [luminance(text), luminance(card)].sort((a, b) => a - b);
+                  return { mode: document.body.dataset.airkAppearance, text, card, marker: getComputedStyle(summary, "::marker").color,
+                    ratio: (tones[1] + .05) / (tones[0] + .05) };
+                })()`);
+                assert.ok(contrast.ratio >= 4.5, JSON.stringify(contrast));
+                assert.equal(contrast.marker, contrast.text);
+                console.log('Folder disclosure contrast', JSON.stringify(contrast));
+              }
+              const result = await browser.call(method, parameters);
+              if (method === 'Emulation.setDeviceMetricsOverride') {
+                await browser.evaluate(`(() => {
+                  const rail = document.querySelector(".wk-rail");
+                  const bottom = (${path}).getBoundingClientRect().bottom;
+                  rail.scrollTop += Math.max(0, bottom - Math.min(rail.getBoundingClientRect().bottom, innerHeight) + 12);
+                })()`);
+                const placement = await browser.evaluate(`(() => {
+                  const {top, bottom} = (${path}).getBoundingClientRect();
+                  return { top, bottom, viewport: innerHeight, railScroll: document.querySelector(".wk-rail").scrollTop };
+                })()`);
+                assert.ok(placement.top >= 42 && placement.bottom <= placement.viewport, JSON.stringify(placement));
+                assert.equal(await browser.evaluate('!!document.querySelector(".wk-title-bar [role=switch]") && !!document.querySelector(".wk-switch a[href]")'), true);
+              }
+              return result;
+            },
+          } : browser;
+          for (const capture of await captureFixturePage(scrolled, { origin: fixture.origin, directory, scene })) console.log(capture);
+        }
+      }
     } finally {
       try { await browser?.close(); } finally { await fixture.close(); }
     }

@@ -32,12 +32,15 @@ test('U110 and local trust plan C: the Agents page source offers no credential, 
     /NODE_EXTRA_CA_CERTS/, /CODEX_CA_CERTIFICATE/, /airkctl service trust/, /trustStatus/, /https\.trust_status/, /ca_sha256/, /https:\/\/127\.0\.0\.1/]) {
     assert.doesNotMatch(source, forbidden, String(forbidden));
   }
-  assert.match(source, /airk scope default --workspace/);
-  assert.match(source, /list_scopes/);
+  assert.match(source, /Use Workspaces to review the folders AIRK makes available/);
+  assert.doesNotMatch(source, /airk scope default --workspace|list_scopes/);
+  const defaults = await readFile(resolve(src, 'workspaceDefaults.tsx'), 'utf8');
+  assert.match(defaults, /call\(OPS\.scopeDefaults, body\.scopeDefaults\(\)\)/);
+  assert.match(defaults, /call\(OPS\.scopeDefault, body\.scopeDefault\(request\)\)/);
 });
 
 test('local trust plan C: the Service page and operation bodies offer no trust or issuer-rotation step', async () => {
-  for (const file of ['pages.tsx', 'operations.ts']) {
+  for (const file of ['pages.tsx', 'service.tsx', 'operations.ts']) {
     const source = await readFile(resolve(src, file), 'utf8');
     for (const forbidden of [/airkctl service trust/, /issuer-rotation/, /http_trust/, /http_issuer_rotation/, /trustStatus/, /rotationStatus/, /certificate trust/i]) {
       assert.doesNotMatch(source, forbidden, ` ${forbidden}`);

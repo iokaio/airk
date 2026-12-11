@@ -128,7 +128,7 @@ export async function catalogExports(browser, fixture) {
     await network(true);
     try {
       await browser.evaluate(button('Reload')+'.click()');
-      await browser.observed(select(list,'summary','Last page (complete result)')+'.parentElement.open && '+list+".querySelector('[role=alert],.error')");
+      await browser.observed(list + ".querySelector('details.airk-technical-details:not([open])') && " + list + ".querySelector('[role=alert],.error')");
     } finally { await network(false); }
     await compare();
     assert.equal(await browser.evaluate(wire+'.length'),2);

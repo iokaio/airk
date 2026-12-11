@@ -6,7 +6,7 @@ import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { BrowserProjectPage } from './BrowserProjectPage';
 import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR } from './browserRoutes';
 import { browserServiceUnreachable, observeBrowserHealth, observedInstance } from './api';
-import { adoptBrowserSpace, dropSession } from './session';
+import { adoptBrowserSpace, currentSession, dropSession } from './session';
 import { endsSession } from './envelope';
 import type { PreviousServiceExit } from '../../contracts-gen/i3';
 
@@ -31,7 +31,10 @@ async function start(): Promise<void> {
     && isBrowserEvidenceRoute(hash.slice(1));
   const workspaceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'agents'
     && hash === WORKSPACE_SWITCHING_ANCHOR;
-  const anchor = searchAnchor || evidenceAnchor || workspaceAnchor ? hash : '';
+  const jobsAnchor = route.area === 'manage' && route.space === 'service'
+    && (route.view === 'activity' || route.view === 'logs' || route.view === 'usage')
+    && hash.startsWith('#' + route.view + '?');
+  const anchor = searchAnchor || evidenceAnchor || workspaceAnchor || jobsAnchor ? hash : '';
   if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
   root.className = '';
   root.replaceChildren();
@@ -48,7 +51,12 @@ async function start(): Promise<void> {
     const kind = expired ? 'expired' : unreachable ? 'service-unreachable' : 'none';
     if (kind === 'none') adoptBrowserSpace(route.space, instance, previous);
     else dropSession(kind);
-    render(<App initialGate={{ kind }} browserView={route.view} />, root);
+    const serviceObservedAt = instance ? Date.now() : undefined;
+    const owner = currentSession();
+    render(<App initialGate={{ kind }} browserView={route.view} serviceObservedAt={serviceObservedAt}
+      openingHealth={owner && health?.kind === 'ok' && serviceObservedAt !== undefined ? {
+        owner, observation: { phase: 'done', operation: 'service.health', result: health, at: serviceObservedAt },
+      } : undefined} />, root);
   } else {
     adoptBrowserSpace(route.space, null);
     render(<BrowserProjectPage route={route} />, root);

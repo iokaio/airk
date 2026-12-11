@@ -134,6 +134,72 @@ exports.activate = context => {
     register('Reconnect', () => { entries = agents(root); return service.reconnectAgents(); });
     register('Connect', () => service.connectAgent());
     register('CopilotConnection', () => service.manageVscodeMcp());
+    if (process.env.AIRK_HOST_REVIEW_MANAGEMENT_AUDIT === 'true') {
+        const { ManagementController } = require(join(runtime, 'management/panel'));
+        const fixtureHost = { ...host, windowScope: { ...windowScope,
+            identity: () => selection.scope_identity, managementSelection: () => selection.window_scope_selection,
+            onDidChange: () => ({ dispose() {} }),
+            searchScopeChoices: () => ({ selectedIndexIds: [index], selectedProjectIds: [project],
+                indexes: [{ id: index, name: 'Coastal Atlas', backing: { root } }], projects: [] }),
+        } };
+        const fixtureNative = { ...native, onDidChangeState: () => ({ dispose() {} }),
+            state: { ...native.state, serviceInstance: 'fictional' },
+            async oneShotJson(argv) {
+                const [group, action, indexFlag, selectedIndex] = argv;
+                assert.deepEqual([group, action, indexFlag, selectedIndex], ['agents', 'sessions', '--index', index]);
+                assert.ok(!argv.includes('--review'), 'The capture must leave fictional activity unchanged.');
+                if (argv.includes('--clear')) {
+                    assert.deepEqual(argv.slice(4), ['--clear', '--session', recording]);
+                    return { index_id: index, plan: { session_id: recording, event_count: 3 }, review: '91'.repeat(16) };
+                }
+                return { schema: 'airk.workbench.trail-sessions/1', index_id: index, sessions: [recording], next_after: null };
+            },
+            async openAdmin() { throw Error('Fictional browser handoff unavailable'); },
+        };
+        const controller = new ManagementController(context, fixtureHost, fixtureNative, async () => {});
+        context.subscriptions.push(controller);
+        controller.native.read = async () => ({ observations: [], workspaceChoices: [], workspaceFolders: [root] });
+        controller.native.runActivity = async () => ({
+            id: 'fixture-activity', screen: 'records', operation: 'trail_query',
+            input: { selection, request: { arguments: { session: recording, recording_index: index, limit: 1 } } },
+            output: { structuredContent: { schema: 'airk.workbench.trail-query/1', result: {
+                index_id: index, session_id: recording, status: 'found', gaps: [],
+                events: [{ row: { observed_at_ms: 1796860800000, witness: { client: 'codex' } } }],
+            } } }, ok: true, retryable: false, httpStatus: null, capturedAt: '',
+            signals: { readiness: [], coverage: [], continuation: [], truncated: false },
+        });
+        let receive;
+        const attach = controller.attach.bind(controller);
+        controller.attach = panel => {
+            const webview = new Proxy(panel.webview, {
+                get(target, key) {
+                    if (key === 'onDidReceiveMessage') return callback => {
+                        receive = callback;
+                        return target.onDidReceiveMessage(callback);
+                    };
+                    const value = Reflect.get(target, key);
+                    return typeof value === 'function' ? value.bind(target) : value;
+                },
+                set: (target, key, value) => Reflect.set(target, key, value),
+            });
+            attach(new Proxy(panel, {
+                get(target, key) {
+                    if (key === 'webview') return webview;
+                    const value = Reflect.get(target, key);
+                    return typeof value === 'function' ? value.bind(target) : value;
+                },
+            }));
+        };
+        register('ActivityRemoval', () => controller.open('agents'));
+        register('InvalidManagementRequest', async () => {
+            await controller.open('records');
+            receive({ type: 'save', selected: Array(257).fill('fixture-row') });
+        });
+        register('RecipeHandoffFailure', async () => {
+            await controller.open('records');
+            receive({ type: 'recipes' });
+        });
+    }
     if (process.env.AIRK_HOST_REVIEW_AUDIT === 'true') {
         const { registerWorkbenchLauncher } = require(join(runtime, 'workbench/index'));
         const { HostResultPanel } = require(join(runtime, 'management/impact/resultPanel'));

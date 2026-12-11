@@ -545,7 +545,7 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   refuseExport = false;
 
   await click('Index this folder');
-  await browser.observed('[...document.querySelectorAll("label")].some(l=>l.textContent.includes("Primary root (the folder to index)")&&l.querySelector("input")?.value===' + JSON.stringify(indexes[2].root) + ')');
+  await browser.observed('[...document.querySelectorAll("label")].some(l=>l.textContent.includes("Folder to index")&&l.querySelector("input")?.value===' + JSON.stringify(indexes[2].root) + ')');
   assert.equal(await browser.evaluate('location.pathname'), path);
   assert.equal(calls.some(call => call.operation.endsWith('_apply') || call.operation === 'jobs.enqueue'), false);
   // The explicit Index Library review is intentionally outside this route.
@@ -1391,8 +1391,15 @@ test('project records browse both indexes and bookmarks fetch one record only on
   assert.equal(details().length, 2);
 
   await go(projectBase + '/manage/agent-settings');
-  await browser.observed('document.body.textContent.includes(' + JSON.stringify(policyKey) + ')');
-  assert.match(await browser.evaluate('document.body.textContent'), /Change this in the CLI or VS Code/);
+  await browser.observed('document.querySelector(".au-setting output")?.textContent === "days_90"');
+  assert.equal(await browser.evaluate('document.querySelector(".au-setting dt").innerText'), 'Decision retention.');
+  const policyDetails = '[...document.querySelectorAll("details")].find(node=>node.querySelector("summary")?.textContent === "How to change agent settings")';
+  await browser.evaluate(policyDetails + '.querySelector("summary").click()');
+  assert.match(await browser.evaluate(policyDetails + '.innerText'), /In the VS Code Command Palette, open AIRK Management\. Choose Agents, then Agent policy settings\./);
+  assert.equal(await browser.evaluate('document.body.innerText.includes(' + JSON.stringify(policyKey) + ')'), false);
+  const policyReceipt = '[...document.querySelectorAll("details")].find(node=>node.querySelector("pre")?.textContent.includes(' + JSON.stringify(policyKey) + '))';
+  assert.equal(await browser.evaluate(policyReceipt + '.open'), false);
+  assert.equal(await browser.evaluate('JSON.parse(' + policyReceipt + '.querySelector("pre").textContent).result.document.entries[0].key'), policyKey);
   assert.equal(await browser.evaluate('[...document.querySelectorAll("button")].some(button=>button.textContent.includes("Apply"))'), false);
   await go(projectBase + '/workbench/compose');
   const choose = '[...document.querySelectorAll("button")].find(node=>node.textContent.trim()==="Choose or refresh clients")';
@@ -2010,18 +2017,36 @@ test('Admin enters the selected project before reviewing or changing personal ag
     observer.observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'value']});
     selectAgent();
   })`);
-  await click('Review profile');
-  await browser.observed('document.body.innerText.includes("C:/Fixture User/.agents/skills")');
-  assert.ok((await browser.evaluate('document.body.innerText')).includes('Read by codex, copilot, grok, gemini'));
-  await click('I acknowledge the Full access risk');
-  await click('Revoke acknowledgement');
-  await click('install');
-  await click('remove');
-  await browser.observed('document.querySelector("[role=alert]")?.textContent.includes(".airk-stage-fixture")');
-  assert.ok((await browser.evaluate('document.body.innerText')).includes('workbench_skill_publication_unconfirmed · Concurrent edit preserved.'));
+  await click('Check skills and permissions');
+  const profile = 'document.querySelector(\'section[aria-label="Agent profiles"]\')';
+  await browser.observed(profile + '?.innerText.includes("Available to install")');
+  assert.match(await browser.evaluate(profile + '.innerText'), /Codex, GitHub Copilot, Grok, Gemini/);
+  const receipt = distinct => '[...(' + profile + ').querySelectorAll("details")].find(node=>node.querySelector("pre")?.textContent.includes(' + JSON.stringify(distinct) + '))';
+  const inventoryReceipt = receipt('C:/Fixture User/.agents/skills');
+  assert.equal(await browser.evaluate(inventoryReceipt + '.open'), false);
+  assert.equal(await browser.evaluate('JSON.parse(' + inventoryReceipt + '.querySelector("pre").textContent).inventory.home'), 'C:/Fixture User/.agents/skills');
+  await click('Review Full access risk');
+  assert.equal(calls.filter(call => call.operation.endsWith('update')).length, 0);
+  await click('Acknowledge Full access risk');
+  await click('Review revoking acknowledgement');
+  await click('Revoke Full access acknowledgement');
+  await click('Review install');
+  await click('Install Search');
+  await click('Review remove');
+  await click('Remove Search');
+  await browser.observed(profile + '?.innerText.includes("Check the current skill before trying again.")');
+  const refused = receipt('workbench_skill_publication_unconfirmed');
+  assert.equal(await browser.evaluate(refused + '.open'), false);
+  const refusal = await browser.evaluate('JSON.parse(' + refused + '.querySelector("pre").textContent).failure');
+  assert.equal(refusal.code, 'workbench_skill_publication_unconfirmed');
+  assert.equal(refusal.detail, 'Concurrent edit preserved.');
+  assert.ok(refusal.recovery_locations.includes('C:/Fixture User/.agents/skills/.airk-stage-fixture'));
   helper = false;
-  await click('Review profile');
-  await browser.observed('document.body.innerText.includes("airk agents skills remove --agent codex --skill airk-workbench-search --expected-revision installed")');
+  await click('Check skills and permissions');
+  await browser.observed(profile + '?.innerText.includes("Open the project with its Workbench helper running to review skills and permissions.")');
+  assert.equal(await browser.evaluate(button('Review remove') + ' === undefined'), true);
+  assert.equal(await browser.evaluate(profile + '.innerText.includes("airk agents skills remove")'), false);
+  assert.equal(await browser.evaluate(receipt('workbench_helper_unavailable') + '.open'), false);
   assert.deepEqual(calls.filter(call => call.operation.endsWith('update') || call.operation.endsWith('change')).map(call => call.body), [
     { agent: 'codex', change: { action: 'acknowledge_full_access' }, expected_revision: 'absent', action_token:'01'.repeat(16) },
     { agent: 'codex', change: { action: 'revoke_full_access' }, expected_revision: 'acknowledged', action_token:'02'.repeat(16) },
@@ -2099,6 +2124,10 @@ test('Admin Records and Local scoring admit only service reads until a project i
     const operation = req.url.split('/').at(-1);
     calls.push(operation);
     const result = operation === 'service.health' ? { observation: { instance: 'af'.repeat(16) } }
+      : operation === 'agents.settings' ? { document: {
+        schema: 'airk.agent.settings/1', path: 'agent-settings.json', exists: true, section: '',
+        revision: 'ab'.repeat(8), digest: 'cd'.repeat(32), entries: [], sections: [], problems: [],
+      } }
       : operation === 'catalog.page' ? { page: { namespace: 'af'.repeat(16), revision: 1, continuation: null,
         items: [{ kind: 'project', value: { id: project, name: 'Payout project' } }] } }
       : operation === 'workbench.scoring_status' ? { scoring: {
@@ -2123,8 +2152,8 @@ test('Admin Records and Local scoring admit only service reads until a project i
   await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
   const link = href => 'document.querySelector(' + JSON.stringify('a[href="' + href + '"]') + ')';
   await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/records' });
-  await browser.observed(link(records));
-  assert.deepEqual(calls, ['service.health', 'catalog.page']);
+  await browser.observed(link(records) + ' && document.querySelector(\'main section[aria-label="Record settings"]\')');
+  assert.deepEqual(calls, ['service.health', 'agents.settings', 'catalog.page']);
   await browser.evaluate(link(records) + '.click()');
   await browser.observed('document.getElementById("project-records")');
   assert.ok(calls.includes('project.describe'));
@@ -2133,18 +2162,17 @@ test('Admin Records and Local scoring admit only service reads until a project i
   calls.length = 0;
   await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/scoring' });
   const options = projectBase + '/workbench/search#local-scoring';
-  await browser.observed(link(options) + ' && document.querySelector("dl.admin-scoring")');
-  const facts = await browser.evaluate('Object.fromEntries([...document.querySelectorAll("dl.admin-scoring dt")].map(term=>[term.innerText, term.nextElementSibling.innerText]))');
-  assert.equal(facts['Search reranking'], 'on (default on)');
-  assert.equal(facts['Screen context selection'], 'on (default on)');
-  assert.equal(facts['CPU scorer'], 'Ready');
-  assert.equal(facts.Verification, "Verified: matches this build's fingerprints");
-  assert.equal(facts.Revision, undefined);
-  const details = '[...document.querySelectorAll("details")].find(node=>node.querySelector("summary")?.textContent==="Native scoring response")';
+  const score = 'document.querySelector(\'main section[aria-label="Local scoring"]\')';
+  await browser.observed(link(options) + ' && ' + score + '?.innerText.includes("Local scoring is ready")');
+  const settings = await browser.evaluate('[...' + score + '.querySelectorAll(\'input[type=checkbox]\')].map(input=>[input.closest("label").innerText.trim(),input.checked,input.disabled])');
+  assert.deepEqual(settings, [['Sort passage search results', true, true], ['Select screen context', true, true]]);
+  const details = score + '.querySelector(".airk-technical-details")';
   assert.equal(await browser.evaluate(details + '?.open'), false);
-  assert.match(await browser.evaluate(details + '.textContent'), /f7481e6055501a30fb19d090657df9ec1f79ab2c/);
+  const scoring = await browser.evaluate('JSON.parse(' + details + '.querySelector("pre").textContent).result.scoring');
+  assert.equal(scoring.model_revision, 'f7481e6055501a30fb19d090657df9ec1f79ab2c');
+  assert.equal(scoring.verification, 'verified');
+  assert.equal(await browser.evaluate(score + '.innerText.includes(' + JSON.stringify(scoring.model_revision) + ')'), false);
   assert.deepEqual([...calls].sort(), ['catalog.page', 'service.health', 'workbench.scoring_status']);
-  assert.ok(await browser.evaluate('[...document.querySelectorAll("details")].some(node => !node.open && node.querySelector("summary")?.textContent === "Native scoring response")'));
   assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("button, a")].map(node => node.innerText).filter(label => /download/i.test(label))'), []);
   await browser.evaluate(link(options) + '.click()');
   await browser.observed('document.querySelector("h1")?.innerText === "Local scoring"');

@@ -12352,6 +12352,36 @@ complete native Help results captured at the network boundary.
 - The private native host fixture checks an empty, resolved I4 vendor home before starting the framed client and before native invocations. It passes scoped Claude, Codex and Copilot selectors with independent fallback profile directories. The fixture rejects skill operations because that native path resolves the operating-system account home.
 - The final run at `ba3889d54` passed 28 host cases against its private service, including native hook path verification before connecting and repairing entries. Four focused isolation tests passed. The private receipts are under `temp/host-console/agent-profile-qualification`.
 
+### Management export and lifecycle checks
+
+The extension compile passed. The appearance-led DOM suite passed all 13
+cases. Six shared appearance cases stayed byte-for-byte unchanged. The
+seven Management cases now drive the shared page and editor message port.
+
+| Case | Reason for the change and retained check |
+| --- | --- |
+| Export menu | The named observation menu replaces the old result panel. The check still asserts all eight copy and save variants, exact selection and format, and dismissal after export. |
+| Start service | The Service page owns Start and refreshes after it settles. The check still asserts pending, success and failure, automatic canonical reads, and no manual Refresh. |
+| Stop | The typed review replaces the old form. The check still proves cancel is local, the exact reviewed handle applies once, the complete accepted receipt is retained, and the original instance stops. |
+| Stop for restart | The typed restart review replaces the old form. The check still proves action and handle binding, the original stop, and observation of the replacement. |
+| Unconfirmed stop | The shared receipt offers Check original request. The check still proves a preparation-shaped reply leaves the action unconfirmed and only the original handle is recovered. |
+| Replacement session | The shared page sends the next review through the replacement owner. The check still proves the old handle is refused, the original framed child exits, and restart uses the replacement instance and handle. |
+| Reconnect | A retired Admin owner returns a context-changed refusal on the shared channel. The check requires explicit Reconnect, no retry of the refused review, a fresh framed child, and renewed typed confirmation before another mutation. |
+
+The two omitted Markdown copy controls were restored alongside the JSON
+and Markdown save controls. Service exposes a reconnect action after a
+retired owner refuses a request. Its collapsed receipt retains the
+reviewed lifecycle input and the preparation that admitted it.
+
+### Shared Management pages and private service checks
+
+VS Code mounts the shared Management pages. The editor adapters retain the exact reviewed inputs and pass native observations to those pages. Short folder labels and the compact rail preserve the current choice and a return to Workbench at 600 px. The Help button opens the standalone Help home. The seven revised Management export and lifecycle cases keep their existing assertions.
+
+The design lead cleared all 107 entries in the Management gallery. Native rows 79–81 and the two Workbench return paths ran in real VS Code with a private profile. The joined Management and Browser Admin regression suite passed 161 cases. An earlier run failed the visible legacy-name assertion once. A focused run and the final joined run passed that assertion. The assertion now includes the rendered text on failure.
+
+The real service checks used the verified shared ccbda15fe binaries and a disposable catalog on loopback. The unsealed Browser Admin assets came from the signed disposable join, which retained the native origin, authentication and API responses. The last combined receipt shows 35 of 35 browser checks and 46 of 47 editor checks. Connect and the native hook preflight named the same path in the private Copilot home. The native disconnect refused the edit when it could not save a recovery copy. The view names the configuration and tells the user to save a copy before editing manually.
+
+Private screenshots, the 197-row source inventory and the per-control verification table are in the Management worktree under `temp/management-review`. The table distinguishes the 160 verified or fixed controls from 113 controls still lacking some required evidence. In particular it records lifecycle mutations, login registration, native continuations and populated editor recording as outstanding. Each owned service was shut down and its dedicated fixture root was removed.
 ### Browser Admin review on 10 December 2026
 
 - The legacy `Signed` assertions in `r20Lifecycle.test.mjs` inspected a retired standalone component. The production Management shell now retains its rail and renders the session notice in the active page. A headless DOM regression checks the exact restart, stop, signed-out and expired instructions in that shell, then opens offline Help without sending any native change. The lifecycle tests still verify confirmation, request custody and exact native reads.
@@ -12442,6 +12472,21 @@ Source and visual self-review covered all 17 scenes. The file and dimension audi
 
 The owner approved the [redesign](ui-redesign-proposal.md) with a default-dark AIRK Light/Dark control and a VS Code high-contrast override. The private Edge capture produced all 68 variant images and the historical comparison. The switch, both AIRK palettes, simulated high-contrast dark/light signals, recovery of the saved choice, dimensions, compact rows and private profile cleanup passed the mock harness. The six implementation plans and follow-up answers are recorded under Design decisions. Screen approval and the post-merge inventory scan remain open. This design work uses the previously verified human account and SID and changes proposal material only.
 
+### 11 December 2026 · Management review regressions and replacement tests
+
+Management integrated the current Browser Admin and Workbench changes and took Browser Admin's signed Jobs, Service and Records route commits in their original order. The opening Health result now belongs to the exact browser session and is reused once by Service. An explicit health check still makes a fresh native read. The shared page titles test checks one visible Management heading and the exact active tab at each existing deep link.
+
+- `indexStatus.test.mjs` names the independent cases for an unreadable published index, a general timeout, a folder-scoped timeout and a busy registry. Each asserts its own advice and retryability. A failed open never presents timeout advice.
+- `resourcesSummary.test.mjs` checks each missing resource independently and preserves the assertions for zero measurements, memory pressure and provider failures. The service setup DOM assertions match the current logical CPU and memory rows and the complete configuration copy.
+- The lifecycle cases in `r20Lifecycle.test.mjs` continue to assert the exact prepare and apply requests, custody and original-result recovery while driving the shared confirmation and service component. The obsolete `Signed` presentation cases were replaced by the active shell tests recorded under the Browser Admin review. Browser replacement tests hold each Health response until the relevant prior state has been observed. The assertions still require the original request, the original session while its service answers, and the session ending on either replacement signal.
+- The `indexStatus.dom.test.mjs` previous-engine journey opens the named rebuild review, confirms the native operation and checks the unknown path. The old Reindex button is gone. The legacy-label test waits for the asynchronous membership result, then checks that the actual visible name stays readable and the original identity is present in closed details.
+- The two old protocol cases in `editorShell.dom.test.mjs` directly posted the retired Management state and observations messages. Their assertions run in `scripts/management-dom.test.mjs` against the shared page and request port. The port observes the exact previous exit without a PID and the same empty per-folder log scope. It also observes both the regular update and rebuild commands only after explicit review. The full extension test now includes this suite.
+- The Admin setup and project Workbench journeys use the current controls and keep the earlier assertions on navigation, action order, exact native arguments, retained recovery paths and technical receipts. The Profile test opens each review before its write and checks that the exact technical error and recovery locations remain in the collapsed receipt. The Usage setting case checks the native root receipt, selected index and rule rows without exposing its binding.
+- The merged Workbench export formatter feeds the shared catalog export. The editor bundle includes that specific module in the Management input allowlist. The allowlist still rejects any unlisted input.
+- The new project log selector offers only admitted named members. The DOM test and a live browser run both verified the exact catalog lookup and the original project-specific log request. Usage gallery row 108 contains four full-page images at signed revision `74fb82c48`, approved by the design lead.
+
+Windows runs use the guarded human account TYAI\tdotn, with the same effective SID and default owner as the logged-in user. Full and focused test logs, the complete control table and the private-service receipts are under `temp/management-review`. The 33 manual fixture cases are listed independently from checks that produced live evidence.
+
 
 ### Host and console original inventory audit
 
@@ -12450,3 +12495,19 @@ The owner approved the [redesign](ui-redesign-proposal.md) with a default-dark A
 - Product fixes are `7ff524895`, `c67a66ed7` and `1d8bec030`. The capture driver is `2753ad057`. VS Code passed 535 tests with two skipped. Admin and shared UI passed 592 with four skipped. Nextest passed 75 selected console tests with four Cargo jobs. Scoped Clippy, format and repository checks passed.
 - The design lead approved all eight corrections, N14 and the first-page N22 capture. The receipts and absolute image paths are in the private `temp/host-console/final-audit-report.md`. Private editor and console windows closed. Visual evidence uses fictional receipts, with no service or agent launched for this audit. The execution guard verified the logged-in human and default output owner.
 - The local incremental-cache cleanup was rejected by automatic command review. The directory remains under the worktree target.
+
+The final integration uncovered a result-panel DOM fixture race. The static navigation appears before its new document attaches the result listener. The test now waits for the existing readiness message before posting each state, under the original deadline. The asserted agent connection result, other outcomes and production code are unchanged.
+
+
+### Management presentation audit closure
+
+The shared Management pages close 21 original findings. Jobs names the request and provides the original job. Agent settings identifies ignored entries and their scope, with units and effective values. Saved defaults can use the common folder chooser while preserving the exact folder path. Index reviews show the observed current setting, proposed change and impact. Named catalog receipts distinguish acceptance, completion and uncertainty. Source-policy views list included and excluded paths and keep the last confirmed result separate from the original request. A completed policy hides Resume. Failed or canceled work and completed work with storage cleanup pending follow the native admission rules.
+
+The editor fixes for 460, 507 and 512 come from `525be969e`, joined at `62b01e14b`. The subsequent integration checkpoint `b096a248c` joined at `bc9c76cf4`. The design lead approved gallery rows 115–127 and 123a. The private gallery records the exact source revision and all four paths per row.
+
+- The previous-engine regression now returns a real-shaped queued job record and verifies the exact job opened from its result. The empty result in the old fixture could establish submission only. The original confirmation and payload assertions remain.
+- Folder setup tests now use the native ready stage and assert the named original receipt. The former completed string is a request phase rather than a folder setup stage.
+- The Management guide assertion identifies the exact new open-guides message after the click. Independent folder-browse messages can legitimately arrive in the same turn.
+- The source-policy custody fixtures supply an observed job state and application, as the product now gates Resume on those fields. The admission case checks available and absent controls directly. Every earlier receipt, retry and stale-session assertion remains.
+
+Private verification uses the signed `ccbda15fe` service and CLI images with isolated data, application and agent homes. The browser and editor both verified the scoped chooser, the observed semantic setting and the reported configuration job phase. The browser also verified the original setup receipt, membership folder list, retirement evidence, source-policy read and exact source-change apply, receipt and resolution request. The native resolve answered uncertain for the retained request, so the named completed path is also exercised in the DOM suite. Existing receipts, new gallery paths, final suite logs and the grouped owner checklist are in `temp/management-review`.

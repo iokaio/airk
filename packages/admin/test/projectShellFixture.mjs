@@ -13,9 +13,11 @@ export const picker = '/admin/spaces/service/manage/index-library';
 
 export async function projectShellFixture(files, { state = 'catalogued', beforeDescribe, scopedResult, exchange } = {}) {
   const index = indexes[0];
+  const description = describe([{ ...index, root: projectRoot, name: 'Payout export' }], { state, name: projectName });
   const response = {
-    'project.describe': state === 'not_found' ? { state, project_id: project }
-      : describe([{ ...index, root: projectRoot, name: 'Payout export' }], { state, name: projectName }),
+    'project.describe': state === 'not_found' ? { state, project_id: project } : description,
+    'catalog.detail': { detail: { namespace: description.namespace, revision: description.catalog_revision,
+      item: { kind: 'index', value: { id: index.id, name: 'Payout export', backing: { binding: logBinding } } } } },
     'service.health': { status: 'health', observation: { instance: '23'.repeat(16) } },
     'logs.project_recent': { status: 'scoped_logs', page: { project: logBinding, records: [] } },
     'agents.settings': { status: 'agent_settings', document: {

@@ -98,13 +98,21 @@ test('operation names are reviewed Admin rows, a read and a natural mutation',()
  assert.deepEqual(body.agentSettingsApply({expected_revision:'r',section:'',restore_all:true}),{agent_settings_apply:{request:{expected_revision:'r',section:'',restore_all:true}}});
 });
 
-test('opening reads the global part and shows path, existence, digest and every problem',async()=>{
- const w=workspace();w.service.state.problems=[{section:'[profile:small]',key:'hooks.deadlineMs.start',code:'invalid_value',detail:'must be from 50 to 60000'}];
+test('opening names the settings file and keeps exact diagnostics within Technical details',async()=>{
+ const w=workspace();w.service.state.problems=[{section:'[profile:small]',key:'hooks.deadlineMs.start',code:'invalid_value',detail:'must be from 50 to 60000'},
+ {section:'[repository:C:/Reports]',key:'hooks.events.sessionStart',code:'invalid_value',detail:'expected true or false'}];
  await w.owner.read('');
  assert.deepEqual(w.service.calls,[{operation:'agents.settings',body:{agent_settings:{section:''}}}]);
- const tree=page(w),shown=text(tree);
- for(const expected of ['C:/Users/example/AppData/Local/airk/agent-settings.json','fedcba9876543210','0123456789abcdef','[profile:small]','hooks.deadlineMs.start','invalid_value','must be from 50 to 60000'])assert.ok(shown.includes(expected),expected);
- assert.equal(all(tree,node=>node.props?.role==='alert'&&text(node).includes('invalid_value')).length>0,true);
+ const tree=page(w);
+ assert.match(text(tree),/C:\/Users\/example\/AppData\/Local\/airk\/agent-settings.json/);
+ const details=all(tree,node=>node.tag==='details'&&node.props.class==='airk-technical-details');
+ assert.equal(details.length,1);
+ for(const expected of ['fedcba9876543210','0123456789abcdef','[profile:small]','hooks.deadlineMs.start','invalid_value','must be from 50 to 60000'])assert.ok(text(details).includes(expected),expected);
+ const alert=text(all(tree,node=>node.props?.role==='alert'));
+ assert.match(alert,/AIRK could not use 2 saved settings/);
+ assert.match(alert,/Session or sub-agent start deadline.*Profile small.*outside the allowed range.*50–60,000 ms/);
+ assert.match(alert,/Answer the session-start event.*Repository C:\/Reports.*Choose On or Off/);
+ assert.doesNotMatch(alert,/hooks\.deadlineMs|invalid_value/);
  assert.deepEqual(w.service.calls.filter(call=>call.operation!=='agents.settings'),[]);
 });
 
@@ -119,7 +127,7 @@ test('every kind renders an input suited to it, groups keep document order, and 
  const choice=control(tree,'model.order');assert.equal(choice.tag,'select');assert.deepEqual(all(choice,node=>node.tag==='option').map(node=>node.props.value),['replace','blend']);assert.equal(choice.props.value,'replace');
  const free=control(tree,'trace.label');assert.equal(free.props.type,'text');assert.equal(free.props.maxLength,128);
  const words=control(tree,'map.entryNames');assert.equal(words.props.type,'text');assert.equal(words.props.value,'main, lib');
- assert.ok(text(row(tree,'hooks.deadlineMs.start')).includes('Default: 5000'));assert.ok(text(row(tree,'hooks.deadlineMs.start')).includes('Changed'));
+ assert.ok(text(row(tree,'hooks.deadlineMs.start')).includes('Default: 5,000 ms'));assert.ok(text(row(tree,'hooks.deadlineMs.start')).includes('Changed'));
  assert.ok(!text(row(tree,'model.order')).includes('Changed'),'a key at its default carries no marker');
  assert.ok(text(row(tree,'map.entryNames')).includes('Default: main, lib'));
  assert.equal(button(row(tree,'hooks.deadlineMs.start'),'Restore Default').props.disabled,false);
@@ -144,7 +152,7 @@ test('Restore Default sends exactly one change without a value, against the revi
  assert.equal(w.owner.view().document.entries.find(entry=>entry.key==='hooks.deadlineMs.start').stored,false,'the page shows the re-read');
  assert.equal(w.owner.view().document.entries.find(entry=>entry.key==='model.order').stored,true,'other values are untouched');
  assert.equal(reads(w.service).length,1,'one re-read after the apply');
- assert.ok(text(page(w)).includes('Restored hooks.deadlineMs.start to its default.'));
+ assert.ok(text(page(w)).includes('Restored the default for this setting. Session or sub-agent start deadline.'));
 });
 
 test('Apply changes sends one apply with every changed key and the revision read; unchanged and invalid edits are not sent',async()=>{
@@ -190,7 +198,9 @@ test('out-of-range and malformed edits are invalid in the browser first, shown p
  assert.ok(text(row(tree,'hooks.deadlineMs.start')).includes('Invalid: must be from 50 to 60000'));
  assert.ok(text(row(tree,'model.blendWeight')).includes('Invalid: must be from 0 to 1'));
  assert.equal(control(tree,'hooks.deadlineMs.start').props['aria-invalid'],true);
- assert.ok(text(all(tree,node=>node.tag==='ul'&&node.props.role==='alert')).includes('trace.label'),'the list of invalid fields names each key');
+ const invalid=text(all(tree,node=>node.tag==='ul'&&node.props.role==='alert'));
+ for(const label of ['Session or sub-agent start deadline','The model share','File stems','A free-text label']) assert.ok(invalid.includes(label),label);
+ assert.doesNotMatch(invalid,/trace\.label|hooks\.deadlineMs/);
  await w.owner.apply();
  assert.deepEqual(w.service.calls,[],'nothing is sent while any edit is invalid');
  w.owner.discard();
@@ -260,8 +270,9 @@ test('other refusals are explained, edits stay, and the file is read again',asyn
 
 test('a lost apply answer is reported as unknown and the page reads the file again',async()=>{
  const w=workspace();await w.owner.read('');w.owner.edit('model.order','blend');
- w.service.replies.push(()=>({kind:'transport',status:null,message:'The service did not answer.'}));
+ w.service.replies.push(()=>({kind:'transport',status:null,message:'transport_err_123'}));
  await w.owner.apply();
+ assert.doesNotMatch(w.owner.view().notice.text,/transport_err_123/);
  assert.ok(w.owner.view().notice.text.includes('unknown'));assert.equal(w.owner.view().notice.tone,'error');
  assert.equal(reads(w.service).length,2);
 });
@@ -344,8 +355,8 @@ test('the newest read wins when an older one answers late, and a failed read kee
 test('the complete native results stay available in collapsed JSON blocks',async()=>{
  const w=workspace();await w.owner.read('');w.owner.edit('model.order','blend');await w.owner.apply();
  const tree=page(w);
- const blocks=all(tree,node=>node.tag==='details'&&node.props.class==='au-complete');
- assert.deepEqual(blocks.map(node=>text(node.children[0])),['Complete read result (JSON)','Complete apply result (JSON)']);
+ const blocks=all(tree,node=>node.tag==='details'&&node.props.class==='airk-technical-details');
+ assert.deepEqual(blocks.map(node=>text(node.children[0])),['Technical details','Technical details']);
  assert.ok(blocks.every(node=>node.props.open===undefined),'collapsed');
  assert.ok(all(blocks,node=>node.tag==='pre'&&text(node).includes('"document"')).length>=1);
 });

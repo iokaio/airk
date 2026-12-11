@@ -40,8 +40,14 @@ export async function changeSources(ui, fixture, indexId) {
   for (const change of [{operation:'add_root',alias,path},{operation:'remove_root',alias}]) {
     const select = "[...document.querySelectorAll('select')].find(el=>el.getClientRects().length && el.querySelector('option[value=add_root]'))";
     await set(select,change.operation,'change');
-    await fill('Alias',alias);
-    if (change.path) await fill('Folder path',change.path);
+    if (change.path) {
+      await fill('Folder name in this index',alias);
+      await fill('Folder path',change.path);
+    } else {
+      await refresh();
+      const source = "[...document.querySelectorAll('select')].find(el=>el.getClientRects().length && el.querySelector('option[value=" + alias + "]'))";
+      await set(source,alias,'change');
+    }
     let review, apply;
     const admissionDeadline = Date.now()+60000;
     // A typed native jobs-pending refusal certifies no effect. Any other refusal
@@ -61,14 +67,13 @@ export async function changeSources(ui, fixture, indexId) {
     const draft = review.output.result.draft;
     assert.deepEqual(apply.input,{review:review.output.review,confirm_text:'Browser management index',
       method:{catalog_apply:{request:draft.request,preview_digest:draft.preview_digest}}});
-    const saved = await after('Read receipt','catalog.receipt');
+    const saved = await after('Check original request','catalog.receipt');
     assert.deepEqual(saved.input,{review:review.output.review,method:{catalog_receipt:{}}});
     assert.deepEqual(saved.output.result.receipt,apply.output.result.receipt);
     const begin = saved.output.result.receipt.operation_id;
-    await fill('Begin operation',begin);
     const deadline = Date.now()+30000;
     for (;;) {
-      const read = await after('Observe','catalog.source_observation');
+      const read = await after('Check original source change','catalog.source_observation');
       assert.deepEqual(read.input,{catalog_source_change_observation:{begin_operation:begin}});
       const observation = read.output.result.observation;
       if (observation.completion) break;

@@ -67,8 +67,11 @@ test('Agent settings is a view of the Agents destination, reads on open and rend
  assert.deepEqual(kinds,{'trace.level':'select','hooks.events.sessionStart':'checkbox','hooks.deadlineMs.start':'number','model.blendWeight':'number','trace.label':'text','map.entryNames':'text'});
  assert.equal(await browser.evaluate(`document.querySelector('[data-key="hooks.deadlineMs.start"] input').value`),'1000');
  assert.equal(await browser.evaluate(`document.querySelector('[data-key="map.entryNames"] input').value`),'main, lib');
- assert.equal(await browser.evaluate(`document.body.textContent.includes('C:/state/agent-settings.json')&&document.body.textContent.includes('fedcba9876543210')`),true);
- assert.equal(await browser.evaluate(`document.querySelector('details.au-complete').open`),false);
+ assert.equal(await browser.evaluate(`document.body.innerText.includes('C:/state/agent-settings.json')`),true);
+ assert.equal(await browser.evaluate(`document.body.innerText.includes('fedcba9876543210')`),false);
+ const technical = `[...document.querySelectorAll('details.airk-technical-details')].find(details => !details.closest('[hidden]'))`;
+ assert.equal(await browser.evaluate(technical + '.open'),false);
+ assert.equal(await browser.evaluate(technical + `.querySelector('pre').textContent.includes('fedcba9876543210')`),true);
  assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('[data-key]')].filter(row=>[...row.querySelectorAll('button')].some(b=>b.textContent==='Restore Default'&&!b.disabled)).map(row=>row.dataset.key)`),['hooks.deadlineMs.start']);
 });
 
@@ -93,7 +96,7 @@ test('an out-of-range number disables Apply and names the field; a valid set app
 test('Restore Default sends one change without a value; Restore All Defaults asks first and sends restore_all',live,async()=>{
  await open();
  await browser.evaluate(`[...document.querySelectorAll('[data-key="hooks.deadlineMs.start"] button')].find(b=>b.textContent==='Restore Default').click()`);
- await browser.observed(`document.body.textContent.includes('Restored hooks.deadlineMs.start to its default.')`);
+ await browser.observed(`document.body.textContent.includes('Restored the default for this setting. Start deadline.')`);
  assert.deepEqual(await settingsCalls('agents.settings_apply'),[{agent_settings_apply:{request:{expected_revision:'0123456789abcdef',section:'',changes:[{key:'hooks.deadlineMs.start'}]}}}]);
  await browser.evaluate(`window.settingsState.global['trace.label']='x'`);
  await browser.evaluate(`window.calls.length=0`);

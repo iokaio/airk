@@ -1,69 +1,34 @@
-# VS Code management screens
+# Management
 
-`src/management` owns the IDE-native AIRK management view. It calls the verified `airk` window session and the private native Admin owner directly; it does not fetch or render service-owned UI.
+AIRK Management uses the same Preact pages in Browser Admin and VS Code. The editor builds these pages from source and calls the verified private Admin session. The browser uses authenticated HTTP for the same service operations. Workspace selection, folder opening, agent setup and owner-only settings use the host that can perform them.
 
-The main Workbench editor, Management and Help share the VS Code
-`airk.appearance` setting. The Management shell uses
-the shared Workbench styles. **Copy or save…** sends the existing export
-requests for the complete data or a selection.
+Choose a named folder, index, job or agent. Reviews describe the selected target and the change before applying it. For an unconfirmed change, check the original request where the service provides a receipt. Open **Technical details** to inspect, copy or save the complete public observations. **Help** opens the standalone guide.
 
-Browser Admin opens separately in the browser. Management retains complete request and output envelopes, with explicit readiness, coverage, continuation, truncation, error and retry observations. Native mutations keep their original preparation and never gain a renderer retry authority.
+## Source and checks
 
-The Local scoring status screen reads the verified standalone CLI through the native
-owner channel. It shows independent search and screen-context settings,
-CPU scoring availability and the retrieval behavior when scoring is unavailable. Model actions require the
-current native offer and configuration revision, plus IDE confirmation. An
-import directory comes from the native folder picker.
+The shared page components are under [Browser Admin source](../../../admin/src). The editor entry and channel are under [editor webview source](../editorWebview). This directory owns editor navigation, the native session and action custody, and export delivery. The extension compile includes the Management browser bundle in the webview HTML and checks its input allowlist.
 
-Indexes and sources reads the project registry and the native catalog separately. The overview requests worker status and progress for the bindings on the returned registry page. Load more registered indexes or catalog indexes to continue the corresponding native cursor. Watch status uses the owner session. Project settings, source inspection, pause, watch changes and reindex use the selected registration. Review configuration prepares the draft in the service and Apply submits the returned guarded request for the original project.
-
-Catalog row exports use the native Workbench projector for complete and filtered JSON and Markdown. The management observation controls retain the selected request and response envelopes for troubleshooting.
-
-The agent command, request validation and webview controls live in `src/airkctl/agents`. The Agents screen uses the verified native session for workspace MCP entries, manual configuration, and hook operations. The explicit Workbench client check reports adapter and sign-in status separately from MCP connection results. Policy edits send the complete revision-checked request to the same verified owner command as `airk settings apply`. Browser Admin exposes policy reads and directs edits to the CLI or editor.
-
-Saved searches and workflow guides use the selected window's admitted
-index. The management host previews plans through the private I2 tool
-session and uses the native records owner for writes and transfers.
-The UI opens complete request and read receipts in JSON documents.
-
-Run the extension compile and test suite from the repository root:
+From a checkout with locked npm dependencies, type check Browser Admin, compile the extension and run its Management checks. Use the repository's checked Windows execution procedure and a private temporary directory. The Management DOM test launches the existing headless browser harness on a disposable loopback fixture.
 
 ```text
-npm test --prefix packages/vscode
+npm run typecheck --prefix packages/admin
+npm run compile --prefix packages/vscode
+node --test packages/vscode/out/test/management.test.js packages/vscode/out/test/managementScopedLogs.test.js packages/vscode/out/test/managementReceiptHistory.test.js
+node --test packages/vscode/scripts/management-dom.test.mjs
 ```
 
-The Jobs and Service controls use the existing Admin operations and the verified
-`airk service status` command. The Jobs view uses the native event cursor and
-pages through a retained saved-request snapshot. The browser Activity page uses
-the same display pager. Project diagnostics read only the selected binding
-through the window's current native scope. The log view can filter that
-project's loaded records by job and display the complete native result, tail
-coverage and any positive native retry delay. If the original selection
-changes while the request is pending, the view discards the old result
-before displaying any records.
+For visual review, set `AIRK_MANAGEMENT_CAPTURE_DIR` to an empty, checked directory before the DOM test. The capture helper takes Dark and Light images at panel and browser sizes from the compiled editor renderer. The fixture supplies deterministic native replies and leaves the installed service and user profiles untouched. The same test checks each editor scene at a 600 px viewport in both palettes and reports navigation, actions, tabs, placeholders and selected values. Set `AIRK_MANAGEMENT_NARROW_CAPTURE_DIR` to an empty, checked directory to save the full narrow scenes.
 
-In Service and recovery, choose **Review Stop** or **Review Stop for restart**.
-Review the exact operation, request, and service instance. Choose **Apply
-reviewed action** and confirm the modal to submit the original preparation.
-The page displays acceptance when that submission returns its lifecycle
-receipt, then refreshes service status. If the applied outcome is unclear,
-**Read original lifecycle receipt** checks the same preparation. After Stop
-for restart, use **Start AIRK Service** to launch the replacement once the
-original instance stops.
+During the scheduled native capture slot, run `node packages/vscode/scripts/management-native-capture.cjs <Code.exe> <directory>` with `AIRK_MANAGEMENT_VISIBLE_CAPTURE=1`. Use an empty, checked destination under `temp/management-review` and a fresh extension compile. The fixture opens a private VS Code development profile for each palette and exercises the repair confirmation, the Save picker and the clipboard limit notification. It cancels the confirmation and picker, retains the full-window PNGs and closes both editor profiles.
 
-Keep the editor panel open after Start. Management connects to the
-replacement before enabling another review. If it asks you to sign in again,
-choose **Reconnect**, then begin a new review. Browser Admin requires a fresh
-sign-in after a restart. Run `airk open` to open it.
+## Private service checks
 
-Retry and verification-plan actions retain the initial preparation and send it
-only on explicit confirmation. A receipt check uses the original preparation.
-The storage form displays the complete plan and requires the exact path before
-the native owner checks the digest and applies the purge.
+The [Management service journey](../../../../scripts/ui-review/management-service-journey.mjs) runs through the shared native fixture launcher. It uses a hash-checked debug `airk` and `airksvc` pair, a private loopback service, and a fictional indexed folder. The editor journey uses the compiled Management HTML, the extension message handler and the real framed CLI session. The browser journey uses the private service's normal sign-in, HTTP requests and replies. The shared static overlay serves a fresh branch renderer at the same origin while the sealed bundle remains on the integration revision.
 
-`AIRK: Open Help` opens a separate guide panel before a
-project is selected. It reads the packaged `out/help-manifest.json` once
-per panel for bundled guides. Search and exact native Help requests go
-through the verified I2 session as `airk_help` and carry no project scope.
-The panel retains each exact request and response and reports a missing
-service connection separately from an empty result.
+Set `AIRK_UI_REVIEW_DRIVER` to the absolute journey path for the native fixture hook. Set `AIRK_MANAGEMENT_LIVE_HOST` to `editor`, `browser` or `both`, and `AIRK_MANAGEMENT_LIVE_RECEIPT` to a fresh JSON file under the checked Management review directory. Supply the matching image hashes as `AIRK_MANAGEMENT_LIVE_CLI_SHA256` and `AIRK_MANAGEMENT_LIVE_SERVICE_SHA256` and record the native commit in `AIRK_MANAGEMENT_LIVE_NATIVE_REVISION`. For the browser, also supply the checked `branch-admin-assets.mjs` path as `AIRK_MANAGEMENT_STATIC_OVERLAY` and the source revision as `AIRK_MANAGEMENT_RENDERER_REVISION`.
+
+For the visible Back to Workbench verification, use the scheduled editor slot and choose `returns` as the host. Set `AIRK_MANAGEMENT_RETURN_EDITOR` to Code.exe, `AIRK_MANAGEMENT_RETURN_DIRECTORY` to a fresh, checked directory and `AIRK_MANAGEMENT_VISIBLE_CAPTURE=1`. The private extension calls the registered Workbench and Management commands. The driver clicks both production Back to Workbench buttons and compares the active editor and exact native selection before and after each click.
+
+The receipt names each exercised control and its native operation. The fixture launcher owns service shutdown and data removal. Keep the checked run log with the receipt so it establishes the private root, source revision, elapsed time and cleanup.
+
+[Headless capture usage](../../../../scripts/ui-review/README.md) · [Verified Windows execution](../../../../CONTRIBUTING.md#checked-windows-execution)

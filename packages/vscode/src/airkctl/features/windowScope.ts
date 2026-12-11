@@ -183,7 +183,7 @@ interface Active {
 }
 export type WorkspaceDefaultChange = { readonly kind: 'apply'; readonly scope: AgentDefaultScope } | { readonly kind: 'clear' };
 /** Only explicit Search scope Apply or Clear carries a workspace default change. */
-export type ScopeSelectionChange = WorkspaceDefaultChange | { readonly kind: 'transient' | 'automatic' | 'restore' };
+export type ScopeSelectionChange = WorkspaceDefaultChange | { readonly kind: 'transient' | 'management' | 'automatic' | 'restore' };
 /** `resolved`: the index sets were derived from picked indexes, so they are derived again on restore.
  * `union` (U104): `project_ids`/`index_ids` are the checked sets and indexes, granted as a union;
  * without it (earlier records, Recommendations and agent drafts) the checked indexes narrow the sets. */
@@ -191,7 +191,7 @@ interface Remembered { installId?: string; namespace: string; project_ids: strin
 interface GrantOptions { readonly chosenProjectIds: readonly string[]; readonly chosenIndexIds: readonly string[]; readonly label: string;
     readonly remember?: Omit<Remembered, 'namespace'>; readonly auto?: { readonly folder: string; readonly index: CoveringScope['index'] };
     readonly agent: AgentDefaultScope; readonly kind: GrantKind; readonly check?: () => void }
-type GrantKind = 'apply' | 'transient' | 'automatic' | 'restore';
+type GrantKind = 'apply' | 'transient' | 'management' | 'automatic' | 'restore';
 type Mode = 'union' | 'exact';
 const sameSet = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every(item => right.includes(item));
 
@@ -233,6 +233,7 @@ export class WindowScope {
     private choices?: SearchScopeChoices;
     private current?: Active;
     private stale = false;
+    private managementRelease?: string | true;
     private reads = 0;
     private restoring?: Promise<void>;
     private resuming?: Promise<boolean>;
@@ -472,8 +473,7 @@ export class WindowScope {
         return this.searchScopeChoices()!;
     }
 
-    /** Management takes an exact selection at its reviewed revision. The Explorer keeps
-     * its U104 union and can create a visible set for an index with no set. */
+    /** The Explorer keeps its U104 union and can create a visible set for an index with no set. */
     async applySearchScope(selection: Record<string, unknown>, reviewed?: { namespace: string; revision: number }): Promise<Record<string, unknown>> {
         this.require();
         const project_ids = ids(selection.project_ids, 'prj_'), index_ids = ids(selection.index_ids, 'idx_');
@@ -485,8 +485,35 @@ export class WindowScope {
         if (!project_ids.length && !index_ids.length) { await this.clearSearchScope(); return { status: 'scope_released' }; }
         if (choices?.namespace === undefined || choices.revision === undefined) { throw new WindowScopeError('search_scope_choices_required', 'Load the search choices first.'); }
         const result = await this.grantChoice(choices.namespace, choices.revision, project_ids, index_ids, reviewed ? 'exact' : 'union', !reviewed, 'apply');
+        this.managementRelease = undefined;
         await this.store.update(WINDOW_SCOPE_CLEARED_KEY, undefined);
         return result;
+    }
+
+    /** Apply or release only the live window grant at the catalog revision reviewed in Management. */
+    async applyManagementSelection(selection: Record<string, unknown>, reviewed: { namespace: string; revision: number }): Promise<Record<string, unknown>> {
+        this.require();
+        const projects = ids(selection.project_ids, 'prj_'), indexes = ids(selection.index_ids, 'idx_');
+        await this.settled();
+        await this.restoring;
+        const installation = this.installId() ?? true;
+        const check = () => {
+            if ((this.installId() ?? true) !== installation || this.choices?.namespace !== reviewed.namespace || this.choices.revision !== reviewed.revision) {
+                throw new WindowScopeError('catalog_revision_changed_refresh', SCOPE_OUT_OF_DATE);
+            }
+        };
+        check();
+        if (projects.length || indexes.length) {
+            const result = await this.grantChoice(reviewed.namespace, reviewed.revision, projects, indexes, 'exact', false, 'management');
+            this.managementRelease = undefined;
+            return result;
+        }
+        await this.releaseScope(check);
+        this.managementRelease = installation;
+        this.route = { state: 'cleared' };
+        this.changed();
+        this.selectionChanged({ kind: 'management' });
+        return { status: 'scope_released' };
     }
 
     /** (U104) Save the checked indexes and the members of the checked index sets as a new named index set. */
@@ -573,6 +600,7 @@ export class WindowScope {
     async clearSearchScope(): Promise<void> {
         await this.settled();
         await this.releaseScope();
+        this.managementRelease = undefined;
         await this.store.update(WINDOW_SCOPE_KEY, undefined);
         await this.store.update(WINDOW_SCOPE_CLEARED_KEY, this.installId() ?? true);
         if (this.route) { this.route = { state: 'cleared' }; }
@@ -707,12 +735,17 @@ export class WindowScope {
         if (JSON.stringify(route) === JSON.stringify(this.route)) { return; }
         this.route = route; this.changed();
     }
+    private scopeCleared(): boolean {
+        const installation = this.installId() ?? true;
+        return this.managementRelease === installation || this.store.get(WINDOW_SCOPE_CLEARED_KEY) === installation;
+    }
+
     private async resolveDefault(folder: string, ticket: number): Promise<void> {
         const live = () => ticket === this.defaultTicket && folder === this.routeFolder && this.available();
         const check = () => { if (!live()) { throw new WindowScopeError('request_superseded', 'A newer window scope replaced this resolution.'); } };
         if (!live()) { return; }
         if (this.current && !this.current.auto) { this.setRoute({ state: 'scope', automatic: false }); return; }
-        if (this.store.get(WINDOW_SCOPE_CLEARED_KEY) === (this.installId() ?? true)) { this.setRoute({ state: 'cleared' }); return; }
+        if (this.scopeCleared()) { this.setRoute({ state: 'cleared' }); return; }
         if (!this.current && remembered(this.store.get(WINDOW_SCOPE_KEY))) {
             await this.restore();
             if (!live()) { return; }
@@ -747,14 +780,14 @@ export class WindowScope {
             }
             // A scope the user applied or cleared during resolution takes precedence.
             if (this.current && !this.current.auto) { this.setRoute({ state: 'scope', automatic: false }); return; }
-            if (this.store.get(WINDOW_SCOPE_CLEARED_KEY) === (this.installId() ?? true)) { this.setRoute({ state: 'cleared' }); return; }
+            if (this.scopeCleared()) { this.setRoute({ state: 'cleared' }); return; }
             await this.grant(selection.namespace, selection.expected_catalog_revision, selection.project_ids, selection.index_ids,
                 { chosenProjectIds: [], chosenIndexIds: [index.id], label: index.name, auto: { folder, index },
                     agent: { index_ids: [index.id], project_ids: [] }, kind: 'automatic', check });
             check();
             this.setRoute({ state: 'scope', automatic: true, indexId: index.id, indexName: index.name });
         } catch (error) {
-            if (!live() || this.current && !this.current.auto || this.store.get(WINDOW_SCOPE_CLEARED_KEY) === (this.installId() ?? true)) return;
+            if (!live() || this.current && !this.current.auto || this.scopeCleared()) return;
             const code = error instanceof WindowScopeError ? error.code : 'scope_resolution_failed';
             const message = error instanceof Error ? error.message : String(error);
             const uncovered = error instanceof WindowScopeError ? error.nativeResponse?.uncovered_index : undefined;
@@ -817,9 +850,9 @@ export class WindowScope {
 
     /** Apply the remembered choice again after reading the catalog at its current revision. */
     restore(): Promise<void> {
-        if (this.current || !this.available()) { return Promise.resolve(); }
-        const saved = remembered(this.store.get(WINDOW_SCOPE_KEY));
         const installId = this.installId();
+        if (this.current || !this.available() || this.managementRelease === (installId ?? true)) { return Promise.resolve(); }
+        const saved = remembered(this.store.get(WINDOW_SCOPE_KEY));
         if (!saved || (saved.installId !== undefined && installId !== saved.installId)) { return Promise.resolve(); }
         this.restoring ??= (async () => {
             try {

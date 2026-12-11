@@ -12,6 +12,7 @@ import {
 import { scoringStatusLines } from '../scoringPresentation';
 import { managementHtml } from '../management/webview';
 import { settingsApplyInput } from '../airkctl/agents/management';
+import { parseAdminUiRequest } from '../adminUiContract';
 
 const observation = (id: string, operation: string): NativeObservation => ({
     id, screen: 'jobs', operation, input: { query: id }, output: { jobs: [{ id }], continuation: { after: id }, coverage: 'complete' },
@@ -23,7 +24,7 @@ const state = (observations: readonly NativeObservation[]): Pick<ManagementState
 });
 
 test('management destinations expose their reviewed operation groups', () => {
-    assert.deepEqual(MANAGEMENT_SCREENS.map(screen => screen.id), ['indexes', 'jobs', 'service', 'workspace', 'agents', 'records', 'scoring', 'help']);
+    assert.deepEqual(MANAGEMENT_SCREENS.map(screen => screen.id), ['indexes', 'jobs', 'service', 'workspace', 'agents', 'records', 'scoring']);
     assert.equal(new Set(MANAGEMENT_SCREENS.map(screen => screen.title)).size, MANAGEMENT_SCREENS.length);
     assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.index_setup_apply'));
     assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.source_resolve'));
@@ -35,14 +36,23 @@ test('management destinations expose their reviewed operation groups', () => {
 });
 
 test('management messages preserve exact inputs and reject unreviewed shapes', () => {
-    assert.deepEqual(parseManagementMessage({ type: 'native', operation: 'catalog.page', body: { catalog_page: { request: { limit: 32 } } } }),
-        { type: 'native', operation: 'catalog.page', body: { catalog_page: { request: { limit: 32 } } } });
+    const body = { catalog_page: { request: { limit: 32 } } };
+    const request = { v: 1, type: 'admin.call', epoch: 1, requestId: 'management-test-1', operation: 'catalog.page', payload: { body } };
+    assert.deepEqual(parseAdminUiRequest(request), request);
+    assert.equal(parseManagementMessage({ type: 'native', operation: 'catalog.page', body }), undefined);
     assert.equal(parseManagementMessage({ type: 'native', operation: 'catalog.page', body: {}, extra: true }), undefined);
     assert.equal(parseManagementMessage({ type: 'record-settings', recordClass: 'conversation', expectedRevision: 'revision-4' }), undefined);
     const scope = { type: 'workspace', indexIds: ['idx_0123456789abcdef0123456789abcdef'], projectIds: [] };
     const reviewed = { namespace: 'ab'.repeat(16), revision: 4 };
     assert.deepEqual(parseManagementMessage({ ...scope, reviewed }), { ...scope, reviewed });
     assert.equal(parseManagementMessage(scope), undefined);
+    assert.equal(parseManagementMessage({ ...scope, reviewed, extra: true }), undefined);
+    assert.equal(parseManagementMessage({ ...scope, reviewed: { ...reviewed, extra: true } }), undefined);
+    assert.equal(parseManagementMessage({ type: 'screen', screen: 'workspace', enabled: true }), undefined);
+    assert.equal(parseManagementMessage({ type: 'record-settings', recordClass: 'conversation', expectedRevision: 'absent',
+        capture: 'outline', enabled: false }), undefined);
+    assert.equal(parseManagementMessage({ type: 'record-disclosure', enabled: true, screen: 'records' }), undefined);
+    assert.equal(parseManagementMessage({ type: 'save', selected: [], setting: 'search' }), undefined);
     assert.equal(parseManagementMessage({ ...scope, reviewed: { ...reviewed, revision: -1 } }), undefined);
     assert.equal(parseManagementMessage({ type: 'agent-connect', client: 'gemini', project: 'C:\\repo' }), undefined);
     assert.deepEqual(parseManagementMessage({ type: 'record-disclosure', enabled: true }), { type: 'record-disclosure', enabled: true });
@@ -115,8 +125,9 @@ test('agent management keeps explicit probing and exact settings requests on the
         changes: [{ key: 'trace.label', value: 'Q&A' }],
     };
     const body = { agent_settings_apply: { request } };
-    assert.deepEqual(parseManagementMessage({ type: 'native', operation: 'agents.settings_apply', body }),
-        { type: 'native', operation: 'agents.settings_apply', body });
+    const message = { v: 1, type: 'admin.call', epoch: 1, requestId: 'management-test-2', operation: 'agents.settings_apply', payload: { body } };
+    assert.deepEqual(parseAdminUiRequest(message), message);
+    assert.equal(parseManagementMessage({ type: 'native', operation: 'agents.settings_apply', body }), undefined);
     assert.equal(settingsApplyInput(body), JSON.stringify(request));
     assert.throws(() => settingsApplyInput({ agent_settings_apply: { request, another: {} } }));
     assert.throws(() => settingsApplyInput({ agent_settings_apply: { request: { ...request, expected_revision: '' } } }));
@@ -184,14 +195,16 @@ test('management HTML is an accessible, self-contained IDE view', () => {
     assert.match(html, /Skip to management screen/);
     assert.match(html, /@media \(forced-colors: active\)/);
     assert.match(html, /aria-live="polite"/);
-    assert.match(html, /Copy or save…/);
+    assert.match(html, /Copy or save the public observations/);
     assert.match(html, /<header class="wk-title-bar">[\s\S]*?AIRK Management[\s\S]*?class="airk-appearance-toggle" type="button" role="switch" aria-label="Dark appearance" aria-checked="true"[\s\S]*?Dark<\/button>[\s\S]*?<\/header>/);
     assert.match(html, /Content-Security-Policy/);
     assert.doesNotMatch(html, /https:\/\//);
     assert.match(html, /record-disclosure/);
-    assert.match(html, /Search bundled guides/);
-    assert.match(html, /Feedback and issue reporting/);
-    assert.match(html, /type: 'feedback'/);
+    assert.match(html, /open-guides/);
+    const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
+    assert.doesNotMatch(markup, /Help topic|Native Help|Run an exact native management operation|Complete native results/);
+    assert.match(html, /Technical details/);
+    assert.match(html, /renderManagement/);
 });
 
 test('Management applies the confirmed narrowing, clear and external WindowScope change to the choices it sends to the webview', async () => {

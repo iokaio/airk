@@ -61,7 +61,7 @@ const warmed = { version: '1.9.0', health: 'ok', index_state: 'available', publi
 
 /** The rendered status of one index: its state and each field's text and value. */
 const shown = index => `(() => {
-  const status = document.querySelector('.catalog-list li.item .index-status[data-index-id="${index}"]');
+  const status = document.querySelector('li.item .index-status[data-index-id="${index}"]');
   if (!status) return null;
   const field = name => { const node = status.querySelector('[data-field="' + name + '"]');
     return node ? { text: node.textContent, value: node.getAttribute('data-value') } : null; };
@@ -69,6 +69,13 @@ const shown = index => `(() => {
     files: field('files'), semantic: field('semantic'), reason: field('reason')?.text ?? null,
     item: status.closest('li.item').querySelector('strong')?.textContent ?? null };
 })()`;
+
+const tableStatus = index => `document.querySelector('.catalog-list table [data-index-id="${index}"]')?.textContent`;
+const openStatus = async (browser, index, name) => {
+  const selector = `.catalog-list table tr:has([data-index-id="${index}"]) button`;
+  await clickButton(browser, name, selector);
+  await until(browser, `(${shown(index)}) !== null && (${shown(index)}).state !== 'pending'`, 'selected index status');
+};
 
 async function until(browser, expression, label) {
   const deadline = Date.now() + 20_000;
@@ -133,37 +140,138 @@ async function withStatusPage(t, answer, exercise) {
   }
 }
 
-test('a previous-engine index starts one replacement only after its Reindex button is pressed', edge, async t => {
+test('index settings show the observed value and clear it when the selected setting changes', edge, async t => {
+  const requests = [];
+  const answer = (operation, input) => {
+    if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
+    if (operation === 'catalog.page') return { page: { namespace, revision: 7, continuation: null,
+      items: input.catalog_page.request.kind === 'indexes' ? [rows[0]] : [] } };
+    if (operation === 'catalog.detail') return { detail: { namespace, revision: 7, item: rows[0] } };
+    if (operation === 'indexes.status') return tool(ready);
+    if (operation === 'usage.document') {
+      requests.push(input);
+      const document = input.usage_document.read.settings.view === 'roots'
+        ? { primary_root: 'C:/Fictional/Atlas', configured: {}, indexed: {}, generation: 8, pending_index: false }
+        : { file_bytes: 0, files: 150 };
+      return { status: 'usage_document', document };
+    }
+    return {};
+  };
+  await withStatusPage(t, answer, async browser => {
+    await openStatus(browser, READY, 'ready-index');
+    await clickButton(browser, 'Settings');
+    await clickButton(browser, 'Check settings');
+    await until(browser, 'document.querySelector(\'[aria-label="Source folders for ready-index"]\') !== null', 'source observation');
+    const fact = label => '[...document.querySelectorAll("dt")].find(node => node.textContent === ' + JSON.stringify(label) + ')?.nextElementSibling.textContent';
+    assert.equal(await browser.evaluate(fact('Primary folder')), 'C:/Fictional/Atlas');
+    assert.equal(await browser.evaluate(fact('Indexed version')), '8');
+    await browser.evaluate(`{ const field = [...document.querySelectorAll('label')].find(node => node.textContent.startsWith('Setting to check')).querySelector('select');
+      field.value = 'scan_limits'; field.dispatchEvent(new Event('change', { bubbles: true })); }`);
+    assert.equal(await browser.evaluate(fact('Indexed version')), undefined);
+    await clickButton(browser, 'Check settings');
+    await until(browser, fact('Per-file limit') + ' === "0 bytes"', 'observed zero byte limit');
+    assert.equal(await browser.evaluate(fact('Total file size limit')), 'Not reported');
+    assert.equal(await browser.evaluate(fact('Files allowed')), '150');
+    assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="File scan limits for ready-index"]\').nextElementSibling.open'), false);
+    assert.deepEqual(requests, ['roots', 'scan_limits'].map(view => ({
+      usage_document: { project: '5c'.repeat(32), read: { settings: { view } } },
+    })));
+  });
+});
+
+test('legacy index labels use their source folder in the list, filter and details', edge, async t => {
+  const nativeName = '4a'.repeat(32);
+  const legacy = row(READY, nativeName, 'Field notes');
+  legacy.value.backing.binding = nativeName;
+  const answer = (operation, input) => {
+    if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
+    if (operation === 'catalog.page') return { page: { namespace, revision: 7, continuation: null,
+      items: input.catalog_page.request.kind === 'indexes' ? [legacy] : [] } };
+    if (operation === 'catalog.detail') return { detail: { namespace, revision: 7, item: legacy } };
+    if (operation === 'indexes.status') return tool(ready);
+    return {};
+  };
+  await withStatusPage(t, answer, async browser => {
+    await until(browser, `${tableStatus(READY)} === 'Ready'`, 'legacy index list');
+    await browser.evaluate(`{ const search = document.querySelector('input[type="search"]'); search.value = 'field notes';
+      search.dispatchEvent(new Event('input', { bubbles: true })); }`);
+    await openStatus(browser, READY, 'Field notes');
+    assert.equal((await browser.evaluate(shown(READY))).item, 'Field notes');
+    await until(browser, 'document.querySelector(".make-readable strong")?.textContent === "Field notes"', 'named Make readable target');
+    const details = '[...document.querySelectorAll("main details.airk-technical-details")].find(node => '
+      + 'node.querySelector("pre")?.textContent.includes(' + JSON.stringify(nativeName) + '))';
+    await until(browser, '!!(' + details + ')', 'retained original index observation');
+    assert.equal(await browser.evaluate('(' + details + ').open'), false);
+    const visible = await browser.evaluate(`(() => {
+      const walker = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
+      const output = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        const closed = parent?.closest('details:not([open])');
+        if (!parent || parent.closest('[hidden]') || (closed && !closed.querySelector(':scope > summary')?.contains(parent))) continue;
+        const range = document.createRange();
+        range.selectNode(node);
+        if (range.getClientRects().length && getComputedStyle(parent).visibility === 'visible') output.push(node.textContent);
+      }
+      return output.join(' ');
+    })()`);
+    assert.equal(visible.includes(nativeName), false, visible);
+    await browser.evaluate('(' + details + ').querySelector("summary").click()');
+    assert.equal(await browser.evaluate('(' + details + ').open'), true);
+    assert.ok((await browser.evaluate('(' + details + ').querySelector("pre").textContent')).includes(nativeName));
+  });
+});
+
+test('a previous-engine index starts one replacement only after its named rebuild review is confirmed', edge, async t => {
   const message = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
   const binding = '6d'.repeat(32);
   const affected = row(REFUSED, 'retained index', 'old');
   affected.value.backing.binding = binding;
   const queued = [];
+  const rebuildJob = '46'.repeat(32);
+  const job = { id: rebuildJob, project: binding, kind: 'rebuild', state: 'pending' };
   const answer = (operation, input) => {
     if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
     if (operation === 'catalog.page') return { page: { namespace, revision: 7, continuation: null,
       items: input.catalog_page.request.kind === 'indexes' ? [rows[0], affected] : [] } };
-    if (operation === 'catalog.detail') return { detail: { namespace, revision: 7, item: rows[0] } };
+    if (operation === 'catalog.detail') return { detail: { namespace, revision: 7, item: input.catalog_detail.entity.id === READY ? rows[0] : affected } };
     if (operation === 'indexes.status') return input.index_id === READY ? tool(ready) :
       tool({ ...failed, index_error: { code: 'vector_engine_reindex_required', collection: 'local', expected_engine: 'candle-cpu',
       indexed_revision: 'airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476', retryable: false, action: 'reindex', message } });
-    if (operation === 'jobs.enqueue') queued.push(input);
+    if (operation === 'jobs.enqueue') {
+      queued.push(input);
+      return { status: 'job', job: input.enqueue.kind === 'rebuild' ? job
+        : { id: '48'.repeat(32), project: input.enqueue.project, kind: 'index', state: 'pending' } };
+    }
+    if (operation === 'jobs.get' && input.job.id === rebuildJob) return { status: 'job', job };
     return {};
   };
   await withStatusPage(t, answer, async browser => {
-    const actions = index => `[...document.querySelectorAll('.index-status[data-index-id="${index}"] button')].filter(button => button.textContent === 'Reindex')`;
-    await until(browser, `(${shown(REFUSED)})?.reason === ${JSON.stringify(message)} && ${actions(REFUSED)}.length === 1`, 'retained index');
-    assert.equal(await browser.evaluate(`${actions(READY)}.length`), 0);
+    await until(browser, `${tableStatus(REFUSED)} === 'Rebuild required'`, 'retained index row');
+    assert.equal(await browser.evaluate(tableStatus(READY)), 'Ready');
     assert.deepEqual(queued, []);
-    await browser.evaluate(`${actions(REFUSED)}[0].click()`);
-    await until(browser, `document.querySelector('.index-status[data-index-id="${REFUSED}"] pre') !== null`, 'rebuild receipt');
+    await openStatus(browser, REFUSED, 'retained index');
+    await until(browser, `(${shown(REFUSED)})?.reason === 'Rebuild retained index to search it again.'`, 'rebuild explanation');
+    assert.equal(await browser.evaluate(`document.querySelector('.index-status[data-index-id="${REFUSED}"] details').open`), false);
+    await clickButton(browser, 'Review rebuild');
+    assert.deepEqual(queued, []);
+    await clickButton(browser, 'Rebuild retained index');
+    await until(browser, `document.querySelector('.index-status[data-index-id="${REFUSED}"] .airk-outcome')?.textContent.includes('Rebuild queued')`, 'rebuild result');
+    assert.equal(await browser.evaluate(`document.querySelector('.index-status[data-index-id="${REFUSED}"] .airk-outcome details').open`), false);
     assert.deepEqual(queued, [{ enqueue: { project: binding, kind: 'rebuild' } }]);
+    await clickButton(browser, 'View job');
+    await browser.observed('document.querySelector("main")?.innerText.includes("Rebuild · retained index")');
+    assert.equal(await browser.evaluate('location.hash'), '#activity?job=' + rebuildJob);
+    await browser.evaluate('history.back()');
+    await until(browser, `${tableStatus(READY)} === 'Ready'`, 'return to the index library');
 
-    await clickButton(browser, 'Open', '.catalog-list li.item:first-child button');
+    await openStatus(browser, READY, 'ready-index');
     await browser.observed("[...document.querySelectorAll('button')].some(button => button.textContent === 'Settings')");
     await clickButton(browser, 'Settings');
-    await clickButton(browser, 'Queue reindex');
-    await browser.observed("document.querySelector('section details summary') && [...document.querySelectorAll('summary')].some(node => node.textContent === 'Original request and response')");
+    await clickButton(browser, 'Update the index\u2026');
+    assert.equal(queued.length, 1);
+    await clickButton(browser, 'Update the index');
+    await browser.observed("document.querySelector('section .airk-technical-details') !== null");
     assert.deepEqual(queued, [
       { enqueue: { project: binding, kind: 'rebuild' } },
       { enqueue: { project: rows[0].value.backing.binding, kind: 'index' } },
@@ -178,6 +286,7 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
     if (operation === 'catalog.page') {
       return { page: { namespace, revision: 7, continuation: null, items: body.catalog_page.request.kind === 'indexes' ? rows : [] } };
     }
+    if (operation === 'catalog.detail') return { detail: { namespace, revision: 7, item: rows.find(row => row.value.id === body.catalog_detail.entity.id) } };
     if (operation !== 'indexes.status') return {};
     switch (body.index_id) {
       case READY: return tool(ready);
@@ -191,41 +300,49 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
     }
   };
   await withStatusPage(t, answer, async (browser, calls, widest) => {
-    const settled = index => `(${shown(index)})?.state !== 'pending' && (${shown(index)}) !== null`;
-    for (const index of [READY, INDEXING, FAILED, STARTING, REFUSED]) await until(browser, settled(index), 'status of ' + index);
+    const expected = [[READY, 'Ready'], [INDEXING, 'Indexing'], [FAILED, 'Failed'], [STARTING, 'Service starting'], [REFUSED, 'Status unavailable']];
+    for (const [index, state] of expected) await until(browser, `${tableStatus(index)} === ${JSON.stringify(state)}`, 'status of ' + index);
 
+    await openStatus(browser, READY, 'ready-index');
     assert.deepEqual(await browser.evaluate(shown(READY)), { item: 'ready-index', state: 'ready', readiness: 'Ready',
       files: { text: 'Files: 1,441', value: '1441' },
       semantic: { text: 'Semantic: Semantic coverage ready · 1,441 of 1,441 selected files · 20,250 vectors', value: 'ready' },
       reason: null });
+    await openStatus(browser, INDEXING, 'indexing-index');
     assert.deepEqual(await browser.evaluate(shown(INDEXING)), { item: 'indexing-index', state: 'indexing', readiness: 'Indexing',
       files: { text: 'Files: 312', value: '312' },
       semantic: { text: 'Semantic: Semantic coverage is partial · 140 of 312 selected files · 1,900 vectors', value: 'partial' },
       reason: 'Saved source changes are being indexed. Counts describe the published snapshot.' });
+    await openStatus(browser, FAILED, 'failed-index');
     assert.deepEqual(await browser.evaluate(shown(FAILED)), { item: 'failed-index', state: 'failed', readiness: 'Failed',
       files: { text: 'Files: not reported', value: '' },
       semantic: { text: 'Semantic: Semantic status unknown', value: 'unknown' },
-      reason: 'The index is not readable: index_open_failed — The published snapshot could not be opened.' });
+      reason: 'AIRK could not open the published index. Check Service and recovery before trying again.' });
     // Decision 84: a starting service shows its state and message, with no file or semantic field at all.
+    await openStatus(browser, STARTING, 'starting-index');
     assert.deepEqual(await browser.evaluate(shown(STARTING)), { item: 'starting-index', state: 'starting',
       readiness: 'Service starting', files: null, semantic: null,
-      reason: 'The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.' });
+      reason: 'AIRK Service is starting. Check index status again shortly.' });
+    await openStatus(browser, REFUSED, 'refused-index');
     assert.deepEqual(await browser.evaluate(shown(REFUSED)), { item: 'refused-index', state: 'unavailable',
       readiness: 'Status unavailable', files: null, semantic: null,
-      reason: 'The status read was refused: scoped_read_unavailable.' });
+      reason: 'The selected action is unavailable for this folder or permission. Review which folders this connection can access.' });
     // Folder names such as 9001 and 4242 are on the page, but never as a count.
     assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('C:\\\\fixture\\\\9001')"), true);
-    assert.deepEqual(await browser.evaluate("[...document.querySelectorAll('.index-status [data-field=\"files\"]')].map(node => node.getAttribute('data-value'))"),
-      ['1441', '312', '']);
+    const listCounts = await browser.evaluate("[...document.querySelectorAll('.catalog-list table tbody tr')].map(row => row.cells[3].textContent)");
+    assert.deepEqual(listCounts, ['1,441', '312', '—', '—', '—', '—']);
     // A retired index is listed without a status read.
-    assert.equal(await browser.evaluate(`[...document.querySelectorAll('.catalog-list li.item')].some(item => item.textContent.includes('${RETIRED}'))`), true);
+    assert.equal(await browser.evaluate(tableStatus(RETIRED)), 'Retired');
+    assert.equal(await browser.evaluate(`document.querySelector('main').innerText.includes('${RETIRED}')`), false);
     assert.equal(await browser.evaluate(shown(RETIRED)), null);
     assert.deepEqual(calls.slice(0, 5), [READY, INDEXING, FAILED, STARTING, REFUSED].map(index => ({ index_id: index })));
     assert.equal(widest(), 1, 'status reads overlapped');
 
     // The starting row is read again on its own and then shows the observed index.
     warm = true;
+    await openStatus(browser, STARTING, 'starting-index');
     await until(browser, `(${shown(STARTING)})?.state === 'ready'`, 'the warmed service status');
+    await openStatus(browser, STARTING, 'starting-index');
     assert.deepEqual(await browser.evaluate(shown(STARTING)), { item: 'starting-index', state: 'ready', readiness: 'Ready',
       files: { text: 'Files: 58', value: '58' },
       semantic: { text: 'Semantic: Vector search is turned off · 0 vectors', value: 'disabled' }, reason: null });
@@ -234,25 +351,26 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
     // Check status reads that one index again and replaces the refusal.
     refuse = false;
     const before = calls.length;
+    await openStatus(browser, REFUSED, 'refused-index');
     await browser.evaluate(`[...document.querySelectorAll('.index-status[data-index-id="${REFUSED}"] button')].find(button => !button.closest('[hidden]') && button.textContent.trim() === 'Check status').click(); true`);
     await until(browser, `(${shown(REFUSED)})?.state === 'ready'`, 'the refreshed status');
     assert.deepEqual(calls.slice(before), [{ index_id: REFUSED }]);
     assert.deepEqual((await browser.evaluate(shown(REFUSED))).files, { text: 'Files: 1,441', value: '1441' });
 
     // The complete native result stays available beside the summary.
+    await openStatus(browser, INDEXING, 'indexing-index');
     await browser.evaluate(`(() => { const details = document.querySelector('.index-status[data-index-id="${INDEXING}"] details'); details.open = true; details.dispatchEvent(new Event('toggle')); return true; })()`);
     await until(browser, `document.querySelector('.index-status[data-index-id="${INDEXING}"] details pre')?.textContent.includes('"indexed_vectors": 1900')`, 'the complete status result');
     assert.equal(widest(), 1, 'status reads overlapped');
   });
 });
 
-const clickButton = (browser, label, selector = 'button') => browser.evaluate(`(() => {
-  const button = [...document.querySelectorAll(${JSON.stringify(selector)})]
-    .find(button => !button.closest('[hidden]') && button.textContent.trim() === ${JSON.stringify(label)} && !button.disabled);
-  if (!button) throw Error('Button not ready: ' + ${JSON.stringify(label)});
-  button.click();
-  return true;
-})()`);
+const clickButton = async (browser, label, selector = 'button') => {
+  const target = `[...document.querySelectorAll(${JSON.stringify(selector)})]
+    .find(button => !button.closest('[hidden]') && button.textContent.trim() === ${JSON.stringify(label)} && !button.disabled)`;
+  await browser.observed(`!!(${target})`);
+  await browser.evaluate(`(${target}).click()`);
+};
 
 test('retiring an open index does not send status reads for the selected tombstone', edge, async t => {
   let retired = false;
@@ -280,13 +398,13 @@ test('retiring an open index does not send status reads for the selected tombsto
     }
   };
   await withStatusPage(t, answer, async (browser, calls) => {
-    await until(browser, `(${shown(INDEXING)})?.state === 'indexing'`, 'initial index statuses');
+    await until(browser, `${tableStatus(INDEXING)} === 'Indexing'`, 'initial index statuses');
     assert.deepEqual(calls, [{ index_id: READY }, { index_id: INDEXING }]);
 
-    await clickButton(browser, 'Open', '.catalog-list li.item:first-child button');
+    await openStatus(browser, READY, 'ready-index');
     await until(browser, "[...document.querySelectorAll('button')].some(button => button.textContent === 'Maintenance')", 'index details');
     await clickButton(browser, 'Maintenance');
-    await clickButton(browser, 'Read retirement evidence');
+    await clickButton(browser, 'Check what will change');
     await until(browser, "[...document.querySelectorAll('button')].some(button => button.textContent === 'Review retirement' && !button.disabled)", 'retirement evidence');
     await clickButton(browser, 'Review retirement');
     await until(browser, "!!document.querySelector('form.confirm input')", 'reviewed retirement');
@@ -298,7 +416,7 @@ test('retiring an open index does not send status reads for the selected tombsto
     })()`);
     await clickButton(browser, 'Retire index', 'form.confirm button');
     await until(browser, "document.querySelector('main').textContent.includes('This index is retired')", 'retirement details');
-    await until(browser, `(${shown(INDEXING)})?.state === 'indexing'`, 'refreshed live status');
+    await until(browser, `${tableStatus(INDEXING)} === 'Indexing'`, 'refreshed live status');
     assert.equal(await browser.evaluate(shown(READY)), null);
     assert.deepEqual(readsAfterRetirement, [{ index_id: INDEXING }]);
   });
@@ -329,7 +447,7 @@ test('opening a member outside the loaded page waits for live index details befo
   };
   await withStatusPage(t, answer, async (browser, calls) => {
     try {
-      await until(browser, `(${shown(READY)})?.state === 'ready'`, 'status of the listed index');
+      await until(browser, `${tableStatus(READY)} === 'Ready'`, 'status of the listed index');
       await clickButton(browser, 'Index sets');
       await until(browser, "[...document.querySelectorAll('.catalog-list li.item')].some(row => !row.closest('[hidden]') && row.textContent.includes('Fixture set'))",
         'the index set');

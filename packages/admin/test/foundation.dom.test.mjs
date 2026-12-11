@@ -99,7 +99,7 @@ test('the production Index Library keeps navigation through setup outcomes and t
   const receipt = () => ({
     schema: 1, operation_id: nonce, request: draft.request, request_digest: '9b'.repeat(32),
     index_id: 'idx_' + '47'.repeat(16), source_ids: ['src_' + '18'.repeat(16)],
-    stage: 'reserved', catalog_revision: 13, source_revision: 1, preparation: null, completion: null,
+    stage: 'ready', catalog_revision: 13, source_revision: 1, preparation: null, completion: null,
   });
   const confirmed = state => () => ({
     status: state === 'completed' ? 200 : 202,
@@ -147,7 +147,7 @@ test('the production Index Library keeps navigation through setup outcomes and t
     const toLibrary = async () => {
       await browser.call('Page.navigate', { url: indexPath });
       await browser.observed('document.querySelector("main h1")?.textContent === "Indexes and sources" && '
-        + overview + '?.checkVisibility() && document.querySelector("main")?.innerText.includes("No indexes yet.")');
+        + overview + '?.checkVisibility() && document.querySelector("main")?.innerText.includes("Add your first folder")');
     };
     const captureState = async (scene, target) => {
       if (!captures) return;
@@ -169,28 +169,28 @@ test('the production Index Library keeps navigation through setup outcomes and t
     };
 
     await toLibrary();
-    assert.equal(await browser.evaluate(visibleButton('Create an index') + '.disabled'), false);
+    assert.equal(await browser.evaluate(visibleButton('Add a folder') + '.disabled'), false);
     await captureState('result-empty');
     await returnToOverview();
     for (const [scene, phase, text, reply] of [
-      ['submitted', 'submitted', 'Request sent', confirmed('submitted')],
-      ['accepted', 'accepted', 'Request accepted', confirmed('accepted')],
-      ['completed', 'success', 'Request completed', confirmed('completed')],
+      ['submitted', 'submitted', 'Folder request sent', confirmed('submitted')],
+      ['accepted', 'accepted', 'Indexing request accepted', confirmed('accepted')],
+      ['completed', 'success', 'Folder added', confirmed('completed')],
       ['error', 'error', 'Your account cannot read this location', failure(403, 'folder_not_readable', 'forbidden')],
       ['unknown', 'error', 'Change could not be confirmed', failure(503, 'catalog_index_setup_outcome_unknown', 'unavailable')],
     ]) {
       await toLibrary();
-      await click('Create an index');
-      await fill('Primary root (the folder to index)', source);
+      await click('Add a folder');
+      await fill('Folder to index', source);
       await click('Review setup');
       pending = Promise.withResolvers();
-      await click('Create index');
-      await outcome('loading', 'Adding the folder');
+      await click('Add folder');
+      await outcome('loading', 'Adding Field Notes');
       if (scene === 'submitted') {
         await captureState('result-loading', '.apply > .airk-loading-state');
         await returnToOverview();
         await resumeSetup();
-        await outcome('loading', 'Adding the folder');
+        await outcome('loading', 'Adding Field Notes');
       }
       pending.resolve(typeof reply === 'function' ? reply() : reply);
       await outcome(phase, text);
@@ -208,8 +208,8 @@ test('the production Index Library keeps navigation through setup outcomes and t
       await returnToOverview();
       if (scene === 'unknown') {
         await resumeSetup();
-        await click('Read receipt');
-        await browser.observed('!!document.querySelector(".apply > .airk-outcome-success")');
+        await click('Check original request');
+        await browser.observed('[...document.querySelectorAll(".apply > .airk-outcome-success")].some(node => node.innerText.includes("Original folder request for"))');
         const checked = fixture.requests.findLast(call => call.operation === 'catalog.index_setup_receipt');
         assert.deepEqual(checked.body, { review, method: { catalog_index_setup_receipt: {} } });
       }

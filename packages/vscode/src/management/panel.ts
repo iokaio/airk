@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { scoringStatusLines } from '../explorerSearch';
 import * as vscode from 'vscode';
 import { bindAppearance, currentAppearance } from '../appearance';
 import { randomBytes } from 'node:crypto';
@@ -7,28 +6,21 @@ import { isDeepStrictEqual } from 'node:util';
 import { errorOf, type Airkctl } from '../airkctl/index';
 import { SERVICE_LIFECYCLE, type ServiceLifecycleAction } from '../serviceLifecycle';
 import { readyServiceInstance } from '../airkctl/states';
-import type { AdminIdentity } from '../airkctl/session';
+import { ADMIN_UI_BODY_BYTES, parseAdminUiRequest, type AdminUiObservation, type AdminUiRequest } from '../adminUiContract';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import {
-    MANAGEMENT_VIEW_ID, MANAGEMENT_OPERATIONS, MAX_MANAGEMENT_COPY_BYTES, MUTATING_OPERATIONS, exportManagement, retainedUsageDocument,
-    lifecycleReply, parseManagementMessage, reviewedScoringStatus, type ReviewedLifecycleAction, type ScoringChange, type ManagementExportFormat,
+    MANAGEMENT_VIEW_ID, MAX_MANAGEMENT_COPY_BYTES, exportManagement, retainedUsageDocument,
+    lifecycleReply, parseManagementMessage, reviewedScoringStatus, type ScoringChange, type ManagementExportFormat,
     type ManagementMessage, type IndexFocus, type ManagementScreen, type ManagementState, type NativeObservation,
 } from './contracts';
 import { agentManagementConfirmation, isAgentManagementMessage } from '../airkctl/agents/management';
 import { ManagementNative } from './native';
-import { chooseWorkbenchExport } from '../workbench/export';
-import { manageWorkbenchRecipes } from '../workbenchRecipes';
+import { chooseWorkbenchExport, nativeExportDocument } from '../workbench/export';
+import type { CatalogExportRequest } from './pageState';
+import { manageWorkbenchRecipes, RecipeHandoffError } from '../workbenchRecipes';
 import { managementHtml } from './webview';
 
 type Surface = vscode.WebviewPanel;
-type LifecycleReview = {
-    readonly action: ReviewedLifecycleAction;
-    readonly handle: string;
-    readonly identity: AdminIdentity;
-    readonly input: unknown;
-    submitted: boolean;
-};
-
 export class ManagementController implements vscode.Disposable {
     private readonly native: ManagementNative;
     private readonly workspaceSubscription: vscode.Disposable;
@@ -43,10 +35,10 @@ export class ManagementController implements vscode.Disposable {
     private generation = 0;
     private lifecycleBusy = false;
     private serviceRefreshPending = false;
-    private lifecycleReview?: LifecycleReview;
     private lifecycleStatus?: vscode.Disposable;
     private scoringChangeInProgress = false;
     private recipesInProgress = false;
+    private diagnostics?: vscode.OutputChannel;
     private state: ManagementState = {
         screen: 'indexes', ready: { trusted: vscode.workspace.isTrusted, nativeEnabled: false, service: 'not_observed' }, busy: false,
         observations: [], workspaceChoices: [], workspaceFolders: [],
@@ -62,7 +54,6 @@ export class ManagementController implements vscode.Disposable {
             const changed = next.kind !== service || (currentInstance !== undefined && currentInstance !== instance);
             if (next.kind === 'stopped' || (currentInstance !== undefined && instance !== undefined && currentInstance !== instance)) {
                 this.native.forgetAdminSession();
-                this.discardLifecycleReview();
             }
             if (changed) this.state = { ...this.state, serviceAdmin: undefined };
             service = next.kind;
@@ -78,6 +69,7 @@ export class ManagementController implements vscode.Disposable {
                 this.state={...this.state,focusedIndex:'Unavailable',observations:[],busy:false,error:'The window scope changed. Select the index again in the Workbench.'};
                 this.sendAll();
             } else if (this.state.screen === 'workspace' && this.reconcileWorkspace()) this.sendAll();
+            else if (this.state.screen === 'records' || this.state.screen === 'agents') this.sendAll();
         });
     }
 
@@ -112,8 +104,24 @@ export class ManagementController implements vscode.Disposable {
         const visibility = surface.onDidChangeViewState(refreshVisible);
         const messages = webview.onDidReceiveMessage((input: unknown) => {
             if (appearance.receive(input)) return;
-            const message = parseManagementMessage(input);
-            if (!message) { void vscode.window.showErrorMessage('AIRK Management rejected an invalid or oversized request.'); return; }
+            if (input && typeof input === 'object' && 'type' in input && input.type === 'management.index-status') {
+                void this.indexStatus(webview, input);
+                return;
+            }
+            if (input && typeof input === 'object' && 'type' in input && input.type === 'management.catalog-export') {
+                void this.exportRetainedCatalog(webview, input);
+                return;
+            }
+            let limit: string | undefined;
+            const admin = parseAdminUiRequest(input, () => { limit = 'This request exceeds the ' + ADMIN_UI_BODY_BYTES / 1024 + ' KiB request limit.'; });
+            if (admin) { void this.sharedAdmin(webview, admin); return; }
+            const message = parseManagementMessage(input, guidance => { limit = guidance; });
+            if (!message) {
+                this.reportDiagnostic('Management request', limit ? 'Size limit exceeded' : 'Invalid request');
+                void this.recoverEditor((limit ?? 'AIRK couldn’t use that Management request.')
+                    + ' Reopen Management and try the action again.', 'Reopen Management', this.state.screen, this.focused);
+                return;
+            }
             void this.receive(message);
         });
         const disposed = surface.onDidDispose(() => {
@@ -124,10 +132,61 @@ export class ManagementController implements vscode.Disposable {
         this.send(webview);
     }
 
+    private async indexStatus(webview: vscode.Webview, input: object): Promise<void> {
+        const value = input as { requestId?: unknown; indexId?: unknown };
+        if (typeof value.requestId !== 'string' || !/^management-ui-[0-9]{1,16}$/.test(value.requestId)
+            || typeof value.indexId !== 'string' || !/^idx_[0-9a-f]{32}$/.test(value.indexId)
+            || Object.keys(value).length !== 3 || this.state.screen !== 'indexes' || this.focused) return;
+        const generation = this.generation;
+        const ready = this.native.readiness();
+        if (!ready.trusted || !ready.nativeEnabled || ready.service !== 'ready') return;
+        const result = await this.native.indexStatus(value.indexId);
+        if (!this.disposed && this.surfaces.has(webview)) {
+            if (generation === this.generation) this.recordObservation(result);
+            await webview.postMessage({ type: 'management.admin-result',
+                requestId: value.requestId, ...(generation === this.generation ? { result } : {}) });
+            if (generation === this.generation) this.send(webview);
+        }
+    }
+
+    private async sharedAdmin(webview: vscode.Webview, request: AdminUiRequest): Promise<void> {
+        const screen = this.state.screen, generation = this.generation;
+        const current = () => !this.disposed && !this.focused && this.surfaces.has(webview)
+            && (request.type !== 'admin.call' || screen === this.state.screen && generation === this.generation);
+        if (!current()) return;
+        try {
+            const result = await this.native.requestSharedAdmin(screen, request, current);
+            const observed = request.type === 'admin.call' && result && typeof result === 'object' && 'reply' in result
+                ? this.native.observeSharedAdmin(screen, request, result as AdminUiObservation) : undefined;
+            if (observed) this.recordObservation(observed);
+            if (this.surfaces.has(webview)) {
+                if (observed) this.send(webview);
+                await webview.postMessage({ type: 'management.admin-result', requestId: request.requestId, result });
+            }
+            if (observed && (observed.operation === 'service.stop' || observed.operation === 'service.restart')) {
+                const action = observed.operation === 'service.stop' ? 'stop' : 'restart';
+                const instance = readyServiceInstance(this.airkctl.state);
+                if (instance && lifecycleReply(observed, action, instance).kind === 'accepted') this.followLifecycleStatus(instance);
+            }
+        } catch (failure) {
+            const observed = request.type === 'admin.call' ? this.native.sharedAdminRefusal(screen, request, failure) : undefined;
+            if (observed) this.recordObservation(observed);
+            if (current() && screen === 'service' && observed?.error === 'admin_ui_context_changed') {
+                this.serviceReconnectRequired(observed.error);
+            }
+            if (this.surfaces.has(webview)) {
+                if (observed) this.send(webview);
+                await webview.postMessage({ type: 'management.admin-result', requestId: request.requestId,
+                    result: observed && { refusal: observed.error } });
+            }
+        }
+    }
+
     private nonce(): string { return randomBytes(24).toString('base64url'); }
 
     private async receive(message: ManagementMessage): Promise<void> {
         if (message.type === 'ready') { this.sendAll(); return; }
+        if (message.type === 'open-guides') { await vscode.commands.executeCommand('airk.management2.help'); return; }
         if (this.focused) {
             const target=this.focused, registration=this.native.focusedRegistration(target);
             if (message.type==='focus.return') { await vscode.commands.executeCommand('airk.workbench2.open'); return; }
@@ -140,8 +199,6 @@ export class ManagementController implements vscode.Disposable {
                 const generation=++this.generation;
                 this.state={...this.state,busy:true};this.sendAll();
                 try {
-                    const answer=await vscode.window.showWarningMessage('Run '+operation+' for '+registration.name+'?',{modal:true,detail:JSON.stringify(input)},'Run exact request');
-                    if(answer!=='Run exact request'||this.disposed||generation!==this.generation||this.focused!==target||!this.native.focusedRegistration(target)) return;
                     const observation=await this.native.call('indexes',operation,input);
                     if(!this.disposed && generation===this.generation && this.focused===target && this.native.focusedRegistration(target))
                         this.state={...this.state,observations:[...this.state.observations,observation]};
@@ -149,6 +206,8 @@ export class ManagementController implements vscode.Disposable {
             }
             return;
         }
+        if (message.type === 'open-folder') { if (this.state.screen === 'agents') await vscode.commands.executeCommand('vscode.openFolder'); return; }
+        if (message.type === 'open-workbench') { await vscode.commands.executeCommand('airk.workbench2.open'); return; }
         if (message.type === 'screen') { await this.select(message.screen); return; }
         if (message.type === 'refresh') { await this.read(); return; }
         if (message.type === 'copy') { await this.copy(message.selected, message.format); return; }
@@ -179,26 +238,6 @@ export class ManagementController implements vscode.Disposable {
         if (message.type === 'catalog-watch-status' && this.state.screen === 'indexes') {
             await this.append(this.native.watchStatus(message.project)); return;
         }
-        if (message.type === 'native') {
-            const screen = this.state.screen;
-            if (!(MANAGEMENT_OPERATIONS[screen] as readonly string[]).includes(message.operation)) {
-                void vscode.window.showErrorMessage(`AIRK Management: ${message.operation} is not available on this screen.`); return;
-            }
-            const { operation, body } = message;
-            if (operation === 'service.stop' || operation === 'service.restart') {
-                await this.changeLifecycle(operation === 'service.stop' ? 'stop' : 'restart', operation, body);
-                return;
-            }
-            if (MUTATING_OPERATIONS.has(message.operation)) {
-                const answer = await vscode.window.showWarningMessage(`Run ${message.operation} with the exact displayed JSON request? Its original outcome will be retained; uncertain mutations are never replayed automatically.`, { modal: true }, 'Run exact request');
-                if (answer !== 'Run exact request' || this.disposed || screen !== this.state.screen) {
-                    this.sendAll();
-                    return;
-                }
-            }
-            if (operation === 'agents.settings_apply' && screen !== 'agents') return;
-            await this.append(this.native.call(screen, operation, body)); return;
-        }
         if (message.type === 'workspace') {
             const ready = this.native.readiness();
             if (this.state.screen !== 'workspace' || this.state.busy || this.workspaceApplying || !ready.trusted || !ready.nativeEnabled || ready.service !== 'ready') return;
@@ -213,49 +252,108 @@ export class ManagementController implements vscode.Disposable {
             return;
         }
         if (isAgentManagementMessage(message)) {
+            if (message.type === 'agent-sessions' && (this.state.screen === 'records' || this.state.screen === 'agents')) {
+                const screen = this.state.screen;
+                await this.readRecordActivity(async () => {
+                    if (message.session || message.review) {
+                        return screen === 'agents' ? [await this.native.reviewRecordSession(message, this.state.observations)] : [];
+                    }
+                    const page = await this.native.listRecordSessions(message);
+                    const value = page.output as { sessions?: unknown } | undefined;
+                    const sessions = page.ok && Array.isArray(value?.sessions) ? value.sessions.slice(0, 8) : [];
+                    const summaries = await Promise.all(sessions.flatMap(session => typeof session === 'string' && /^[0-9a-f]{32}$/.test(session)
+                        ? [this.native.runActivity(session, undefined, message.index, true)] : []));
+                    return [page, ...summaries].map(row => ({ ...row, screen }));
+                });
+                return;
+            }
             if (this.state.screen !== 'agents') return;
             const review = agentManagementConfirmation(message);
             if (review && await vscode.window.showWarningMessage(review, { modal: true }, 'Run reviewed action') !== 'Run reviewed action') return;
-            if (!this.disposed && this.state.screen === 'agents') await this.append(this.native.agent(message));
+            if (this.disposed || this.state.screen !== 'agents') return;
+            if (message.type === 'agent-connect' || message.type === 'agent-repair' || message.type === 'agent-disconnect') {
+                if (this.state.busy) return;
+                const generation = this.generation;
+                this.state = { ...this.state, busy: true };
+                this.sendAll();
+                try {
+                    const outcome = await this.append(this.native.agent(message));
+                    if (outcome && outcome.error !== 'session_outcome_unknown' && !this.disposed && this.generation === generation) {
+                        await this.append(this.native.listAgentConnections());
+                    }
+                } finally {
+                    if (!this.disposed && this.generation === generation) {
+                        this.state = { ...this.state, busy: false };
+                        this.sendAll();
+                    }
+                }
+            } else if (!this.state.busy) await this.append(this.native.agent(message));
             return;
         }
         if (message.type === 'run-activity') {
-            if (this.state.screen === 'records') await this.append(this.native.runActivity(message.session, message.cursor));
+            if (this.state.screen === 'records' || this.state.screen === 'agents') {
+                const screen = this.state.screen;
+                await this.readRecordActivity(async () =>
+                    [{ ...await this.native.runActivity(message.session, message.cursor, message.index), screen }]);
+            }
+
             return;
         }
-        if (message.type === 'record-settings') {
-            const answer = await vscode.window.showWarningMessage(`Apply the reviewed ${message.recordClass} record policy at revision ${message.expectedRevision}? A stale revision will be refused.`, { modal: true }, 'Apply exact revision');
-            if (answer === 'Apply exact revision') await this.append(this.native.applyRecordSettings(message.recordClass, message.expectedRevision, message.capture, message.retention));
-        }
-        if (message.type === 'record-disclosure') {
-            const answer = await vscode.window.showWarningMessage(message.enabled
-                ? 'Allow local programs running as this user to read full saved record text? This is an owner-channel policy change.'
-                : 'Restrict saved record full text to the owner channels?', { modal: true }, message.enabled ? 'Allow full text locally' : 'Restrict full text');
-            if (answer) await this.append(this.native.recordDisclosure(message.enabled));
+        if (message.type === 'record-settings' || message.type === 'record-disclosure') {
+            const current = this.native.readiness();
+            if (this.state.screen !== 'records' || this.state.busy || !current.trusted || !current.nativeEnabled || current.service !== 'ready') return;
+            this.state = { ...this.state, busy: true };
+            this.sendAll();
+            await this.append(message.type === 'record-settings'
+                ? this.native.applyRecordSettings(message.recordClass, message.expectedRevision, message.capture, message.retention)
+                : this.native.recordDisclosure(message.enabled));
+            if (!this.disposed && this.state.screen === 'records') await this.read();
+            return;
         }
         if (message.type === 'scoring-setting') { await this.changeScoring(message); return; }
-        if (message.type === 'open-guides') {
-            await vscode.commands.executeCommand('airk.management2.help');
-            return;
-        }
-        if (message.type === 'help') await this.append(this.native.help(message.topic));
     }
 
     private async recipes(): Promise<void> {
         const generation = this.generation;
+        const current = () => !this.disposed && this.state.screen === 'records' && this.generation === generation;
         const active = () => {
             const ready = this.native.readiness();
-            return !this.disposed && this.state.screen === 'records' && this.generation === generation
-                && ready.trusted && ready.nativeEnabled && ready.service === 'ready';
+            return current() && ready.trusted && ready.nativeEnabled && ready.service === 'ready';
         };
         if (!active() || this.recipesInProgress) return;
         this.recipesInProgress = true;
         try {
             await manageWorkbenchRecipes(this.airkctl, this.host, active);
         } catch (error) {
-            if (active()) void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+            if (current()) {
+                const handoff = error instanceof RecipeHandoffError ? error : undefined;
+                this.reportDiagnostic('Saved searches and workflow guides', errorOf(handoff?.cause ?? error));
+                if (handoff?.destination === 'workspace') {
+                    void this.recoverEditor(handoff.message, 'Open Workspaces', 'workspace');
+                } else if (handoff?.destination === 'service') {
+                    void this.recoverEditor(handoff.message, 'Open Service and recovery', 'service');
+                } else {
+                    void this.recoverEditor('AIRK couldn’t open saved searches and workflow guides. Return to Record settings and try again.',
+                        'Open Record settings', 'records');
+                }
+            }
         } finally {
             this.recipesInProgress = false;
+        }
+    }
+
+    private reportDiagnostic(action: string, value: string | { code: string; message: string }): void {
+        this.diagnostics ??= vscode.window.createOutputChannel('AIRK Management');
+        this.diagnostics.appendLine(action + ': ' + (typeof value === 'string' ? value : value.code + ' · ' + value.message));
+    }
+
+    private async recoverEditor(message: string, action: string, screen: ManagementScreen, target?: IndexFocus): Promise<void> {
+        const generation = this.generation;
+        if (await vscode.window.showErrorMessage(message, action) !== action || this.disposed || generation !== this.generation) return;
+        try { await this.open(screen, target); }
+        catch (error) {
+            this.reportDiagnostic('Open Management', errorOf(error));
+            void vscode.window.showErrorMessage('AIRK couldn’t reopen Management. Open AIRK Management from the Command Palette.');
         }
     }
 
@@ -279,6 +377,8 @@ export class ManagementController implements vscode.Disposable {
             return;
         }
         this.scoringChangeInProgress = true;
+        this.state = { ...this.state, scoringApplying: true, scoringChange: undefined };
+        this.sendAll();
         try {
             const receipt = await this.native.changeScoring(message);
             const status = await this.native.scoringStatus();
@@ -286,27 +386,14 @@ export class ManagementController implements vscode.Disposable {
                 // A screen switch must never replay the mutation. Keep its
                 // receipt alongside the fresh status if the scoring screen is still open.
                 if (this.state.screen === 'scoring') {
-                    this.state = { ...this.state, observations: [...this.state.observations, status] };
-                    this.sendAll();
+                    this.state = { ...this.state, observations: [...this.state.observations, status],
+                        scoringChange: { message, receipt } };
                 }
-                if (!receipt.ok) void vscode.window.showErrorMessage(receipt.error ?? 'The scoring change was not confirmed.');
-                else if (this.state.screen !== 'scoring') void vscode.window.showInformationMessage('AIRK Service confirmed the scoring change.');
             }
         } finally {
             this.scoringChangeInProgress = false;
-        }
-    }
-
-    private async changeLifecycle(action: ReviewedLifecycleAction, operation: `service.${ReviewedLifecycleAction}`, body: unknown): Promise<void> {
-        if (this.lifecycleBusy || this.state.busy || this.state.serviceAdmin?.kind !== 'connected') { this.sendAll(); return; }
-        this.lifecycleBusy = true;
-        try {
-            const input = body && typeof body === 'object' ? body as Record<string, unknown> : {};
-            if (Object.hasOwn(input, 'acknowledged')) await this.append(this.native.call('service', operation, body));
-            else if (Object.hasOwn(input, 'prepared') || Object.hasOwn(input, 'recover')) await this.submitLifecycle(action, operation, input);
-            else await this.prepareLifecycle(action, operation, body);
-        } finally {
-            this.finishLifecycle();
+            this.state = { ...this.state, scoringApplying: false };
+            if (!this.disposed) this.sendAll();
         }
     }
 
@@ -315,95 +402,7 @@ export class ManagementController implements vscode.Disposable {
         if (this.serviceRefreshPending && !this.disposed && this.state.screen === 'service') void this.read();
     }
 
-    private async prepareLifecycle(action: ReviewedLifecycleAction, operation: `service.${ReviewedLifecycleAction}`, body: unknown): Promise<void> {
-        const retained = this.lifecycleReview;
-        if (retained && this.native.preparationIdentity(`service.${retained.action}`, retained.handle) === retained.identity) {
-            if (retained.submitted) { this.sendAll(); return; }
-            if (retained.action === action && isDeepStrictEqual(retained.input, body)) {
-                this.showLifecycleReview(retained);
-                return;
-            }
-        }
-        this.state = { ...this.state, lifecycle: { phase: 'preparing', action } };
-        this.sendAll();
-        const observation = await this.native.call('service', operation, body);
-        if (this.disposed) return;
-        this.recordObservation(observation);
-        const result = lifecycleReply(observation, action);
-        const identity = result.kind === 'prepared' ? this.native.preparationIdentity(operation, result.handle) : undefined;
-        if (result.kind === 'prepared' && identity) {
-            this.lifecycleReview = { action, handle: result.handle, identity, input: observation.input, submitted: false };
-            this.showLifecycleReview(this.lifecycleReview);
-        } else {
-            const needsReconnect = observation.error === 'admin_close_unconfirmed' || observation.httpStatus === 401
-                || observation.error === 'admin_ui_context_changed';
-            if (needsReconnect) this.serviceReconnectRequired(observation.error);
-            const outcome = needsReconnect ? 'The service could not prepare ' + SERVICE_LIFECYCLE[action].label + '.'
-                : observation.error ?? 'The service did not return a current lifecycle preparation.';
-            this.lifecycleNotice(action, outcome, true);
-        }
-    }
-
-    private async submitLifecycle(action: ReviewedLifecycleAction, operation: `service.${ReviewedLifecycleAction}`, body: Record<string, unknown>): Promise<void> {
-        const recovering = Object.hasOwn(body, 'recover');
-        const review = this.lifecycleReview;
-        if (!review || review.action !== action || body[recovering ? 'recover' : 'prepared'] !== review.handle
-            || Object.keys(body).length !== 1 || review.submitted !== recovering
-            || this.native.preparationIdentity(operation, review.handle) !== review.identity) {
-            void vscode.window.showErrorMessage('The original lifecycle preparation is unavailable for this action.');
-            this.sendAll();
-            return;
-        }
-        if (!recovering) {
-            const generation = this.generation;
-            const answer = await vscode.window.showWarningMessage(
-                `Apply the reviewed ${SERVICE_LIFECYCLE[action].label} request?`, {
-                    modal: true,
-                    detail: JSON.stringify({ service_instance: review.identity.serviceInstance, operation,
-                        request: review.input, submit: { prepared: review.handle } }, null, 2),
-                }, 'Apply reviewed action');
-            if (answer !== 'Apply reviewed action' || this.disposed || this.state.screen !== 'service'
-                || generation !== this.generation || this.native.preparationIdentity(operation, review.handle) !== review.identity) {
-                this.sendAll();
-                return;
-            }
-        }
-        review.submitted = true;
-        this.state = { ...this.state, lifecycle: { phase: 'pending', action } };
-        this.sendAll();
-        const observation = await this.native.call('service', operation, body);
-        if (this.disposed) return;
-        this.recordObservation(observation);
-        const result = lifecycleReply(observation, action, review.identity.serviceInstance);
-        if (recovering && result.kind === 'prepared' && result.handle === review.handle) {
-            review.submitted = false;
-            this.showLifecycleReview(review);
-            return;
-        }
-        if (result.kind === 'accepted' || result.kind === 'refused') this.lifecycleReview = undefined;
-        const label = SERVICE_LIFECYCLE[action].label;
-        let outcome = result.kind === 'accepted' ? `${label} accepted.` :
-            result.kind === 'refused' ? `${label}: ${observation.error ?? 'Request refused.'}` :
-                `${label} outcome unconfirmed. ${observation.error ?? 'An applied receipt was unavailable.'}`;
-        try { await this.airkctl.check(); }
-        catch (error) { outcome += ` Service status check: ${errorOf(error).message}`; }
-        if (this.disposed) return;
-        this.lifecycleNotice(action, outcome, result.kind !== 'accepted', this.lifecycleReview?.submitted ? review.handle : undefined);
-        if (this.state.screen === 'service') await this.read();
-        if (result.kind === 'accepted') this.followLifecycleStatus(review.identity.serviceInstance);
-    }
-
-    private discardLifecycleReview(): void {
-        this.lifecycleReview = undefined;
-        const lifecycle = this.state.lifecycle;
-        if (lifecycle?.phase === 'review') this.state = { ...this.state, lifecycle: undefined };
-        else if (lifecycle?.phase === 'done' && lifecycle.recover)
-            this.state = { ...this.state, lifecycle: { ...lifecycle, recover: undefined } };
-    }
-
     private serviceReconnectRequired(detail?: string): void {
-        const review = this.lifecycleReview;
-        if (review && this.native.preparationIdentity(`service.${review.action}`, review.handle) !== review.identity) this.discardLifecycleReview();
         this.state = { ...this.state, serviceAdmin: { kind: 'reconnect', detail: detail ?? 'The native Admin health read did not succeed.' } };
     }
 
@@ -428,14 +427,8 @@ export class ManagementController implements vscode.Disposable {
         }
     }
 
-    private showLifecycleReview(review: LifecycleReview): void {
-        this.state = { ...this.state, lifecycle: { phase: 'review', action: review.action,
-            preparation: review.handle, instance: review.identity.serviceInstance, input: review.input } };
-        this.sendAll();
-    }
-
-    private lifecycleNotice(action: ServiceLifecycleAction, outcome: string, failed: boolean, recover?: string): void {
-        this.state = { ...this.state, lifecycle: { phase: 'done', action, failed, outcome, recover }, ready: this.native.readiness() };
+    private lifecycleNotice(action: ServiceLifecycleAction, outcome: string, failed: boolean, diagnostic?: ReturnType<typeof errorOf>): void {
+        this.state = { ...this.state, lifecycle: { phase: 'done', action, failed, outcome, diagnostic }, ready: this.native.readiness() };
         this.sendAll();
     }
 
@@ -467,8 +460,7 @@ export class ManagementController implements vscode.Disposable {
                 await vscode.commands.executeCommand('airk.serviceStart');
                 if (!this.disposed) this.lifecycleNotice('start', 'Start AIRK Service accepted.', false);
             } catch (error) {
-                const detail = errorOf(error);
-                if (!this.disposed) this.lifecycleNotice('start', `Start AIRK Service: ${detail.code} · ${detail.message}`, true);
+                if (!this.disposed) this.lifecycleNotice('start', 'AIRK could not start the service. Check the service status before trying again.', true, errorOf(error));
             }
             if (!this.disposed && this.state.screen === 'service') await this.read();
         } finally {
@@ -486,7 +478,7 @@ export class ManagementController implements vscode.Disposable {
         if (this.state.screen === 'service') this.serviceRefreshPending = false;
         const generation = ++this.generation;
         const ready = this.native.readiness();
-        const readable = ready.service === 'ready' || this.state.screen === 'help'
+        const readable = ready.service === 'ready'
             || this.state.screen === 'service' && (ready.service === 'stopped' || ready.service === 'refused');
         this.state = { ...this.state, ready, serviceAdmin: undefined, busy: ready.trusted && ready.nativeEnabled && readable, error: undefined };
         this.sendAll();
@@ -501,6 +493,11 @@ export class ManagementController implements vscode.Disposable {
                 const observation=await this.native.readFocused(screen,target);
                 if(generation!==this.generation || this.disposed || this.focused!==target || !this.native.focusedRegistration(target)) return;
                 this.state={...this.state,busy:false,observations:[observation]};this.sendAll();return;
+            }
+            if (this.state.screen === 'indexes' || this.state.screen === 'jobs') {
+                this.state = { ...this.state, busy: false };
+                this.sendAll();
+                return;
             }
             const result = await this.native.read(this.state.screen);
             if (generation !== this.generation || this.disposed) return;
@@ -530,12 +527,30 @@ export class ManagementController implements vscode.Disposable {
         return true;
     }
 
-    private async append(work: Promise<NativeObservation>): Promise<void> {
+    private async readRecordActivity(work: () => Promise<NativeObservation[]>): Promise<void> {
+        if (this.state.busy || this.state.recordActivityPending) return;
+        const generation = this.generation;
+        const scope = this.host.windowScope.identity();
+        this.state = { ...this.state, recordActivityPending: true };
+        this.sendAll();
+        try {
+            const observations = await work();
+            if (generation !== this.generation || this.disposed || scope !== this.host.windowScope.identity()) return;
+            for (const observation of observations) this.recordObservation(observation);
+        } finally {
+            this.state = { ...this.state, recordActivityPending: false };
+            this.sendAll();
+        }
+    }
+
+    private async append(work: Promise<NativeObservation>): Promise<NativeObservation | undefined> {
         try {
             const observation = await work;
             this.recordObservation(observation);
-        } catch (error) { this.state = { ...this.state, error: error instanceof Error ? error.message : String(error) }; }
-        this.sendAll();
+            return observation;
+        } catch (error) {
+            this.state = { ...this.state, error: error instanceof Error ? error.message : String(error) };
+        } finally { this.sendAll(); }
     }
 
     private recordObservation(observation: NativeObservation): void {
@@ -545,6 +560,33 @@ export class ManagementController implements vscode.Disposable {
         if (!this.focused && observation.screen === this.state.screen) {
             this.state = { ...this.state, observations: [...this.state.observations, observation], ready: this.native.readiness() };
         }
+    }
+
+    private async exportRetainedCatalog(webview: vscode.Webview, input: object): Promise<void> {
+        const { capture, requestId } = input as Partial<CatalogExportRequest>;
+        if (typeof requestId !== 'string' || !/^management-ui-[0-9]{1,16}$/.test(requestId)) return;
+        const generation = this.generation, instance = readyServiceInstance(this.airkctl.state);
+        const current = () => {
+            const ready = this.native.readiness();
+            return !this.disposed && !this.focused && this.surfaces.has(webview) && this.state.screen === 'indexes'
+                && this.generation === generation && !!instance && readyServiceInstance(this.airkctl.state) === instance
+                && ready.trusted && ready.nativeEnabled;
+        };
+        let result: string | undefined;
+        try {
+            if (current() && capture?.kind === 'catalog' && capture.schema === 'airk.workbench.export-request/1'
+                && Array.isArray(capture.pages) && capture.pages.length > 0 && capture.pages.length <= 128
+                && Buffer.byteLength(JSON.stringify(capture), 'utf8') <= 8 * 1024 * 1024
+                && capture.pages.every(page => this.state.observations.some(row => row.operation === 'catalog.page'
+                    && isDeepStrictEqual(row.input, page?.request) && row.httpStatus !== null
+                    && isDeepStrictEqual({ kind: row.ok ? 'ok' : 'failed', status: row.httpStatus, envelope: row.output }, page.response)))) {
+                result = await nativeExportDocument(this.airkctl, capture);
+            }
+        } catch {
+            // Keep transport and native diagnostics out of copy or download status.
+        }
+        if (!this.disposed && this.surfaces.has(webview))
+            await webview.postMessage({ type: 'management.admin-result', requestId, result: current() ? result : undefined });
     }
 
     private async exportCatalog(selected: readonly string[]): Promise<void> {
@@ -584,14 +626,20 @@ export class ManagementController implements vscode.Disposable {
         void vscode.window.showInformationMessage(selected.length ? 'Selected AIRK management results saved.' : 'Complete AIRK management results saved.');
     }
     private send(webview: vscode.Webview): void {
-        const status = reviewedScoringStatus(this.state.observations);
-        void webview.postMessage({ type: 'state', state: { ...structuredClone(this.state), scoringLines: status && scoringStatusLines(status) } });
+        void webview.postMessage({ type: 'state', state: { ...structuredClone(this.state),
+            serviceInstance: readyServiceInstance(this.airkctl.state),
+            ...(this.state.screen === 'records' || this.state.screen === 'agents' ? {
+                workspaceChoices: this.native.recordActivityFolders(),
+                recordActivityScope: this.host.windowScope.managementSelection() ? this.host.windowScope.retryScope() : undefined,
+            } : {}),
+        } });
     }
     private sendAll(): void { for (const webview of this.surfaces.keys()) this.send(webview); }
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true; this.generation++; for (const surface of this.surfaces.values()) surface.dispose();
         this.lifecycleStatus?.dispose(); this.lifecycleStatus = undefined;
+        this.diagnostics?.dispose();
         this.surfaces.clear(); this.actionObservations.clear(); this.editor?.dispose(); this.editor = undefined; this.workspaceSubscription.dispose(); this.serviceSubscription.dispose(); this.native.dispose();
     }
 }

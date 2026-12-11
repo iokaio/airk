@@ -4,6 +4,7 @@
 // local edits, checks them against the limits the read carried, and sends one apply against the
 // revision that was read. It imports no session or transport, so the page logic is testable alone.
 import type { SettingChange, SettingEntry, SettingsDocument } from '../../contracts-gen/i3';
+import { presentError } from '../../ui/src/errorCatalog';
 import type { CallResult } from './api';
 import { body, OPS, type Operation } from './operations';
 import type { CallState } from './render';
@@ -164,12 +165,17 @@ export function problemOf(result: CallResult, verb: 'read' | 'apply'): string | 
   switch (result.kind) {
     case 'no_session': return 'Your admin session has ended. Run airk open to start a new one.';
     case 'transport': return verb === 'apply'
-      ? `${result.message} The outcome of this apply is unknown; the settings below were read afterwards.`
-      : result.message;
+      ? 'The outcome of this change is unknown. Review the current settings before making another change.'
+      : 'AIRK could not read agent settings. Check the service and try again.';
     default: {
       const code = refusalCodeOf(result);
-      if (code !== null) return REFUSALS[code] ?? `The service refused the ${verb} (${code}).`;
-      return null;
+      if (code === null) return null;
+      const known = REFUSALS[code];
+      if (known) return known;
+      const diagnostic = result.kind === 'failed' ? result.envelope.error : { code, class: 'refused' };
+      const error = presentError(diagnostic, { action: verb === 'read' ? 'reading agent settings' : 'saving agent settings',
+        dispatch: verb === 'read' ? 'read' : 'not-sent' });
+      return error.message + ' ' + error.nextStep;
     }
   }
 }
@@ -224,7 +230,7 @@ export function createSettingsWorkspace(deps: SettingsDeps) {
     readState = { phase: 'done', operation: OPS.agentsSettings, result, at: Date.now() };
     const next = settingsDocumentOf(result);
     if (next !== null) { document = next; readProblem = null; }
-    else readProblem = problemOf(result, 'read') ?? 'The service answered without settings. See the complete result below.';
+    else readProblem = problemOf(result, 'read') ?? 'AIRK could not read the settings in this reply. Check Technical details for the service response.';
     changed();
   }
 
@@ -297,7 +303,7 @@ export function createSettingsWorkspace(deps: SettingsDeps) {
     restoreDefault(key: string): Promise<void> {
       const entry = document?.entries.find(candidate => candidate.key === key);
       if (!document || !entry || !entry.stored || lockedIn(entry, document.section)) return Promise.resolve();
-      return submit({ changes: [{ key }] }, [key], `Restored ${key} to its default.`);
+      return submit({ changes: [{ key }] }, [key], `Restored the default for this setting. ${entry.description}`);
     },
     askRestoreAll(): void { if (idle()) { review = 'restore_all'; changed(); } },
     askRemoveSection(): void { if (idle() && document?.section) { review = 'remove_section'; changed(); } },

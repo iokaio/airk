@@ -2,6 +2,7 @@
 @import './app.css';
 @import '../../ui/src/workbench/shell.css';
 @import './help.css';
+@import './management.css';
 
 /* Browser management uses the shared palette and editor density. */
 .wk-theme {

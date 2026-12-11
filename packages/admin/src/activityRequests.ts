@@ -60,7 +60,8 @@ export function createJobRequests(callbacks: JobCallbacks) {
   const openJob = async (id: string, captured = context): Promise<void> => {
     if (!current() || captured !== context) return;
     const ticket = ++generation;
-    selected = id; accepted = null; detailId = id; actionId = null; transition = undefined;
+    if (selected !== id) transition = undefined;
+    selected = id; accepted = null; detailId = id; actionId = null;
     attachRetry(id);
     setJobId(id);
     if (!live(ticket, captured)) return;
@@ -136,6 +137,7 @@ export function createJobRequests(callbacks: JobCallbacks) {
 export type IndexInfo = {
   binding: string;
   name: string | null;
+  folder?: string;
   id: string | null;
   paused: boolean | null;
   retired: boolean;
@@ -158,6 +160,9 @@ export function createIndexRequests(callbacks: IndexCallbacks) {
   let context = { value: callbacks.currentContext?.() }, generation = 0, disposed = false;
   let catalogCall: typeof context | null = null, projectsCall: typeof context | null = null;
   let namespace: string | null = null;
+  type Cursor = { catalog: unknown; registry: string | null; catalogRevision: number | null; registryRevision: number | null;
+    catalogIncomplete: boolean; projectsIncomplete: boolean };
+  let continuation: Cursor | null = null;
   let accepted = { indexes: [] as IndexInfo[], partial: false, registryKnown: false, problem: null as string | null };
   const current = () => !disposed && context.value === callbacks.currentContext?.();
   const bind = (value: unknown) => {
@@ -165,27 +170,30 @@ export function createIndexRequests(callbacks: IndexCallbacks) {
       context = { value }; generation++;
       catalogCall = null; projectsCall = null;
       namespace = null;
+      continuation = null;
       accepted = { indexes: [], partial: true, registryKnown: false, problem: null };
     }
     return context;
   };
-  const reload = async (captured = context): Promise<void> => {
+  const reload = async (captured = context, append = false): Promise<void> => {
     if (!current() || captured !== context) return;
+    const start = append ? continuation : null;
+    if (append && !start) return;
     const ticket = ++generation;
     const live = () => current() && captured === context && ticket === generation;
     const inconsistent = (message: string) => {
       if (!live()) return;
+      continuation = null;
       accepted = { ...accepted, partial: true, problem: message };
       setPartial(true); callbacks.changed?.();
     };
-    const byBinding = new Map<string, IndexInfo>();
-    let after: unknown = null;
+    const byBinding = new Map<string, IndexInfo>(start ? accepted.indexes.map(row => [row.binding, row]) : []);
+    let after = start?.catalog ?? null;
     let pages = 0;
-    let more = false;
-    let catalogIncomplete = false;
-    let catalogHeader: { namespace: string; revision: number } | null = null;
-    do {
-      const expected = after === null ? null : num(rec(after)?.revision);
+    let catalogIncomplete = start?.catalog === null && start.catalogIncomplete;
+    let catalogHeader = start?.catalogRevision != null && namespace ? { namespace, revision: start.catalogRevision } : null;
+    if (!start || after !== null) do {
+      const expected = after === null ? null : catalogHeader?.revision ?? null;
       catalogCall = context;
       const result = await runCatalog(OPS.catalogPage, body.catalogPage('indexes', {}, after, expected));
       if (!live()) return;
@@ -201,13 +209,16 @@ export function createIndexRequests(callbacks: IndexCallbacks) {
         const value = rec(rec(item)?.value);
         const binding = str(rec(value?.backing)?.binding);
         if (value === null || binding === null) continue;
+        const known = byBinding.get(binding);
+        const folder = str(rec(value.backing)?.root) ?? known?.folder;
         byBinding.set(binding, {
           binding,
           name: str(value.name),
+          ...(folder ? { folder } : {}),
           id: str(value.id),
-          paused: null,
+          paused: known?.paused ?? null,
           retired: value.tombstone === true,
-          registered: false,
+          registered: known?.registered ?? false,
         });
       }
       after = page.continuation ?? null;
@@ -215,15 +226,14 @@ export function createIndexRequests(callbacks: IndexCallbacks) {
         inconsistent('The index catalog continuation belongs to another observation. Reload indexes.'); return;
       }
       pages++;
-      more = after !== null && pages >= MAX_NAME_PAGES;
     } while (after !== null && pages < MAX_NAME_PAGES);
     // Registered indexes in pages of 32 (the registry's bound), continuing
     // with the first page's revision.
-    let projectAfter: string | null = null;
-    let revision: number | null = null;
+    let projectAfter = start?.registry ?? null;
+    let revision = start?.registryRevision ?? null;
     let projectPages = 0;
-    let projectsIncomplete = false;
-    do {
+    let projectsIncomplete = start?.registry === null && start.projectsIncomplete;
+    if (!start || projectAfter !== null) do {
       projectsCall = context;
       const registered = await runProjects(
         OPS.indexesList,
@@ -242,31 +252,39 @@ export function createIndexRequests(callbacks: IndexCallbacks) {
       revision = nextRevision;
       for (const project of arr(page.projects)) {
         const p = rec(project);
-        const binding = str(rec(p?.registration)?.binding);
+        const registration = rec(p?.registration);
+        const binding = str(registration?.binding);
         if (p === null || binding === null) continue;
         const known = byBinding.get(binding);
+        const folder = known?.folder ?? str(registration?.root);
         const paused = typeof p.paused === 'boolean' ? p.paused : null;
-        byBinding.set(binding, known ? { ...known, paused, registered: true } : { binding, name: null, id: null, paused, retired: false, registered: true });
+        byBinding.set(binding, { binding, name: null, id: null, retired: false, ...known,
+          ...(folder ? { folder } : {}), paused, registered: true });
       }
       projectAfter = str(page.after);
       projectPages++;
     } while (projectAfter !== null && projectPages < MAX_PROJECT_PAGES);
-    if (projectAfter !== null) projectsIncomplete = true;
     if (!live()) return;
     namespace = catalogHeader?.namespace ?? namespace;
-    accepted = { registryKnown: !projectsIncomplete, partial: more || catalogIncomplete || projectsIncomplete,
+    continuation = after !== null || projectAfter !== null
+      ? { catalog: after, catalogRevision: catalogHeader?.revision ?? null, registry: projectAfter, registryRevision: revision,
+        catalogIncomplete, projectsIncomplete }
+      : null;
+    accepted = { registryKnown: !projectsIncomplete && projectAfter === null,
+      partial: continuation !== null || catalogIncomplete || projectsIncomplete,
       indexes: [...byBinding.values()].sort((a, b) => (a.name ?? '~').localeCompare(b.name ?? '~')),
       problem: catalogIncomplete ? 'Index names are incomplete because the catalog could not be read.' : null };
-    setRegistryKnown(!projectsIncomplete);
+    setRegistryKnown(accepted.registryKnown);
     if (!live()) return;
     setPartial(accepted.partial);
     if (!live()) return;
     setIndexes(accepted.indexes);
     callbacks.changed?.();
   };
-  return { reload, bind,
+  return { reload, more: (captured = context) => reload(captured, true), bind,
     dispose: () => { disposed = true; generation++; },
     snapshot: () => ({ ...(current() ? accepted : { indexes: [], partial: true, registryKnown: false, problem: null }),
+      canContinue: current() && continuation !== null,
       catalogCurrent: current() && catalogCall === context, projectsCurrent: current() && projectsCall === context }),
   };
 }

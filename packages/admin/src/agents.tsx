@@ -8,12 +8,17 @@
 // needs no token, so no certificate, credential, connection id or header helper
 // appears here. Every read keeps its complete native result in a collapsed JSON
 // block.
-import { Fragment, type ComponentChildren, type JSX } from 'preact';
+import { Fragment, h, type ComponentChildren, type JSX } from 'preact';
+import { presentationComponents } from '../../ui/src/presentation';
+import { presentError } from '../../ui/src/errorCatalog';
+import { presentResult, type OutcomeSummary } from '../../ui/src/resultPresenter';
+import type { PublicManagementObservation } from '../../vscode/src/management/pageState';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { body, OPS } from './operations';
 import type { AgentManualEntry, WorkbenchClientInstallation } from '../../contracts-gen/i3';
 import { CLIENT_INVENTORY_OPERATION, observeBrowserClientInventory } from './api';
-import { Outcome, Panel, Text, visible, type CallState, useCall, useNamedCall } from './render';
+import { folderLabels, readableFolderPath } from './folderPicker';
+import { Panel, Text, type CallState, useCall, useNamedCall } from './render';
 
 // ---------------------------------------------------------------------------
 // Small readers over untyped native JSON.
@@ -32,80 +37,19 @@ function okResult(state: CallState): Obj | undefined {
   return state.phase === 'done' && state.result.kind === 'ok' ? obj(state.result.envelope.result) : undefined;
 }
 
-/** Readable sentences for failure codes these reads can answer. */
-const FAILURES: Record<string, string> = {
-  not_yet_served: 'This service version does not answer this read yet.',
-  operation_failed: 'The service could not complete the read.',
-  admin_malformed_request: 'The service did not accept the request shape (a page and service version mismatch).',
-  admin_operation_unknown: 'This service version does not know this operation.',
-};
-
-/** The problem with a finished call, in words, or null when it succeeded. */
-function problemOf(state: CallState): { text: string; code?: string; detail?: string } | null {
-  if (state.phase !== 'done') return null;
-  const r = state.result;
-  switch (r.kind) {
-    case 'no_session':
-      return { text: 'Your admin session has ended. Run airk open to start a new one.' };
-    case 'transport':
-      return { text: r.message };
-    case 'failed': {
-      const e = r.envelope.error;
-      const native = obj(e.native);
-      const detail = str(native?.message);
-      const text = FAILURES[e.code] ?? `The service refused the request (${e.class}).`;
-      return detail === undefined ? { text, code: e.code } : { text, code: e.code, detail };
-    }
-    case 'ok': {
-      const result = obj(r.envelope.result);
-      const status = str(result?.status);
-      if (status === 'agent_refused') {
-        const message = str(result?.message);
-        return message === undefined
-          ? { text: 'The service refused the read.', code: status }
-          : { text: 'The service refused the read.', code: status, detail: message };
-      }
-      return null;
-    }
-  }
+function problemOf(state: CallState): string | null {
+  if (state.phase !== 'done' || state.result.kind === 'ok' && okResult(state)?.status !== 'agent_refused') return null;
+  const error = state.result.kind === 'failed' ? state.result.envelope.error : undefined;
+  return presentError({ code: error?.code, class: error?.class }, { action: 'checking the agent connection', dispatch: 'read' }).message;
 }
 
-function Problem(props: { state: CallState }): JSX.Element | null {
-  const problem = problemOf(props.state);
-  if (problem === null) return null;
-  return (
-    <div class="au-problem" role="alert">
-      <p>
-        <Text value={problem.text} />
-        {problem.code !== undefined ? (
-          <>
-            {' '}
-            <code>
-              <Text value={problem.code} />
-            </code>
-          </>
-        ) : null}
-      </p>
-      {problem.detail !== undefined ? (
-        <p class="au-detail">
-          <Text value={problem.detail} />
-        </p>
-      ) : null}
-    </div>
-  );
+function Problem({ state }: { state: CallState }): JSX.Element | null {
+  const problem = problemOf(state);
+  return problem ? <p class="au-problem" role="alert">{problem}</p> : null;
 }
 
-/** The complete native result (or failure), collapsed. */
-function Complete(props: { state: CallState; label?: string }): JSX.Element | null {
-  const s = props.state;
-  if (s.phase === 'idle') return null;
-  if (s.phase === 'pending') return <p class="muted">Loading…</p>;
-  return (
-    <details class="au-complete">
-      <summary>{props.label ?? 'Complete result (JSON)'}</summary>
-      <Outcome state={s} />
-    </details>
-  );
+function Complete({ state }: { state: CallState; label?: string }): JSX.Element | null {
+  return state.phase === 'done' ? ui.TechnicalDetails({ filename: 'airk-agent-result.json', value: state }) : null;
 }
 
 function CopyButton(props: { text: string; label?: string }): JSX.Element {
@@ -116,26 +60,16 @@ function CopyButton(props: { text: string; label?: string }): JSX.Element {
     const text = props.text;
     setMessage(''); setPending(true);
     try {
-      if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable. Select and copy the entry below.');
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable.');
       await navigator.clipboard.writeText(text);
       if (current.current === text) setMessage('Copied');
     } catch {
-      if (current.current === text) setMessage('Copy failed. Select and copy the entry below.');
+      if (current.current === text) setMessage('Copy failed. Check clipboard access and try again.');
     } finally { if (current.current === text) setPending(false); }
   };
   return <span class="au-copy"><button type="button" class="small" disabled={pending} onClick={() => void copy()}>
     {pending ? 'Copying...' : message === 'Copied' ? 'Copied' : (props.label ?? 'Copy')}
   </button>{message && message !== 'Copied' ? <span role="alert"> {message}</span> : null}</span>;
-}
-
-/** A one-line command with Copy. */
-function Cmd(props: { text: string }): JSX.Element {
-  return (
-    <div class="command">
-      <code>{visible(props.text)}</code>
-      <CopyButton text={props.text} />
-    </div>
-  );
 }
 
 /** A multi-line snippet with a caption and Copy. */
@@ -144,9 +78,9 @@ function Snippet(props: { caption: ComponentChildren; text: string }): JSX.Eleme
     <figure class="au-snippet">
       <figcaption>
         <span>{props.caption}</span>
-        <CopyButton text={props.text} />
+        <CopyButton text={props.text} label="Copy configuration" />
       </figcaption>
-      <pre>{visible(props.text)}</pre>
+      {ui.TechnicalDetails({ filename: 'airk-agent-configuration.json', value: { configuration: props.text } })}
     </figure>
   );
 }
@@ -170,6 +104,7 @@ function Badge(props: { tone: 'ok' | 'warn' | 'bad' | 'neutral'; children: Compo
 
 // ---------------------------------------------------------------------------
 // Native manual entries preserve Rust's escaping and exact bytes.
+const ui = presentationComponents<JSX.Element>(h);
 const MODE_HEADER = 'X-AIRK-Response-Mode';
 
 export function manualEntriesOf(state: CallState): AgentManualEntry[] {
@@ -186,49 +121,12 @@ export function manualEntriesOf(state: CallState): AgentManualEntry[] {
 // (1) Connect an agent.
 
 function ConnectCard(): JSX.Element {
-  return (
-    <Panel title="Connect an agent">
-      <p>
-        AIRK writes only its own entry in the agent's configuration file: the endpoint URL and the{' '}
-        <code>{MODE_HEADER}</code> header. No token or credential is involved, and your other servers stay as they
-        are.
-      </p>
-      <h3>From VS Code</h3>
-      <p>
-        Run <strong>AIRK: Connect and Repair Agents</strong> in VS Code. Choose an agent and workspace folder to read manual setup,
-        connect, repair or disconnect entries. The Workbench client check reports adapter readiness and sign-in separately.
-      </p>
-      <h3>From a terminal</h3>
-      <Cmd text="airk agents connect --client claude --project-folder <project folder>" />
-      <p class="muted">
-        Use <code>--client codex</code> or <code>--client vscode</code> for the other agents, and{' '}
-        <code>--user</code> to write the user-level file instead of the project's. See every entry AIRK manages with{' '}
-        <code>airk agents list</code>. Use <code>airk agents repair</code> to review repair results and
-        <code>airk agents manual</code> for the exact entry to merge.
-      </p>
-      <h3>Which indexes an agent reads</h3>
-      <p>
-        Agents choose the scope on each call: read tools take <code>index_ids</code>, <code>index_set_ids</code>{' '}
-        (ids or names) and <code>workspace</code> (an absolute folder path). <code>list_scopes</code> lists the
-        indexes, index sets and stored workspace defaults. A call that names no indexes uses the workspace default of
-        the most specific stored folder containing <code>workspace</code>, and is refused with{' '}
-        <code>scope_required</code> without one. If the agent supports MCP roots, its workspace root is used
-        automatically.
-      </p>
-      <p>
-        Applying a search scope in VS Code saves the selected whole indexes and sets for the window's workspace
-        folders. You can also edit those defaults on this page in Browser Admin or use this terminal command.
-      </p>
-      <Cmd text="airk scope default --workspace <folder> --index <index id> --set <index set id>" />
-      <p class="muted">
-        Without <code>--index</code> or <code>--set</code> the folder's default is cleared. List every stored
-        default with <code>airk scope defaults</code>.
-      </p>
-    </Panel>
-  );
+  return <Panel title="How to connect an agent">
+    <p>In VS Code, open AIRK Management and choose Agents. Select your client and the workspace folder it should read, then review the connection.</p>
+    <p>Use Workspaces to review the folders AIRK makes available.</p>
+  </Panel>;
 }
 
-// ---------------------------------------------------------------------------
 // (2) Endpoint.
 
 const STATE_TEXT: Record<string, [string, 'ok' | 'warn' | 'bad']> = {
@@ -255,33 +153,24 @@ function EndpointCard(props: { endpoint: CallState; onReload: () => void }): JSX
   const e = endpointOf(props.endpoint);
   const stateText = e?.state !== undefined ? STATE_TEXT[e.state] : undefined;
   return (
-    <Panel title="Your AIRK MCP endpoint">
+    <Panel title="Local agent connection">
       {e !== undefined ? (
         <>
           <p>
             {stateText !== undefined ? (
               <>
-                <Badge tone={stateText[1]}>{e.state}</Badge> {stateText[0]}
+                <Badge tone={stateText[1]}>{stateText[0]}</Badge>
               </>
             ) : (
-              <Text value={e.state ?? 'State unknown.'} />
+              'Connection status unavailable.'
             )}
           </p>
-          <div class="au-url">
-            <code>
-              <Text value={e.url} />
-            </code>
-            <CopyButton text={e.url} label="Copy URL" />
-          </div>
-          <p class="muted">
-            Every agent on this machine connects to this one address, without a token. The port can change when the
-            service restarts on a busy port, so copy it from here rather than assuming a fixed number.
-          </p>
+
         </>
       ) : props.endpoint.phase !== 'done' ? (
         <p class="muted">Reading the endpoint…</p>
       ) : problemOf(props.endpoint) === null ? (
-        <p class="error">The service answered without an endpoint; see the complete result below.</p>
+        <p class="error">AIRK could not read a connection address from the service.</p>
       ) : null}
       <Problem state={props.endpoint} />
       <div class="row">
@@ -290,7 +179,7 @@ function EndpointCard(props: { endpoint: CallState; onReload: () => void }): JSX
         </button>
       </div>
       <details class="au-complete">
-        <summary>Troubleshooting</summary>
+        <summary>Technical details</summary>
         <Facts
           rows={[
             ['Transport', 'Streamable HTTP over plain HTTP (IPv4 loopback only, no certificate)'],
@@ -316,7 +205,7 @@ const CLIENTS: { id: Client; label: string }[] = [
 
 export function ManualCard(props: { entries: readonly AgentManualEntry[]; url: string | undefined }): JSX.Element {
   const [client, setClient] = useState<Client>('claude');
-  const url = props.url ?? 'http://127.0.0.1:<port>/mcp';
+  const url = props.url;
   const manual = props.entries.find(entry => entry.client === client);
   const snippet = manual ? <Snippet caption={manual.file} text={manual.text} /> : <p role="status">The service has not reported a manual entry for this agent. Refresh the endpoint, or run <code>airk agents manual --client {client} --project-folder &lt;folder&gt;</code>.</p>;
   let panel: JSX.Element;
@@ -358,15 +247,6 @@ export function ManualCard(props: { entries: readonly AgentManualEntry[]; url: s
           <p>Give the client these settings:</p>
           <Facts
             rows={[
-              [
-                'URL',
-                <span class="au-inline">
-                  <code>
-                    <Text value={url} />
-                  </code>
-                  <CopyButton text={url} />
-                </span>,
-              ],
               ['Transport', 'Streamable HTTP (plain HTTP on 127.0.0.1). Stdio and SSE are not offered.'],
               [
                 'Header',
@@ -388,7 +268,8 @@ export function ManualCard(props: { entries: readonly AgentManualEntry[]; url: s
         The service supplies these complete entries for the current endpoint. Merge the AIRK entry into any existing file, preserving other settings, so{' '}
         <code>airk agents list</code> recognizes them by their URL.
       </p>
-      <p class="muted">If the service changes port, copy a fresh entry here or run <code>airk agents endpoint</code>.</p>
+      {url && <div class="au-url"><code><Text value={url} /></code><CopyButton text={url} label="Copy URL" /></div>}
+      <p class="muted">Connections use the local address without a token. Check this address after a service restart because the port can change.</p>
       <div class="au-tabs" role="tablist" aria-label="Agent">
         {CLIENTS.map((c) => (
           <button
@@ -408,8 +289,7 @@ export function ManualCard(props: { entries: readonly AgentManualEntry[]; url: s
         {panel}
         <h4>Check it</h4>
         <p class="muted">
-          Restart or reload the agent's MCP connection, then confirm it lists AIRK's tools (for example by calling{' '}
-          <code>status</code> or <code>list_scopes</code>).
+          Reload the agent connection, then ask the agent which folders AIRK can search.
         </p>
       </div>
     </Panel>
@@ -420,8 +300,9 @@ export function ManualCard(props: { entries: readonly AgentManualEntry[]; url: s
 
 const CLIENT_NAMES: Readonly<Record<string, string>> = {
   claude: 'Claude Code', copilot: 'GitHub Copilot', grok: 'Grok',
-  agy: 'Google Antigravity', codex: 'OpenAI Codex',
+  agy: 'Google Antigravity', codex: 'Codex', vscode: 'GitHub Copilot', gemini: 'Gemini CLI',
 };
+export const agentName = (id: string): string => Object.hasOwn(CLIENT_NAMES, id) ? CLIENT_NAMES[id] : 'Installed agent';
 
 function installationsOf(state: CallState<string>): WorkbenchClientInstallation[] | undefined {
   if (state.phase !== 'done' || state.result.kind !== 'ok'
@@ -434,25 +315,327 @@ function installationsOf(state: CallState<string>): WorkbenchClientInstallation[
   return clients;
 }
 
-function ClientInventory(): JSX.Element {
+export type AgentConnectionView = {
+  folders: readonly string[];
+  ready: boolean;
+  installed?: readonly WorkbenchClientInstallation[];
+  checks?: readonly { adapter_id: string; available: boolean; status_label?: string | null }[];
+  connections?: readonly { agent: string; status: string | null }[];
+  results?: readonly unknown[];
+  action?: PublicManagementObservation;
+  readFailed?: boolean;
+  previousConnections?: boolean;
+  needsCheck?: boolean;
+  pending?: boolean;
+  readConnections(): void;
+  openFolder(): void;
+  check(): void;
+  connect(client: 'claude' | 'codex' | 'vscode', folder: string): void;
+  repair(): void;
+  disconnect(): void;
+};
+
+function WorkspaceFolderSelect({ folders, selected, onSelect }: {
+  folders: readonly string[]; selected: string; onSelect(path: string): void;
+}): JSX.Element {
+  const paths = folderLabels(folders);
+  return <div class="agent-workspace-folder">
+    <label class="field">Workspace folder <select value={selected} title={selected} onChange={event => onSelect(event.currentTarget.value)}>
+      {[...paths].map(([path, label]) => <option key={path} value={path} title={path}>{label}</option>)}
+    </select></label>
+    {paths.has(selected) && <details><summary>Show folder path</summary><p>{selected}</p></details>}
+  </div>;
+}
+
+function ConnectionOutcome({ editor, observation }: { editor: AgentConnectionView; observation: PublicManagementObservation }): JSX.Element {
+  const output = obj(observation.output);
+  const connect = observation.operation === 'agents.connect';
+  const repair = observation.operation === 'agents.repair';
+  const action = connect ? 'adding the connection' : repair ? 'repairing connections' : 'disconnecting agents';
+  const changedLabel = repair ? 'Repaired' : 'Removed';
+  const manualChange = repair ? 'Update the AIRK entry manually in this configuration.' : 'Remove the AIRK entry manually from this configuration.';
+  const reviewed = obj(output?.reviewedList);
+  const entries = Array.isArray(reviewed?.entries) ? reviewed.entries.map(obj) : [];
+  const result = obj(output?.result) ?? output;
+  const changes = Array.isArray(result?.actions) ? result.actions.map(obj) : [];
+  const blocked = Array.isArray(result?.blockers) ? result.blockers.map(obj) : [];
+  const rows = changes.map(row => {
+    const found = entries.find(entry => entry?.file === row?.file && entry?.serverKey === row?.serverKey);
+    return { row, file: str(row?.file), agent: str(found?.agent), changed: row?.changed === true,
+      failed: typeof row?.error === 'string',
+      recoveryRefused: str(row?.error)?.includes('cannot safely retain a recovery copy') === true };
+  });
+  const count = rows.filter(row => row.changed).length;
+  const remaining = rows.filter(row => row.failed).length + blocked.length;
+  const recoveryRefusal = rows.find(row => row.recoveryRefused);
+  const input = obj(observation.input);
+  const argv = Array.isArray(input?.argv) ? input.argv : [];
+  const argument = (flag: string) => argv.includes(flag) ? str(argv[argv.indexOf(flag) + 1]) : undefined;
+  const client = str(output?.client) ?? argument('--client');
+  const folder = argument('--project-folder');
+  const config = str(output?.file);
+  const target = connect && client ? agentName(client) : 'the workspace agent connections';
+  const hook = obj(output?.hooks);
+  const check = editor.pending ? undefined : { label: 'Check status', run: editor.readConnections };
+  const summary: OutcomeSummary = connect ? {
+    title: output?.changed === true ? 'Connection added' : 'Connections checked',
+    status: output?.changed === true ? 'AIRK saved the workspace connection.' : 'The workspace connection was already configured.',
+    facts: [
+      { label: 'Client', value: target },
+      ...(folder ? [{ label: 'Workspace folder', value: readableFolderPath(folder) }] : []),
+      ...(config ? [{ label: 'Configuration', value: readableFolderPath(config) }] : []),
+      ...(hook ? [{ label: 'User-level activity recording',
+        value: typeof hook.skipped === 'string' ? 'AIRK could not install the recording hooks. Check Activity recording for this client.'
+          : hook.changed === true ? 'Recording hooks installed.' : 'Recording hooks were already configured.' }] : []),
+    ],
+  } : {
+    action: observation.ok ? undefined : check,
+    title: !observation.ok ? 'Some connections still need attention'
+      : count > 0 ? (repair ? 'Repaired agent connections' : 'Connections removed') : 'Connections checked',
+    status: !observation.ok ? count + (count === 1 ? ' connection ' : ' connections ') + (repair ? 'repaired' : 'removed')
+      + '. ' + remaining + (remaining === 1 ? ' configuration needs follow-up.' : ' configurations need follow-up.')
+      : count > 0 ? (repair ? 'AIRK repaired the listed configurations.' : 'AIRK disconnected the listed configurations.')
+      : entries.length ? 'AIRK found no configuration that needed this change.' : 'AIRK found no workspace connections to change.',
+  };
+  const unknown = observation.error === 'session_outcome_unknown';
+  const view = presentResult(observation.ok || count > 0 ? { phase: 'success', value: summary } : {
+    phase: 'error',
+    diagnostic: { code: observation.nativeError?.code, class: 'refused' },
+    context: { action, target, dispatch: unknown ? 'unknown' : undefined },
+  }, {
+    title: 'Agent connections', pending: 'Checking agent connections…',
+    success: value => value,
+    recover: () => check,
+  });
+  if (unknown) view.nextStep = editor.needsCheck ? 'Check which workspace connections are configured before changing them again.'
+    : 'AIRK checked the current configurations. Review the connection table before trying another change.';
+  if (unknown && !editor.needsCheck) view.action = undefined;
+  if (!unknown && count === 0 && recoveryRefusal?.file) {
+    view.title = 'Could not save a recovery copy';
+    view.status = readableFolderPath(recoveryRefusal.file);
+    view.nextStep = 'Save a copy of the configuration before editing it manually.';
+  }
+  const pathText = (file?: string) => file ? readableFolderPath(file) : 'Configuration path unavailable';
+  const cells = rows.length ? rows.map(row => ({
+    client: row.agent ? agentName(row.agent) : 'Workspace connection',
+    file: row.file,
+    status: row.recoveryRefused ? 'Could not save a recovery copy' : row.failed ? 'Could not change' : row.changed ? changedLabel : 'No change needed',
+    next: row.recoveryRefused ? manualChange : row.failed ? 'Check the configuration and review again.' : 'No further action needed.',
+  })) : repair && observation.ok ? entries.map(entry => ({
+    client: agentName(str(entry?.agent) ?? ''),
+    file: str(entry?.file),
+    status: entry?.status === 'ok' ? 'Connected' : 'Configuration inspected',
+    next: entry?.status === 'ok' ? 'No further action needed.' : 'Check the connection in the client.',
+  })) : [];
+  for (const blocker of blocked) {
+    const file = str(blocker?.file) ?? str(blocker?.path);
+    cells.push({ client: 'Workspace configuration', file, status: 'Could not inspect',
+      next: 'Check that AIRK can read this configuration, then check status.' });
+  }
+  return <section aria-label="Connection result" class="agent-connection-result">
+    {ui.Outcome(view)}
+    {!!cells.length && ui.CompactTable({ label: 'Connection outcomes', rows: cells,
+      key: row => [row.file, row.client, row.status].join('|'), columns: [
+        { label: 'Client', cell: row => row.client },
+        { label: 'Configuration', cell: row => pathText(row.file) },
+        { label: 'Outcome', cell: row => row.status },
+        { label: 'Next action', cell: row => row.next },
+      ] })}
+    {ui.TechnicalDetails({ filename: 'airk-agent-connection-result.json', value: {
+      operation: observation.operation, observedAt: observation.capturedAt, input: observation.input, output: observation.output,
+    } })}
+  </section>;
+}
+
+function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element {
   const [state, run] = useNamedCall<typeof CLIENT_INVENTORY_OPERATION>(observeBrowserClientInventory);
-  const refresh = () => void run(CLIENT_INVENTORY_OPERATION, {});
-  useEffect(refresh, []);
-  const installations = installationsOf(state);
-  return <Panel title="Installed agent CLIs">
-    <p>Check sign-in and edit modes with <code>airk workbench clients</code>.</p>
-    <button type="button" disabled={state.phase === 'pending'} onClick={refresh}>Refresh installed agents</button>
-    {installations?.length ? <ul>{installations.map(row => <li key={row.adapter_id}>
-      <strong>{Object.hasOwn(CLIENT_NAMES, row.adapter_id) ? CLIENT_NAMES[row.adapter_id] : row.adapter_id}</strong>
-      {' '}<code>{row.adapter_id}</code><br /><code><Text value={row.executable} /></code>
-    </li>)}</ul> : installations ? <p role="status">No supported agent CLIs were found.</p>
-      : state.phase === 'done' ? <p role="alert">The installed agent inventory is unavailable.</p>
-      : <p role="status">Checking installed agent CLIs…</p>}
-    {state.phase === 'done' && <details><summary>Complete agent inventory result</summary><Outcome state={state} /></details>}
+  const [checkedInstalled, setCheckedInstalled] = useState(false);
+  const read = () => { if (editor) editor.check(); else void run(CLIENT_INVENTORY_OPERATION, {}); };
+  useEffect(() => { if (!editor) read(); }, []);
+  const installed = editor?.installed ?? installationsOf(state);
+  const clients = [...new Set([...(installed?.map(row => row.adapter_id) ?? []), ...(editor?.checks?.map(row => row.adapter_id) ?? []),
+    ...(editor?.connections?.map(row => row.agent) ?? [])])];
+  const [review, setReview] = useState<'connect' | 'repair' | 'disconnect'>();
+  const [client, setClient] = useState<'claude' | 'codex' | 'vscode'>('codex');
+  const [folder, setFolder] = useState(editor?.folders[0] ?? '');
+  const trigger = useRef<HTMLButtonElement>();
+  const confirm = useRef<HTMLButtonElement>(null);
+  const currentFolder = editor?.folders.includes(folder) ? folder : editor?.folders[0] ?? '';
+  useEffect(() => { if (review) confirm.current?.focus(); }, [review]);
+  const checkLabel = (id: string) => {
+    const found = editor?.checks?.find(row => row.adapter_id === id);
+    if (!found) return 'Not checked';
+    if (found.status_label?.toLowerCase().includes('sign in')) return 'Sign-in needed';
+    return found.available ? 'Ready to use' : 'Needs attention';
+  };
+  function connectionOf(id: string): string {
+    const configured = editor?.connections?.find(row => row.agent === id || (id === 'copilot' && row.agent === 'vscode'));
+    if (!configured) return editor?.readFailed ? 'Connection unavailable' : editor ? 'Available to connect' : 'Not checked';
+    if (configured.status === 'ok') return 'Connected';
+    if (configured.status && ['https_endpoint_mismatch', 'https_unknown_connection', 'https_helper_missing', 'stdio_retired', 'stdio_missing_command'].includes(configured.status)) return 'Needs repair';
+    return 'Configuration found';
+  }
+  function close() { setReview(undefined); trigger.current?.focus(); }
+  const actions = { connect: 'Connect', repair: 'Repair connections', disconnect: 'Disconnect agents' };
+  const reviewLabels = { connect: 'Review connection', repair: 'Review repairs', disconnect: 'Review disconnection' };
+  return <Panel title="Agent connections">
+    {!editor && checkedInstalled && !!installed?.length && <p role="status">
+      {installed.length} installed {installed.length === 1 ? 'agent' : 'agents'} found.
+    </p>}
+    {editor?.previousConnections && <p>Last checked connections. Check status to see the current configuration.</p>}
+    {clients.length ? ui.CompactTable({
+      label: 'Detected agents', rows: clients, key: id => id, columns: [
+        { label: 'Client', cell: agentName },
+        { label: 'Connection', cell: connectionOf },
+        { label: 'Sign-in', cell: checkLabel },
+      ],
+    }) : installed ? ui.EmptyState({ title: 'No supported agents found', description: 'Open setup help or check again after installing an agent.' })
+      : state.phase === 'done' ? <p role="alert">AIRK could not check installed agents.</p> : null}
+    <button type="button" class="secondary" disabled={editor ? !editor.ready : state.phase === 'pending'} onClick={() => { if (!editor) setCheckedInstalled(true); read(); }}>
+      {editor ? 'Check installed agents and sign-in' : 'Check installed agents'}
+    </button>
+    {editor?.readFailed && <p role="alert">AIRK could not check the current connections. <button type="button"
+      class="secondary" disabled={editor.pending} onClick={editor.readConnections}>Check connections again</button></p>}
+    {state.phase === 'pending' && ui.LoadingState({ message: 'Checking installed agents…' })}
+    {editor?.results?.length ? ui.TechnicalDetails({ filename: 'airk-agent-connections.json', value: editor.results,
+      description: 'Connection and sign-in checks.' })
+      : state.phase === 'done' && ui.TechnicalDetails({ filename: 'airk-installed-agents.json', value: state.result })}
+    {editor && (editor.folders.length ? <>
+      <div class="row">
+        <label class="field">Client <select value={client} onChange={event => setClient(event.currentTarget.value as typeof client)}>
+          <option value="claude">Claude Code</option><option value="codex">Codex</option><option value="vscode">GitHub Copilot</option>
+        </select></label>
+        <WorkspaceFolderSelect folders={editor.folders} selected={currentFolder} onSelect={setFolder} />
+      </div>
+      <div class="actions">{(Object.entries(reviewLabels) as [keyof typeof reviewLabels, string][]).map(([action, label]) =>
+        <button key={action} type="button" class="secondary" disabled={!editor.ready || editor.pending || editor.needsCheck} onClick={event => {
+          trigger.current = event.currentTarget;
+          setReview(action);
+        }}>{label}</button>)}
+      </div>
+      {review && <section class="panel">
+        <h3>{actions[review]}</h3>
+        <p>{review === 'connect' ? currentFolder : editor.folders.join(', ')}</p>
+        <p>{review === 'connect' ? 'Add the AIRK connection to the selected client configuration.'
+          : review === 'repair' ? 'Check and repair AIRK entries for these workspace folders.'
+          : 'Remove the matching AIRK connections from these workspace folders.'}</p>
+        {review === 'connect' && <p>AIRK also tries to install activity recording hooks in {agentName(client)}'s user settings.</p>}
+        <div class="actions">
+          <button ref={confirm} type="button" disabled={!editor.ready || editor.pending || editor.needsCheck} onClick={() => {
+            if (review === 'connect') editor.connect(client, currentFolder);
+            else if (review === 'repair') editor.repair();
+            else editor.disconnect();
+            close();
+          }}>{actions[review]}</button>
+          <button type="button" class="secondary" onClick={close}>Cancel</button>
+        </div>
+      </section>}
+    </> : ui.EmptyState({ title: 'Open a workspace folder to connect an agent', action: { label: 'Open folder', run: editor.openFolder } }))}
+    {editor?.pending && ui.LoadingState({ message: 'Checking agent connections…' })}
+    {editor?.action && <ConnectionOutcome editor={editor} observation={editor.action} />}
   </Panel>;
 }
 
-export function Agents({ showInventory = false }: { showInventory?: boolean }): JSX.Element {
+
+type HookClient = 'claude' | 'codex' | 'copilot';
+type HookAction = 'status' | 'install' | 'repair' | 'remove';
+type HookObservation = { client: HookClient; action: HookAction; ok: boolean; output: unknown };
+export type AgentActivityOwner = {
+  ready: boolean;
+  folders: readonly string[];
+  hooks?: HookObservation;
+  silence?: { ok: boolean; output: unknown };
+  read(client: HookClient, action: HookAction): void;
+  changeFolder(action: 'list' | 'add' | 'remove', folder?: string): void;
+};
+
+const hookEventNames: Readonly<Record<string, string>> = {
+  sessionstart: 'Session started', subagentstart: 'Sub-agent started',
+  userpromptsubmit: 'Prompt submitted', userpromptsubmitted: 'Prompt submitted',
+  pretooluse: 'Before tool use', posttooluse: 'After tool use',
+  posttoolusefailure: 'Tool failed', precompact: 'Before context is compacted', sessionend: 'Session ended',
+};
+
+export function AgentActivityHooks({ owner }: { owner: AgentActivityOwner }): JSX.Element {
+  const [client, setClient] = useState<HookClient>('codex');
+  const [folder, setFolder] = useState('');
+  const [review, setReview] = useState<'install' | 'repair' | 'remove' | 'silence' | 'resume'>();
+  const trigger = useRef<HTMLButtonElement>();
+  const confirm = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (review) confirm.current?.focus(); }, [review]);
+  const close = () => { setReview(undefined); trigger.current?.focus(); };
+  const currentFolder = owner.folders.includes(folder) ? folder : owner.folders[0];
+  const hooks = owner.hooks?.client === client ? owner.hooks : undefined;
+  const hookResult = obj(hooks?.output);
+  const events = Array.isArray(hookResult?.events) ? hookResult.events : undefined;
+  const installed = events?.filter(row => obj(row)?.installed === true);
+  const actions = {
+    install: 'Enable activity recording', repair: 'Repair activity recording', remove: 'Disable activity recording',
+    silence: 'Pause activity for this folder', resume: 'Resume activity for this folder',
+  };
+  const routes = Object.entries(actions) as [keyof typeof actions, string][];
+  const folderAction = review === 'silence' || review === 'resume';
+  const silent = obj(owner.silence?.output)?.silent_folders;
+  return <details class="panel">
+    <summary>Activity recording</summary>
+    <p>Activity hooks let AIRK record supported agent events for later review.</p>
+    <div class="row">
+      <label class="field">Agent <select value={client} onChange={event => { setClient(event.currentTarget.value as HookClient); close(); }}>
+        {(['claude', 'codex', 'copilot'] as const).map(id => <option value={id} key={id}>{agentName(id)}</option>)}
+      </select></label>
+      <button type="button" class="secondary" disabled={!owner.ready} onClick={() => owner.read(client, 'status')}>Check recording hooks</button>
+    </div>
+    {hooks && (hooks.ok
+      ? <p role="status">{installed ? `${installed.length} activity ${installed.length === 1 ? 'hook' : 'hooks'} installed for ${agentName(client)}.`
+        : hookResult?.changed === true ? 'The client configuration was updated.' : 'AIRK reported no configuration changes.'}</p>
+      : <p role="alert">AIRK could not check or change activity hooks for {agentName(client)}.</p>)}
+    {hooks?.ok && events?.length ? ui.CompactTable({
+      label: 'Agent recording hooks', rows: events, key: row => String(obj(row)?.event),
+      columns: [
+        { label: 'Agent event', cell: row => {
+          const event = obj(row)?.event;
+          return typeof event === 'string' ? hookEventNames[event.toLowerCase()] ?? 'Event unavailable' : 'Event unavailable';
+        } },
+        { label: 'Recording hook', cell: row => {
+          const observed = obj(row);
+          return observed?.installed === false ? 'Not installed'
+            : observed?.installed === true ? observed.current === true ? 'Installed' : 'Installed · update available'
+              : 'Status unavailable';
+        } },
+      ],
+    }) : null}
+    {hookResult?.trust && client === 'codex' ? <p>Review and trust the updated hooks in Codex before they run.</p> : null}
+    <div class="actions">{routes.slice(0, 3).map(([id, label]) => <button key={id} type="button" class="secondary" disabled={!owner.ready}
+      onClick={event => { trigger.current = event.currentTarget; setReview(id); }}>{label}…</button>)}</div>
+    {currentFolder && <div class="row">
+      <WorkspaceFolderSelect folders={owner.folders} selected={currentFolder} onSelect={path => { setFolder(path); close(); }} />
+      <button type="button" class="secondary" disabled={!owner.ready} onClick={() => owner.changeFolder('list')}>Check paused folders</button>
+      {routes.slice(3).map(([id, label]) => <button key={id} type="button" class="secondary" disabled={!owner.ready}
+        onClick={event => { trigger.current = event.currentTarget; setReview(id); }}>{label}…</button>)}
+    </div>}
+    {Array.isArray(silent) && (silent.length ? ui.CompactList({ label: 'Folders with activity paused', items:
+      silent.filter((path): path is string => typeof path === 'string').map(path => ({ key: path, content: path })) })
+      : <p role="status">No workspace folders have activity paused.</p>)}
+    {owner.silence?.ok === false && <p role="alert">AIRK could not check or change activity recording for the workspace.</p>}
+    {review && <section class="panel">
+      <h3>{actions[review]}</h3>
+      <p>{folderAction ? currentFolder : agentName(client)}</p>
+      <p>{folderAction ? 'This changes whether AIRK records future hook events for this folder.'
+        : 'This changes AIRK activity hooks in your local client configuration.'}</p>
+      <div class="actions">
+        <button ref={confirm} type="button" disabled={!owner.ready} onClick={() => {
+          if (review === 'silence' || review === 'resume') owner.changeFolder(review === 'silence' ? 'add' : 'remove', currentFolder);
+          else owner.read(client, review);
+          close();
+        }}>{actions[review]}</button>
+        <button type="button" class="secondary" onClick={close}>Cancel</button>
+      </div>
+    </section>}
+    {(hooks || owner.silence) && ui.TechnicalDetails({ filename: 'airk-activity-recording.json', value: { hooks, paused: owner.silence } })}
+  </details>;
+}
+
+export function Agents({ showInventory = false, editor, personal }: { showInventory?: boolean; editor?: AgentConnectionView; personal?: import('preact').ComponentChildren }): JSX.Element {
   const [endpoint, runEndpoint] = useCall();
   const reload = (): void => {
     void runEndpoint(OPS.agentsEndpoint, body.agentsEndpoint());
@@ -461,10 +644,11 @@ export function Agents({ showInventory = false }: { showInventory?: boolean }): 
   const e = endpointOf(endpoint);
   return (
     <>
-      {showInventory ? <ClientInventory /> : null}
-      <ConnectCard />
+      {(showInventory || editor) && <Connections editor={editor} />}
+      {!editor && <ConnectCard />}
       <EndpointCard endpoint={endpoint} onReload={reload} />
-      <ManualCard entries={manualEntriesOf(endpoint)} url={e?.url} />
+      {personal}
+      <details><summary>Manual setup</summary><ManualCard entries={manualEntriesOf(endpoint)} url={e?.url} /></details>
     </>
   );
 }

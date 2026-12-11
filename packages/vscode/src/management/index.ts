@@ -7,7 +7,7 @@ import { ManagementController } from './panel';
 import { registerImpactManagement, type ScreenEvidenceSink } from './impact/impact';
 import { WorkbenchHelpPanel } from './helpPanel';
 
-const COMMANDS: Readonly<Record<string, ManagementScreen>> = {
+const COMMANDS: Readonly<Record<string, ManagementScreen | 'help'>> = {
     'airk.management2.open': 'indexes',
     'airk.management2.indexes': 'indexes',
     'airk.management2.jobs': 'jobs',

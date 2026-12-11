@@ -106,3 +106,36 @@ test('management captures the Rust-emitted log and retry cases under the active 
         assert.equal(watchers.size, 0);
     } finally { native.dispose(); }
 });
+
+test('record policy disclosure and changes use the local owner command instead of the scoped read session', async () => {
+    const vscode = { workspace: {} };
+    const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown };
+    const original = loader._load;
+    loader._load = function (this: unknown, name: string, ...args: unknown[]) {
+        return name === 'vscode' ? vscode : original.call(this, name, ...args);
+    };
+    let Native: typeof import('../management/native').ManagementNative;
+    try { ({ ManagementNative: Native } = require('../management/native')); }
+    finally { loader._load = original; }
+
+    const owner: string[][] = [];
+    const reads: string[][] = [];
+    const session = { json: async (argv: string[]) => { reads.push(argv); return { entries: [] }; } };
+    const windowScope = { async loadChoices() {}, searchScopeChoices: () => undefined, managementSelection: () => undefined };
+    const native = new Native({
+        airkctl: { session, oneShotJson: async (argv: string[]) => { owner.push(argv); return { full_text: false }; } } as unknown as Airkctl,
+        host: { windowScope } as unknown as AirkctlExplorerHost,
+    });
+    try {
+        const state = await native.read('records');
+        assert.ok(state.observations.every(observation => observation.ok));
+        assert.ok((await native.applyRecordSettings('conversation', 'record-policy-revision', undefined, 'until_removed')).ok);
+        assert.ok((await native.recordDisclosure(true)).ok);
+        assert.deepEqual(reads, [['settings', 'show']]);
+        assert.deepEqual(owner, [
+            ['records', 'settings', 'disclosure'],
+            ['records', 'settings', 'set', 'conversation', '--expected-revision', 'record-policy-revision', '--retention', 'until_removed'],
+            ['records', 'settings', 'disclosure', '--full-text', 'true'],
+        ]);
+    } finally { native.dispose(); }
+});

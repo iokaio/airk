@@ -152,6 +152,76 @@ test('transient scope selections preserve the saved default while Search scope A
     } finally { listening.dispose(); }
 });
 
+test('Management This window applies and releases an exact reviewed scope without writing or publishing saved defaults', async () => {
+    const s = session();
+    const remembered = { namespace, index_ids: [], project_ids: [prj(1)], explicit: false, union: true };
+    const store = memento({ [WINDOW_SCOPE_KEY]: remembered });
+    const nativeChanges: unknown[] = [];
+    const scope = new WindowScope({
+        ...s.fake,
+        scopeSelect: async selection => { nativeChanges.push(selection); return s.fake.scopeSelect(selection); },
+        scopeRelease: async () => { nativeChanges.push('release'); return s.fake.scopeRelease(); },
+    }, ready, store, base, undefined, s.library);
+    const savedDefaultWrites: string[][] = [];
+    const agents = new WindowAgents({ session: { json: async argv => { savedDefaultWrites.push([...argv]); return {}; } } },
+        () => [workspace], () => {});
+    const following = agents.followExplicitScope(scope);
+    const changes: ScopeSelectionChange[] = [];
+    const listening = scope.onDidChangeSelection(change => changes.push(change));
+    try {
+        await scope.restore();
+        await scope.readSearchScope();
+        nativeChanges.length = 0;
+        changes.length = 0;
+        const reviewed = { namespace, revision: 7 };
+        const selection = { project_ids: [prj(2)], index_ids: [idx(5)] };
+
+        const grant = await scope.applyManagementSelection(selection, reviewed);
+        assert.equal(grant.status, 'scope');
+        assert.deepEqual(scope.managementSelection()?.index_ids, [idx(5)]);
+        assert.deepEqual(nativeChanges, [{ namespace, expected_catalog_revision: 7, ...selection }]);
+        assert.equal(await scope.resumeDefaultSearch(workspace), false, 'a new search keeps the Management window selection');
+        await agents.settled();
+        assert.deepEqual(savedDefaultWrites, []);
+        assert.deepEqual([...store.values], [[WINDOW_SCOPE_KEY, remembered]]);
+        assert.deepEqual(changes, [{ kind: 'management' }]);
+
+        for (const nextSelection of [selection, {}]) {
+            await assert.rejects(scope.applyManagementSelection(nextSelection, { namespace, revision: 6 }),
+                (error: { code: string }) => error.code === 'catalog_revision_changed_refresh');
+        }
+        assert.equal(nativeChanges.length, 1, 'a stale review sends neither an apply nor a release');
+        assert.deepEqual(await scope.applyManagementSelection({}, reviewed), { status: 'scope_released' });
+        await scope.restore();
+        await scope.ensureDefault(workspace);
+        await agents.settled();
+        assert.equal(scope.managementSelection(), undefined);
+        assert.equal(scope.readRoute()?.state, 'cleared');
+        assert.deepEqual(nativeChanges, [{ namespace, expected_catalog_revision: 7, ...selection }, 'release']);
+        assert.deepEqual(savedDefaultWrites, []);
+        assert.deepEqual([...store.values], [[WINDOW_SCOPE_KEY, remembered]]);
+        assert.deepEqual(changes, [{ kind: 'management' }, { kind: 'management' }]);
+
+        await scope.applySearchScope({ project_ids: [prj(2)], index_ids: [idx(1)] });
+        await agents.settled();
+        assert.deepEqual(scope.managementSelection()?.index_ids, [idx(4), idx(5), idx(1)]);
+        assert.deepEqual(store.values.get(WINDOW_SCOPE_KEY), {
+            namespace, project_ids: [prj(2)], index_ids: [idx(1)], explicit: true, union: true,
+        });
+        await scope.clearSearchScope();
+        await agents.settled();
+        assert.deepEqual(savedDefaultWrites, [
+            ['scope', 'default', '--workspace', workspace, '--index', idx(1), '--set', prj(2)],
+            ['scope', 'default', '--workspace', workspace],
+        ]);
+        assert.deepEqual([...store.values], [[WINDOW_SCOPE_CLEARED_KEY, true]]);
+        assert.deepEqual(changes.slice(-2), [
+            { kind: 'apply', scope: { project_ids: [prj(2)], index_ids: [idx(1)] } },
+            { kind: 'clear' },
+        ]);
+    } finally { following.dispose(); listening.dispose(); }
+});
+
 test('U105 descriptions: library describe argv, bounds, and the catalog descriptions read again afterwards', async () => {
     assert.deepEqual(describeArgv('index', idx(1), 'Line one\nLine two'), ['library', 'describe', '--index', idx(1), '--text=Line one\nLine two', '--yes']);
     // One token, so a description starting with "-" is never read as an option.

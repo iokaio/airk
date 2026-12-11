@@ -310,6 +310,36 @@ test('ownership bounded valid name pages remain a disclosed subset and failed re
   assert.ok(indexes.every(index => index.registered === false && index.paused === null));
 });
 
+test('Load more folders continues the pinned catalog and keeps the registered state of earlier indexes', async () => {
+  const observed = [];
+  let firstPage = 0;
+  const requests = createIndexRequests({
+    runCatalog: async (_operation, input) => {
+      const request = input.catalog_page.request;
+      observed.push(request);
+      firstPage++;
+      const id = `index-${firstPage}`;
+      return namedPage(id, 'ns-A', firstPage <= 16 ? { namespace: 'ns-A', revision: 7, after: id } : null);
+    },
+    runProjects: async () => ok({ status: 'projects', page: { revision: 3, after: null,
+      projects: [{ registration: { binding: 'binding-index-1' }, paused: true }] } }),
+    setRegistryKnown() {}, setPartial() {}, setIndexes() {},
+  });
+  await requests.reload();
+  assert.equal(requests.snapshot().canContinue, true);
+  assert.equal(requests.snapshot().indexes.length, 16);
+  await requests.more();
+  assert.deepEqual(observed.at(-1).after, { namespace: 'ns-A', revision: 7, after: 'index-16' });
+  assert.equal(observed.at(-1).expected_catalog_revision, 7);
+  const result = requests.snapshot();
+  assert.equal(result.canContinue, false);
+  assert.equal(result.partial, false);
+  assert.equal(result.indexes.length, 17);
+  assert.equal(result.indexes.find(row => row.id === 'index-1').registered, true);
+  assert.equal(result.indexes.find(row => row.id === 'index-1').paused, true);
+  assert.equal(result.indexes.find(row => row.id === 'index-17').name, 'index-17');
+});
+
 test('ownership index-set details retain actual identity, namespace and revision and accept authoritative absence', () => {
   const detail = { namespace: 'ns-A', revision: 7, item: { kind: 'project', value: { id: 'set-A', name: 'A', scope_revision: 3 } } };
   const cache = { current: null };
@@ -396,8 +426,7 @@ test('boundary actual parent selection wins before child unmount while a legitim
   };
   const nodes = value => value == null || typeof value !== 'object' ? [] : Array.isArray(value)
     ? value.flatMap(nodes) : [value, ...nodes(value.props?.children)];
-  const formForJob = tree => nodes(tree).find(node => node.type === 'form'
-    && nodes(node.props.children).some(child => child.type?.name === 'Field' && child.props.label === 'Job id (64 hex characters)'));
+  const jobList = tree => nodes(tree).find(node => node.type?.name === 'RecentJobs');
   const originalFetch = globalThis.fetch;
   const originalWindow = globalThis.window;
   // This actual browser API callback now requires prepare-first journal
@@ -425,12 +454,8 @@ test('boundary actual parent selection wins before child unmount while a legitim
         entered.resolve(); return response.work;
       };
       let tree = render(actual.Activity, {}, parent);
-      const typeJob = id => {
-        const field = nodes(tree).find(node => node.type?.name === 'Field' && node.props.label === 'Job id (64 hex characters)');
-        assert.ok(field); field.props.onInput(id);
-        tree = render(actual.Activity, {}, parent);
-      };
-      typeJob(a); formForJob(tree).props.onSubmit({ preventDefault() {} });
+      assert.ok(jobList(tree), 'the parent wires the named jobs list');
+      jobList(tree).props.onJob(a);
       tree = render(actual.Activity, {}, parent);
       const selectedA = nodes(tree).find(node => node.type === actual.JobDetail);
       assert.equal(selectedA.props.id, a);
@@ -451,8 +476,7 @@ test('boundary actual parent selection wins before child unmount while a legitim
         entered.work.then(() => { clearTimeout(deadline); resolve(); });
       });
       if (selectB) {
-        typeJob(b);
-        formForJob(tree).props.onSubmit({ preventDefault() {} });
+        jobList(tree).props.onJob(b);
         // Deliberately no parent render, child render or cleanup between B's
         // real selection callback and the old child's native reply.
       }

@@ -15,6 +15,7 @@ import { AgentProfiles } from './AgentProfiles';
 import { AgentTrailSessions } from './AgentTrailSessions';
 import { BrowserServiceHelp, browserHelpDestinations } from './browserServiceHelp';
 import { IndexLibrary } from './indexLibrary';
+import { folderLabels } from './folderPicker';
 import { Logs } from './pages';
 import { PageVisible } from './pageVisibility';
 import { onSessionChange } from './session';
@@ -139,13 +140,18 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           {project.state === 'partial' ? <p role="status">Partial project coverage.</p> : null}
           {changed ? <p role="status">A project folder moved. Its current location is shown below.</p> : null}
           {project.truncated ? <p>The service returned part of the project's index membership.</p> : null}</>;
+  const folderNames = folderLabels(project?.members.flatMap(member => member.roots.map(root => root.path)) ?? []);
   const projectCoverage = project && (<section aria-label="Project coverage" class="wk-card wb-project-coverage">
           <h2>{project.name}</h2>
           {scopeNotice}
           {project.members.length ? <ul>{project.members.map(member => <li key={member.id}>
             {member.name}{member.state !== 'catalogued' ? ' · ' + member.state : ''}
             {member.roots.length ? <ul>{member.roots.map(root => <li key={root.id}>
-              <code>{root.path}</code>{root.missing ? ' · Folder missing' : ''}
+              {folderNames.get(root.path)}{root.missing ? ' · Folder missing' : ''}
+              <details class="airk-source-path">
+                <summary>Show folder path</summary>
+                <p>{root.path}</p>
+              </details>
             </li>)}</ul> : null}
           </li>)}</ul> : null}
           <div class="wb-actions">
@@ -158,8 +164,10 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             <button type="button" class="secondary" data-help-action="return-to-project" onClick={() => { setSetup(undefined); setReload(n => n + 1); }}>Return to project</button>
             <a href={browserPath({ space: 'service', area: 'manage', view: 'activity' })} target="_blank" rel="noopener">Indexing activity</a>
           </div>
-          <IndexLibrary params={setup.params} seq={setup.seq} onActivity={() =>
-            window.open(browserPath({ space: 'service', area: 'manage', view: 'activity' }), '_blank', 'noopener')} />
+          <IndexLibrary params={setup.params} seq={setup.seq} onActivity={job => {
+            const activity = browserPath({ space: 'service', area: 'manage', view: 'activity' });
+            window.open(activity + (job ? '#activity?' + new URLSearchParams({ job }) : ''), '_blank', 'noopener');
+          }} />
         </section> : undefined;
   if (route.area === 'workbench' && project) {
     return <BrowserWorkbench key={project.id} scopeKey={lastScope.current!} notice={scopeNotice || undefined} route={route} project={project} projectTools={projectCoverage ?? undefined} items={context} onContext={keepExcerpt}
@@ -217,7 +225,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             visible={showCompose && !setup} items={context} onContext={item =>
               setContext(previous => previous.map(row => row.key === item.key ? item : row))} />
         </div> : null}
-        {route.view === 'logs' && !setup ? <Logs key={space} space={space} /> : null}
+        {route.view === 'logs' && !setup ? <Logs key={space + ':' + project.namespace + ':' + project.revision} project={project} /> : null}
         {route.view === 'agents' && !setup ? <AgentTrailSessions project={project} /> : null}
         {route.view === 'agent-settings' && !setup ? <><AgentProfiles project={space} /><AgentSettings readOnly /></> : null}
         {route.area === 'manage' && !['overview', 'search', 'agents', 'agent-settings', 'help', 'logs'].includes(route.view) ? <p>

@@ -303,7 +303,7 @@ test('actual Outcome explains unknown recovery without completed progress and re
 
 for (const [name, component, props, operation, label] of [
   ['catalog', 'ApplyCatalog', { token, staged: { request: { independent: true }, previewDigest: '03'.repeat(32) }, confirm: null, label: 'Apply', onReviewAgain() {}, onApplied() { assert.fail('unknown catalog apply progressed'); } }, 'catalog.apply', 'Apply'],
-  ['setup', 'ApplySetup', { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {} }, 'catalog.index_setup_apply', 'Create index'],
+  ['setup', 'ApplySetup', { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {}, onCancel() {} }, 'catalog.index_setup_apply', 'Add folder'],
 ]) {
   test(`actual ${name} apply exposes original receipt for every typed unknown and never treats it accepted`, async () => {
     for (const code of recoveryCases.unknown_codes) {
@@ -316,7 +316,10 @@ for (const [name, component, props, operation, label] of [
         tree = f.render(actual[component], props);
         const receiptOperation = name === 'setup' ? 'catalog.index_setup_receipt' : 'catalog.receipt';
         f.queue(receiptOperation, succeeded(receiptOperation, { complete: 'receipt' }));
-        click(tree, 'Read receipt');
+        const controls = name === 'setup'
+          ? actual.Outcome(nodes(tree).find(node => node?.type === actual.Outcome && node.props.state.phase === 'done').props)
+          : tree;
+        click(controls, 'Check original request');
         await f.idle();
         assert.equal(f.calls.length, 2, code);
         assert.equal(f.calls[1].operation, receiptOperation);
@@ -329,7 +332,7 @@ for (const [name, component, props, operation, label] of [
 
 test('setup Apply displays definitive refusal reasons', async () => {
   for (const [code, reason, native] of [
-    ['index_name_conflict', new RegExp(`Index ${indexId} already uses this name`),
+    ['index_name_conflict', /An existing index already uses this name/,
       { status: 'catalog_index_name_conflict', code: 'index_name_conflict', index_id: indexId }],
     ['index_setup_already_registered', /storage is already registered/],
     ['catalog_revision_changed', /library changed after review/],
@@ -339,11 +342,11 @@ test('setup Apply displays definitive refusal reasons', async () => {
     try {
       const props = { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {} };
       f.queue('catalog.index_setup_apply', failed(code, { status: 409, native }));
-      click(f.render(actual.ApplySetup, props), 'Create index');
+      click(f.render(actual.ApplySetup, props), 'Add folder');
       await f.idle();
       const tree = f.render(actual.ApplySetup, props);
       assert.match(text(tree), reason);
-      assert.doesNotMatch(text(tree), /Read receipt|was accepted/);
+      assert.doesNotMatch(text(tree), /Check original request|was accepted/);
       assert.equal(f.calls.length, 1);
     } finally { f.close(); }
   }
@@ -356,15 +359,13 @@ for (const row of recoveryCases.applicability.filter(row => row.receipt !== null
       const component = actual.PolicyPanel;
       const props = { indexId };
       let tree = f.render(component, props);
-      const fields = nodes(tree).filter(node => node?.type?.name === 'Field');
-      fields.find(field => /operation id/.test(field.props.label)).props.onInput(operationId);
-      tree = f.render(component, props);
+      tree = await observePolicy(f, props, operationId);
       f.queue(row.operation, failed('catalog_apply_outcome_unknown', { handle: true }));
       click(tree, 'Resume policy change');
       await f.idle();
       tree = f.render(component, props);
       f.queue(row.receipt, succeeded(row.receipt, { independent: 'receipt' }));
-      click(tree, 'Read resume receipt');
+      click(tree, 'Check original request');
       await f.idle();
       assert.deepEqual(f.calls.map(call => call.operation), [row.operation, row.receipt]);
       assert.equal(f.calls[1].body.review, token);
@@ -417,12 +418,17 @@ test('actual accepted/completed controls preserve success progression and ordina
     const f = host();
     try {
       const props = { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {} };
-      f.queue('catalog.index_setup_apply', succeeded('catalog.index_setup_apply', native));
-      click(f.render(actual.ApplySetup, props), 'Create index');
+      const reply = name === 'catalog_completed' ? succeeded('catalog.index_setup_apply', {
+        status: 'catalog_index_setup_applied', receipt: { stage: 'ready' },
+      }) : succeeded('catalog.index_setup_apply', native);
+      reply.body.request = { nonce: token, state: name === 'job_accepted' ? 'accepted' : 'completed' };
+      f.queue('catalog.index_setup_apply', reply);
+      click(f.render(actual.ApplySetup, props), 'Add folder');
       await f.idle();
       const tree = f.render(actual.ApplySetup, props);
-      assert.match(text(tree), /was accepted/);
-      assert.ok(button(tree, 'Read receipt'));
+      const visible = actual.Outcome(nodes(tree).find(node => node?.type === actual.Outcome && node.props.state.phase === 'done').props);
+      assert.match(text(visible), name === 'job_accepted' ? /Indexing request accepted/ : /Folder added/);
+      assert.ok(button(tree, 'Check original request'));
     } finally { f.close(); }
   }
 });
@@ -469,8 +475,7 @@ test('custody policy recovery keeps submitted intent after form edits and cannot
     const original = known.request.catalog_policy_resume.operation_id;
     const replacement = '09'.repeat(16);
     let tree = f.render(actual.PolicyPanel, props);
-    nodes(tree).find(node => node?.type?.name === 'Field' && node.props.label === 'Policy operation id').props.onInput(original);
-    tree = f.render(actual.PolicyPanel, props);
+    tree = await observePolicy(f, props, original);
     f.queue('catalog.policy_resume', failed('catalog_apply_outcome_unknown', { handle: true }));
     click(tree, 'Resume policy change');
     button(tree, 'Resume policy change').props.onClick(); // The same captured callback before rerender.
@@ -478,15 +483,14 @@ test('custody policy recovery keeps submitted intent after form edits and cannot
     assert.equal(f.calls.filter(call => call.operation === 'catalog.policy_resume').length, 1, 'reserve submitted intent synchronously before awaiting');
     assert.deepEqual(f.calls[0].body, known.request, 'the original method comes from the independently typed native case');
     tree = f.render(actual.PolicyPanel, props);
-    nodes(tree).find(node => node?.type?.name === 'Field' && node.props.label === 'Policy operation id').props.onInput(replacement);
-    tree = f.render(actual.PolicyPanel, props);
+    tree = await observePolicy(f, props, replacement);
     assert.equal(button(tree, 'Resume policy change').props.disabled, true, 'new generating mutation stays locked');
     for (const result of [missing.expect.native,
       { ...known.expect.native, expired: true },
       { ...known.expect.native, operation_id: replacement },
     ]) {
       f.queue('catalog.policy_resume_receipt', succeeded('catalog.policy_resume_receipt', result));
-      click(tree, 'Read resume receipt');
+      click(tree, 'Check original request');
       await f.idle();
       assert.deepEqual(f.calls.at(-1).body, { method: { catalog_policy_resume_receipt: {
         index_id: indexId, operation_id: original,
@@ -495,7 +499,7 @@ test('custody policy recovery keeps submitted intent after form edits and cannot
       assert.equal(button(tree, 'Resume policy change').props.disabled, true, 'null/expired/mismatched receipt is not resolution');
     }
     f.queue(known.operation, succeeded(known.operation, known.expect.native));
-    click(tree, 'Read resume receipt');
+    click(tree, 'Check original request');
     await f.idle();
     tree = f.render(actual.PolicyPanel, props);
     assert.notEqual(button(tree, 'Resume policy change').props.disabled, true, 'immutable matching acceptance acknowledges the original request');
@@ -513,7 +517,7 @@ test('custody policy recovery keeps submitted intent after form edits and cannot
     assert.match(capacityText, /receipt/i);
     assert.doesNotMatch(capacityText, /new session|log.?out|sign.?out/i, 'custody is not discarded as a retry shortcut');
     f.queue(known.operation, succeeded(known.operation, known.expect.native));
-    click(tree, 'Read resume receipt');
+    click(tree, 'Check original request');
     await f.idle();
     assert.deepEqual(f.calls.at(-1).body, { method: { catalog_policy_resume_receipt: {
       index_id: indexId, operation_id: original,
@@ -532,7 +536,7 @@ test('custody Make readable cannot generate fresh preview identities while origi
       const page = items => ({ status: 'catalog_page', page: { revision: 3, items, continuation: null } });
       const projectId = `prj_${'09'.repeat(16)}`;
       f.queue('catalog.page', succeeded('catalog.page', page([{ kind: 'source', value: {
-        id: `src_${'08'.repeat(16)}`, index_id: indexId, enabled: true,
+        id: `src_${'08'.repeat(16)}`, index_id: indexId, enabled: true, canonical_path: 'C:/Projects/Field Notes',
       } }])));
       f.queue('catalog.page', succeeded('catalog.page', page(stage === 'create' ? [] : [{ kind: 'project', value: {
         id: projectId, name: 'Docs', scope_revision: 1,
@@ -549,6 +553,14 @@ test('custody Make readable cannot generate fresh preview identities while origi
       await f.idle();
       let tree = f.render(actual.MakeReadable, props);
       assert.equal(button(tree, 'Make readable').props.disabled, true, 'do not restart the auto-apply chain');
+      const progress = nodes(tree).find(node => node?.type === 'ul' && node.props.role === 'status');
+      assert.match(text(progress), /1 enabled source folder found/);
+      const selectedFolders = nodes(progress).find(node => node?.props?.['aria-label'] === 'Enabled source folders');
+      assert.equal(text(selectedFolders).trim(), 'C:/Projects/Field Notes');
+      assert.doesNotMatch(text(progress), /catalog revision|prj_|src_/);
+      const technical = nodes(tree).find(node => node?.type === 'details' && node.props.class === 'complete');
+      assert.equal(technical.props.open, undefined);
+      if (stage === 'member') assert.match(text(progress), /Using the empty index set "Docs" left by an earlier attempt/);
       assert.equal(refreshed, 0);
       const label = stage === 'create' ? 'Read index set receipt' : 'Read membership receipt';
       const known = nativeCases.cases.find(row => row.name === 'catalog_completed').expect.native.receipt;
@@ -591,8 +603,7 @@ test('review-boundary a known refusal publishes a render after releasing synchro
   try {
     const props = { indexId };
     let tree = f.render(actual.PolicyPanel, props);
-    nodes(tree).find(node => node?.type?.name === 'Field' && node.props.label === 'Policy operation id').props.onInput(operationId);
-    tree = f.render(actual.PolicyPanel, props);
+    tree = await observePolicy(f, props, operationId);
     f.automaticRenders();
     f.queue('catalog.policy_resume', failed('admin_review_capacity', { status: 409 }));
     click(tree, 'Resume policy change');
@@ -613,29 +624,27 @@ test('review-boundary a new held request never presents a previous receipt as it
     const next = '09'.repeat(16);
     const props = { indexId };
     let tree = f.render(actual.PolicyPanel, props);
-    const field = current => nodes(current).find(node => node?.type?.name === 'Field' && node.props.label === 'Policy operation id');
-    field(tree).props.onInput(original);
-    tree = f.render(actual.PolicyPanel, props);
+    tree = await observePolicy(f, props, original);
     f.queue('catalog.policy_resume', failed('catalog_apply_outcome_unknown', { handle: true }));
     click(tree, 'Resume policy change');
     await f.idle();
     tree = f.render(actual.PolicyPanel, props);
     f.queue(known.operation, succeeded(known.operation, known.expect.native));
-    click(tree, 'Read resume receipt');
+    click(tree, 'Check original request');
     await f.idle();
     tree = f.render(actual.PolicyPanel, props);
     const visibleReceipt = current => nodes(current).filter(node => node?.type?.name === 'Outcome'
       && node.props.state?.phase === 'done' && node.props.state.operation === known.operation);
     assert.equal(visibleReceipt(tree).length, 1, 'legitimate A receipt survives its immutable held-state acknowledgment clone');
-    field(tree).props.onInput(next);
-    tree = f.render(actual.PolicyPanel, props);
+    tree = await observePolicy(f, props, next);
     const unknownB = failed('catalog_apply_outcome_unknown', { handle: true });
     unknownB.body.review = '6e'.repeat(16);
     f.queue('catalog.policy_resume', unknownB);
     click(tree, 'Resume policy change');
     await f.idle();
     tree = f.render(actual.PolicyPanel, props);
-    assert.match(text(tree), new RegExp(next), 'the held receipt caption now names B');
+    assert.doesNotMatch(resultText(tree), new RegExp(next), 'the opaque request identity stays out of the ordinary view');
+    assert.deepEqual(f.calls.at(-1).body, { catalog_policy_resume: { index_id: indexId, operation_id: next } });
     assert.equal(visibleReceipt(tree).length, 0, 'A receipt is not rendered beneath the B receipt caption');
     assert.equal(f.calls.filter(call => call.operation === 'catalog.policy_resume').length, 2);
   } finally { f.close(); }
@@ -646,8 +655,7 @@ test('review-boundary generated callbacks require the same live session before d
   try {
     const props = { indexId };
     let tree = f.render(actual.PolicyPanel, props);
-    nodes(tree).find(node => node?.type?.name === 'Field' && node.props.label === 'Policy operation id').props.onInput(operationId);
-    tree = f.render(actual.PolicyPanel, props);
+    tree = await observePolicy(f, props, operationId);
     const stale = button(tree, 'Resume policy change').props.onClick;
     globalThis.__airkR04Session = browserView('replacement-B');
     f.queue('catalog.policy_resume', failed('admin_review_capacity', { status: 409 }));
@@ -662,8 +670,7 @@ test('review-boundary generated callbacks require the same live session before d
     let release;
     const wait = new Promise(resolve => { release = resolve; });
     let tree = g.render(actual.PolicyPanel, props);
-    nodes(tree).find(node => node?.type?.name === 'Field' && node.props.label === 'Policy operation id').props.onInput(operationId);
-    tree = g.render(actual.PolicyPanel, props);
+    tree = await observePolicy(g, props, operationId);
     g.queue('catalog.policy_resume', { ...failed('catalog_apply_outcome_unknown', { handle: true }), wait });
     click(tree, 'Resume policy change');
     assert.equal(g.calls.length, 1, 'A was sent before the session changed');
@@ -671,23 +678,44 @@ test('review-boundary generated callbacks require the same live session before d
     release();
     await g.idle();
     tree = g.render(actual.PolicyPanel, props);
-    assert.equal(button(tree, 'Read resume receipt').props.disabled, true,
+    assert.equal(button(tree, 'Check original request').props.disabled, true,
       'a late A response cannot establish held receipt custody in B before the keyed parent commits');
-    assert.doesNotMatch(text(tree), /Receipt for policy operation/);
+    assert.doesNotMatch(text(tree), /Original source policy request/);
   } finally { g.close(); }
 });
 
 // A fresh hook host discards all component state/refs, as a keyed remount does.
 // Reuse the exact session object: a new default host session would hide this
 // custody boundary. These are actual callbacks, not DOM lifecycle qualification.
-function setRecoveryFields(tree, kind, operation) {
-  const set = (label, value) => {
-    const field = nodes(tree).find(node => node?.type?.name === 'Field' && node.props.label === label);
-    assert.ok(field, label);
-    field.props.onInput(value);
-  };
-  set('Policy operation id', operation);
+async function observePolicy(host, props, operationId, { application = null, state = 'failed' } = {}) {
+  host.queue('catalog.policy_status', succeeded('catalog.policy_status',
+    { status: 'catalog_policy_status', index_id: props.indexId, snapshot: { operation_id: operationId, application },
+      job: { state } }));
+  const rendered = host.render(actual.PolicyPanel, props);
+  click(rendered, 'Check source policy');
+  await host.idle();
+  const read = host.calls.pop();
+  assert.deepEqual(read, { operation: 'catalog.policy_status', body: { catalog_policy_status: { index_id: props.indexId } } });
+  return host.render(actual.PolicyPanel, props);
 }
+test('source policy resume is available only for unfinished work in a retryable phase', async () => {
+  const f = host();
+  try {
+    const props = { indexId };
+    const operationId = '59'.repeat(16);
+    for (const [state, application, available] of [
+      ['failed', null, true], ['canceled', null, true], ['running', null, false],
+      ['succeeded', { physical_cleanup_pending: true }, true],
+      ['succeeded', { physical_cleanup_pending: false }, false],
+      ['failed', { physical_cleanup_pending: false }, false],
+    ]) {
+      const tree = await observePolicy(f, props, operationId, { state, application });
+      const choice = nodes(tree).find(node => node?.type === 'button' && text(node.props.children).trim() === 'Resume policy change');
+      assert.equal(choice !== undefined, available, state + ' with ' + JSON.stringify(application));
+      if (choice) assert.equal(choice.props.disabled, false);
+    }
+  } finally { f.close(); }
+});
 function generatingControl(tree) {
   return button(tree, 'Resume policy change');
 }
@@ -703,14 +731,14 @@ for (const kind of ['policy']) test(`R17 actual ${kind} component recovers origi
     const known = receiptCase('policy_known_accepted');
     const method = known.request.catalog_policy_resume;
     const component = actual.PolicyPanel, props = { indexId };
-    let tree = f.render(component, props); setRecoveryFields(tree, kind, method.operation_id); tree = f.render(component, props);
+    let tree = f.render(component, props); tree = await observePolicy(f, props, method.operation_id);
     const preparation = { preparation: token, receipt_operation: known.operation };
     f.queue(operation, succeeded(operation, preparation));
     f.queue(operation, failed('service_request_outcome_unknown', { handle: true }));
     invokeGenerating(tree); await f.idle(); tree = f.render(component, props);
     assert.equal(generatingControl(tree).props.disabled, true);
-    setRecoveryFields(tree, kind, '09'.repeat(16)); tree = f.render(component, props);
-    const label = 'Read resume receipt';
+    tree = await observePolicy(f, props, '09'.repeat(16));
+    const label = 'Check original request';
     f.queue(operation, succeeded(operation, preparation)); click(tree, label); await f.idle();
     tree = f.render(component, props); assert.equal(generatingControl(tree).props.disabled, true, 'READY is not a completed mutation');
     f.queue(operation, succeeded(operation, known.expect.native));
@@ -762,8 +790,7 @@ for (const kind of ['policy']) {
         const props = { indexId };
         const replacement = '09'.repeat(16);
         let tree = f.render(component, props);
-        setRecoveryFields(tree, kind, method.operation_id);
-        tree = f.render(component, props);
+        tree = await observePolicy(f, props, method.operation_id);
         const wait = phase === 'pending' ? new Promise(resolve => { release = resolve; }) : undefined;
         f.queue(operation, { ...failed('catalog_apply_outcome_unknown', { handle: true }), wait });
         invokeGenerating(tree);
@@ -774,8 +801,7 @@ for (const kind of ['policy']) {
         f.close();
         f = host(session);
         tree = f.render(component, props);
-        setRecoveryFields(tree, kind, replacement);
-        tree = f.render(component, props);
+        tree = await observePolicy(f, props, replacement);
         assert.equal(generatingControl(tree).props.disabled, true, 'remount cannot discard pending/unknown admission');
         invokeGenerating(tree); // Exercise the guard even without the disabled UI.
         assert.equal(f.calls.length, 0, 'edited successor intent cannot mint a new request');
@@ -784,7 +810,7 @@ for (const kind of ['policy']) {
           await originalHost.idle();
           tree = f.render(component, props);
         }
-        const label = 'Read resume receipt';
+        const label = 'Check original request';
         f.queue(known.operation, succeeded(known.operation, known.expect.native));
         click(tree, label);
         await f.idle();
@@ -796,8 +822,7 @@ for (const kind of ['policy']) {
         f.close();
         f = host(browserView('separate-session'));
         tree = f.render(component, props);
-        setRecoveryFields(tree, kind, replacement);
-        tree = f.render(component, props);
+        tree = await observePolicy(f, props, replacement);
         assert.notEqual(generatingControl(tree).props.disabled, true, 'another session has independent admission');
         assert.equal(button(tree, label).props.disabled, true, 'another session cannot read A through the old handle');
         assert.equal(f.calls.length, 0);
@@ -890,8 +915,7 @@ for (const kind of ['policy', 'readable']) {
         click(tree, 'Make readable');
         await waitForCalls(f, 4);
       } else {
-        setRecoveryFields(tree, kind, operationId);
-        tree = f.render(component, props);
+        tree = await observePolicy(f, props, operationId);
         f.queue('catalog.policy_resume',
           { ...failed('catalog_apply_outcome_unknown', { handle: true }), wait });
         invokeGenerating(tree);
@@ -907,7 +931,7 @@ for (const kind of ['policy', 'readable']) {
       await f.idle();
       // No explicit render after release: actual subscriptions must notify B.
       tree = f.latestTree();
-      const label = kind === 'policy' ? 'Read resume receipt' : 'Read index set receipt';
+      const label = kind === 'policy' ? 'Check original request' : 'Read index set receipt';
       assert.notEqual(button(tree, label).props.disabled, true, 'the successor publishes the original recovery handle');
       const receiptOperation = kind === 'policy' ? 'catalog.policy_resume_receipt' : 'catalog.receipt';
       f.queue(receiptOperation, succeeded(receiptOperation, kind === 'readable'
@@ -932,13 +956,12 @@ for (const kind of ['policy']) {
       const component = actual.PolicyPanel;
       const props = { indexId };
       let tree = f.render(component, props);
-      setRecoveryFields(tree, kind, method.operation_id);
-      tree = f.render(component, props);
+      tree = await observePolicy(f, props, method.operation_id);
       f.queue('catalog.policy_resume', failed('catalog_apply_outcome_unknown', { handle: true }));
       invokeGenerating(tree);
       await f.idle();
       tree = f.render(component, props);
-      const label = 'Read resume receipt';
+      const label = 'Check original request';
       f.queue(known.operation, succeeded(known.operation, known.expect.native));
       click(tree, label);
       await f.idle();
@@ -947,11 +970,10 @@ for (const kind of ['policy']) {
       f.close();
       f = host(session);
       tree = f.render(component, props);
-      setRecoveryFields(tree, kind, '09'.repeat(16));
-      tree = f.render(component, props);
+      tree = await observePolicy(f, props, '09'.repeat(16));
       assert.notEqual(generatingControl(tree).props.disabled, true);
       assert.equal(button(tree, label).props.disabled, true, 'settled handle is reclaimed after last subscriber cleanup');
-      assert.doesNotMatch(text(tree), /Receipt for policy operation/);
+      assert.doesNotMatch(text(tree), /Original source policy request/);
       assert.equal(f.calls.length, 0, 'cleanup/remount never replays the settled mutation');
     } finally { f.close(); }
   });
@@ -969,8 +991,7 @@ for (const kind of ['policy', 'readable']) {
       const known = kind === 'policy' ? receiptCase('policy_known_accepted').expect.native
         : { status: 'catalog_receipt', receipt: nativeCases.cases.find(row => row.name === 'catalog_completed').expect.native.receipt };
       if (kind === 'policy') {
-        setRecoveryFields(tree, 'policy', receiptCase('policy_known_accepted').request.catalog_policy_resume.operation_id);
-        tree = f.render(component, props);
+        tree = await observePolicy(f, props, receiptCase('policy_known_accepted').request.catalog_policy_resume.operation_id);
         f.queue('catalog.policy_resume', failed('catalog_apply_outcome_unknown', { handle: true }));
         invokeGenerating(tree, 'policy');
       } else {
@@ -980,7 +1001,7 @@ for (const kind of ['policy', 'readable']) {
       await f.idle();
       tree = f.render(component, props);
       const operation = kind === 'policy' ? 'catalog.policy_resume_receipt' : 'catalog.receipt';
-      const label = kind === 'policy' ? 'Read resume receipt' : 'Read index set receipt';
+      const label = kind === 'policy' ? 'Check original request' : 'Read index set receipt';
       const missing = kind === 'policy' ? receiptCase('policy_receipt_missing').expect.native
         : { status: 'catalog_receipt', receipt: null };
       const wait = new Promise(resolve => { release = resolve; });

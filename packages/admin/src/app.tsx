@@ -5,12 +5,15 @@ import { appearanceTitleBar } from '../../ui/src/appearance';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { isDigest } from './operations';
 import { IndexLibrary } from './indexLibrary';
-import { Activity, type LogTarget } from './activity';
+import type { LogTarget } from './activity';
+import { JobsAndLogs, type JobTab } from './jobsAndLogs';
+import type { ServiceTab } from './service';
+import type { CallState } from './render';
 import { Agents } from './agents';
 import { AgentSettings } from './settings';
 import { AdminAgentProfiles } from './AgentProfiles';
 import { Help } from './help';
-import { BrowserScoringStatus, Logs, Overview, Recovery, Search, ServiceWorkspace, Storage } from './pages';
+import { BrowserScoringStatus, Overview, Search, ServiceWorkspace } from './pages';
 import { currentSession, dropSession, logout, onSessionChange, type BrowserSession, type Session } from './session';
 import { Usage } from './usage';
 import { BundledHelp } from './bundledHelp';
@@ -26,6 +29,7 @@ import { endsSession } from './envelope';
 import { presentationComponents } from '../../ui/src/presentation';
 import { PageVisible } from './pageVisibility';
 import { BrowserProjects } from './BrowserProjects';
+import { BrowserRecordSettings } from './recordSettings';
 import { WorkspaceDefaults } from './workspaceDefaults';
 import { browserPath, parseBrowserPath, PICKER, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
 
@@ -46,6 +50,9 @@ const PAGES = [
   ['help', 'Help'],
 ] as const;
 
+const serviceTabRoutes: Record<ServiceTab, 'service' | 'storage' | 'recovery'> = {
+  runtime: 'service', storage: 'storage', verification: 'recovery',
+};
 const servicePages = {
   'workspace-switching': 'Workspace switching', records: 'Record settings', scoring: 'Local scoring status',
 } as const;
@@ -57,7 +64,7 @@ export type PageId = (typeof PAGES)[number][0] | keyof typeof servicePages;
  * prefills fields; it never starts an action. `seq` changes on every route so
  * a page can apply the same prefill again.
  */
-export type Route = { page: PageId; params: URLSearchParams; seq: number };
+export type Route = { page: PageId; params: URLSearchParams; seq: number; logLabel?: string };
 /** Agent settings is a second view of the Agents destination. */
 const destinationOf = (page: string) => browserDestination(page === 'agent-settings' ? 'agents' : page);
 /** Browser hub is inert: unavailable guided editor operations stay explicitly limited. */
@@ -160,9 +167,10 @@ type BrowserLifecycle = {
   accepted: boolean;
   at: number;
   service: 'checking' | 'unavailable' | 'original' | 'restarted' | 'sign_in';
+  lastSeenRunningAt?: number;
 };
 
-function BrowserLifecycleStatus({ observation }: { observation: BrowserLifecycle }): JSX.Element {
+function BrowserLifecycleStatus({ observation, showService = true }: { observation: BrowserLifecycle; showService?: boolean }): JSX.Element {
   const action = observation.action === 'stop' ? 'Stop' : 'Stop for restart';
   const original = observation.unknown ? action + ' outcome unknown. Check service status.'
     : action + (observation.accepted ? ' accepted.' : ' refused.');
@@ -175,7 +183,7 @@ function BrowserLifecycleStatus({ observation }: { observation: BrowserLifecycle
   }[observation.service];
   const prepared = preparationOf(observation.result);
   return <section class="panel" aria-label="Service lifecycle">
-    <p role="status">{original} {service}</p>
+    <p role="status">{original}{showService ? ' ' + service : ''}</p>
     {ui.TechnicalDetails({
       filename: 'airk-service-change.json',
       value: { operation: 'service.' + observation.action, input: prepared?.body,
@@ -184,7 +192,8 @@ function BrowserLifecycleStatus({ observation }: { observation: BrowserLifecycle
   </section>;
 }
 
-export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX.Element {
+export function App(props: { initialGate: Gate; browserView?: ManageView; serviceObservedAt?: number;
+  openingHealth?: { owner: Session; observation: Extract<CallState, { phase: 'done' }> } }): JSX.Element {
   const [session, setSession] = useState<Session | null>(currentSession());
   const sessionOwner = useRef({ session, generation: 0 });
   if (sessionOwner.current.session !== session) sessionOwner.current = { session, generation: sessionOwner.current.generation + 1 };
@@ -201,8 +210,11 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
     const previousInstance = serviceInstanceOf(lifecycleSession);
     const lifetime = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const update = (service: BrowserLifecycle['service']) => setLifecycle(current =>
-      current?.session === lifecycleSession && current.service !== service ? { ...current, service } : current);
+    const update = (service: BrowserLifecycle['service']) => {
+      const lastSeenRunningAt = service === 'original' ? Date.now() : undefined;
+      setLifecycle(current => current?.session === lifecycleSession
+        ? { ...current, service, lastSeenRunningAt: lastSeenRunningAt ?? current.lastSeenRunningAt } : current);
+    };
     const check = async () => {
       const result = await observeBrowserHealth(AbortSignal.any([lifetime.signal, AbortSignal.timeout(5_000)]));
       if (lifetime.signal.aborted || currentSession() !== lifecycleSession) return;
@@ -233,22 +245,30 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
     return parseRoute(initial, 1) ?? { page: 'overview', params: new URLSearchParams(), seq: 0 };
   });
   const page = route.page;
+  const pageDestination = destinationOf(page);
+  const workspacePage = pageDestination === 'service' || pageDestination === 'activity' ? pageDestination : page;
   const guidedTool = route.params.get('tool');
-  const currentDestination = page === 'search' && guidedTool ? evidenceDestination(guidedTool) : destinationOf(page);
+  const currentDestination = page === 'search' && guidedTool ? evidenceDestination(guidedTool) : pageDestination;
   const pageTitle = page === 'help' ? null
     : page === 'workspace-switching' || page === 'records' || page === 'scoring' ? servicePages[page]
     : page === 'search' ? (browser ? isBrowserReviewRoute(guidedTool) ? 'Review' : 'Search and evidence' : null)
-    : PAGES.find(([id]) => id === page)?.[1];
+    : PAGES.find(([id]) => id === workspacePage)?.[1];
   const retained = useRef({ generation: sessionOwner.current.generation, routes: new Map<PageId, Route>() });
   if (retained.current.generation !== sessionOwner.current.generation) retained.current = { generation: sessionOwner.current.generation, routes: new Map() };
-  if (session !== null) retained.current.routes.set(page, route);
+  if (session !== null) retained.current.routes.set(workspacePage, route);
   const pageRoute = (id: PageId): Route => retained.current.routes.get(id) ?? route;
+  const jobRoute = pageRoute('activity');
+  const jobTab = jobRoute.params.get('tab');
+  const jobsTab: JobTab = jobRoute.page === 'logs' ? 'logs' : jobRoute.page === 'usage' ? 'usage'
+    : jobTab === 'events' || jobTab === 'requests' ? jobTab : 'jobs';
   const logId = (key: 'job' | 'project'): string | undefined => {
-    const value = pageRoute('logs').params.get(key);
+    const value = jobRoute.params.get(key);
     return value !== null && isDigest(value) ? value : undefined;
   };
+  const servicePage = pageRoute('service').page;
+  const serviceTab: ServiceTab = servicePage === 'storage' ? 'storage' : servicePage === 'recovery' ? 'verification' : 'runtime';
   const view = (id: PageId, children: ComponentChildren): ComponentChildren => retained.current.routes.has(id)
-    ? <section hidden={page !== id}><PageVisible.Provider value={page === id}>{children}</PageVisible.Provider></section> : null;
+    ? <section hidden={workspacePage !== id}><PageVisible.Provider value={workspacePage === id}>{children}</PageVisible.Provider></section> : null;
   const destination = (id: PageId, fallback: string): string => {
     if (!browser) return fallback;
     return id === 'workspace-switching'
@@ -275,12 +295,18 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
       window.history.pushState(null, '', path);
     }
   };
-  const navigateLogs = (target: LogTarget): void => {
+  const navigateJobs = (tab: JobTab, target?: LogTarget): void => {
+    const id = tab === 'logs' || tab === 'usage' ? tab : 'activity';
     const params = new URLSearchParams();
-    if (target.job) params.set('job', target.job);
-    if (target.project) params.set('project', target.project);
-    setRoute(current => ({ page: 'logs', params, seq: current.seq + 1 }));
-    window.history.pushState(null, '', destination('logs', `#logs?${params}`));
+    if (tab === 'events' || tab === 'requests') params.set('tab', tab);
+    if (target?.job) params.set('job', target.job);
+    if (target?.project) params.set('project', target.project);
+    setRoute(current => ({ page: id, params, seq: current.seq + 1, logLabel: target?.label }));
+    const anchor = '#' + id + (params.size ? '?' + params : '');
+    const path = browser ? destination(id, anchor) + (params.size ? anchor : '') : anchor;
+    if ((browser ? window.location.pathname + window.location.hash : window.location.hash) !== path) {
+      window.history.pushState(null, '', path);
+    }
   };
   const navigateCatalogItem = (selection?: { index?: string; set?: string }): void => {
     const params = new URLSearchParams(selection?.index ? { index: selection.index } : selection?.set ? { set: selection.set } : {});
@@ -409,36 +435,37 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
           : <div key={sessionOwner.current.generation}>
         {pageTitle && page !== 'help' ? <p class="admin-breadcrumb">Management <span aria-hidden="true">/</span> <strong>{pageTitle}</strong></p> : null}
         {pageTitle ? <h1>{pageTitle}</h1> : null}
-        {page !== 'help' && lifecycle ? <BrowserLifecycleStatus observation={lifecycle} /> : null}
-        <div hidden={page === 'help'}><PreparedActions /></div>
-        {destinationOf(page) === 'activity' ? <div class="actions" aria-label="Activity views">{(['activity', 'logs', 'usage'] as const).map(id =>
-          <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
+        {page !== 'help' && <>
+          {lifecycle && <BrowserLifecycleStatus observation={lifecycle} showService={page !== 'service'} />}
+          <PreparedActions recoveryInPage={page === 'service' && lifecycle?.unknown
+            ? preparationOf(lifecycle.result)?.preparation.preparation : undefined} />
+        </>}
         {destinationOf(page) === 'agents' ? <div class="actions" aria-label="Agents views">{(['agents', 'agent-settings'] as const).map(id =>
-          <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
-        {destinationOf(page) === 'service' ? <div class="actions" aria-label="Service views">{(['service', 'storage', 'recovery'] as const).map(id =>
           <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
         {view('overview', <Overview onIndexes={() => setPage('index-library')} onActivity={() => setPage('activity')}
           onService={() => setPage('service')} />)}
         {view('index-library', <>
           {browser && page === 'index-library' ? <BrowserProjects /> : null}
           <IndexLibrary params={pageRoute('index-library').params} seq={pageRoute('index-library').seq}
-            onActivity={() => setPage('activity')} onOpenItem={navigateCatalogItem} />
+            onActivity={job => job ? navigateJobs('jobs', { job }) : setPage('activity')} onOpenItem={navigateCatalogItem} />
         </>)}
-        {view('activity', <Activity onLogs={navigateLogs} />)}
+        {view('activity', <JobsAndLogs tab={jobsTab} initialJob={jobsTab === 'jobs' ? logId('job') : undefined} target={{ job: logId('job'), project: logId('project'), label: jobRoute.logLabel }}
+          onTab={navigateJobs} usage={<Usage />} />)}
         {view('agents', <Agents showInventory={browser} />)}
         {browser && view('workspace-switching', <WorkspaceDefaults />)}
         {view('agent-settings', <><AdminAgentProfiles /><AgentSettings readOnly={browser} /></>)}
-        {view('storage', <Storage />)}
-        {view('recovery', <Recovery />)}
-        {view('service', <ServiceWorkspace
+        {view('service', <ServiceWorkspace tab={serviceTab} onTab={tab => setPage(serviceTabRoutes[tab])}
+          openingHealth={props.openingHealth?.owner === session ? props.openingHealth.observation : undefined}
+          serviceObservation={lifecycleSession === session && observeUntilStopped && lifecycle
+            ? { state: lifecycle.service, lastSeenRunningAt: lifecycle.lastSeenRunningAt } : undefined}
           onLifecycle={action => endWith({ kind: action === 'stop' ? 'stopped' : 'restarted' })}
           lifecyclePending={lifecycleSession === session && observeUntilStopped}
           onBrowserLifecycle={session.kind === 'browser' ? (action, result, unknown, accepted) =>
-            setLifecycle({ session, action, result, unknown, accepted, at: Date.now(), service: 'checking' }) : undefined}
+            setLifecycle(previous => ({ session, action, result, unknown, accepted, at: Date.now(), service: 'checking',
+              lastSeenRunningAt: previous?.session === session ? previous.lastSeenRunningAt ?? props.serviceObservedAt : props.serviceObservedAt,
+            })) : undefined}
         />)}
-        {view('logs', <Logs target={{ job: logId('job'), project: logId('project') }} />)}
-        {view('usage', <Usage />)}
-        {browser && page === 'records' && <BrowserProjects purpose="records" />}
+        {browser && page === 'records' && <><BrowserRecordSettings /><BrowserProjects purpose="records" /></>}
         {browser && page === 'scoring' && <><BrowserScoringStatus allowDownload={false} /><BrowserProjects purpose="scoring" /></>}
         {view('search', browser ? <BrowserProjects purpose={isBrowserReviewRoute(pageRoute('search').params.get('tool')) ? 'review' : 'search'} />
           : <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}
