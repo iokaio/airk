@@ -48,7 +48,7 @@ public static class SaveDialogWindow {
     private delegate bool WindowVisitor(IntPtr window, IntPtr state);
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor visit, IntPtr state);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, WindowVisitor visit, IntPtr state);
-    [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr control);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr control);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr control, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(
         IntPtr window, uint message, IntPtr wparam, StringBuilder text, uint flags, uint timeout, out IntPtr result);
@@ -83,6 +83,19 @@ public static class SaveDialogWindow {
         }, IntPtr.Zero);
         return found;
     }
+    public static IntPtr FindButton(IntPtr parent, string label) {
+        var found = IntPtr.Zero;
+        EnumChildWindows(parent, (child, _) => {
+            var name = new StringBuilder(128);
+            GetClassName(child, name, name.Capacity);
+            if (name.ToString() != "Button" || !IsWindowVisible(child)) return true;
+            if (ReadText(child).Replace("&", "") != label) return true;
+            found = child;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     public static string ReadText(IntPtr window) {
         var buffer = new StringBuilder(1024);
         if (SendMessageTimeout(window, 0x000D, (IntPtr)buffer.Capacity, buffer, 2, 1000, out _) == IntPtr.Zero)
@@ -171,7 +184,31 @@ function Test-PrivateStack([Drawing.Rectangle]$frame) {
 }
 $screen = [Windows.Forms.Screen]::FromHandle($main)
 $monitor = $screen.WorkingArea
+$expanded = [SaveDialogWindow]::FindButton($dialog, 'Hide Folders')
+$collapse = [SaveDialogWindow]::FindButton($dialog, 'Show Folders')
+if ($expanded -eq [IntPtr]::Zero -and $collapse -eq [IntPtr]::Zero) {
+    throw 'The native folder navigation could not be hidden for private evidence.'
+}
+$originalDialog = Bounds $dialog
+function Invoke-FolderToggle([IntPtr]$control) {
+    $buttonId = [SaveDialogWindow]::GetDlgCtrlID($control)
+    if ($buttonId -le 0 -or ![SaveDialogWindow]::PostMessage($dialog, 0x0111, [IntPtr]$buttonId, $control)) {
+        throw 'The folder navigation button did not accept its private dialog action.'
+    }
+}
 try {
+    if ($expanded -ne [IntPtr]::Zero) {
+        Invoke-FolderToggle $expanded
+        $deadline = [DateTime]::UtcNow.AddSeconds(3)
+        do {
+            $collapse = [SaveDialogWindow]::FindButton($dialog, 'Show Folders')
+            if ($collapse -ne [IntPtr]::Zero) { break }
+            if ([DateTime]::UtcNow -ge $deadline) {
+                throw 'The private native folder navigation remained visible.'
+            }
+            Start-Sleep -Milliseconds 50
+        } while ($true)
+    }
     if ([SaveDialogWindow]::IsZoomed($main)) {
         [SaveDialogWindow]::ShowWindow($main, 9) | Out-Null
     }
@@ -196,7 +233,7 @@ try {
             }
         } while ($true)
         $dialogWidth = [Math]::Min(760, $frame.Width - 80)
-        $dialogHeight = [Math]::Min(560, $frame.Height - 96)
+        $dialogHeight = [Math]::Min((Bounds $dialog).Height, $frame.Height - 96)
         $left = $frame.Right - $dialogWidth - 24
         $top = $frame.Top + [int](($frame.Height - $dialogHeight) / 2)
         if (![SaveDialogWindow]::SetWindowPos($dialog, [IntPtr](-1), $left, $top, $dialogWidth, $dialogHeight, 0x10)) {
@@ -231,6 +268,9 @@ try {
     [SaveDialogWindow]::SetWindowPos($dialog, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
     [SaveDialogWindow]::SetWindowPos($main, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
     if ([SaveDialogWindow]::GetAncestor($dialog, 3) -eq $main) {
+        if ($expanded -ne [IntPtr]::Zero -and $collapse -ne [IntPtr]::Zero) { Invoke-FolderToggle $collapse }
+        [SaveDialogWindow]::SetWindowPos($dialog, [IntPtr]::Zero, $originalDialog.X, $originalDialog.Y,
+            $originalDialog.Width, $originalDialog.Height, 0x14) | Out-Null
         if (![SaveDialogWindow]::PostMessage($dialog, 0x0111, [IntPtr]2, $cancel)) {
             throw 'The private save dialog could not be canceled.'
         }

@@ -134,7 +134,13 @@ exports.activate = context => {
     register('Reconnect', () => { entries = agents(root); return service.reconnectAgents(); });
     register('Connect', () => service.connectAgent());
     register('CopilotConnection', () => service.manageVscodeMcp());
-    register('Recipes', () => manageWorkbenchRecipes(native, host, () => true));
+    register('Recipes', async () => {
+        if (process.env.AIRK_HOST_REVIEW_SAVE_ONLY === 'true') {
+            await vscode.commands.executeCommand('workbench.action.closeSidebar');
+            await vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar');
+        }
+        return manageWorkbenchRecipes(native, host, () => true);
+    });
     register('ClearNotifications', () => vscode.commands.executeCommand('notifications.clearAll'));
     const ready = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 5);
     ready.text = 'Host review fixture ready';

@@ -57,7 +57,9 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         '--extensionDevelopmentPath=' + fixture, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
         '--disable-extension', 'vscode.github-authentication', '--disable-extension', 'vscode.microsoft-authentication',
         '--disable-updates', '--disable-telemetry', '--skip-welcome', '--skip-release-notes', '--folder-uri', pathToFileURL(workspace).href];
-    Object.assign(process.env, uiHelpers.privateEditorEnvironment(), { AIRK_HOST_REVIEW_WORKSPACE: workspace });
+    Object.assign(process.env, uiHelpers.privateEditorEnvironment(), {
+        AIRK_HOST_REVIEW_WORKSPACE: workspace, AIRK_HOST_REVIEW_SAVE_ONLY: String(selection === '--save-only'),
+    });
     for (const key of Object.keys(process.env)) {
         if (key.toUpperCase().startsWith('VSCODE_') || key === 'ELECTRON_RUN_AS_NODE' || key === 'NODE_COMPILE_CACHE') delete process.env[key];
     }
