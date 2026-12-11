@@ -238,15 +238,17 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
                             ? [{ label: record.title, description: ref.class === 'saved_query' ? 'Saved search' : 'Workflow guide',
                                 ref: { id: ref.id, class: ref.class } }] : [];
                     });
+                    const shown = options.length;
                     const next = typeof page.next_cursor === 'string' && page.next_cursor ? page.next_cursor : undefined;
+                    const more = !!next && !cursors.slice(0, position + 1).includes(next);
                     if (position > 0) options.push({ label: 'Previous page', page: 'previous' });
-                    if (next && !cursors.slice(0, position + 1).includes(next)) options.push({ label: 'Load more saved recipes', page: 'next' });
+                    if (more) options.push({ label: 'Load more saved recipes', page: 'next' });
                     if (!options.length) {
                         await vscode.window.showInformationMessage('No saved searches or workflow guides in this folder.');
                         return;
                     }
                     const selected = await vscode.window.showQuickPick(options, { title: 'Saved recipes · page ' + (position + 1),
-                        placeHolder: 'Choose a saved search or workflow guide' });
+                        placeHolder: shown.toLocaleString() + ' shown' + (more ? ' · more available' : '') });
                     if (!selected) return;
                     check();
                     if ('ref' in selected) choice = selected;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
-import { array, fields, string } from '../../ui/src/workbench/search';
+import { array, fields, relativePath, string } from '../../ui/src/workbench/search';
 import { readPlanFacts } from '../../ui/src/workbench/recipes';
 import { evidenceRows } from '../../vscode/src/evidenceRows';
 import { evidencePayload } from '../../vscode/src/workbench/evidenceReads';
@@ -8,9 +8,7 @@ import { projectEvidenceRows, referenceReadResult } from '../../vscode/src/edito
 
 export type GuideOutcome = { plan: Record<string, unknown>; result: Record<string, unknown> };
 
-function scopedCounts(result: Record<string, unknown>): string[] {
-  const members = array(result.members).map(fields);
-  const responses = members.length ? members.map(member => evidencePayload(member.result) ?? {}) : [result];
+function scopedCounts(responses: Record<string, unknown>[]): string[] {
   return responses.flatMap(response => {
     const references = referenceReadResult(response);
     if (references) {
@@ -61,8 +59,19 @@ export function WorkbenchGuideOutcome({ plan, result, folder }: GuideOutcome & {
         const location = string(fields(row.origin).source_relative_path) || string(fields(row.citation).path) || string(row.path);
         return location ? [location] : [];
       });
-      const counts = scopedCounts(data);
+      const members = array(data.members).map(fields);
+      const responses = members.length ? members.map(member => evidencePayload(member.result) ?? {}) : [data];
+      const filePaths = responses.flatMap(response => array(response.files).flatMap(entry => {
+        const path = relativePath(typeof entry === 'string' ? entry : fields(entry).path);
+        return path ? [path] : [];
+      }));
+      const extraPaths = [...new Set([...locations, ...filePaths])].filter(path =>
+        !findings.some(finding => finding.title === path || finding.location.split(' · ')[0] === path));
+      const counts = scopedCounts(responses);
+      const namedFindings = findings.some(finding => !finding.partial && !finding.problem);
       const status = report?.status === 'complete' ? 'Completed' : report?.status === 'failed' ? 'Could not complete' : 'Did not run';
+      const aggregateOnly = counts.length > 0 && !namedFindings && !extraPaths.length
+        && counts.some(count => !count.startsWith('0 ') && !count.startsWith('No '));
       return <li key={position}>
         <strong>{labels[position] ?? 'Read evidence'}</strong>
         <p>{status}{counts.length ? ' · ' + counts.join(' · ') : ''}</p>
@@ -75,7 +84,8 @@ export function WorkbenchGuideOutcome({ plan, result, folder }: GuideOutcome & {
             {finding.text && <p>{finding.text}</p>}
             {finding.problem && <p>{finding.problem.message} {finding.problem.nextStep}</p>}
           </li>)}</ul>}
-        {locations.length > 0 && <ul>{locations.map((location, index) => <li key={index}>{location}</li>)}</ul>}
+        {extraPaths.length > 0 && <ul>{extraPaths.map(path => <li key={path}>{path}</li>)}</ul>}
+        {aggregateOnly && <ul><li><strong>{folder}</strong> · This check returned a total without individual locations.</li></ul>}
       </li>;
     })}</ol>
   </section>;

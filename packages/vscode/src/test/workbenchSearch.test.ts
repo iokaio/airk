@@ -301,10 +301,11 @@ test('editor recipe paging reads the exact native request and keeps full-text re
     const args: unknown[] = [];
     const titles: string[] = [];
     Object.assign(f.stub.window, {
-        async showQuickPick(choices: readonly (string | { label: string })[], options: { title: string }) {
+        async showQuickPick(choices: readonly (string | { label: string })[], options: { title: string; placeHolder: string }) {
             titles.push(options.title);
             if (options.title === 'Saved searches and workflow guides') return 'List saved recipes';
             assert.ok(!JSON.stringify(choices).includes('retained query text'));
+            assert.equal(options.placeHolder, options.title === 'Saved recipes · page 2' ? '1 shown' : '1 shown · more available');
             if (options.title === 'Saved recipes · page 1' && titles.length === 2) {
                 assert.deepEqual(choices.map(choice => typeof choice === 'string' ? choice : choice.label),
                     ['Harbor search', 'Load more saved recipes']);

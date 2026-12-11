@@ -33,7 +33,7 @@ test('the guide shows actual outcomes and locations while keeping internal selec
   const output = text(WorkbenchGuideOutcome({ plan, result, folder: 'Harbor' })).replace(/\s+/g, ' ');
   assert.match(output, /Completed 2 of 4 guide steps/);
   assert.match(output, /Only part of the results could be returned/);
-  assert.match(output, /Check index status Completed · 12 indexed files/);
+  assert.match(output, /Check index status Completed · 12 indexed files Harbor · This check returned a total without individual locations/);
   assert.match(output, /Search for matching passages · harbor depth Completed · 3 matching passages/);
   assert.match(output, /guide\.md · line 9 Depth is measured at low tide/);
   assert.match(output, /Show the file outline · guide\.md Could not complete Check the selected folder and preview the guide again/);
@@ -62,4 +62,14 @@ test('the guide lists nested native textual reference locations and reports inco
     /No textual reference locations returned Partial evidence Some results could not be shown/);
   assert.match(output({ ...scoped, evidence: { hits: [] }, page: { more: false } }),
     /Completed · No textual reference locations returned$/);
+});
+
+test('the guide shows returned file names beside the native count even without ranked evidence', () => {
+  const plan = { steps: [{ id: 'files', tool: 'list_files', args: { prefix: 'docs' } }] };
+  const result = { executed: true, steps: [{ id: 'files', status: 'complete',
+    result: { members: [{ index_id: 'idx_private', outcome: 'complete',
+      result: { structuredContent: { total: 3, files: ['docs/survey.md', { path: 'docs/harbor.md' }] } } }] } }] };
+  const output = text(WorkbenchGuideOutcome({ plan, result, folder: 'Harbor' })).replace(/\s+/g, ' ');
+  assert.match(output, /3 files docs\/survey\.md docs\/harbor\.md/);
+  assert.doesNotMatch(output, /idx_private|total without individual locations/);
 });
