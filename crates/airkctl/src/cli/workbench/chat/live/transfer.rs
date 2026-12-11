@@ -217,10 +217,15 @@ impl ImportReport {
                 let _ = write!(summary, "\n  {}: {count}", outcome.label(imported_label));
             }
         }
+        let omitted = self
+            .citation_omissions
+            .iter()
+            .flat_map(|item| &item.citations)
+            .filter(|citation| matches!(citation, OmittedCitation::Withheld { .. }))
+            .count();
         let _ = write!(
             summary,
-            "\nOmitted citations: {}\nCitation locations unavailable: {unresolved}",
-            self.citation_omissions.len()
+            "\nOmitted citations: {omitted}\nCitation locations unavailable: {unresolved}"
         );
         for (index, item) in self.items.iter().enumerate() {
             let _ = write!(

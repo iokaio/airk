@@ -2685,8 +2685,13 @@ fn render_preview(
     }
     console_write(writeln!(
         output,
-        "Included evidence: {} items.",
+        "Included evidence: {} {}.",
         receipt.included_item_ids.len(),
+        if receipt.included_item_ids.len() == 1 {
+            "item"
+        } else {
+            "items"
+        },
     ))?;
     for (position, id) in receipt.included_item_ids.iter().enumerate() {
         let label = chat

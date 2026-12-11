@@ -78,15 +78,42 @@ pub(in super::super) fn search_fixture() -> search::SearchPage {
 }
 
 pub(super) fn preview_fixture() -> String {
+    plain_preview_fixture(false)
+}
+
+fn plain_preview_fixture(with_evidence: bool) -> String {
     use airk_core::workbench_packet::{
-        HistoryChoice, HistoryDraft, HistoryEntry, HistoryRole, VisibleSkill,
+        EvidenceDraft, HistoryChoice, HistoryDraft, HistoryEntry, HistoryRole, ScreenOperation,
+        VisibleSkill,
     };
 
     let scope = search::SearchBinding::read(&observation(Change::None)).unwrap();
     let revision = Incarnation::from_bytes([14; 16]);
+    let read_scope_id = scope.scope.selection.scope_identity;
+    let mut evidence = Vec::new();
+    if with_evidence {
+        evidence.push(
+            EvidenceDraft::screen(
+                Incarnation::from_bytes([45; 16]),
+                ScreenOperation::SessionMap,
+                read_scope_id,
+                "The exporter reads the settlement queue.".into(),
+            )
+            .unwrap(),
+        );
+        let mut removed = EvidenceDraft::screen(
+            Incarnation::from_bytes([46; 16]),
+            ScreenOperation::CoveringTests,
+            read_scope_id,
+            "The test reads a separate fixture.".into(),
+        )
+        .unwrap();
+        removed.removed = true;
+        evidence.push(removed);
+    }
     let draft = TurnDraft {
         revision,
-        read_scope_id: scope.scope.selection.scope_identity,
+        read_scope_id,
         destination: "Fictional chat route".into(),
         prompt: "Explain how the settlement queue is updated.".into(),
         context_enabled: true,
@@ -98,7 +125,7 @@ pub(super) fn preview_fixture() -> String {
             },
             choice: HistoryChoice::Keep,
         }],
-        evidence: Vec::new(),
+        evidence,
         skill: Some(VisibleSkill {
             name: "Review changed code".into(),
             text: "Review the source before proposing a fix.".into(),
@@ -154,6 +181,14 @@ pub(super) fn preview_fixture() -> String {
     .unwrap();
     assert!(stdout.is_empty());
     String::from_utf8(stderr).unwrap()
+}
+
+#[test]
+fn plain_outgoing_preview_lists_named_inclusions_and_local_omissions() {
+    let shown = plain_preview_fixture(true);
+    assert!(shown.contains("Included evidence: 1 item.\nSession map · Included"));
+    assert!(shown.contains("Local omissions: 1\nCovering tests · Removed locally"));
+    assert!(!shown.contains(&"2d".repeat(16)) && !shown.contains(&"2e".repeat(16)));
 }
 
 #[test]

@@ -727,13 +727,12 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
                     continuation.as_deref().unwrap_or("")
                 ));
             };
-            let _ = write!(
-                text,
-                "\n{} · {}\nCitations: {}",
-                record.title,
-                record_class(page.reference.class),
-                record.citations.len()
-            );
+            let class = record_class(page.reference.class);
+            let _ = write!(text, "\n{}", record.title);
+            if record.title != class {
+                let _ = write!(text, " · {class}");
+            }
+            let _ = write!(text, "\nCitations: {}", record.citations.len());
             for (index, citation) in record.citations.iter().enumerate() {
                 let relation = match citation.relation {
                     CitationRelation::Reference => "Reference",
