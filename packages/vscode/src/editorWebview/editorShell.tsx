@@ -9,11 +9,11 @@ import { editorialComponents } from '../../../ui/src/workbench/editorialReview';
 import { confirmedContext, contextSentSummary, recordedActivity, useActivityViewport, turnState } from '../../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../../ui/src/workbench/runReview';
 import { snapshotWarningText } from '../../../ui/src/workbench/disposition';
-import { indexedVersion, nativeRoot, rootKey, searchFolderStatus, searchSummary } from '../../../ui/src/workbench/search';
+import { fields, indexedVersion, nativeRoot, rootKey, searchFolderStatus, searchSummary } from '../../../ui/src/workbench/search';
 import { createNameResolver } from '../../../ui/src/nameResolver';
 import { presentError } from '../../../ui/src/errorCatalog';
 import { presentationComponents } from '../../../ui/src/presentation';
-import { evidencePayload, evidenceTaskRequest } from '../workbench/evidenceReads';
+import { evidencePayload, evidenceTaskRequest, type EvidenceRequest } from '../workbench/evidenceReads';
 import { evidenceDeskComponents, initialEvidenceDraft, projectEvidenceRows, sourceVerificationLabel } from './evidenceDesk';
 import { ROLE_GUIDES, searchResultOrder } from '../../../ui/src/workbench/search';
 import { projectTree } from '../../../ui/src/workbench/projectTree';
@@ -78,32 +78,42 @@ function Controls({ ids }: { ids: string }) {
 function EvidenceDesk({ state, send }: { state: SearchState; send: Send }) {
   const [draft, setDraft] = useState(initialEvidenceDraft);
   const [problem, setProblem] = useState('');
+  const [retry, setRetry] = useState<{ input: EvidenceRequest; scope: string }>();
   const names = createNameResolver([...state.roots.map(row => ({ kind: 'index' as const, id: row.id, name: row.name, folder: row.root })),
     ...(state.reviewProjects ?? []).flatMap(project => project.members.map(row => ({
       kind: 'index' as const, id: row.id, name: row.name, folder: row.roots[0]?.path,
     })))]);
   const name = (id: string) => names.resolve('index', id).label;
   const scope = state.scope?.index_ids ?? state.roots.map(row => row.id);
+  const scopeKey = JSON.stringify(state.scope ?? scope);
   const evidence = state.evidence;
   const error = evidence?.error && presentError({ code: evidence.error }, { action: 'reading evidence', dispatch: 'read' });
   const receipts = evidence?.observations ?? [];
   const rows = receipts.flatMap(value => {
     const body = evidencePayload(value.response);
-    return body ? projectEvidenceRows(body, name) : [];
+    const selected = fields(fields(value.request).arguments).index_ids;
+    const origin = Array.isArray(selected) && selected.length === 1 && typeof selected[0] === 'string' ? selected[0] : undefined;
+    return body ? projectEvidenceRows(body, name, origin) : [];
   });
+  const read = (input: EvidenceRequest) => {
+    setProblem('');
+    setRetry({ input, scope: scopeKey });
+    send({ type: 'evidence.read', ...input });
+  };
   return <section aria-label="Project evidence">
     <button type="button" onClick={() => send({ type: 'impact.open' })}>Impact and agent facts</button>
-    {desk.Form({ draft, change: setDraft, indexes: scope.map(id => ({ id, name: name(id) })), disabled: !!evidence?.busy || !scope.length,
+    {desk.Form({ draft, change: value => { setRetry(undefined); setDraft(value); }, indexes: scope.map(id => ({ id, name: name(id) })), disabled: !!evidence?.busy || !scope.length,
       passages: state.results.map(row => ({ key: row.id, title: row.name, path: row.relative, start: row.startLine,
         end: row.endLine, index: row.indexId, revision: row.origin.publication.token, hash: row.contentHash })),
       request: evidenceTaskRequest, invalid: setProblem,
-      read: input => { setProblem(''); send({ type: 'evidence.read', ...input }); },
-      check: (source, indexId) => { setProblem(''); send({ type: 'evidence.check', source, ...(indexId && { indexId }) }); },
+      read,
+      check: (source, indexId) => { setProblem(''); setRetry(undefined); send({ type: 'evidence.check', source, ...(indexId && { indexId }) }); },
     })}
     {evidence?.busy ? ui.LoadingState({ message: 'Reading evidence…' }) : null}
     {problem || error ? <p role="alert">{problem || (error && error.message + ' ' + error.nextStep)}</p> : null}
-    {!evidence?.busy && !error ? desk.Results({ rows, batch: evidence?.batch, observed: !!receipts.length, name }) : null}
-    {evidence?.hasNext && <button type="button" onClick={() => send({ type: 'evidence.next' })}>Load more evidence</button>}
+    {!evidence?.busy && !error ? desk.Results({ rows, batch: evidence?.batch, observed: !!receipts.length, name,
+      retry: retry?.scope === scopeKey ? () => read(retry.input) : undefined }) : null}
+    {evidence?.hasNext && <button type="button" onClick={() => { setRetry(undefined); send({ type: 'evidence.next' }); }}>Load more evidence</button>}
     {evidence?.followups?.map(({ id, label }) => <button type="button" key={id} onClick={() => send({ type: 'evidence.follow', id })}>{label}</button>)}
     {!!evidence?.omittedFollowups && <p>Some related actions did not fit in this view.</p>}
     {!!receipts.length && <>

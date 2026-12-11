@@ -43,7 +43,8 @@ export function workbenchComponents<N>(h: View<N>) {
   const badge = (text: string, tone = '') => h('span', { class: 'wk-badge ' + tone }, text);
   const icon = (id: Destination) => h('svg', { width: 17, height: 17, viewBox: '0 0 20 20', fill: 'none',
     stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
-    h('path', { d: iconPaths[id] }));
+    h('path', { d: iconPaths[id], class: id === 'Local records' ? 'wk-nav-wide-icon' : undefined }),
+    id === 'Local records' ? h('path', { class: 'wk-nav-compact-icon', d: 'M3 3h14v4H3z M4 7v10h12V7 M8 11h4' }) : null);
   function treeNode(node: TreeEntry): N {
     const name = h('span', { title: node.title ?? node.label }, node.shortLabel ?? node.label);
     const state = node.state ? badge(node.state==='intended folder'?'intended':node.state, node.state==='writable'||node.state==='intended folder'?'wk-write':'') : null;
@@ -70,12 +71,13 @@ export function workbenchComponents<N>(h: View<N>) {
           if (!available.length) return [];
           return [h('section', { key: group }, label(group), ...available.map(item => {
             const href = props.link?.(item);
-            return h(href ? 'a' : 'button', { key: item, href, type: href ? undefined : 'button',
+            const name = item === 'Workbench Help' ? 'Help' : item;
+            return h(href ? 'a' : 'button', { key: item, href, type: href ? undefined : 'button', 'aria-label': name,
               'data-help-action': item === 'Workbench Help' ? 'help' : undefined,
               'aria-current': item === props.destination ? 'page' : undefined, onClick: (event: MouseEvent) => {
                 if (!props.onNavigate || href && (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
                 event.preventDefault(); props.onNavigate(item);
-              } }, icon(item), item === 'Workbench Help' ? 'Help' : item);
+              } }, icon(item), h('span', { class: 'wk-nav-label', 'aria-hidden': 'true' }, name));
           }))];
         })),
         h('section', { class: 'wk-project-tree', 'aria-label': 'Project, indexes, roots and files' },

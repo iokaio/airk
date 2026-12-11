@@ -151,6 +151,25 @@
 .wk-shell .wk-rail nav {display:block;width:auto;max-width:none;min-width:0;background:none;border:0;padding:0;overflow:visible}
 .wk-rail nav :is(button,a) {white-space:nowrap}
 .wk-rail nav svg {flex:none}
+.wk-nav-compact-icon {display:none}
+@media (max-width:850px) {
+  .wk-rail .wk-nav-wide-icon {display:none}
+  .wk-rail .wk-nav-compact-icon {display:inline}
+  .wk-rail nav section {
+    position:relative;display:grid;grid-template-columns:repeat(auto-fit,minmax(30px,1fr));gap:2px;
+  }
+  .wk-rail nav .wk-eyebrow {grid-column:1/-1}
+  .wk-rail nav :is(a,button) {justify-content:center;padding-inline:0}
+  .wk-rail nav .wk-nav-label {display:none}
+  .wk-rail nav :is(a,button):is(:hover,:focus-visible) .wk-nav-label {
+    display:block;position:absolute;inset-inline:0;top:100%;z-index:2;padding:4px 6px;
+    border:1px solid var(--wk-edge);border-radius:3px;background:var(--wk-canvas);color:var(--wk-ink);
+    font-weight:600;text-align:center;white-space:normal;pointer-events:none;
+  }
+  .wk-rail nav :is(a,button):focus-visible .wk-nav-label {z-index:3}
+  .wk-breadcrumb {grid-column:1/-1;flex-wrap:wrap}
+  .wk-global-search {grid-column:1/-1;grid-row:3}
+}
 .wk-project-tree details>summary {color:var(--wk-native-rail-ink,#e9eef7);display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:4px;min-height:29px}
 .wk-root-icon {display:flex;color:var(--wk-native-muted,#b7c8dc)}
 .wk-tree-node>summary>span[title] {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

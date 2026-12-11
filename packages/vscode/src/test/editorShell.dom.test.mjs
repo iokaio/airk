@@ -149,6 +149,74 @@ test('editor connection keeps the title and navigation before the host sends sta
   } finally { await browser.close(); }
 });
 
+test('the shared Workbench shell keeps navigation and search legible at 600 px', { skip: !browserAvailable }, async () => {
+  const browser = await browserHarness();
+  try {
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 600, height: 800, deviceScaleFactor: 1, mobile: false });
+    await loadShell(browser);
+    const state = { ...initialState(), tree: { binding: 'layout-fixture', label: 'Coastal Atlas', nodes: [] } };
+    await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
+      JSON.stringify({ type: 'state', state }) + '})); true');
+    const navigation = 'document.querySelector(".wk-rail nav")';
+    await browser.observed(navigation + '?.querySelector(\'[aria-label="Workflow guide"]\')');
+    const links = await browser.evaluate(`[...${navigation}.querySelectorAll('button')].map(button => ({
+      name: button.getAttribute('aria-label'), label: button.textContent.trim(),
+      iconHidden: button.querySelector('svg').getAttribute('aria-hidden'),
+      icon: [...button.querySelectorAll('svg path')].find(path => getComputedStyle(path).display !== 'none').getAttribute('d'),
+      labelHidden: getComputedStyle(button.querySelector('.wk-nav-label')).display === 'none',
+    }))`);
+    assert.ok(links.length > 10 && links.every(link => link.name && link.name === link.label && link.iconHidden === 'true' && link.labelHidden));
+    assert.equal(new Set(links.map(link => link.name)).size, links.length);
+    assert.equal(new Set(links.map(link => link.icon)).size, links.length);
+    assert.equal(await browser.evaluate(navigation + '.querySelector(\'[aria-current="page"]\').getAttribute("aria-label")'), 'Search');
+
+    const workflow = navigation + '.querySelector(\'[aria-label="Workflow guide"]\')';
+    await browser.evaluate(workflow + '.focus()');
+    const focus = await browser.evaluate(`(() => {
+      const button = ${workflow};
+      return { focused: button.matches(':focus-visible'), outline: getComputedStyle(button).outlineStyle,
+        label: button.querySelector('.wk-nav-label').innerText };
+    })()`);
+    assert.deepEqual(focus, { focused: true, outline: 'solid', label: 'Workflow guide' });
+    await browser.observed(`(() => {
+      const label = ${workflow}.querySelector('.wk-nav-label');
+      const bounds = label.getBoundingClientRect(), rail = label.closest('.wk-rail').getBoundingClientRect();
+      return bounds.width > 0 && bounds.left >= rail.left && bounds.right <= rail.right;
+    })()`);
+
+    const layout = await browser.evaluate(`(() => {
+      const search = document.querySelector('.wk-global-search input');
+      const selector = document.querySelector('.wk-switch button');
+      const agent = document.querySelector('.wk-client-picker select');
+      const name = document.querySelector('.wk-breadcrumb strong');
+      const header = search.closest('.wk-header');
+      const styles = getComputedStyle(search);
+      const context = document.createElement('canvas').getContext('2d');
+      const available = search.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight);
+      context.font = styles.font;
+      const promptFits = context.measureText(search.placeholder).width <= available;
+      const agentStyle = getComputedStyle(agent);
+      context.font = agentStyle.font;
+      const agentLabel = agent.selectedOptions[0].textContent;
+      const agentWidth = agent.clientWidth - parseFloat(agentStyle.paddingLeft) - parseFloat(agentStyle.paddingRight);
+      const agentLabelFits = context.measureText(agentLabel).width + 16 <= agentWidth;
+      const headerBounds = header.getBoundingClientRect();
+      const fits = element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return [...range.getClientRects()].every(rect => rect.left >= headerBounds.left && rect.right <= headerBounds.right + 1);
+      };
+      return { prompt: search.placeholder, promptFits, agentLabel, agentLabelFits,
+        selector: selector.innerText, project: name.innerText, labelsFit: fits(selector) && fits(name),
+        fitsViewport: document.documentElement.scrollWidth <= innerWidth };
+    })()`);
+    assert.deepEqual(layout, { prompt: 'Search the project', promptFits: true, agentLabel: 'Choose an agent', agentLabelFits: true,
+      selector: 'Switch project', project: 'Coastal Atlas', labelsFit: true, fitsViewport: true });
+  } finally {
+    await browser.close();
+  }
+});
+
 test('the shipped editor shell visibly discloses the frozen turn, blocked previews and project cutoffs',
   { skip: browserAvailable ? false : 'Chromium is required for editor DOM qualification.' }, async t => {
     const browser = await browserHarness();
@@ -363,10 +431,16 @@ test('editor evidence renders task drafts, loading, success, error and closed te
     await present({ ...initial, evidence: { busy: true, observations: [] } });
     await browser.observed(area + '?.innerText.includes("Reading evidence")');
     await capture('evidence-loading');
-    const response = { members: [{ index_id: index.id, result: { hits: [{ title: 'High tide', text: 'Record the observation.',
-      citation: { path: 'Field Guide.md', start_line: 12 } }] } }] };
+    const response = {
+      members: [{ index_id: index.id, outcome: 'complete', result: {
+        semantic_readiness: { state: 'partial' }, discovery_readiness: { state: 'ready' }, truncated: true, total: 3,
+        hits: [{ title: 'High tide', text: 'Record the observation.', citation: { path: 'Field Guide.md', start_line: 12 } }],
+      } }], publication_vector: { members: [{ index_id: index.id, publication: indexes[0].publication }] },
+      agent_evidence: { members: [{ index_id: index.id, coverage: 'partial' }] },
+    };
     await present({ ...initial, evidence: { busy: false, observations: [{ request: { name: 'airk_search' }, response }] } });
     await browser.observed(area + '?.innerText.includes("Field Guide.md")');
+    assert.match(await browser.evaluate(area + '.innerText'), /Survey guides[\s\S]*Indexed version \d+[\s\S]*Partly searched[\s\S]*Meaning-based search partly ready[\s\S]*Source discovery ready[\s\S]*Showing 1 of 3 results/);
     assert.equal(await browser.evaluate(area + '.querySelector("details").open'), false);
     assert.ok(!(await browser.evaluate(area + '.innerText')).includes(index.id));
     await capture('evidence');
@@ -376,7 +450,24 @@ test('editor evidence renders task drafts, loading, success, error and closed te
     await present({ ...initial, evidence: { busy: false, observations: [], error: 'workbench_search_unavailable' } });
     await browser.observed(area + '.querySelector("[role=alert]")?.textContent.includes("reading evidence")');
     assert.ok(!(await browser.evaluate(area + '.innerText')).includes('workbench_search_unavailable'));
+    await browser.evaluate(area + '.querySelector("form").requestSubmit()');
+    const submitted = await browser.evaluate('posts.findLast(message => message.type === "evidence.read")');
+    assert.equal(submitted.arguments.query, 'high tide');
+    const evidenceRequest = { name: submitted.tool, arguments: submitted.arguments };
+    const unavailable = { members: [{ index_id: index.id, outcome: 'failed', is_error: true,
+      result: { code: 'publication_busy', action: 'repeat_same_request', retryable: true, retry_after_ms: 2000 } }] };
+    await present({ ...initial, evidence: { busy: false, observations: [{ request: evidenceRequest, response: unavailable }] } });
+    await browser.observed(area + '.innerText.includes("Try again in 2 seconds.")');
+    assert.ok(!(await browser.evaluate(area + '.innerText')).includes('publication_busy'));
     await capture('evidence-error');
+    await browser.evaluate('[...' + area + '.querySelectorAll("button")].find(button=>button.textContent==="Retry").click()');
+    assert.deepEqual(await browser.evaluate('posts.filter(message => message.type === "evidence.read")'), [submitted, submitted]);
+    await present({ ...initial, evidence: { busy: false, observations: [{ request: evidenceRequest, response: {
+      members: [{ index_id: index.id, outcome: 'failed', is_error: true, result: { error: { class: 'forbidden', retryable: false } } }],
+    } }] } });
+    await browser.observed(area + '.innerText.includes("cannot access Survey guides")');
+    assert.ok(!(await browser.evaluate(area + '.innerText')).includes('Try again in'));
+    assert.equal(await browser.evaluate('[...' + area + '.querySelectorAll("button")].some(button=>button.textContent==="Retry")'), false);
   } finally { await browser.close(); }
 });
 
@@ -411,6 +502,13 @@ test('editor saved decisions show the scoped titles returned by the host', { ski
     await browser.observed(area + '?.innerText.includes("Keep the governing passage")');
     assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(id) + ')'), false);
     await capture('records');
+    await browser.evaluate(button('Find saved decisions') + '.click()');
+    const replaced = await browser.evaluate('posts.findLast(message=>message.type==="review.list")');
+    assert.notEqual(replaced.ticket, sent.ticket);
+    await emit({ type: 'review.list.result', scope: binding, ticket: replaced.ticket,
+      error: 'The workspace changed. Choose a folder and find saved decisions again.' });
+    await browser.observed(area + '?.innerText.includes("Could not list saved decisions")');
+    assert.equal(await browser.evaluate(button('Find saved decisions') + '.disabled'), false);
   } finally { await browser.close(); }
 });
 

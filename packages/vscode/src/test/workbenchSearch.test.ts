@@ -64,7 +64,7 @@ test('Workbench preserves the native reindex instruction for a member and for th
 test('source discovery binds the nested native WindowScope and caches only its catalog revision', async () => {
     const { WindowProjectTree } = require('../workbench/evidencePanel') as typeof import('../workbench/evidencePanel');
     const index = indexIds[0], project = originProject;
-    let revision = 1, reportedRevision = 1, calls = 0;
+    let revision = 1, reportedRevision = 1, calls = 0, truncated = false;
     const scope = () => ({ scope_identity:selectedScope.selection.scope_identity, window_scope_selection:{
         namespace:'fixture',index_ids:[index],project_ids:[project],expected_catalog_revision:revision} });
     const tree = new WindowProjectTree({scope, names:()=>({revision, projects:[],indexes:[{id:index,backing:{root:roots[0].root,collection:'fixture'}}]}),
@@ -72,18 +72,26 @@ test('source discovery binds the nested native WindowScope and caches only its c
     const transport = {closed:false, async request(_method:string, raw:unknown) {
         calls++;
         assert.equal((raw as {name:string}).name,'airk_parse');
-        return {content:[],structuredContent:{schema:'airk.workbench.result/1',executed:true,status:'complete',
+        return {content:[],structuredContent:{schema:'airk.workbench.result/1',executed:true,status: truncated ? 'partial' : 'complete', truncated,
             plan:{query_scope:{index_ids:[index],project_ids:[project],member_availability:'report'},scope_identity:'snapshot'},
             steps:[{id:'sources',tool:'query_scope',status:'complete',result:{schema:'airk.query-scope/1',view:'sources',scope_identity:'snapshot',
                 items:[{index_id:index,project_id:project}],selection:{...selectedScope,selection:{...selectedScope.selection,catalog_revision:reportedRevision}}}}]}};
     }, close() {}};
     const read = () => tree.passageIndexes(transport,[index],new Map([[index,new Set([project])]]),()=>true);
-    assert.equal((await read())[0].sources.length,1);
+    const complete = await read();
+    assert.ok('indexes' in complete);
+    assert.equal(complete.indexes[0].sources.length, 1);
     await read(); assert.equal(calls,1);
     revision++;
     await assert.rejects(read(),/no longer matches/);
     reportedRevision=revision;
-    await read(); assert.equal(calls,3);
+    truncated = true;
+    assert.deepEqual(await read(), { problem: { title: 'Some source folders could not be listed',
+        message: 'The read stopped before listing every source folder.', nextStep: 'Refresh the project tree or search a smaller selection.' } });
+    assert.equal(calls, 3);
+    truncated = false;
+    await read();
+    assert.equal(calls, 4, 'an incomplete source page never enters the cached catalog');
 });
 
 test('13.5 and 13.7 project a passage from a namespaced Windows index root', async () => {
@@ -514,6 +522,48 @@ test('the Evidence form retains one complete native request and sends its receip
     assert.deepEqual(exports, [[observed]]);
     assert.equal(f.invocations.length, 1, 'export never reruns the read');
     panel.dispose();
+});
+
+test('the saved-decision request settles when its scope changes during the read', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const project = originProject, index = indexIds[0], scope = '41'.repeat(32);
+    const selection = { namespace: 'scope-fixture', project_ids: [project], index_ids: [index], expected_catalog_revision: 1 };
+    let identity = scope;
+    Object.assign(f.host, { trusted: () => true });
+    Object.assign(f.host.windowScope, { identity: () => identity, managementSelection: () => selection,
+        retryScope: () => ({ scope_identity: identity, window_scope_selection: selection }) });
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine() {} } });
+    await panel.open();
+    try {
+        f.panels[0].visible = true;
+        const internal = panel as unknown as { tree: { reviewProjects(): unknown[] } };
+        internal.tree.reviewProjects = () => [{ id: project, binding: scope, members: [{ id: index }] }];
+        let finish!: () => void;
+        const gate = new Promise<void>(resolve => { finish = resolve; });
+        f.session.invoke = async argv => {
+            f.invocations.push([...argv]);
+            await gate;
+            return { exitCode: 0, class: 'success', stderr: '', stdout: JSON.stringify({
+                structuredContent: { schema: 'airk.workbench.read-work-list/2', result: {
+                    project_id: project, disclosure: 'titles_only', next_cursor: null,
+                    records: [{ status: 'found', index_id: index, ref: { class: 'review_note', id: '62'.repeat(16) },
+                        record: { title: 'Old workspace decision', full_text: null } }],
+                } },
+            }) };
+        };
+        const ticket = '64'.repeat(16);
+        f.send({ type: 'review.list', ticket, scope, project, index });
+        await until(() => f.invocations.length === 1, 'the native saved-decision read did not start');
+        assert.equal(f.invocations[0][2], 'read_work');
+        identity = '42'.repeat(32);
+        finish();
+        const replies = () => f.posted.filter(value => value?.type === 'review.list.result');
+        await until(() => replies().length === 1, 'the stale request did not settle');
+        assert.deepEqual(replies(), [{ type: 'review.list.result', ticket, scope,
+            error: 'The workspace changed. Choose a folder and find saved decisions again.' }]);
+    } finally {
+        panel.dispose();
+    }
 });
 
 test('reviewed citation JSON keeps exact verification selectors and shares duplicate metadata reads', async () => {

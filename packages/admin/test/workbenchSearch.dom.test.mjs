@@ -759,6 +759,10 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
       response.selection.selection.catalog_revision = currentRevision;
       for (const member of response.members) member.result.structuredContent.scope_observation.selection.catalog_revision = currentRevision;
       response.cursor = 'fixture-cursor-' + reads.length;
+      if (args.method.tools_call.tool === 'airk_search') {
+        const observed = response.members[0].result.structuredContent;
+        Object.assign(observed, { coverage: 'partial', semantic_readiness: { state: 'partial' }, truncated: true, total: 4 });
+      }
       if (args.method.tools_call.tool === 'airk_list_files') {
         const member=response.members[0], index=indexes.find(index=>index.id===member.index_id);
         const more=!!args.method.tools_call.arguments.cursor, path=more?'second.rs':'first.rs';
@@ -827,7 +831,9 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   await browser.evaluate('{const input=document.querySelector("[aria-label=\\"Project evidence\\"] input");input.value="fixture";input.dispatchEvent(new Event("input",{bubbles:true}));}');
   await browser.evaluate(read + '.click()');
   await browser.observed(next + ' && ' + result + ' && ' + exportControl);
-  await browser.observed('document.querySelector(\'[aria-label="Evidence results"]\')?.innerText.includes("src/csv.rs")');
+  const evidenceText = 'document.querySelector(\'[aria-label="Evidence results"]\')?.innerText';
+  await browser.observed(evidenceText + '?.includes("src/csv.rs")');
+  assert.match(await browser.evaluate(evidenceText), /Indexed version \d+[\s\S]*Partly searched[\s\S]*Meaning-based search partly ready[\s\S]*Showing 1 of 4 results/);
   await captureReview(t, browser, origin, 'evidence');
   await chooseIndex(indexes[1]);
   await browser.observed(empty + ' && !' + read + '.disabled');
@@ -1336,13 +1342,16 @@ test('Admin Help opens a project feedback form and only Submit queues the review
   const button = text => '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()===' + JSON.stringify(text) + ')';
   const click = async label => browser.evaluate(button(label) + '.click()');
   await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/help' });
-  const summary = '[...document.querySelectorAll("summary")].find(s=>s.textContent==="Report feedback or an issue")';
-  await browser.observed(summary);
+  const report = '[...document.querySelectorAll(".help-footer button")].find(b=>b.textContent==="Report a problem")';
+  await browser.observed(report);
   assert.equal(calls.length, 0);
-  await browser.evaluate(summary + '.click()');
+  await browser.evaluate(report + '.click()');
   await browser.observed('document.querySelector(' + JSON.stringify('a[href="' + helpPath + '"]') + ')');
   await browser.evaluate('document.querySelector(' + JSON.stringify('a[href="' + helpPath + '"]') + ').click()');
-  await browser.observed(button('Open feedback form'));
+  await browser.observed(report + ' && document.querySelector(".wk-breadcrumb strong")?.textContent === "Developer fixtures"');
+  assert.equal(feedback().length, 0);
+  await browser.evaluate(report + '.click()');
+  await browser.observed('document.querySelector(".help-body #project-help-report") && ' + button('Open feedback form'));
   assert.equal(feedback().length, 0);
   await click('Open feedback form'); await browser.observed('document.body.innerText.includes("Open the local Workbench for this project")');
   assert.ok(!(await browser.evaluate('document.body.innerText')).includes(project));
