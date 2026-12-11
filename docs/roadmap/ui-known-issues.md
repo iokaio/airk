@@ -1,5 +1,7 @@
 # Known risks after 1.9: test failures that predate the UI redesign
 
+**Update, 11 December 2026:** at `73854c47a`, after the hosted CI fixes, all ten pre-existing failures below pass in the full Windows Nextest run (6,198 of 6,199 passed). They are kept here as a record until hosted Linux and macOS CI confirm the same.
+
 On 11 December 2026, the owner decided that these failures ship as known risks in 1.9 and are addressed after the release. None was caused by the 1.9 UI redesign. Each one fails the same way at `5aba71367`, the integration base before any UI branch merged.
 
 Evidence: the full local Windows validation of the integrated candidate (`60cfe5db3`), and a rerun of each failing test by name at `5aba71367` and from a short (39-character) checkout of `a1ac311d0`. The receipts are kept outside the repository with the validation run. The classification is summarised in `docs/campaigns/workbench-v2/ui-fix-inventory.md` under "Full local validation".
