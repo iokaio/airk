@@ -330,7 +330,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
 test('browser Workbench retains search through explicit indexing, opens the indexed cell, and curates locally', {
   skip: browserAvailable ? false : 'Edge is unavailable.', timeout: 30_000,
 }, async t => {
-  let indexed = false, impactRevision = revision, crossedImpact = false;
+  let indexed = false, impactRevision = revision, crossedImpact = false, refuseCitedRead = false;
   let heldImpact;
   const path = '/admin/spaces/' + project + '/workbench/search';
   const calls = [];
@@ -362,6 +362,9 @@ test('browser Workbench retains search through explicit indexing, opens the inde
     const ok = result => res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, result));
     const ownerGeneration = 'af'.repeat(16);
     const transferTool = request.method?.tools_call;
+    if (refuseCitedRead && transferTool?.tool === 'airk_read_file') return ok({
+      status: 'tool_result', result: { isError: true, structuredContent: { error: { code: 'index_read_unavailable' } } },
+    });
     if (operation === 'search.call' && transferTool?.tool === 'read_work') {
       assert.deepEqual(transferTool.arguments, { view: 'project_list', project_id: project });
       return ok({ status: 'tool_result', result: { isError: false, structuredContent: {
@@ -539,6 +542,16 @@ test('browser Workbench retains search through explicit indexing, opens the inde
     verification: 'report', project_ids: [project], index_ids: [indexes[2].id], member_availability: 'report' });
   await key('Escape', 27);
   await browser.observed('!document.querySelector(".wb-viewer") && document.activeElement.matches(".wk-result-title")');
+  refuseCitedRead = true;
+  await key('Enter', 13);
+  await browser.observed('document.querySelector(".wk-source [role=alert]")?.innerText.includes("Open the named folder in Indexes and sources")');
+  assert.ok(!(await browser.evaluate('document.querySelector(".wk-source [role=alert]").innerText')).includes('index_read_unavailable'));
+  await click('Inspect source →');
+  await browser.observed('document.querySelector(".wb-viewer details.airk-technical-details:not([open])")');
+  await browser.evaluate('document.querySelector(".wb-viewer details.airk-technical-details summary").click()');
+  await browser.observed('document.querySelector(".wb-viewer details[open] pre")?.innerText.includes("index_read_unavailable")');
+  await click('Close viewer');
+  refuseCitedRead = false;
   await browser.evaluate('[...document.querySelectorAll(".wk-result")].find(card=>card.textContent.includes("Payouts!D18")).querySelector(".wk-result-title").click()');
   await browser.observed('document.querySelector("[data-help-action=graphical-add]")?.disabled===false');
   const beforeCuration = calls.length;

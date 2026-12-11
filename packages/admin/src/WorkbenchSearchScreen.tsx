@@ -5,7 +5,7 @@ import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbe
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { searchResultOrder, ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCoverage, type SearchCitation } from '../../ui/src/workbench/search';
 import { indexedVersion, searchFolderStatus, searchSummary } from '../../ui/src/workbench/search';
-import { workbenchPresentation } from './WorkbenchPresentation';
+import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
 import { presentError } from '../../ui/src/errorCatalog';
 import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
@@ -370,7 +370,7 @@ export function WorkbenchSearchScreen(props: {
       {viewer.citation.liveRange && viewer.citation.sourceState === 'moved'
         ? <p>Working source moved to lines {viewer.citation.liveRange.start}–{viewer.citation.liveRange.end}.</p> : null}
       {viewer.status === 'loading' ? <p role="status">Opening the cited revision…</p> : null}
-      {viewer.error ? <p role="alert" class="error">{viewer.error}</p> : null}
+      {viewer.error ? <p role="alert" class="error">{workbenchReadProblem(new Error(viewer.error), 'opening the indexed passage')}</p> : null}
       {viewer.truncated ? <p>Only part of the cited span fits the response budget.</p> : null}
     </>;
   const sourceView = viewer ? <section class="wb-viewer" aria-labelledby="wb-viewer-title" onKeyDown={event => {
