@@ -231,7 +231,7 @@ test('Overview keeps observed states and full public replies in the real Browser
       });
 
       service = 'healthy';
-      await t.test('Usage shows the selected folder, period and partial recording coverage', async () => {
+      await t.test('Usage shows the selected folder, period and partial recording coverage', async usageTest => {
         await browser.call('Page.navigate', { url: origin + serviceRoot + 'usage' });
         const view = 'document.querySelector(".admin-usage")';
         const seen = value => browser.observed(view + '?.innerText.includes(' + JSON.stringify(value) + ')');
@@ -292,31 +292,31 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(await browser.evaluate('window.copiedReport'), csv);
         await capture('usage-csv-export', 'document.querySelector(".admin-usage details.panel p[role=status]")');
 
-        await t.test('Usage renders the selected index settings through shared Management', async () => {
+        await usageTest.test('Usage renders the selected index settings through shared Management', async () => {
           const settingsButton = '[...document.querySelectorAll(".admin-usage button")].find(button => button.textContent === "Read settings")';
-        await browser.evaluate(settingsButton + '.click()');
-        await seen('Source folders for Coastal Atlas');
-        const facts = '[...document.querySelectorAll(".admin-usage details.panel .summary dt")].map(label => [label.textContent, label.nextElementSibling.textContent])';
-        assert.deepEqual(await browser.evaluate(facts), [
-          ['Primary folder', folder], ['Additional folders configured', folder + '/Archive'],
-          ['Additional folders indexed', 'None'], ['Indexed version', '0'], ['Folder changes waiting to be indexed', 'No'],
-        ]);
-        const settingsReceipt = '[...document.querySelectorAll(".admin-usage details.panel .airk-technical-details")].at(-1)';
-        assert.equal(await browser.evaluate(settingsReceipt + '.open'), false);
-        assert.deepEqual(await browser.evaluate('JSON.parse(' + settingsReceipt + '.querySelector("pre").textContent).input'),
-          { usage_document: { project: binding, read: { settings: { view: 'roots' } } } });
-        const setting = '[...document.querySelectorAll(".admin-usage select")].find(select => [...select.options].some(option => option.value === "vector_selection"))';
-        await browser.evaluate('(() => {const select = ' + setting + '; select.value = "vector_selection"; select.dispatchEvent(new Event("change", { bubbles: true }));})()');
-        assert.equal(await browser.evaluate(view + '.innerText.includes("Additional folders configured")'), false);
-        await browser.evaluate(settingsButton + '.click()');
-        const rows = 'document.querySelector(\'.admin-usage table[aria-label="Configured matching rules"] tbody\')';
-        await browser.observed(rows + '?.rows.length === 2');
-        assert.deepEqual(await browser.evaluate('[...(' + rows + ').rows].map(row => [...row.cells].map(cell => cell.innerText))'), [
-          ['File ending: .generated', 'Exclude from semantic indexing'],
-          ['Path: reference.md', 'Include in semantic indexing'],
-        ]);
-        assert.equal(await browser.evaluate(index + '.value'), binding);
-        assert.equal(await browser.evaluate(view + '.innerText.includes(' + JSON.stringify(binding) + ')'), false);
+          await browser.evaluate(settingsButton + '.click()');
+          await seen('Source folders for Coastal Atlas');
+          const facts = '[...document.querySelectorAll(".admin-usage details.panel .summary dt")].map(label => [label.textContent, label.nextElementSibling.textContent])';
+          assert.deepEqual(await browser.evaluate(facts), [
+            ['Primary folder', folder], ['Additional folders configured', folder + '/Archive'],
+            ['Additional folders indexed', 'None'], ['Indexed version', '0'], ['Folder changes waiting to be indexed', 'No'],
+          ]);
+          const settingsReceipt = '[...document.querySelectorAll(".admin-usage details.panel .airk-technical-details")].at(-1)';
+          assert.equal(await browser.evaluate(settingsReceipt + '.open'), false);
+          assert.deepEqual(await browser.evaluate('JSON.parse(' + settingsReceipt + '.querySelector("pre").textContent).input'),
+            { usage_document: { project: binding, read: { settings: { view: 'roots' } } } });
+          const setting = '[...document.querySelectorAll(".admin-usage select")].find(select => [...select.options].some(option => option.value === "vector_selection"))';
+          await browser.evaluate('(() => {const select = ' + setting + '; select.value = "vector_selection"; select.dispatchEvent(new Event("change", { bubbles: true }));})()');
+          assert.equal(await browser.evaluate(view + '.innerText.includes("Additional folders configured")'), false);
+          await browser.evaluate(settingsButton + '.click()');
+          const rows = 'document.querySelector(\'.admin-usage table[aria-label="Configured matching rules"] tbody\')';
+          await browser.observed(rows + '?.rows.length === 2');
+          assert.deepEqual(await browser.evaluate('[...(' + rows + ').rows].map(row => [...row.cells].map(cell => cell.innerText))'), [
+            ['File ending: .generated', 'Exclude from semantic indexing'],
+            ['Path: reference.md', 'Include in semantic indexing'],
+          ]);
+          assert.equal(await browser.evaluate(index + '.value'), binding);
+          assert.equal(await browser.evaluate(view + '.innerText.includes(' + JSON.stringify(binding) + ')'), false);
           await capture('usage-index-settings', rows);
         });
 
