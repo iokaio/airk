@@ -244,19 +244,24 @@ export async function run({ entry, project, client, control, folder, catalogRoot
             const extension = format === 'json' ? 'json' : 'md';
             const target = join(batch, 'retained.' + extension);
             const dialog = await until(async () => {
-              const result = await ui.workbench('!!document.querySelector(".quick-input-widget input:focus")');
+              const result = await ui.workbench('(() => { const widget = document.querySelector(".quick-input-widget");'
+                + 'return /^Save(?: Workbench export| As)?$/i.test(widget?.querySelector(".quick-input-title")?.innerText.trim())'
+                + ' && !!widget.querySelector("input:focus"); })()');
               return result?.value ? result : undefined;
             }, 'private save destination input', 10000);
             const input = 'document.querySelector(".quick-input-widget input:focus")';
             await dialog.client.evaluate(dialog.context, '(' + input + ').select()');
             await dialog.client.call('Input.insertText', { text: target });
+            await until(outside(input + '?.value === ' + q(target)), 'exact checked private save path', 5000);
             await dialog.client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
             await dialog.client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
             assert.equal(await until(() => observeBytes(target), 'written private export file', 10000), native.text);
           }
           checks.push({ control: delivery + ' delivers the complete native export', sha256: digest(native.text) });
         } catch (error) {
-          checks.push({ control: delivery, error: error.message });
+          const state = await ui.workbench('({ picker: document.querySelector(".quick-input-widget .quick-input-title")?.textContent,'
+            + 'notifications: [...document.querySelectorAll(".notification-list-item")].map(item => item.innerText) })');
+          checks.push({ control: delivery, error: error.message, native: state?.value });
           const dialog = await ui.workbench('!!document.querySelector(".quick-input-widget input:focus")');
           if (dialog?.value) {
             await dialog.client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -372,6 +377,11 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       await choose(one('#permissionLevel'), 'ask_before_editing');
       await visible(permission + '?.innerText.includes("Ask before editing")', 'reviewed Ask before editing policy');
       if (finalControls) {
+        await choose(one('#permissionLevel'), 'full_access');
+        await visible(one('#ackFull') + '?.hidden === false', 'native Full access draft requires acknowledgement');
+        await choose(one('#permissionLevel'), 'ask_before_editing');
+        await visible(one('#ackFull') + '?.hidden === true && ' + one('#levelSource') + '?.textContent.includes("Ask before editing")',
+          'native Ask preference returned before Save');
         await click(one('[data-action="composer.saveLevel"]'));
         await visible('!' + one('#clearLevel') + '.hidden', 'persisted editing level');
         checks.push('Save for this agent persists Ask before editing');
