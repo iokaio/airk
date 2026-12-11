@@ -64,6 +64,42 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
   };
 
   if (process.env.AIRK_MANAGEMENT_AUDIT_PRESENTATION === '1') {
+    const semanticReview = () => check(['Observed semantic setting review', 'Observed configuration job phase'], async prove => {
+      // The service requires a cached inspection before preparing configuration.
+      const inspection = await fixture.invoke(['inspect', '--service-project', fixture.binding]);
+      const originalJob = inspection.job ?? inspection;
+      assert.match(originalJob.id, /^[0-9a-f]{64}$/);
+      assert.equal(originalJob.project, fixture.binding);
+      const deadline = performance.now() + 30_000;
+      let inspectionJob = originalJob;
+      while (['pending', 'running'].includes(inspectionJob.state) && performance.now() < deadline) {
+        const observed = await fixture.invoke(['jobs', 'get', originalJob.id]);
+        inspectionJob = observed.job ?? observed;
+      }
+      assert.equal(inspectionJob.state, 'succeeded', 'Private fixture inspection did not finish');
+
+      await open();
+      await detail.click('Settings');
+      await port.select(['Setting to check'], 'vector_status', 'Semantic index status');
+      const status = await result('usage.document', () => port.click('Check settings'));
+      const current = status.output.result.document.enabled;
+      assert.equal(typeof current, 'boolean');
+      await port.select(['New setting'], String(!current), current ? 'Off' : 'On');
+      const prepared = await result('indexes.prepare_configuration', () => port.click('Review change'));
+      const comparison = await screen.evaluate('[...document.querySelectorAll("dl.summary")].find(node => node.getClientRects().length && node.innerText.includes("Proposed setting"))?.innerText');
+      assert.match(comparison, new RegExp('Current setting\\s+' + (current ? 'On' : 'Off') + '\\s+Proposed setting\\s+' + (current ? 'Off' : 'On')));
+      prove('Observed semantic setting review', { inspectionJob, status, prepared, comparison });
+      const configured = await result('indexes.configure', () => port.click('Apply setting'));
+      const job = configured.output.result.job;
+      assert.equal(job.project, fixture.binding);
+      assert.equal(job.kind, 'configure');
+      const label = { pending: 'Queued', running: 'Running', succeeded: 'Completed', failed: 'Failed', canceled: 'Canceled' }[job.state];
+      assert.ok(label, 'Missing observed job phase');
+      await port.text('Turn ' + (current ? 'off' : 'on') + ' semantic indexing for ' + fixture.indexName);
+      await port.text('Configuration job: ' + label);
+      prove('Observed configuration job phase', { configured, label });
+    });
+    if (process.env.AIRK_MANAGEMENT_AUDIT_SEMANTIC_ONLY === '1') return semanticReview();
     await check(['New saved default folder chooser'], async prove => {
       await go('workspace');
       const defaultPanel = '[aria-labelledby="workspace-defaults-heading"]';
@@ -196,20 +232,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
         prove('Observe the original source change', { observed, visible: await port.snapshot() });
       }
     });
-    await check(['Observed semantic setting review'], async prove => {
-      await open();
-      await detail.click('Settings');
-      await port.select(['Setting to check'], 'vector_status', 'Semantic index status');
-      const status = await result('usage.document', () => port.click('Check settings'));
-      const current = status.output.result.document.enabled;
-      assert.equal(typeof current, 'boolean');
-      await port.select(['New setting'], String(!current), current ? 'Off' : 'On');
-      const prepared = await receipt('indexes.prepare_configuration', () => port.click('Review change'));
-      assert.equal(prepared.output.ok, true, 'Private index settings review refused: ' + prepared.output.error?.code);
-      const comparison = await screen.evaluate('[...document.querySelectorAll("dl.summary")].find(node => node.getClientRects().length && node.innerText.includes("Proposed setting"))?.innerText');
-      assert.match(comparison, new RegExp('Current setting\\s+' + (current ? 'On' : 'Off') + '\\s+Proposed setting\\s+' + (current ? 'Off' : 'On')));
-      prove('Observed semantic setting review', { status, prepared, comparison });
-    });
+    await semanticReview();
     return;
   }
 
