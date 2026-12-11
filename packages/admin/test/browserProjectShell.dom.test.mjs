@@ -706,6 +706,22 @@ test('project Overview and Workbench project actions keep named missing folders 
           const scrolled = workbench ? {
             ...browser,
             async call(method, parameters) {
+              if (method === 'Page.captureScreenshot') {
+                const contrast = await browser.evaluate(`(() => {
+                  const summary = (${path}).querySelector("summary");
+                  const text = getComputedStyle(summary).color;
+                  const card = getComputedStyle(${area}).backgroundColor;
+                  const luminance = color => color.match(/\\d+/g).slice(0, 3).map(Number)
+                    .map(byte => byte / 255).map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4)
+                    .reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0);
+                  const tones = [luminance(text), luminance(card)].sort((a, b) => a - b);
+                  return { mode: document.body.dataset.airkAppearance, text, card, marker: getComputedStyle(summary, "::marker").color,
+                    ratio: (tones[1] + .05) / (tones[0] + .05) };
+                })()`);
+                assert.ok(contrast.ratio >= 4.5, JSON.stringify(contrast));
+                assert.equal(contrast.marker, contrast.text);
+                console.log('Folder disclosure contrast', JSON.stringify(contrast));
+              }
               const result = await browser.call(method, parameters);
               if (method === 'Emulation.setDeviceMetricsOverride') {
                 await browser.evaluate(`(() => {
