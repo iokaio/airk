@@ -220,6 +220,10 @@ fn capture_windowed_console_results() {
         0
     );
     let mut terminal = Terminal::open().unwrap();
+    if std::env::var_os("AIRK_HOST_REVIEW_SCREEN_EVIDENCE").is_some() {
+        capture_console_screen_evidence(&mut terminal);
+        return;
+    }
     if std::env::var_os("AIRK_HOST_REVIEW_AUDIT").is_some() {
         capture_console_audit(&mut terminal);
         return;
@@ -291,6 +295,35 @@ fn capture_windowed_console_results() {
         terminal.paint(&screen, command, 0).unwrap();
         match terminal.read().unwrap() {
             Some(Input::Command) => page = (page + 1) % screens.len(),
+            Some(Input::Quit) => return,
+            _ => {}
+        }
+    }
+}
+
+#[cfg(windows)]
+fn capture_console_screen_evidence(terminal: &mut Terminal) {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (evidence, activity) = runtime
+        .block_on(passages::screen_evidence_fixture())
+        .unwrap();
+    let scenes = [("Draft evidence", evidence), ("Turn activity", activity)];
+    let mut index = 0;
+    loop {
+        let (view, panels) = &scenes[index];
+        let body = panels.list(0);
+        terminal
+            .paint(
+                &panels.screen(view, "Coastal Atlas · Codex", &body, 0),
+                "",
+                0,
+            )
+            .unwrap();
+        match terminal.read().unwrap() {
+            Some(Input::Command) => index = (index + 1) % scenes.len(),
             Some(Input::Quit) => return,
             _ => {}
         }

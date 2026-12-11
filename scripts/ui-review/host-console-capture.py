@@ -176,7 +176,20 @@ def capture(client, control, source, project, index, session, directory, width, 
             child.wait(timeout=10)
 
 
-def audit_console(image, output, width, theme):
+AUDIT_SCENES = (
+    ("audit-531-accepted", "Case accepted", "Expires: 2027-01-15 (UTC)"),
+    ("audit-531-reopened", "Recorded by Morgan Lee", "Retention: Until removed"),
+    ("audit-568-activity", "May I read the settlement schedule?", "Load more"),
+    ("audit-549-records-guidance", "Choose a record task", "Open /records to browse"),
+    ("audit-558-record-saved", "Saved search · Settlement exceptions", "Open /records"),
+)
+SCREEN_EVIDENCE_SCENES = (
+    ("audit-552-553-draft-evidence", "Calls the settlement queue", "Attachment text:"),
+    ("audit-sent-screen-evidence", "Turn activity", "Sent with this turn · 1 item · Related code"),
+)
+
+
+def audit_console(image, output, width, theme, screen_evidence):
     handle = ctypes.windll.kernel32.GetConsoleWindow
     handle.restype = ctypes.c_void_p
     hwnd = handle()
@@ -190,24 +203,20 @@ def audit_console(image, output, width, theme):
     console.SetConsoleWindowInfo(True, win32console.PySMALL_RECTType(0, 0, width - 1, 35))
     environment = {name: value for name, value in os.environ.items()
                    if name.upper() in {"SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"}}
-    environment.update(AIRK_HOST_REVIEW_AUDIT="1", AIRK_WORKBENCH_THEME=theme)
+    environment["AIRK_WORKBENCH_THEME"] = theme
+    environment["AIRK_HOST_REVIEW_SCREEN_EVIDENCE" if screen_evidence else "AIRK_HOST_REVIEW_AUDIT"] = "1"
     child = subprocess.Popen([
         image, "--ignored", "--exact", "cli::workbench::chat::live::tests::capture_windowed_console_results", "--nocapture",
     ], env=environment)
     try:
-        scenes = [
-            ("audit-531-accepted", "Case accepted", "Expires: 2027-01-15 (UTC)"),
-            ("audit-531-reopened", "Recorded by Morgan Lee", "Retention: Until removed"),
-            ("audit-568-activity", "May I read the settlement schedule?", "Load more"),
-            ("audit-549-records-guidance", "Choose a record task", "Open /records to browse"),
-            ("audit-558-record-saved", "Saved search · Settlement exceptions", "Open /records"),
-        ]
+        scenes = SCREEN_EVIDENCE_SCENES if screen_evidence else AUDIT_SCENES
         selected = os.environ.get("AIRK_HOST_CONSOLE_CAPTURE_SCENE")
         for index, (number, marker, check) in enumerate(scenes):
             if index:
                 key(win32con.VK_F2)
             frame = wait_for(child, width, marker)
-            if check not in frame or "F1" not in frame.splitlines()[-1]:
+            if (check not in frame or "F1" not in frame.splitlines()[-1]
+                    or (screen_evidence and ("related_code" in frame or '"arguments"' in frame))):
                 raise AssertionError("The private console frame is incomplete: " + number + "\n" + frame)
             if not selected or number == selected:
                 capture_image(hwnd, title, output, number, theme, width, frame, private_window=True)
@@ -220,7 +229,8 @@ def audit_console(image, output, width, theme):
             child.wait(timeout=10)
 
 
-def audit(arguments):
+def audit(arguments, mode):
+    screen_evidence = mode == "--screen-evidence"
     image, digest, directory, *scene = arguments
     image = Path(image).resolve(strict=True)
     target = Path("target/debug").resolve(strict=True)
@@ -239,7 +249,7 @@ def audit(arguments):
         with (output / f"audit-{theme}-{width}.log").open("x", encoding="utf-8") as receipt:
             with redirect_stdout(receipt), redirect_stderr(receipt):
                 try:
-                    audit_console(image, output, int(width), theme)
+                    audit_console(image, output, int(width), theme, screen_evidence)
                 except Exception:
                     traceback.print_exc(file=receipt)
                     raise
@@ -249,17 +259,19 @@ def audit(arguments):
     conhost = Path(os.environ["WINDIR"]) / "System32" / "conhost.exe"
     for width in (80, 120):
         for theme in ("dark", "light"):
-            subprocess.run([str(conhost), sys.executable, "-B", str(Path(__file__).resolve()), "--audit",
+            subprocess.run([str(conhost), sys.executable, "-B", str(Path(__file__).resolve()), mode,
                             str(image), digest, str(output), str(width), theme],
                            creationflags=subprocess.CREATE_NEW_CONSOLE, check=True, timeout=90)
-            count = 1 if os.environ.get("AIRK_HOST_CONSOLE_CAPTURE_SCENE") else 5
+            count = 1 if os.environ.get("AIRK_HOST_CONSOLE_CAPTURE_SCENE") else len(
+                SCREEN_EVIDENCE_SCENES if screen_evidence else AUDIT_SCENES
+            )
             if len(list(output.glob(f"*-{theme}-{width}.png"))) != count:
                 raise RuntimeError("The private console did not produce the expected complete frames.")
 
 
 def main(arguments):
-    if arguments[0] == "--audit":
-        audit(arguments[1:])
+    if arguments[0] in ("--audit", "--screen-evidence"):
+        audit(arguments[1:], arguments[0])
         return
     fixture_client_image(arguments[0], Path(arguments[1]).resolve(strict=True).parent)
     if arguments[-1] == "--console":

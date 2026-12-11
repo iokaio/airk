@@ -1301,16 +1301,29 @@ impl Panels {
 
     pub fn evidence(chat: &Chat) -> Self {
         use airk_core::workbench_packet::EvidenceOrigin;
-        let choices = chat
+        let choices: Vec<_> = chat
             .draft
             .evidence
             .iter()
             .enumerate()
             .map(|(index, item)| {
-                let origin = match &item.origin {
-                    EvidenceOrigin::Source(source) => source.source_relative_path.clone(),
-                    EvidenceOrigin::Screen(source) => {
-                        screen_name(source.screen_context.operation).to_owned()
+                let origin = evidence_origin(item);
+                let detail = match &item.origin {
+                    EvidenceOrigin::Source(_) => format!("Evidence {}\n{}", index + 1, item.original_text),
+                    EvidenceOrigin::Screen(_) => {
+                        use airk_core::workbench_packet::EvidenceEdit;
+                        let size = item.reviewed_excerpt().map_or_else(
+                            |_| "Attachment size is unavailable.".into(),
+                            |text| format!("Attachment text: {} UTF-8 bytes", text.len()),
+                        );
+                        let summary = match item.edit {
+                            EvidenceEdit::Original => chat.edits.screen_summaries.get(&item.id)
+                                .map_or("The screen observations are unavailable for this attachment.", String::as_str),
+                            _ => "This screen attachment was edited. Export the context to inspect its retained text.",
+                        };
+                        let observed = summary.strip_prefix(origin)
+                            .and_then(|rest| rest.strip_prefix('\n')).unwrap_or(summary);
+                        format!("Evidence {} · {origin}\n{size}\n{observed}", index + 1)
                     }
                 };
                 let state = if item.removed {
@@ -1322,7 +1335,7 @@ impl Panels {
                 };
                 Choice {
                     label: format!("{state} · {origin}"),
-                    detail: format!("Evidence {}\n{}", index + 1, item.original_text),
+                    detail,
                     command: format!(
                         "/evidence {} {}",
                         if item.removed {
@@ -1337,17 +1350,18 @@ impl Panels {
                 }
             })
             .collect();
+        let count = choices.len();
+        let noun = if count == 1 { "item" } else { "items" };
         Self {
             label: "Evidence",
             side: Some(("Draft and destination", Self::draft_summary(chat))),
             body: format!(
-                "Include context: {} · {} items",
+                "Include context: {} · {count} {noun}",
                 if chat.draft.context_enabled {
                     "On"
                 } else {
                     "Off"
-                },
-                chat.draft.evidence.len()
+                }
             ),
             choices,
             footer: Some(

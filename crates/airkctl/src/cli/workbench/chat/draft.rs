@@ -23,6 +23,7 @@ use crate::agents::skills::release_skills;
 #[derive(Clone, Default)]
 pub(super) struct DraftEdits {
     pub(super) source_hashes: BTreeMap<Incarnation, (QualifiedOrigin, Sha256Digest)>,
+    pub(super) screen_summaries: BTreeMap<Incarnation, String>,
     base: bool,
     activity: Option<String>,
     previous_history: BTreeMap<usize, HistoryChoice>,
