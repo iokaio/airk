@@ -2,11 +2,18 @@
 //! A filesystem notification only wakes an observer. RequestEpoch, the exact
 //! job, or the Store removal record still has to confirm the requested state.
 use anyhow::{Context, Result};
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, EventKind, RecursiveMode, Watcher};
 use std::{path::Path, time::Instant};
 
+// FSEvents may coalesce startup events and omit a Unix socket creation. Poll
+// the fixture directory entries on Darwin so the first wake denotes a change.
+#[cfg(target_os = "macos")]
+type FixtureWatcher = notify::PollWatcher;
+#[cfg(not(target_os = "macos"))]
+type FixtureWatcher = notify::RecommendedWatcher;
+
 pub(crate) struct FixtureChanges {
-    _watcher: RecommendedWatcher,
+    _watcher: FixtureWatcher,
     changes: tokio::sync::mpsc::Receiver<()>,
     errors: tokio::sync::oneshot::Receiver<notify::Error>,
 }
@@ -16,8 +23,13 @@ impl FixtureChanges {
         let (wake, changes) = tokio::sync::mpsc::channel(1);
         let (failure, errors) = tokio::sync::oneshot::channel();
         let mut failure = Some(failure);
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let config = Config::default();
+        #[cfg(target_os = "macos")]
+        let config = config
+            .with_poll_interval(std::time::Duration::from_millis(100))
+            .with_compare_contents(true);
+        let mut watcher = FixtureWatcher::new(
+            move |event: notify::Result<notify::Event>| {
                 match event {
                     // Observing the registry must not wake itself on a file read.
                     Ok(event) if !matches!(event.kind, EventKind::Access(_)) => {
@@ -30,7 +42,9 @@ impl FixtureChanges {
                     }
                     _ => {}
                 }
-            })?;
+            },
+            config,
+        )?;
         watcher.watch(directory, RecursiveMode::NonRecursive)?;
         Ok(Self {
             _watcher: watcher,
