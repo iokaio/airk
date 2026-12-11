@@ -170,3 +170,12 @@ The tree and evidence sweeps index 104 disposable files through the verified
 private `airk` executable and pause the fixture index after publication.
 The Code profile redirects each agent configuration home under its owned
 scratch folder before opening the window.
+
+For the headless workspace diagnosis, select
+`verify-workbench-scope.mjs` with the same native launcher and use
+`AIRK_SCOPE_PROBE_RECEIPT` for the checked JSON output. It exercises
+project-only, project plus folder, and folder-only scope requests against the
+same service. It compares the verified grant with the project tree and a
+native read of the fictional Evidence passage. The browser `recipes,recipe-details`
+sweep also replays retained folder filters, executes a saved API workflow and
+reviews, cancels and confirms removal of a disposable saved search.

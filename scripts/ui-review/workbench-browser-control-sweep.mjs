@@ -163,6 +163,10 @@ export async function verifyBrowserControls(modes, ctx) {
         + 'node.getClientRects().length && node.textContent.trim() === ' + q(label) + ')?.querySelector("input")';
       const saved = named('.wk-work button', 'Save search');
       await fill(field('Search query'), needle);
+      if (modes.has('recipe-details')) {
+        await fill(field('Search within folder'), 'api');
+        await fill(field('Skip folder'), 'api/generated');
+      }
       for (let i = 0; i < 52; i++) {
         const title = 'Harbor source search ' + String(i + 1).padStart(2, '0');
         await fill(field('Record name'), title);
@@ -170,6 +174,8 @@ export async function verifyBrowserControls(modes, ctx) {
         await shown(area, 'Saved ' + title + '.');
       }
       await click(named('.wk-work summary', 'Workflow guide'));
+      const guide = '[...document.querySelectorAll(".wk-work label")].find(label => label.firstChild?.textContent === "Guide")?.querySelector("select")';
+      if (modes.has('recipe-details')) await choose(browser, wait, guide, 'Trace an API contract');
       await fill(field('Search words'), needle);
       await fill(field('Symbol'), needle);
       await fill(field('Limit to a folder within the index'), 'api');
@@ -195,6 +201,50 @@ export async function verifyBrowserControls(modes, ctx) {
       await shown(area, 'Harbor source search 01');
       await shown(area, 'Harbor source workflow');
       publicCase('Browser lists named saved searches and a saved guide across pages', { count: unique.size, initial_rows: before });
+      if (!modes.has('recipe-details')) return;
+      const recipe = named('.wk-work button', 'Harbor source search 01');
+      const detail = element('[aria-label="Saved search or guide details"]');
+      const opened = requests.length;
+      await click(recipe);
+      await shown(detail, 'Within api');
+      await shown(detail, 'Skip api/generated');
+      const savedSearch = await compareRead('Browser opens the saved search with its retained folder filters',
+        '"view":"detail"', 'api/generated', opened);
+      assert.equal(savedSearch.schema, 'airk.workbench.read-work/1');
+      const replayed = requests.length;
+      await click(named('.wk-work button', 'Run saved search'));
+      await compareRead('Browser replays the saved query in the reviewed folder',
+        '"exclude_path_prefix":"api/generated"', source, replayed);
+      await shown(detail, needle);
+
+      assert.equal(await browser.evaluate('(' + guide + ')?.selectedOptions[0]?.text'), 'Trace an API contract');
+      const guideRead = requests.length;
+      await click(named('.wk-work button', 'Harbor source workflow'));
+      await shown(detail, 'Harbor source workflow');
+      await compareRead('Browser opens the stored API walkthrough', '"view":"detail"', 'Harbor source workflow', guideRead);
+      const guideRun = requests.length;
+      await click(named('.wk-work button', 'Run reviewed guide'));
+      await compareRead('Browser executes the selected stored workflow', '"mode":"execute"', source, guideRun);
+      await shown(detail, source);
+
+      await click(recipe);
+      await shown(detail, 'Within api');
+      const review = element('[aria-label="Review recipe removal"]');
+      const proposed = requests.length;
+      await click(named('.wk-work button', 'Preview removal'));
+      await shown(review, 'Remove Harbor source search 01?');
+      await compareRead('Browser previews removal of the selected saved search', '"operation":"preview_removal"', 'Harbor source search 01', proposed);
+      await click(named('.wk-work button', 'Keep recipe'));
+      await wait('!(' + review + ') && !!(' + recipe + ')');
+      publicCase('Browser keeps the named recipe when removal is cancelled');
+      await click(named('.wk-work button', 'Preview removal'));
+      await shown(review, 'Remove Harbor source search 01?');
+      const removal = requests.length;
+      await click(named('.wk-work button', 'Remove saved recipe'));
+      const removed = await compareRead('Browser removes only the reviewed saved search', '"operation":"remove"', undefined, removal);
+      assert.equal(removed.status, 'removed');
+      await shown(area, 'Saved item removed.');
+      await wait('!(' + recipe + ')');
     });
   }
   if (modes.has('evidence')) {
