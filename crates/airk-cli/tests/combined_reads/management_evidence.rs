@@ -562,14 +562,15 @@ fn read_document_preserves_native_cli_and_mcp_results_and_scope() -> Result<()> 
         },
     )?;
     let service = i4.start()?;
-    let result = common::block_on(compare_document_routes(&fixture));
+    let result = common::block_on(compare_document_routes(&fixture, &service));
     let cleanup = service.shutdown();
     result.and(cleanup)
 }
 
-async fn compare_document_routes(f: &Fixture) -> Result<()> {
+async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()> {
     let index = f.indexes[0].to_string();
-    let request = json!({"path":"api/policy.md","phrase":"Original isolated source."});
+    let path = "api/policy.md";
+    let request = json!({"path":path,"phrase":"Original isolated source."});
     let mut mcp = McpSession::start_scope(f, http::Scope::indexes([f.indexes[0]]))?;
     let public = workbench_mcp(&mut mcp, 2, "read_document", &request)?;
     let native = body(&mcp.pipe(f, "airk_read_document", &request).await?)?;
@@ -653,6 +654,29 @@ async fn compare_document_routes(f: &Fixture) -> Result<()> {
     }
     let mut multiple =
         McpSession::start_scope(f, http::Scope::indexes([f.indexes[0], f.indexes[1]]))?;
+    // The earlier reads have started index 0's worker. Observe the matching
+    // document on index 1 before testing ambiguity under the five-second read
+    // deadline, which otherwise includes cold worker startup.
+    let ready = service
+        .request_once(ControlMethod::ToolsCall {
+            selection: http::Scope::indexes([f.indexes[1]]).open_selection(),
+            tool: "airk_file_info".into(),
+            arguments: [("path".into(), json!(path))].into_iter().collect(),
+            response_mode: ToolResponseMode::Full,
+            usage_client: airk_core::usage::ClientFamily::Unknown,
+            read_attempt: None,
+        })
+        .await?;
+    let ControlResponse::ToolResult { result } = ready else {
+        anyhow::bail!(
+            "second document index did not become readable: {}",
+            serde_json::to_string(&ready)?
+        );
+    };
+    ensure!(
+        body(&result)?["read"]["resolved_path"] == path,
+        "second document index did not resolve {path}: {result}"
+    );
     let ambiguous = multiple.request(
         20,
         "tools/call",
