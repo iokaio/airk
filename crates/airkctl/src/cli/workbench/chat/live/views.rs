@@ -353,12 +353,14 @@ pub(super) fn read_summary(
             let reply: TrailQueryResult = read_body(body)?;
             match reply.result {
                 TrailQueryOutcome::Page(page) => {
-                    let _ = write!(
-                        text,
-                        "Recorded activity\n{} events returned · {} coverage notices",
-                        page.events.len(),
-                        page.gaps.len() + page.unavailable.len()
-                    );
+                    let event_count = page.events.len();
+                    let event_label = if event_count == 1 { "event" } else { "events" };
+                    let _ = write!(text, "{event_count} {event_label} returned");
+                    let notices = page.gaps.len() + page.unavailable.len();
+                    if notices > 0 {
+                        let label = if notices == 1 { "notice" } else { "notices" };
+                        let _ = write!(text, " · {notices} coverage {label}");
+                    }
                     for event in &page.events {
                         use airk_core::workbench_records::Observation;
                         match &event.row.event {
@@ -452,7 +454,7 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
         ReadWorkResponse, SavedWorkBody, WorkListOutcome,
     };
     let reply: NativeReadWorkResponse = read_body(body)?;
-    let mut text = String::from("Saved records");
+    let mut text = String::new();
     let rows = match reply {
         NativeReadWorkResponse::Legacy(ReadWorkResponse::List(result)) => match result.result {
             WorkListOutcome::Page(page) => page
@@ -533,7 +535,7 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
             record_class(reference.class)
         );
     }
-    Ok(text)
+    Ok(text.trim_start().to_owned())
 }
 
 pub(super) fn help(body: &serde_json::Value) -> String {

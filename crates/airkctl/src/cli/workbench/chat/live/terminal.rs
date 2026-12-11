@@ -425,7 +425,7 @@ mod tests {
                     "Recording unavailable",
                     "Requests 2",
                     "Confirm Send",
-                    "Coverage: partial",
+                    "Folder coverage: partial",
                     "Results truncated",
                     "Destination: codex",
                     "312 / 4096",
@@ -486,7 +486,7 @@ mod tests {
                 "Index coverage: 2 of 3 published",
                 "2 of 3 published",
             ),
-            ("Search", "Coverage: partial", "More available"),
+            ("Search", "Coverage: partial", "Run /more"),
             (
                 "Draft evidence",
                 "Selected evidence 1 of 3 · Indexed revision 12345678",
@@ -570,7 +570,7 @@ mod tests {
                         if title == "Search" {
                             assert!(
                                 out.contains("Results truncated")
-                                    && out.contains("Coverage: partial")
+                                    && out.contains("Folder coverage: partial")
                             );
                         }
                         assert_ne!(

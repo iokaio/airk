@@ -431,11 +431,11 @@ async fn exercise_observing_review(
                 .unwrap();
             for fields in [
                 "new hold",
-                "subject Fixture result",
-                "first Reported",
-                "second Observed",
-                "basis Await both checks",
-                "author Local reviewer",
+                "subject Hold release sign-off for the payout exporter",
+                "first The draft report marks both settlement dates as verified.",
+                "second The indexed worker verifies only the posting date.",
+                "basis Review the settlement date check before signing off.",
+                "author Maya Chen",
                 "save",
             ] {
                 chat.decision(&mut cx, fields).unwrap();
@@ -449,7 +449,11 @@ async fn exercise_observing_review(
                 assert_eq!(result.unwrap_err().code, "workbench_scope_changed");
             } else {
                 result.unwrap();
-                assert_eq!(chat.decision.status, "Saved · 1 citations");
+                assert_eq!(chat.decision.status, "Saved · 1 citation");
+                assert_eq!(
+                    chat.decision.panels(None).side.unwrap().1.trim(),
+                    "api/relationship.ts:1"
+                );
                 observe_review(&chat);
             }
             return;

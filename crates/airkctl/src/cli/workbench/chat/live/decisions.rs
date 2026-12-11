@@ -138,7 +138,7 @@ impl DecisionReview {
                 "Local decision"
             },
             body: self.body.clone(),
-            side: Some(("Citations and details", self.side.clone())),
+            side: (!self.side.is_empty()).then(|| ("Citations and details", self.side.clone())),
             footer: Some("F2 Run  F3 Full receipt  F1 Actions  PgUp/PgDn"),
             ..Default::default()
         }
@@ -449,7 +449,7 @@ impl Chat {
                 draft.binding.verify_scope(&self.scope.search_binding()?)?;
                 draft.armed = true;
                 self.decision.status = format!(
-                    "{} in {} · {} citations · Recorded by {}\nF2 confirms this save. Esc returns to the draft.",
+                    "{} in {} · {} · Recorded by {}\nF2 confirms this save. Esc returns to the draft.",
                     match draft.disposition {
                         Disposition::RequestOwnerApproval => "Save recommendation",
                         Disposition::OfferPatch => "Offer patch",
@@ -457,7 +457,7 @@ impl Chat {
                         Disposition::AcceptWording => "Accept wording",
                     },
                     draft.binding.name(draft.owner),
-                    draft.evidence.len(),
+                    citation_count(draft.evidence.len()),
                     draft.author
                 );
             }
@@ -524,9 +524,15 @@ impl DecisionReview {
                 ..
             } if *found == id => {
                 self.body = "Decision saved. Open Records to find it again.".into();
+                for locator in evidence.iter().filter_map(|item| item.locator.as_ref()) {
+                    let _ = writeln!(self.side, "{}", citation_location(locator));
+                }
+                if self.side.is_empty() && !evidence.is_empty() {
+                    self.body.push_str("\nThe receipt includes a citation count. Open the saved decision for citation locations.");
+                }
                 format!(
-                    "Saved · {} citations{}",
-                    evidence.len(),
+                    "Saved · {}{}",
+                    citation_count(evidence.len()),
                     if *evidence_omitted {
                         " · Evidence omitted"
                     } else {
@@ -574,7 +580,7 @@ impl DecisionReview {
                     }
                 }
                 self.reopened = Some((index, id, available));
-                format!("Reopened · {} citations", citations.len())
+                format!("Reopened · {}", citation_count(citations.len()))
             }
             Row::RecordingOff => "Recording off · No decision saved".into(),
             Row::Missing => "Decision missing".into(),
@@ -584,12 +590,26 @@ impl DecisionReview {
     }
 }
 
+fn citation_count(count: usize) -> String {
+    let label = if count == 1 { "citation" } else { "citations" };
+    format!("{count} {label}")
+}
+
+fn citation_location(locator: &SourceLocator) -> String {
+    let path = &locator.source_relative_path;
+    match locator.lines {
+        Some(lines) if lines.first == lines.last => format!("{path}:{}", lines.first),
+        Some(lines) => format!("{path}:{}–{}", lines.first, lines.last),
+        None => path.clone(),
+    }
+}
+
 fn citation_label(
     locator: &SourceLocator,
     status: airk_core::workbench_records::SnapshotStatus,
 ) -> String {
     match crate::cli::case::snapshot_notice(status) {
-        Some(notice) => format!("{} · {notice}", locator.source_relative_path),
-        None => locator.source_relative_path.clone(),
+        Some(notice) => format!("{} · {notice}", citation_location(locator)),
+        None => citation_location(locator),
     }
 }

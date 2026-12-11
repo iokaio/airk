@@ -360,17 +360,17 @@ fn search_rows(page: &SearchPage, selected: usize, cols: usize, wide: bool) -> V
     }
     rows.push(rule(cols, '├', '┤', ""));
     let mut count = box_row(cols, NORMAL);
-    let more = if page.passages.len() > limit || page.cursor.is_some() {
-        " · More results available"
+    let count_label = if page.cursor.is_some() {
+        format!(
+            "This page: {} · Run /more for the next page",
+            page.passages.len()
+        )
+    } else if limit < page.passages.len() {
+        format!("Showing {limit} of {} on this page", page.passages.len())
     } else {
-        ""
+        format!("This page: {}", page.passages.len())
     };
-    count.put(
-        2,
-        &format!("Showing {limit} of {} results{more}", page.passages.len()),
-        DIM,
-        cols - 1,
-    );
+    count.put(2, &count_label, DIM, cols - 1);
     rows.push(count);
     rows.push(rule(cols, '└', '┘', ""));
     rows
@@ -476,21 +476,15 @@ fn fixed_rows(screen: &Screen<'_>, cols: usize) -> Vec<Row> {
     }
     let mut details: Vec<String> = screen.disclosures.lines().map(str::to_owned).collect();
     if let Some((page, selected)) = screen.results {
-        let n = page.passages.len();
-        let count = 2.min(n);
-        let first = selected.min(n.saturating_sub(count));
         let mut text = format!(
-            "Coverage: {} · Showing {}–{} of {}",
+            "Folder coverage: {}",
             if page.partial { "partial" } else { "complete" },
-            usize::from(n > 0) + first,
-            first + count,
-            n
         );
         if page.truncated {
             text.push_str(" · Results truncated");
         }
         if page.cursor.is_some() {
-            text.push_str(" · More available");
+            text.push_str(" · Run /more");
         }
         if let Some(p) = page.passages.get(selected) {
             let _ = write!(

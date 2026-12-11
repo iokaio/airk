@@ -129,17 +129,15 @@ impl Chat {
         let (action, arg) = arg.split_once(' ').unwrap_or((arg, ""));
         match action {
             "" => {
-                let mut menu = String::from("Transfer records");
+                let mut menu = String::from("Choose a record type by number.");
                 for (n, class) in RecordClass::ALL.into_iter().enumerate() {
                     let label =
                         WorkReadClass::of(class).map_or("Conversation", views::record_class);
                     let _ = write!(menu, "\n{}. {label}", n + 1);
                 }
+                menu.push_str("\nExport decisions with /transfer export 3.");
                 menu.push_str(
-                    "\n/transfer export <type number>  Browse records eligible for export",
-                );
-                menu.push_str(
-                    "\n/transfer import <type number> | <bundle file>  Preview an import",
+                    "\nPreview a decision bundle with /transfer import 3 | decisions.json.",
                 );
                 console_write(writeln!(cx.io.stderr, "{menu}"))
             }
@@ -164,7 +162,7 @@ impl Chat {
                     }
                 }
                 if !preview.items.is_empty() {
-                    summary.push_str("\nUse /transfer save <record number> | <new bundle file> to save the reviewed record.");
+                    summary.push_str("\nChoose a record number and a new bundle file. For the first record, run /transfer save 1 | records.json.");
                     self.transfer_pending = Some(Pending::Export(preview.items));
                 }
                 show_value(cx, &mut self.retained_result, &result, &summary)
