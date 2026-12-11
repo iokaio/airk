@@ -142,7 +142,7 @@ test('every installation-wide Admin page uses the Management shell',
         const url = '/admin/spaces/service/manage/' + view;
         await browser.call('Page.navigate', { url: fixture.origin + url });
         await browser.observed('document.querySelector(".admin-console .wk-navigation") && document.querySelector(".admin-console main")');
-        assert.equal(await browser.evaluate('document.querySelector(".admin-console .wk-brand").textContent'), view === 'help' ? 'AIRK Help' : 'AIRK Admin');
+        assert.equal(await browser.evaluate('document.querySelector(".wk-title-bar .wk-brand").textContent'), view === 'help' ? 'AIRK Help' : 'AIRK Management');
         assert.equal(await browser.evaluate('location.pathname'), url);
       }
     } finally {

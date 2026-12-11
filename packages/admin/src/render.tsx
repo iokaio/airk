@@ -3,7 +3,7 @@
 // rendered as text nodes; no HTML sink is used anywhere in this package. Bidi and
 // C0/C1 control characters are shown as visible escapes.
 import { presentationComponents } from '../../ui/src/presentation';
-import { presentResult, type OutcomeDescription, type OutcomeInput, type OutcomeAction, type OutcomeSummary } from '../../ui/src/resultPresenter';
+import { presentResult, type OutcomeDescription, type OutcomeInput, type OutcomeAction } from '../../ui/src/resultPresenter';
 import { captureAdminBody } from '../../vscode/src/adminUiContract';
 import { h, type ComponentChildren, type JSX } from 'preact';
 import { useRef, useState } from 'preact/hooks';
@@ -148,14 +148,6 @@ const changeLabels: Readonly<Record<string, string>> = {
   'search.select_scope': 'Selecting the search folders',
 };
 
-const requestStatus = {
-  submitted: 'The request was sent. Waiting for the service to confirm it.',
-  accepted: 'The service accepted the request. Check its progress before continuing.',
-  completed: 'The service recorded the request as complete.',
-  refused: 'The service declined the request.',
-  unknown: 'The service could not confirm the request.',
-} as const;
-
 function publicResponse(result: CallResult): unknown {
   if (result.kind === 'ok' || result.kind === 'failed') {
     const envelope = { ...result.envelope };
@@ -196,7 +188,10 @@ export function Outcome<Value>(props: {
   const action = (description.title === label ? label : description.title).toLowerCase();
   let input: OutcomeInput<Value>;
   if (unknown) input = { phase: 'error', diagnostic: {}, context: { action, dispatch: 'unknown' } };
-  else if (result.kind === 'ok' && request?.state !== 'refused') input = { phase: 'success', value: result.envelope.result };
+  else if (result.kind === 'ok' && request?.state !== 'refused') input = {
+    phase: request?.state === 'submitted' || request?.state === 'accepted' ? request.state : 'success',
+    value: result.envelope.result,
+  };
   else input = {
     phase: 'error',
     diagnostic: result.kind === 'failed' ? result.envelope.error : result.kind === 'no_session'
@@ -204,19 +199,11 @@ export function Outcome<Value>(props: {
       : { class: request?.state === 'refused' ? 'refused' : 'unavailable' },
     context: { action, dispatch: isRead ? 'read' : 'not-sent' },
   };
-  const describeSuccess = (value: Value): OutcomeSummary => {
-    const summary = description.success(value);
-    if (!request) return summary;
-    const status = requestStatus[request.state];
-    const title = request.state === 'accepted' ? 'Request accepted' : request.state === 'submitted' ? 'Request sent' : 'Request completed';
-    if (!props.description) return { title, status };
-    return request.state === 'completed' ? summary : {
-      ...summary, facts: [...summary.facts ?? [], { label: 'Request', value: status }],
-    };
-  };
   const view = presentResult(input, {
     ...description,
-    success: describeSuccess,
+    success: !props.description && request?.state === 'completed' ? () => ({
+      title: 'Request completed', status: 'The service recorded the request as complete.',
+    }) : description.success,
     recover: (diagnostic, checkOriginal) => checkOriginal
       ? props.checkOriginalRequest ?? description.recover?.(diagnostic, true)
       : description.recover?.(diagnostic, false),
