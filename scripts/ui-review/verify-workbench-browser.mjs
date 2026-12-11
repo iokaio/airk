@@ -231,11 +231,11 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     await browser.evaluate(searchField + '.form.requestSubmit()');
     await wait('!document.querySelector(".wb-search [aria-busy=true]") && !!document.querySelector("#wb-results, .wk-selection-state, .wb-search [role=alert]")');
   }
-  async function compareRead(action, requestMatch, sentinel) {
+  async function compareRead(action, requestMatch, sentinel, after = 0) {
     const signal = AbortSignal.timeout(5000);
     let last;
     for (;;) {
-      last = requests.findLast(row => row.ready && row.payload.includes(requestMatch));
+      last = requests.slice(after).findLast(row => row.ready && row.payload.includes(requestMatch));
       if (last) break;
       await once(network, 'completed', { signal });
     }
@@ -332,7 +332,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       await click(textButton('Select rows', '.wk-work details.wb-export button'));
       const checked = exports + '?.querySelector("fieldset input[type=checkbox]:checked")';
       await wait(checked);
-      await fill(exports + '?.querySelector("input[type=search]")', 'wb_probe');
+      await fill(exports + '?.querySelector("input[type=search]")', source);
       await browser.evaluate(`(() => {
         const format = ${exports}.querySelector('select');
         format.value = 'markdown';
@@ -345,10 +345,11 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       const request = JSON.parse(native.payload);
       assert.equal(request.format, 'markdown');
       assert.equal(request.selection.mode, 'subset');
-      assert.equal(request.selection.filter, 'wb_probe');
+      assert.equal(request.selection.filter, source);
       assert.ok(request.selection.rows.length > 0);
       const { body } = await browser.call('Network.getResponseBody', { requestId: native.id });
       assert.equal(document.bytes.toString('utf8'), JSON.parse(body).result?.document);
+      assert.match(document.bytes.toString('utf8'), /1 of 1 loaded rows exported/);
       assert.ok(document.bytes.includes(source));
       publicCase('Download a filtered native Markdown evidence export', { sha256: digestBytes(document.bytes) });
       await click(textButton('Use complete result', '.wk-work details.wb-export button'));
@@ -439,8 +440,9 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         const outcomes = element('[aria-label="Import outcomes"]');
         await shown(outcomes, 'Harbor API review · Imported');
         publicCase('Apply the reviewed recipe bundle', { imported_records: 1, native_body_sha256: digestBytes(body) });
+        const beforeReplay = requests.length;
         await click(textButton('Run saved search', '[aria-label="Import outcomes"] button'));
-        await compareRead('Run the accepted named search', '"query":"' + needle + '"', source);
+        await compareRead('Run the accepted named search', '"query":"' + needle + '"', source, beforeReplay);
       });
       await nav('Search');
     });
