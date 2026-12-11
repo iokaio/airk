@@ -19,7 +19,7 @@ A surface is done after all five of these:
 | Shared foundation | `ui/foundation` | (shown on other surfaces) | n/a | Approved at `a75b89e53` | In progress | `c1475e1a6` |
 | Help | `ui/help` | 43 | Approved | Approved at `102719271` | In progress | `3de5aa8f7` |
 | Workbench (browser and VS Code) | `ui/workbench` | 46 | Approved, with changed rows 05, 19, 20 and 36 re-approved | Approved at `9bc8bd226` | In progress | `ccbda15fe` |
-| Browser Admin | `ui/browser-admin` | 107 | Approved, with changed rows 25, 26, 27, 29, 106 and 107 re-approved | Approved at `2a54bc643` | In progress; a fix for test timeouts under load is due first | No |
+| Browser Admin | `ui/browser-admin` | 107 | Approved, with changed rows 25, 26, 27, 29, 106 and 107 re-approved | Approved at `2a54bc643` | In progress | No |
 | VS Code panels and console | `ui/host-console` | 47 | Approved | Changes requested; fixes in progress | In progress | No |
 | VS Code Management | `ui/vscode-management` | 81 | Gallery pending | Not started | In progress | No |
 
@@ -72,7 +72,7 @@ Merge order: foundation, Help, Workbench, Browser Admin, Management, then the VS
 | Copilot | Workbench | A deleted file was still listed as packaged. Evidence rows dropped version, coverage and error details. Saved decisions could hang on "Loading". | Packaging lists fixed, evidence details shown, replies always sent | Through `9bc8bd226` | Merged |
 | Copilot | Browser Admin Search | Per-folder version, freshness, coverage, warnings and verification were hidden behind Technical details, and the test had been loosened. | Owner-approved per-folder line, with the test assertions restored | `2e307da86`, `2116a8fcb`, `b87bda6aa` | On branch |
 | Copilot | Browser Admin | Run activity dropped event subjects and order. Gate tests were missing. "Expired" was shown when the service was down. Light-mode users saw a dark flash. | Subjects and order shown, gate tests added, "Service unreachable" state, appearance applied before startup | `3d53d7c8d`, `8ed4539f5` | On branch |
-| Copilot | Browser Admin tests | About 20 DOM tests timed out when run in parallel with the UI tests. | Parallelism bounded, proven by three clean runs | Pending | In progress |
+| Copilot | Browser Admin tests | About 20 DOM tests timed out when run in parallel with the UI tests. | Parallelism capped at two test files; three consecutive clean runs (82 s, 93 s and 94 s; 583 passed, 0 failed, 0 timed out) | `1b360b3aa` | On branch |
 | Copilot | Console | "Showing 1–1 of 1 · More available" appeared. Records lists hid that more records existed. Native dialogs had no tests. Reconnect asked for one consent covering both repairs and removals. | Pagination wording, "More records available", dialog tests, separate consent for removals | Pending | In progress |
 
 ## Control check
