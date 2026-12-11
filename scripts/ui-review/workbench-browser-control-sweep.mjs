@@ -73,7 +73,12 @@ export async function seedSweepFiles({ client, control, folder, project }) {
       const polled = await run(client, [...scope, 'jobs', 'get', accepted.job.id], options);
       const result = JSON.parse(polled.stdout);
       assert.equal(result.job?.id, accepted.job.id);
-      if (result.job.state === 'succeeded') return { files, project, resumed: JSON.parse(resumed.stdout), result };
+      if (result.job.state === 'succeeded') {
+        const frozen = await run(client, [...scope, 'index', 'pause', '--project', project, '--index', 'combined2'], options);
+        const paused = JSON.parse(frozen.stdout);
+        assert.equal(paused.project?.paused, true, 'The disposable index must keep one publication through the cursor test');
+        return { files, project, resumed: JSON.parse(resumed.stdout), paused, result };
+      }
       assert.ok(['pending', 'running'].includes(result.job.state), 'The scoped fixture index job ended with ' + result.job.state);
       await changed;
     }
