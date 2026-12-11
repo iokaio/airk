@@ -12954,3 +12954,13 @@ map remain under the receipt directory, totaling 1,734,277,163 file bytes.
 
 The signed fixes are local to `fix/ci-linux`, based on `6e4fc9567`.
 Hosted verification remains pending on that branch.
+
+## 11 December 2026 — Installed 1.8.231 suite triage
+
+The worker classified all 79 failed or unreached selectors and updated the suite for the approved UI and current contracts. The work is on fix/integrated-suite-1.9 from onnx/integrate at 78e24f384. The report records the editor Records transfer gap in 13.12 and the expected reachable cases on 1.8.232. [Classification and product handoff](installed-suite-1.8.231-triage.md)
+
+Windows shell, default token owner and active Explorer matched TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002. AIRK MCP was unavailable. The 1.8.231 browser and CLI whole-set Search and native code-facts replies match under the corrected comparators. The unrelated catalog revision change still fails the retained Markdown comparison.
+
+Offline Python discovery selected 1,382 tests with 22 skips. Its three initial packaging errors came from absent compiled inputs. Offline locked Admin and VS Code dependencies and the VS Code compile succeeded. The affected compare-reads and packaging modules then passed 50 tests, including the three initially blocked cases. The integrated-suite Python selection passed 33 with the provisioned console dependencies. Node selected 90 tests, with 88 passes and two existing skips. Syntax checks selected 31 JavaScript and 14 PowerShell files. The focused Windows execution guard passed 57 checks, keep-data harness passed 35 and the binding and smoke-set cleanup controls passed. The unrelated AWS PowerShell unit check requires a source script absent from the baseline. The version-resource PowerShell script requires a native artifact and received syntax validation for this offline assignment.
+
+The logs are under the verified user temporary directory airk-suite-1.9-offline-task_d66443b57f34. The compiled extension and two locked dependency trees occupy 138,425,060 bytes in ignored workspace paths. No Cargo build or installed journey ran. The coordinator owns independent review and the signed 1.8.232 rerun.

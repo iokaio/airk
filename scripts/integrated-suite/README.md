@@ -9,6 +9,8 @@ Use the same verified Windows human and the checked execution procedure. Reserve
 
 Pass the seed’s absolute CLI path with -Airk and the ID from its setup receipt with -DisposableInstallId to each PowerShell runner. Each live runner matches the registered program, record digest and CLI version response before it writes. The seed’s program, data/indexes, state/service, cache/service and logs/service directories share one disposable root. A working installation in the per-user slot prevents the run. The coordinator provisions the fixture slot in an isolated Windows environment. Installer tests change that environment’s HKCU registration, service task and user PATH.
 
+Run the stable native 3.4 and 4.3 observations while catalog writers are idle. These cases compare exact publication and catalog identities. The concurrent mutation and read check is 4.9.
+
 Prepare the pinned Node dependencies under this directory and a Python environment with pywin32, pywinpty, pyte, Pillow and psutil. Browser sign-in uses a matching test-support CLI. Supply the installed shipping CLI separately. The desktop cases use private browser or editor profiles. The agent cases need the subscription CLIs, a signed-in adapter and the supported permission modes reported by that adapter.
 
 ## Installed candidate gate
