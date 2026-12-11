@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, type JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { presentError } from '../../ui/src/errorCatalog';
 import { createNameResolver } from '../../ui/src/nameResolver';
 import { presentationComponents } from '../../ui/src/presentation';
 import { presentResult } from '../../ui/src/resultPresenter';
@@ -56,6 +57,9 @@ function workerState(value: unknown): string {
   const worker = fields(value);
   if (worker.restarting === true) return 'Restarting';
   if (worker.automatic_start_blocked === true) return 'Starting is blocked';
+  if (fields(worker.waiting).reason === 'memory_budget') {
+    return presentError({ code: 'memory_budget' }, { dispatch: 'read' }).title;
+  }
   if (worker.waiting != null) return 'Waiting for resources';
   if (worker.identity === null) return 'No worker observed';
   return worker.identity ? 'Running' : 'Status unavailable';

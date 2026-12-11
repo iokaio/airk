@@ -26,6 +26,11 @@ export type ErrorPresentation = {
 
 type Copy = { title?: string; message: string; nextStep: string };
 const codes = new Map<string, Copy>([
+  ['memory_budget', {
+    title: 'Waiting for memory',
+    message: 'AIRK will start this index worker when the service has enough memory.',
+    nextStep: 'Check index status again shortly.',
+  }],
   ['service_health_unavailable', {
     title: 'Service status unavailable',
     message: 'Couldn’t check whether the service is running.',

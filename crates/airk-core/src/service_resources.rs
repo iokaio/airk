@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub const WORKER_START_EXHAUSTED: &str = "worker_start_exhausted";
 pub const WORKER_START_EXHAUSTED_MESSAGE: &str =
     "Review the project worker startup log, then use Restart project to retry.";
+pub const MEMORY_BUDGET_WAIT_MESSAGE: &str = "Waiting for memory";
 
 pub const DEFAULT_QUERY_CONCURRENCY: usize = 16;
 pub const MAX_QUERY_CONCURRENCY: usize = 64;

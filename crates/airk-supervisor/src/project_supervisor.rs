@@ -65,8 +65,10 @@ pub type NativeCatalogCoordinator =
 pub enum ConnectionSetupPending {
     Queue,
     Draining,
-    /// Memory budget, pressure or policy refused another resident.
+    /// Memory pressure or policy refused another resident.
     ResidentCapacity,
+    /// An open resident slot lacks the reservation needed to start a worker.
+    ResidentMemoryBudget,
     /// The resident-project cap is reached; others are resident. Same code as
     /// `ResidentCapacity`, plus the cap for the user-facing message.
     ResidentCap {
@@ -80,7 +82,9 @@ impl ConnectionSetupPending {
         match self {
             Self::Queue => "catalog_connection_busy",
             Self::Draining => "previous_workers_draining",
-            Self::ResidentCapacity | Self::ResidentCap { .. } => "project_capacity_busy",
+            Self::ResidentCapacity | Self::ResidentMemoryBudget | Self::ResidentCap { .. } => {
+                "project_capacity_busy"
+            }
             Self::RestartBackoff => "project_restart_backoff",
             Self::RestartExhausted => airk_core::service_resources::WORKER_START_EXHAUSTED,
         }
@@ -1773,17 +1777,15 @@ fn start_worker(
     )?;
     reconcile_worker_circuit(backoff, project, saved, Instant::now(), unix_ms()?);
     if !resources.may_start_resident() {
-        // Only a full cap names the cap; memory refusals stay the bare code.
-        return Err(if resources.resident_wait_reason()
-            == Some(airk_core::service_resources::WaitReason::ResidentCapacity)
-        {
-            ConnectionSetupPending::ResidentCap {
+        use airk_core::service_resources::WaitReason;
+        let pending = match resources.resident_wait_reason() {
+            Some(WaitReason::ResidentCapacity) => ConnectionSetupPending::ResidentCap {
                 resident_limit: resources.snapshot().resident_limit,
-            }
-        } else {
-            ConnectionSetupPending::ResidentCapacity
-        }
-        .into());
+            },
+            Some(WaitReason::MemoryBudget) => ConnectionSetupPending::ResidentMemoryBudget,
+            _ => ConnectionSetupPending::ResidentCapacity,
+        };
+        return Err(pending.into());
     }
     if backoff
         .get(&project)

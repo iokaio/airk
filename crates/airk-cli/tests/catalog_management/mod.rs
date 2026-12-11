@@ -3,7 +3,9 @@
 mod actions;
 mod journey;
 mod snapshot;
-use super::{admin_bearer, admin_url, bookmark_port, common, exchange, http_request};
+use super::{
+    admin_bearer, admin_url, bookmark_port, common, exchange, exchange_before, http_request,
+};
 use airk_core::{
     identity::Incarnation,
     native_admin::{NativeAdminAssembly, NativeAdminChunk},
@@ -14,7 +16,7 @@ use serde_json::{Value, json};
 use std::{
     net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 struct Editor {
@@ -473,26 +475,31 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
             .and_then(|header| header.split_once(';'))
             .context("Admin sign-in did not issue a cookie")?
             .0;
-        let browser = |operation: &str, body: Value| -> Result<(u16, Value)> {
-            catalog_observation(operation, || {
-                let reply = exchange(
-                    port,
-                    http_request(
-                        "POST",
-                        &format!("/admin/api/v1/call/{operation}"),
-                        &[
-                            ("Host", &host),
-                            ("Origin", &origin),
-                            ("Cookie", cookie),
-                            ("Sec-Fetch-Site", "same-origin"),
-                            ("X-AIRK-Request", "1"),
-                            ("Content-Type", "application/json"),
-                        ],
-                        &body.to_string(),
-                    ),
-                )?;
-                Ok((reply.status, serde_json::from_slice(&reply.body)?))
-            })
+        let browser_until =
+            |operation: &str, body: &Value, until: Instant| -> Result<(u16, Value)> {
+                catalog_observation(operation, || {
+                    let reply = exchange_before(
+                        port,
+                        http_request(
+                            "POST",
+                            &format!("/admin/api/v1/call/{operation}"),
+                            &[
+                                ("Host", &host),
+                                ("Origin", &origin),
+                                ("Cookie", cookie),
+                                ("Sec-Fetch-Site", "same-origin"),
+                                ("X-AIRK-Request", "1"),
+                                ("Content-Type", "application/json"),
+                            ],
+                            &body.to_string(),
+                        ),
+                        until,
+                    )?;
+                    Ok((reply.status, serde_json::from_slice(&reply.body)?))
+                })
+            };
+        let browser = |operation: &str, body: Value| {
+            browser_until(operation, &body, Instant::now() + Duration::from_secs(60))
         };
         let (status, before) = browser(
             "catalog.page",
@@ -527,8 +534,48 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
         let receipt = &created["result"]["receipt"];
         let index: IndexId = serde_json::from_value(receipt["index_id"].clone())?;
 
-        let (status, first) = browser("indexes.status", json!({"index_id":index}))?;
-        ensure!(status == 200, "status immediately after setup: {first}");
+        use notify::{Event, EventKind, RecursiveMode, Watcher};
+        let (changed, changes) = std::sync::mpsc::sync_channel(1);
+        let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
+            if !event
+                .as_ref()
+                .is_ok_and(|event| matches!(event.kind, EventKind::Access(_)))
+            {
+                let _ = changed.try_send(event.map(|_| ()));
+            }
+        })?;
+        watcher.watch(&service.control, RecursiveMode::Recursive)?;
+        watcher.watch(&new_data, RecursiveMode::Recursive)?;
+        let status_body = json!({"index_id":index});
+        let until = Instant::now() + Duration::from_secs(30);
+        let first = loop {
+            let (status, packet) = browser_until("indexes.status", &status_body, until)?;
+            ensure!(status == 200, "status after setup: {packet}");
+            let tool = &packet["result"]["result"];
+            let body = &tool["structuredContent"];
+            if body["index_error"]["code"] != "memory_budget" {
+                break packet;
+            }
+            ensure!(
+                packet["result"]["status"] == "tool_result"
+                    && tool["isError"] == false
+                    && body["health"] == "unknown"
+                    && body["index_state"] == "unknown"
+                    && body["index_error"]["stage"] == "setup"
+                    && body["index_error"]["retryable"] == true
+                    && body["index_error"]["message"] == "Waiting for memory"
+                    && body["requested_scope"]["confirmed"] == false
+                    && body["requested_scope"]["selection"]["window_scope_selection"]["index_ids"]
+                        == json!([index])
+                    && body.get("scope_observation").is_none()
+                    && ["files", "chunks", "publication"]
+                        .iter()
+                        .all(|field| body.get(field) == Some(&Value::Null)),
+                "memory admission did not return an unobserved status: {packet}"
+            );
+            changes.recv_timeout(until.saturating_duration_since(Instant::now()))
+                .with_context(|| format!("worker did not reach readiness before the original status deadline: {packet}"))??;
+        };
         let first = scope_status(&first, index)?;
         let binding = &receipt["request"]["registration"]["binding"];
         let mut editor = Editor::open(&service.control, service.fixture_discovery())?;

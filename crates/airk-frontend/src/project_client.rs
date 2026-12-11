@@ -55,6 +55,22 @@ pub struct SelectionSession {
     pub log_setup_failure: SetupFailureLog,
 }
 
+impl SelectionSession {
+    fn scope(&self) -> airk_mcp::remote::ScopedScope {
+        airk_mcp::remote::ScopedScope::Selection {
+            window_scope_selection: self.window_selection.clone(),
+            scope_identity: self.scope_identity,
+        }
+    }
+}
+
+fn waiting_for_resident_memory(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<ConnectionSetupPending>(),
+        Some(ConnectionSetupPending::ResidentMemoryBudget)
+    )
+}
+
 /// The selection-path setup refusal (§3.2 step 5):
 /// `requested_scope` names the window selection and its scope identity
 /// only; the error's text is never included.
@@ -63,13 +79,9 @@ fn selection_setup_rejection(
     error: &anyhow::Error,
 ) -> serde_json::Value {
     (session.log_setup_failure)(&setup_log_code(error));
-    let scope = airk_mcp::remote::ScopedScope::Selection {
-        window_scope_selection: session.window_selection.clone(),
-        scope_identity: session.scope_identity,
-    };
-    if let Some(airk_supervisor::project_supervisor::ConnectionSetupPending::ResidentCap {
-        resident_limit,
-    }) = error.downcast_ref().copied()
+    let scope = session.scope();
+    if let Some(ConnectionSetupPending::ResidentCap { resident_limit }) =
+        error.downcast_ref().copied()
     {
         return airk_mcp::remote::scoped_scope_resident_cap_failure(
             &scope,
@@ -184,6 +196,7 @@ async fn retry_setup<T, F, Fut>(
     budget: Duration,
     attempts: usize,
     backoff: Duration,
+    retryable: impl Fn(&anyhow::Error) -> bool,
 ) -> Result<T>
 where
     F: FnMut() -> Fut,
@@ -193,7 +206,7 @@ where
         for attempt in 0..attempts {
             match connect().await {
                 Ok(connection) => return Ok(connection),
-                Err(error) if attempt + 1 < attempts && setup_retryable(&error) => {
+                Err(error) if attempt + 1 < attempts && retryable(&error) => {
                     tokio::time::sleep(
                         backoff
                             .saturating_mul(1u32 << attempt.min(6))
@@ -270,6 +283,7 @@ impl Connection {
             Duration::from_secs(30),
             8,
             Duration::from_millis(100),
+            setup_retryable,
         )
         .await
     }
@@ -289,6 +303,7 @@ impl Connection {
             Duration::from_secs(30),
             8,
             Duration::from_millis(100),
+            setup_retryable,
         )
         .await
     }
@@ -394,6 +409,7 @@ impl Connection {
         owner: &StatusOwner,
         ticket: RequestTicket,
         session: &SelectionSession,
+        single_index_status: bool,
     ) -> Result<Self> {
         // The same bounded pre-query retry as the brokered path. A worker that
         // stopped while idle reports `previous_workers_draining` until it exits;
@@ -411,6 +427,10 @@ impl Connection {
             Duration::from_secs(30),
             8,
             Duration::from_millis(100),
+            |error| {
+                !(single_index_status && waiting_for_resident_memory(error))
+                    && setup_retryable(error)
+            },
         )
         .await
     }
@@ -1007,12 +1027,7 @@ impl airk_mcp::remote::RemoteTools for Backend {
         !self.scoped()
     }
     fn scoped_scope(&self) -> Option<airk_mcp::remote::ScopedScope> {
-        self.selection_session
-            .as_ref()
-            .map(|session| airk_mcp::remote::ScopedScope::Selection {
-                window_scope_selection: session.window_selection.clone(),
-                scope_identity: session.scope_identity,
-            })
+        self.selection_session.as_ref().map(SelectionSession::scope)
     }
     /// The uptime of `instance`, the incarnation the timed-out status
     /// request was itself dispatched on. Health is requested with that
@@ -1350,6 +1365,8 @@ impl Backend {
                     .lock()
                     .map(|value| *value)
                     .unwrap_or(airk_core::usage::ClientFamily::Unknown);
+                let single_index_status =
+                    tool == "airk_status" && matches!(operation, ChildOperation::Tool);
                 let connected = if let Some(session) = &self.selection_session {
                     Connection::connect_selection(
                         &self.root,
@@ -1358,6 +1375,7 @@ impl Backend {
                         &self.status,
                         ticket,
                         session,
+                        single_index_status,
                     )
                     .await
                 } else {
@@ -1392,6 +1410,26 @@ impl Backend {
                     }
                     Err(error) => {
                         if let Some(session) = &self.selection_session {
+                            if single_index_status && waiting_for_resident_memory(&error) {
+                                return Ok(airk_mcp::unified::success(serde_json::json!({
+                                    "version": env!("CARGO_PKG_VERSION"),
+                                    "health": "unknown",
+                                    "index_state": "unknown",
+                                    "publication": null,
+                                    "files": null,
+                                    "chunks": null,
+                                    "requested_scope": {
+                                        "confirmed": false,
+                                        "selection": session.scope().requested(),
+                                    },
+                                    "index_error": {
+                                        "code": airk_core::service_resources::WaitReason::MemoryBudget,
+                                        "stage": "setup",
+                                        "retryable": true,
+                                        "message": airk_core::service_resources::MEMORY_BUDGET_WAIT_MESSAGE,
+                                    },
+                                })));
+                            }
                             return Ok(selection_setup_rejection(session, &error));
                         }
                         return setup_rejection(&error).ok_or(error);
@@ -1733,6 +1771,7 @@ mod tests {
             Duration::from_secs(1),
             4,
             Duration::from_millis(1),
+            setup_retryable,
         )
         .await?;
         assert_eq!(result, 42);
@@ -1746,6 +1785,7 @@ mod tests {
             Duration::from_secs(1),
             4,
             Duration::from_millis(1),
+            setup_retryable,
         )
         .await;
         assert!(result.is_err());
@@ -1763,6 +1803,7 @@ mod tests {
             Duration::from_secs(1),
             3,
             Duration::from_millis(1),
+            setup_retryable,
         )
         .await;
         assert!(result.is_err());
@@ -1772,6 +1813,7 @@ mod tests {
             Duration::from_millis(10),
             3,
             Duration::from_millis(1),
+            setup_retryable,
         )
         .await;
         assert!(
@@ -1999,6 +2041,85 @@ mod selection_session_tests {
             "scoped_connection_unavailable"
         );
         assert_eq!(body["structuredContent"]["error"]["retryable"], false);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scoped_status_reports_memory_wait_without_retrying_admission() -> Result<()> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let root = tempfile::tempdir()?;
+        let selection = json!({
+            "namespace": "0a".repeat(16), "expected_catalog_revision": 12,
+            "index_ids": ["idx_01010101010101010101010101010101"], "project_ids": [],
+        });
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        let project = "44".repeat(32).parse::<ProjectBinding>()?;
+        let backend = selection_tools(
+            root.path().into(),
+            project,
+            SelectionSession {
+                log_setup_failure: Arc::new(|_| {}),
+                window_selection: serde_json::from_value(selection.clone())?,
+                scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
+                index_id: "idx_01010101010101010101010101010101".parse()?,
+                connect: Arc::new(move || {
+                    let attempt = counted.fetch_add(1, Ordering::SeqCst);
+                    Box::pin(async move {
+                        if attempt < 2 {
+                            Err(ConnectionSetupPending::ResidentMemoryBudget.into())
+                        } else {
+                            anyhow::bail!("fixture final refusal")
+                        }
+                    })
+                }),
+            },
+        )?;
+        let unified = crate::tool_call::project_backend(backend, project.to_string(), "fixture")?;
+        let started = tokio::time::Instant::now();
+        let reply = unified
+            .call("airk_status".into(), Default::default())
+            .await?;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(tokio::time::Instant::now(), started);
+        assert_eq!(reply["isError"], false);
+        let body = &reply["structuredContent"];
+        assert_eq!(body["health"], "unknown");
+        assert_eq!(body["index_state"], "unknown");
+        assert!(body.get("scope_observation").is_none());
+        for field in ["publication", "files", "chunks"] {
+            assert_eq!(body.get(field), Some(&serde_json::Value::Null));
+        }
+        assert_eq!(
+            body["requested_scope"],
+            json!({"confirmed": false, "selection": {
+                "window_scope_selection": selection, "scope_identity": "5c".repeat(32),
+            }})
+        );
+        assert_eq!(
+            body["index_error"],
+            json!({
+                "code": "memory_budget", "stage": "setup", "retryable": true, "message": "Waiting for memory",
+            })
+        );
+
+        let search = unified
+            .call(
+                "airk_search".into(),
+                json!({"query":"pin"}).as_object().unwrap().clone(),
+            )
+            .await?;
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            3,
+            "evidence still retries memory admission"
+        );
+        assert_eq!(search["isError"], true);
+        assert_eq!(
+            search["structuredContent"]["error"]["code"],
+            "scoped_connection_unavailable"
+        );
         Ok(())
     }
 

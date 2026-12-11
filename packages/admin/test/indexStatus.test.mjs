@@ -28,11 +28,25 @@ const published = {
   freshness: { state: 'idle', live_source_verified: false },
 };
 
-test('the six states have the labels the page shows', () => {
+test('the index states have the labels the page shows', () => {
   assert.deepEqual({ ...READINESS_LABEL }, {
     ready: 'Ready', indexing: 'Indexing', attention: 'Needs attention', failed: 'Failed',
-    starting: 'Service starting', unavailable: 'Status unavailable',
+    starting: 'Service starting', waiting_memory: 'Waiting for memory', unavailable: 'Status unavailable',
   });
+});
+
+test('a scoped memory wait keeps index facts unobserved and presents the native reason', () => {
+  const message = 'Waiting for memory';
+  const wait = ok({ index_state: 'unknown', files: null, publication: null,
+    index_error: { code: 'memory_budget', stage: 'setup', message, retryable: true } });
+  const view = indexStatusView(wait);
+  assert.deepEqual(view, {
+    readiness: 'waiting_memory', files: null, semanticState: null, semantic: null,
+    reason: 'AIRK will start this index worker when the service has enough memory. Check index status again shortly.',
+    retryable: true,
+  });
+  assert.equal(READINESS_LABEL[view.readiness], message);
+  assert.equal(indexStatusView(ok(published)).readiness, 'ready');
 });
 
 test('Admin explains the worker startup refusal and offers no automatic retry', () => {

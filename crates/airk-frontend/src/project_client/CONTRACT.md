@@ -100,6 +100,20 @@ scope is still a failure. Test:
 `usage_client::pagination_tests::a_newer_publication_during_pagination_is_the_typed_restart`
 (the header comparison; the restart loop itself is not exercised).
 
+## Scoped status while a worker waits for memory (decision 99)
+
+The supervisor distinguishes an open slot without sufficient worker memory
+(`memory_budget`) from a full resident cap, memory pressure, or policy.
+Single-index scoped status returns that admission reason before a retry or
+a worker query. It uses the existing successful status envelope with
+`health` and `index_state` set to `unknown` and null publication and counts.
+The requested selector stays unconfirmed because no index was observed.
+The existing `index_error` carries `code: memory_budget`, `stage: setup`,
+`retryable: true` and the message “Waiting for memory”. The browser and
+CLI present this state directly. A later status request can observe
+readiness once memory admission succeeds. Evidence and combined reads
+retain their existing retry and observation rules.
+
 ## Service-starting status (6 December 2026, coordinator contract decision)
 
 The 1.9 gate found that a scoped `index status` read during the first
