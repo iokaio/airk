@@ -76,7 +76,7 @@ The **AIRK Management** editor panel brings together indexes and sources, jobs a
 
 Use **Records** to find saved evidence, recommendations, holds and accepted wording. Read across the indexes in a selected index set, or narrow the read to specific member indexes. Reopen a record to see its saved evidence and citations.
 
-Use **Themed** at the right of the AIRK title bar to switch between the default AIRK style and your VS Code theme. The setting (`airk.appearance`) applies immediately across open AIRK webviews. VS Code saves it for the workspace or in your user settings when no workspace is open. High-contrast themes always use VS Code colors.
+Use **Light / Dark** at the right of the AIRK title bar. Dark is the default. VS Code saves `airk.appearance` in your user settings and applies it across open AIRK views. The browser remembers its own choice. VS Code high-contrast themes use editor colors.
 
 In Management, **Copy or save…** offers JSON and Markdown for either the complete results or the rows you select.
 

@@ -1,19 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 @import "../../ui/src/workbench/palette.css";
 
-body.airk-surface {
-  margin: 0;
-  padding: 0;
-  color: var(--wk-ink);
-  background: var(--wk-canvas);
-  font: 14px/1.45 var(--wk-font);
-  color-scheme: var(--wk-native-scheme, light);
-}
-body.airk-surface:is(.vscode-dark, .vscode-high-contrast) {
-  --airk-editor-scheme: dark;
-}
-body.airk-surface:is([data-airk-appearance="vscode"], .vscode-high-contrast, .vscode-high-contrast-light) {
-  --wk-native-scheme: var(--airk-editor-scheme, light);
+body.airk-surface:is(.vscode-high-contrast, .vscode-high-contrast-light) {
+  --wk-native-scheme: light;
   --wk-native-title-bg: var(--vscode-titleBar-activeBackground, var(--vscode-editor-background));
   --wk-native-title-ink: var(--vscode-titleBar-activeForeground, var(--vscode-foreground));
   --wk-native-rail: var(--vscode-sideBar-background, var(--vscode-editor-background));
@@ -23,6 +12,7 @@ body.airk-surface:is([data-airk-appearance="vscode"], .vscode-high-contrast, .vs
   --wk-native-edge: var(--vscode-contrastBorder, var(--vscode-panel-border, currentColor));
   --wk-native-canvas: var(--vscode-editor-background);
   --wk-native-card: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  --airk-good-surface: var(--wk-native-card);
   --wk-native-accent: var(--vscode-textLink-foreground, var(--vscode-foreground));
   --wk-native-selection: var(--vscode-list-activeSelectionBackground, var(--vscode-editorWidget-background));
   --wk-native-selection-ink: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
@@ -40,55 +30,19 @@ body.airk-surface:is([data-airk-appearance="vscode"], .vscode-high-contrast, .vs
   --wk-native-code: var(--vscode-editor-font-family, monospace);
 }
 
-.wk-title-bar .airk-appearance-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: .55em;
-  flex: none;
-  margin: 0;
-  border: 1px solid var(--wk-title-bar-edge);
-  border-radius: 6px;
-  padding: 3px 9px;
-  background: var(--wk-native-card, var(--wk-nav-hover));
-  color: var(--wk-title-bar-ink);
-  font: 600 13px/1.5 var(--wk-font);
-  cursor: pointer;
-}
-.wk-title-bar .airk-appearance-toggle:hover { border-color: var(--wk-focus); }
-.wk-title-bar .airk-appearance-toggle:disabled { cursor: default; }
-.wk-title-bar .airk-appearance-toggle:focus-visible { outline: 2px solid var(--wk-focus); outline-offset: 2px; }
-.airk-toggle-track {
-  display: flex;
-  align-items: center;
-  width: 25px;
-  height: 14px;
-  padding: 2px;
-  border: 1px solid var(--wk-title-bar-ink);
-  border-radius: 10px;
-}
-.airk-toggle-track::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--wk-title-bar-ink);
-}
-[aria-pressed="true"] > .airk-toggle-track::before {
-  margin-inline-start: auto;
-  background: var(--wk-brand-ink);
-}
+body.airk-surface.vscode-high-contrast { --wk-native-scheme: dark; }
+
 .airk-surface > .wk-shell, .airk-surface #editorShell > .wk-shell { min-height: calc(100dvh - var(--wk-title-bar-height)); }
 .airk-surface .wk-rail { top: var(--wk-title-bar-height); height: calc(100dvh - var(--wk-title-bar-height)); }
 @media (max-width:550px) { .airk-surface .wk-rail { height: auto; } }
 .airk-surface.airk-chat { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .airk-surface.airk-simple > :is(#content, #help) { padding: 12px; }
-body.airk-surface > #help { max-width: 65rem; margin: auto; }
-body.airk-surface:is([data-airk-appearance="vscode"], .vscode-high-contrast, .vscode-high-contrast-light)
+body.airk-surface:is(.vscode-high-contrast, .vscode-high-contrast-light)
   .wk-shell :is(input, textarea, select) { color: var(--vscode-input-foreground, var(--wk-ink)); }
 .airk-surface > #help :is(section, article, button) { border-radius: 6px; }
 
 /* Adapt renderer-local variables for the compact conversation, dashboard and Help. */
-.airk-surface:not([data-airk-appearance="vscode"], .vscode-high-contrast, .vscode-high-contrast-light) > :is(#root,#content,#help) {
+.airk-surface:not(.vscode-high-contrast, .vscode-high-contrast-light) > :is(#root,#content,#help) {
   --vscode-foreground: var(--wk-ink);
   --vscode-descriptionForeground: var(--wk-muted);
   --vscode-editor-background: var(--wk-canvas);

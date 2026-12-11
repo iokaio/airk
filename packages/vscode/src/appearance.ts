@@ -3,11 +3,11 @@ import * as vscode from 'vscode';
 
 const setting = 'appearance';
 
-function currentAppearance(): 'airk' | 'vscode' {
-    return vscode.workspace.getConfiguration('airk').get(setting) === 'vscode' ? 'vscode' : 'airk';
+function currentAppearance(): 'dark' | 'light' {
+    return vscode.workspace.getConfiguration('airk').get(setting) === 'light' ? 'light' : 'dark';
 }
 
-/** The VS Code setting is authoritative across all webviews in the window. */
+/** The global user setting is authoritative across all extension views. */
 export function bindAppearance(webview: Pick<vscode.Webview, 'postMessage'>) {
     let ready = false;
     const refresh = () => {
@@ -25,18 +25,16 @@ export function bindAppearance(webview: Pick<vscode.Webview, 'postMessage'>) {
             refresh();
             return true;
         }
-        if (message.type !== 'appearance.set' || keys !== 2 || (message.mode !== 'airk' && message.mode !== 'vscode')) return false;
+        if (message.type !== 'appearance.set' || keys !== 2 || (message.mode !== 'dark' && message.mode !== 'light')) return false;
         if (ready) void saveAppearance(message.mode).finally(refresh);
         return true;
     };
     return { receive, refresh, dispose() { ready = false; subscription.dispose(); } };
 }
 
-async function saveAppearance(mode: 'airk' | 'vscode'): Promise<void> {
-    const target = vscode.workspace.workspaceFile || vscode.workspace.workspaceFolders?.length
-        ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+async function saveAppearance(mode: 'dark' | 'light'): Promise<void> {
     try {
-        await vscode.workspace.getConfiguration('airk').update(setting, mode, target);
+        await vscode.workspace.getConfiguration('airk').update(setting, mode, vscode.ConfigurationTarget.Global);
     } catch {
         void vscode.window.showErrorMessage('AIRK could not save the appearance setting.');
     }
