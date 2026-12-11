@@ -34,7 +34,7 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly O
     service: ['indexes.list', 'service.health', 'service.resources', 'service.configure_resources', 'service.workers', 'service.stop', 'service.restart', 'storage.inventory',
         'storage.purge_plan', 'storage.purge', 'recovery.plan', 'recovery.plan_create', 'recovery.plan_items',
         'service.login_startup_status', 'service.login_startup_install', 'service.login_startup_uninstall', 'catalog.page'],
-    workspace: ['catalog.page', 'scope.defaults', 'scope.default'],
+    workspace: ['catalog.page', 'files.browse', 'scope.defaults', 'scope.default'],
     agents: ['agents.endpoint', 'agents.settings', 'agents.settings_apply', 'tools.catalog'],
     records: [], scoring: [],
 };

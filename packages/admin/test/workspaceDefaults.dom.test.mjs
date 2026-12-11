@@ -11,6 +11,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const route = '/admin/spaces/service/manage/agents';
 const bookmark = route + '#agents?view=workspaces';
 const folder = 'C:/Fixture workspace';
+const pickedFolder = 'C:/Second workspace';
 const indexIds = ['idx_' + 'bb'.repeat(16), 'idx_' + 'aa'.repeat(16)];
 const setIds = ['prj_' + 'dd'.repeat(16), 'prj_' + 'cc'.repeat(16)];
 const saved = { folder, index_ids: indexIds, index_set_ids: setIds, applied_unix_ms: 1700000000123 };
@@ -51,6 +52,13 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
           : [];
       }
       result = { status: 'workspace_scope_defaults', entries };
+    }
+    if (operation === 'files.browse') {
+      calls.push({ operation, body });
+      const selected = body.folder_browse.path === pickedFolder;
+      result = { status: 'folders', listing: { ...(selected ? { path: pickedFolder } : {}),
+        breadcrumb: [], entries: selected ? [] : [{ name: 'Second workspace', path: pickedFolder, kind: 'folder' }],
+        truncated: false, marks_complete: true } };
     }
     if (operation === 'service.health') result = { observation: { instance: '11'.repeat(16) } };
     if (operation === 'catalog.page') {
@@ -123,4 +131,23 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
     { operation: 'scope.defaults', body: { workspace_scope_defaults: {} } },
     { operation: 'scope.default', body: { workspace_scope_default: { folders: [folder], index_ids: [], index_set_ids: [] } } },
   ]);
+
+  await browser.evaluate('{const input = ' + path + '; input.value = ""; input.dispatchEvent(new Event("input", { bubbles: true }));}');
+  await click('Browse for folder…');
+  const choice = 'document.querySelector(' + JSON.stringify('.folders button[title="' + pickedFolder + '"]') + ')';
+  await browser.observed(choice + ' && !' + choice + '.disabled');
+  await browser.evaluate(choice + '.click()');
+  await click('Use this folder');
+  assert.equal(await browser.evaluate(path + '.value'), pickedFolder);
+  await browser.evaluate(toggler(indexIds[1]) + '.click()');
+  await click('Review folder default');
+  await browser.observed(panel + '.innerText.includes("Second workspace")');
+  assert.deepEqual(calls.slice(4), [
+    { operation: 'files.browse', body: { folder_browse: {} } },
+    { operation: 'files.browse', body: { folder_browse: { path: pickedFolder } } },
+  ], 'choosing and reviewing a folder makes no change');
+  await click('Apply folder default');
+  await browser.observed(panel + '.innerText.includes("Workspace default saved.")');
+  assert.deepEqual(calls.at(-1), { operation: 'scope.default',
+    body: { workspace_scope_default: { folders: [pickedFolder], index_ids: [indexIds[1]], index_set_ids: [] } } });
 });

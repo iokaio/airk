@@ -99,7 +99,8 @@ test('operation names are reviewed Admin rows, a read and a natural mutation',()
 });
 
 test('opening names the settings file and keeps exact diagnostics within Technical details',async()=>{
- const w=workspace();w.service.state.problems=[{section:'[profile:small]',key:'hooks.deadlineMs.start',code:'invalid_value',detail:'must be from 50 to 60000'}];
+ const w=workspace();w.service.state.problems=[{section:'[profile:small]',key:'hooks.deadlineMs.start',code:'invalid_value',detail:'must be from 50 to 60000'},
+ {section:'[repository:C:/Reports]',key:'hooks.events.sessionStart',code:'invalid_value',detail:'expected true or false'}];
  await w.owner.read('');
  assert.deepEqual(w.service.calls,[{operation:'agents.settings',body:{agent_settings:{section:''}}}]);
  const tree=page(w);
@@ -108,8 +109,9 @@ test('opening names the settings file and keeps exact diagnostics within Technic
  assert.equal(details.length,1);
  for(const expected of ['fedcba9876543210','0123456789abcdef','[profile:small]','hooks.deadlineMs.start','invalid_value','must be from 50 to 60000'])assert.ok(text(details).includes(expected),expected);
  const alert=text(all(tree,node=>node.props?.role==='alert'));
- assert.match(alert,/AIRK could not use 1 saved setting/);
- assert.match(alert,/Session or sub-agent start deadline/);
+ assert.match(alert,/AIRK could not use 2 saved settings/);
+ assert.match(alert,/Session or sub-agent start deadline.*Profile small.*outside the allowed range.*50 to 60000/);
+ assert.match(alert,/Answer the session-start event.*Repository C:\/Reports.*Choose On or Off/);
  assert.doesNotMatch(alert,/hooks\.deadlineMs|invalid_value/);
  assert.deepEqual(w.service.calls.filter(call=>call.operation!=='agents.settings'),[]);
 });

@@ -4,7 +4,7 @@
 // sends one apply against the revision it read. Every untrusted string is rendered as text.
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { SettingEntry } from '../../contracts-gen/i3';
+import type { SettingEntry, SettingsDocument } from '../../contracts-gen/i3';
 import { call } from './api';
 import { JsonBlock, Panel, Text, type CallState } from './render';
 import {
@@ -109,6 +109,50 @@ function limitsText(entry: SettingEntry): string | null {
   }
 }
 
+function settingProblem(problem: SettingsDocument['problems'][number], entry?: SettingEntry): string {
+  switch (problem.code) {
+    case 'file_too_large': return 'The settings file exceeds the allowed size. AIRK uses the defaults.';
+    case 'file_unreadable': return 'AIRK could not read the settings file and uses the defaults.';
+    case 'file_not_utf8': return 'Save the settings file as UTF-8. AIRK uses the defaults.';
+    case 'file_not_json': return 'The settings file has invalid JSON syntax. AIRK uses the defaults.';
+    case 'file_not_object': return 'The settings file must contain an object. AIRK uses the defaults.';
+    case 'profile_unknown': return 'This profile is missing. AIRK uses the global settings.';
+    case 'section_invalid': return 'This section needs a valid profile name or repository location and a group of settings.';
+    case 'unknown_key': return 'AIRK does not recognize this setting and ignored the saved value.';
+    case 'global_only': return 'This setting applies to the whole service. Move it to Global.';
+    case 'workbench_child_limit_caution_required': return 'Confirm the exact child limit above four before using it.';
+    case 'invalid_value': {
+      if (!entry) return 'The saved value is invalid and was ignored.';
+      if (entry.kind === 'boolean') return 'Choose On or Off.';
+      if (entry.kind === 'choice') return entry.choices?.length ? `Choose one of ${entry.choices.join(', ')}.` : 'Choose an available option.';
+      const limits = limitsText(entry);
+      if (entry.kind === 'integer' || entry.kind === 'number') {
+        if (problem.detail.startsWith('must be from ') && limits) return 'The saved number is outside the allowed range. ' + limits;
+        return [entry.kind === 'integer' ? 'Enter a whole number.' : 'Enter a number.', limits].filter(Boolean).join(' ');
+      }
+      if (entry.kind === 'words') return ['Use a list of separate words.', limits].filter(Boolean).join(' ');
+      return ['Use text without control characters.', limits].filter(Boolean).join(' ');
+    }
+    default: return 'AIRK could not use this saved value. Check the setting and its allowed values.';
+  }
+}
+
+function SettingsProblems({ document }: { document: SettingsDocument }): JSX.Element | null {
+  if (document.problems.length === 0) return null;
+  return <div class="au-problems" role="alert">
+    <p>AIRK could not use {document.problems.length} saved {document.problems.length === 1 ? 'setting' : 'settings'}.</p>
+    <ul aria-label="Settings that need attention">{document.problems.map((problem, index) => {
+      const entry = document.entries.find(candidate => candidate.key === problem.key);
+      const section = /^\[(profile|repository):(.+)\]$/.exec(problem.section);
+      const label = section ? `${section[1] === 'profile' ? 'Profile' : 'Repository'} ${section[2]}`
+        : problem.section ? 'Unrecognized section' : 'Global';
+      return <li key={index}><strong><Text value={entry?.description ??
+        (problem.key ? 'Unrecognized setting' : problem.section ? 'Section' : 'Settings file')} /></strong>
+        {' · '}<Text value={label} />. {settingProblem(problem, entry)}</li>;
+    })}</ul>
+  </div>;
+}
+
 function Row(props: { entry: SettingEntry; view: SettingsView; owner: SettingsWorkspace }): JSX.Element {
   const { entry, view, owner } = props;
   const section = view.document?.section ?? '';
@@ -169,14 +213,7 @@ export function SettingsPage(props: { view: SettingsView; owner: SettingsWorkspa
           </dl>
         ) : null}
         {view.readProblem !== null ? <div class="au-problem" role="alert"><p><Text value={view.readProblem} /></p></div> : null}
-        {document !== null && document.problems.length > 0 ? (
-          <div class="au-problems" role="alert">
-            <p>AIRK could not use {document.problems.length} saved {document.problems.length === 1 ? 'setting' : 'settings'}.</p>
-            <ul aria-label="Settings that need attention">{document.problems.map((problem, index) =>
-              <li key={index}>{document.entries.find(entry => entry.key === problem.key)?.description ?? 'Setting unavailable'}
-                {' · '}The saved value could not be used.</li>)}</ul>
-          </div>
-        ) : null}
+        {document && <SettingsProblems document={document} />}
         <SettingsDetails state={view.readState} filename="airk-agent-settings.json" />
       </Panel>
       {document !== null ? (
@@ -312,6 +349,7 @@ function ReadOnlySettings(props: { view: SettingsView; owner: SettingsWorkspace 
       {document ? <dl class="summary">
         <dt>File</dt><dd><code>{document.path}</code></dd>
       </dl> : null}
+      {document && <SettingsProblems document={document} />}
       <SettingsDetails state={view.readState} filename="airk-agent-settings.json" />
     </Panel>
     {document ? groupsOf(document.entries).map(group => <Panel key={group.group} title={group.group}>

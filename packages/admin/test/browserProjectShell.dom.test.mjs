@@ -27,6 +27,44 @@ const files = {
   'test.css': { bytes: style, type: 'text/css' },
 };
 
+test('browser policy locates ignored settings and keeps the observed defaults and exact diagnostics', { skip: !browserAvailable }, async () => {
+  const problems = [
+    { section: '[profile:small]', key: 'hooks.deadlineMs.start', code: 'invalid_value', detail: 'must be from 50 to 60000' },
+    { section: '[repository:C:/Reports]', key: 'hooks.events.sessionStart', code: 'global_only', detail: 'setting applies globally' },
+  ];
+  const entries = [
+    { key: problems[0].key, group: 'Hooks', description: 'Session start deadline', kind: 'integer', default: 5000, value: 5000, stored: false, global_only: false, minimum: 50, maximum: 60000 },
+    { key: problems[1].key, group: 'Hooks', description: 'Record session start', kind: 'boolean', default: true, value: true, stored: false, global_only: true },
+  ];
+  const settings = { status: 'agent_settings', document: {
+    schema: 'airk.agent.settings/1', path: 'C:/Fictional/agent-settings.json', exists: true,
+    revision: '0123456789abcdef', digest: 'fedcba9876543210', section: '', entries, sections: [], problems,
+  } };
+  const fixture = await projectShellFixture(files, { scopedResult: ({ operation }) => operation === 'agents.settings' ? settings : undefined });
+  let browser;
+  try {
+    browser = await browserHarness();
+    await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/manage/agent-settings' });
+    const alert = 'document.querySelector(".au-problems")';
+    await browser.observed(alert + '?.innerText.includes("Profile small")');
+    const visible = await browser.evaluate(alert + '.innerText');
+    assert.match(visible, /Session start deadline.*Profile small.*outside the allowed range.*50 to 60000/);
+    assert.match(visible, /Record session start.*Repository C:\/Reports.*applies to the whole service/);
+    assert.doesNotMatch(visible, /hooks\.deadlineMs|invalid_value|global_only/);
+    const card = alert + '.parentElement';
+    const details = card + '.querySelector("details.airk-technical-details")';
+    assert.equal(await browser.evaluate(details + '.open'), false);
+    await browser.evaluate(details + '.querySelector("summary").click()');
+    for (const problem of problems) assert.ok((await browser.evaluate(details + '.innerText')).includes(problem.code));
+    const scope = fixture.requests.find(call => call.operation === 'agents.settings');
+    assert.deepEqual(scope.body, { agent_settings: { section: '' } });
+    assert.ok((await browser.evaluate(card + '.innerText')).includes('5000'));
+  } finally {
+    await browser?.close();
+    await fixture.close();
+  }
+});
+
 test('every project bookmark uses the Workbench shell and retains its destination and page content',
   { skip: !browserAvailable, timeout: 60_000 }, async () => {
     const record = '77'.repeat(16);

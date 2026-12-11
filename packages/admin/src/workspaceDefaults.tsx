@@ -7,6 +7,7 @@ import { presentationComponents } from '../../ui/src/presentation';
 import { presentResult } from '../../ui/src/resultPresenter';
 import { absoluteRoot, fields } from '../../ui/src/workbench/search';
 import { call, isUnknownOutcome, type CallResult } from './api';
+import { FolderPicker } from './folderPicker';
 import { body, isCatalogId, OPS } from './operations';
 import { currentSession } from './session';
 
@@ -123,6 +124,7 @@ function WindowSelection({ live }: { live: LiveWorkspace }): JSX.Element {
 export function WorkspaceDefaults({ live, activeProject }: { live?: LiveWorkspace; activeProject?: { name: string; href: string } } = {}): JSX.Element {
   const [stored, setStored] = useState<WorkspaceScopeDefaultsResult>();
   const [draft, setDraft] = useState(empty);
+  const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
   const [reply, setReply] = useState<CallResult>();
@@ -165,6 +167,7 @@ export function WorkspaceDefaults({ live, activeProject }: { live?: LiveWorkspac
     setStored(undefined);
     setCatalog(undefined);
     setDraft(empty);
+    setPicking(false);
     setReview(undefined);
     if (session) void refresh();
     return () => { sequence.current++; pending.current = false; };
@@ -247,7 +250,13 @@ export function WorkspaceDefaults({ live, activeProject }: { live?: LiveWorkspac
           { label: 'Search selection', cell: entry => namesOf(entry.index_ids, entry.index_set_ids) },
         ],
       }) : ui.EmptyState({ title: 'No workspace defaults are saved.' }))}
-      <label class="field">Folder path <input value={draft.folder} disabled={busy} onInput={event => setDraft({ ...draft, folder: event.currentTarget.value })} /></label>
+      <div class="row">
+        <label class="field">Folder path <input value={draft.folder} disabled={busy} onInput={event => setDraft({ ...draft, folder: event.currentTarget.value })} /></label>
+        <button type="button" class="secondary" disabled={busy || !session} onClick={() => setPicking(true)}>Browse for folder…</button>
+      </div>
+      {picking && <FolderPicker title="Choose a folder for saved defaults" initial={draft.folder}
+        onPick={folder => { setDraft(previous => ({ ...previous, folder })); setReview(undefined); setPicking(false); }}
+        onClose={() => setPicking(false)} />}
       <Choices items={choices} indexes={draft.indexes} sets={draft.sets} disabled={busy || needsReload}
         select={(choice, checked) => setDraft(previous => choice.kind === 'index'
           ? { ...previous, indexes: change(previous.indexes, choice.id, checked) } : { ...previous, sets: change(previous.sets, choice.id, checked) })} />
