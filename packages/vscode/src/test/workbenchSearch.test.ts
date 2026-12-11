@@ -420,12 +420,12 @@ test('the Evidence desk relays only the fixed Impact management command', async 
     const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session }, { appendLine() {} });
     try {
         await f.commands.get('airk.workbench2.open')!();
-        assert.match(f.panels[0].webview.html, /id="openImpact"/);
+        assert.match(f.panels[0].webview.html, /id="editorShell"/);
         f.send({ type: 'impact.open', command: 'foreign.command' });
         assert.ok(!f.posted.some(message => message.command));
         f.send({ type: 'impact.open' });
         await until(() => f.posted.some(message => message.command === 'airk.management2.impact'), 'impact command was not routed');
-        assert.deepEqual(f.posted.filter(message => message.command), [{ command: 'airk.management2.impact', args: [] }]);
+        assert.deepEqual(f.posted.filter(message => message.command), [{ command: 'airk.management2.impact', args: ['workbench'] }]);
         assert.equal(f.invocations.length, 0);
     } finally { owned.dispose(); }
 });

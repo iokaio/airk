@@ -57,7 +57,7 @@ test('editor result panel presents loading, empty, success, error and closed tec
             };
             const navigation = async (section, back) => {
                 await observed('document.querySelector("nav [aria-current=page]")?.textContent === ' + JSON.stringify(section));
-                assert.equal(await browser.evaluate('document.querySelector("button[data-destination=main]").textContent'), back);
+                assert.equal(await browser.evaluate('document.querySelector("[role=toolbar] button[data-destination=main]").textContent'), back);
             };
             const title = 'Changed files';
             await navigation('Impact and activity', 'Back to Management');
@@ -111,7 +111,8 @@ test('editor result panel presents loading, empty, success, error and closed tec
             await observed('document.querySelectorAll("#result tbody tr").length === 2');
             await capture('editor-activity-results');
             await browser.call('Page.navigate', { url: origin + '/agents' });
-            await navigation('Agent connect and repair', 'Back to Management');
+            await navigation('Agents', 'Back to Management');
+            assert.equal(await browser.evaluate('document.querySelector("main h1").textContent'), 'Agent connect and repair');
             await show({ phase: 'success', title: 'Agent connection repair', pending, technical, summary: {
                 status: 'Agent connections were repaired. Restart running agents to reconnect.',
                 facts: [{ label: 'Unresolved checks', value: 0 }],

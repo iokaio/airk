@@ -19,7 +19,7 @@ function managementHeading(page: string): string {
 
 function managementRail(page: string): string {
     return managementRoutes.map(([group, routes]) => `<section><span class="wk-eyebrow">${group}</span>${
-        routes.map(route => `<button type="button" data-destination="${route}"${route === page ? ' aria-current="page"' : ''}>${managementHeading(route)}</button>`).join('')
+        routes.map(route => `<button type="button" data-destination="${route}"${route === page ? ' aria-current="page"' : ''}>${route === 'agents' ? 'Agents' : managementHeading(route)}</button>`).join('')
     }</section>`).join('');
 }
 
@@ -46,6 +46,7 @@ body.airk-surface {font-size:var(--airk-body-size)}
 #result {margin:0;padding:0 var(--airk-gap) var(--airk-gap)}
 .result-shell .wk-header {grid-template-columns:minmax(0,1fr) auto;align-items:center}
 .result-shell .wk-header h1 {grid-row:auto;margin:0;padding:0}
+.result-shell .airk-toolbar {justify-content:flex-end}
 .result-shell .wk-rail nav button {white-space:normal}
 @media (max-width:550px) {
     .result-shell .wk-rail nav {display:flex;overflow:auto}
@@ -67,7 +68,8 @@ body.airk-surface {font-size:var(--airk-body-size)}
 ${appearanceHeader(nonce, title)}
 <div class="wk-shell result-shell">
 <aside class="wk-rail"><nav id="result-navigation" aria-label="${title} navigation" data-surface="${location.surface}" data-page="${location.page}">${workbench ? '' : managementRail(location.page)}</nav></aside>
-<main class="wk-main"><header class="wk-header"><h1>${heading}</h1><button class="secondary" type="button" data-destination="main">${back}</button></header>
+<main class="wk-main"><header class="wk-header"><h1>${heading}</h1>
+<div class="airk-toolbar" role="toolbar" aria-label="Page actions"><button class="secondary" type="button" data-destination="main">${back}</button></div></header>
 <div id="result"></div></main>
 </div><script nonce="${nonce}" src="${escaped}"></script></body></html>`;
 }
