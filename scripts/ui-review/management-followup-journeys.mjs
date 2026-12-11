@@ -4,7 +4,7 @@ import { mkdir, realpath, rmdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 const q = JSON.stringify;
-const statusBody = packet => packet.output.result?.result?.structuredContent;
+const statusBody = packet => packet.transport === 'cli' ? packet.output.structuredContent : packet.output.result?.result?.structuredContent;
 const scoped = (port, selectors) => ({
   click: name => port.click(name, selectors),
 });
@@ -86,7 +86,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
 
   await check(['Readiness', 'Indexed files', 'Selected index status and semantic readiness', 'Check status on the selected index'], async prove => {
     await go('indexes');
-    const initial = await result('indexes.status', undefined, input => matchIndex(fixture, input));
+    const initial = await receipt('indexes.status', undefined, input => matchIndex(fixture, input));
     const packet = statusBody(initial);
     assert.ok(packet && typeof packet.index_state === 'string');
     const table = 'document.querySelector(' + q('table[aria-label="Index library"] tr:has([data-index-id="' + fixture.indexId + '"])') + ')';
@@ -101,18 +101,20 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
       prove('Indexed files', { count, native: packet.files });
     }
     await open();
-    const again = await result('indexes.status', () => port.click('Check status'), input => matchIndex(fixture, input));
+    const again = await receipt('indexes.status', () => port.click('Check status'), input => matchIndex(fixture, input));
     const observed = statusBody(again);
     await port.text(label);
     if (Number.isSafeInteger(observed.files)) await port.text('Files: ' + observed.files.toLocaleString('en-US'));
     prove('Check status on the selected index', again);
     if (observed.semantic_readiness) {
       const facts = await screen.evaluate('document.querySelector(".index-status [data-field=semantic]")?.innerText');
-      if (observed.semantic_readiness.state === 'disabled') assert.match(facts, /Semantic: (?:Off|Disabled|Not available in this scope)/);
+      if (observed.semantic_readiness.state === 'disabled') assert.match(facts, /Semantic: Not available in this publication/);
       else assert.match(facts, /Semantic: (?!\s*$).+/);
       prove('Selected index status and semantic readiness', { facts, native: observed.semantic_readiness });
     }
   });
+
+  if (process.env.AIRK_MANAGEMENT_FOLLOW_UP_STATUS_ONLY === '1') return;
 
   await check(['Index sets tab', 'Access tab', 'Index sets containing it', 'Progress tab', 'Indexing progress', 'Maintenance tab', 'Check what will change'], async prove => {
     await go('indexes');

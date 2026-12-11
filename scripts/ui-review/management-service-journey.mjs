@@ -290,7 +290,7 @@ async function editorPage(fixture) {
     const page = { ...browser, observed };
     const port = view(page);
     const names = { indexes: 'Indexes and sources', jobs: 'Jobs and logs', service: 'Service and recovery',
-      workspace: 'Workspace switching', agents: 'Agents', records: 'Record settings', scoring: 'Local scoring status' };
+      workspace: 'Workspaces', agents: 'Agents', records: 'Record settings', scoring: 'Local scoring status' };
     async function goto(destination) {
       const label = names[destination];
       await port.click(label, '#navigation button');
@@ -312,7 +312,12 @@ async function editorPage(fixture) {
       assert.fail('No result from the editor owner for ' + operation + ': ' + JSON.stringify({ last, agentReviews }));
     }
     return { ...port, goto, page, close, messages, commands, commandWire, exports, agentReviews, ownerObservation, windowScope,
-      wire: async () => { await pump(); return adminWire.slice(); } };
+      wire: async () => {
+        await pump();
+        const observations = commandWire.filter(({ argv }) => argv[0] === 'index' && argv[1] === 'status' && argv[2] === '--index')
+          .map(({ argv, output }) => ({ operation: 'indexes.status', input: { index_id: argv[3] }, argv, output, transport: 'cli' }));
+        return [...adminWire, ...observations];
+      } };
   } catch (error) {
     await close();
     throw error;
@@ -328,7 +333,8 @@ export async function received(port, name, action, inputMatches = () => true) {
   do {
     receipt = (await port.wire()).filter(row => row.operation === name && inputMatches(row.input))[prior];
     if (receipt) break;
-    await browser.evaluate('new Promise(resolve => requestAnimationFrame(resolve))');
+    if (port.waitWire) await port.waitWire(deadline - performance.now());
+    else await browser.evaluate('new Promise(resolve => requestAnimationFrame(resolve))');
   } while (performance.now() < deadline);
   if (!receipt) {
     const candidates = (await port.wire()).filter(row => row.operation === name).map(({ input, status, diagnostic }) => ({

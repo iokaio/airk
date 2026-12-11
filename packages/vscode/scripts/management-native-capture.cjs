@@ -70,7 +70,13 @@ async function activateReturnFixture(context, vscode, descriptor) {
             const child = execFile(native.cli, ['--service-runtime-dir', native.control, ...argv, '--output', 'json'],
                 { cwd: folder, env, windowsHide: true, timeout: 25000 }, (error, stdout) => {
                     if (error) { reject(error); return; }
-                    try { resolve(JSON.parse(stdout)); } catch (failure) { reject(failure); }
+                    try {
+                        const output = JSON.parse(stdout);
+                        if (native.followUp && argv[0] === 'index' && argv[1] === 'status' && argv[2] === '--index') {
+                            record({ operation: 'indexes.status', input: { index_id: argv[3] }, argv, output, transport: 'cli' })
+                                .then(() => resolve(output), reject);
+                        } else resolve(output);
+                    } catch (failure) { reject(failure); }
                 });
             child.stdin.end(options.input);
         });
@@ -250,9 +256,22 @@ async function testFollowUp(ui, helpers, fixture, destination, checkSignIn, root
         return helpers.until(async () => (await wire()).findLast(row => row.operation === operation && match(row.output)),
             'private native ' + operation, 16000);
     }
+    const { watch } = require('node:fs');
+    let wake;
+    const watcher = watch(destination, (_event, filename) => {
+        if (filename === 'management-wire.jsonl') wake?.();
+    });
+    function waitWire(remaining) {
+        return new Promise(resolve => {
+            const complete = () => { clearTimeout(timer); wake = undefined; resolve(); };
+            // A write can arrive after wire() returns and before the observer starts waiting.
+            const timer = setTimeout(complete, Math.max(0, Math.min(1_000, remaining)));
+            wake = complete;
+        });
+    }
     const controls = [];
     try {
-        await managementFollowUp({ ...port, page, wire, ownerObservation,
+        await managementFollowUp({ ...port, page, wire, waitWire, ownerObservation,
             async goto(name) {
                 const label = destinations[name];
                 await port.click(label, '#navigation button');
@@ -260,6 +279,7 @@ async function testFollowUp(ui, helpers, fixture, destination, checkSignIn, root
             },
         }, fixture, 'editor', controls, { operation, received });
     } finally {
+        watcher.close();
         await fs.writeFile(path.join(destination, 'management-editor-followup.json'),
             JSON.stringify({ instance: fixture.instance, controls }, null, 2) + '\n', { flag: 'wx' });
     }
