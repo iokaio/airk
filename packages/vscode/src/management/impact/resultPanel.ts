@@ -99,7 +99,7 @@ export class HostResultPanel {
                 const command = location.surface === 'management' ? managementCommand(destination)
                     : destination === 'main' ? 'airk.workbench2.open'
                     : management ? managementCommand(management)
-                    : resultWorkbenchDestinations.some(page => page === destination) ? 'airk.workbench2.openDestination' : undefined;
+                    : resultWorkbenchDestinations.some(page => page === destination) ? 'airk.workbench2.open' : undefined;
                 if (command) void vscode.commands.executeCommand(command, destination).then(() => this.close(),
                     () => vscode.window.showErrorMessage('AIRK could not open the selected page.'));
             } else if (input === 'result.copy') {

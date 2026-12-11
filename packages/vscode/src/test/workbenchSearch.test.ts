@@ -259,7 +259,7 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session } as any, { appendLine: (line: string) => output.push(line) });
     assert.deepEqual([...f.commands.keys()], [
         'airk.workbench2.exportRecords', 'airk.workbench2.runRecordRequest', 'airk.workbench2.open',
-        'airk.workbench2.openDestination', 'airk.workbench2.searchSelection', 'airk.feedback',
+        'airk.workbench2.searchSelection', 'airk.feedback',
     ]);
     await f.commands.get('airk.workbench2.open')!(); assert.equal(f.panels.length, 1); assert.equal(f.invocations.length, 0);
     assert.match(f.panels[0].webview.html, /<body[^>]*data-airk-appearance="light"/);

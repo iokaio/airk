@@ -40,10 +40,9 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
     focusIndex?: WorkbenchSearchDependencies['focusIndex']): WorkbenchVscodeRegistration {
     const panel = new WorkbenchSearchPanel(context, { host, session: airkctl.session, output, focusIndex,
         exportEvidence: (pages, current) => chooseWorkbenchExport(airkctl, 'evidence', pages, current) });
-    const open = () => panel.open();
-    const openDestination = (value: unknown) => {
+    const open = (value?: unknown) => {
         const destination = resultWorkbenchDestinations.find(page => page === value);
-        if (!destination) return;
+        if (!destination) return panel.open();
         const routed = panel as WorkbenchSearchPanel & {
             openDestination?(page: typeof destination): Promise<void>;
         };
@@ -132,7 +131,6 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
         vscode.commands.registerCommand('airk.workbench2.exportRecords', exportRecords),
         vscode.commands.registerCommand('airk.workbench2.runRecordRequest', openRecords),
         vscode.commands.registerCommand('airk.workbench2.open', open),
-        vscode.commands.registerCommand('airk.workbench2.openDestination', openDestination),
         vscode.commands.registerCommand('airk.workbench2.searchSelection', searchSelection),
         vscode.commands.registerCommand('airk.feedback', () => panel.openFeedback()));
     return Object.assign(disposable, {
