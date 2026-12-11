@@ -186,7 +186,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     }
     if (event === 'Network.requestWillBeSent' && data.request.url.startsWith(entry.origin + '/admin/api/v1/spaces/')) {
       const target = new URL(data.request.url);
-      const operation = /^\/admin\/api\/v1\/spaces\/prj_[a-f0-9]{32}\/call\/(search\.call|workbench\.record\.recipe|workbench\.record\.disposition|workbench\.result\.export)$/.exec(target.pathname)?.[1];
+      const operation = /^\/admin\/api\/v1\/spaces\/prj_[a-f0-9]{32}\/call\/(project\.describe|search\.call|workbench\.record\.recipe|workbench\.record\.disposition|workbench\.result\.export)$/.exec(target.pathname)?.[1];
       if (operation && typeof data.request.postData === 'string') {
         const row = { id: data.requestId, operation, payload: data.request.postData };
         requests.push(row);
@@ -236,7 +236,8 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     const signal = AbortSignal.timeout(5000);
     let last;
     for (;;) {
-      last = requests.slice(after).findLast(row => row.ready && row.payload.includes(requestMatch));
+      last = requests.slice(after).findLast(row => row.ready
+        && (typeof requestMatch === 'function' ? requestMatch(row) : row.payload.includes(requestMatch)));
       if (last) break;
       await once(network, 'completed', { signal });
     }
@@ -248,7 +249,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     assert.ok(reply.result && reply.result.result?.isError !== true, 'Native call did not return a successful result');
     assert.ok(!sentinel || replyText.includes(sentinel), 'Native result omitted the independently known fixture value');
     publicCase(action, { status: last.http_status, native_body_sha256: digestBytes(replyText) });
-    return reply.result.result?.structuredContent;
+    return reply.result.result?.structuredContent ?? reply.result;
   }
 
   const failures = [];

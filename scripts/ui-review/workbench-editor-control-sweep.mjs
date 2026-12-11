@@ -118,6 +118,15 @@ export async function verifyEditorControls(modes, ctx) {
   if (modes.has('recipes')) {
     await check('Editor saved searches and workflow guides continue in the same native project', async () => {
       await showWorkbench();
+      await click(named('.wk-header button', 'Switch project'));
+      const folder = '[...document.querySelectorAll("input[data-scope=index]")].find(input => input.parentElement.innerText.trim() === "combined2")';
+      const apply = named('button', 'Review and apply workspace scope');
+      const workspace = readPanel(management, '!!(' + folder + ') && !!(' + apply + ')');
+      await until(workspace, 'native recipe folder selection', 10000);
+      await ui.dispatch(management, '!!(' + folder + ') && !!(' + apply + ')', '(() => { (' + folder + ').checked = true;'
+        + '(' + apply + ').click(); return true; })()');
+      await until(readPanel(management, '(' + folder + ')?.checked === true'), 'selected folder for native recipes', 10000);
+      await showWorkbench();
       await click(rail('Query records'));
       const button = named('button', 'Saved searches and workflow guides');
       await ui.dispatch(management, '!!(' + button + ')', '(' + button + ').click(); true');
@@ -161,7 +170,8 @@ export async function verifyEditorControls(modes, ctx) {
       await visible(root + '.querySelectorAll(":scope > details").length > ' + count, 'next indexed file page');
       const item = named('.wk-project-tree details > summary span', 'api/probe.rs');
       await click(item + '?.closest("summary")');
-      await click(item + '?.closest("details")?.querySelector(\'button[aria-label="Open cited file"]\')');
+      await click('[...(' + item + ')?.closest("details")?.querySelectorAll("button") ?? []]'
+        + '.find(button => button.textContent.trim() === "Open cited file")');
       await until(async () => (await ui.workbench('[...document.querySelectorAll(".tabs-container [role=tab]")].some(tab => '
         + '(tab.getAttribute("aria-label") ?? tab.innerText).includes("probe.rs") && tab.getAttribute("aria-selected") === "true")'))?.value,
       'verified original file in private Code', 12000);

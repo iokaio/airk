@@ -251,14 +251,19 @@ export async function verifyBrowserControls(modes, ctx) {
       assert.deepEqual(second.publication_vector.members, listing.publication_vector.members);
       await wait(root + '.querySelectorAll(":scope > details").length > ' + before);
       await click(item + '?.closest("summary")');
-      const open = item + '?.closest("details")?.querySelector(\'button[aria-label="Open cited file"]\')';
+      const open = '[...(' + item + ')?.closest("details")?.querySelectorAll("button") ?? []]'
+        + '.find(button => button.textContent.trim() === "Open cited file")';
       const opened = requests.length;
       await click(open);
       await compareRead('Browser tree opens and verifies the chosen original', '"airk_file_info"', source, opened);
       await shown(element('.wk-work'), 'Original matches the indexed copy');
       const tools = element('.wk-project-actions');
       await click(tools + '?.querySelector("summary")');
+      const refresh = requests.length;
       await click(element('[data-help-action="refresh-project"]'));
+      const refreshed = await compareRead('Browser Refresh project rereads the native project',
+        row => row.operation === 'project.describe', project, refresh);
+      assert.equal(refreshed.project_id, project);
       await wait(index);
       publicCase('Refresh project reopens the same admitted indexed project', { project });
     });
