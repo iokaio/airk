@@ -207,10 +207,10 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
         }
     }
 
-    return <section aria-label="Workbench impact and agent facts">
+    return <section class="project-impact" aria-label="Workbench impact and agent facts">
         <h2>{initialScreen === 'trail' ? 'Run activity' : 'Evidence desk'}</h2>
         <form onSubmit={event => { event.preventDefault(); void run(); }}>
-            <fieldset disabled={busy}>
+            <fieldset class="project-impact-fields" disabled={busy}>
                 <legend>Map impact and agent facts</legend>
                 <label>Read <select value={screen} onChange={event => {
                     const nextMode = modes.find(([value]) => value === event.currentTarget.value);

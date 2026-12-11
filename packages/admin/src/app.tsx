@@ -17,7 +17,9 @@ import { BundledHelp } from './bundledHelp';
 import { BrowserServiceHelp } from './browserServiceHelp';
 import { browserDestination, evidenceDestination, EVIDENCE_TOOLS, DESTINATION_ICONS, MAIN_DESTINATIONS, evidenceToolsPresentation, type EvidenceToolsNode } from '../../ui/src/navigation';
 import {BROWSER_EVIDENCE_ROUTES,isBrowserEvidenceRoute} from './browserEvidenceRoutes';
-import { isBrowserReviewRoute } from './ReviewScreen';
+import { browserReviewAction, isBrowserReviewRoute } from './ReviewScreen';
+import { guidedEvidenceAction } from './EvidenceToolsScreen';
+import { isGuidedEvidenceRoute } from './guidedEvidence';
 import { PreparedActions } from './preparedActions';
 import { observedInstance, observeBrowserHealth, onPreparationChange, preparationOf, serviceInstanceOf, type CallResult } from './api';
 import { endsSession } from './envelope';
@@ -60,7 +62,15 @@ const destinationOf = (page: string) => browserDestination(page === 'agent-setti
 export function SearchWorkspace(props:{route:Route;onView(tools:boolean,tool?:string):void}):JSX.Element {
   const tools=props.route.params.get('view')==='tools',guided=props.route.params.get('tool'),route=isBrowserEvidenceRoute(guided)?guided:undefined,queryMounted=useRef(false);const lastTool=useRef<string>();if(route)lastTool.current=route;
   if(!tools||route)queryMounted.current=true;
-  const show=(value:EvidenceToolsNode|string):ComponentChildren=>typeof value==='string'?value:h(value.tag,value.href?{href:value.href}:value.route?{onClick:()=>props.onView(true,value.route)}:{},...value.children.map(show));
+  const show = (value: EvidenceToolsNode | string): ComponentChildren => {
+    if (typeof value === 'string') return value;
+    const target = value.route;
+    if (isGuidedEvidenceRoute(target) || isBrowserReviewRoute(target)) {
+      const label = isBrowserReviewRoute(target) ? browserReviewAction(target) : guidedEvidenceAction(target);
+      return <button type="button" onClick={() => props.onView(true, target)}>{label}</button>;
+    }
+    return h(value.tag, value.href ? { href: value.href } : {}, ...value.children.map(show));
+  };
   const destination=route?evidenceDestination(route):'search',title=MAIN_DESTINATIONS.find(entry=>entry.id===destination)?.title??'Search';
   return <section aria-label={`${title} workspace`}><h1>{title}</h1><div class="actions" aria-label="Search views">
     <button type="button" class={tools?'secondary':''} aria-current={!tools?'page':undefined} onClick={()=>props.onView(false)}>Query</button>

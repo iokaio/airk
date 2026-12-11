@@ -54,7 +54,7 @@ test('Overview keeps observed states and full public replies in the real Browser
     const waiting = new Promise(resolve => { settleHealth = resolve; });
     const requests = [];
     const server = createServer(async (request, response) => {
-      if ([route, serviceRoot + 'usage', serviceRoot + 'search', serviceRoot + 'missing'].includes(request.url)) return response.writeHead(200, { 'Content-Type': 'text/html' }).end(html);
+      if ([route, serviceRoot + 'usage', serviceRoot + 'search', serviceRoot + 'missing'].includes(new URL(request.url, 'http://127.0.0.1').pathname)) return response.writeHead(200, { 'Content-Type': 'text/html' }).end(html);
       if (request.url === '/admin/assets/fixture.js') return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(script);
       if (request.url === '/admin/assets/fixture.css') return response.writeHead(200, { 'Content-Type': 'text/css' }).end(style);
       const prefix = '/admin/api/v1/call/';
@@ -101,7 +101,16 @@ test('Overview keeps observed states and full public replies in the real Browser
           return response.writeHead(503, { 'Content-Type': 'application/json' })
             .end(JSON.stringify({ schema: 'airk-admin/1', operation, ok: false, error: usageError }));
         } else {
-          result = { status: 'usage_document', document: usage };
+          const document = usageMode === 'ready' ? usage : {
+            status: usageMode,
+            report: {
+              start_unix_ms: usage.report.start_unix_ms,
+              end_unix_ms_exclusive: usage.report.end_unix_ms_exclusive,
+              calls: 0, operations: {}, clients: {},
+            },
+            health: { complete_history: true },
+          };
+          result = { status: 'usage_document', document };
         }
       } else if (operation === 'service.workers') {
         result = { status: 'workers', observations: [{ project: binding, identity: null, automatic_start_blocked: false, restarting: false }] };
@@ -121,10 +130,13 @@ test('Overview keeps observed states and full public replies in the real Browser
       const button = label => '[...document.querySelectorAll(".admin-overview button")].find(button => button.textContent.trim() === ' + JSON.stringify(label) + ')';
       const click = label => browser.evaluate(button(label) + '.click()');
       await browser.call('Page.navigate', { url: origin + route });
-      const capture = async scene => {
+      const capture = async (scene, focus) => {
         const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
-        if (!directory) return;
+        const selected = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
+        if (!directory || selected && !selected.includes(scene)) return;
+        if (focus) await browser.evaluate(focus + '.scrollIntoView({ block: "start" })');
         const paths = await captureFixturePage(browser, { origin, directory, scene });
+        if (focus) await browser.evaluate('document.querySelector("main").scrollTop = 0');
         assert.equal(paths.length, 4);
         paths.forEach(path => t.diagnostic(path));
       };
@@ -160,12 +172,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         const content = await browser.evaluate('document.querySelector(".admin-overview").innerText');
         assert.ok(content.includes(folder));
         assert.ok(!content.includes(binding) && !content.includes(indexId));
-        const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
-        if (directory) {
-          const paths = await captureFixturePage(browser, { origin, directory, scene: 'overview-ready' });
-          assert.equal(paths.length, 4);
-          paths.forEach(path => t.diagnostic(path));
-        }
+        await capture('overview-ready');
       });
       await t.test('service recheck retains the prior dated observation', async () => {
         service = 'waiting';
@@ -182,10 +189,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(await browser.evaluate('document.querySelector(".admin-overview [role=alert]").innerText.includes("original request")'), false);
         assert.equal(await browser.evaluate('document.querySelector(".admin-overview").innerText.includes(' + JSON.stringify(error.code) + ')'), false);
         assert.equal(await browser.evaluate(button('Check again') + '.disabled'), false);
-        if (process.env.AIRK_UI_REVIEW_DIRECTORY) {
-          const paths = await captureFixturePage(browser, { origin, directory: process.env.AIRK_UI_REVIEW_DIRECTORY, scene: 'overview-service-unavailable' });
-          paths.forEach(path => t.diagnostic(path));
-        }
+        await capture('overview-service-unavailable');
       });
       await t.test('Technical details start closed and preserve the whole public response', async () => {
         const disclosure = 'document.querySelector(".admin-overview .airk-technical-details")';
@@ -229,12 +233,18 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.deepEqual(retained.input, { usage_document: { project: binding, read: { report: { days: 7, format: 'json' } } } });
         assert.deepEqual(retained.output.envelope.result.document, usage);
         await browser.evaluate(disclosure + '.querySelector("summary").click()');
-        await capture('usage-report-technical-details');
+        await capture('usage-report-technical-details', disclosure + '.querySelector("summary")');
         await browser.evaluate(disclosure + '.querySelector("summary").click()');
-        if (process.env.AIRK_UI_REVIEW_DIRECTORY) {
-          const paths = await captureFixturePage(browser, { origin, directory: process.env.AIRK_UI_REVIEW_DIRECTORY, scene: 'usage-partial' });
-          paths.forEach(path => t.diagnostic(path));
-        }
+        await capture('usage-partial');
+
+        const changeTab = label => browser.evaluate(`[...document.querySelectorAll('.admin-page-tabs button')].find(node => node.textContent === ${JSON.stringify(label)}).click()`);
+        await changeTab('Breakdown');
+        await seen('Calls by client');
+        await capture('usage-breakdown');
+        await changeTab('Recording');
+        await seen('Daily totals kept for');
+        await capture('usage-recording');
+        await changeTab('Summary');
 
         await browser.evaluate(`document.querySelector('.admin-usage details.panel > summary').click();
           (() => {
@@ -250,7 +260,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         await browser.evaluate('[...document.querySelectorAll(".admin-usage button")].find(button => button.textContent === "Copy report as CSV").click()');
         await browser.observed('typeof window.copiedReport === "string"');
         assert.equal(await browser.evaluate('window.copiedReport'), csv);
-        await capture('usage-csv-export');
+        await capture('usage-csv-export', 'document.querySelector(".admin-usage details.panel p[role=status]")');
         await browser.evaluate('document.querySelector(".admin-usage details.panel > summary").click()');
 
         usageMode = 'waiting';
@@ -264,6 +274,16 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(await browser.evaluate(view + '.innerText.includes(' + JSON.stringify(usageError.code) + ')'), false);
         await seen('Showing the previous report');
         await capture('usage-report-read-failed');
+
+        for (const [mode, message] of [
+          ['empty', 'no calls were recorded in this window.'],
+          ['disabled', 'Recording is off for this index'],
+        ]) {
+          usageMode = mode;
+          await browser.evaluate(show + '.click()');
+          await seen(message);
+          await capture('usage-' + mode);
+        }
       });
 
       await t.test('Search and evidence offers an explicit Workbench project', async () => {
@@ -271,10 +291,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         await browser.observed('document.querySelector("main h1")?.textContent === "Search and evidence"');
         await browser.observed('document.querySelector(".admin-projects")?.innerText.includes("Coastal Atlas workspace")');
         assert.equal(await browser.evaluate('document.querySelector(".admin-projects a").getAttribute("href")'), '/admin/spaces/' + project + '/workbench/search');
-        if (process.env.AIRK_UI_REVIEW_DIRECTORY) {
-          const paths = await captureFixturePage(browser, { origin, directory: process.env.AIRK_UI_REVIEW_DIRECTORY, scene: 'search-project-selection' });
-          paths.forEach(path => t.diagnostic(path));
-        }
+        await capture('search-project-selection');
       });
 
       await t.test('installation-wide Review hands off through a named project without requesting scope', async () => {
@@ -290,10 +307,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(await browser.evaluate('location.hash'), '#review/changes');
         assert.deepEqual(requests.slice(start).map(row => row.operation), ['service.health', 'catalog.page']);
         assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes(' + JSON.stringify(project) + ')'), false);
-        if (process.env.AIRK_UI_REVIEW_DIRECTORY) {
-          const paths = await captureFixturePage(browser, { origin, directory: process.env.AIRK_UI_REVIEW_DIRECTORY, scene: 'review-project-selection' });
-          paths.forEach(path => t.diagnostic(path));
-        }
+        await capture('review-project-selection');
       });
       await t.test('an expired session offers a local reopening instruction and offline Help', async () => {
         service = 'expired';
@@ -310,10 +324,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(await browser.evaluate(navigation('Help') + '.disabled'), false);
         assert.equal(await browser.evaluate(navigation('Jobs and logs') + '.disabled'), true);
         assert.deepEqual(requests.slice(start), [{ operation: 'service.health', input: 'health' }]);
-        if (process.env.AIRK_UI_REVIEW_DIRECTORY) {
-          const paths = await captureFixturePage(browser, { origin, directory: process.env.AIRK_UI_REVIEW_DIRECTORY, scene: 'session-expired' });
-          paths.forEach(path => t.diagnostic(path));
-        }
+        await capture('session-expired');
         await browser.evaluate(help + '.click()');
         await browser.observed('location.pathname.endsWith("/help") && !document.querySelector(".admin-session-actions")');
         assert.equal(await browser.evaluate(navigation('Help') + '.getAttribute("aria-current")'), 'page');
@@ -332,6 +343,22 @@ test('Overview keeps observed states and full public replies in the real Browser
         await browser.evaluate(navigation('Overview') + '.click()');
         await seen('The service is running');
         assert.equal(await browser.evaluate(navigation('Overview') + '.getAttribute("aria-current")'), 'page');
+      });
+
+      await t.test('startup failure preserves the recovery navigation', async () => {
+        const init = await browser.call('Page.addScriptToEvaluateOnNewDocument', {
+          source: 'if (location.search === "?fixture-recovery") history.replaceState = () => { throw Error("fixture"); };',
+        });
+        try {
+          await browser.call('Page.navigate', { url: origin + route + '?fixture-recovery' });
+          await browser.observed('document.querySelector(".admin-session-gate h1")?.textContent === "Could not open this page"');
+          assert.equal(await browser.evaluate(navigation('Help') + '.disabled'), false);
+          await capture('session-startup-error');
+          await browser.evaluate(navigation('Overview') + '.click()');
+          await seen('The service is running');
+        } finally {
+          await browser.call('Page.removeScriptToEvaluateOnNewDocument', { identifier: init.identifier });
+        }
       });
     } finally {
       startup.resolve();

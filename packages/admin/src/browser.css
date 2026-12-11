@@ -195,9 +195,17 @@
   font-size: var(--airk-body-size);
 }
 @media (min-width: 721px) {
-  .admin-console.browser-management {
+  #app > .wk-title-bar + .admin-console {
+    height: calc(100dvh - var(--wk-title-bar-height));
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  #app > .wk-title-bar + .admin-console > :is(main, nav) {
+    min-height: 0;
+    overflow: auto;
+  }
+  #app > .wk-title-bar + .admin-console.browser-management {
     grid-template-columns: 183px minmax(0, 1fr);
-    grid-template-rows: 1fr;
+    grid-template-rows: minmax(0, 1fr);
   }
   .admin-console.browser-management > .admin-mobile-menu {
     display: none;
@@ -257,6 +265,38 @@
   margin: var(--airk-gap) 0;
 }
 
+.admin-console .evidence-tools section > section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--airk-gap);
+  margin-block: var(--airk-gap);
+}
+.admin-console .evidence-tools section > section > :is(h3, p) {
+  flex-basis: 100%;
+  margin: 0;
+}
+.project-impact .project-impact-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: var(--airk-gap);
+  align-items: start;
+}
+.project-impact-fields > label {
+  display: grid;
+  gap: var(--airk-gap);
+}
+.project-impact-fields > label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+}
+.project-impact-fields > :is(p, label:has(textarea)) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.project-impact-fields > button {
+  justify-self: start;
+}
 .admin-console .airk-citation-editor {
   display: flex;
   flex-direction: column;

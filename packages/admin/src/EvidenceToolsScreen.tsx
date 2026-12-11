@@ -37,6 +37,7 @@ const task: Record<GuidedEvidenceRoute, { action: string; description: string }>
   'evidence/inspector': { action: 'Inspect source', description: 'See the indexed file and when AIRK checked whether its saved copy matches.' },
   'evidence/checker': { action: 'Check citations', description: 'Check cited lines against the selected index and see when AIRK compared saved files.' },
 };
+export const guidedEvidenceAction = (route: GuidedEvidenceRoute) => task[route].action;
 export const guidedEvidenceTitle=(route:GuidedEvidenceRoute)=>names[route];
 export interface GuidedInputSnapshot {route:GuidedEvidenceRoute;fields:GuidedFields;additionalArguments:Rec}
 export interface GuidedToolReport {inputs:GuidedInputSnapshot;scope:string;reads:ScopedReadObservation[];facts?:FactListView;related?:FactListView[];checks?:{citation:string;state:string;message:string}[];error?:string;historical?:boolean}
@@ -103,7 +104,7 @@ export function EvidenceToolsScreen(props:{route:GuidedEvidenceRoute;scopeIdenti
    <button type="submit" disabled={busy||props.disabled}>{busy ? 'Checking…' : task[props.route].action}</button>
   </form>
   {busy && ui.LoadingState({ message: 'Reading indexed evidence…' })}
-  {props.disabled && <p>Choose and apply sources to use this tool.</p>}
+  {props.disabled && !props.scopeIdentity && <p>Choose and apply sources to use this tool.</p>}
   {!report && !busy && !props.disabled && !error &&
     ui.EmptyState({ title: 'Choose what to inspect' })}
   {error && <p role="alert"><Text value={error}/></p>}

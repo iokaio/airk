@@ -515,8 +515,9 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await enterImpactPath();
   crossedImpact = true;
   await browser.evaluate(impact + '.querySelector("button").click()');
-  await browser.observed(impact + '?.textContent.includes("review result did not match")');
-  assert.equal(await browser.evaluate(impact + '.querySelector("details") === null'), true);
+  await browser.observed(impact + '?.querySelector("[role=alert]")?.innerText.includes("AIRK couldn’t finish the review")');
+  assert.equal(await browser.evaluate(impact + '.querySelector(".airk-technical-details")?.open'), false);
+  assert.equal(await browser.evaluate(impact + '.querySelector("table")'), null);
   crossedImpact = false;
 
   await browser.evaluate('window.impactReadsSettled=0;const originalImpactFetch=window.fetch;window.fetch=async (...args)=>{'

@@ -240,20 +240,32 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
     const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
     const area = 'document.querySelector(\'[aria-label="Workbench impact and agent facts"]\')';
     const activity = name => '[...document.querySelectorAll(".wb-activities button")].find(button => button.textContent.trim() === ' + JSON.stringify(name) + ')';
+    const rail = name => '[...document.querySelectorAll(".wk-rail :is(a,button)")].find(item => item.textContent.trim() === ' + JSON.stringify(name) + ')';
     let browser, pending;
     try {
       browser = await browserHarness();
       await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/workbench/search' });
-      await browser.observed(activity('Evidence'));
-      await browser.evaluate(activity('Evidence') + '.click()');
+      await browser.observed('document.querySelector(".wk-breadcrumb strong")?.textContent === ' + JSON.stringify(projectName));
+      const joined = await browser.evaluate('!!' + rail('Evidence desk'));
+      assert.ok(joined || !directory, 'Capture only after joining the Workbench destinations');
+      const go = async (destination, fallback) => {
+        const entry = joined ? rail(destination) : activity(fallback);
+        await browser.observed(entry);
+        await browser.evaluate(entry + '.click()');
+        if (joined) await browser.observed(rail(destination) + '?.getAttribute("aria-current") === "page"');
+      };
+      await go('Evidence desk', 'Evidence');
       const impactButton = '[...document.querySelectorAll(".wb-search button")].find(button => button.textContent.trim() === "Impact and agent facts")';
       await browser.observed(impactButton);
       await browser.evaluate(impactButton + '.click()');
       await browser.observed(area);
-      const capture = async scene => {
+      const capture = async (scene, focus) => {
         assert.equal(await browser.evaluate('document.querySelector(".wk-title-bar .wk-brand")?.textContent'), 'AIRK Workbench');
-        assert.equal(await browser.evaluate('!!document.querySelector(".wk-rail [aria-current=page]")'), true);
         if (!directory) return;
+        const destination = scene.startsWith('project-run-activity') ? 'Run activity' : 'Evidence desk';
+        assert.equal(await browser.evaluate(rail(destination) + '?.getAttribute("aria-current")'), 'page');
+        assert.equal(await browser.evaluate(area + '.querySelector("h2")?.innerText'), destination);
+        if (focus) await browser.evaluate(focus + '?.scrollIntoView({ block: "start" })');
         const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene });
         paths.forEach(path => t.diagnostic(path));
       };
@@ -289,7 +301,7 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
           pending = hold = Promise.withResolvers();
           await run();
           await seen('Reading indexed evidence');
-          await capture('project-evidence-changes-loading');
+          await capture('project-evidence-changes-loading', area + '.querySelector("[role=status]")');
           pending.resolve();
         } else {
           await run();
@@ -303,10 +315,10 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         if (toolName === 'review_changes') assert.deepEqual(read.body.method.tools_call.arguments.input, {
           format: 'paths', text: [sourcePath, testPath].join('\n'), change: 'modified',
         });
-        await capture('project-evidence-' + mode + '-partial');
+        await capture('project-evidence-' + mode + '-partial', area + '.querySelector(' + JSON.stringify('table, [aria-label="Related evidence"]') + ')');
         if (mode === 'changes' || mode === 'related' || mode === 'map') {
           await browser.evaluate(details + '.querySelector("summary").click()');
-          await capture('project-evidence-' + mode + '-technical-details');
+          await capture('project-evidence-' + mode + '-technical-details', details + '.querySelector("summary")');
           await browser.evaluate(details + '.querySelector("summary").click()');
         }
       }
@@ -319,11 +331,13 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
       assert.equal(await browser.evaluate(area + '.querySelector(' + JSON.stringify('[aria-label="Changed files"]') + ') === null'), true);
       assert.equal(await browser.evaluate(details + '.open'), false);
       assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(indexes[1].id) + ')'), false);
-      await capture('project-evidence-changes-error');
-      await browser.evaluate(activity('Run activity') + '.click()');
+      await capture('project-evidence-changes-error', area + '.querySelector("[role=alert]")');
+      await go('Search', 'Search');
+      await browser.observed('!!document.querySelector("#wb-query")');
+      await go('Run activity', 'Run activity');
       await seen('Run activity');
       await capture('project-run-activity-ready');
-      await browser.evaluate(activity('Search') + '.click()');
+      await go('Search', 'Search');
       await browser.observed('!!document.querySelector("#wb-query")');
     } finally {
       pending?.resolve();

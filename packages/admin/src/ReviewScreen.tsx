@@ -37,6 +37,12 @@ const names: Record<BrowserReviewRoute, string> = {
   'review/impact': 'Impact candidates',
   'review/tests': 'Test candidates',
 };
+const actions: Record<BrowserReviewRoute, string> = {
+  'review/changes': 'Review supplied changes',
+  'review/impact': 'Find impact candidates',
+  'review/tests': 'Find test candidates',
+};
+export const browserReviewAction = (route: BrowserReviewRoute) => actions[route];
 const changes: Record<ChangeKind, string> = {
   added: 'Added',
   modified: 'Modified',
@@ -88,7 +94,9 @@ export function BrowserReviewScreen(props: {
   const [format, setFormat] = useState<'paths' | 'patch'>('paths');
   const [kind, setKind] = useState<ChangeKind>('modified');
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState('');
+  const [failureNotice, setFailureNotice] = useState<{ route: BrowserReviewRoute; message: string }>();
+  const problem = failureNotice?.route === props.route ? failureNotice.message : undefined;
+  const setProblem = (message: string) => setFailureNotice(message ? { route: props.route, message } : undefined);
   const [selected, setSelected] = useState(0);
   const [reports, setReports] = useState<Partial<Record<BrowserReviewRoute, Report>>>({});
   const generation = useRef(0);
@@ -205,10 +213,10 @@ export function BrowserReviewScreen(props: {
       <label class="field">Changed paths or patch
         <textarea disabled={busy} value={text} maxLength={65536} rows={4} onInput={event => setText(event.currentTarget.value)} />
       </label>
-      <button type="submit" disabled={busy || props.disabled || !text.trim()}>Review changes</button>
+      <button type="submit" disabled={busy || props.disabled || !text.trim()}>{browserReviewAction(props.route)}</button>
     </form>
     {busy && ui.LoadingState({ message: 'Reviewing the selected files…' })}
-    {props.disabled && <p>Choose and apply an index to review its files.</p>}
+    {props.disabled && !props.scopeIdentity && <p>Choose and apply an index to review its files.</p>}
     {problem && <p role="alert"><Text value={problem} /></p>}
     {report && <section aria-label="Review results">
       {report.pendingReads > 0 && <p role="alert">Some source reads were still pending when the review stopped.</p>}

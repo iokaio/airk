@@ -101,8 +101,9 @@ const bundle = await build({
     const { index, project, namespace, scope, contentHash, file, checkFile, documentPath, catalog } = input;
     const globalDocument = window.document;
     const call = makeBridge();
-    adoptNativeSession(createNativeSessionLifetime({ kind: 'native', serviceInstance: '12'.repeat(16),
-      isCurrent: () => true, call, close: async () => {} }));
+    window.openFixtureConnection = () => adoptNativeSession(createNativeSessionLifetime({
+      kind: 'native', serviceInstance: '12'.repeat(16), isCurrent: () => true, call, close: async () => {},
+    }));
     bindAppearanceControl(globalDocument.body, browserAppearancePreference(window));
     render(h(App, { initialGate: { kind: 'none' } }), globalDocument.getElementById('app'));
   ` },
@@ -133,12 +134,15 @@ test('generic Management keeps its actual navigation in scoped Search, Review an
           target.dispatchEvent(new Event('input', { bubbles: true }));
         })()`);
       };
-      const capture = async scene => {
+      const capture = async (scene, focus) => {
         assert.equal(await evaluate('!!' + visible('header.wk-title-bar')), true);
         assert.equal(await evaluate('!!' + visible('#console-navigation')), true);
         assert.equal(await evaluate(nav('Overview') + '.disabled'), false);
-        if (!directory) return;
+        const selected = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
+        if (!directory || selected && !selected.includes(scene)) return;
+        if (focus) await evaluate(focus + '.scrollIntoView({ block: "start" })');
         const images = await captureFixturePage(browser, { origin: fixture.origin, directory, scene });
+        if (focus) await evaluate(main + '.scrollTop = 0');
         images.forEach(path => t.diagnostic(path));
       };
       const apply = async () => {
@@ -176,6 +180,10 @@ test('generic Management keeps its actual navigation in scoped Search, Review an
         await evaluate(details + '.querySelector("summary").click()');
       };
 
+      await seen('Open AIRK Management');
+      await capture('bridge-session-not-connected');
+      await evaluate('window.openFixtureConnection(); void 0');
+      await browser.observed(nav('Search') + '?.disabled === false');
       await select('Search');
       await seen('Choose named sources');
       await capture('bridge-search-choose-sources');
@@ -227,10 +235,14 @@ test('generic Management keeps its actual navigation in scoped Search, Review an
           await evaluate('window.location.hash = ' + JSON.stringify('#' + route));
           await browser.observed(nav(group) + '?.getAttribute("aria-current") === "page"');
           await browser.observed('!!' + visible('main form button[type="submit"]'));
+          if (review) assert.equal(await evaluate('!!' + visible('.admin-review [role="alert"]')), false);
           await capture(scene + '-ready');
           await field(label, input);
           await hold();
           await seen(review ? 'Reviewing the selected files' : 'Reading indexed evidence');
+          const whileReading = await evaluate(main + '.innerText');
+          assert.match(whileReading, /Applied scope: Coastal Atlas/);
+          assert.doesNotMatch(whileReading, /Choose and apply (?:sources|an index)/);
           await capture(scene + '-loading');
           await release();
           await browser.observed(visible(result) + '?.innerText.includes(' + JSON.stringify(outcome) + ')');
@@ -262,7 +274,7 @@ test('generic Management keeps its actual navigation in scoped Search, Review an
           await evaluate('window.refuseNextRead = true');
           await submit();
           await browser.observed('!!' + visible('main [role="alert"]'));
-          await capture(scene + '-error');
+          await capture(scene + '-error', visible('main [role="alert"]'));
           await apply();
         });
       }
