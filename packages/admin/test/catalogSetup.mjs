@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 
+import { basename } from 'node:path';
 import { changeSources } from './catalogSourceJourney.mjs';
 
 export function catalogControls(browser, selector) {
@@ -45,20 +46,19 @@ export async function createCatalogEntries(ui, fixture) {
   const apply = await after('Create index set','catalog.apply');
   assert.deepEqual(apply.input,{review:review.output.review,method:{catalog_apply:{
     request:review.input.catalog_preview.request,preview_digest:review.output.result.preview_digest}}});
-  const receipt = await after('Read receipt','catalog.receipt');
+  const receipt = await after('Check original request','catalog.receipt');
   assert.equal(receipt.input.review,review.output.review);
   assert.deepEqual(receipt.output.result.receipt,apply.output.result.receipt);
 
-  await click('Create an index');
-  const disclosure = "[...document.querySelectorAll('summary')].find(s=>s.textContent==='Model readiness before index setup')";
+  await click('Add a folder');
+  const disclosure = "[...document.querySelectorAll('summary')].find(s=>s.textContent==='Check local models')";
   await browser.observed(disclosure); await browser.evaluate(disclosure+'.parentElement.open=true');
   const model = await after('Read model catalog','models.catalog');
   assert.deepEqual(model.input,{model_catalog:{}});
   assert.equal(model.output.result.status,'model_catalog');
-  await fill('Primary root (the folder to index)',fixture.setup.source);
+  await fill('Folder to index',fixture.setup.source);
   await fill('Name','Browser management index');
-  await fill('Collection','browser-management');
-  await fill('Data root',fixture.setup.data);
+  await fill('Index storage folder',fixture.setup.data);
   const watch = "[...document.querySelectorAll('label.check')].find(el => el.getClientRects().length && el.textContent.includes('watch sources'))?.querySelector('input')";
   await browser.observed(watch);
   await browser.evaluate(`if (${watch}.checked) ${watch}.click()`);
@@ -66,12 +66,12 @@ export async function createCatalogEntries(ui, fixture) {
   const selection = draft.input.catalog_index_setup_draft.selection;
   assert.ok(Number.isInteger(selection.expected_catalog_revision));
   assert.deepEqual(selection,{expected_catalog_revision:selection.expected_catalog_revision,name:'Browser management index',
-    primary_root:fixture.setup.source,data_root:fixture.setup.data,collection:'browser-management',additional_roots:[],setup_watch:false});
-  const accepted = await after('Create index','catalog.index_setup_apply');
+    primary_root:fixture.setup.source,data_root:fixture.setup.data,collection:basename(fixture.setup.source).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'') || 'index',additional_roots:[],setup_watch:false});
+  const accepted = await after('Add folder','catalog.index_setup_apply');
   assert.deepEqual(accepted.input,{review:draft.output.review,method:{catalog_index_setup_apply:{draft:draft.output.result.draft}}});
   const until = Date.now()+30000;
   for (;;) {
-    const checked = await after('Read receipt','catalog.index_setup_receipt');
+    const checked = await after('Check original request','catalog.index_setup_receipt');
     assert.deepEqual(checked.input,{review:draft.output.review,method:{catalog_index_setup_receipt:{}}});
     const receipt = checked.output.result.receipt;
     assert.equal(receipt.operation_id,accepted.output.result.receipt.operation_id);

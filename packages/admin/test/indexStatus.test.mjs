@@ -35,14 +35,14 @@ test('the six states have the labels the page shows', () => {
   });
 });
 
-test('Admin reports the native worker startup refusal without offering an automatic retry', () => {
+test('Admin explains the worker startup refusal and offers no automatic retry', () => {
   const error = { code: 'worker_start_exhausted',
     message: 'Review the project worker startup log, then use Restart project to retry.',
     retryable: false, query_submitted: false };
   const reply = ok({ error });
   reply.envelope.result.result.isError = true;
   assert.deepEqual(indexStatusView(reply), {
-    readiness: 'unavailable', reason: 'worker_start_exhausted — Review the project worker startup log, then use Restart project to retry.',
+    readiness: 'unavailable', reason: 'AIRK stopped using this worker after it failed to respond. Open Service and recovery and check the affected folder.',
     files: null, semanticState: null, semantic: null, retryable: false,
   });
 });
@@ -94,13 +94,13 @@ test('a first build with no publication is indexing without a file count', () =>
   assert.equal(view.reason, 'The first publication is not ready yet.');
 });
 
-test('an unreadable index with a reported error is failed and names the error', () => {
+test('an unreadable index shows a failed status and advice to check again', () => {
   const view = indexStatusView(ok({ version: '1.9.0', health: 'degraded', index_state: 'unavailable', publication: null,
     files: null, chunks: null, freshness: { state: 'failed' },
     index_error: { code: 'index_open_failed', retryable: false, message: 'The published snapshot could not be opened.' } }));
   assert.equal(view.readiness, 'failed');
   assert.equal(view.files, null);
-  assert.equal(view.reason, 'The index is not readable: index_open_failed — The published snapshot could not be opened.');
+  assert.equal(view.reason, 'AIRK couldn\u2019t finish the index status read. Refresh the current view.');
   assert.equal(view.retryable, false);
 });
 
@@ -123,37 +123,37 @@ test('a starting service shows its own message and no counts or semantic state (
       warm_up: { uptime_ms: 41000, startup_window_ms: 300000 } } };
   assert.deepEqual(indexStatusView(ok(starting)), {
     readiness: 'starting', files: null, semanticState: null, semantic: null, retryable: true,
-    reason: 'The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.',
+    reason: 'AIRK Service is starting. Check index status again shortly.',
   });
   // Counts beside a starting status would not describe an observed index.
   assert.equal(indexStatusView(ok({ ...starting, files: 1441 })).readiness, 'starting');
 });
 
-test('a status that observed no index is unavailable with its code', () => {
+test('a status that observed no index shows a check-again message', () => {
   const view = indexStatusView(ok({ version: '1.9.0', health: 'unknown', index_state: 'unknown', publication: null, files: null,
     chunks: null, index_error: { code: 'status_timeout', stage: 'setup', retryable: true } }));
   assert.deepEqual(view, { readiness: 'unavailable', files: null, semanticState: null, semantic: null, retryable: true,
-    reason: 'The status did not observe this index: status_timeout' });
+    reason: 'AIRK couldn\u2019t finish the index status read. Refresh the current view.' });
 });
 
 test('refused, lost and malformed replies are unavailable with a reason and never a number', () => {
   const refused = { kind: 'failed', status: 409, envelope: { schema: 'airk-admin/1', ok: false, operation: 'indexes.status',
     error: { class: 'refused', code: 'scoped_read_unavailable', retryable: false } } };
   assert.deepEqual(indexStatusView(refused), { readiness: 'unavailable', files: null, semanticState: null, semantic: null,
-    retryable: false, reason: 'The status read was refused: scoped_read_unavailable.' });
+    retryable: false, reason: 'The selected action is unavailable for this folder or permission. Review which folders this connection can access.' });
   const busy = { kind: 'failed', status: 503, envelope: { schema: 'airk-admin/1', ok: false, operation: 'indexes.status',
     error: { class: 'unavailable', code: 'registry_busy', retryable: true, retry_after_ms: 100 } } };
-  assert.equal(indexStatusView(busy).reason, 'The status read was refused: registry_busy (retryable).');
+  assert.equal(indexStatusView(busy).reason, 'AIRK is already handling other work. Wait for the current work to finish, then try again.');
   assert.equal(indexStatusView(busy).retryable, true);
-  assert.equal(indexStatusView({ kind: 'transport', status: null, message: 'unused' }).reason, 'The service did not answer the status read.');
-  assert.equal(indexStatusView({ kind: 'no_session' }).reason, 'This view has no browser session for the status read. Run airk index status.');
+  assert.equal(indexStatusView({ kind: 'transport', status: null, message: 'unused' }).reason, 'AIRK Service did not return index status. Check the service, then try again.');
+  assert.equal(indexStatusView({ kind: 'no_session' }).reason, 'Reconnect to AIRK Service to check this index.');
   const toolError = { kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
     result: { status: 'tool_result', result: { content: [], isError: true,
       structuredContent: { files: 1441, error: { code: 'scoped_status_timeout', retryable: true } } } } } };
   assert.deepEqual(indexStatusView(toolError), { readiness: 'unavailable', files: null, semanticState: null, semantic: null,
-    retryable: true, reason: 'The status read was refused: scoped_status_timeout (retryable).' });
+    retryable: true, reason: 'AIRK couldn\u2019t finish the index status read. Refresh the current view.' });
   const other = { kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
     result: { status: 'projects', page: { projects: [{ files: 1441 }] } } } };
   assert.deepEqual(indexStatusView(other), { readiness: 'unavailable', files: null, semanticState: null, semantic: null,
-    retryable: false, reason: 'The service answered projects instead of a status.' });
+    retryable: false, reason: 'AIRK Service did not report index status. Check the service, then try again.' });
 });

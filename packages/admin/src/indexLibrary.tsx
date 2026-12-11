@@ -10,7 +10,10 @@
 // never start a call that changes anything.
 import { createCatalogRequests, indexDetailValue, setDetailValue, itemOf, type Item, type CatalogHeader } from './catalogRequests';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
-import type { ComponentChildren, JSX } from 'preact';
+import { h, type ComponentChildren, type JSX } from 'preact';
+import { createNameResolver } from '../../ui/src/nameResolver';
+import { browserPath } from './browserRoutes';
+import { presentationComponents } from '../../ui/src/presentation';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { bindPreparationScope, INDEX_STATUS_OPERATION, isUnknownOutcome, observeBrowserIndexStatus, onPreparationChange, preparationOf, recoverPreparedResult, receiptAcknowledges, recoveryOf, reviewedCall, reviewOf, type CallResult } from './api';
 import { indexStatusView, READINESS_LABEL } from './indexStatus';
@@ -31,7 +34,7 @@ import {
 import { browse, FolderPicker, joinPath } from './folderPicker';
 import { dataLocationOf, dataRootChoice, dataRootShown } from './dataRootDefault';
 import { ProgressPanel } from './progress';
-import { CatalogProjectSettings, ReindexAction, SetupModelCatalog } from './CatalogProjectSettings';
+import { CatalogProjectSettings, ReindexAction } from './CatalogProjectSettings';
 import { PageVisible } from './pageVisibility';
 import { ConcurrencyNote, useQueryConcurrency } from './concurrencyNote';
 import { concurrencyNote, setSizeAfterAdd } from './scopeConcurrency';
@@ -40,6 +43,8 @@ import { Confirm, Field, Outcome, Panel, resultOf, Text, useCall, type CallState
 // ---------------------------------------------------------------------------
 // Result helpers. Native results are read defensively and always also shown
 // complete through Outcome; the readable summaries never replace them.
+
+const ui = presentationComponents<JSX.Element>(h);
 
 type Rec = Record<string, unknown>;
 
@@ -126,97 +131,47 @@ function aliasFor(path: string, existing: ({ alias: string; path: string } | nul
 
 type Described = { id: string; name: string; facts: string[]; retired: boolean };
 
-function atomText(atom: unknown): string {
-  const a = rec(atom);
-  if (a === null) return text(atom);
-  const path = str(a.path) ?? '';
-  return `${text(a.source_root_id)} ${text(a.kind)} ${path === '' ? '(whole root)' : path}`;
-}
-
 function describe(item: Item): Described {
   const v = item.value;
   switch (item.kind) {
     case 'index': {
-      const backing = rec(v.backing);
+      const root = str(rec(v.backing)?.root);
       return {
-        id: text(v.id),
-        name: text(v.name),
-        retired: v.tombstone === true,
-        facts: [
-          v.tombstone === true ? 'retired (tombstone)' : 'active',
-          `definition revision ${text(v.definition_revision)}`,
-          `source revision ${text(v.source_revision)}`,
-          `source import ${text(v.source_import)}`,
-          v.policy === null || v.policy === undefined ? 'no policy' : `policy ${text(v.policy)}`,
-          `root ${text(backing?.root)}`,
-          `data root ${text(backing?.data_root)}`,
-          `collection ${text(backing?.collection)}`,
-          `binding ${text(backing?.binding)}`,
-        ],
+        id: text(v.id), name: str(v.name) ?? 'Unnamed index', retired: v.tombstone === true,
+        facts: root ? [root] : [],
       };
     }
     case 'project':
+      return { id: text(v.id), name: str(v.name) ?? 'Unnamed index set', retired: false, facts: [] };
+    case 'membership': {
+      const scope = arr(v.scope);
       return {
-        id: text(v.id),
-        name: text(v.name),
-        retired: false,
-        facts: [
-          `definition revision ${text(v.definition_revision)}`,
-          `scope revision ${text(v.scope_revision)}`,
-          `defaults revision ${text(v.defaults_revision)}`,
-          `default indexes: ${arr(v.default_indexes).map(text).join(', ') || 'none'}`,
-        ],
+        id: `${text(v.project_id)}/${text(v.index_id)}`, name: 'Member', retired: false,
+        facts: scope.length ? scope.flatMap(atom => {
+          const path = str(rec(atom)?.path);
+          return path === null ? [] : [path || 'Entire source folder'];
+        }) : ['No readable paths'],
       };
-    case 'membership':
-      return {
-        id: `${text(v.project_id)}/${text(v.index_id)}`,
-        name: '',
-        retired: false,
-        facts: [
-          `index set ${text(v.project_id)}`,
-          `index ${text(v.index_id)}`,
-          `revision ${text(v.revision)}`,
-          `scope: ${arr(v.scope).map(atomText).join('; ') || 'none (no authority)'}`,
-        ],
-      };
+    }
     case 'source':
       return {
-        id: text(v.id),
-        name: text(v.canonical_path),
-        retired: v.enabled !== true,
-        facts: [
-          v.owner === true ? 'primary root' : 'additional root',
-          v.enabled === true ? 'enabled' : 'disabled',
-          `aliases: ${arr(v.aliases).map(text).join(', ') || 'none'}`,
-          `index ${text(v.index_id)}`,
-        ],
+        id: text(v.id), name: str(v.canonical_path) ?? 'Source folder unavailable', retired: v.enabled !== true,
+        facts: [v.owner === true ? 'Primary folder' : 'Additional folder', v.enabled === true ? 'Enabled' : 'Disabled'],
       };
     default:
-      return { id: text(v.id), name: text(v.name ?? ''), retired: false, facts: [text(v)] };
+      return { id: text(v.id), name: 'Catalog entry', retired: false, facts: [] };
   }
 }
 
-function ItemView(props: { item: Item; status?: ComponentChildren; children?: ComponentChildren }): JSX.Element {
+function ItemView(props: { item: Item; name?: string; status?: ComponentChildren; children?: ComponentChildren }): JSX.Element {
   const d = describe(props.item);
   return (
     <li class={d.retired ? 'item retired' : 'item'}>
-      <div>
-        {d.name !== '' ? (
-          <strong>
-            <Text value={d.name} />
-          </strong>
-        ) : null}{' '}
-        <code>
-          <Text value={d.id} />
-        </code>
-      </div>
-      <div class="facts">
-        {d.facts.map((fact, index) => (
-          <span class={props.item.kind === 'index' && index === 0 ? 'fact wk-badge' : 'fact'}>
-            <Text value={fact} />
-          </span>
-        ))}
-      </div>
+      <strong><Text value={props.name ?? d.name} /></strong>
+      {d.retired && props.item.kind === 'index' && <span class="fact">Retired</span>}
+      {d.facts.length > 0 && <div class="facts">
+        {d.facts.map((fact, i) => <span key={i} class="fact"><Text value={fact} /></span>)}
+      </div>}
       {props.status ?? null}
       {props.children !== undefined && props.children !== null ? <div class="actions">{props.children}</div> : null}
     </li>
@@ -237,7 +192,7 @@ type IndexStatuses = { entries: ReadonlyMap<string, StatusEntry>; check: (id: st
 /** How long a "service starting" row waits before it is read again. */
 const STARTING_RECHECK_MS = 5_000;
 
-function useIndexStatuses(ids: readonly string[], session: unknown, reload: number): IndexStatuses {
+function useIndexStatuses(ids: readonly string[], session: unknown, reload: number, read: (id: string) => Promise<CallResult>): IndexStatuses {
   const [entries, setEntries] = useState<ReadonlyMap<string, StatusEntry>>(() => new Map());
   const owner = useRef({
     epoch: 0, queued: [] as string[], busy: false, requested: new Set<string>(), eligible: new Set<string>(),
@@ -256,7 +211,7 @@ function useIndexStatuses(ids: readonly string[], session: unknown, reload: numb
           state.requested.delete(id);
           continue;
         }
-        const result = await observeBrowserIndexStatus(id);
+        const result = await read(id);
         if (epoch !== state.epoch) break;
         setEntries((previous) => new Map(previous).set(id, { phase: 'done', result, at: Date.now() }));
       }
@@ -314,8 +269,7 @@ function useIndexStatuses(ids: readonly string[], session: unknown, reload: numb
   return { entries, check };
 }
 
-function IndexStatusFacts(props: { id: string; project: string; statuses: IndexStatuses }): JSX.Element {
-  const [open, setOpen] = useState(false);
+function IndexStatusFacts(props: { id: string; name: string; project: string; statuses: IndexStatuses }): JSX.Element {
   const entry = props.statuses.entries.get(props.id);
   if (entry === undefined || entry.phase === 'pending') {
     return (
@@ -351,21 +305,50 @@ function IndexStatusFacts(props: { id: string; project: string; statuses: IndexS
         ) : null}
       </div>
       <div class="row">
-        {view.reindexRequired && <ReindexAction project={props.project} />}
+        {view.reindexRequired && <ReindexAction project={props.project} name={props.name} />}
         <button type="button" class="small secondary" onClick={() => props.statuses.check(props.id)}>
           Check status
         </button>
       </div>
-      <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary>Status (complete result)</summary>
-        {open ? <Outcome state={{ phase: 'done', operation: INDEX_STATUS_OPERATION, result: entry.result, at: entry.at }} /> : null}
-      </details>
+      {ui.TechnicalDetails({ filename: 'airk-index-status.json', value: {
+        operation: INDEX_STATUS_OPERATION, input: { index_id: props.id }, result: entry.result, observedAt: entry.at,
+      } })}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
 // Catalog pages with continuation.
+
+type IndexRow = { id: string; label: string; folder: string; retired: boolean; status: ReturnType<typeof indexStatusView> | null };
+function IndexTable({ items, statuses, open }: {
+  items: readonly Item[]; statuses: IndexStatuses; open?(id: string): void;
+}): JSX.Element {
+  const names = createNameResolver(items.map(item => ({
+    kind: 'index', id: text(item.value.id), name: str(item.value.name) ?? undefined,
+    folder: str(rec(item.value.backing)?.root) ?? undefined,
+  })));
+  const rows: IndexRow[] = items.map(({ value }) => {
+    const id = text(value.id), entry = statuses.entries.get(id);
+    const name = names.resolve('index', id);
+    return { id, label: name.label, folder: name.folder ?? '—', retired: value.tombstone === true,
+      status: entry?.phase === 'done' ? indexStatusView(entry.result) : null };
+  });
+  return ui.CompactTable({
+    label: 'Index library', rows, key: row => row.id,
+    columns: [
+      { label: 'Index', cell: row => <button type="button" class="link" onClick={() => open?.(row.id)}>{row.label}</button> },
+      { label: 'Source folder', cell: row => row.folder },
+      { label: 'Status', cell: row => <span data-index-id={row.id} data-index-status={row.status?.readiness ?? 'pending'}>
+        {row.retired ? 'Retired' : row.status?.reindexRequired ? 'Rebuild required' : row.status ? READINESS_LABEL[row.status.readiness] : 'Checking…'}
+      </span> },
+      { label: 'Indexed files', cell: row => row.status?.files?.toLocaleString() ?? '—' },
+      { label: 'Action', cell: row => row.status?.retryable && row.status.readiness === 'starting'
+        ? <button type="button" class="link" onClick={() => statuses.check(row.id)}>Check again</button>
+        : <button type="button" class="link" onClick={() => open?.(row.id)}>{row.status?.reindexRequired ? 'View rebuild options' : 'Open details'}</button> },
+    ],
+  });
+}
 
 function CatalogList(props: {
   kind: CatalogKind;
@@ -376,8 +359,11 @@ function CatalogList(props: {
   /** Every row read so far; `complete` once no continuation remains. */
   onItems?: (items: Item[], complete: boolean, header?: CatalogHeader) => void;
   actions?: (item: Item) => ComponentChildren;
-  /** Shown under a row's catalog facts. */
-  status?: (item: Item) => ComponentChildren;
+  displayName?(item: Item): string | undefined;
+  statuses?: IndexStatuses;
+  openIndex?(id: string): void;
+  onEmptyAction?(): void;
+  onSetupGuide?(): void;
   empty: string;
 }): JSX.Element {
   const [state, run] = useCall();
@@ -391,14 +377,14 @@ function CatalogList(props: {
     changed: () => changed(value => value + 1) });
   const catalogRequests = model.current;
   const context = catalogRequests.bind({ kind: props.kind, ...filter, reload: props.reload, session: currentSession() });
-  const { items, cursor, header, capturedPages, problem, callCurrent } = catalogRequests.view(context);
+  const { items, cursor, capturedPages, problem, callCurrent } = catalogRequests.view(context);
   const exportPages = useMemo(() => capturedPages.map(page => ({ request: page.input, response: page.output })), [capturedPages]);
   const [query, setQuery] = useState('');
   const searchable = props.kind === 'indexes' || props.kind === 'projects';
   const needle = query.trim().toLowerCase();
   const shown = !searchable || !needle ? items : items.filter(item => {
-    const { name, id } = describe(item);
-    return [name, id].some(value => value.toLowerCase().includes(needle));
+    const { name } = describe(item);
+    return name.toLowerCase().includes(needle);
   });
   const visibleState: CallState = callCurrent ? state : { phase: 'idle' };
   const load = (after: unknown): Promise<void> => catalogRequests.load(after, props, context);
@@ -407,39 +393,43 @@ function CatalogList(props: {
     void load(null);
   }, [context]);
   const failed = visibleState.phase === 'done' && visibleState.result.kind !== 'ok';
+  const empty = items.length === 0 && cursor === null && visibleState.phase === 'done' && !failed && problem === null;
   return (
     <div class="catalog-list">
-      {searchable && <label class="row">Filter loaded {props.kind === 'indexes' ? 'indexes' : 'index sets'}
+      {searchable && items.length > 0 && <label class="row">Filter loaded {props.kind === 'indexes' ? 'indexes' : 'index sets'}
         <input type="search" value={query} onInput={event => setQuery(event.currentTarget.value)} />
       </label>}
       <div class="row">
         <button type="button" class="secondary" onClick={() => void load(null)}>
           Reload
         </button>
-        <button type="button" class="secondary" disabled={cursor === null} onClick={() => void load(cursor)}>
-          Load more
-        </button>
-        <span class="muted">
+        {cursor !== null && <button type="button" class="secondary" onClick={() => void load(cursor)}>Load more</button>}
+        {items.length > 0 && <span class="muted">
           {shown.length} shown{needle && searchable ? ` of ${items.length} loaded` : ''}{cursor !== null ? ', more available' : ''}
-          {header !== null ? ` · catalog revision ${header.revision} · namespace ${header.namespace}` : ''}
-        </span>
+        </span>}
       </div>
       {problem !== null ? <p class="error" role="alert"><Text value={problem} /></p> : null}
-      {items.length === 0 && visibleState.phase === 'done' && !failed && problem === null ? <p class="muted">{props.empty}</p> : null}
-      <ul class="items">
-        {shown.map((item) => (
-          <ItemView key={`${item.kind}:${describe(item).id}`} item={item} status={props.status?.(item)}>
-            {props.actions?.(item)}
-          </ItemView>
-        ))}
-      </ul>
-      {needle && searchable && items.length > 0 && shown.length === 0
-        ? <p class="muted">No loaded entries match.{cursor !== null ? ' Load more to filter older entries.' : ''}</p> : null}
-      <details open={failed}>
-        <summary>Last page (complete result)</summary>
-        <Outcome state={visibleState} />
-      </details>
-      {exportPages.length > 0 && <WorkbenchExportControls kind="catalog" pages={exportPages} filter={query} />}
+      {visibleState.phase === 'pending' && ui.LoadingState({ message: props.kind === 'indexes' ? 'Checking your indexes…' : 'Checking the catalog…' })}
+      {empty && <>
+        {ui.EmptyState({
+          title: props.empty,
+          description: props.onEmptyAction ? 'AIRK indexes the folder so you can search it. Your original files stay in place.' : undefined,
+          action: props.onEmptyAction ? { label: 'Add a folder', run: props.onEmptyAction } : undefined,
+        })}
+        {props.onEmptyAction && (props.onSetupGuide
+          ? <button type="button" class="link" onClick={props.onSetupGuide}>Open the setup guide</button>
+          : <a href={currentSession()?.kind === 'browser' ? browserPath({ space: 'service', area: 'manage', view: 'help' }) : '#help?guide=workbench-manage-indexes'}>Open the setup guide</a>)}
+      </>}
+      {props.kind === 'indexes' && props.statuses ? shown.length > 0 && <IndexTable items={shown} statuses={props.statuses} open={props.openIndex} />
+        : <ul class="items">{shown.map(item => <ItemView key={`${item.kind}:${describe(item).id}`} item={item} name={props.displayName?.(item)}>{props.actions?.(item)}</ItemView>)}</ul>}
+      {needle && searchable && items.length > 0 && shown.length === 0 && ui.EmptyState({
+        title: 'No matching entries',
+        description: cursor !== null ? 'Load more entries to check the rest of the catalog.' : undefined,
+        action: { label: 'Clear filter', run: () => setQuery('') },
+      })}
+      {failed && <p role="alert">{props.kind === 'indexes' ? 'AIRK could not read the index list.' : 'AIRK could not read this catalog page.'}</p>}
+      {visibleState.phase === 'done' && ui.TechnicalDetails({ filename: 'airk-catalog-page.json', value: { pages: exportPages, last: visibleState } })}
+      {items.length > 0 && exportPages.length > 0 && <WorkbenchExportControls kind="catalog" pages={exportPages} filter={query} />}
     </div>
   );
 }
@@ -634,7 +624,6 @@ function ApplyCatalog(props: {
   const applied = apply.phase === 'done' && apply.result.kind === 'ok';
   return (
     <div class="apply">
-      <p class="muted">Applying sends exactly the reviewed request and preview digest shown above.</p>
       {props.confirm !== null ? (
         <Confirm phrase={props.confirm} action={props.label} danger={props.danger ?? true} onConfirm={() => void go()} />
       ) : (
@@ -651,7 +640,7 @@ function ApplyCatalog(props: {
             class="secondary"
             onClick={() => void runReceipt(OPS.catalogReceipt, reviewedCall(body.catalogReceipt(), props.token))}
           >
-            Read receipt
+            Check original request
           </button>
         </div>
       ) : null}
@@ -696,10 +685,10 @@ function ReviewedChange(props: {
       </button>
       <Outcome state={draft} />
       {result !== null && token === null ? (
-        <p class="error">The service answered without a review token, so this change cannot be applied here.</p>
+        <p class="error">AIRK could not prepare this change. Check the selected item and review again.</p>
       ) : null}
       {result !== null && token !== null && staged === null ? (
-        <p class="error">The review has no request and preview digest to apply.</p>
+        <p class="error">AIRK could not prepare this change. Check the selected item and review again.</p>
       ) : null}
       {staged !== null && token !== null ? (
         <ApplyCatalog
@@ -742,7 +731,7 @@ function previewOf(revision: number | null, operation: CatalogRequestBody['opera
 // Set up an index: index_setup_draft → full draft → index_setup_apply → receipt.
 
 const DATA_ROOT_HINT =
-  "Each index keeps its storage in its own folder. By default that is a folder named after the collection inside the installation's data location; the setup creates it, so it does not need to exist yet.";
+  "AIRK creates a storage folder for the index. You can use the default or choose an empty folder.";
 
 /** Readable reasons for definitive setup refusals. */
 const SETUP_FAILURES: Record<string, string> = {
@@ -764,77 +753,30 @@ const SETUP_FAILURES: Record<string, string> = {
 
 function setupFailure(state: CallState): string | undefined {
   if (state.phase !== 'done' || state.result.kind !== 'failed') return undefined;
-  const { code, native } = state.result.envelope.error;
-  if (code === 'index_name_conflict') {
-    const conflict = rec(native);
-    const indexId = str(conflict?.index_id);
-    if (conflict?.status === 'catalog_index_name_conflict' && conflict.code === code &&
-        indexId !== null && isCatalogId('idx_', indexId)) {
-      return `Index ${indexId} already uses this name. Choose a different name.`;
-    }
-  }
+  const { code } = state.result.envelope.error;
   return SETUP_FAILURES[code];
 }
 
 function DraftSummary(props: { draft: Rec }): JSX.Element {
-  const d = props.draft;
-  const request = rec(d.request);
+  const request = rec(props.draft.request);
   const registration = rec(request?.registration);
-  return (
+  const folder = str(registration?.root);
+  const storage = str(registration?.data_root);
+  const sources = arr(request?.sources).flatMap(value => {
+    const source = rec(value);
+    const path = str(source?.canonical_path);
+    return path && source?.owner !== true ? [path] : [];
+  });
+  return <>
+    <h3>Review {str(request?.name) ?? 'the folder'}</h3>
     <dl class="summary">
-      <dt>Name</dt>
-      <dd>
-        <Text value={text(request?.name)} />
-      </dd>
-      <dt>Primary root</dt>
-      <dd>
-        <Text value={text(registration?.root)} />
-      </dd>
-      <dt>Data root</dt>
-      <dd>
-        <Text value={text(registration?.data_root)} />
-      </dd>
-      <dt>Collection</dt>
-      <dd>
-        <Text value={text(registration?.collection)} />
-      </dd>
-      <dt>Binding</dt>
-      <dd>
-        <code>
-          <Text value={text(registration?.binding)} />
-        </code>
-      </dd>
-      <dt>Sources</dt>
-      <dd>
-        <ul>
-          {arr(request?.sources).map((source) => {
-            const s = rec(source);
-            return (
-              <li>
-                <Text
-                  value={`${text(s?.canonical_path)} (${s?.owner === true ? 'primary' : 'additional'}; aliases: ${
-                    arr(s?.aliases).map(text).join(', ') || 'none'
-                  })`}
-                />
-              </li>
-            );
-          })}
-        </ul>
-      </dd>
-      <dt>Watch for edits</dt>
-      <dd>{request?.setup_watch === true ? 'on' : 'off'}</dd>
-      <dt>Storage action</dt>
-      <dd>
-        <Text value={text(d.storage_action)} />
-      </dd>
-      <dt>Catalog revision</dt>
-      <dd>{text(request?.expected_catalog_revision)}</dd>
-      <dt>Review digest</dt>
-      <dd>
-        <code>{text(d.review_digest)}</code>
-      </dd>
+      {folder && <><dt>Folder</dt><dd>{folder}</dd></>}
+      {storage && <><dt>Index storage</dt><dd>{storage}</dd></>}
+      {sources.length > 0 && <><dt>Additional folders</dt><dd><ul>{sources.map(path => <li key={path}>{path}</li>)}</ul></dd></>}
+      <dt>Update after file changes</dt><dd>{request?.setup_watch === true ? 'On' : 'Off'}</dd>
     </dl>
-  );
+    <p>AIRK will add this folder to the index library. Your original files stay in place.</p>
+  </>;
 }
 
 function ApplySetup(props: {
@@ -844,55 +786,60 @@ function ApplySetup(props: {
   onActivity: () => void;
   onIndex: (id: string) => void;
   onReviewAgain: () => void;
+  onCancel: () => void;
+  onChooseFolder?(): void;
 }): JSX.Element {
   const [apply, runApply] = useCall();
   const [receipt, runReceipt] = useCall();
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => confirmButton.current?.focus(), []);
   const applied = okResult(apply);
   const refusal = setupFailure(apply);
-  const indexId = applied !== null ? findString(applied, 'index_id', (v) => isCatalogId('idx_', v)) : null;
+  const unresolved = unknownIn(apply) && okResult(receipt) === null;
+  const request = rec(props.draft.request);
+  const name = str(request?.name) ?? 'The folder';
+  const indexId = str(applied?.index_id) ?? str(rec(applied?.receipt)?.index_id);
+  const checkOriginal = () => void runReceipt(OPS.catalogIndexSetupReceipt,
+    reviewedCall(body.indexSetupReceipt(), props.token), { publicInput: { folder: rec(request?.registration)?.root } });
+  const resultDescription = {
+    title: 'Add a folder', pending: `Adding ${name}…`,
+    submitted: () => ({ title: 'Folder request sent', status: `Waiting for AIRK to confirm the request for ${name}.` }),
+    accepted: () => ({ title: 'Indexing request accepted', status: `AIRK accepted the request for ${name}. Follow it in Jobs and logs.` }),
+    success: (result: unknown) => {
+      const stage = rec(rec(result)?.receipt)?.stage;
+      return stage === 'reserved' || stage === 'prepared'
+        ? { title: 'Folder request accepted', status: `AIRK is preparing ${name}. Check the original request for progress.` }
+        : { title: 'Folder added', status: `${name} was added. Follow indexing in Jobs and logs.` };
+    },
+    errorTitle: (diagnostic: { code?: string }) => diagnostic.code === 'folder_not_readable' || diagnostic.code?.startsWith('index_setup_path_')
+      ? 'Folder could not be read' : undefined,
+    recover: (diagnostic: { code?: string }) => props.onChooseFolder && (diagnostic.code === 'folder_not_readable' || diagnostic.code?.startsWith('index_setup_path_'))
+      ? { label: 'Choose another folder', run: props.onChooseFolder } : undefined,
+  };
   return (
-    <div class="apply">
-      <button
-        type="button"
-        disabled={apply.phase === 'pending'}
-        onClick={() =>
-          void runApply(OPS.catalogIndexSetupApply, reviewedCall(body.indexSetupApply(props.draft), props.token))
-        }
-      >
-        Create index
-      </button>
-      {refusal !== undefined ? <p class="error">{refusal}</p> : null}
-      <Outcome state={apply} />
+    <section class="panel apply">
+      <DraftSummary draft={props.draft} />
+      <div class="actions">
+        <button ref={confirmButton} type="button" disabled={apply.phase === 'pending' || applied !== null || unknownIn(apply)} onClick={() =>
+          void runApply(OPS.catalogIndexSetupApply, reviewedCall(body.indexSetupApply(props.draft), props.token),
+            { publicInput: request })
+        }>Add folder</button>
+        <button type="button" class="secondary" onClick={props.onCancel} disabled={apply.phase === 'pending' || unresolved}>
+          {applied !== null || okResult(receipt) !== null ? 'Back to folder setup' : 'Cancel'}
+        </button>
+      </div>
+      {refusal !== undefined && <p class="error" role="alert">{refusal}</p>}
+      <Outcome state={apply} description={resultDescription} checkOriginalRequest={{ label: 'Check original request', run: checkOriginal }} />
       <ReviewHint state={apply} confirm={null} onReviewAgain={props.onReviewAgain} />
-      {applied !== null || unknownIn(apply) ? (
-        <div class="row">
-          <button
-            type="button"
-            class="secondary"
-            onClick={() =>
-              void runReceipt(OPS.catalogIndexSetupReceipt, reviewedCall(body.indexSetupReceipt(), props.token))
-            }
-          >
-            Read receipt
-          </button>
-          <button type="button" class="secondary" onClick={props.onRefresh}>
-            Refresh
-          </button>
-          {indexId !== null && <button type="button" onClick={() => props.onIndex(indexId)}>View index details</button>}
-          <button type="button" class="secondary" onClick={props.onActivity}>
-            Open Activity
-          </button>
-        </div>
-      ) : null}
-      {applied !== null ? (
-        <p>
-          Index {indexId !== null ? <code>{indexId}</code> : null} was accepted. Indexing runs as a service job;
-          follow it on the Activity page (Events), then refresh this library.
-        </p>
-      ) : null}
+      {applied !== null && <div class="actions">
+        <button type="button" class="secondary" onClick={checkOriginal}>Check original request</button>
+        <button type="button" class="secondary" onClick={props.onRefresh}>Check index library</button>
+        {indexId !== null && isCatalogId('idx_', indexId) && <button type="button" onClick={() => props.onIndex(indexId)}>View index details</button>}
+        <button type="button" class="secondary" onClick={props.onActivity}>Open Jobs and logs</button>
+      </div>}
       <Outcome state={receipt} receiptOnly />
       <ReceiptHint state={receipt} />
-    </div>
+    </section>
   );
 }
 
@@ -911,22 +858,24 @@ function SetupIndex(props: {
   const [additional, setAdditional] = useState('');
   const [watch, setWatch] = useState(true);
   const [nameTouched, setNameTouched] = useState(false);
-  const [collectionTouched, setCollectionTouched] = useState(false);
   const [dataTouched, setDataTouched] = useState(false);
   // The installation's data location (M24 starting list), the default parent.
   const [dataBase, setDataBase] = useState<string | null>(null);
   const [picking, setPicking] = useState<'primary' | 'data' | 'additional' | null>(null);
   const [draft, runDraft] = useCall();
+  const [models, runModels] = useCall();
+  const [cancelled, setCancelled] = useState(false);
+  const reviewControl = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { if (cancelled) reviewControl.current?.focus(); }, [cancelled]);
   const refusal = setupFailure(draft);
 
   const applyRoot = (root: string, force: boolean): void => {
     setPrimary(root);
     const folder = folderName(root);
     if (force || !nameTouched) setName(folder);
-    if (force || !collectionTouched) setCollection(collectionFrom(folder));
+    setCollection(collectionFrom(folder));
     if (force) {
       setNameTouched(false);
-      setCollectionTouched(false);
     }
   };
   useEffect(() => {
@@ -975,6 +924,7 @@ function SetupIndex(props: {
     extraValid;
   const review = async (): Promise<void> => {
     if (!ready || props.revision === null) return;
+    setCancelled(false);
     let root = 'root' in choice ? choice.root : null;
     if (root === null) {
       // The default was not known yet: look the data location up now.
@@ -998,9 +948,10 @@ function SetupIndex(props: {
   const result = okResult(draft);
   const draftValue = rec(result?.draft);
   const token = reviewIn(draft);
+  const reviewing = draftValue !== null && token !== null && !cancelled;
   return (
     <>
-      <form
+      <form hidden={reviewing}
         onSubmit={(event) => {
           event.preventDefault();
           void review();
@@ -1008,7 +959,7 @@ function SetupIndex(props: {
       >
         <div class="row">
           <Field
-            label="Primary root (the folder to index)"
+            label="Folder to index"
             wide
             value={primary}
             onInput={(value) => applyRoot(value, false)}
@@ -1026,19 +977,10 @@ function SetupIndex(props: {
               setNameTouched(true);
             }}
           />
-          <Field
-            label="Collection"
-            value={collection}
-            invalid={collection !== '' && !collectionValid}
-            onInput={(value) => {
-              setCollection(value);
-              setCollectionTouched(true);
-            }}
-          />
         </div>
         <div class="row">
           <Field
-            label="Data root"
+            label="Index storage folder"
             wide
             value={shownDataRoot}
             onInput={(value) => {
@@ -1054,8 +996,7 @@ function SetupIndex(props: {
         <p class="muted">{DATA_ROOT_HINT}</p>
         {'pending' in choice ? (
           <p class="muted">
-            The default is a folder named "{collection}" in the installation's data location; it is looked up when you
-            review.
+            AIRK will check the default storage folder when you review.
           </p>
         ) : null}
         {'missing' in choice && collectionValid ? (
@@ -1066,21 +1007,15 @@ function SetupIndex(props: {
             </button>
           </p>
         ) : null}
-        <label class="field wide">
-          Additional roots (one ALIAS=PATH per line, optional)
-          <textarea
-            rows={3}
-            spellcheck={false}
-            class={extraValid ? '' : 'invalid'}
-            value={additional}
-            onInput={(event) => setAdditional(event.currentTarget.value)}
-          />
-        </label>
         <div class="row">
-          <button type="button" class="secondary" onClick={() => setPicking('additional')}>
-            Add a folder…
-          </button>
+          <button type="button" class="secondary" onClick={() => setPicking('additional')}>Add another source folder</button>
         </div>
+        {extra.length > 0 && <ul aria-label="Additional folders">{extra.map(entry => entry && <li key={entry.alias}>
+          {entry.path} <button type="button" class="secondary" onClick={() => setAdditional(current =>
+            parseAdditional(current).filter(folder => folder?.alias !== entry.alias && folder !== null)
+              .map(folder => `${folder!.alias}=${folder!.path}`).join('\n')
+          )}>Remove</button>
+        </li>)}</ul>}
         <div class="row">
           <label class="check">
             <input type="checkbox" checked={watch} onChange={(event) => setWatch(event.currentTarget.checked)} />
@@ -1088,14 +1023,19 @@ function SetupIndex(props: {
           </label>
         </div>
         <p class="muted">
-          {props.revision === null
-            ? 'Load the index list first; the review is made against the current catalog revision.'
-            : `Reviewed against catalog revision ${props.revision}.`}
+          {props.revision === null ? 'Check the index library before reviewing setup.' : ''}
         </p>
-        <button type="submit" disabled={!ready}>
+        <button ref={reviewControl} type="submit" disabled={!ready || draft.phase === 'pending'}>
           Review setup
         </button>
       </form>
+      <details hidden={reviewing}><summary>Check local models</summary>
+        <button type="button" class="secondary" onClick={() => void runModels('models.catalog', { model_catalog: {} })}>Read model catalog</button>
+        <Outcome state={models} description={{
+          title: 'Local models', pending: 'Checking local models…',
+          success: () => ({ title: 'Local model information is available', status: 'Open Local scoring status to review models used for scoring.' }),
+        }} />
+      </details>
       {picking !== null ? (
         <FolderPicker
           title={
@@ -1123,13 +1063,15 @@ function SetupIndex(props: {
           }}
         />
       ) : null}
-      {draftValue !== null ? <DraftSummary draft={draftValue} /> : null}
       {refusal !== undefined ? <p class="error">{refusal}</p> : null}
-      <Outcome state={draft} />
+      {!reviewing && <Outcome state={draft} description={{
+        title: 'Review the folder', pending: 'Checking the folder…',
+        success: () => ({ title: 'Folder reviewed', status: 'Review the folder again to make a change.' }),
+      }} />}
       {result !== null && token === null ? (
-        <p class="error">The service answered without a review token, so this setup cannot be applied here.</p>
+        <p class="error">AIRK could not prepare this folder. Check the folder and review again.</p>
       ) : null}
-      {draftValue !== null && token !== null ? (
+      {reviewing ? (
         <ApplySetup
           key={token}
           token={token}
@@ -1138,8 +1080,11 @@ function SetupIndex(props: {
           onActivity={props.onActivity}
           onIndex={props.onIndex}
           onReviewAgain={review}
+          onCancel={() => setCancelled(true)}
+          onChooseFolder={() => { setCancelled(true); setPicking('primary'); }}
         />
       ) : null}
+      {reviewing && ui.TechnicalDetails({ filename: 'airk-folder-review.json', value: draftValue })}
     </>
   );
 }
@@ -1214,7 +1159,7 @@ function AddMember(props: {
             {props.indexes
               .filter((item) => item.kind === 'index' && item.value.tombstone !== true)
               .map((item) => (
-                <option value={text(item.value.id)}>{`${text(item.value.name)} (${text(item.value.id)})`}</option>
+                <option value={text(item.value.id)}>{str(item.value.name) ?? 'Unnamed index'}</option>
               ))}
           </select>
         </label>
@@ -1287,7 +1232,7 @@ function SetDetail(props: {
   }, [revision, d?.namespace]);
   const name = project !== null ? text(project.name) : null;
   return (
-    <Panel title={`Index set ${name ?? props.id}`}>
+    <Panel title={name ? `Index set · ${name}` : 'Selected index set'}>
       <div class="row">
         <button type="button" class="secondary" onClick={load}>
           Reload details
@@ -1315,6 +1260,7 @@ function SetDetail(props: {
               })
             }
             empty="No member indexes."
+            displayName={member => str(props.indexes.find(row => row.value.id === member.value.index_id)?.value.name) ?? 'Index name unavailable'}
             actions={(member) => (
               <>
                 <button type="button" class="small" onClick={() => props.onOpenIndex(text(member.value.index_id))}>
@@ -2042,9 +1988,9 @@ function IndexDetail(props: {
   }, [d, loaded, statusReload]);
   const name = index !== null ? text(index.name) : null;
   return (
-    <Panel title={`Index ${name ?? props.id}`}>
+    <Panel title={name ? `Selected index · ${name}` : 'Selected index'}>
       {props.onUseScope && index !== null && index.tombstone !== true && <button type="button" class="secondary"
-        onClick={() => props.onUseScope?.(props.id)}>Use in this window…</button>}
+        onClick={() => props.onUseScope?.(props.id)}>Open Workbench</button>}
       {index !== null && <div class="actions" aria-label="Index details views">
         {([['overview', 'Overview'], ['sources', 'Sources'], ['access', 'Access'], ['settings', 'Settings'],
           ['progress', 'Progress'], ['maintenance', 'Maintenance']] as const).map(([id, label]) =>
@@ -2060,7 +2006,7 @@ function IndexDetail(props: {
       {d !== null && d.item === null ? <p class="error">This index does not exist at this revision.</p> : null}
       {item !== null && section === 'overview' ? (
         <ul class="items">
-          <ItemView item={item} status={index !== null && index.tombstone !== true ? <IndexStatusFacts id={props.id} project={text(rec(index.backing)?.binding)} statuses={props.statuses} /> : null} />
+          <ItemView item={item} status={index !== null && index.tombstone !== true ? <IndexStatusFacts id={props.id} name={name ?? 'this folder'} project={text(rec(index.backing)?.binding)} statuses={props.statuses} /> : null} />
         </ul>
       ) : null}
       <Outcome state={detail} />
@@ -2148,7 +2094,9 @@ function IndexDetail(props: {
 // ---------------------------------------------------------------------------
 // The page.
 
-export function IndexLibrary(props: { params: URLSearchParams; seq: number; onActivity: () => void; onOpenItem?(selection?: { index?: string; set?: string }): void; onUseScope?(id: string): void }): JSX.Element {
+export function IndexLibrary(props: { params: URLSearchParams; seq: number; onActivity: () => void;
+  onOpenItem?(selection?: { index?: string; set?: string }): void; onUseScope?(id: string): void; onSetupGuide?(): void;
+  readIndexStatus?(id: string): Promise<CallResult> }): JSX.Element {
   const session = currentSession();
   const sessionScope = useRef({ session, generation: 0 });
   if (sessionScope.current.session !== session) sessionScope.current = { session, generation: sessionScope.current.generation + 1 };
@@ -2183,7 +2131,7 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
     }
     return [...listed];
   }, [indexItems, currentRows, detailTarget, session, reload, openIndex, namespace, pageVisible, view]);
-  const statuses = useIndexStatuses(statusIds, session, reload);
+  const statuses = useIndexStatuses(statusIds, session, reload, props.readIndexStatus ?? observeBrowserIndexStatus);
 
   useEffect(() => {
     const index = props.params.get('index');
@@ -2217,7 +2165,7 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
   return (
     <>
       <div class="actions" aria-label="Index library views">
-        {([['indexes', 'Indexes'], ['create', 'Create an index'], ['sets', 'Index sets']] as const).map(([id, label]) =>
+        {([['indexes', 'Indexes'], ['create', 'Add a folder'], ['sets', 'Index sets']] as const).map(([id, label]) =>
           <button type="button" class={view === id ? '' : 'secondary'} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
       </div>
       <div hidden={view !== 'indexes'}>
@@ -2229,14 +2177,11 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
           onItems={(items, complete, header) => {
             if (header !== undefined) setIndexRows({ session, reload, header, items, complete });
           }}
-          empty="No indexes yet. Set one up below."
-          status={(item) => item.kind === 'index' && item.value.tombstone !== true
-            ? <IndexStatusFacts id={text(item.value.id)} project={text(rec(item.value.backing)?.binding)} statuses={statuses} /> : null}
-          actions={(item) => (
-            <button type="button" class="small" onClick={() => openItem('index', text(item.value.id))}>
-              Open
-            </button>
-          )}
+          empty="Add your first folder"
+          statuses={statuses}
+          openIndex={id => openItem('index', id)}
+          onEmptyAction={() => setView('create')}
+          onSetupGuide={props.onSetupGuide}
         />
       </Panel>
       {openIndex !== null ? (
@@ -2254,8 +2199,7 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
       ) : null}
       </div>
       <div hidden={view !== 'create'}>
-      <Panel title="Set up an index">
-        <SetupModelCatalog />
+      <Panel title="Add a folder">
         <SetupIndex
           revision={revision}
           root={props.params.get('root')}

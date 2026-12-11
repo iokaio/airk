@@ -303,7 +303,7 @@ test('actual Outcome explains unknown recovery without completed progress and re
 
 for (const [name, component, props, operation, label] of [
   ['catalog', 'ApplyCatalog', { token, staged: { request: { independent: true }, previewDigest: '03'.repeat(32) }, confirm: null, label: 'Apply', onReviewAgain() {}, onApplied() { assert.fail('unknown catalog apply progressed'); } }, 'catalog.apply', 'Apply'],
-  ['setup', 'ApplySetup', { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {} }, 'catalog.index_setup_apply', 'Create index'],
+  ['setup', 'ApplySetup', { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {}, onCancel() {} }, 'catalog.index_setup_apply', 'Add folder'],
 ]) {
   test(`actual ${name} apply exposes original receipt for every typed unknown and never treats it accepted`, async () => {
     for (const code of recoveryCases.unknown_codes) {
@@ -316,7 +316,10 @@ for (const [name, component, props, operation, label] of [
         tree = f.render(actual[component], props);
         const receiptOperation = name === 'setup' ? 'catalog.index_setup_receipt' : 'catalog.receipt';
         f.queue(receiptOperation, succeeded(receiptOperation, { complete: 'receipt' }));
-        click(tree, 'Read receipt');
+        const controls = name === 'setup'
+          ? actual.Outcome(nodes(tree).find(node => node?.type === actual.Outcome && node.props.state.phase === 'done').props)
+          : tree;
+        click(controls, 'Check original request');
         await f.idle();
         assert.equal(f.calls.length, 2, code);
         assert.equal(f.calls[1].operation, receiptOperation);
@@ -329,7 +332,7 @@ for (const [name, component, props, operation, label] of [
 
 test('setup Apply displays definitive refusal reasons', async () => {
   for (const [code, reason, native] of [
-    ['index_name_conflict', new RegExp(`Index ${indexId} already uses this name`),
+    ['index_name_conflict', /An existing index already uses this name/,
       { status: 'catalog_index_name_conflict', code: 'index_name_conflict', index_id: indexId }],
     ['index_setup_already_registered', /storage is already registered/],
     ['catalog_revision_changed', /library changed after review/],
@@ -339,11 +342,11 @@ test('setup Apply displays definitive refusal reasons', async () => {
     try {
       const props = { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {} };
       f.queue('catalog.index_setup_apply', failed(code, { status: 409, native }));
-      click(f.render(actual.ApplySetup, props), 'Create index');
+      click(f.render(actual.ApplySetup, props), 'Add folder');
       await f.idle();
       const tree = f.render(actual.ApplySetup, props);
       assert.match(text(tree), reason);
-      assert.doesNotMatch(text(tree), /Read receipt|was accepted/);
+      assert.doesNotMatch(text(tree), /Check original request|was accepted/);
       assert.equal(f.calls.length, 1);
     } finally { f.close(); }
   }
@@ -417,12 +420,15 @@ test('actual accepted/completed controls preserve success progression and ordina
     const f = host();
     try {
       const props = { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {} };
-      f.queue('catalog.index_setup_apply', succeeded('catalog.index_setup_apply', native));
-      click(f.render(actual.ApplySetup, props), 'Create index');
+      const reply = succeeded('catalog.index_setup_apply', native);
+      reply.body.request = { nonce: token, state: name === 'job_accepted' ? 'accepted' : 'completed' };
+      f.queue('catalog.index_setup_apply', reply);
+      click(f.render(actual.ApplySetup, props), 'Add folder');
       await f.idle();
       const tree = f.render(actual.ApplySetup, props);
-      assert.match(text(tree), /was accepted/);
-      assert.ok(button(tree, 'Read receipt'));
+      const visible = actual.Outcome(nodes(tree).find(node => node?.type === actual.Outcome && node.props.state.phase === 'done').props);
+      assert.match(text(visible), name === 'job_accepted' ? /Indexing request accepted/ : /Folder added/);
+      assert.ok(button(tree, 'Check original request'));
     } finally { f.close(); }
   }
 });

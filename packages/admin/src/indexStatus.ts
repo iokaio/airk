@@ -7,7 +7,8 @@
 // remembered or guessed here: a reply that reports no index yields no
 // numbers, only its state and the reason given.
 import type { CallResult } from './api';
-import { nativeReadRefusal, vectorEngineRefusal } from '../../ui/src/workbench/search';
+import { vectorEngineRefusal } from '../../ui/src/workbench/search';
+import { presentError } from '../../ui/src/errorCatalog';
 import { semanticExplanation, statusSummary } from '../../vscode/src/explorerStatus';
 
 export type IndexReadiness = 'ready' | 'indexing' | 'attention' | 'failed' | 'starting' | 'unavailable';
@@ -53,36 +54,35 @@ export function statusBody(reply: CallResult): Rec | null {
   return tool !== null && tool.isError === false ? rec(tool.structuredContent) : null;
 }
 
+function statusFailure(code: string | null | undefined, retryable: boolean, errorClass?: string): string {
+  const presentation = presentError({ code: code ?? undefined, retryable, class: errorClass }, {
+    action: 'the index status read', target: 'the selected index', dispatch: 'read',
+  });
+  return `${presentation.message} ${presentation.nextStep}`;
+}
+
 function refusalReason(reply: CallResult): IndexStatusView {
   switch (reply.kind) {
     case 'no_session':
-      return unavailable('This view has no browser session for the status read. Run airk index status.', false);
+      return unavailable('Reconnect to AIRK Service to check this index.', false);
     case 'transport':
-      return unavailable(reply.status === null
-        ? 'The service did not answer the status read.'
-        : `The status reply could not be read (HTTP ${reply.status}).`, true);
+      return unavailable('AIRK Service did not return index status. Check the service, then try again.', true);
     case 'failed': {
       const error = reply.envelope.error;
       const native = rec(error.native);
       const migration = vectorEngineRefusal(native?.error ?? native);
       if (migration) return { ...unavailable(migration, false), reindexRequired: true };
-      const refusal = nativeReadRefusal(native?.error ?? native);
-      if (refusal) return unavailable(refusal, error.retryable);
-      return unavailable(`The status read was refused: ${error.code}${error.retryable ? ' (retryable)' : ''}.`, error.retryable);
+      return unavailable(statusFailure(str(rec(native?.error ?? native)?.code) ?? error.code, error.retryable, error.class), error.retryable);
     }
     case 'ok': {
       const native = rec(reply.envelope.result);
       const tool = native?.status === 'tool_result' ? rec(native.result) : null;
-      if (tool === null) return unavailable(`The service answered ${str(native?.status) ?? 'an unrecognized result'} instead of a status.`, false);
+      if (tool === null) return unavailable('AIRK Service did not report index status. Check the service, then try again.', false);
       const error = rec(rec(tool.structuredContent)?.error);
       const migration = vectorEngineRefusal(error);
       if (migration) return { ...unavailable(migration, false), reindexRequired: true };
-      const refusal = nativeReadRefusal(error);
-      if (refusal) return unavailable(refusal, error?.retryable === true);
       const code = str(error?.code) ?? str(rec(tool.structuredContent)?.code);
-      return unavailable(code !== null
-        ? `The status read was refused: ${code}${error?.retryable === true ? ' (retryable)' : ''}.`
-        : 'The status tool reported an error without a status.', error?.retryable === true);
+      return unavailable(statusFailure(code, error?.retryable === true, str(error?.class) ?? undefined), error?.retryable === true);
     }
   }
 }
@@ -95,16 +95,15 @@ export function indexStatusView(reply: CallResult): IndexStatusView {
   const indexError = rec(body.index_error);
   const migration = vectorEngineRefusal(indexError);
   if (migration) return { reindexRequired: true, readiness: 'attention', reason: migration, files: null, semanticState: null, semantic: null, retryable: false };
-  const errorText = str(indexError?.message);
   if (status.indexState === 'unknown') {
     // Decision 84: a starting service has observed no index. No counts exist.
     if (status.indexError === 'service_starting') {
       return { readiness: 'starting', files: null, semanticState: null, semantic: null, retryable: true,
-        reason: errorText ?? 'The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.' };
+        reason: 'AIRK Service is starting. Check index status again shortly.' };
     }
     return unavailable(status.indexError !== undefined
-      ? `The status did not observe this index: ${status.indexError}${errorText !== null ? ` — ${errorText}` : ''}`
-      : 'The status did not report whether this index is available.', indexError?.retryable === true);
+      ? statusFailure(status.indexError, indexError?.retryable === true)
+      : 'The service did not report whether this index is ready.', indexError?.retryable === true);
   }
   const working = status.workJobState === 'running' || status.workJobState === 'pending'
     || status.freshness === 'running' || status.freshness === 'pending';
@@ -123,10 +122,11 @@ export function indexStatusView(reply: CallResult): IndexStatusView {
     if (working && status.freshness !== 'failed' && status.workJobState !== 'failed') {
       return { ...shared, readiness: 'indexing', retryable: true, reason: 'The first publication is not ready yet.' };
     }
-    const cause = status.indexError ?? (status.freshness === 'failed' || status.workJobState === 'failed' ? 'the latest indexing attempt failed' : null);
-    return cause !== null
-      ? { ...shared, readiness: 'failed', retryable: false, reason: `The index is not readable: ${cause}${errorText !== null ? ` — ${errorText}` : ''}` }
-      : { ...shared, readiness: 'attention', retryable: false, reason: 'The index has no readable publication and no indexing work is reported.' };
+    if (status.indexError !== undefined) return { ...shared, readiness: 'failed', retryable: false,
+      reason: statusFailure(status.indexError, indexError?.retryable === true) };
+    if (status.freshness === 'failed' || status.workJobState === 'failed') return { ...shared, readiness: 'failed', retryable: false,
+      reason: 'The latest indexing attempt failed. Check Jobs and logs for this folder.' };
+    return { ...shared, readiness: 'attention', retryable: false, reason: 'The index has no readable publication and no indexing work is reported.' };
   }
   if (status.workPaused === true) return { ...shared, readiness: 'attention', retryable: false, reason: 'Indexing is paused.' };
   if (status.freshness === 'failed') {
