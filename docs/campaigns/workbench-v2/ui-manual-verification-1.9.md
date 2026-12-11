@@ -93,7 +93,8 @@ These controls passed in two halves: against the real service and in their own U
 | 38 | Related code: describe a change | Use Related code, then Describe a change, and type a short description. | Related files are listed for that description. | |
 | 39 | Saved records: next page | In VS Code, list saved records when there are more than one page, then Load next page. | The next page loads. | |
 | 40 | Console: formatted details (F3) | In `airk workbench`, select a result or activity and press F3. | Readable details open, not raw JSON. | |
-| 41 | Console: more activity | In the console Run activity, load more activity and select an older entry. | Older events appear in order, and the selected entry opens. | |
+| 41 | Console: more activity | In the console Run activity, load more activity and select an older entry. | Older events appear in order, and the selected entry opens. | || 42 | Evidence: Retry after a failed read | In Workbench (browser and VS Code), start an evidence read, stop the AIRK service partway through, start it again, then press Retry. | A plain failure message appears, then Retry reads the evidence successfully. | |
+
 ## Upgrade and uninstall
 
 | # | Check | How | Expected | Result |
