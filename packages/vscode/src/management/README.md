@@ -17,7 +17,7 @@ node --test packages/vscode/out/test/management.test.js packages/vscode/out/test
 node --test packages/vscode/scripts/management-dom.test.mjs
 ```
 
-For visual review, set `AIRK_MANAGEMENT_CAPTURE_DIR` to an empty, checked directory before the DOM test. The capture helper takes Dark and Light images at panel and browser sizes from the compiled editor renderer. The fixture supplies deterministic native replies and leaves the installed service and user profiles untouched.
+For visual review, set `AIRK_MANAGEMENT_CAPTURE_DIR` to an empty, checked directory before the DOM test. The capture helper takes Dark and Light images at panel and browser sizes from the compiled editor renderer. The fixture supplies deterministic native replies and leaves the installed service and user profiles untouched. The same test checks each editor scene at a 600 px viewport in both palettes and reports navigation, actions, tabs, placeholders and selected values. Set `AIRK_MANAGEMENT_NARROW_CAPTURE_DIR` to an empty, checked directory to save the full narrow scenes.
 
 During the scheduled native capture slot, run `node packages/vscode/scripts/management-native-capture.cjs <Code.exe> <directory>` with `AIRK_MANAGEMENT_VISIBLE_CAPTURE=1`. Use an empty, checked destination under `temp/management-review` and a fresh extension compile. The fixture opens a private VS Code development profile for each palette and exercises the repair confirmation, the Save picker and the clipboard limit notification. It cancels the confirmation and picker, retains the full-window PNGs and closes both editor profiles.
 

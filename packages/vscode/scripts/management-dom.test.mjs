@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import test from 'node:test';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
@@ -24,6 +25,106 @@ window.acquireVsCodeApi = () => ({
   },
 });
 </script></head>`);
+
+const narrowWidth = 600;
+const narrowHeight = 900;
+
+function inspectNarrowManagement() {
+  const root = document.querySelector('.airk-management');
+  const main = root.querySelector('main');
+  const navigation = root.querySelector('#navigation');
+  const visible = node => Boolean(node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden');
+  const items = [...navigation.querySelectorAll('button')];
+  const failures = [];
+  const checked = { navigation: items.length, tabs: 0, placeholders: 0, selections: 0, actions: 0 };
+  const active = items.filter(node => node.getAttribute('aria-current') === 'page');
+  const back = items.find(node => node.getAttribute('aria-label') === 'Back to Workbench');
+  if (active.length !== 1 || !visible(active[0]) || !getComputedStyle(active[0]).boxShadow.includes('inset')) {
+    failures.push('The active destination is missing or unmarked');
+  }
+  if (!back || back.disabled || !visible(back)) failures.push('Back to Workbench is unavailable');
+  for (const button of items) {
+    const name = button.getAttribute('aria-label');
+    const label = button.querySelector('.mgmt-nav-label');
+    if (!name || (button.title !== name) || label?.textContent !== name || visible(label)
+      || !visible(button.querySelector('svg')) || button.scrollWidth > button.clientWidth + 1) {
+      failures.push('Navigation: ' + name);
+    }
+  }
+
+  const canvas = document.createElement('canvas').getContext('2d');
+  function fits(node, text, reserved = 0) {
+    const style = getComputedStyle(node);
+    canvas.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+    const width = node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - reserved;
+    return canvas.measureText(text).width <= width + 1;
+  }
+  for (const node of main.querySelectorAll('button, summary, a[href], input, select, textarea')) {
+    if (!visible(node)) continue;
+    const label = node.textContent.trim() || node.getAttribute('aria-label') || node.placeholder || node.name;
+    const bounds = node.getBoundingClientRect();
+    if (bounds.right > main.getBoundingClientRect().right + 1 || bounds.left < main.getBoundingClientRect().left - 1) {
+      failures.push('Control outside content: ' + label);
+    }
+    if (node.matches('button, summary, a[href]')) {
+      checked[node.hasAttribute('aria-pressed') ? 'tabs' : 'actions'] += 1;
+      if (node.clientWidth && (node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1)) {
+        failures.push('Action or tab: ' + label);
+      }
+    }
+    if (node.matches('input[placeholder], textarea[placeholder]') && !node.value) {
+      checked.placeholders += 1;
+      if (!fits(node, node.placeholder)) failures.push('Placeholder: ' + node.placeholder);
+    }
+    if (node.matches('select') && node.selectedOptions.length) {
+      checked.selections += 1;
+      const value = node.selectedOptions[0].textContent.trim();
+      if (!fits(node, value, 14)) failures.push('Selected value: ' + value);
+    }
+  }
+  if (window.innerWidth !== 600 || document.documentElement.scrollWidth > window.innerWidth + 1 || main.scrollWidth > main.clientWidth + 1) {
+    failures.push('Horizontal overflow: ' + JSON.stringify({ viewport: window.innerWidth,
+      document: document.documentElement.scrollWidth, main: main.scrollWidth, available: main.clientWidth }));
+  }
+  return { viewport: window.innerWidth, contentWidth: main.clientWidth, active: active[0]?.getAttribute('aria-label'),
+    returnsToWorkbench: Boolean(back && !back.disabled && visible(back)), checked, failures };
+}
+
+async function checkNarrowManagement(t, browser, scene, origin) {
+  const dir = process.env.AIRK_MANAGEMENT_NARROW_CAPTURE_DIR;
+  const scenes = process.env.AIRK_MANAGEMENT_CAPTURE_SCENES?.split(',');
+  const capture = dir && (!scenes || scenes.includes(scene));
+  const toggle = 'document.querySelector(".wk-title-bar [role=switch]")';
+  const appearance = 'document.body.dataset.airkAppearance';
+  const initial = await browser.evaluate(appearance);
+  const observations = [];
+  const paths = [];
+  async function setMode(mode) {
+    await browser.evaluate('if (' + appearance + ' !== ' + JSON.stringify(mode) + ') ' + toggle + '.click()');
+    await browser.observed(appearance + ' === ' + JSON.stringify(mode));
+  }
+  assert.equal(await browser.evaluate('location.origin'), origin);
+  try {
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: narrowWidth, height: narrowHeight, deviceScaleFactor: 1, mobile: false });
+    for (const mode of ['dark', 'light']) {
+      await setMode(mode);
+      await browser.evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(resolve)))');
+      const observation = await browser.evaluate('(' + inspectNarrowManagement.toString() + ')()');
+      observations.push({ mode, ...observation });
+      if (capture) {
+        const screenshot = await browser.call('Page.captureScreenshot', { format: 'png' });
+        const path = join(realpathSync(dir), scene + '-' + mode + '-narrow.png');
+        writeFileSync(path, Buffer.from(screenshot.data, 'base64'), { flag: 'wx' });
+        paths.push(path);
+      }
+    }
+  } finally {
+    await browser.call('Emulation.clearDeviceMetricsOverride');
+    await setMode(initial);
+  }
+  t.diagnostic(JSON.stringify({ narrowScene: scene, observations, screenshots: paths }));
+  return observations.flatMap(row => row.failures.map(failure => scene + ' / ' + row.mode + ' / ' + failure));
+}
 
 test('Management scoring exposes loading, unavailable, ready, and error states with closed technical details', {
   skip: browserAvailable ? false : 'The private headless browser is unavailable',
@@ -54,7 +155,9 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
   const page = 'document.querySelector("#shared-management")';
   const captureDirectory = process.env.AIRK_MANAGEMENT_CAPTURE_DIR;
   const captureScenes = process.env.AIRK_MANAGEMENT_CAPTURE_SCENES?.split(',');
+  const narrowFailures = [];
   async function captureScoring(scene) {
+    narrowFailures.push(...await checkNarrowManagement(t, browser, scene, origin));
     if (!captureDirectory || (captureScenes && !captureScenes.includes(scene))) return;
     assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").textContent'), 'Local scoring status');
     t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory: captureDirectory, scene }) }));
@@ -103,12 +206,23 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
   assert.equal(await browser.evaluate(page + '.querySelector(".airk-technical-details").open'), false);
   await captureScoring('editor-scoring-error');
 
-  assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").textContent'), 'Local scoring status');
-  await browser.evaluate('[...document.querySelectorAll("#navigation button")].find(button => button.textContent === "Back to Workbench").click()');
+  await browser.call('Emulation.setDeviceMetricsOverride', { width: 600, height: 900, deviceScaleFactor: 1, mobile: false });
+  await browser.observed('window.innerWidth === 600');
+  assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('#navigation button')].map(button => ({
+    label: button.getAttribute('aria-label'), tooltip: button.title,
+    compact: getComputedStyle(button.querySelector('.mgmt-nav-label')).display === 'none'
+      && button.querySelector('svg').getBoundingClientRect().width > 0,
+  }))`), [
+    'Indexes and sources', 'Jobs and logs', 'Service and recovery', 'Agents', 'Workspace switching',
+    'Record settings', 'Local scoring status', 'Back to Workbench', 'Help',
+  ].map(label => ({ label, tooltip: label, compact: true })), 'the 600 px rail shows icons and retains the complete destination names');
+  assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").getAttribute("aria-label")'), 'Local scoring status');
+  await browser.evaluate('document.querySelector(\'#navigation [aria-label="Back to Workbench"]\').click()');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
   await browser.evaluate('[...document.querySelectorAll("#navigation button")].find(button => button.textContent === "Help").click()');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-guides' });
   assert.equal(await browser.evaluate('document.querySelector("[placeholder*=Topic]")'), null);
+  assert.deepEqual(narrowFailures, [], 'all scoring states fit at 600 px');
 });
 
 test('Management mounts shared pages using scoped fixture responses and named controls', {
@@ -240,6 +354,7 @@ window.adminReply = function(message) {
     await browser.observed(expression + ' != null');
     await browser.evaluate(expression + '.click()');
   }
+  const narrowFailures = [];
   async function capture(scene, expandedTechnicalDetails = false) {
     if (!expandedTechnicalDetails) assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(index) + ')'), false);
     assert.equal(await browser.evaluate('!!document.querySelector("#navigation [aria-current=page]")'), true);
@@ -249,6 +364,7 @@ window.adminReply = function(message) {
       const other = button.parentElement.querySelector('button[aria-pressed=false].secondary');
       return !!other && getComputedStyle(button).backgroundColor !== getComputedStyle(other).backgroundColor;
     })`), true, 'the selected view must remain visually distinct without focus');
+    narrowFailures.push(...await checkNarrowManagement(t, browser, scene, origin));
     const directory = process.env.AIRK_MANAGEMENT_CAPTURE_DIR;
     const scenes = process.env.AIRK_MANAGEMENT_CAPTURE_SCENES?.split(',');
     if (directory && (!scenes || scenes.includes(scene))) t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory, scene }) }));
@@ -576,4 +692,5 @@ window.adminReply = function(message) {
       await capture('editor-add-folder-technical-details', true);
     }
   }
+  assert.deepEqual(narrowFailures, [], 'Management page states and controls fit at 600 px');
 });
