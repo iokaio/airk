@@ -29,6 +29,10 @@ exports.activate = context => {
     assert.ok(vscode.workspace.workspaceFolders?.some(folder => folder.uri.scheme === 'file'
         && realpathSync(folder.uri.fsPath).toLowerCase() === root.toLowerCase()), 'Open the fictional workspace before activating the fixture.');
     const runtime = realpathSync(join(__dirname, 'out'));
+    if (process.env.AIRK_HOST_REVIEW_WORKBENCH_FULL_ACCESS === 'true') {
+        require('./workbench-full-access.cjs').activate(context, runtime);
+        return;
+    }
     const { registerImpactManagement, IMPACT_COMMAND } = require(join(runtime, 'management/impact/impact'));
     const { manageWorkbenchRecipes } = require(join(runtime, 'workbenchRecipes'));
     const { SplitExtension } = require(join(runtime, 'serviceExtension'));

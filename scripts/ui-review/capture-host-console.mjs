@@ -12,8 +12,9 @@ import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJo
 
 const [executable, directory, selection] = process.argv.slice(2);
 assert.ok(executable && path.isAbsolute(executable) && directory);
-assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only', '--import-only', '--audit-only', '--management-audit', '--management-activity'].includes(selection));
+assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only', '--import-only', '--audit-only', '--management-audit', '--management-activity', '--workbench-full-access'].includes(selection));
 const managementAudit = selection === '--management-audit' || selection === '--management-activity';
+const fullAccessReview = selection === '--workbench-full-access';
 if (selection) assert.match(process.env.AIRK_HOST_REVIEW_SID ?? '', /^S-1-5-21-\d+-\d+-\d+-\d+$/);
 const code = await realpath(executable);
 assert.equal(path.basename(code).toLowerCase(), 'code.exe');
@@ -26,7 +27,7 @@ const fixtureSource = fileURLToPath(new URL('./host-console-fixture', import.met
 const extension = fileURLToPath(new URL('../../packages/vscode/', import.meta.url));
 const fixture = path.join(output, 'fixture-extension');
 await cp(fixtureSource, fixture, { recursive: true, force: false, errorOnExist: true });
-if (managementAudit) {
+if (managementAudit || fullAccessReview) {
     // The editor driver only admits webviews belonging to the AIRK identity prefix.
     const manifest = path.join(fixture, 'package.json');
     const value = JSON.parse(await readFile(manifest, 'utf8'));
@@ -65,7 +66,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         '--disable-extension', 'vscode.github-authentication', '--disable-extension', 'vscode.microsoft-authentication',
         '--disable-updates', '--disable-telemetry', '--skip-welcome', '--skip-release-notes', '--folder-uri', pathToFileURL(workspace).href];
     const environment = uiHelpers.privateEditorEnvironment();
-    if (managementAudit) {
+    if (managementAudit || fullAccessReview) {
         const agentHome = path.join(parent, 'agent-home');
         Object.assign(environment, uiHelpers.privateClientEnvironment(environment, agentHome));
         environment.COPILOT_HOME = path.join(agentHome, '.copilot');
@@ -79,6 +80,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         AIRK_HOST_REVIEW_WORKSPACE: workspace, AIRK_HOST_REVIEW_SAVE_ONLY: String(selection === '--save-only'),
         AIRK_HOST_REVIEW_AUDIT: String(selection === '--audit-only'),
         AIRK_HOST_REVIEW_MANAGEMENT_AUDIT: String(managementAudit),
+        AIRK_HOST_REVIEW_WORKBENCH_FULL_ACCESS: String(fullAccessReview),
     });
     for (const key of Object.keys(process.env)) {
         if (key.toUpperCase().startsWith('VSCODE_') || key === 'ELECTRON_RUN_AS_NODE' || key === 'NODE_COMPILE_CACHE') delete process.env[key];
@@ -256,6 +258,18 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             }
         }
         const editorShell = '!!document.querySelector(".monaco-workbench")';
+        if (fullAccessReview) {
+            await command('Workbench Full Access');
+            const workbench = 'document.title === "AIRK Workbench" && !!document.querySelector(".wk-shell")';
+            const folder = 'C:\\Projects\\Coastal Atlas';
+            await until(async () => (await ui.document(workbench,
+                'document.querySelector(".wk-agent")?.innerText.includes(' + JSON.stringify(folder) + ')'))?.value,
+                'fictional intended write folder');
+            await shot('wb46-full-access-confirmation', modal, 'Full access lets the agent edit files');
+            await key('Escape', 27);
+            await until(() => evaluate('!(' + widget(modal) + ').includes("Full access lets the agent edit files")'),
+                'cancelled Full access acknowledgement');
+        }
         if (managementAudit) {
             const management = 'document.title === "AIRK Management"';
             const activity = '[...document.querySelectorAll("summary")].find(node => node.textContent.trim() === "Browse saved run activity")';
