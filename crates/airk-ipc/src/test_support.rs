@@ -36,7 +36,9 @@ impl PrivateTempDir {
 
     pub fn new_in(parent_path: &Path) -> Result<Self> {
         let parent = OpenedDirectory::open(parent_path)?;
-        crate::endpoint::require_fixture_parent(&parent)?;
+        crate::endpoint::require_fixture_parent(&parent).map_err(|error| {
+            anyhow::anyhow!("fixture parent {}: {error:#}", parent_path.display())
+        })?;
 
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
@@ -61,6 +63,10 @@ impl PrivateTempDir {
 }
 
 fn fixture_parent() -> Result<PathBuf> {
+    #[cfg(windows)]
+    if let Some(parent) = env::var_os("AIRK_PRIVATE_CENSUS_BASE") {
+        return Ok(PathBuf::from(parent));
+    }
     #[cfg(target_os = "macos")]
     {
         // Hosted checkouts and the user's home can have ACLs. The per-user

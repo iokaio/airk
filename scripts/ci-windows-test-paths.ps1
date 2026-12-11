@@ -44,8 +44,9 @@ function New-PrivateTestDirectory([string] $Path) {
     $directory.FullName
 }
 
-# RUNNER_TEMP is scoped to this job. Keep fixture paths short and readable in test output.
-$scratch = New-PrivateTestDirectory (Join-Path $env:RUNNER_TEMP 'airk-test')
+# Native fixtures also check every ancestor. The hosted workspace and RUNNER_TEMP
+# share the agent drive's ancestry, even when their leaf ACLs are protected.
+$scratch = New-PrivateTestDirectory (Join-Path $env:LOCALAPPDATA 'airk-test')
 $target = New-PrivateTestDirectory (Join-Path $env:GITHUB_WORKSPACE 'target')
 
 Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Value @(
