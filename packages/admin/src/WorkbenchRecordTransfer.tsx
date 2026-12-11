@@ -8,12 +8,13 @@ import { RECORD_CLASSES, type KnownSpace } from './recordBrowser';
 import { recordId } from './browserRoutes';
 import { searchBody } from './SearchScreen';
 import { array, fields, string } from '../../ui/src/workbench/search';
+import { withheldCitationOrdinals } from '../../ui/src/workbench/recipes';
 import { createNameResolver } from '../../ui/src/nameResolver';
 import { workbenchPresentation as ui, workbenchReadProblem } from './WorkbenchPresentation';
 
 const classes = RECORD_CLASSES;
 type TransferSelection = ReturnType<typeof projectSelection>;
-type TransferRow = { id: string; index_id: string; kind: string; snapshot: string; title: string; withheld: number };
+type TransferRow = { id: string; index_id: string; kind: string; snapshot: string; title: string; withheld: number[] };
 type Preview = { selection: TransferSelection; class: string; identity: string; rows: TransferRow[] };
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
@@ -60,7 +61,7 @@ export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): J
       const id = row.id, snapshot = row.snapshot, index_id = string(row.index_id), kind = string(row.kind);
       if (row.class !== className || !recordId(id) || !digest(snapshot) || !selection.index_ids.includes(index_id)
         || (kind !== 'record' && kind !== 'trail_event')) throw Error('The service returned an invalid record selection.');
-      const withheld = array(fields(row.citation_omission).citations).filter(citation => fields(citation).reason === 'outside_scope').length;
+      const withheld = withheldCitationOrdinals(row.citation_omission);
       return { id, index_id, kind, snapshot, title: string(row.title), withheld };
     });
     if (live.current) setPreview({ selection, class: className, identity, rows });
@@ -81,7 +82,7 @@ export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): J
       link.href = url;
       link.download = 'airk-record-' + (row.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'export') + '.json';
       link.click();
-      setNotice(row.withheld ? 'Downloaded with citation omissions.' : 'Downloaded the reviewed record.');
+      setNotice(row.withheld.length ? 'Downloaded with citation omissions.' : 'Downloaded the reviewed record.');
     } finally { URL.revokeObjectURL(url); }
   }
 
@@ -113,7 +114,10 @@ export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): J
         <h3>{selected.title || label}</h3>
         <dl class="wb-transfer-facts"><dt>Class</dt><dd>{label}</dd><dt>Source folder</dt><dd>{folder(selected)}</dd>
           <dt>Destination</dt><dd>Browser downloads</dd><dt>Records</dt><dd>1</dd>
-          <dt>Citations omitted</dt><dd>{selected.withheld}{selected.withheld ? ' outside the selected folders' : ''}</dd></dl>
+          <dt>Citations omitted</dt><dd>{selected.withheld.length}{selected.withheld.length ? ' outside the selected folders' : ''}</dd></dl>
+        {selected.withheld.length > 0 && <ul aria-label="Citations excluded from the download">
+          {selected.withheld.map(ordinal => <li key={ordinal}>Citation {ordinal} · Outside the selected folders</li>)}
+        </ul>}
         <button type="button" disabled={busy} onClick={() => void run(() => download(selected, preview))}>Download record</button>
       </section> : ui.EmptyState({ title: 'Choose a record to review its download.' })}
     </div> : ui.EmptyState({ title: 'No records in this class are available for transfer.' }))}

@@ -198,3 +198,93 @@ The installed reconnect and publication test keeps its command transcript in the
 The ignored `console_send_after_delayed_post_claim_observation` diagnostic exercises the same scenario and keeps the same success assertion. The Rust fixture passes the PID of its owned I4 service to the Python observer. The observer verifies its executable and state root, pauses the service during the post-claim status read and resumes it as soon as the broker finishes that read. The resulting turn must launch with a “could not verify” warning and the exact frozen bytes. The observer writes the timing to `controlled-read.json`. Run this selector explicitly with its matching debug I4 example.
 
 For the light terminal comparison, select console board T03 alone and set `AIRK_UI_REVIEW_LIGHT_PREVIEW=1`. The driver verifies black text on a bright white background in its private ConPTY before starting AIRK. The observer checks the light canvas, panel and active tab in the emitted colors at each width. Board T05 starts with child admission off. Its explicitly confirmed local turn then starts two fixture children, selects the one waiting for approval, and denies its proposed edit after capturing the roster.
+
+## Workbench control verification
+
+The ignored `combined_reads::ui_review::capture_ui_review` case owns a live I4
+service, seeded project and one-time Admin entry. Use the hash-verified debug
+runner and private client copy. Supply an approved disposable source-scratch
+directory as `TEMP`, `TMP` and `AIRK_PRIVATE_CENSUS_BASE`. Use the
+fixture hook as a Node preload and set these variables for the runner:
+
+- `AIRK_TEST_UI_NODE` and `AIRK_TEST_I4_AIRKCTL` identify the verified executables.
+- `AIRK_UI_REVIEW_DRIVER` identifies the absolute path to
+  `verify-workbench-browser.mjs` or `verify-workbench-editor.mjs`.
+- `AIRK_VERIFY_CLIENT_SHA256` and `AIRK_VERIFY_SERVICE_SHA256` identify the
+  independently verified native pair.
+- `AIRK_WORKBENCH_BROWSER_RECEIPT` or `AIRK_WORKBENCH_EDITOR_RECEIPT`
+  identifies a fresh checked JSON output outside the disposable fixture.
+- `AIRK_VERIFY_CODE` identifies the Code executable for the editor driver.
+
+Run the test executable with
+`--exact combined_reads::ui_review::capture_ui_review --ignored --nocapture`.
+The browser driver operates a headless Chromium profile and compares rendered
+values with the real responses captured by DevTools. The editor driver starts
+a private Code profile and loads the compiled Workbench in an isolated
+development extension. It binds to the fixture's native CLI, publishes the
+admitted scope to the renderer and drives the editor's own export dialogs.
+The editor driver cancels delivery so the run leaves the desktop clipboard
+unchanged. Close and verify the process trees and remove the disposable
+source-scratch child after each runner exits.
+
+The browser verifier supplies freshly built branch assets at the service
+origin through DevTools. It substitutes only the HTML shell and its exact
+script and stylesheet URLs. The original Content Security Policy and
+session cookie flow stay in place. All API responses come directly from the
+private service. Set `AIRK_VERIFY_ASSET_COMMIT` to the clean product source
+revision. The receipt records that revision, each asset hash, and the
+SHA-256 of the sorted JSON asset-hash inventory. To include full-page
+captures of the live Workflow guide outcome, set
+`AIRK_WORKBENCH_GUIDE_CAPTURE_DIRECTORY` to a new checked directory.
+
+For deterministic agent verification, set `AIRK_VERIFY_OWNER_PEER` and
+`AIRK_VERIFY_OWNER_SHA256` to the verified matching
+`cargo test -p airkctl --lib --no-run --features test-support` binary.
+The editor also needs `AIRK_VERIFY_RUNNER` and
+`AIRK_VERIFY_RUNNER_SHA256` for the matching `combined_reads` executable.
+The peer implements the local test client and starts no real agent CLI.
+Use `verify-workbench-owner.mjs` with `AIRK_WORKBENCH_OWNER_RECEIPT` for the
+headless editor-owner reproduction. Set `AIRK_VERIFY_PREFERENCE_ONLY=1`
+to exercise the editor host's Save and Clear handlers through its private
+permission owner without starting an agent turn. The fixture frame adapter removes only
+the runner's native recording diagnostic from its shared stderr stream and
+preserves the bytes of every frame. Exercise it with
+`node --test scripts/ui-review/verify-workbench-fixture-frames.test.mjs`.
+
+Set `AIRK_WORKBENCH_SWEEP` to a comma-separated list of `navigation`,
+`search`, `tree`, `recipes`, and `evidence` to run control journeys together
+in the same isolated service. The browser and private Code verifiers record
+individual outcomes. For the Code recipe journey, set
+`AIRK_WORKBENCH_EDITOR_RECIPE_SEED_RECEIPT` to a fresh checked sibling of the
+editor receipt and set `AIRK_VERIFY_ASSET_COMMIT` for the headless recipe seed.
+The tree and evidence sweeps index 104 disposable files through the verified
+private `airk` executable and pause the fixture index after publication.
+The Code profile redirects each agent configuration home under its owned
+scratch folder before opening the window. The browser and headless owner
+drivers use the same child-only profile variables and verify every
+resolved home before spawning the deterministic peer.
+
+For the headless workspace diagnosis, select
+`verify-workbench-scope.mjs` with the same native launcher and use
+`AIRK_SCOPE_PROBE_RECEIPT` for the checked JSON output. It exercises
+project-only, project plus folder, and folder-only scope requests against the
+same service. It compares the verified grant with the project tree and a
+native read of the fictional Evidence passage. The browser `recipes,recipe-details`
+sweep also replays retained folder filters, executes a saved API workflow and
+reviews, cancels and confirms removal of a disposable saved search.
+
+Set `AIRK_VERIFY_FINAL_CONTROLS=1` for the final native delivery, review
+decision and editing-preference sweep. It checks the complete native
+export and writes the Code files under the checked fixture directory.
+The browser also seeds 52 scoped decisions to exercise the continuation.
+The deterministic peer does not send a tool permission request, launch
+sub-agents or provide a vendor-backed Help chat.
+
+For opt-in physical clipboard verification, the guarded Windows launcher
+dot-sources `workbench-clipboard.ps1`. Call `Start-AirkFixtureClipboard`
+before the fixture and set `AIRK_VERIFY_DESKTOP_CLIPBOARD=1` only if it
+returns an enabled snapshot. In the launcher's cleanup, call
+`Restore-AirkFixtureClipboard` with that snapshot, the checked JSON receipt
+and the exact owned scratch root. The driver compares delivery to the native
+export without logging the user's prior clipboard, and the launcher
+restores plain text only if it still sees the fixture export.

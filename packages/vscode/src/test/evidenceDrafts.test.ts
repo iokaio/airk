@@ -6,7 +6,13 @@ import { evidenceTaskRequest } from '../workbench/evidenceReads';
 test('evidence fields produce the existing scoped requests and reject invalid fields', () => {
     const index = 'idx_' + '2'.repeat(32);
     assert.deepEqual(evidenceTaskRequest('airk_search', { query: 'shoreline' }, ''), {
-        tool: 'airk_search', arguments: { query: 'shoreline', mode: 'hybrid', language: '', path_prefix: '', limit: 32 },
+        tool: 'airk_search', arguments: { query: 'shoreline', limit: 32 },
+    });
+    assert.deepEqual(evidenceTaskRequest('airk_search', { query: 'shoreline', path_prefix: 'guide/' }, index), {
+        tool: 'airk_search', arguments: { query: 'shoreline', limit: 32, path_prefix: 'guide/', index_ids: [index] },
+    });
+    assert.deepEqual(evidenceTaskRequest('airk_symbols', { name: 'Harbor', path_prefix: '  ' }, index), {
+        tool: 'airk_symbols', arguments: { name: 'Harbor', limit: 50, index_ids: [index] },
     });
     assert.deepEqual(evidenceTaskRequest('airk_read_file', { path: 'notes.md', start_line: '2', end_line: '5' }, index), {
         tool: 'airk_read_file', arguments: { path: 'notes.md', start_line: 2, end_line: 5, index_ids: [index] },

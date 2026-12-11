@@ -140,7 +140,9 @@ function loadWithVscode(stub: any) {
         delete require.cache[require.resolve('../workbench/index')];
         delete require.cache[require.resolve('../workbench/panel')];
         delete require.cache[require.resolve('../workbench/export')];
-        return { api: require('../workbench/index'), panelApi: require('../workbench/panel'), exportApi: require('../workbench/export') };
+        delete require.cache[require.resolve('../workbenchRecipes')];
+        return { api: require('../workbench/index'), panelApi: require('../workbench/panel'), exportApi: require('../workbench/export'),
+            recipesApi: require('../workbenchRecipes') as typeof import('../workbenchRecipes') };
     } finally { loader._load = original; }
 }
 function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
@@ -148,10 +150,15 @@ function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
     const signals: AbortSignal[] = [];
     let receive: ((value: unknown) => void) | undefined;
     let disposePanel: (() => void) | undefined;
+    let changeVisibility: ((visible: boolean) => void) | undefined;
     const panels: any[] = [];
     const workspaceRoot = path.resolve('/workspace');
     const panel = () => ({ webview: { html: '', postMessage: async (value: unknown) => { posted.push(structuredClone(value)); return true; }, onDidReceiveMessage: (listener: (value: unknown) => void) => { receive = listener; return new Disposable(); } },
-        onDidDispose: (listener: () => void) => { disposePanel = listener; return new Disposable(); }, onDidChangeViewState: () => new Disposable(), reveal: () => {}, dispose: () => {} });
+        onDidDispose: (listener: () => void) => { disposePanel = listener; return new Disposable(); },
+        onDidChangeViewState: (listener: (event: { webviewPanel: { visible: boolean } }) => void) => {
+            changeVisibility = visible => listener({ webviewPanel: { visible } });
+            return new Disposable();
+        }, reveal: () => {}, dispose: () => {} });
     const uri = (fsPath: string) => ({ fsPath, scheme: 'file', toString: () => 'file:' + fsPath.replaceAll('\\', '/') });
     const stub = {
         FileType: { Directory: 2, SymbolicLink: 64 },
@@ -205,7 +212,7 @@ function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
         automaticIndex: (): { id: string; name: string; root: string } | undefined => undefined, readRoute: () => undefined, loadChoices: async () => {}, readIndexSets: async () => {}, refused: () => {}, searchScopeSummary: () => ({ active: true, scopeIdentity: selectedScope.selection.scope_identity, catalogRevision: 1, indexIds, projectIds: selectedScope.project_ids }), retryScope: () => ({ window_scope_selection: { index_ids: [...indexIds], project_ids: [...selectedScope.project_ids] }, scope_identity: selectedScope.selection.scope_identity }), observeSelectedScope: (value: unknown) => { if (value) observedScope = structuredClone(value); }, selectedScopeObservation: () => structuredClone(observedScope), searchScopeChoices: () => ({ ...choices, indexSets: Object.fromEntries(roots.map((root: { id: string }) => [root.id, ['prj_' + root.id.slice(-32)]])) }) } };
     const context = { extensionUri: uri('/extension'), subscriptions: [] };
     return { stub, commands, posted, panels, invocations, signals, session, host, context, send: (value: unknown) => receive?.(value),
-        disposePanel: () => disposePanel?.() };
+        disposePanel: () => disposePanel?.(), changeVisibility: (visible: boolean) => changeVisibility?.(visible) };
 }
 
 test('tree search sends exact native node filters and refuses foreign hits before follow-up reads', async () => {
@@ -281,6 +288,82 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     ]);
     assert.ok(state.missing.some((row: any) => row.name === 'payments'), 'unindexed fixture child remains explicit');
     owned.dispose();
+});
+
+test('editor recipe paging reads the exact native request and keeps full-text records out of the picker', async () => {
+    const f = vscodeFixture();
+    const index = 'idx_' + '12'.repeat(16), project = 'prj_' + '34'.repeat(16);
+    const namespace = '78'.repeat(16), root = 'src_' + 'ab'.repeat(16);
+    const windowScope = { retryScope: () => ({ scope_identity: 'aa'.repeat(32),
+        window_scope_selection: { namespace, expected_catalog_revision: 2, index_ids: [index], project_ids: [project] } }),
+        searchScopeSummary: () => ({ automatic: false }) };
+    let pages = 0;
+    const args: unknown[] = [];
+    const titles: string[] = [];
+    Object.assign(f.stub.window, {
+        async showQuickPick(choices: readonly (string | { label: string })[], options: { title: string; placeHolder: string }) {
+            titles.push(options.title);
+            if (options.title === 'Saved searches and workflow guides') return 'List saved recipes';
+            assert.ok(!JSON.stringify(choices).includes('retained query text'));
+            assert.equal(options.placeHolder, options.title === 'Saved recipes · page 2' ? '1 shown' : '1 shown · more available');
+            if (options.title === 'Saved recipes · page 1' && titles.length === 2) {
+                assert.deepEqual(choices.map(choice => typeof choice === 'string' ? choice : choice.label),
+                    ['Harbor search', 'Load more saved recipes']);
+                return choices[1];
+            }
+            if (options.title === 'Saved recipes · page 2') {
+                assert.deepEqual(choices.map(choice => typeof choice === 'string' ? choice : choice.label),
+                    ['Harbor guide', 'Previous page']);
+                return choices[1];
+            }
+            return undefined;
+        },
+    });
+    const { recipesApi } = loadWithVscode(f.stub);
+    const session = {
+        hello: { serviceInstance: 'owned-fixture' },
+        async control() {
+            return { status: 'catalog_page', page: { namespace, revision: 2, continuation: null,
+                items: [{ kind: 'membership', value: { index_id: index, project_id: project, scope: [
+                    { kind: 'subtree', source_root_id: root, path: '' },
+                ] } }] } };
+        },
+        async invoke(argv: string[]) {
+            assert.equal(argv[2], 'read_work');
+            args.push(JSON.parse(argv[4]));
+            pages++;
+            const later = pages === 2;
+            const body = { schema: 'airk.workbench.read-work-list/1', result: { project_id: project, index_id: index,
+                disclosure: 'full_text', next_cursor: later ? null : 'next-page', records: [{
+                    ref: { id: 'cd'.repeat(16), class: later ? 'reusable_read_plan' : 'saved_query' },
+                    record: { title: later ? 'Harbor guide' : 'Harbor search', full_text: 'retained query text' },
+                }],
+            } };
+            return { class: 'success', stdout: JSON.stringify({ structuredContent: body }) };
+        },
+    };
+    await recipesApi.manageWorkbenchRecipes({ session } as unknown as import('../airkctl').Airkctl,
+        { windowScope, trusted: () => true } as unknown as import('../airkctl/features/explorerHost').AirkctlExplorerHost,
+        () => true);
+    const expected = { view: 'list', project_id: project, classes: ['saved_query', 'reusable_read_plan'], limit: 32 };
+    assert.deepEqual(args, [expected, { ...expected, cursor: 'next-page' }, expected]);
+    assert.deepEqual(titles, ['Saved searches and workflow guides', 'Saved recipes · page 1', 'Saved recipes · page 2', 'Saved recipes · page 1']);
+});
+
+test('returning to Workbench republishes the current scoped state', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
+    try {
+        await panel.open('settlement date');
+        f.posted.length = 0;
+        f.changeVisibility(false);
+        assert.equal(f.posted.filter(message => message.type === 'state').length, 0);
+        f.changeVisibility(true);
+        const state = f.posted.find(message => message.type === 'state')?.state;
+        assert.equal(state?.query, 'settlement date');
+        assert.deepEqual(state?.scope?.project_ids, selectedScope.project_ids);
+        assert.ok(state?.results.length);
+    } finally { panel.dispose(); }
 });
 
 test('Workbench selection search reads the stored workspace scope without an active window grant', async () => {
@@ -623,6 +706,21 @@ test('opening a result keeps the dirty editor and the webview uses strict access
     assert.match(html, /<label for="prompt"/); assert.match(html, /aria-label="Outgoing prompt"/);
     assert.match(html, /id="sendContext"/);
     panel.dispose();
+});
+
+test('opening a native Windows citation matches an ordinary workspace URI', { skip: process.platform !== 'win32' }, async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine() {} } });
+    try {
+        await panel.open('settlement date');
+        const current = (panel as unknown as { state: { results: { id: string; root: string; relative: string }[] } }).state;
+        const result = current.results[0];
+        const expected = path.resolve(result.root, ...result.relative.split('/'));
+        result.root = path.toNamespacedPath(result.root);
+        assert.ok(result.root.startsWith('\\\\?\\'));
+        await panel.openResult(result.id);
+        assert.equal(f.posted.find(value => value?.options?.selection)?.opened.fsPath, expected);
+    } finally { panel.dispose(); }
 });
 
 test('opening a changed saved source retains the native receipt without navigating', async () => {
