@@ -47,27 +47,63 @@ def capture(client, control, source, project, index, session, directory, width, 
                 win32gui.SetForegroundWindow(hwnd)
             if win32gui.GetForegroundWindow() != hwnd or win32gui.GetWindowText(hwnd) != title:
                 raise RuntimeError("The screenshot would include a window outside the private conhost.")
-            _, _, right, bottom = win32gui.GetClientRect(hwnd)
-            first = win32gui.ClientToScreen(hwnd, (0, 0))
-            last = win32gui.ClientToScreen(hwnd, (right, bottom))
             stem = output / f"{number}-{theme}-{width}"
             screenshot = stem.with_suffix(".png")
             drawing = r"""
-Add-Type -AssemblyName System.Drawing.Common
-$area = $env:AIRK_SCREEN_RECT.Split(',') | ForEach-Object { [int]$_ }
-$size = [Drawing.Size]::new(($area[2] - $area[0]), ($area[3] - $area[1]))
+Add-Type -AssemblyName System.Drawing.Common, System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ReceiptWindow {
+    public struct Point {
+        public int X, Y;
+        public Point(int x, int y) { X=x; Y=y; }
+    }
+    public struct Rectangle { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rectangle bounds);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref Point point);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr child);
+}
+'@
+$window = [IntPtr]([long]$env:AIRK_SCREEN_WINDOW)
+if ([ReceiptWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) {
+    throw "Could not measure the private console in physical pixels."
+}
+if ([ReceiptWindow]::GetForegroundWindow() -ne $window) { throw "The private console is not in front." }
+$bounds = [ReceiptWindow+Rectangle]::new()
+$first = [ReceiptWindow+Point]::new(0,0)
+if (![ReceiptWindow]::GetClientRect($window,[ref]$bounds) -or
+    ![ReceiptWindow]::ClientToScreen($window,[ref]$first)) { throw "Private console bounds unavailable." }
+$last = [ReceiptWindow+Point]::new(($bounds.Right - 1), ($bounds.Bottom - 1))
+if (![ReceiptWindow]::ClientToScreen($window,[ref]$last)) { throw "Private console extent unavailable." }
+$size = [Drawing.Size]::new(($last.X - $first.X + 1), ($last.Y - $first.Y + 1))
+$origin = [Drawing.Point]::new($first.X,$first.Y)
+$area = [Drawing.Rectangle]::new($origin,$size)
+if (![System.Windows.Forms.Screen]::FromHandle($window).Bounds.Contains($area)) {
+    throw "Part of the private console is outside the monitor."
+}
+$corners = @($first, $last, [ReceiptWindow+Point]::new($first.X,$last.Y), [ReceiptWindow+Point]::new($last.X,$first.Y))
+foreach ($point in $corners) {
+    $owner = [ReceiptWindow]::WindowFromPoint($point)
+    if ($owner -ne $window -and ![ReceiptWindow]::IsChild($window,$owner)) {
+        throw "The requested crop includes another window."
+    }
+}
 $image = [Drawing.Bitmap]::new($size.Width, $size.Height)
 try {
     $graphics = [Drawing.Graphics]::FromImage($image)
-    try { $graphics.CopyFromScreen([Drawing.Point]::new($area[0],$area[1]), [Drawing.Point]::Empty, $size) }
+    try { $graphics.CopyFromScreen($origin, [Drawing.Point]::Empty, $size) }
     finally { $graphics.Dispose() }
+    if ([ReceiptWindow]::GetForegroundWindow() -ne $window) { throw "Foreground changed during capture." }
     $stream = [IO.File]::Open($env:AIRK_SCREEN_OUTPUT, [IO.FileMode]::CreateNew)
     try { $image.Save($stream,[Drawing.Imaging.ImageFormat]::Png) }
     finally { $stream.Dispose() }
 } finally { $image.Dispose() }
 """
-            capture_env = {**os.environ, "AIRK_SCREEN_RECT": ",".join(map(str, (*first, *last))),
-                           "AIRK_SCREEN_OUTPUT": str(screenshot)}
+            capture_env = {**os.environ, "AIRK_SCREEN_WINDOW": str(hwnd), "AIRK_SCREEN_OUTPUT": str(screenshot)}
             if Path(os.environ["AIRK_HOST_CAPTURE_POWERSHELL"]).name.lower() != "pwsh.exe":
                 raise ValueError("Expected the verified PowerShell executable.")
             subprocess.run([os.environ["AIRK_HOST_CAPTURE_POWERSHELL"], "-NoProfile", "-NonInteractive", "-Command", drawing],
@@ -89,6 +125,22 @@ try {
         citation = run("/record 1", "Citation 1")
         assert "api/probe.rs" in citation and "Selected evidence" in citation
         image("c08a", citation)
+        run("/search wb_probe", "Indexed passages")
+        run("/evidence add 1", "Included in this packet")
+        preview = run("/draft Explain the probe", "Explain the probe")
+        assert "api/probe.rs" in preview and "Local omissions: 0" in preview
+        image("c14a", preview)
+        if (width, theme) == (120, "light"):
+            run("/transfer import 6 | " + str(bundle), "Eligible to import: 1")
+            applied = run("/transfer confirm", "Imported records: 1")
+            assert "Record 1 · Review note · Imported records" in applied
+            with (output / "c09-import-application.txt").open("x", encoding="utf-8") as receipt:
+                receipt.write(applied)
+            already_present = run("/transfer import 6 | " + str(bundle), "Already present: 1")
+            assert "Record 1 · Review note · Already present" in already_present
+            with (output / "c09-repeated-import-review.txt").open("x", encoding="utf-8") as receipt:
+                receipt.write(already_present)
+            run("/transfer cancel", "Record transfer cancelled.")
         key(win32con.VK_F10)
         if child.wait(timeout=10):
             raise RuntimeError("The private console did not exit successfully.")
