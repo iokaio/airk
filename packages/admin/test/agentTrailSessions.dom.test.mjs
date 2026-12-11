@@ -25,12 +25,17 @@ test('saved activity presents a dated session and selects its exact folder and s
   const bundle = await build({
     stdin: { resolveDir: root, sourcefile: 'trail-selector-fixture.tsx', loader: 'tsx', contents: `
       import { render } from 'preact';
+      import { useState } from 'preact/hooks';
       import { AgentTrailSessions } from './src/AgentTrailSessions';
       import { adoptBrowserSpace } from './src/session';
       const project = ${JSON.stringify(project)};
       adoptBrowserSpace(project.id, 'fixture-instance');
-      render(<AgentTrailSessions project={project} onSelect={selected => { window.selected = selected; }} />,
-        document.getElementById('app'));
+      function Fixture() {
+        const [selected, setSelected] = useState();
+        return <AgentTrailSessions project={project} selectedSessionId={selected?.sessionId}
+          onSelect={next => { window.selected = next; setSelected(next); }} />;
+      }
+      render(<Fixture />, document.getElementById('app'));
     ` },
     bundle: true, write: false, platform: 'browser', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact',
   });
@@ -75,7 +80,9 @@ test('saved activity presents a dated session and selects its exact folder and s
   assert.equal(await browser.evaluate(row + '.textContent'), localTime);
   assert.equal(await browser.evaluate('document.querySelector("details.airk-technical-details").open'), false);
   assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes(' + JSON.stringify(sessionId) + ')'), false);
+  assert.equal(await browser.evaluate(row + '.getAttribute("aria-pressed")'), 'false');
   await browser.evaluate(row + '.click()');
+  await browser.observed(row + '.getAttribute("aria-pressed") === "true"');
   assert.deepEqual(await browser.evaluate('window.selected'), { indexId, sessionId });
   assert.deepEqual(calls, [
     { selection, method: { tools_call: { tool: 'workbench_trail_sessions', arguments: {}, selection: 'admin', response_mode: 'full', usage_client: 'unknown' } } },

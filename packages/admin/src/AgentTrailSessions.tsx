@@ -15,9 +15,10 @@ type SessionRow = { id: string; label: string; at?: number };
 type Page = { rows: SessionRow[]; next?: string; scanLimited: boolean; receipt: unknown };
 const ui = presentationComponents<JSX.Element>(h);
 
-export function AgentTrailSessions({ project, indexId, onSelect }: {
+export function AgentTrailSessions({ project, indexId, selectedSessionId, onSelect }: {
   project: KnownSpace;
   indexId?: string;
+  selectedSessionId?: string;
   onSelect?(selection: { indexId: string; sessionId: string }): void;
 }): JSX.Element {
   const members = project.members.filter(member => member.roots.length);
@@ -105,6 +106,7 @@ export function AgentTrailSessions({ project, indexId, onSelect }: {
     {page && <>
       {page.rows.length ? ui.CompactList({ label: 'Saved activity sessions in ' + folder, items: page.rows.map(row => ({
         key: row.id, content: onSelect ? <button type="button" class="link" disabled={loading || problem}
+          aria-pressed={row.id === selectedSessionId}
           onClick={() => onSelect({ indexId: index, sessionId: row.id })}>{names.resolve('session', row.id).label}</button>
           : names.resolve('session', row.id).label,
       })) }) : ui.EmptyState({ title: page.scanLimited ? 'No sessions in the folders checked so far' : 'No saved activity sessions' })}
