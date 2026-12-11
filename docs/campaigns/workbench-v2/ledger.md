@@ -12708,3 +12708,7 @@ the pinned model cache provisioned. Formatting and the original
 warnings-denied airk-cli Clippy run passed. Warnings-denied Clippy
 under the final CI features passed. Windows used the verified
 human owner, four Cargo jobs and incremental compilation off.
+
+### 11 December 2026: Windows PDF worker coverage moves to the local suite
+
+The owner decided to drop the Windows PDF worker step that `7f4b3f425` added to CI. On Windows, that test needs the private I4 installed pair: the test-i4-fixture feature and a companion airk client built only for it. That duplicates the full local Windows suite, which must pass before every CI run; the suite passed the exact step 13 of 13 at `7f4b3f425`. CI still runs pdf_worker on Linux (the all-features workspace tests) and on macOS (platform regressions). `pdf_worker.rs` keeps its Windows installed-pair path for local runs.

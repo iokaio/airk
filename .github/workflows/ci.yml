@@ -272,19 +272,9 @@ jobs:
       - name: Clippy for the airk CLI on hosts without workspace Clippy
         if: ${{ steps.resume.outputs.restored != 'true' && matrix.os != 'ubuntu-24.04' && !inputs.qualification }}
         run: python scripts/ci-metrics.py run --name airkctl-clippy -- cargo clippy -p airkctl --all-targets --locked --target ${{ matrix.target }} -- -D warnings
-      - name: Windows PDF worker with a verified private I4 installation
-        if: ${{ steps.resume.outputs.restored != 'true' && runner.os == 'Windows' && !inputs.qualification }}
-        env:
-          AIRK_PROCESS_DIAGNOSTICS: '1'
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          cargo build -p airkctl --bin airk --no-default-features --features test-i4-fixture --locked --target ${{ matrix.target }} --timings
-          $cargoTarget = (cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json).target_directory
-          $client = (Resolve-Path -LiteralPath (Join-Path $cargoTarget '${{ matrix.target }}/debug/airk.exe')).Path
-          & $client --fixture-i4-root (Join-Path $cargoTarget 'unused-i4-root') --version
-          $env:AIRK_ISOLATED_FIXTURE_CLIENT = $client
-          python scripts/ci-metrics.py run --name windows-pdf-worker -- cargo nextest run --profile ci --test-threads 2 -p airk-cli --no-default-features --features local-inference,test-i4-fixture --test pdf_worker --locked --target ${{ matrix.target }} --timings
+      # The PDF worker test runs here on Linux and macOS only. On Windows it needs the
+      # private I4 installed pair (test-i4-fixture and a companion client), so Windows
+      # PDF coverage comes from the full local suite, which passes before every CI run.
       - name: Native platform ownership and retrieval regressions
         if: ${{ steps.resume.outputs.restored != 'true' && matrix.os != 'ubuntu-24.04' && !inputs.qualification }}
         env:
