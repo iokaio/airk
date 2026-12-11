@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import * as ts from 'typescript';
 import * as agents from '../airkctl/agents/index';
 import type { Entry } from '../generated/i2';
+import type { ResultSummary } from '../management/impact/resultData';
 
 const repo = path.resolve(__dirname, '../../../..');
 const projects = ['/reviewed'];
@@ -18,6 +19,7 @@ interface Host {
     folders(): string[];
     output: { appendLine(line: string): void; show(): void };
     notify(kind: string, message: string): void;
+    agentReport(kind: string, title: string, summary: ResultSummary, result: unknown): void;
 }
 
 function actualReconnect(vscode: unknown): (this: Host) => Promise<void> {
@@ -33,7 +35,7 @@ function actualReconnect(vscode: unknown): (this: Host) => Promise<void> {
     assert.ok(imports && ts.isImportDeclaration(imports), 'real native agent wrappers');
     const bindings = imports.importClause?.namedBindings;
     assert.ok(bindings && ts.isNamedImports(bindings));
-    const dependencies: Record<string, unknown> = { vscode };
+    const dependencies: Record<string, unknown> = { vscode, agentLabels: { claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot' } };
     for (const binding of bindings.elements.filter(item => !item.isTypeOnly)) {
         dependencies[binding.name.text] = (agents as Record<string, unknown>)[binding.propertyName?.text ?? binding.name.text];
     }
@@ -61,16 +63,13 @@ function mixed(): Entry[] {
     ]);
 }
 
-function removable(row: Entry): boolean {
-    return row.status === 'https_unknown_connection' || row.status === 'stdio_retired' || row.status === 'stdio_missing_command';
-}
-
 function fixture(initial: Entry[], options: {
-    capabilities?: string[]; confirmation?: () => void; repairErrors?: boolean; removalError?: string; malformedAfter?: boolean;
+    capabilities?: string[]; confirmation?: () => void; repairErrors?: boolean; removalError?: string; malformedAfter?: boolean; cancel?: boolean;
 } = {}) {
     let current = structuredClone(initial);
     let lists = 0;
-    const calls: string[][] = [], messages: string[] = [], logs: string[] = [];
+    const calls: string[][] = [], messages: string[] = [], logs: string[] = [], receipts: unknown[] = [], prompts: unknown[] = [];
+    const summaries: ResultSummary[] = [];
     const survivors = new Map(initial.map(row => [row.serverKey, JSON.stringify(row)]));
     const native = {
         state: { kind: 'ready' as const, capabilities: options.capabilities ?? ['agents/1', capability] },
@@ -86,7 +85,8 @@ function fixture(initial: Entry[], options: {
                 };
             }
             if (argv[1] === 'repair') {
-                current = current.map(row => row.status === 'https_endpoint_mismatch' ? { ...row, status: 'ok' } : row);
+                current = current.map(row => row.status === 'https_endpoint_mismatch' || row.status === 'https_unknown_connection'
+                    ? { ...row, status: 'ok' } : row);
                 return { schema: 1, blockers: [], actions: options.repairErrors ? [{ file: '/reviewed/repair.config', serverKey: 'airk-repair', changed: null, error: 'repair refused' }] : [] };
             }
             if (argv[1] === 'remove') {
@@ -107,42 +107,69 @@ function fixture(initial: Entry[], options: {
     const show = async (message: string) => { messages.push(message); return undefined; };
     const vscode = { window: {
         showInformationMessage: show, showErrorMessage: show,
-        showWarningMessage: async (message: string) => {
+        showWarningMessage: async (message: string, detail: unknown, action: string | { title: string }, keep?: unknown) => {
             messages.push(message);
-            if (message.includes('stale agent')) { options.confirmation?.(); return 'Repair'; }
-            return undefined;
+            const title = typeof action === 'string' ? action : action.title;
+            const selected = options.cancel ? undefined : action;
+            prompts.push({ message, detail, action: title, selected: selected ? title : undefined, keep });
+            if (selected && title === 'Remove entries') options.confirmation?.();
+            return selected;
         },
     } };
     const host: Host = {
         airkctl: native, async requireReady() {}, folders: () => [...projects],
         output: { appendLine: line => logs.push(line), show() {} },
         notify: (_kind, message) => { messages.push(message); },
+        agentReport: (_kind, _title, summary, receipt) => { messages.push(summary.status); summaries.push(summary); receipts.push(receipt); },
     };
     return {
-        calls, messages, logs, survivors,
+        calls, messages, logs, survivors, receipts, prompts, summaries,
         replace(rows: Entry[]) { current = structuredClone(rows); },
         run: () => actualReconnect(vscode).call(host),
     };
 }
 
-test('actual Reconnect sends only reviewed orphan and retired entries, preserving healthy and repaired entries across clients', async () => {
+test('actual Reconnect repairs orphaned HTTPS entries and removes only reviewed retired entries across clients', async t => {
     const initial = mixed();
     const f = fixture(initial);
     await f.run();
-    const selected = [initial[2], initial[3], initial[6], initial[7], initial[10], initial[11]];
+    const selected = [initial[3], initial[7], initial[11]];
     assert.deepEqual(f.calls.filter(argv => argv[1] === 'remove'), [[
         'agents', 'remove', '--project-folder', '/reviewed', '--no-user',
         ...selected.flatMap(row => ['--entry', JSON.stringify(row)]),
     ]]);
-    assert.deepEqual([...f.survivors.keys()].sort(), initial.filter(row => !removable(row)).map(row => row.serverKey).sort());
+    assert.deepEqual([...f.survivors.keys()].sort(), initial.filter(row => !selected.includes(row)).map(row => row.serverKey).sort());
     for (const row of initial.filter(row => row.status === 'ok')) {
         assert.equal(f.survivors.get(row.serverKey), JSON.stringify(row), 'unselected bytes');
     }
+    const [repair, removal] = f.prompts as { action: string; detail: { detail: string }; keep?: unknown }[];
+    assert.equal(repair.action, 'Repair connections');
+    assert.match(repair.detail.detail, /^Connections to repair: 6\n/);
+    assert.doesNotMatch(repair.detail.detail, /-retired/);
+    assert.equal(removal.action, 'Remove entries');
+    assert.deepEqual(removal.keep, { title: 'Keep entries', isCloseAffordance: true });
+    assert.deepEqual(removal.detail.detail.split('\n'), [
+        'Connections to remove if unchanged: 3',
+        'Claude Code · airk-claude-retired · /reviewed/claude.config',
+        'Codex · airk-codex-retired · /reviewed/codex.config',
+        'Copilot · airk-copilot-retired · /reviewed/copilot.config',
+    ]);
+    assert.match(f.messages.at(-1) ?? '', /Repaired 6 agent connections.*Removed 3 retired connections/);
+    t.diagnostic(JSON.stringify({ prompts: f.prompts, completed: f.messages.at(-1) }));
+});
+
+test('actual Reconnect cancels before modifying any agent entries', async t => {
+    const f = fixture(mixed(), { cancel: true });
+    await f.run();
+    assert.deepEqual(f.calls.map(argv => argv[1]), ['list']);
+    assert.equal(f.prompts.length, 1);
+    assert.deepEqual(f.receipts, []);
+    t.diagnostic(JSON.stringify({ prompts: f.prompts, cancelled: true, nativeActions: f.calls.map(argv => argv[1]) }));
 });
 
 test('actual Reconnect does not delete targets introduced or changed during confirmation', async () => {
-    const reviewed = entry('claude', 'airk-reviewed', 'https_unknown_connection', '1'.repeat(32));
-    const replacement = { ...reviewed, connectionId: '2'.repeat(32) };
+    const reviewed = entry('claude', 'airk-reviewed', 'stdio_retired');
+    const replacement = { ...reviewed, command: 'changed-command' };
     let f: ReturnType<typeof fixture>;
     f = fixture([reviewed], { confirmation: () => f.replace([replacement, entry('codex', 'airk-new', 'stdio_retired')]) });
     await assert.rejects(f.run(), /changed|review/i);
@@ -158,13 +185,24 @@ test('actual Reconnect refuses selected removal when the verified CLI lacks its 
 });
 
 for (const kind of ['repair', 'removal'] as const) {
-    test(`actual Reconnect preserves per-action ${kind} errors instead of reporting overall success`, async () => {
-        const f = fixture(mixed(), kind === 'repair' ? { repairErrors: true } : { removalError: 'airk-claude-orphan' });
+    test(`actual Reconnect preserves per-action ${kind} errors instead of reporting overall success`, async t => {
+        const f = fixture(mixed(), kind === 'repair' ? { repairErrors: true } : { removalError: 'airk-claude-retired' });
         let refusal: unknown;
         try { await f.run(); } catch (error) { refusal = error; }
         assert.ok(!f.messages.some(message => message.includes('agent entries were repaired.')), 'partial errors are not success');
         assert.ok([...f.messages, String(refusal ?? '')].some(message => /failed|refus|error|incomplete/i.test(message)), 'partial failure reaches the command error handler or UI');
-        assert.ok(f.logs.some(line => line.includes(`${kind} refused`)), 'complete native action error remains logged');
+        assert.ok(JSON.stringify(f.receipts).includes(`${kind} refused`), 'complete native action error remains in the report');
+        assert.ok(!f.logs.some(line => line.includes(`${kind} refused`)), 'native action errors are absent from Output');
+        const summary = f.summaries.at(-1);
+        const checks = summary?.tables?.find(table => table.label === 'Follow-up checks');
+        assert.deepEqual(checks?.rows, [[
+            kind === 'repair' ? 'airk-repair' : 'airk-claude-retired',
+            kind === 'repair' ? '/reviewed/repair.config' : '/reviewed/claude.config',
+            kind === 'repair' ? 'Repair could not be completed' : 'Removal could not be completed',
+            'Open Agents to review this configuration, then reconnect if needed.',
+        ]]);
+        assert.doesNotMatch(JSON.stringify(summary), /repair refused|removal refused/);
+        t.diagnostic(JSON.stringify({ messages: f.messages, refusal: refusal instanceof Error ? refusal.message : undefined }));
     });
 }
 
@@ -173,12 +211,13 @@ test('actual Reconnect treats malformed follow-up evidence as unavailable, never
     try { await f.run(); } catch { /* The existing safe command wrapper displays thrown failures. */ }
     assert.equal(f.calls.filter(argv => argv[1] === 'remove').length, 0);
     assert.ok(!f.messages.some(message => message.includes('agent entries were repaired.')), 'missing evidence is not a pass');
-    assert.ok(f.logs.some(line => line.includes('"entries": null') && line.includes('"findings": "unavailable"')), 'the complete unavailable native observation remains inspectable');
+    assert.ok(f.receipts.some(receipt => JSON.stringify(receipt).includes('"entries":null,"findings":"unavailable"')),
+        'the complete malformed native observation remains available in the report');
 });
 
 test('actual Reconnect does not call unclassified native entries current', async () => {
     const f = fixture([entry('claude', 'airk-unknown', null, '1'.repeat(32))]);
-    await assert.rejects(f.run(), /incomplete|unavailable/i);
+    await assert.rejects(f.run(), /could not check/i);
     assert.equal(f.calls.filter(argv => argv[1] !== 'list').length, 0);
     assert.ok(!f.messages.some(message => message.includes('every recognized agent entry is current')));
 });

@@ -41,9 +41,12 @@ export interface BootstrapHost {
     result(outcome: BootstrapOutcome): void;
     stage?(stage: string): void;
 }
+export type SetupFailure = 'installer-stopped' | 'completion-unconfirmed' | 'health-unconfirmed' | 'interrupted';
+
 export type BootstrapOutcome =
     | { kind: 'manual' | 'deferred' | 'cancelled' | 'ready' }
-    | { kind: 'refused' | 'failed'; detail: string; receipt?: string };
+    | { kind: 'refused'; detail: string }
+    | { kind: 'failed'; detail: string; receipt?: string; failure: SetupFailure };
 
 function refusal(value: BootstrapAdmission): string | undefined {
     if (!value.trusted) { return 'Trust this workspace before native installation.'; }
@@ -85,17 +88,17 @@ export class InstallerBootstrap {
                         const result = await this.host.execute(installer, signal);
                         receipt = result.receipt;
                         if (result.exitCode !== 0) {
-                            outcome = { kind: 'failed', detail: `Installer exited ${result.exitCode}. Preserve its recovery evidence.`, receipt };
+                            outcome = { kind: 'failed', failure: 'installer-stopped', detail: `Installer exited ${result.exitCode}. Preserve its recovery evidence.`, receipt };
                         } else if (!await this.host.confirmNativeSuccess(installer,signal)) {
-                            outcome={kind:'failed',detail:'Native successful completion receipt is not confirmed for this installer.',receipt};
+                            outcome={kind:'failed',failure:'completion-unconfirmed',detail:'Native successful completion receipt is not confirmed for this installer.',receipt};
                         } else if ((this.host.stage?.('Checking service'), await this.host.rediscoverAndHealth(signal))) { outcome = { kind: 'ready' }; }
-                        else { outcome = { kind: 'failed', detail: 'Installer finished, but verified installation and service health are not confirmed.', receipt }; }
+                        else { outcome = { kind: 'failed', failure: 'health-unconfirmed', detail: 'Installer finished, but verified installation and service health are not confirmed.', receipt }; }
                     }
                 }
             }
         } catch (error) {
             // Cancellation after process launch is not proof of rollback or absence.
-            outcome = { kind: 'failed', detail: signal.aborted ? 'Installation cancelled. Check AIRK status before trying again.' : String(error), receipt };
+            outcome = { kind: 'failed', failure: 'interrupted', detail: signal.aborted ? 'Installation cancelled. Check AIRK status before trying again.' : String(error), receipt };
         } finally { this.active = undefined; }
         this.host.result(outcome);
         return outcome;

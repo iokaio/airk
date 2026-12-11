@@ -30,6 +30,10 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
 Each workflow README states prerequisites, commands, output locations and limits.
 A source migration or passing lightweight test is not model or release qualification.
 
+Run `python -B scripts/check-product-labels.py` to check product text and generated
+UI assets for the retired version suffix. The check reads Git-eligible product
+files and reports the file and line of each occurrence.
+
 Repository checks run [the Linux peer custody lint](dev/check-native-peer-custody.py).
 It checks the Workbench attestation sources for Linux start ticks or direct
 numeric process lookups outside the native peer owner.

@@ -165,6 +165,53 @@ async fn browser_access_semantics() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn local_records_bookmark_accepts_only_a_project_and_expiring_single_use_proof()
+-> anyhow::Result<()> {
+    const TARGET: &str = "/admin/spaces/prj_11111111111111111111111111111111/workbench/records";
+    let access = BrowserAccess::default();
+    for bad in [
+        "/admin/spaces/service/workbench/records",
+        "/admin/spaces/prj_invalid/workbench/records",
+        "https://elsewhere.invalid/admin/spaces/prj_11111111111111111111111111111111/workbench/records",
+    ] {
+        let response = access
+            .launch(
+                Full::new(Bytes::from(json!({"target":bad}).to_string())),
+                TEST_SECRET,
+            )
+            .await;
+        assert_eq!(response.status(), 400);
+    }
+    let response = access
+        .launch(
+            Full::new(Bytes::from(json!({"target":TARGET}).to_string())),
+            TEST_SECRET,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let reply: LaunchReply =
+        serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+    let now = Instant::now();
+    let redeemed = access
+        .redeem(&reply.proof, TEST_SECRET, now)
+        .map_err(|_| anyhow::anyhow!("valid Local records launch refused"))?;
+    assert_eq!(redeemed.target, TARGET);
+    assert!(matches!(
+        access.redeem(&reply.proof, TEST_SECRET, now),
+        Err(AdminCode::AdminSessionInvalid)
+    ));
+    let expiring = access
+        .issue(TARGET.into(), TEST_SECRET, now)
+        .map_err(|_| anyhow::anyhow!("Local records launch unavailable"))?;
+    assert!(matches!(
+        access.redeem(&expiring, TEST_SECRET, now + LAUNCH_AGE),
+        Err(AdminCode::AdminSessionInvalid)
+    ));
+    Ok(())
+}
+
 #[test]
 fn launch_expiry_rotation_and_restart_consume_or_refuse_proofs() {
     let service = BrowserAccess::default();

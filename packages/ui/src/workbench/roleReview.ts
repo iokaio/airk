@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { snapshotNotice } from './disposition';
+import { agentFactView, AGENT_TOOLS } from '../../../vscode/src/agentFacts';
+import type { ScreenOperation } from '../../../contracts-gen/i3';
 import { presentationComponents } from '../presentation';
 import type { ContextItem } from './composeDraft';
 import { fields, indexedVersion, searchCoverageReason, searchFolderStatus, string, type SearchCitation, type SearchCoverage } from './search';
@@ -21,9 +23,60 @@ export function selectedClaims(items: readonly ContextItem[], roles: ClaimSelect
   });
 }
 
+const screenNames: Record<ScreenOperation, string> = {
+  review_changes: 'Changed-file review', covering_tests: 'Covering tests',
+  related_code: 'Related code', session_map: 'Session map',
+};
+
+const changes: Readonly<Record<string, string>> = {
+  added: 'Added', modified: 'Modified', deleted: 'Deleted', renamed: 'Renamed',
+  untracked: 'Untracked', conflicted: 'Conflicted',
+};
+
+export function readableScreenContext(operation: ScreenOperation, exact: string): string {
+  const unavailable = 'The named observations could not be displayed. Open Technical details to inspect the retained attachment.';
+  try {
+    const envelope = fields(JSON.parse(exact));
+    const args = fields(envelope.arguments), result = fields(envelope.result);
+    if (operation === 'review_changes') {
+      if (!Array.isArray(result.files)) return unavailable;
+      const files = result.files.map(raw => {
+        const row = fields(raw), change = fields(row.change);
+        const path = string(row.path) || string(change.path);
+        if (!path) return 'A changed file was retained without a location.';
+        const kind = changes[string(change.change)] ?? 'Changed';
+        const prior = string(change.original_path);
+        return [path + ' · ' + kind, prior ? 'Original location: ' + prior : '',
+          row.test_candidate === true ? 'Test candidate' : '',
+          ...(Array.isArray(row.reads) ? row.reads.flatMap(raw => {
+            const observation = fields(raw), request = fields(observation.request), response = fields(observation.response);
+            if (request.tool !== 'covering_tests' && request.tool !== 'related_code') return [];
+            if (response.isError === true) return [screenNames[request.tool] + ' could not be read. Run that read again in Evidence desk.'];
+            return [readableScreenContext(request.tool, JSON.stringify({
+              arguments: { path }, result: response.structuredContent,
+            }))];
+          }) : [])].filter(Boolean).join('\n');
+      });
+      return [files.length ? files.length + (files.length === 1 ? ' changed file' : ' changed files') : 'No changed files observed.',
+        ...files, typeof result.tests_executed === 'number' ? 'Tests run: ' + result.tests_executed : '',
+        typeof result.next_offset === 'number' ? 'More changed files were available at the time of the read.' : ''].filter(Boolean).join('\n');
+    }
+    const read = operation === 'related_code' ? 'related' : operation === 'covering_tests' ? 'tests' : 'map';
+    const view = agentFactView({ read, tool: AGENT_TOOLS[read], arguments: args }, result);
+    if (view.error) return unavailable;
+    const facts = view.facts.filter(fact => !['Revision', 'Publication', 'Settings', 'Test-run catalog entry', 'Size'].includes(fact.label));
+    return [view.headline, ...facts.map(fact => fact.label + ': ' + fact.value), view.text, view.note, ...view.cuts,
+      ...view.sections.flatMap(section => section.rows.length ? [section.title, ...section.rows.map(row =>
+        [row.title, row.location !== row.title ? row.location : '', ...row.tags, ...row.lines].filter(Boolean).join(' · '))] : [section.empty]),
+    ].filter(Boolean).join('\n');
+  } catch {
+    return unavailable;
+  }
+}
+
 export function indexedSourceLabel(item: ContextItem): string {
   const { origin, lines } = item.evidence;
-  if ('screen_context' in origin) return origin.screen_context.operation.replaceAll('_', ' ');
+  if ('screen_context' in origin) return screenNames[origin.screen_context.operation] ?? 'Screen evidence';
   const span = lines ? ':' + lines.first + (lines.last !== lines.first ? '–' + lines.last : '') : '';
   return origin.source_relative_path + span;
 }
@@ -50,7 +103,7 @@ export function frozenAttachmentRows(attachment: string, rootName = (_index: str
   try {
     const decoded = fields(JSON.parse(attachment));
     if (decoded.schema !== 'airk.workbench.attachment/1' || !Array.isArray(decoded.items)) return;
-    const rows: {title: string; source: string; text: string; revision?: string}[] = [];
+    const rows: {title: string; source: string; text: string; revision?: string; screenEvidence?: boolean}[] = [];
     for (const entry of decoded.items) {
       const {origin: raw, lines: span, text} = fields(entry);
       const origin = fields(raw), lines = fields(span);
@@ -58,12 +111,17 @@ export function frozenAttachmentRows(attachment: string, rootName = (_index: str
       const path = string(origin.source_relative_path);
       const location = span ? ':' + String(lines.first) + '–' + String(lines.last) : '';
       const revision = string(fields(origin.publication).token);
-      const source = origin.screen_context
-        ? ['From this screen']
-        : [rootName(string(origin.index_id), string(origin.source_root_id)), path + location];
-      const title = origin.screen_context ? 'Screen context' : path.split('/').at(-1);
-      if (!title || !source.every(Boolean) || (!origin.screen_context && !revision)) return;
-      rows.push({title, source: source.join(' · '), text, revision: origin.screen_context ? undefined : revision});
+      if (origin.screen_context) {
+        const operation = fields(origin.screen_context).operation as ScreenOperation;
+        const title = Object.hasOwn(screenNames, operation) ? screenNames[operation] : undefined;
+        if (!title) return;
+        rows.push({title, source: 'From this screen · ' + title, text: readableScreenContext(operation, text), screenEvidence: true});
+        continue;
+      }
+      const source = [rootName(string(origin.index_id), string(origin.source_root_id)), path + location];
+      const title = path.split('/').at(-1);
+      if (!title || !source.every(Boolean) || !revision) return;
+      rows.push({title, source: source.join(' · '), text, revision});
     }
     return rows;
   } catch { return; }
@@ -103,23 +161,29 @@ export function roleReviewComponents<N>(h: View<N>) {
       h('button',{type:'button',key:item.key,class:'wk-context-item',onClick:()=>open(item)},
         h('span',{class:'wk-badge'},'screen_context' in item.evidence.origin?'From screen':'From search'),
         h('strong',null,item.title),h('code',null,root(item)+' · '+indexedSourceLabel(item)),
-        h('span',{class:'wk-context-excerpt'},item.evidence.edit==='original' && item.excerpt ? item.excerpt : evidenceText(item.evidence)))));
+        h('span',{class:'wk-context-excerpt'},'screen_context' in item.evidence.origin
+          ? readableScreenContext(item.evidence.origin.screen_context.operation, evidenceText(item.evidence)).split('\n')[0]
+          : item.evidence.edit==='original' && item.excerpt ? item.excerpt : evidenceText(item.evidence)))));
   }
   function Packet(title: string, attachment: string, digest: string, bytes: number, budget: number, included: number,
       rootName: (index: string, root: string)=>string, edit: () => void,
       snapshotStatus?: (position: number)=>string | undefined, destination?: { destination: string; folder?: string }): N {
-    const readable = (frozenAttachmentRows(attachment, rootName) ?? []).map((row, position) => {
+    const rows = frozenAttachmentRows(attachment, rootName) ?? [];
+    const hasScreenEvidence = rows.some(row => row.screenEvidence);
+    const evidenceTitle = hasScreenEvidence ? 'Evidence to send' : 'Exact evidence attachment';
+    const readable = rows.map((row, position) => {
       const notice = snapshotNotice(snapshotStatus?.(position));
       return h('div',{key:position},h('p',null,row.source,row.revision ? ' · ' + indexedVersion(row.revision) : null),
         notice ? h('span',{class:'wk-badge wk-pending'},notice) : null,h('pre',{class:'wk-packet-text'},row.text));
     });
-    return h('section',{class:'wk-card wk-task wk-packet','aria-label':'Exact evidence attachment'},
+    return h('section',{class:'wk-card wk-task wk-packet','aria-label':evidenceTitle},
       h('div',{class:'wk-eyebrow'},'Outgoing message'),h('h2',null,title),
       destination ? h('dl',{class:'wk-packet-destination'},
         h('dt',null,'Recipient'),h('dd',null,destination.destination),
         h('dt',null,'Working folder'),h('dd',null,destination.folder || 'Folder unavailable')) : null,
-      h('div',{class:'wk-packet-meta'},h('h3',null,'Exact evidence attachment'),h('span',{class:'wk-badge'},bytes.toLocaleString()+' of '+budget.toLocaleString()+' bytes · UTF-8')),
+      h('div',{class:'wk-packet-meta'},h('h3',null,evidenceTitle),h('span',{class:'wk-badge'},bytes.toLocaleString()+' of '+budget.toLocaleString()+' bytes · UTF-8')),
       ...readable, !attachment ? h('p',null,'No evidence will be attached.') : !readable.length ? h('p',null,'The attachment is available in Technical details.') : null,
+      hasScreenEvidence ? h('p', null, 'Open Technical details to inspect the exact outgoing attachment.') : null,
       TechnicalDetails({ value: { attachment, sha256: digest }, filename: 'airk-outgoing-evidence.json' }),
       h('div',{class:'wk-source-actions'},
         h('button',{type:'button',class:'wk-primary',onClick:edit},'Edit selection'),h('span',{class:'wk-badge'},included === 1 ? '1 item kept' : included+' items kept')));

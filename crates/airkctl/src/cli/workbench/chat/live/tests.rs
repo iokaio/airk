@@ -11,6 +11,481 @@ use std::{
     time::Instant,
 };
 
+#[test]
+fn witnessed_run_picker_lists_named_runs_once_and_guides_an_empty_session() {
+    let mut review = cases::CaseReview::default();
+    let empty = review.run_choices();
+    assert!(empty.contains("No witnessed runs are available in this session."));
+    assert!(empty.contains("open a saved case decision from Records"));
+    let (index, run, witness) = witnessed_run_fixture();
+    review.remember_run(index, run, &witness);
+    review.remember_run(index, run, &witness);
+    let choices = review.run_choices();
+    assert_eq!(choices.matches("bin/exporter.exe").count(), 1);
+    assert!(choices.contains("1. Build: bin/exporter.exe · Fixture: cases/settlements.xlsx"));
+    assert!(!choices.contains(&index.to_string()) && !choices.contains(&"ab".repeat(32)));
+}
+
+fn witnessed_run_fixture() -> (
+    airk_core::index_catalog::IndexId,
+    airk_core::workbench_records::WorkbenchId,
+    airk_core::workbench_records::CaseWitness,
+) {
+    use airk_core::workbench_records::{AssertionOutcome, CaseSelection, CaseWitness};
+    let hash = "ab".repeat(32);
+    let index = "idx_22222222222222222222222222222222";
+    let root = "src_33333333333333333333333333333333";
+    let run = "44".repeat(16).parse().unwrap();
+    let selection: CaseSelection = serde_json::from_value(serde_json::json!({
+        "project_id":"prj_11111111111111111111111111111111",
+        "build":{"source_root_id":root,"relative_path":"bin/exporter.exe","artifact_sha256":hash,"declared_revision":null},
+        "fixture":{"index_id":index,"source_root_id":root,"source_relative_path":"cases/settlements.xlsx",
+            "publication":airk_core::identity::RevisionToken{incarnation:Incarnation::from_bytes([5; 16]),generation:1,revision:hash.parse().unwrap()},
+            "content_sha256":hash,"lines":null},
+        "format":"manuscript_docx",
+        "assertions":[{"expect":"present","literal_sha256":hash},{"expect":"absent","literal_sha256":"bc".repeat(32)}]
+    })).unwrap();
+    let witness = CaseWitness::new(
+        run,
+        selection,
+        hash.parse().unwrap(),
+        [AssertionOutcome::Passed; 2],
+    )
+    .unwrap();
+    (index.parse().unwrap(), run, witness)
+}
+
+#[test]
+fn ordinary_command_palette_shows_named_tasks_without_shell_syntax() {
+    let picker = Panels::palette("related code");
+    assert_eq!(picker.label, "Workbench tasks");
+    assert_eq!(picker.choices.len(), 1);
+    assert_eq!(picker.choices[0].command, "/related");
+    assert!(picker.list(0).contains("Read related code"));
+    assert!(!picker.list(0).contains("/related"));
+}
+
+#[test]
+fn console_session_map_accepts_native_read_metadata() {
+    let body = serde_json::json!({
+        "schema": "airk.agent.map/1", "publication": "fictional publication", "focus": "components",
+        "files": 8, "budget_tokens": 1000, "approximate_tokens": 11, "cuts": [],
+        "text": "The probe belongs to the fictional API.", "request_id": "fictional-request",
+        "scope_observation": { "qualifier": "selected_subset" }
+    });
+    let rendered =
+        views::read_summary("session_map", &body).expect("the native body should render");
+    assert_eq!(
+        rendered,
+        "Session map · 8 indexed files\nThe probe belongs to the fictional API."
+    );
+    assert_eq!(
+        body["request_id"], "fictional-request",
+        "the exact retained response stays available for export"
+    );
+}
+
+#[test]
+fn console_search_keeps_paging_distinct_from_partial_folder_coverage() {
+    let root = tempfile::tempdir().unwrap();
+    let cursor = WorkbenchTurnCursor {
+        owner_id: Incarnation::from_bytes([1; 16]),
+        conversation_id: Incarnation::from_bytes([2; 16]),
+        click_id: Incarnation::from_bytes([3; 16]),
+        sequence: 1,
+    };
+    let mut chat = console_with_active_turn(root.path(), &cursor, Incarnation::from_bytes([4; 16]));
+    chat.search = passages::search_fixture();
+    assert!(chat.search.cursor.is_some());
+    for (partial, name) in [(false, "complete"), (true, "partial")] {
+        chat.search.partial = partial;
+        let notices = chat.disclosures("Search", 0, None);
+        assert!(notices.contains(&format!("Coverage: {name} · 1 loaded · More available")));
+        assert!(!notices.contains("of 1"));
+        assert!(
+            Panels::search(&chat.search, &Default::default())
+                .body
+                .contains("1 loaded · More available (/more)")
+        );
+    }
+    chat.search.cursor = None;
+    assert!(
+        !chat
+            .disclosures("Search", 0, None)
+            .contains("More available")
+    );
+}
+
+#[test]
+fn console_records_disclose_continuations_without_printing_cursors() {
+    let index = "idx_22222222222222222222222222222222";
+    let project = "prj_11111111111111111111111111111111";
+    let reference = serde_json::json!({"class":"saved_query","id":"ab".repeat(16)});
+    let record = serde_json::json!({"title":"Settlement exceptions","decision_owner":null,"citations":[],"locator":null,"full_text":null});
+    let cursor = "fixture-private-cursor";
+    let legacy = serde_json::json!({"schema":"airk.workbench.read-work-list/1","result":{
+        "project_id":project,"index_id":index,"disclosure":"titles_only",
+        "records":[{"status":"found","ref":reference,"owner":null,"record":record}],
+        "next_cursor":cursor
+    }});
+    let projects = serde_json::json!({"schema":"airk.workbench.read-work-list/2","result":{
+        "project_id":project,"disclosure":"titles_only",
+        "records":[{"status":"found","index_id":index,"ref":reference,"owner":null,"record":record},
+            {"status":"omitted","reason":"scope_unverifiable"}],
+        "next_cursor":cursor
+    }});
+    assert!(
+        views::read_summary("read_work", &projects)
+            .unwrap()
+            .contains("Record 2 · The service could not verify folder scope")
+    );
+    for result in [legacy, projects] {
+        let shown = views::read_summary("read_work", &result).unwrap();
+        assert!(shown.contains("1 loaded. More records available."));
+        assert!(shown.contains("Settlement exceptions"));
+        assert!(!shown.contains(cursor));
+    }
+    let mut record = record;
+    let location = serde_json::json!({"index_id":index,"source_root_id":"src_33333333333333333333333333333333",
+        "publication":format!("airk-r1:{}:1:{}", "aa".repeat(16), "bb".repeat(32)),"source_relative_path":"src/transactions.rs",
+        "content_sha256":null,"lines":{"first":12,"last":13}});
+    let selected =
+        serde_json::json!({"class":"selected_evidence","id":"cd".repeat(16),"locator":location});
+    record["citations"] = serde_json::json!([{"relation":"correction","reference":selected}]);
+    let detail = serde_json::json!({"schema":"airk.workbench.read-work/1","result":{
+        "status":"found","view":"trace","ref":reference,"disclosure":"titles_only","record":record,
+        "references":[{"reference":selected,"retained_locator":location,"status":"resolved"}],
+        "next_cursor":cursor
+    }});
+    let shown = views::read_summary("read_work", &detail).unwrap();
+    assert!(shown.contains("1 linked records loaded. More records available."));
+    assert!(
+        shown.contains("Citation 1 · Correction · Selected evidence · src/transactions.rs:12–13")
+    );
+    assert!(
+        shown
+            .contains("Linked record 1 · Selected evidence · Verified · src/transactions.rs:12–13")
+    );
+    assert!(!shown.contains(cursor) && !shown.contains(&"cd".repeat(16)));
+}
+
+#[test]
+fn case_retention_shows_the_date_and_named_policies() {
+    use airk_core::workbench_records::{Retention, RetentionMode};
+    assert_eq!(
+        cases::retention_summary(RetentionMode::UntilRemoved.stamp(1).unwrap()),
+        "Retention: Until removed"
+    );
+    assert_eq!(
+        cases::retention_summary(Retention {
+            mode: RetentionMode::Days90,
+            expires_at_ms: Some(1_800_000_000_000),
+        }),
+        "Retention: 90 days\nExpires: 2027-01-15 (UTC)"
+    );
+}
+
+#[test]
+fn reopened_case_names_the_recorder_and_the_recorded_run_action() {
+    use airk_core::workbench_records::{
+        CaseAvailability, ProjectDispositionOutcome, RetentionMode,
+    };
+    let id = witnessed_run_fixture().1;
+    let saved = ProjectDispositionOutcome::CaseFound {
+        id,
+        recorded_by: "Morgan Lee".into(),
+        saved_at_ms: 1,
+        retention: RetentionMode::UntilRemoved.stamp(1).unwrap(),
+        evidence_id: id,
+        availability: CaseAvailability::Qualified,
+        fixture_status: None,
+    };
+    assert_eq!(
+        cases::decision_summary(&saved),
+        "Saved case decision\nRecorded by Morgan Lee\nRetention: Until removed\nRecorded run evidence is available. Use /case receipt to read it."
+    );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Requires a dedicated visible console for the approved UI capture"]
+fn capture_windowed_console_results() {
+    let title: Vec<_> = "AIRK Host Review Private"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    // SAFETY: The inspector names only the inherited console of this isolated fixture process.
+    assert_ne!(
+        unsafe { windows_sys::Win32::System::Console::SetConsoleTitleW(title.as_ptr()) },
+        0
+    );
+    let mut terminal = Terminal::open().unwrap();
+    if std::env::var_os("AIRK_HOST_REVIEW_AUDIT").is_some() {
+        capture_console_audit(&mut terminal);
+        return;
+    }
+    if std::env::var_os("AIRK_WORKBENCH_PLAIN").is_some() {
+        let preview = passages::preview_fixture();
+        let screen = Screen::new(
+            "Outgoing draft",
+            "Coastal Atlas · Codex",
+            "Preview",
+            preview.trim_start(),
+        );
+        terminal.paint(&screen, "/send", 0).unwrap();
+        while !matches!(terminal.read().unwrap(), Some(Input::Quit)) {}
+        return;
+    }
+    if std::env::var_os("AIRK_HOST_REVIEW_MORE_STATES").is_some() {
+        capture_console_read_and_review(&mut terminal);
+        return;
+    }
+    let summary = super::views::read_summary(
+        "session_map",
+        &serde_json::json!({
+            "schema":"airk.agent.map/1", "publication":"fixture-publication", "focus":"components",
+            "files":3,"budget_tokens":1000,"approximate_tokens":80,"cuts":[],
+            "text":"Service owns the payout queue.\nThe exporter reads the settlement date."
+        }),
+    )
+    .unwrap();
+    let mut cases = cases::CaseReview::default();
+    let empty = cases.run_choices();
+    let (index, run, receipt) = witnessed_run_fixture();
+    cases.remember_run(index, run, &receipt);
+    let available = cases.run_choices();
+    let deadline = Instant::now() + Duration::from_secs(150);
+    let command_lines = console_commands().collect::<Vec<_>>().join("\n");
+    let palette = Panels::palette("");
+    let tasks = palette.list(0);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let help = runtime.block_on(passages::release_help_fixture()).unwrap();
+    let screens = [
+        ("Session map", summary.as_str(), "/map components"),
+        (
+            "Open a witnessed QA run",
+            available.as_str(),
+            "/case open 1",
+        ),
+        ("Open a witnessed QA run", empty.as_str(), "/case open"),
+        (
+            "Command reference",
+            command_lines.as_str(),
+            "/help commands",
+        ),
+        ("Workbench tasks", tasks.as_str(), ""),
+        ("Help", help.as_str(), "/help How do I create an index?"),
+    ];
+    let mut page = 0;
+    while Instant::now() < deadline {
+        let (title, body, command) = screens[page];
+        let scope = "Coastal Atlas · Codex";
+        let screen = if title == "Workbench tasks" {
+            palette.screen(title, scope, body, 0)
+        } else {
+            Screen::new(title, scope, title, body)
+        };
+        terminal.paint(&screen, command, 0).unwrap();
+        match terminal.read().unwrap() {
+            Some(Input::Command) => page = (page + 1) % screens.len(),
+            Some(Input::Quit) => return,
+            _ => {}
+        }
+    }
+}
+
+#[cfg(windows)]
+fn capture_console_audit(terminal: &mut Terminal) {
+    use airk_core::workbench_records::{
+        CaseAvailability, ProjectDispositionOutcome, RetentionMode, transfer::owner::Request,
+    };
+    use serde_json::json;
+    let address = witnessed_run_fixture().1;
+    let accepted: ProjectDispositionOutcome = serde_json::from_value(json!({
+        "status":"case_accepted","id":address,"run_id":address,"case_id":"ab".repeat(32),"saved_at_ms":1792224000000u64,
+        "retention":{"mode":"days_90","expires_at_ms":1800000000000u64},
+        "evidence":{"class":"selected_evidence","id":address,"locator":null}
+    })).unwrap();
+    let reopened = ProjectDispositionOutcome::CaseFound {
+        id: address,
+        recorded_by: "Morgan Lee".into(),
+        saved_at_ms: 1,
+        retention: RetentionMode::UntilRemoved.stamp(1).unwrap(),
+        evidence_id: address,
+        availability: CaseAvailability::Qualified,
+        fixture_status: None,
+    };
+    let trail = passages::audit_trail_fixture();
+    let trail = Panels::trail(views::read_summary("trail_query", &trail).unwrap(), true);
+    let request: Request = serde_json::from_value(json!({
+        "action": "recipe", "scope": { "index_id": "idx_22222222222222222222222222222222", "roots": ["src_33333333333333333333333333333333"] },
+        "request": {"operation":"save_query","id":address,"recipe":{
+            "title":"Settlement exceptions","capture":"full_text","inputs":{"query":"settlement","mode":"lexical"}
+        }}
+    })).unwrap();
+    let saved = views::record_operation(
+        &request,
+        &json!({
+            "status":"saved","id":address,"saved_at_ms":1792224000000u64,
+            "retention":{"mode":"days_90","expires_at_ms":1800000000000u64},"capture":"full_text"
+        }),
+    );
+    let normal = |title, body| Panels {
+        label: title,
+        body,
+        ..Default::default()
+    };
+    let screens = [
+        (
+            "Case decision",
+            normal("Case decision", cases::decision_summary(&accepted)),
+        ),
+        (
+            "Case decision",
+            normal("Case decision", cases::decision_summary(&reopened)),
+        ),
+        ("Run activity", trail),
+        (
+            "Records",
+            normal("Choose a record task", RECORD_OWNER_GUIDANCE.into()),
+        ),
+        ("Records", normal("Saved records", saved)),
+    ];
+    let mut page = 0;
+    loop {
+        let (view, panel) = &screens[page];
+        let body = panel.list(0);
+        terminal
+            .paint(
+                &panel.screen(view, "Coastal Atlas · Codex", &body, 0),
+                "",
+                0,
+            )
+            .unwrap();
+        match terminal.read().unwrap() {
+            Some(Input::Command) => page = (page + 1) % screens.len(),
+            Some(Input::Quit) => return,
+            _ => {}
+        }
+    }
+}
+
+#[cfg(windows)]
+fn capture_console_read_and_review(terminal: &mut Terminal) {
+    use airk_core::workbench_records::reads::{
+        ProjectWorkListItem, ProjectWorkListPage, ProjectWorkListResult, SavedWorkRecord,
+        WorkDisclosureLevel, WorkReadClass, WorkReadRef,
+    };
+
+    let cursor = WorkbenchTurnCursor {
+        owner_id: Incarnation::from_bytes([1; 16]),
+        conversation_id: Incarnation::from_bytes([2; 16]),
+        click_id: Incarnation::from_bytes([3; 16]),
+        sequence: 1,
+    };
+    let sandbox = tempfile::tempdir().unwrap();
+    let mut chat =
+        console_with_active_turn(sandbox.path(), &cursor, Incarnation::from_bytes([4; 16]));
+    chat.active = None;
+    let (index, record, _) = witnessed_run_fixture();
+    let list = ProjectWorkListResult::page(ProjectWorkListPage {
+        project_id: chat.project.id,
+        disclosure: WorkDisclosureLevel::TitlesOnly,
+        records: vec![ProjectWorkListItem::Found {
+            index_id: index,
+            owner: None,
+            reference: WorkReadRef {
+                class: WorkReadClass::SavedQuery,
+                id: record,
+            },
+            record: Box::new(SavedWorkRecord {
+                title: "Settlement exceptions".into(),
+                decision_owner: None,
+                citations: Vec::new(),
+                locator: None,
+                full_text: None,
+            }),
+        }],
+        next_cursor: None,
+    });
+    let records = views::read_summary("read_work", &serde_json::to_value(list).unwrap()).unwrap();
+    let mut stdin = std::io::empty();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut io = Io {
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        read_attempt: None,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Text,
+        io: &mut io,
+    };
+    chat.transfer(&mut cx, "").unwrap();
+    let error = chat.trail(&mut cx, "").unwrap_err();
+    let transfer = String::from_utf8(stderr).unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let decisions = runtime.block_on(passages::decision_capture());
+    assert_eq!(decisions.len(), 2);
+
+    let search = passages::search_fixture();
+    let passages = Panels::search(&search, &Default::default());
+    let search_body = passages.list(0);
+    let header = "Coastal Atlas · Codex";
+    let mut search_screen = passages.screen("Search", header, &search_body, 0);
+    search_screen.results = Some((&search, 0));
+
+    let decision_bodies: Vec<_> = decisions.iter().map(|(panel, _)| panel.list(0)).collect();
+    let activity = views::read_summary("trail_query", &passages::trail_fixture()).unwrap();
+    let mut alert = Screen::new("Trail", header, "Recording unavailable", &error.message);
+    alert.footer = "F1 Actions  Esc Back";
+    let mut confirm = decisions[0]
+        .0
+        .screen("Review decision", header, &decision_bodies[0], 0);
+    confirm.disclosures = decisions[0].1.clone();
+    let mut saved = decisions[1]
+        .0
+        .screen("Review decision", header, &decision_bodies[1], 0);
+    saved.disclosures = decisions[1].1.clone();
+    let screens = [
+        (search_screen, "/search settlement date"),
+        (
+            Screen::new("Records", header, "Saved records", &records),
+            "/records",
+        ),
+        (
+            Screen::new("Record transfer", header, "Transfer records", &transfer),
+            "/transfer",
+        ),
+        (
+            Screen::new("Turn activity", header, "Recorded activity", &activity),
+            "/trail",
+        ),
+        (confirm, "/review save"),
+        (saved, ""),
+        (alert, "/trail"),
+    ];
+    let mut page = 0;
+    let deadline = Instant::now() + Duration::from_secs(150);
+    while Instant::now() < deadline {
+        let (screen, command) = &screens[page];
+        terminal.paint(screen, command, 0).unwrap();
+        match terminal.read().unwrap() {
+            Some(Input::Command) => page = (page + 1) % screens.len(),
+            Some(Input::Quit) => return,
+            _ => {}
+        }
+    }
+}
+
 #[cfg(windows)]
 const TITLE: &str = "A fictional terminal suggestion";
 #[cfg(windows)]
@@ -172,7 +647,14 @@ fn console_with_active_turn(
         read_only: true,
         allow_subagents: false,
         pending: BTreeMap::new(),
+        permission_menu: Vec::new(),
+        record_query: None,
+        trail_query: None,
+        record_addresses: Vec::new(),
+        transfer_pending: None,
         children: BTreeMap::new(),
+        clients: Vec::new(),
+        retained_result: None,
         cases: cases::CaseReview::default(),
         turn_activity: None,
         decision: Default::default(),
@@ -239,6 +721,48 @@ fn feedback_console_renews_leases_while_the_form_has_the_console() {
         || observed.recv_timeout(Duration::from_secs(5)).unwrap(),
     )
     .unwrap();
+}
+
+#[test]
+fn console_excerpt_selection_uses_original_utf8_boundaries() {
+    let original = "Alpha 🦀 café.\nSecond line.";
+    assert_eq!(
+        super::excerpt_selection(original, "🦀 café").unwrap(),
+        (6, 16)
+    );
+    assert!(super::excerpt_selection("one one", "one").is_err());
+    assert!(super::excerpt_selection(original, "").is_err());
+    assert!(super::excerpt_selection(original, "missing").is_err());
+}
+
+#[test]
+fn console_named_screen_reads_keep_the_native_request() {
+    use airk_core::workbench_packet::ScreenOperation::*;
+    assert_eq!(
+        super::screen_arguments(RelatedCode, "change drop the old export").unwrap(),
+        serde_json::from_str::<serde_json::Map<String, Value>>(
+            r#"{"change":"drop the old export"}"#
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        super::screen_arguments(SessionMap, "components").unwrap(),
+        serde_json::from_str::<serde_json::Map<String, Value>>(r#"{"focus":"components"}"#)
+            .unwrap()
+    );
+    assert_eq!(
+        super::screen_arguments(CoveringTests, "src/service.rs").unwrap(),
+        serde_json::from_str::<serde_json::Map<String, Value>>(r#"{"path":"src/service.rs"}"#)
+            .unwrap()
+    );
+    assert!(super::screen_arguments(CoveringTests, "").is_err());
+    assert_eq!(
+        super::screen_arguments(ReviewChanges, "src/service.rs").unwrap(),
+        serde_json::from_str::<serde_json::Map<String, Value>>(
+            r#"{"input":{"format":"paths","text":"src/service.rs"},"view":"impact"}"#
+        )
+        .unwrap()
+    );
 }
 
 #[test]
@@ -540,7 +1064,7 @@ fn workbench_console_prints_copilot_trust_steps_from_the_shared_cases() {
     }
 }
 
-mod passages;
+pub(super) mod passages;
 
 #[test]
 fn workbench_window_refuses_index_mutations_before_contacting_the_service() {

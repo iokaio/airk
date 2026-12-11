@@ -73,9 +73,209 @@ fn observation(change: Change) -> Value {
         "cursor":"fixture-continuation"})
 }
 
+pub(in super::super) fn search_fixture() -> search::SearchPage {
+    search::SearchPage::read("settlement date", &observation(Change::None)).unwrap()
+}
+
+pub(super) fn preview_fixture() -> String {
+    plain_preview_fixture(false)
+}
+
+fn plain_preview_fixture(with_evidence: bool) -> String {
+    use airk_core::workbench_packet::{
+        EvidenceDraft, HistoryChoice, HistoryDraft, HistoryEntry, HistoryRole, ScreenOperation,
+        VisibleSkill,
+    };
+
+    let scope = search::SearchBinding::read(&observation(Change::None)).unwrap();
+    let revision = Incarnation::from_bytes([14; 16]);
+    let read_scope_id = scope.scope.selection.scope_identity;
+    let mut evidence = Vec::new();
+    if with_evidence {
+        evidence.push(
+            EvidenceDraft::screen(
+                Incarnation::from_bytes([45; 16]),
+                ScreenOperation::SessionMap,
+                read_scope_id,
+                "The exporter reads the settlement queue.".into(),
+            )
+            .unwrap(),
+        );
+        let mut removed = EvidenceDraft::screen(
+            Incarnation::from_bytes([46; 16]),
+            ScreenOperation::CoveringTests,
+            read_scope_id,
+            "The test reads a separate fixture.".into(),
+        )
+        .unwrap();
+        removed.removed = true;
+        evidence.push(removed);
+    }
+    let draft = TurnDraft {
+        revision,
+        read_scope_id,
+        destination: "Fictional chat route".into(),
+        prompt: "Explain how the settlement queue is updated.".into(),
+        context_enabled: true,
+        attachment_budget_bytes: None,
+        history: vec![HistoryDraft {
+            entry: HistoryEntry {
+                role: HistoryRole::Assistant,
+                text: "I found the payout worker.".into(),
+            },
+            choice: HistoryChoice::Keep,
+        }],
+        evidence,
+        skill: Some(VisibleSkill {
+            name: "Review changed code".into(),
+            text: "Review the source before proposing a fix.".into(),
+        }),
+    };
+    let result = freeze_turn(&draft, revision, Incarnation::from_bytes([38; 16]));
+    assert!(matches!(result.outcome, TurnOutcome::Ready { .. }));
+    let binding = WorkbenchAdmissionBinding {
+        adapter_id: "codex".into(),
+        adapter_version: "0.0.0-fixture".into(),
+        executable: "fixture".into(),
+        destination: draft.destination.clone(),
+        working_directory: "Coastal Atlas".into(),
+        intended_write_folder: None,
+        history: History::Fresh,
+        effective_edit_mode: EditMode::ReadOnly,
+        turn_kind: TurnKind::ReadOnly,
+        permission_revision: None,
+    };
+    let mut stdin = Cursor::new([]);
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut streams = Io {
+        read_attempt: None,
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Text,
+        io: &mut streams,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let cursor = WorkbenchTurnCursor {
+        owner_id: Incarnation::from_bytes([1; 16]),
+        conversation_id: Incarnation::from_bytes([2; 16]),
+        click_id: Incarnation::from_bytes([3; 16]),
+        sequence: 1,
+    };
+    let mut chat = console_with_active_turn(root.path(), &cursor, Incarnation::from_bytes([4; 16]));
+    chat.draft = draft;
+    render_preview(
+        &mut cx,
+        &result,
+        &binding,
+        WorkbenchBilling::Unknown,
+        &scope,
+        false,
+        &chat,
+    )
+    .unwrap();
+    assert!(stdout.is_empty());
+    String::from_utf8(stderr).unwrap()
+}
+
+#[test]
+fn plain_outgoing_preview_lists_named_inclusions_and_local_omissions() {
+    let shown = plain_preview_fixture(true);
+    assert!(shown.contains("Included evidence: 1 item.\nSession map · Included"));
+    assert!(shown.contains("Local omissions: 1\nCovering tests · Removed locally"));
+    assert!(!shown.contains(&"2d".repeat(16)) && !shown.contains(&"2e".repeat(16)));
+}
+
+#[test]
+fn outgoing_preview_labels_scope_and_history_without_packet_identity() {
+    let preview = preview_fixture();
+    for label in [
+        "Destination: Fictional chat route",
+        "Working folder: Coastal Atlas",
+        "Read index: Contracts",
+        "Prompt\nExplain how the settlement queue is updated.",
+        "Agent\nI found the payout worker.",
+        "Skill: Review changed code",
+        "Included evidence: 0 items.",
+        "Use /send to confirm.",
+    ] {
+        assert!(preview.contains(label), "{label:?} missing in {preview}");
+    }
+    for technical in [
+        INDEX.to_owned(),
+        "26".repeat(16),
+        "packet_id".into(),
+        "sha256".into(),
+        "{\"role\"".into(),
+    ] {
+        assert!(
+            !preview.contains(&technical),
+            "{technical:?} leaked into {preview}"
+        );
+    }
+}
+
+#[test]
+fn unnamed_console_folders_have_distinct_scope_labels() {
+    let mut body = observation(Change::None);
+    let second = "idx_44444444444444444444444444444444";
+    body["members"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("index_name");
+    let mut member = body["members"][0].clone();
+    member["index_id"] = json!(second);
+    body["members"].as_array_mut().unwrap().push(member);
+    let mut publication = body["publication_vector"]["members"][0].clone();
+    publication["index_id"] = json!(second);
+    body["publication_vector"]["members"]
+        .as_array_mut()
+        .unwrap()
+        .push(publication);
+    body["selection"]["index_ids"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(second));
+    let scope = search::SearchBinding::read(&body).unwrap();
+    assert_eq!(scope.name(INDEX.parse().unwrap()), "Folder 1");
+    assert_eq!(scope.name(second.parse().unwrap()), "Folder 2");
+    let coverage = scope.coverage();
+    assert!(coverage.contains("Folder 1 · Indexed version 1"));
+    assert!(coverage.contains("Folder 2 · Indexed version 1"));
+    assert!(!coverage.contains("idx_"));
+}
+
 // Use the real window lease, selector encoding and normal I1 client. Only the
 // service's publication and scope observations are controlled by this fixture.
 async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
+    exercise_observing_review(change, command, |_| {}).await
+}
+
+#[cfg(windows)]
+pub(super) async fn decision_capture() -> Vec<(Panels, String)> {
+    let panels = Arc::new(Mutex::new(Vec::new()));
+    let captured = panels.clone();
+    exercise_observing_review(Change::Publication, "/review confirm", move |chat| {
+        captured
+            .lock()
+            .unwrap()
+            .push((chat.decision.panels(None), chat.decision.status.clone()));
+    })
+    .await
+    .unwrap();
+    Arc::try_unwrap(panels).ok().unwrap().into_inner().unwrap()
+}
+
+async fn exercise_observing_review(
+    change: Change,
+    command: &'static str,
+    observe_review: impl Fn(&Chat) + Send + 'static,
+) -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let control = temp.path().join("no-service");
     prepare_root(&control)?;
@@ -304,24 +504,30 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                 .unwrap();
             for fields in [
                 "new hold",
-                "subject Fixture result",
-                "first Reported",
-                "second Observed",
-                "basis Await both checks",
-                "author Local reviewer",
+                "subject Hold release sign-off for the payout exporter",
+                "first The draft report marks both settlement dates as verified.",
+                "second The indexed worker verifies only the posting date.",
+                "basis Review the settlement date check before signing off.",
+                "author Maya Chen",
                 "save",
             ] {
                 chat.decision(&mut cx, fields).unwrap();
             }
             let (armed, decision) = chat.decision.save_action().unwrap();
             assert!(armed);
+            observe_review(&chat);
             *head.lock().unwrap() = change;
             let result = chat.decision(&mut cx, &format!("confirm {decision}"));
             if matches!(change, Change::Scope) {
                 assert_eq!(result.unwrap_err().code, "workbench_scope_changed");
             } else {
                 result.unwrap();
-                assert_eq!(chat.decision.status, "Saved · 1 citations");
+                assert_eq!(chat.decision.status, "Saved · 1 citation");
+                assert_eq!(
+                    chat.decision.panels(None).side.unwrap().1.trim(),
+                    "api/relationship.ts:1"
+                );
+                observe_review(&chat);
             }
             return;
         }
@@ -752,9 +958,244 @@ async fn confirmed_send_delivers_the_reviewed_attachment_to_the_owner() -> anyho
     exercise(Change::None, "/send").await
 }
 
+pub(super) async fn release_help_fixture() -> anyhow::Result<String> {
+    const QUESTION: &str = "How do I create an index?";
+    let release: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../airk-mcp/src/help/content.json"
+    )))?;
+    let guide = release["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|topic| topic["id"] == "index-folder")
+        .unwrap()
+        .clone();
+
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("no-service");
+    prepare_root(&control)?;
+    let mut listener = Listener::bind(&endpoint(&control, "control")?)?;
+    let server = async move {
+        let mut stream = listener.accept().await?;
+        let wait = Duration::from_secs(4);
+        let request: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
+        let ControlMethod::ToolsCall {
+            tool,
+            selection,
+            arguments,
+            ..
+        } = request.method
+        else {
+            panic!("Expected the release Help query");
+        };
+        assert_eq!(tool, "airk_help");
+        assert!(matches!(selection, ToolSelection::Unselected));
+        assert_eq!(
+            arguments,
+            json!({"question": QUESTION}).as_object().unwrap().clone()
+        );
+        let result = json!({"isError":false,"structuredContent":{
+            "version":release["version"], "documents":[guide], "more":[], "truncated":false,
+        }});
+        write_message(&mut stream, &ControlResponse::ToolResult { result }, wait).await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let client = tokio::task::spawn_blocking(move || {
+        let cursor = WorkbenchTurnCursor {
+            owner_id: Incarnation::from_bytes([1; 16]),
+            conversation_id: Incarnation::from_bytes([2; 16]),
+            click_id: Incarnation::from_bytes([3; 16]),
+            sequence: 1,
+        };
+        let mut chat =
+            console_with_active_turn(temp.path(), &cursor, Incarnation::from_bytes([4; 16]));
+        chat.active = None;
+        chat.retained_result = Some(json!({"previous":"indexed result"}));
+        let mut stdin = std::io::empty();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut io = Io {
+            stdin: &mut stdin,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            read_attempt: None,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output: Output::Text,
+            io: &mut io,
+        };
+        chat.line(&mut cx, format!("/help {QUESTION}"), |_| unreachable!())
+            .unwrap();
+        assert!(chat.retained_result.is_none());
+        assert!(stdout.is_empty());
+        String::from_utf8(stderr)
+    });
+    let (served, shown) = tokio::join!(server, client);
+    served?;
+    Ok(shown??)
+}
+
+#[tokio::test]
+async fn console_help_uses_release_guides_and_clears_the_previous_export() -> anyhow::Result<()> {
+    let shown = release_help_fixture().await?;
+    assert!(shown.contains("1. Create your first index"));
+    assert!(shown.contains("Enter /help followed by a guide number."));
+    assert!(!shown.contains("index-folder"));
+    assert!(!shown.contains("previous"));
+    Ok(())
+}
+
+const SESSION: &str = "e2c6c8dc2db12590b15e0ce47d9cd756";
+
+pub(super) fn trail_fixture() -> Value {
+    let publication =
+        observation(Change::None)["ranking"][0]["origin"]["publication"]["token"].clone();
+    let projected = |sequence: u8, schema, event: Value, witness, status| {
+        json!({
+            "row":{"schema":schema,"id":format!("{sequence:02x}").repeat(16),
+                "index_id":INDEX,"session_id":SESSION,"turn_id":null,"sequence":sequence,
+                "observed_at_ms":1,"saved_at_ms":1,"witness":{"kind":witness,"client":"codex","observation_id":null},
+                "status":status,"capture":"full_text","publication":publication,"gaps":[],
+                "retention":{"mode":"until_removed","expires_at_ms":null},"event":event},
+            "disclosed_capture":"full_text","withheld_text":false
+        })
+    };
+    let statement = projected(
+        1,
+        "airk.workbench.trail-event/1",
+        json!({"kind":"agent_statement","statement_text":"retained answer"}),
+        "agent",
+        "asserted",
+    );
+    let read = projected(
+        2,
+        "airk.workbench.trail-event/3",
+        json!({
+            "kind":"mcp_read","tool":"find_code","arguments_sha256":"aa".repeat(32),
+            "scope_identity":"bb".repeat(32),"catalog_revision":1,
+            "publications":{"authority":"bb".repeat(32),"observed_from_unix_ms":1,"observed_to_unix_ms":1,"members":[]},
+            "result_sha256":"cc".repeat(32),
+            "citations":[{"index_id":INDEX,"source_root_id":"src_33333333333333333333333333333333",
+                "source_relative_path":"payout.py","publication":publication,"content_sha256":null,"lines":null}]
+        }),
+        "workbench_host",
+        "observed",
+    );
+    json!({"schema":"airk.workbench.trail-query/1","result":{"index_id":INDEX,
+        "session_id":SESSION,"status":"found","recording":"on","client_coverage":"supported",
+        "supported_capture":"full_text","disclosed_capture":"full_text",
+        "events":[statement,read,
+            projected(3,"airk.workbench.trail-event/1",json!({"kind":"command_exit","execution_id":"44".repeat(16),
+                "termination":{"kind":"timeout"}}),"typed_receipt","observed")],
+        "unavailable":[{"sequence":5,"turn_id":"55".repeat(16),"reason":"expired"}],
+        "gaps":[{"kind":"capture_truncated","count":2}],"summary":{"edited_locations":[],"test_receipt_event_ids":[]},
+        "comparisons":[],"related_leads":[],"lead_coverage":"complete","next_cursor":null}})
+}
+
+#[cfg(windows)]
+pub(super) fn audit_trail_fixture() -> Value {
+    let mut result = trail_fixture();
+    result["result"]["next_cursor"] = json!("fictional-next-page");
+    let events = result["result"]["events"].as_array_mut().unwrap();
+    events.truncate(1);
+    let row = &mut events[0]["row"];
+    row["schema"] = json!("airk.workbench.trail-event/5");
+    row["witness"]["kind"] = json!("workbench_host");
+    row["status"] = json!("observed");
+    row["event"] = json!({"kind":"agent_decision","decision_id":"de".repeat(16),"decision":{
+        "stage":"prompt","text":"May I read the settlement schedule?","choices":["allow","deny"],"labels":null
+    }});
+    result["result"]["unavailable"] = json!([]);
+    result["result"]["gaps"] = json!([]);
+    result
+}
+
+#[test]
+fn record_action_guides_invalid_input_to_named_tasks() {
+    let temp = tempfile::tempdir().unwrap();
+    let cursor = WorkbenchTurnCursor {
+        owner_id: Incarnation::from_bytes([1; 16]),
+        conversation_id: Incarnation::from_bytes([2; 16]),
+        click_id: Incarnation::from_bytes([3; 16]),
+        sequence: 1,
+    };
+    let mut chat = console_with_active_turn(temp.path(), &cursor, Incarnation::from_bytes([4; 16]));
+    let mut stdin = std::io::empty();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut io = Io {
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        read_attempt: None,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Json,
+        io: &mut io,
+    };
+    for line in [
+        "/record-action",
+        "/record-action {",
+        r#"/record-action {"action":"recipe","action":"export"}"#,
+    ] {
+        let error = chat
+            .line(&mut cx, line.into(), |_| unreachable!())
+            .unwrap_err();
+        assert_eq!(
+            error.message,
+            "Open /records to browse saved work or /transfer to preview an import or export."
+        );
+    }
+    assert!(chat.retained_result.is_none());
+}
+
+#[test]
+fn exact_record_compatibility_results_name_the_item_and_keep_the_receipt() {
+    use airk_core::workbench_records::transfer::owner::Request;
+    let request: Request = serde_json::from_value(json!({
+        "action": "recipe", "scope": { "index_id": INDEX, "roots": ["src_33333333333333333333333333333333"] },
+        "request": { "operation": "save_query", "id": SESSION, "recipe": {
+            "title": "Settlement exceptions", "capture": "full_text", "inputs": { "query": "settlement", "mode": "lexical" }
+        } }
+    })).unwrap();
+    let native = json!({"status":"saved","id":SESSION,"saved_at_ms":1792224000000u64,
+        "retention":{"mode":"days_90","expires_at_ms":1800000000000u64},"capture":"full_text"});
+    let summary = views::record_operation(&request, &native);
+    let mut stdin = std::io::empty();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut io = Io {
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        read_attempt: None,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Json,
+        io: &mut io,
+    };
+    let mut retained = None;
+    super::super::show_value(&mut cx, &mut retained, &native, &summary).unwrap();
+    assert_eq!(retained, Some(native.clone()));
+    assert_eq!(serde_json::from_slice::<Value>(&stdout).unwrap(), native);
+    let visible = String::from_utf8(stderr).unwrap();
+    for text in [
+        "Saved search · Settlement exceptions",
+        "Retention: 90 days",
+        "Expires: 2027-01-15 (UTC)",
+        "Open /records",
+    ] {
+        assert!(visible.contains(text), "{text} missing from {visible}");
+    }
+    assert!(!visible.contains(SESSION));
+}
+
 #[tokio::test]
 async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()> {
-    const SESSION: &str = "e2c6c8dc2db12590b15e0ce47d9cd756";
     const NEXT: &str = "native-trail-cursor";
     let temp = tempfile::tempdir()?;
     let control = temp.path().join("no-service");
@@ -778,11 +1219,11 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
                         if window_id == Incarnation::from_bytes([2; 16])));
                     let body = match (tool.as_str(), arguments.get("session")) {
                         ("trail_query", Some(value)) if value == SESSION => {
-                            json!({"result":{"session_id":SESSION,"events":[
-                                {"statement_text":"retained answer"},
-                                {"row":{"event":{"kind":"mcp_read","tool":"find_code",
-                                    "citations":[{"source_relative_path":"payout.py"}]}}}
-                            ]}})
+                            let mut result = trail_fixture();
+                            if arguments["cursor"].is_null() {
+                                result["result"]["next_cursor"] = json!(NEXT);
+                            }
+                            result
                         }
                         _ => panic!("Unexpected retained trail read: {tool}: {arguments:?}"),
                     };
@@ -798,12 +1239,16 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
             let result = json!({"isError":false,"structuredContent":body});
             write_message(&mut stream, &ControlResponse::ToolResult { result }, wait).await?;
         }
-        assert_eq!(reads.len(), 2);
+        assert_eq!(reads.len(), 3);
         for (_, args) in &reads {
             assert_eq!(args["capture"], "full_text");
         }
         assert_eq!(reads[0].1["cursor"], Value::Null);
         assert_eq!(reads[1].1["cursor"], NEXT);
+        assert_eq!(
+            reads[2].1, reads[1].1,
+            "exact scripted retrieval remains available"
+        );
         Ok::<_, anyhow::Error>(())
     };
     let client = tokio::task::spawn_blocking(move || {
@@ -837,31 +1282,230 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
             .line(&mut cx, "/trail".to_owned(), |_| unreachable!())
             .unwrap_err();
         assert_eq!(error.code, "workbench_recording_unavailable");
-        assert!(error.message.contains("/trail <session>"));
-        for command in [
-            format!("/trail {SESSION}"),
+        assert!(
+            error
+                .message
+                .contains("Open a saved activity record in Records")
+        );
+        chat.line(&mut cx, format!("/trail {SESSION}"), |_| unreachable!())
+            .unwrap();
+        assert_eq!(
+            Panels::trail(String::new(), chat.trail_query.is_some()).choices[0].command,
+            "/trail more"
+        );
+        chat.line(&mut cx, "/trail more".into(), |_| unreachable!())
+            .unwrap();
+        let exhausted = chat
+            .line(&mut cx, "/trail more".into(), |_| unreachable!())
+            .unwrap_err();
+        assert!(exhausted.message.contains("There is no next page"));
+        chat.line(
+            &mut cx,
             format!("/trail {SESSION} {NEXT}"),
-        ] {
-            chat.line(&mut cx, command, |_| unreachable!()).unwrap();
-        }
+            |_| unreachable!(),
+        )
+        .unwrap();
         let results: Vec<Value> = String::from_utf8(stdout)
             .unwrap()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        assert_eq!(results.len(), 2);
+        assert_eq!(results.len(), 3);
+        assert_eq!(
+            results[0]["structuredContent"]["result"]["next_cursor"],
+            NEXT
+        );
         assert_eq!(
             results[0]["structuredContent"]["result"]["session_id"],
             SESSION
         );
         assert_eq!(
-            results[1]["structuredContent"]["result"]["events"][0]["statement_text"],
+            results[1]["structuredContent"]["result"]["events"][0]["row"]["event"]["statement_text"],
             "retained answer"
         );
         let witness = &results[1]["structuredContent"]["result"]["events"][1]["row"]["event"];
         assert_eq!(witness["tool"], "find_code");
         assert_eq!(witness["citations"][0]["source_relative_path"], "payout.py");
+        let summary = String::from_utf8(stderr).unwrap();
+        assert!(summary.contains("Agent statement · retained answer"));
+        assert!(summary.contains("Read indexed code · payout.py"));
+        assert!(summary.contains("Event 3 · Command timed out"));
+        assert!(summary.contains("Event 5 withheld · the recording has expired"));
+        assert!(summary.contains("Affected items: 2. Individual details were not recorded."));
+        assert!(summary.contains("Load more recorded activity with /trail more."));
+        assert!(
+            !summary.contains(NEXT)
+                && !summary.contains(SESSION)
+                && !summary.contains(&"55".repeat(16))
+        );
         drop(chat);
+    });
+    let (server, client) = tokio::join!(server, client);
+    client?;
+    server
+}
+
+#[tokio::test]
+async fn named_transfer_uses_the_reviewed_record_snapshot_and_cancellable_import()
+-> anyhow::Result<()> {
+    use airk_core::workbench_records::{
+        RecordClass,
+        transfer::owner::{ProjectTransfer, Request as RecordRequest},
+    };
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("no-service");
+    prepare_root(&control)?;
+    let mut listener = Listener::bind(&endpoint(&control, "control")?)?;
+    let (done, mut finished) = tokio::sync::oneshot::channel::<()>();
+    let server = async move {
+        let mut observed = Vec::new();
+        let review = Incarnation::from_bytes([8; 16]);
+        loop {
+            let mut stream = tokio::select! { _ = &mut finished => break, stream = listener.accept() => stream? };
+            let wait = Duration::from_secs(4);
+            let incoming: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
+            let result = match incoming.method {
+                ControlMethod::WorkbenchRecordsOwner {
+                    request: RecordRequest::ProjectTransfer { scope, request },
+                } => {
+                    assert_eq!(scope.project.to_string(), PROJECT);
+                    assert_eq!(scope.selection.index_ids[0].to_string(), INDEX);
+                    assert_eq!(scope.window.unwrap().id, Incarnation::from_bytes([2; 16]));
+                    match *request {
+                        ProjectTransfer::PreviewExport {
+                            class: RecordClass::SavedQuery,
+                        } => {
+                            observed.push("preview export");
+                            json!({"status":"previewed","items":[{
+                                "index_id":INDEX,"class":"saved_query","kind":"record","id":"66".repeat(16),
+                                "snapshot":"aa".repeat(32),"title":"Settlements","status":"retained","decision_owner":null,
+                                "citations":[],"source":null
+                            }]})
+                        }
+                        ProjectTransfer::Export {
+                            record: Some(record),
+                            output,
+                            classes,
+                            archive_origin: None,
+                        } => {
+                            assert_eq!(output.file_name().unwrap(), "settlements.airk");
+                            assert_eq!(classes, [RecordClass::SavedQuery]);
+                            assert_eq!(record.id.to_string(), "66".repeat(16));
+                            assert_eq!(record.snapshot.to_string(), "aa".repeat(32));
+                            observed.push("export");
+                            json!({"status":"exported","omitted_count":1,"unbundled_references":[]})
+                        }
+                        ProjectTransfer::PreviewImport {
+                            input,
+                            classes,
+                            mappings,
+                        } => {
+                            assert_eq!(input.file_name().unwrap(), "settlements.airk");
+                            assert_eq!(classes, [RecordClass::SavedQuery]);
+                            assert!(mappings.is_empty());
+                            observed.push("preview import");
+                            json!({"status":"previewed","review":review,"plan":{"items":[{"outcome":"imported"}]}})
+                        }
+                        ProjectTransfer::ApplyImport {
+                            input,
+                            review: received,
+                            mappings,
+                        } => {
+                            assert_eq!(input.file_name().unwrap(), "settlements.airk");
+                            assert_eq!(received, review);
+                            assert!(mappings.is_empty());
+                            observed.push("apply import");
+                            json!({"status":"applied","result":{"items":[{"outcome":"imported"}]}})
+                        }
+                        other => panic!("Unexpected transfer: {other:?}"),
+                    }
+                }
+                ControlMethod::WindowClose { .. } => Value::Null,
+                other => panic!(
+                    "Unexpected transfer control: {}",
+                    serde_json::to_value(other)?
+                ),
+            };
+            write_message(
+                &mut stream,
+                &ControlResponse::WorkbenchRecords { result },
+                wait,
+            )
+            .await?;
+        }
+        assert_eq!(
+            observed,
+            [
+                "preview export",
+                "export",
+                "preview import",
+                "preview import",
+                "apply import"
+            ]
+        );
+        Ok::<_, anyhow::Error>(())
+    };
+    let client = tokio::task::spawn_blocking(move || {
+        let _done = done;
+        let cursor = WorkbenchTurnCursor {
+            owner_id: Incarnation::from_bytes([1; 16]),
+            conversation_id: Incarnation::from_bytes([2; 16]),
+            click_id: Incarnation::from_bytes([3; 16]),
+            sequence: 1,
+        };
+        let mut chat =
+            console_with_active_turn(temp.path(), &cursor, Incarnation::from_bytes([4; 16]));
+        chat.active = None;
+        chat.indexes = vec![INDEX.parse().unwrap()];
+        chat.scope.fixture_grant(
+            WindowScopeSelection {
+                namespace: Incarnation::from_bytes([9; 16]),
+                expected_catalog_revision: CatalogRevision::INITIAL,
+                index_ids: chat.indexes.clone(),
+                project_ids: vec![chat.project.id],
+            },
+            chat.draft.read_scope_id,
+        );
+        let mut stdin = std::io::empty();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut io = Io {
+            stdin: &mut stdin,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            read_attempt: None,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output: Output::Text,
+            io: &mut io,
+        };
+        for command in [
+            "/transfer export 8",
+            "/transfer save 1 | settlements.airk",
+            "/transfer import 8 | settlements.airk",
+            "/transfer cancel",
+        ] {
+            chat.line(&mut cx, command.to_owned(), |_| unreachable!())
+                .unwrap();
+        }
+        assert!(
+            chat.line(&mut cx, "/transfer confirm".to_owned(), |_| unreachable!())
+                .is_err()
+        );
+        for command in ["/transfer import 8 | settlements.airk", "/transfer confirm"] {
+            chat.line(&mut cx, command.to_owned(), |_| unreachable!())
+                .unwrap();
+        }
+        assert!(stdout.is_empty());
+        let summary = String::from_utf8(stderr).unwrap();
+        assert!(summary.contains("1. Settlements"));
+        assert!(summary.contains("Omissions: 1"));
+        assert!(summary.contains("Exported record · Settlements"));
+        assert!(summary.contains("Additional omissions: 1 · Individual details were not recorded"));
+        assert!(summary.contains("Record transfer cancelled."));
+        assert!(summary.contains("Imported records: 1"));
+        assert!(!summary.contains(INDEX) && !summary.contains(&"66".repeat(16)));
     });
     let (server, client) = tokio::join!(server, client);
     client?;
@@ -1051,6 +1695,16 @@ fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
         assert_eq!(&lines[1].text, "Recorded tool activity");
         assert_eq!(&lines[2].text, "No recorded activity");
     }
+    let continuation = activity.request("more").unwrap().unwrap();
+    assert_eq!(continuation.cursor.as_deref(), Some("following-page"));
+    assert_eq!(continuation.recording_index.unwrap().to_string(), INDEX);
+    let request = serde_json::to_value(&continuation).unwrap();
+    assert_eq!(request["session"], json!(owner));
+    assert_eq!(request["capture"], "outline");
+    let panels = activity.panels();
+    assert_eq!(panels.choices[0].label, "Load more");
+    assert_eq!(panels.choices[0].command, "/turn-activity more");
+    assert!(!panels.summary().contains("following-page"));
     let publication =
         observation(Change::None)["ranking"][0]["origin"]["publication"]["token"].clone();
     let row = json!({"schema":"airk.workbench.trail-event/1","id":packet_id,"index_id":INDEX,
@@ -1086,6 +1740,33 @@ fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
         assert!(witnessed[0].text.contains("api/relationship.ts"));
         assert_eq!(witnessed[0].could_not_verify, badge);
     }
+    let decision_id = "ab".repeat(16);
+    let mut prompt = row.clone();
+    prompt["schema"] = json!("airk.workbench.trail-event/5");
+    prompt["publication"] = Value::Null;
+    prompt["gaps"] = json!([{"kind":"revision_unavailable","count":null}]);
+    prompt["witness"] =
+        json!({"kind":"workbench_host","client":"codex","observation_id":packet_id});
+    prompt["event"] = json!({"kind":"agent_decision","decision_id":decision_id,
+        "decision":{"stage":"prompt","text":null,"choices":["allow","deny"],"labels":null}});
+    let mut answer = prompt.clone();
+    answer["sequence"] = json!(2);
+    answer["id"] = json!(conversation);
+    answer["witness"]["observation_id"] = json!(conversation);
+    answer["event"]["decision"] =
+        json!({"stage":"resolved","answer":"allow","outcome":"unresolved"});
+    page["events"] = json!([
+        {"row":prompt,"disclosed_capture":"outline","withheld_text":false},
+        {"row":answer,"disclosed_capture":"outline","withheld_text":false}
+    ]);
+    activity
+        .project(&serde_json::from_value(page).unwrap())
+        .unwrap();
+    let shown = activity.panels().summary();
+    assert!(shown.contains("Permission requested · Allow / Deny"));
+    assert!(shown.contains("Permission decision · Allow · Delivery could not be confirmed"));
+    assert!(!shown.contains(&decision_id));
+    assert!(activity.request("more").is_err());
     for (field, value) in [
         ("owner_id", json!(packet_id)),
         ("click_id", json!(owner)),
@@ -1105,7 +1786,25 @@ fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
 }
 
 #[test]
-fn console_context_scoring_discloses_ranked_and_ordinary_item_ids() {
+fn console_context_scoring_labels_ranked_and_ordinary_items_without_ids() {
+    use airk_core::workbench_packet::ScreenOperation;
+    let scope = "cc".repeat(32).parse().unwrap();
+    let evidence = [
+        EvidenceDraft::screen(
+            "a".repeat(32).parse().unwrap(),
+            ScreenOperation::SessionMap,
+            scope,
+            "Component relationships".into(),
+        )
+        .unwrap(),
+        EvidenceDraft::screen(
+            "b".repeat(32).parse().unwrap(),
+            ScreenOperation::RelatedCode,
+            scope,
+            "Nearby code".into(),
+        )
+        .unwrap(),
+    ];
     let selection = serde_json::from_value(json!({
         "ordinary_selected_item_ids": ["a".repeat(32)],
         "scoring": {"state":"scored", "ranked_item_ids":["b".repeat(32), "a".repeat(32)],
@@ -1114,14 +1813,8 @@ fn console_context_scoring_discloses_ranked_and_ordinary_item_ids() {
     }))
     .unwrap();
     assert_eq!(
-        context_scoring_text(&selection, &[]),
-        format!(
-            "Scored 2 of 3 eligible screen items, in relevance order: {}, {}. Scored 2 of the first 3 screen items before the time limit; the rest are unscored. Long passages were scored on their first tokens: {} (300 tokens).\nUnscored selection: {}.",
-            "b".repeat(32),
-            "a".repeat(32),
-            "b".repeat(32),
-            "a".repeat(32)
-        )
+        context_scoring_text(&selection, &evidence),
+        "Scored 2 of 3 eligible screen items, in relevance order: Related code, Session map. Scored 2 of the first 3 screen items before the time limit; the rest are unscored. Long passages were scored on their first tokens: Related code (300 tokens).\nUnscored selection: Session map."
     );
     let selection = ContextSelection {
         scoring: ContextScoring::Ordinary {
@@ -1130,11 +1823,8 @@ fn console_context_scoring_discloses_ranked_and_ordinary_item_ids() {
         ordinary_selected_item_ids: selection.ordinary_selected_item_ids,
     };
     assert_eq!(
-        context_scoring_text(&selection, &[]),
-        format!(
-            "Using the unscored selection because local scoring missed its deadline (timed_out).\nUnscored selection: {}.",
-            "a".repeat(32)
-        )
+        context_scoring_text(&selection, &evidence),
+        "Using the unscored selection because local scoring reached its time or work limit.\nUnscored selection: Session map."
     );
 }
 

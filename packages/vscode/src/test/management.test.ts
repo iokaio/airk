@@ -268,12 +268,16 @@ test('package contributes the Workbench launcher and commands for the Management
     assert.deepEqual(manifest.files.filter((name: string) => name.startsWith('out/management/')), [
         'out/management/catalog.js', 'out/management/index.js', 'out/management/panel.js', 'out/management/contracts.js',
         'out/management/native.js', 'out/management/helpPanel.js', 'out/management/webview.js', 'out/management/serviceWebview.js',
-        'out/management/serviceRequestPage.js', 'out/management/impact/impact.js']);
+        'out/management/serviceRequestPage.js', 'out/management/impact/impact.js',
+        'out/management/impact/resultData.js', 'out/management/impact/resultPanel.js']);
     assert.deepEqual(manifest.contributes.views, { airk: [{ id: 'airk.workbenchLauncher', name: 'AIRK Workbench' }] });
     const commands = manifest.contributes.commands.map(({ command }: { command: string }) => command);
     for (const command of ['airk.workbench2.open', 'airk.management2.open', 'airk.management2.help', 'airk.feedback']) {
         assert.ok(commands.includes(command), command);
     }
     assert.ok(manifest.files.includes('out/workbench/panel.js'));
+    assert.ok(manifest.files.includes('out/*.js'));
+    assert.match(readFileSync(path.resolve(__dirname, '../resultPanelWebview.js'), 'utf8'), /Includes Preact/);
+    assert.equal(typeof require('../errorCatalog').presentError, 'function');
     assert.match(readFileSync(path.resolve(__dirname, '../workbenchHelpWebview.js'), 'utf8'), /Includes Preact/);
 });

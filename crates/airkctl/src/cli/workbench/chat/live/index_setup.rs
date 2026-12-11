@@ -165,19 +165,20 @@ pub(super) fn open(
                     if current.state == JobState::Succeeded {
                         return Ok(true);
                     }
-                    message = format!("Index job {:.8} · {:?}", id.to_string(), current.state);
-                    if matches!(current.state, JobState::Failed | JobState::Canceled) {
-                        message.push_str(&format!(
-                            "\nOutcome: {:?}\nType back to return to Search.",
-                            current.outcome
-                        ));
+                    message = match current.state {
+                        JobState::Pending => "Indexing is queued.",
+                        JobState::Running => "Indexing is in progress.",
+                        JobState::Succeeded => unreachable!("A completed job returns to Search"),
+                        JobState::Failed => "Indexing failed. Review the index in Management.",
+                        JobState::Canceled => "Indexing was canceled. You can queue it again.",
                     }
+                    .into();
                 }
                 other => return Err(crate::service::refusal(&other)),
             }
         }
         let body = format!(
-            "{header}\n\nResume indexing   airk index resume\nQueue reindex      airk index\n\nType resume or queue and press F2 to confirm that action.\nType back to return to Search.\n\n{message}"
+            "{header}\n\nResume indexing\nQueue reindex\n\nType resume or queue and press F2 to confirm that action.\nType back to return to Search.\n\n{message}"
         );
         let screen = management_screen(
             chat.terminal_status(),
@@ -253,7 +254,7 @@ pub(super) fn open(
                             && issued.kind == JobKind::Index =>
                     {
                         job = Some(issued.id);
-                        message = format!("Index job {:.8} accepted.", issued.id.to_string());
+                        message = "Indexing is queued.".into();
                     }
                     other => return Err(crate::service::refusal(&other)),
                 }

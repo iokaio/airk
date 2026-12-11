@@ -87,6 +87,20 @@ test('the exact generated native budget module loads from its captured inventory
     } finally { await f.close(); }
 });
 
+test('the impact loader roster admits the exact result modules and refuses adjacent files', async () => {
+    const f = await diskFixture();
+    try {
+        const nested = ['out/management/impact/resultData.js', 'out/management/impact/resultPanel.js'];
+        for (const name of nested) f.files[name] = 'exports.result=true;';
+        await f.write();
+        const captured = await readUpdatePayload(f.root);
+        for (const name of nested) assert.equal(captured.files.get(name)!.toString(), f.files[name]);
+        f.files['out/management/impact/internal.js'] = 'exports.internal=true;';
+        await f.write();
+        await assert.rejects(readUpdatePayload(f.root), /Invalid AIRK update inventory entry/);
+    } finally { await f.close(); }
+});
+
 test('the native budget path exception never admits arbitrary generated files or aliases', async () => {
     for (const name of ['out/generated/other.js', 'out/generated/readbudget.js', 'out/generated/readBudget.json', 'out/generated/readBudget.js/other.js', 'out/generated/../readBudget.js']) {
         const f = await diskFixture();

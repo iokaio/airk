@@ -40,7 +40,10 @@ impl SearchBinding {
             .filter_map(|member| {
                 Some((
                     member["index_id"].as_str()?.to_owned(),
-                    member["index_name"].as_str()?.to_owned(),
+                    member["index_name"]
+                        .as_str()
+                        .filter(|name| !name.trim().is_empty())?
+                        .to_owned(),
                 ))
             })
             .collect();
@@ -71,14 +74,25 @@ impl SearchBinding {
     }
 
     pub fn name(&self, index: airk_core::index_catalog::IndexId) -> String {
-        let id = index.to_string();
-        self.names.get(&id).cloned().unwrap_or(id)
+        self.names
+            .get(&index.to_string())
+            .cloned()
+            .unwrap_or_else(|| {
+                self.scope
+                    .index_ids
+                    .iter()
+                    .position(|id| *id == index)
+                    .map_or_else(
+                        || "Folder unavailable".to_owned(),
+                        |position| format!("Folder {}", position + 1),
+                    )
+            })
     }
 
     pub fn require_observed(&self) -> Result<(), super::ErrorLine> {
         if let Some(index) = self.publications.first_unobserved() {
             let id = index.to_string();
-            let name = self.names.get(&id).unwrap_or(&id);
+            let name = self.name(index);
             let mut message = format!("Could not confirm {name} is current. Try again.");
             if let Some(reason) = self.unavailable.get(&id) {
                 let _ = write!(message, " Index observation reported {reason}.");
@@ -121,17 +135,10 @@ impl SearchBinding {
                 let describe = |member: &airk_core::combined_reads::MemberPublication| {
                     member.publication.as_ref().map_or_else(
                         || "unpublished".to_owned(),
-                        |p| {
-                            format!(
-                                "{:.8} (generation {})",
-                                p.revision.to_string(),
-                                p.generation
-                            )
-                        },
+                        |p| format!("indexed version {}", p.generation),
                     )
                 };
-                let id = previous.index_id.to_string();
-                let name = self.names.get(&id).unwrap_or(&id);
+                let name = self.name(previous.index_id);
                 let _ = write!(
                     message,
                     " {name}: {} to {}.",
@@ -217,17 +224,10 @@ impl SearchBinding {
             format!("{total} selected indexes\n")
         };
         for member in &self.publications.members {
+            let name = self.name(member.index_id);
             if let Some(rev) = member.current() {
-                let name = self
-                    .names
-                    .get(&member.index_id.to_string())
-                    .filter(|_| rich)
-                    .map(String::as_str)
-                    .unwrap_or(&rev.collection);
-                let _ = writeln!(out, "{name} @ {:.8}", rev.revision.to_string());
+                let _ = writeln!(out, "{name} · Indexed version {}", rev.generation);
             } else {
-                let id = member.index_id.to_string();
-                let name = self.names.get(&id).unwrap_or(&id);
                 let status = if member.state
                     == airk_core::combined_reads::PublicationObservation::Unobserved
                 {
@@ -239,11 +239,6 @@ impl SearchBinding {
             }
         }
         out
-    }
-
-    pub fn index_name(&self, index: airk_core::index_catalog::IndexId) -> String {
-        let id = index.to_string();
-        self.names.get(&id).cloned().unwrap_or(id)
     }
 
     pub(super) fn in_scope(&self, origin: &QualifiedOrigin) -> bool {
@@ -334,10 +329,7 @@ impl SearchPage {
                 if !matches_recorded_source(selected, pointer, &origin, &hit) {
                     return None;
                 }
-                let index_name = selected["index_name"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| origin.index_id.to_string());
+                let index_name = binding.name(origin.index_id);
                 Some(Passage {
                     index_name,
                     origin,
@@ -356,9 +348,8 @@ impl SearchPage {
         }
         let rich = super::terminal::color_mode();
         for member in materialized["members"].as_array()? {
-            let name = member["index_name"]
-                .as_str()
-                .or_else(|| member["index_id"].as_str())?;
+            let index = member["index_id"].as_str()?.parse().ok()?;
+            let name = binding.name(index);
             let outcome = member["outcome"].as_str().unwrap_or("unknown");
             let result = &member["result"];
             let refusal = result
@@ -395,7 +386,7 @@ impl SearchPage {
                 })
                 .and_then(|published| published.current())
                 .filter(|_| rich)
-                .map(|publication| format!(" @ {:.8}", publication.revision.to_string()))
+                .map(|publication| format!(" · Indexed version {}", publication.generation))
                 .unwrap_or_default();
             let start = coverage.len();
             let _ = writeln!(coverage, "{name}{rev} · {}", state.replace('_', " "));
@@ -533,13 +524,12 @@ impl SearchPage {
             let entry = &self.passages[index];
             let _ = writeln!(
                 output,
-                "{}  {}:{}–{}  ·  {}  ·  {}{}",
+                "{}  {}:{}–{}  ·  {}{}",
                 index + 1,
                 entry.origin.source_relative_path,
                 entry.hit.citation.start_line,
                 entry.hit.citation.end_line,
-                entry.origin.index_id,
-                entry.origin.publication.token,
+                entry.index_name,
                 if entry.hit.truncated {
                     " (excerpt truncated)"
                 } else {

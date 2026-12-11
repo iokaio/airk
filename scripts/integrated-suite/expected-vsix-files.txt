@@ -40,6 +40,7 @@ out/airkctl/workbenchOwner.js
 out/appearance.js
 out/appearanceAssets.js
 out/appearanceView.js
+out/errorCatalog.js
 out/evidenceRows.js
 out/explorerContracts.js
 out/explorerErrors.js
@@ -57,6 +58,8 @@ out/management/catalog.js
 out/management/contracts.js
 out/management/helpPanel.js
 out/management/impact/impact.js
+out/management/impact/resultData.js
+out/management/impact/resultPanel.js
 out/management/index.js
 out/management/native.js
 out/management/panel.js
@@ -67,6 +70,7 @@ out/nativeGate.js
 out/nativeMetadata.js
 out/nativeMetadataCodec.js
 out/nativeMetadataOwner.js
+out/resultPanelWebview.js
 out/reviewGitChanges.js
 out/scoringPresentation.js
 out/serviceExtension.js

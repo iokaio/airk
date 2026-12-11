@@ -132,10 +132,14 @@ test('13.5 and 13.7 project a passage from a namespaced Windows index root', asy
 
 class Disposable { constructor(private readonly action: () => void = () => {}) {} dispose() { this.action(); } }
 class Emitter<T> { readonly listeners = new Set<(value: T) => void>(); event = (listener: (value: T) => void) => { this.listeners.add(listener); return new Disposable(() => this.listeners.delete(listener)); }; fire(value: T) { for (const listener of [...this.listeners]) listener(value); } }
-function loadWithVscode(stub: any) {
+function loadWithVscode(stub: any, result?: { show(state: unknown): void }) {
     const loader = Module as unknown as { _load: (name: string, ...args: any[]) => any };
     const original = loader._load;
-    loader._load = function (name: string, ...args: any[]) { return name === 'vscode' ? stub : original.call(this, name, ...args); };
+    loader._load = function (name: string, ...args: any[]) {
+        if (name === 'vscode') return stub;
+        if (result && name === './management/impact/resultPanel') return { HostResultPanel: class { show(state: unknown) { result.show(state); } } };
+        return original.call(this, name, ...args);
+    };
     try {
         delete require.cache[require.resolve('../workbench/index')];
         delete require.cache[require.resolve('../workbench/panel')];
@@ -272,7 +276,10 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
     const output: string[] = [];
     const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session } as any, { appendLine: (line: string) => output.push(line) });
-    assert.deepEqual([...f.commands.keys()], ['airk.workbench2.exportRecords', 'airk.workbench2.runRecordRequest', 'airk.workbench2.open', 'airk.workbench2.searchSelection', 'airk.feedback']);
+    assert.deepEqual([...f.commands.keys()], [
+        'airk.workbench2.exportRecords', 'airk.workbench2.runRecordRequest', 'airk.workbench2.open',
+        'airk.workbench2.searchSelection', 'airk.feedback',
+    ]);
     await f.commands.get('airk.workbench2.open')!(); assert.equal(f.panels.length, 1); assert.equal(f.invocations.length, 0);
     assert.match(f.panels[0].webview.html, /<body[^>]*data-airk-appearance="light"/);
     await f.commands.get('airk.workbench2.searchSelection')!();
@@ -303,7 +310,7 @@ test('editor recipe paging reads the exact native request and keeps full-text re
     Object.assign(f.stub.window, {
         async showQuickPick(choices: readonly (string | { label: string })[], options: { title: string; placeHolder: string }) {
             titles.push(options.title);
-            if (options.title === 'Saved searches and workflow guides') return 'List saved recipes';
+            if (options.title === 'Saved searches and workflow guides') return 'Open a saved search or guide';
             assert.ok(!JSON.stringify(choices).includes('retained query text'));
             assert.equal(options.placeHolder, options.title === 'Saved recipes · page 2' ? '1 shown' : '1 shown · more available');
             if (options.title === 'Saved recipes · page 1' && titles.length === 2) {
@@ -319,7 +326,8 @@ test('editor recipe paging reads the exact native request and keeps full-text re
             return undefined;
         },
     });
-    const { recipesApi } = loadWithVscode(f.stub);
+    const resultStates: unknown[] = [];
+    const { recipesApi } = loadWithVscode(f.stub, { show: state => resultStates.push(state) });
     const session = {
         hello: { serviceInstance: 'owned-fixture' },
         async control() {
@@ -348,6 +356,7 @@ test('editor recipe paging reads the exact native request and keeps full-text re
     const expected = { view: 'list', project_id: project, classes: ['saved_query', 'reusable_read_plan'], limit: 32 };
     assert.deepEqual(args, [expected, { ...expected, cursor: 'next-page' }, expected]);
     assert.deepEqual(titles, ['Saved searches and workflow guides', 'Saved recipes · page 1', 'Saved recipes · page 2', 'Saved recipes · page 1']);
+    assert.equal(resultStates.length, 3);
 });
 
 test('returning to Workbench republishes the current scoped state', async () => {
@@ -1411,20 +1420,25 @@ test('a late context read cannot attach an excerpt to a newer search result', as
 test('Records reports a framed scope refusal without waiting for notification dismissal', async () => {
     const f = vscodeFixture();
     const messages: string[] = [], refusals: string[] = [];
-    const request = { view: 'project_list', project_id: originProject, classes: ['review_note'] };
+    const request = { view: 'project_list', project_id: originProject, classes: ['review_note'], limit: 32 };
     const error = { airkctl_error: 1, class: 'refused', code: 'scoped_read_unavailable', retryable: false,
         message: 'The selected project, index or service registration could not be admitted together.' };
     let scope: string | undefined = 'reviewed-set';
     let dismiss!: () => void;
     const notification = new Promise<void>(resolve => { dismiss = resolve; });
-    f.stub.window.activeTextEditor.document.getText = () => JSON.stringify(request);
+    f.stub.window.activeTextEditor.document.getText = () => assert.fail('Records must not consume an active editor request.');
     Object.assign(f.stub.window, {
         showErrorMessage: (message: string) => { messages.push(message); return notification; },
-        showQuickPick: () => { assert.fail('a refusal must reach Records before the export picker'); },
+        showQuickPick: (options: { key?: string }[]) => {
+            const kind = options.find(option => option.key === 'review_note');
+            assert.ok(kind, 'a refusal must reach Records before the export picker');
+            return Promise.resolve([kind]);
+        },
     });
     Object.assign(f.host, { trusted: () => true });
     Object.assign(f.host.windowScope, {
         identity: () => scope,
+        searchScopeSummary: () => ({ projectIds: [originProject] }),
         refused: (code: string) => { refusals.push(code); scope = undefined; },
     });
     const schema = JSON.parse(fs.readFileSync(path.resolve(__dirname,
@@ -1448,9 +1462,9 @@ test('Records reports a framed scope refusal without waiting for notification di
         await pending;
         assert.deepEqual(refusals, [error.code]);
         assert.equal(messages.length, 1);
-        assert.match(messages[0], /scoped_read_unavailable/);
-        assert.ok(messages[0].includes(error.message));
-        assert.match(messages[0], /reselect.*scope/i);
+        assert.doesNotMatch(messages[0], /scoped_read_unavailable/);
+        assert.ok(!messages[0].includes(error.message));
+        assert.match(messages[0], /unavailable for this folder.*review which folders/i);
     } finally {
         dismiss();
         owner.dispose();
@@ -1463,15 +1477,17 @@ test('Records reports a transport failure without a native error line or a dismi
     const transportMessage = 'The session connection closed.';
     let dismiss!: () => void;
     const notification = new Promise<void>(resolve => { dismiss = resolve; });
-    f.stub.window.activeTextEditor.document.getText = () => JSON.stringify({
-        view: 'project_list', project_id: originProject, classes: ['review_note'],
-    });
+    f.stub.window.activeTextEditor.document.getText = () => assert.fail('Records must not consume an active editor request.');
     Object.assign(f.stub.window, {
         showErrorMessage: (message: string) => { messages.push(message); return notification; },
-        showQuickPick: () => { assert.fail('a failed read cannot enter export'); },
+        showQuickPick: (options: { key?: string }[]) => {
+            const kind = options.find(option => option.key === 'review_note');
+            assert.ok(kind, 'a failed read cannot enter export');
+            return Promise.resolve([kind]);
+        },
     });
     Object.assign(f.host, { trusted: () => true });
-    Object.assign(f.host.windowScope, { identity: () => 'reviewed-set' });
+    Object.assign(f.host.windowScope, { identity: () => 'reviewed-set', searchScopeSummary: () => ({ projectIds: [originProject] }) });
     Object.assign(f.session, { invoke: async () => { throw new Error(transportMessage); } });
     const { api } = loadWithVscode(f.stub);
     const owner = api.registerWorkbenchVscode(f.context, f.host, { session: f.session }, { appendLine() {} });
@@ -1482,9 +1498,8 @@ test('Records reports a transport failure without a native error line or a dismi
         assert.equal(settled, true, 'the command waited for notification dismissal');
         await pending;
         assert.equal(messages.length, 1);
-        assert.match(messages[0], /Records request refused \(unavailable\)/);
-        assert.ok(messages[0].includes(transportMessage));
-        assert.match(messages[0], /Review the request before running it again/);
+        assert.match(messages[0], /couldn.t finish reading the selected records/i);
+        assert.ok(!messages[0].includes(transportMessage));
     } finally {
         dismiss();
         owner.dispose();
@@ -1494,14 +1509,17 @@ test('Records reports a transport failure without a native error line or a dismi
 test('Records displays an in-band cursor refusal before entering export', async () => {
     const f = vscodeFixture();
     const messages: string[] = [];
-    const request = { view: 'project_list', project_id: originProject, cursor: 'expired', classes: ['review_note'] };
-    f.stub.window.activeTextEditor.document.getText = () => JSON.stringify(request);
+    f.stub.window.activeTextEditor.document.getText = () => assert.fail('Records must not consume an active editor request.');
     Object.assign(f.stub.window, {
         showErrorMessage: (message: string) => { messages.push(message); },
-        showQuickPick: () => { assert.fail('a cursor refusal cannot enter export'); },
+        showQuickPick: (options: { key?: string }[]) => {
+            const kind = options.find(option => option.key === 'review_note');
+            assert.ok(kind, 'a cursor refusal cannot enter export');
+            return Promise.resolve([kind]);
+        },
     });
     Object.assign(f.host, { trusted: () => true });
-    Object.assign(f.host.windowScope, { identity: () => 'reviewed-set' });
+    Object.assign(f.host.windowScope, { identity: () => 'reviewed-set', searchScopeSummary: () => ({ projectIds: [originProject] }) });
     const body = { schema: 'airk.workbench.read-work-list/2', result: { reason: 'cursor_expired' } };
     Object.assign(f.session, { invoke: async () => ({ exitCode: 1, class: 'refused', stderr: '',
         stdout: JSON.stringify({ isError: false, content: [{ type: 'text', text: JSON.stringify(body) }],
@@ -1511,7 +1529,8 @@ test('Records displays an in-band cursor refusal before entering export', async 
     try {
         await f.commands.get('airk.workbench2.exportRecords')!();
         assert.equal(messages.length, 1);
-        assert.match(messages[0], /cursor_expired.*first page/i);
+        assert.match(messages[0], /saved position.*first page/i);
+        assert.doesNotMatch(messages[0], /cursor_expired/);
     } finally {
         owner.dispose();
     }

@@ -70,15 +70,11 @@ pub(super) fn summary(review: &PermissionReview) -> String {
 }
 
 pub(super) fn label(review: &PermissionReview) -> String {
-    let mut text = format!(
-        "{} Settings revision {}.\n",
-        summary(review),
-        review.policy.settings_revision
-    );
+    let mut text = summary(review) + "\n";
     if review.acknowledgement_required {
         text.push_str(&format!(
-            "{} To acknowledge, type /mode acknowledge {}.\n",
-            review.warning, review.policy.settings_revision
+            "{} To acknowledge this warning, type /mode acknowledge.\n",
+            review.warning
         ));
     }
     text
@@ -118,10 +114,12 @@ impl Chat {
             }),
             "clear" => Some(PermissionChange::Clear),
             "revoke" => Some(PermissionChange::RevokeFullAccess),
-            confirm if confirm.starts_with("acknowledge ") => {
+            confirm if confirm == "acknowledge" || confirm.starts_with("acknowledge ") => {
                 let seen = current.ok_or_else(unreviewed)?;
                 if !seen.acknowledgement_required
-                    || confirm.strip_prefix("acknowledge ") != Some(&seen.policy.settings_revision)
+                    || (confirm != "acknowledge"
+                        && confirm.strip_prefix("acknowledge ")
+                            != Some(&seen.policy.settings_revision))
                 {
                     return Err(unreviewed());
                 }
@@ -157,7 +155,7 @@ impl Chat {
                 "auto" => Some(Level::Automatic),
                 "ask" => Some(Level::AskBeforeEditing),
                 "inherit" | "read-only" => None,
-                _ => return Err(owner_error("usage", "Use /mode, /mode full|auto|ask|inherit|read-only, /mode save|clear|revoke, or /mode acknowledge <revision>.")),
+                _ => return Err(owner_error("usage", "Use /mode, /mode full|auto|ask|inherit|read-only, /mode save|clear|revoke, or /mode acknowledge after reviewing the warning.")),
             };
             query(&mut self.owner, &self.scope, &self.adapter, draft)?
         };
@@ -179,6 +177,6 @@ impl Chat {
 fn unreviewed() -> ErrorLine {
     owner_error(
         "settings_revision_changed",
-        "Read /mode and its current warning and revision first.",
+        "Open /mode and review its current warning first.",
     )
 }
