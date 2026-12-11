@@ -206,11 +206,16 @@ export async function verifyBrowserControls(modes, ctx) {
       const detail = element('[aria-label="Saved search or guide details"]');
       const opened = requests.length;
       await click(recipe);
+      const savedSearch = await compareRead('Browser opens the saved search with its retained folder filters',
+        row => row.operation === 'workbench.record.details', 'Harbor source search 01', opened);
+      assert.equal(savedSearch.status, 'found');
+      const requestedSave = requests.find(row => row.operation === 'workbench.record.recipe'
+        && row.payload.includes('"title":"Harbor source search 01"'));
+      const inputs = JSON.parse(requestedSave.payload).request.recipe.inputs;
+      assert.deepEqual(inputs, { query: needle, path_prefix: 'api', exclude_path_prefix: 'api/generated' });
+      assert.deepEqual(savedSearch.record.full_text.body.recipe.inputs, inputs, 'Native record retained both filter values');
       await shown(detail, 'Within api');
       await shown(detail, 'Skip api/generated');
-      const savedSearch = await compareRead('Browser opens the saved search with its retained folder filters',
-        '"view":"detail"', 'api/generated', opened);
-      assert.equal(savedSearch.schema, 'airk.workbench.read-work/1');
       const replayed = requests.length;
       await click(named('.wk-work button', 'Run saved search'));
       await compareRead('Browser replays the saved query in the reviewed folder',
@@ -221,7 +226,8 @@ export async function verifyBrowserControls(modes, ctx) {
       const guideRead = requests.length;
       await click(named('.wk-work button', 'Harbor source workflow'));
       await shown(detail, 'Harbor source workflow');
-      await compareRead('Browser opens the stored API walkthrough', '"view":"detail"', 'Harbor source workflow', guideRead);
+      await compareRead('Browser opens the stored API walkthrough',
+        row => row.operation === 'workbench.record.details', 'Harbor source workflow', guideRead);
       const guideRun = requests.length;
       await click(named('.wk-work button', 'Run reviewed guide'));
       await compareRead('Browser executes the selected stored workflow', '"mode":"execute"', source, guideRun);

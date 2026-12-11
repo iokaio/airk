@@ -186,7 +186,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     }
     if (event === 'Network.requestWillBeSent' && data.request.url.startsWith(entry.origin + '/admin/api/v1/spaces/')) {
       const target = new URL(data.request.url);
-      const operation = /^\/admin\/api\/v1\/spaces\/prj_[a-f0-9]{32}\/call\/(project\.describe|search\.call|workbench\.record\.recipe|workbench\.record\.disposition|workbench\.result\.export)$/.exec(target.pathname)?.[1];
+      const operation = /^\/admin\/api\/v1\/spaces\/prj_[a-f0-9]{32}\/call\/(project\.describe|search\.call|workbench\.record\.recipe|workbench\.record\.details|workbench\.record\.disposition|workbench\.result\.export)$/.exec(target.pathname)?.[1];
       if (operation && typeof data.request.postData === 'string') {
         const row = { id: data.requestId, operation, payload: data.request.postData };
         requests.push(row);
