@@ -328,6 +328,7 @@ export type AgentConnectionView = {
 
 function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element {
   const [state, run] = useNamedCall<typeof CLIENT_INVENTORY_OPERATION>(observeBrowserClientInventory);
+  const [checkedInstalled, setCheckedInstalled] = useState(false);
   const read = () => { if (editor) editor.check(); else void run(CLIENT_INVENTORY_OPERATION, {}); };
   useEffect(() => { if (!editor) read(); }, []);
   const installed = editor?.installed ?? installationsOf(state);
@@ -357,16 +358,18 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
   const actions = { connect: 'Connect', repair: 'Repair connections', disconnect: 'Disconnect agents' };
   const reviewLabels = { connect: 'Review connection', repair: 'Review repairs', disconnect: 'Review disconnection' };
   return <Panel title="Agent connections">
-
+    {!editor && checkedInstalled && !!installed?.length && <p role="status">
+      {installed.length} installed {installed.length === 1 ? 'agent' : 'agents'} found.
+    </p>}
     {clients.length ? ui.CompactTable({
       label: 'Detected agents', rows: clients, key: id => id, columns: [
         { label: 'Client', cell: agentName },
         { label: 'Connection', cell: connectionOf },
         { label: 'Sign-in', cell: checkLabel },
       ],
-    }) : installed ? ui.EmptyState({ title: 'No supported agents detected', description: 'Open setup help or check again after installing an agent.' })
+    }) : installed ? ui.EmptyState({ title: 'No supported agents found', description: 'Open setup help or check again after installing an agent.' })
       : state.phase === 'done' ? <p role="alert">AIRK could not check installed agents.</p> : null}
-    <button type="button" class="secondary" disabled={editor ? !editor.ready : state.phase === 'pending'} onClick={read}>
+    <button type="button" class="secondary" disabled={editor ? !editor.ready : state.phase === 'pending'} onClick={() => { if (!editor) setCheckedInstalled(true); read(); }}>
       {editor ? 'Check installed agents and sign-in' : 'Check installed agents'}
     </button>
     {state.phase === 'pending' && ui.LoadingState({ message: 'Checking installed agents…' })}
