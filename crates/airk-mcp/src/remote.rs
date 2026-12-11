@@ -104,7 +104,8 @@ pub enum ScopedScope {
     },
 }
 impl ScopedScope {
-    pub(crate) fn requested(&self) -> serde_json::Value {
+    /// The public selector echoed in a scoped read response.
+    pub fn requested(&self) -> serde_json::Value {
         match self {
             Self::Selection {
                 window_scope_selection,
