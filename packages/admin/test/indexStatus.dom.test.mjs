@@ -197,8 +197,28 @@ test('legacy index labels use their source folder in the list, filter and detail
       search.dispatchEvent(new Event('input', { bubbles: true })); }`);
     await openStatus(browser, READY, 'Field notes');
     assert.equal((await browser.evaluate(shown(READY))).item, 'Field notes');
-    const visible = await browser.evaluate('document.querySelector("main").innerText');
+    await until(browser, 'document.querySelector(".make-readable strong")?.textContent === "Field notes"', 'named Make readable target');
+    const details = '[...document.querySelectorAll("main details.airk-technical-details")].find(node => '
+      + 'node.querySelector("pre")?.textContent.includes(' + JSON.stringify(nativeName) + '))';
+    await until(browser, '!!(' + details + ')', 'retained original index observation');
+    assert.equal(await browser.evaluate('(' + details + ').open'), false);
+    const visible = await browser.evaluate(`(() => {
+      const walker = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
+      const output = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        const closed = parent?.closest('details:not([open])');
+        if (!parent || parent.closest('[hidden]') || (closed && !closed.querySelector(':scope > summary')?.contains(parent))) continue;
+        const range = document.createRange();
+        range.selectNode(node);
+        if (range.getClientRects().length && getComputedStyle(parent).visibility === 'visible') output.push(node.textContent);
+      }
+      return output.join(' ');
+    })()`);
     assert.equal(visible.includes(nativeName), false, visible);
+    await browser.evaluate('(' + details + ').querySelector("summary").click()');
+    assert.equal(await browser.evaluate('(' + details + ').open'), true);
+    assert.ok((await browser.evaluate('(' + details + ').querySelector("pre").textContent')).includes(nativeName));
   });
 });
 
@@ -285,7 +305,7 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
     assert.deepEqual(await browser.evaluate(shown(FAILED)), { item: 'failed-index', state: 'failed', readiness: 'Failed',
       files: { text: 'Files: not reported', value: '' },
       semantic: { text: 'Semantic: Semantic status unknown', value: 'unknown' },
-      reason: 'AIRK couldn\u2019t finish the index status read. Refresh the current view.' });
+      reason: 'AIRK could not open the published index. Check Service and recovery before trying again.' });
     // Decision 84: a starting service shows its state and message, with no file or semantic field at all.
     await openStatus(browser, STARTING, 'starting-index');
     assert.deepEqual(await browser.evaluate(shown(STARTING)), { item: 'starting-index', state: 'starting',

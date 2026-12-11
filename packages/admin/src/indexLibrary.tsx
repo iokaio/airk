@@ -58,7 +58,7 @@ const reviewIn = (state: CallState): string | null => (state.phase === 'done' ? 
 const unknownIn = (state: CallState): boolean => state.phase === 'done' && isUnknownOutcome(state.result);
 const failedCode = (state: CallState): string | null =>
   state.phase === 'done' && state.result.kind === 'failed' ? state.result.envelope.error.code : null;
-const text = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value) ?? 'undefined');
+const text = (value: unknown): string => typeof value === 'string' && value.trim() ? value : 'Name unavailable';
 
 /** Same rule as airk's `collection_from`: lowercase letters, digits and dashes. */
 export function collectionFrom(name: string): string {
@@ -1356,7 +1356,7 @@ const MAX_SET_PAGES = 16;
 function MakeReadable(props: { index: Rec; memberCount: number | null; sourcePaths?: readonly string[]; onChanged: () => void }): JSX.Element {
   const session = currentSession();
   const indexId = text(props.index.id);
-  const name = text(props.index.name);
+  const name = indexName(props.index);
   const [sources, runSources] = useCall();
   const [sets, runSets] = useCall();
   const [createPreview, runCreatePreview] = useCall();
@@ -1365,7 +1365,7 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; sourcePat
   const [memberPreview, runMemberPreview] = useCall();
   const [memberApply, runMemberApply] = useCall();
   const [receipt, runReceipt] = useCall();
-  const [steps, setSteps] = useState<string[]>([]);
+  const [steps, setSteps] = useState<{ message: string; folders?: string[] }[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [finished, setFinished] = useState(false);
@@ -1409,7 +1409,7 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; sourcePat
     setProblem(null);
     setFinished(false);
     setTokens({ create: null, member: null });
-    const note = (line: string): void => setSteps((current) => [...current, line]);
+    const note = (message: string, folders?: string[]): void => setSteps(current => [...current, { message, folders }]);
     const stop = (why: string): void => {
       if (live()) setProblem(why);
     };
@@ -1423,13 +1423,13 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; sourcePat
       if (sourcePage.continuation !== null && sourcePage.continuation !== undefined) {
         return stop('The index has more source roots than one catalog page; add it to an index set with airk.');
       }
-      const scope: ScopeAtom[] = arr(sourcePage.items)
+      const enabledSources = arr(sourcePage.items)
         .map(itemOf)
         .filter((item): item is Item => item !== null && item.kind === 'source')
-        .filter((item) => item.value.enabled === true && str(item.value.index_id) === indexId)
-        .map((item) => ({ source_root_id: text(item.value.id), kind: 'subtree', path: '' }));
+        .filter((item) => item.value.enabled === true && str(item.value.index_id) === indexId);
+      const scope: ScopeAtom[] = enabledSources.map(item => ({ source_root_id: text(item.value.id), kind: 'subtree', path: '' }));
       if (scope.length === 0) return stop('The index has no enabled source root, so a membership would grant nothing.');
-      note(`Read ${scope.length} enabled source root${scope.length === 1 ? '' : 's'} at catalog revision ${revision}.`);
+      note(`${scope.length} enabled source folder${scope.length === 1 ? '' : 's'} found.`, enabledSources.map(item => describe(item).name));
 
       // 2. Only an empty index set named after the index is reused: one an
       //    interrupted Make readable left behind. A set that already holds
@@ -1467,7 +1467,7 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; sourcePat
       let projectId: string;
       if (found !== null) {
         projectId = text(found.id);
-        note(`Using the empty index set "${name}" (${projectId}) left by an earlier attempt.`);
+        note(`Using the empty index set "${name}" left by an earlier attempt.`);
       } else {
         projectId = newProjectId();
         const method = previewOf(revision, { operation: 'create_project', id: projectId, name });
@@ -1496,7 +1496,7 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; sourcePat
         if (applied.kind !== 'ok') {
           return stop(`Creating the index set "${name}" did not complete.`);
         }
-        note(`Created the index set "${name}" (${projectId}).`);
+        note(`Created the index set "${name}".`);
       }
 
       // 4. The set's current scope revision.
@@ -1542,7 +1542,7 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; sourcePat
       if (applied.kind !== 'ok') {
         return stop('Adding the index to the index set did not complete.');
       }
-      note(`Added the index to "${name}" with every enabled source root, whole.`);
+      note(`Added the enabled folders to "${name}". Workbench and agents can search them using this index set.`);
       setFinished(true);
       props.onChanged();
     } finally {
@@ -1574,9 +1574,9 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; sourcePat
     if (mine !== ticket.current) return;
     if (original.indexId === indexId) {
       setProblem(null);
-      setSteps((current) => [...current, step === 'create'
+      setSteps(current => [...current, { message: step === 'create'
         ? 'The original index set creation is acknowledged. Choose Make readable to review the remaining membership.'
-        : 'The original membership change is acknowledged by its receipt.']);
+        : 'The original membership change is acknowledged by its receipt.' }]);
     }
     if (step === 'member' && original.indexId === indexId) {
       setFinished(true);
@@ -1622,9 +1622,11 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; sourcePat
       )}
       {steps.length > 0 || running ? (
         <ul class="summary-lines" role="status" aria-live="polite">
-          {steps.map((line, i) => (
-            <li key={i}>
-              <Text value={line} />
+          {steps.map(({ message, folders }) => (
+            <li key={message}>
+              <Text value={message} />
+              {folders && <ul aria-label="Enabled source folders">{folders.map((folder, i) =>
+                <li key={i}><Text value={folder} /></li>)}</ul>}
             </li>
           ))}
           {running ? <li class="muted">Working…</li> : null}
@@ -1786,7 +1788,7 @@ function SourceChange(props: { index: Rec; revision: number; sources: readonly I
         draftOperation={OPS.catalogSourceDraft}
         makeDraft={() => (change === null ? null : body.sourceDraft(props.revision, indexId, change))}
         extract={(result) => fromDraft(result)}
-        confirm={text(props.index.name)}
+        confirm={indexName(props.index)}
         applyLabel="Apply source change"
         onApplied={props.onApplied}
       />
@@ -1863,7 +1865,7 @@ function RetireIndex(props: { index: Rec; revision: number; onApplied: () => voi
         draftOperation={OPS.catalogSourceDraft}
         makeDraft={() => body.sourceDraft(props.revision, indexId, { operation: 'retire_index' })}
         extract={(result) => fromDraft(result)}
-        confirm={text(props.index.name)}
+        confirm={indexName(props.index)}
         applyLabel="Retire index"
         onApplied={props.onApplied}
       />

@@ -534,7 +534,7 @@ test('custody Make readable cannot generate fresh preview identities while origi
       const page = items => ({ status: 'catalog_page', page: { revision: 3, items, continuation: null } });
       const projectId = `prj_${'09'.repeat(16)}`;
       f.queue('catalog.page', succeeded('catalog.page', page([{ kind: 'source', value: {
-        id: `src_${'08'.repeat(16)}`, index_id: indexId, enabled: true,
+        id: `src_${'08'.repeat(16)}`, index_id: indexId, enabled: true, canonical_path: 'C:/Projects/Field Notes',
       } }])));
       f.queue('catalog.page', succeeded('catalog.page', page(stage === 'create' ? [] : [{ kind: 'project', value: {
         id: projectId, name: 'Docs', scope_revision: 1,
@@ -551,6 +551,14 @@ test('custody Make readable cannot generate fresh preview identities while origi
       await f.idle();
       let tree = f.render(actual.MakeReadable, props);
       assert.equal(button(tree, 'Make readable').props.disabled, true, 'do not restart the auto-apply chain');
+      const progress = nodes(tree).find(node => node?.type === 'ul' && node.props.role === 'status');
+      assert.match(text(progress), /1 enabled source folder found/);
+      const selectedFolders = nodes(progress).find(node => node?.props?.['aria-label'] === 'Enabled source folders');
+      assert.equal(text(selectedFolders).trim(), 'C:/Projects/Field Notes');
+      assert.doesNotMatch(text(progress), /catalog revision|prj_|src_/);
+      const technical = nodes(tree).find(node => node?.type === 'details' && node.props.class === 'complete');
+      assert.equal(technical.props.open, undefined);
+      if (stage === 'member') assert.match(text(progress), /Using the empty index set "Docs" left by an earlier attempt/);
       assert.equal(refreshed, 0);
       const label = stage === 'create' ? 'Read index set receipt' : 'Read membership receipt';
       const known = nativeCases.cases.find(row => row.name === 'catalog_completed').expect.native.receipt;
