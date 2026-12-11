@@ -41,17 +41,19 @@ function useIndexAction(project: string) {
   return { session, held, blocked, mutate };
 }
 
-function ChangeOutcome({ held, label, check }: { held: ReturnType<typeof useIndexAction>['held']; label: string; check?: { label: string; run(): void } }) {
+function ChangeOutcome({ held, label, check }: { held: ReturnType<typeof useIndexAction>['held']; label: string; check?: { label: string; nextStep: string; run(): void } }) {
   if (!held?.intent) return null;
   const result = held.result;
   const failure = result?.kind === 'failed' ? result.envelope.error : undefined;
-  return ui.Outcome(presentResult(held.pending ? { phase: 'loading' }
+  const view = presentResult(held.pending ? { phase: 'loading' }
     : result?.kind === 'ok' && !held.unknown ? { phase: 'success', value: label }
       : { phase: 'error', diagnostic: { code: failure?.code }, context: { action: label.toLowerCase(), dispatch: held.unknown ? 'unknown' : 'not-sent' } }, {
     title: label, pending: 'Waiting for the original request…',
     success: title => ({ title, status: 'AIRK accepted the request. Follow its progress in Jobs and logs.' }),
     recover: (_diagnostic, unknown) => unknown ? check : undefined,
-  }), result ? { filename: 'airk-index-change.json', value: { input: held.intent.method, result } } : undefined);
+  });
+  if (held.unknown && check) view.nextStep = check.nextStep;
+  return ui.Outcome(view, result ? { filename: 'airk-index-change.json', value: { input: held.intent.method, result } } : undefined);
 }
 
 export function ReindexAction({ project, name = 'this folder', onActivity }: { project: string; name?: string; onActivity?(): void }) {
@@ -75,7 +77,7 @@ export function ReindexAction({ project, name = 'this folder', onActivity }: { p
         <button type="button" class="secondary" onClick={close}>Cancel</button>
       </div>
     </section>}
-    {held?.intent?.operation === OPS.jobsEnqueue && <ChangeOutcome held={held} label="Rebuild queued" check={onActivity ? { label: `Check ${name} in Jobs and logs`, run: onActivity } : undefined} />}
+    {held?.intent?.operation === OPS.jobsEnqueue && <ChangeOutcome held={held} label="Rebuild queued" check={onActivity ? { label: 'Open Jobs and logs', nextStep: `Look for a Rebuild job for ${name} around the time you requested it before trying again.`, run: onActivity } : undefined} />}
   </>;
 }
 
@@ -152,7 +154,7 @@ export function CatalogProjectSettings({ project }: { project: string }) {
     {review.phase === 'done' && ui.TechnicalDetails({ filename: 'airk-index-settings-review.json', value: review.result })}
     <h4>Indexing and source changes</h4>
     <div class="actions">{(Object.entries(labels) as [keyof typeof labels, string][]).map(([key, label]) =>
-      <button type="button" key={key} class="secondary" disabled={blocked} onClick={() => setAction(key)}>Review {label.toLowerCase()}</button>)}
+      <button type="button" key={key} class="secondary" disabled={blocked} onClick={() => setAction(key)}>{label}…</button>)}
     </div>
     {action && <section class="panel">
       <h4>{labels[action]}</h4>

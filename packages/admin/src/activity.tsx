@@ -337,7 +337,7 @@ export function Activity(props: { tab?: 'jobs' | 'events' | 'requests'; onLogs?(
               Load more
             </button>
             <span class="muted small">
-              {timeline.events.length} events shown
+              {timeline.events.length} {timeline.events.length === 1 ? 'event' : 'events'} shown
               {timeline.windowAfter <= timeline.floor
                 ? timeline.prefixLost
                   ? ' · the oldest events were rotated out of the retained log'
@@ -370,8 +370,7 @@ export function Activity(props: { tab?: 'jobs' | 'events' | 'requests'; onLogs?(
 
       {(props.tab === undefined || props.tab === 'requests') && <Panel title="Saved requests">
         <p class="muted small">
-          Requests the service has journaled and not yet finished. If a change's outcome was unknown, check here before
-          trying it again.
+          Requests the service saved and hasn't finished yet. Check here before repeating a change whose outcome is unknown.
         </p>
         <div class="row">
           <button
@@ -557,9 +556,9 @@ function RequestTable(props: { state: CallState; nameOf: (binding: string) => st
   const page = savedRequestPage(pending, index);
   return (
     <>
-      <p class="muted small">
+      {pending.length > 0 && <p class="muted small">
         {pending.length} saved {pending.length === 1 ? 'request' : 'requests'}.
-      </p>
+      </p>}
       {pending.length === 0 ? (
         <p class="muted">No requests are waiting.</p>
       ) : (

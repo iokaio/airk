@@ -139,7 +139,7 @@ function describe(item: Item): Described {
     case 'source':
       return {
         id: text(v.id), name: str(v.canonical_path) ?? 'Source folder unavailable', retired: v.enabled !== true,
-        facts: [v.owner === true ? 'Primary folder' : 'Additional folder', v.enabled === true ? 'Enabled' : 'Disabled'],
+        facts: [`${v.owner === true ? 'Primary folder' : 'Additional folder'} · ${v.enabled === true ? 'Enabled' : 'Disabled'}`],
       };
     default:
       return { id: text(v.id), name: 'Catalog entry', retired: false, facts: [] };
@@ -1712,8 +1712,8 @@ function SourceChange(props: { index: Rec; revision: number; sources: readonly I
                 setMode(value);
             }}
           >
-            <option value="add_root">Add a root</option>
-            <option value="remove_root">Remove a root</option>
+            <option value="add_root">Add a source folder</option>
+            <option value="remove_root">Remove a source folder</option>
             <option value="trim_path">Exclude a path</option>
             <option value="unblock_path">Remove an exclusion</option>
           </select>
@@ -1806,7 +1806,7 @@ function PendingSource(props: { indexId: string; original?: string }): JSX.Eleme
           disabled={!valid}
           onClick={() => void runObservation(OPS.catalogSourceObservation, body.sourceObservation(begin))}
         >
-          Observe
+          Check original source change
         </button>
         <button
           type="button"
@@ -1829,8 +1829,7 @@ function RetireIndex(props: { index: Rec; revision: number; onApplied: () => voi
   return (
     <>
       <p>
-        Retiring keeps the index's history as a tombstone and removes it from every index set. Read the
-        retirement evidence first.
+        Retiring this index removes it from every index set and keeps its history.
       </p>
       <div class="row">
         <button
@@ -1838,7 +1837,7 @@ function RetireIndex(props: { index: Rec; revision: number; onApplied: () => voi
           class="secondary"
           onClick={() => void runEvidence(OPS.catalogRetirementEvidence, body.retirementEvidence(indexId))}
         >
-          Read retirement evidence
+          Check what will change
         </button>
       </div>
       <Outcome state={evidence} />

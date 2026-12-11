@@ -310,7 +310,7 @@ test('retiring an open index does not send status reads for the selected tombsto
     await openStatus(browser, READY, 'ready-index');
     await until(browser, "[...document.querySelectorAll('button')].some(button => button.textContent === 'Maintenance')", 'index details');
     await clickButton(browser, 'Maintenance');
-    await clickButton(browser, 'Read retirement evidence');
+    await clickButton(browser, 'Check what will change');
     await until(browser, "[...document.querySelectorAll('button')].some(button => button.textContent === 'Review retirement' && !button.disabled)", 'retirement evidence');
     await clickButton(browser, 'Review retirement');
     await until(browser, "!!document.querySelector('form.confirm input')", 'reviewed retirement');

@@ -73,7 +73,7 @@ export async function changeSources(ui, fixture, indexId) {
     const begin = saved.output.result.receipt.operation_id;
     const deadline = Date.now()+30000;
     for (;;) {
-      const read = await after('Observe','catalog.source_observation');
+      const read = await after('Check original source change','catalog.source_observation');
       assert.deepEqual(read.input,{catalog_source_change_observation:{begin_operation:begin}});
       const observation = read.output.result.observation;
       if (observation.completion) break;
