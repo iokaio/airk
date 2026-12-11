@@ -152,7 +152,9 @@ These failed:
 | --- | --- | --- |
 | VS Code Workbench search kept 'Searching' for 65.7 s, although the native reply arrived in about 9.6 s. The editor made 25 title and outline reads one after another before clearing the busy state. | Searches feel broken in VS Code. | Fix in progress on fix/workbench-search-latency; manual checklist item 16a. |
 | The signed uninstaller exits 1: the custody check in `setup_role/inno.rs` admits only the DAT and EXE pair, but Inno also writes `unins000.msg`. 1.8.229 failed the same way. | Uninstall leaves its registration and PATH entry behind. | Release blocker; fix in progress on fix/inno-msg. The owner machine was recovered by moving the leftovers to a backup. |
-| Scoring on the installed service, 24 munarium queries: scoring adds a median of 2.27 s, p90 2.98 s and a maximum of 4.34 s per search; 217 of 217 pairs were scored with no budget hits. | Within the 6 s and 12 s limits (decision 96). | Measured. The full report comes with the installed-suite results. |
+| Scoring on the installed service, 24 munarium queries: scoring adds a median of 2.27 s, p90 2.98 s and a maximum of 4.34 s per search; 217 of 217 pairs were scored with no budget hits. | Within the 6 s and 12 s limits (decision 96). | Measured on the installed 1.8.231, 24 munarium queries. Scored search: median 3.76 s, p90 4.68 s, max 5.71 s. Unscored: median 1.44 s, p90 1.70 s, max 2.48 s. Scoring adds a median of 2.27 s. The ranking changes a lot: a median 8.5 of the top 10 change position, Kendall tau 0.044. |
+
+**Installed suite on 1.8.231 (the guarded, disposable install):** 43 passed. 2 failed on the uninstaller defect, which is fixed. 39 failed for other reasons, many of them suite scripts not yet updated for the redesigned UI, plus the VS Code search delay. 38 were not reached. Triage and the suite update are in progress on fix/integrated-suite-1.9; the full rerun is on 1.8.232. munarium indexed in 31.4 minutes: 1,441 files, 6,331 chunks, 47,141 candle-cpu vectors.
 
 ## Deferred, with owner approval
 
