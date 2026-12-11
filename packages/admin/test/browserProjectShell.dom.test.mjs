@@ -257,6 +257,49 @@ test('Workspace switching has a saved Management destination and keeps its navig
     }
   });
 
+test('Management subviews keep one shared toolbar and retain bookmark selection',
+  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+    const fixture = await projectShellFixture(files);
+    const base = '/admin/spaces/service/manage/';
+    const toolbar = label => 'document.querySelector(' + JSON.stringify('main [role=group][aria-label="' + label + '"]') + ')';
+    const tab = (label, button) => '[...' + toolbar(label) + '.querySelectorAll("button")].find(node => node.textContent.trim() === ' + JSON.stringify(button) + ')';
+    const active = (label, button) => tab(label, button) + '?.getAttribute("aria-pressed") === "true"';
+    const jobs = 'Jobs and logs views';
+    const service = 'Service and recovery views';
+    let browser;
+    try {
+      browser = await browserHarness();
+      await browser.call('Page.navigate', { url: fixture.origin + base + 'activity#activity?tab=requests' });
+      await browser.observed(toolbar(jobs) + ' && ' + active(jobs, 'Requests'));
+      assert.equal(await browser.evaluate('location.hash'), '#activity?tab=requests');
+      assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Activity views"]\')'), null);
+      await browser.evaluate(tab(jobs, 'Events') + '.click()');
+      await browser.observed(active(jobs, 'Events') + ' && location.hash === "#activity?tab=events"');
+      await browser.evaluate(tab(jobs, 'Usage') + '.click()');
+      await browser.observed(active(jobs, 'Usage') + ' && location.pathname.endsWith("/usage")');
+      await browser.observed('document.querySelector(".admin-usage")');
+      await browser.evaluate('history.back()');
+      await browser.observed(active(jobs, 'Events') + ' && location.hash === "#activity?tab=events"');
+      await browser.call('Page.navigate', { url: fixture.origin + base + 'logs#logs?job=' + '63'.repeat(32) });
+      await browser.observed(toolbar(jobs) + ' && ' + active(jobs, 'Logs'));
+      await browser.observed('document.querySelector("main").innerText.includes("Selected job")');
+      assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes(' + JSON.stringify('63'.repeat(32)) + ')'), false);
+
+      await browser.call('Page.navigate', { url: fixture.origin + base + 'storage' });
+      await browser.observed(toolbar(service) + ' && ' + active(service, 'Storage'));
+      assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Service views"]\')'), null);
+      await browser.evaluate(tab(service, 'Verification') + '.click()');
+      await browser.observed(active(service, 'Verification') + ' && location.pathname.endsWith("/recovery")');
+      assert.equal(await browser.evaluate('document.querySelector("main h1").textContent'), 'Service and recovery');
+      await browser.evaluate('history.back()');
+      await browser.observed(active(service, 'Storage') + ' && location.pathname.endsWith("/storage")');
+      await browser.evaluate('document.querySelector(\'#console-navigation button[aria-label="Overview"]\').click()');
+      await browser.observed('document.querySelector(".admin-overview")');
+    } finally {
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
 test('project Management and Help keep named breadcrumbs while the project loads or is unavailable',
   { skip: !browserAvailable, timeout: 30_000 }, async t => {
     let ready = Promise.withResolvers();

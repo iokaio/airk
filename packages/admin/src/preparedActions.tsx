@@ -28,12 +28,12 @@ const states = {
 } as const;
 
 /** Opening previous changes only displays observations already retained for this session. */
-export function PreparedActions(): JSX.Element | null {
+export function PreparedActions({ recoveryInPage }: { recoveryInPage?: string } = {}): JSX.Element | null {
   const session = currentSession();
   const [, changed] = useState(0);
   const [observed, setObserved] = useState<{ entry: PreparationView; result: CallResult; at: number } | null>(null);
   useEffect(() => onPreparationChange(() => changed(value => value + 1)), [session]);
-  const entries = pendingPreparations();
+  const entries = pendingPreparations().filter(entry => entry.state !== 'unknown' || entry.preparation.preparation !== recoveryInPage);
   if (!entries.length && !observed) return null;
   const recover = async (entry: PreparationView) => {
     const handle = entry.preparation.preparation;

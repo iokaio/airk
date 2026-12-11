@@ -31,7 +31,10 @@ async function start(): Promise<void> {
     && isBrowserEvidenceRoute(hash.slice(1));
   const workspaceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'agents'
     && hash === WORKSPACE_SWITCHING_ANCHOR;
-  const anchor = searchAnchor || evidenceAnchor || workspaceAnchor ? hash : '';
+  const jobsAnchor = route.area === 'manage' && route.space === 'service'
+    && (route.view === 'activity' || route.view === 'logs' || route.view === 'usage')
+    && hash.startsWith('#' + route.view + '?');
+  const anchor = searchAnchor || evidenceAnchor || workspaceAnchor || jobsAnchor ? hash : '';
   if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
   root.className = '';
   root.replaceChildren();
@@ -48,7 +51,7 @@ async function start(): Promise<void> {
     const kind = expired ? 'expired' : unreachable ? 'service-unreachable' : 'none';
     if (kind === 'none') adoptBrowserSpace(route.space, instance, previous);
     else dropSession(kind);
-    render(<App initialGate={{ kind }} browserView={route.view} />, root);
+    render(<App initialGate={{ kind }} browserView={route.view} serviceObservedAt={instance ? Date.now() : undefined} />, root);
   } else {
     adoptBrowserSpace(route.space, null);
     render(<BrowserProjectPage route={route} />, root);
