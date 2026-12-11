@@ -105,7 +105,7 @@ test('code, document and passage coverage preserve the native worker startup ref
 test('folder summaries distinguish bounded retrieval, pagination and unavailable text verification', () => {
   const raw = packet('search', [indexes[0]]);
   const payload = raw.members[0].result.structuredContent;
-  Object.assign(payload, { total: 24, cursor: 'native-cursor', truncated: true,
+  Object.assign(payload, { publication: { member: 0 }, total: 24, cursor: 'native-cursor', truncated: true,
     freshness: { live_source_verified: true }, source_verification: { status: 'verified' } });
   const [paginated] = owner.projectPassages(raw, roots.slice(0, 1), query).coverage;
   assert.equal(paginated.state, 'complete');

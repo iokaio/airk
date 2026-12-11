@@ -277,7 +277,9 @@ export function searchMemberCoverage(member: Fields, packet: Fields, fallback: A
 /** One wrapping line, in the order of the native evidence: publication, freshness, coverage, completeness, verification and warnings. */
 export function searchMemberSummary(folder: string, member: Fields, packet: Fields, publicationRow: Fields | undefined,
   { state, reasons = [], more = false, resultNoun = 'passages', returned, total }: MemberSummaryOptions): string {
-  const publication = fields(packet.publication ?? member.publication ?? publicationRow?.publication);
+  // A combined member may carry only a publication reference. The already
+  // matched vector entry names the actual immutable revision for this folder.
+  const publication = fields(publicationRow?.publication ?? packet.publication ?? member.publication);
   const version = publication.generation;
   const indexed = Number.isSafeInteger(version) && Number(version) >= 0
     ? 'Indexed version ' + version : indexedVersion(string(publication.token));
