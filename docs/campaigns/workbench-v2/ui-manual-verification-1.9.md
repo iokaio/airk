@@ -113,6 +113,25 @@ These controls passed in two halves: against the real service and in their own U
 | 54 | Import conflicts | Import a records file that conflicts with existing records. | The source, the proposed count and each conflict are listed by name, and nothing is imported until you confirm. | |
 | 55 | Save confirmations with citations | Save an editorial review and a run evidence review that have citations, including an omitted one. | The confirmation lists each citation, and any omitted citation with the reason. | |
 | 56 | Refusals | Read a source outside the selected scope, and export evidence you aren't allowed to export. | A plain refusal with guidance appears. Technical details holds the rest. | |
+## Management controls the private fixture couldn't produce
+
+| # | Check | How | Expected | Result |
+| --- | --- | --- | --- | --- |
+| 57 | Long lists continue | With munarium indexed, page through long lists: indexes, folders, events, planned checks, saved defaults, sessions and an activity timeline. | Each "more" adds the next items in order and keeps the selected folder or index. | |
+| 58 | Service start, stop and restart | In Service and recovery, stop, restart and start the service (from VS Code too), and check an original request afterwards. Restore the sign-in startup setting at the end. | Each result matches what the service actually did. Checking an original request never sends it again. | |
+| 59 | Recorded sessions | After items 5 and 6, select a recorded run in Management, read its timeline, open its events from the removal review, then remove only that session. | Names and outcomes match the run. Only that session is removed. | |
+| 60 | Agent sign-in and recording hooks | In Agents, check Codex and Claude Code, then turn activity recording on, repair it and turn it off for one client. | Connection, sign-in and hooks each report their own state. Only the reviewed client's configuration changes. | |
+| 61 | Jobs: retry and cancel | Start a reindex and cancel it from Jobs and logs. Retry a failed job if one exists. | Names and phases are correct. Retry links to the exact failed job, and cancel affects only that job. | |
+| 62 | Indexing rules | Open Check settings on an index that has extraction or semantic rules. | Each rule's path or matcher is shown beside its action. | |
+| 63 | Disconnect an agent with a recovery copy | Disconnect one agent connection. | Only that connection is removed, and its original file is kept as a recovery copy. If no copy can be made, the message names the file and explains how to save one. | |
+| 64 | Index start-up and Open Workbench | Open an index while it is still starting. Then, from Management, use Open Workbench on a different index. | The status updates when the index is ready. Workbench opens on the index you chose. | |
+| 65 | Folder setup choices | Add a folder with an extra source and an exclusion, and try a folder AIRK refuses. | The refusal explains why and offers Retry or the folder chooser. The source and exclusion applied are the ones you reviewed. | |
+| 66 | Index sets and cancelling settings | Use Make readable on an index that's in no index set. Open a semantic settings review, then cancel it. | The new and reused sets are named correctly. Cancel closes the review without changing anything. | |
+| 67 | Source policy resolution | Change a folder's source policy and let it finish. Check it again afterwards. | Success replaces the earlier pending notices. Resume appears only while cleanup is still pending. | |
+| 68 | VS Code start-up and session recovery | Stop the service, open VS Code, then start the service again. Let a Management session expire. | Messages name the current problem, and Retry and Reconnect bring you back. | |
+| 69 | Scope controls with no folder open | Open VS Code with no workspace folder. Use the folder picker, the activity-recording client picker, and Open Workspaces from empty activity. | Each control opens or selects the named folder or client. | |
+| 70 | Export save and Technical details | Save an export with a filename you choose, and open Technical details on a connection result. | The file is saved where you chose, with the shown contents. Technical details holds the exact result. | |
+| 71 | Invalid agent policy | If a saved agent policy has an invalid entry, open both policy views and start an edit in VS Code without applying it. | Each warning names the setting, its scope and the allowed range, with units. Nothing changes until you apply. | |
 ## Upgrade and uninstall
 
 | # | Check | How | Expected | Result |

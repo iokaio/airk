@@ -86,7 +86,7 @@ Each surface's agent produces `temp/<surface>/control-verification.md` with one 
 | Workbench | 214 | 161 | 22 | 31: states the private fixture couldn't produce, plus the VS Code clipboard and editing-level drives, on the manual checklist (items 42 and 46–56) |
 | Browser Admin | 343 reachable (plus 321 fixture-only controls on 60 screens that users can't reach) | 327 | 9 | 7. All are states the fixture can't produce (loading notices, a retry delay, a scope mismatch, a long activity list), so they're on the manual checklist (items 11 and 43–45). |
 | VS Code panels and console | 107 | 60 | 37 | 10: each passed against the real service and in its UI tests separately, but the combined path wasn't driven. These are on the manual checklist (items 12, 32 and 36–41). |
-| VS Code Management | 275 | 197 | 16 | 62 on the owner checklist (states a private fixture can't produce, plus VS Code driver limits on controls already proven in the browser). 24 audit findings were still open; 21 are with Management and 3 (460, 507, 512) with the Workbench agent. Blocks the merge. |
+| VS Code Management | 275 | 197 | 16 | 62, grouped into manual checklist items 57–71. All 24 audit findings are fixed and approved at `735356b1a`. |
 
 ## Found by the control check, awaiting owner review
 
