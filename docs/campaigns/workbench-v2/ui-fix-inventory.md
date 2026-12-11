@@ -117,6 +117,19 @@ Each surface's agent produces `temp/<surface>/control-verification.md` with one 
 - Management 95 and VS Code W07a: new readable lists that replace count-only summaries.
 - Browser Admin 108–109, with 7–11 revised: Usage shows the daily measurement groups as tables and tells missing token counts apart from partial recording (`1bcb2d1f1`).
 
+## Final source audit
+
+On the sealed integration commit `60cfe5db3`, after every surface merged and the Admin assets were regenerated, the design lead rechecked all 604 original raw-data and unfinished-UI findings:
+
+| Status | Count |
+| --- | ---: |
+| Corrected | 562 |
+| Outside any route users can reach | 40 |
+| Partly addressed | 2 (console 552 and 553: the screen evidence draft and /context list showed serialized JSON) |
+| Still present | 0 |
+
+Of the additional findings, Workbench A01 (Briefs) and A02 (Conflicts) are corrected. Console A03, where a sent screen showed its wire name, is still present. The fixes for 552, 553 and A03 are in progress on ui/console-final. The sealed Admin JS, CSS and entry HTML match the manifest.
+
 ## Deferred, with owner approval
 
 | Item | Reason | Owner |
