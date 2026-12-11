@@ -6,7 +6,8 @@ import type { NativeDiagnostic } from '../../ui/src/errorCatalog';
 import { presentationComponents } from '../../ui/src/presentation';
 import { createNameResolver } from '../../ui/src/nameResolver';
 import { fields } from '../../ui/src/workbench/search';
-import type { Client, Observation, TrailPage, TrailStatus } from '../../contracts-gen/workbench_reads';
+import type { Client, TrailPage, TrailStatus } from '../../contracts-gen/workbench_reads';
+import { renderTrailPage } from '../../ui/src/workbench/runActivity';
 import type { PublicManagementObservation } from '../../vscode/src/management/pageState';
 import { presentResult } from '../../ui/src/resultPresenter';
 import { body, OPS } from './operations';
@@ -164,12 +165,6 @@ type ActivityProps = {
   remove?(index: string, session: string, review?: string): void;
 };
 
-const eventNames: Record<Observation['kind'], string> = {
-  command_launch: 'Command started', command_exit: 'Command finished', agent_statement: 'Agent message',
-  output_assertion: 'Output checked', file_action: 'File action', test_receipt: 'Tests recorded', case_witness: 'Test case recorded',
-  mcp_read: 'Evidence read', agent_decision: 'Decision recorded', gap: 'Recording gap', workspace_change: 'File changed',
-  workspace_change_coverage: 'Workspace changes checked',
-};
 const clientNames: Record<Client, string> = {
   claude_code: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot', grok: 'Grok', antigravity: 'Google Antigravity',
 };
@@ -238,7 +233,11 @@ export function SavedRunActivity(props: ActivityProps): JSX.Element {
   const [dismissed, dismiss] = useState<string>();
   useEffect(() => { if (removeReview && dismissed !== removeReview) confirmRemoval.current?.focus(); }, [removeReview, dismissed]);
   const lastInitial = reads.map(row => !argumentsOf(row).cursor).lastIndexOf(true);
-  const events = new Map(reads.slice(Math.max(lastInitial, 0)).flatMap(row => (trailPage(row)?.events ?? []).map(item => [item.row.id, item.row] as const)));
+  const pages = reads.slice(Math.max(lastInitial, 0)).flatMap(row => {
+    const loaded = trailPage(row);
+    return loaded ? [loaded] : [];
+  });
+  const events = new Map(pages.flatMap(loaded => loaded.events.map(item => [item.row.id, item] as const)));
   const failure = latest?.ok === false ? latest : lists.at(-1)?.ok === false ? lists.at(-1) : undefined;
   return <details class="panel">
     <summary>Browse saved run activity</summary>
@@ -291,14 +290,13 @@ export function SavedRunActivity(props: ActivityProps): JSX.Element {
           <p>{page.recording === 'on' ? 'Recording on' : page.recording === 'off' ? 'Recording off' : 'Recording status unavailable'}
             {' · '}{page.client_coverage === 'supported' ? 'Supported agent' : page.client_coverage === 'unsupported' ? 'Agent capture unavailable' : 'Agent coverage unavailable'}
             {' · '}{page.disclosed_capture === 'full_text' ? 'Full text' : 'Outline only'}</p>
-          {(page.gaps.length > 0 || !!page.unavailable?.length) && <p>Some activity is missing or unavailable.</p>}
-          {events.size > 0 && ui.CompactTable({ label: 'Saved events', rows: [...events.values()], key: event => event.id, columns: [
-            { label: 'Time', cell: event => dateText(event.observed_at_ms) ?? 'Time unavailable' },
-            { label: 'Activity', cell: event => eventNames[event.event.kind] ?? 'Saved event' },
-            { label: 'Observed by', cell: event => event.witness.client ? clientNames[event.witness.client] : 'AIRK' },
-          ] })}
-          {page.next_cursor && <button type="button" class="secondary" disabled={props.pending}
-            onClick={() => props.read(index, session, page.next_cursor ?? undefined)}>Load more activity</button>}
+          {renderTrailPage<JSX.Element>(h, {
+            ...page,
+            events: [...events.values()],
+            gaps: pages.flatMap(loaded => loaded.gaps),
+            unavailable: pages.flatMap(loaded => loaded.unavailable ?? []),
+            write_folder_outside_project: pages.some(loaded => loaded.write_folder_outside_project),
+          }, { pending: props.pending, onMore: cursor => props.read(index, session, cursor) })}
         </section>}
         {(lists.length > 0 || queries.length > 0 || editorChanges.length > 0) && ui.TechnicalDetails({
           filename: 'airk-run-activity.json', value: { sessionList: lists, observations: queries, removals: editorChanges },

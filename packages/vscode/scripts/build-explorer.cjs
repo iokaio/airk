@@ -234,6 +234,7 @@ async function build() {
         '../ui/src/resultPresenter.ts',
         '../ui/src/usagePresentation.ts',
         '../ui/src/workbench/disposition.ts',
+        '../ui/src/workbench/runActivity.ts',
         '../ui/src/workbench/search.ts',
         'src/adminUiContract.ts',
         'src/editorWebview/management.tsx',

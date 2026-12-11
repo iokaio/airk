@@ -460,6 +460,7 @@ window.adminReply = function(message) {
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'run-activity', index, session: savedSession });
   await show('records', { ...activityState, observations: [activitySettings, activityList, activityMetadata, trail] });
   await contains('Command started');
+  await contains('Outcome not recorded.');
   assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(savedSession) + ')'), false);
   assert.equal(await browser.evaluate('document.querySelector(' + JSON.stringify(activity + ' .airk-technical-details') + ').open'), false);
   await capture('editor-records-activity-ready');
