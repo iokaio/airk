@@ -642,7 +642,13 @@ window.adminReply = function(message) {
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'screen', screen: 'jobs' });
   await show('service');
   await contains('The service is running');
-  await contains('Some measurements were unavailable.');
+  await contains('Waiting indexes');
+  const resourceFacts = '[...document.querySelectorAll("#shared-management dl dt")].filter(node => node.checkVisibility()).map(node => [node.innerText, node.nextElementSibling.innerText])';
+  assert.deepEqual(await browser.evaluate(resourceFacts), [
+    ['Concurrent evidence requests', '2'], ['Logical CPUs', 'Unavailable'], ['Resident workers', 'Unavailable'],
+    ['Service memory in use', 'Unavailable'], ['System memory available', 'Unavailable'], ['System memory detected', 'Unavailable'],
+    ['Running jobs', '1'], ['Waiting indexes', 'Unavailable'],
+  ]);
   assert.equal(await browser.evaluate(panel + '.innerText.includes("Unavailable of Unavailable")'), false);
   await capture('editor-service');
   const signIn = '#shared-management details:has(>summary)';
