@@ -169,7 +169,9 @@ editor receipt and set `AIRK_VERIFY_ASSET_COMMIT` for the headless recipe seed.
 The tree and evidence sweeps index 104 disposable files through the verified
 private `airk` executable and pause the fixture index after publication.
 The Code profile redirects each agent configuration home under its owned
-scratch folder before opening the window.
+scratch folder before opening the window. The browser and headless owner
+drivers use the same child-only profile variables and verify every
+resolved home before spawning the deterministic peer.
 
 For the headless workspace diagnosis, select
 `verify-workbench-scope.mjs` with the same native launcher and use
