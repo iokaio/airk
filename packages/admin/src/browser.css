@@ -297,6 +297,11 @@
 .project-impact-fields > button {
   justify-self: start;
 }
+.project-impact .airk-compact-list button[aria-pressed="true"] {
+  background: var(--wk-purple);
+  color: var(--airk-accent-text);
+  border-color: var(--wk-purple);
+}
 .admin-console .airk-citation-editor {
   display: flex;
   flex-direction: column;
