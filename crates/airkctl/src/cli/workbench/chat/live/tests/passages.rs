@@ -176,6 +176,36 @@ fn outgoing_preview_labels_scope_and_history_without_packet_identity() {
     }
 }
 
+#[test]
+fn unnamed_console_folders_have_distinct_scope_labels() {
+    let mut body = observation(Change::None);
+    let second = "idx_44444444444444444444444444444444";
+    body["members"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("index_name");
+    let mut member = body["members"][0].clone();
+    member["index_id"] = json!(second);
+    body["members"].as_array_mut().unwrap().push(member);
+    let mut publication = body["publication_vector"]["members"][0].clone();
+    publication["index_id"] = json!(second);
+    body["publication_vector"]["members"]
+        .as_array_mut()
+        .unwrap()
+        .push(publication);
+    body["selection"]["index_ids"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(second));
+    let scope = search::SearchBinding::read(&body).unwrap();
+    assert_eq!(scope.name(INDEX.parse().unwrap()), "Folder 1");
+    assert_eq!(scope.name(second.parse().unwrap()), "Folder 2");
+    let coverage = scope.coverage();
+    assert!(coverage.contains("Folder 1 · Indexed version 1"));
+    assert!(coverage.contains("Folder 2 · Indexed version 1"));
+    assert!(!coverage.contains("idx_"));
+}
+
 // Use the real window lease, selector encoding and normal I1 client. Only the
 // service's publication and scope observations are controlled by this fixture.
 async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {

@@ -40,7 +40,10 @@ impl SearchBinding {
             .filter_map(|member| {
                 Some((
                     member["index_id"].as_str()?.to_owned(),
-                    member["index_name"].as_str()?.to_owned(),
+                    member["index_name"]
+                        .as_str()
+                        .filter(|name| !name.trim().is_empty())?
+                        .to_owned(),
                 ))
             })
             .collect();
@@ -74,7 +77,16 @@ impl SearchBinding {
         self.names
             .get(&index.to_string())
             .cloned()
-            .unwrap_or_else(|| "Selected index".into())
+            .unwrap_or_else(|| {
+                self.scope
+                    .index_ids
+                    .iter()
+                    .position(|id| *id == index)
+                    .map_or_else(
+                        || "Folder unavailable".to_owned(),
+                        |position| format!("Folder {}", position + 1),
+                    )
+            })
     }
 
     pub fn require_observed(&self) -> Result<(), super::ErrorLine> {
@@ -212,19 +224,10 @@ impl SearchBinding {
             format!("{total} selected indexes\n")
         };
         for member in &self.publications.members {
+            let name = self.name(member.index_id);
             if let Some(rev) = member.current() {
-                let name = self
-                    .names
-                    .get(&member.index_id.to_string())
-                    .filter(|_| rich)
-                    .map(String::as_str)
-                    .unwrap_or(&rev.collection);
                 let _ = writeln!(out, "{name} · Indexed version {}", rev.generation);
             } else {
-                let name = self
-                    .names
-                    .get(&member.index_id.to_string())
-                    .map_or("Selected index", String::as_str);
                 let status = if member.state
                     == airk_core::combined_reads::PublicationObservation::Unobserved
                 {
@@ -236,13 +239,6 @@ impl SearchBinding {
             }
         }
         out
-    }
-
-    pub fn index_name(&self, index: airk_core::index_catalog::IndexId) -> String {
-        self.names
-            .get(&index.to_string())
-            .cloned()
-            .unwrap_or_else(|| "Selected index".into())
     }
 
     pub(super) fn in_scope(&self, origin: &QualifiedOrigin) -> bool {
@@ -333,10 +329,7 @@ impl SearchPage {
                 if !matches_recorded_source(selected, pointer, &origin, &hit) {
                     return None;
                 }
-                let index_name = selected["index_name"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| "Selected index".to_owned());
+                let index_name = binding.name(origin.index_id);
                 Some(Passage {
                     index_name,
                     origin,
@@ -355,7 +348,8 @@ impl SearchPage {
         }
         let rich = super::terminal::color_mode();
         for member in materialized["members"].as_array()? {
-            let name = member["index_name"].as_str().unwrap_or("Selected index");
+            let index = member["index_id"].as_str()?.parse().ok()?;
+            let name = binding.name(index);
             let outcome = member["outcome"].as_str().unwrap_or("unknown");
             let result = &member["result"];
             let refusal = result

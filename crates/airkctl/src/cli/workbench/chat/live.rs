@@ -2577,7 +2577,7 @@ fn send_warning(sources: &[WorkbenchSnapshotWarning], binding: &search::SearchBi
         sources
             .iter()
             .filter(|source| source.status == status)
-            .map(|source| safe(&binding.index_name(source.index_id), false).into_owned())
+            .map(|source| safe(&binding.name(source.index_id), false).into_owned())
             .collect::<Vec<_>>()
     };
     let changed = names(SnapshotStatus::Changed);

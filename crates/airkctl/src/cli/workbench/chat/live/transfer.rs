@@ -61,7 +61,7 @@ struct ImportItem {
     outcome: ImportOutcome,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum ImportOutcome {
     Imported,
@@ -116,11 +116,39 @@ impl ImportReport {
             .flat_map(|row| &row.citations)
             .filter(|row| matches!(row.resolution, CitationResolution::Unresolved))
             .count();
-        format!(
-            "{heading}\n{imported_label}: {imported}\nAlready present: {present}\nExcluded records: {}\nOmitted citations: {}\nCitation locations unavailable: {unresolved}",
-            self.items.len() - imported - present,
+        let excluded = self.items.len() - imported - present;
+        let mut summary = format!(
+            "{heading}\n{imported_label}: {imported}\nAlready present: {present}\nExcluded records: {excluded}"
+        );
+        for (outcome, reason) in [
+            (ImportOutcome::ClassNotSelected, "Record type not selected"),
+            (ImportOutcome::Removed, "Previously removed"),
+            (ImportOutcome::Expired, "Retention expired"),
+            (ImportOutcome::RecordingOff, "Recording is off"),
+            (
+                ImportOutcome::CaptureRefused,
+                "Record contents cannot be imported",
+            ),
+            (
+                ImportOutcome::IdentityConflict,
+                "Conflicts with an existing record",
+            ),
+        ] {
+            let count = self
+                .items
+                .iter()
+                .filter(|item| item.outcome == outcome)
+                .count();
+            if count > 0 {
+                let _ = write!(summary, "\n  {reason}: {count}");
+            }
+        }
+        let _ = write!(
+            summary,
+            "\nOmitted citations: {}\nCitation locations unavailable: {unresolved}",
             self.citation_omissions.len()
-        )
+        );
+        summary
     }
 }
 
@@ -306,4 +334,33 @@ fn number_and_file(arg: &str) -> Result<(usize, PathBuf), ErrorLine> {
 
 fn decode<T: serde::de::DeserializeOwned>(result: &Value) -> Result<T, ErrorLine> {
     serde_json::from_value(result.clone()).map_err(|_| unavailable())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_lists_plain_reasons_for_excluded_records() {
+        let report: ImportReport = serde_json::from_value(serde_json::json!({"items":[
+            {"outcome":"imported"}, {"outcome":"already_imported"}, {"outcome":"class_not_selected"},
+            {"outcome":"removed"}, {"outcome":"expired"}, {"outcome":"expired"}, {"outcome":"recording_off"},
+            {"outcome":"capture_refused"}, {"outcome":"identity_conflict"}
+        ]})).unwrap();
+        let summary = report.summary("Import preview", "Ready to import");
+        for row in [
+            "Ready to import: 1",
+            "Already present: 1",
+            "Excluded records: 7",
+            "Record type not selected: 1",
+            "Previously removed: 1",
+            "Retention expired: 2",
+            "Recording is off: 1",
+            "Record contents cannot be imported: 1",
+            "Conflicts with an existing record: 1",
+        ] {
+            assert!(summary.contains(row), "{row} missing from {summary}");
+        }
+        assert!(!summary.contains("identity_conflict"));
+    }
 }

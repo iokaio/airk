@@ -455,13 +455,15 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
     };
     let reply: NativeReadWorkResponse = read_body(body)?;
     let mut text = String::new();
-    let rows = match reply {
+    let (rows, more) = match reply {
         NativeReadWorkResponse::Legacy(ReadWorkResponse::List(result)) => match result.result {
-            WorkListOutcome::Page(page) => page
-                .records
-                .into_iter()
-                .map(|row| (row.reference, row.record.title))
-                .collect::<Vec<_>>(),
+            WorkListOutcome::Page(page) => (
+                page.records
+                    .into_iter()
+                    .map(|row| (row.reference, row.record.title))
+                    .collect::<Vec<_>>(),
+                page.next_cursor.is_some(),
+            ),
             WorkListOutcome::Refused(reason) => return Err(record_read_refusal(reason)),
         },
         NativeReadWorkResponse::ProjectList(result) => match result.result {
@@ -482,7 +484,7 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
                         "\n{omitted} records could not be included in this scope."
                     );
                 }
-                rows
+                (rows, page.next_cursor.is_some())
             }
             ProjectWorkListOutcome::Refused(reason) => return Err(record_read_refusal(reason)),
         },
@@ -491,8 +493,17 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
                 ReadWorkOutcome::Page(page) => page,
                 ReadWorkOutcome::Refused(reason) => return Err(record_read_refusal(reason)),
             };
+            let continuation = page.next_cursor.as_ref().map(|_| {
+                format!(
+                    "\n{} linked records loaded. More records available.",
+                    page.references.len()
+                )
+            });
             let Some(record) = page.record else {
-                return Ok("The selected record is unavailable in this scope.".into());
+                return Ok(format!(
+                    "The selected record is unavailable in this scope.{}",
+                    continuation.as_deref().unwrap_or("")
+                ));
             };
             let _ = write!(
                 text,
@@ -521,10 +532,16 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
                     _ => {}
                 }
             }
-            return Ok(text);
+            if let Some(continuation) = continuation {
+                text.push_str(&continuation);
+            }
+            return Ok(text.trim_start().to_owned());
         }
     };
-    if rows.is_empty() {
+    if more {
+        let _ = write!(text, "\n{} loaded. More records available.", rows.len());
+    }
+    if rows.is_empty() && !more {
         text.push_str("\nNo records were returned.");
     }
     for (index, (reference, title)) in rows.iter().enumerate() {
@@ -741,14 +758,15 @@ impl Panels {
         page: &SearchPage,
         unverified: &std::collections::BTreeSet<airk_core::index_catalog::IndexId>,
     ) -> Self {
-        let mut body = format!(
-            "Query: {}\n{} selectable passages",
-            page.query,
-            page.passages.len()
-        );
-        if page.cursor.is_some() {
-            body.push_str(" · More results available (/more)");
-        }
+        let count = page.passages.len();
+        let mut body = if page.cursor.is_some() {
+            format!(
+                "Query: {}\n{count} loaded · More available (/more)",
+                page.query
+            )
+        } else {
+            format!("Query: {}\n{count} selectable passages", page.query)
+        };
         if let Some(scoring) = &page.scoring {
             let _ = write!(
                 body,
@@ -1080,22 +1098,25 @@ impl Chat {
         }
         if view == "Search" && self.search.binding.is_some() {
             let page = &self.search;
-            let total = page.passages.len();
-            let start = selected.saturating_sub(1);
-            let end = (start + 4).min(total);
+            let count = page.passages.len();
             let _ = write!(
                 out,
-                "\nCoverage: {} · Showing {}–{} of {}",
-                if page.partial { "partial" } else { "complete" },
-                if total == 0 { 0 } else { start + 1 },
-                end,
-                total
+                "\nCoverage: {}",
+                if page.partial { "partial" } else { "complete" }
             );
+            if page.cursor.is_some() {
+                let _ = write!(out, " · {count} loaded · More available");
+            } else {
+                let start = selected.saturating_sub(1).min(count.saturating_sub(1));
+                let end = (start + 4).min(count);
+                let _ = write!(
+                    out,
+                    " · Showing {}–{end} of {count}",
+                    if count == 0 { 0 } else { start + 1 }
+                );
+            }
             if page.truncated {
                 out.push_str(" · Results truncated");
-            }
-            if page.cursor.is_some() {
-                out.push_str(" · More available");
             }
             if let Some(item) = page.passages.get(selected) {
                 let _ = write!(

@@ -65,6 +65,70 @@ fn ordinary_command_palette_shows_named_tasks_without_shell_syntax() {
     assert!(!picker.list(0).contains("/related"));
 }
 
+#[test]
+fn console_search_keeps_paging_distinct_from_partial_folder_coverage() {
+    let root = tempfile::tempdir().unwrap();
+    let cursor = WorkbenchTurnCursor {
+        owner_id: Incarnation::from_bytes([1; 16]),
+        conversation_id: Incarnation::from_bytes([2; 16]),
+        click_id: Incarnation::from_bytes([3; 16]),
+        sequence: 1,
+    };
+    let mut chat = console_with_active_turn(root.path(), &cursor, Incarnation::from_bytes([4; 16]));
+    chat.search = passages::search_fixture();
+    assert!(chat.search.cursor.is_some());
+    for (partial, name) in [(false, "complete"), (true, "partial")] {
+        chat.search.partial = partial;
+        let notices = chat.disclosures("Search", 0, None);
+        assert!(notices.contains(&format!("Coverage: {name} · 1 loaded · More available")));
+        assert!(!notices.contains("of 1"));
+        assert!(
+            Panels::search(&chat.search, &Default::default())
+                .body
+                .contains("1 loaded · More available (/more)")
+        );
+    }
+    chat.search.cursor = None;
+    assert!(
+        !chat
+            .disclosures("Search", 0, None)
+            .contains("More available")
+    );
+}
+
+#[test]
+fn console_records_disclose_continuations_without_printing_cursors() {
+    let index = "idx_22222222222222222222222222222222";
+    let project = "prj_11111111111111111111111111111111";
+    let reference = serde_json::json!({"class":"saved_query","id":"ab".repeat(16)});
+    let record = serde_json::json!({"title":"Settlement exceptions","decision_owner":null,"citations":[],"locator":null,"full_text":null});
+    let cursor = "fixture-private-cursor";
+    let legacy = serde_json::json!({"schema":"airk.workbench.read-work-list/1","result":{
+        "project_id":project,"index_id":index,"disclosure":"titles_only",
+        "records":[{"status":"found","ref":reference,"owner":null,"record":record}],
+        "next_cursor":cursor
+    }});
+    let projects = serde_json::json!({"schema":"airk.workbench.read-work-list/2","result":{
+        "project_id":project,"disclosure":"titles_only",
+        "records":[{"status":"found","index_id":index,"ref":reference,"owner":null,"record":record}],
+        "next_cursor":cursor
+    }});
+    for result in [legacy, projects] {
+        let shown = views::read_summary("read_work", &result).unwrap();
+        assert!(shown.contains("1 loaded. More records available."));
+        assert!(shown.contains("Settlement exceptions"));
+        assert!(!shown.contains(cursor));
+    }
+    let detail = serde_json::json!({"schema":"airk.workbench.read-work/1","result":{
+        "status":"found","view":"trace","ref":reference,"disclosure":"titles_only","record":record,
+        "references":[{"reference":{"class":"selected_evidence","id":"cd".repeat(16),"locator":null},"retained_locator":null,"status":"resolved"}],
+        "next_cursor":cursor
+    }});
+    let shown = views::read_summary("read_work", &detail).unwrap();
+    assert!(shown.contains("1 linked records loaded. More records available."));
+    assert!(!shown.contains(cursor));
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "Requires a dedicated visible console for the approved UI capture"]
