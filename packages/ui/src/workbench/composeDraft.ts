@@ -86,7 +86,7 @@ function originalOffset(text: string, position: number): number | undefined {
 }
 
 /** Textarea offsets count UTF-16 code units after newline normalization. Rust trims original UTF-8 bytes. */
-export function trimSelection(text: string, first: number, last: number): EvidenceEdit | undefined {
+export function trimSelection(text: string, first: number, last: number): Extract<EvidenceEdit, { trim: { start: number; end: number } }> | undefined {
   if (!Number.isInteger(first) || !Number.isInteger(last) || first < 0 || first >= last) return undefined;
   const start = originalOffset(text, first), end = originalOffset(text, last);
   return start !== undefined && end !== undefined

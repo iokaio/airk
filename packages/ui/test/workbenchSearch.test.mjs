@@ -191,7 +191,7 @@ test('document passage names use headings and native locators before file names'
   assert.equal(owner.passageTitle({...hit,outlineName:'Payments'},[]),'Payments');
 });
 
-test('the readable packet shows a short revision and retains the complete tooltip, exact attachment and digest', () => {
+test('the packet shows the indexed version and retains exact attachment and digest in closed Technical details', () => {
   const revision = 'airk-r1:'+'ab'.repeat(16)+':2:22c7'+'cd'.repeat(30);
   const raw = JSON.stringify({schema:'airk.workbench.attachment/1',items:[{
     origin:{index_id:'index',source_root_id:'root',source_relative_path:'writer.rs',publication:{token:revision}},
@@ -200,12 +200,14 @@ test('the readable packet shows a short revision and retains the complete toolti
   const digest = '19'.repeat(32);
   const {Packet} = owner.roleReviewComponents((tag,props,...children)=>({tag,props,children}));
   const card = Packet('Review',raw,digest,Buffer.byteLength(raw),4096,1,()=>'Exporter',()=>{});
-  const code = card.children.find(row=>row?.children?.[0]?.tag==='code').children[0];
-  assert.deepEqual(code.children.slice(0,2),['Exporter · writer.rs:4–5',' · ']);
-  assert.equal(code.children[2].props.title,revision);
-  assert.deepEqual(code.children[2].children,['r-22c7']);
-  assert.equal(card.children.find(row=>row?.tag==='details').children[1].children[0],raw);
-  assert.equal(card.children.find(row=>row?.props?.class==='wk-packet-digest').children[1].children[0],digest);
+  const source = card.children.find(row => row?.children?.[0]?.tag === 'p');
+  assert.deepEqual(source.children[0].children, ['Exporter · writer.rs:4–5', ' · Indexed version 2']);
+  assert.equal(source.children.at(-1).children[0], 'A retained excerpt.');
+  const details = card.children.find(row => row?.tag === 'details');
+  assert.equal(details.props.open, undefined);
+  assert.equal(details.children[0].children[0], 'Technical details');
+  assert.deepEqual(JSON.parse(details.children.at(-1).children[0]), { attachment: raw, sha256: digest });
+  assert.ok(!JSON.stringify(card.children.filter(row => row !== details)).includes(revision));
 });
 
 test('missing indexes can only select validated children of the confirmed workspace', () => {

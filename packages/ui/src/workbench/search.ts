@@ -18,6 +18,11 @@ const WORKER_START_EXHAUSTED = 'worker_start_exhausted';
 const REINDEX_MESSAGE = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
 const revisionToken = /^airk-r1:([a-f0-9]{32}):(0|[1-9][0-9]{0,19}):([a-f0-9]{64})$/;
 
+export function indexedVersion(revision: string | undefined): string {
+  const generation = revision && revisionToken.exec(revision)?.[2];
+  return generation ? 'Indexed version ' + generation : 'Indexed copy';
+}
+
 /** Both the editor and browser use the message from the native read. */
 export function vectorEngineRefusal(error: unknown): string | undefined {
   const {code, action, collection, expected_engine, indexed_revision, recorded_engine, retryable, message, ...unknown} =
@@ -188,6 +193,31 @@ export function searchResultOrder<T>(rows: readonly T[], keyOf: (row: T) => stri
   }
   if (ordinary) return { ...original, canToggle: true };
   return { ordered: [...prefix, ...rows.filter(row => !scores.has(keyOf(row)))], scores, canToggle: true };
+}
+
+export function searchSummary(options: {
+  busy: boolean; completed: boolean; failed?: boolean; partial: boolean; stale?: boolean;
+  matches: number; folders: readonly { id: string; state: string }[];
+}): string {
+  if (options.busy) return 'Searching…';
+  if (options.failed) return '';
+  if (!options.completed) return 'Enter a query to search the selected folders.';
+  const searched = new Set(options.folders.filter(row => row.state === 'complete' || row.state === 'partial').map(row => row.id)).size;
+  if (!searched && !options.matches) return 'No folders could be searched. Check the selected folders and try again.';
+  const matches = options.matches === 1 ? '1 match' : options.matches ? options.matches.toLocaleString() + ' matches' : 'No matches';
+  const scope = searched ? ' in ' + searched.toLocaleString() + (searched === 1 ? ' folder searched' : ' folders searched') : '';
+  const skipped = options.partial ? '. Some folders or results could not be included.' : '';
+  const stale = options.stale ? 'Previous results. ' : '';
+  return stale + matches + scope + skipped;
+}
+
+export function searchFolderStatus(state: string): string {
+  switch (state) {
+    case 'complete': return 'Searched';
+    case 'partial': return 'Partly searched';
+    case 'unqueried': return 'Not searched';
+    default: return 'Could not search';
+  }
 }
 
 export type SearchProjection = { citations: SearchCitation[]; coverage: SearchCoverage[]; partial: boolean };
@@ -434,6 +464,18 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[], q
   });
   return { citations, coverage, partial: body.partial === true || body.truncated === true
     || typeof body.cursor === 'string' || coverage.some(row => row.state !== 'complete') };
+}
+
+export type OutlineHeading = { title: string; file: string; location: string; index: string };
+
+export function outlineHeadings(facts: Iterable<readonly SearchCitation[]>): OutlineHeading[] {
+  const unique = new Map<string, OutlineHeading>();
+  for (const rows of facts) for (const fact of rows) {
+    if (fact.outlineName && (fact.kind === 'heading' || fact.kind === 'section')) {
+      unique.set(fact.key, { title: fact.outlineName, file: fact.relative, location: fact.label, index: fact.indexName });
+    }
+  }
+  return [...unique.values()];
 }
 
 /** Optional native names must describe the same publication and source span. */

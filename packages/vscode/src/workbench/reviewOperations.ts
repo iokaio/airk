@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { CaseSelection, CaseWitness, DispositionEvidence, ProjectDispositionOutcome, ProjectDispositionRequest, WindowSelection } from '../generated/i2';
 import type { ContextDraft } from './contracts';
-import { confirmedDisposition } from './searchProjection';
+import { confirmedDisposition, dispositionLabels } from './searchProjection';
 import type { CaseInputs, ReviewMessage, ReviewProject } from './reviewIntents';
 
 export interface ReviewContext {project: ReviewProject; selection: WindowSelection; items: readonly ContextDraft[]}
@@ -105,8 +105,7 @@ export class ScopedReviewOperations {
                 const member=original.project.members.find(row=>row.id===message.index)!;
                 const title=action.action==='save'?'Save this review in '+member.name+'?':'Accept this witnessed case in '+member.name+'?';
                 const references=action.action==='save'?action.evidence.map(item=>item.locator.source_relative_path):[action.case.fixture.source_relative_path];
-                const decision=action.action==='save' ? 'Disposition · '+action.disposition.replaceAll('_',' ')
-                    : 'Accept case · '+action.case.format+' · run '+action.run_id;
+                const decision=action.action==='save' ? dispositionLabels[action.disposition] : 'Accept the selected test run';
                 const detail=[original.project.name,decision,'Author · '+action.author,action.text,...references].join('\n');
                 if (!await this.port.confirm(title, detail)) throw Error('Save cancelled.');
             }

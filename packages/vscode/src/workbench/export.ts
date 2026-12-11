@@ -22,7 +22,7 @@ export async function chooseWorkbenchExport(airkctl: Pick<Airkctl, 'oneShot'>, k
         };
         if (!current()) return;
         const rows = await vscode.window.showQuickPick(options.pages.flatMap(page =>
-            page.rows.map(row => ({ label: row.label, description: row.id, id: row.id, picked: true }))),
+            page.rows.map(row => ({ label: row.label, id: row.id, picked: true }))),
         { canPickMany: true, title: 'Choose the loaded rows to export' });
         if (!rows || !current()) return;
         const filter = await vscode.window.showInputBox({ title: 'Filter selected rows on export',

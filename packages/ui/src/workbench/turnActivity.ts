@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { presentationComponents } from '../presentation';
+import { indexedVersion } from './search';
 import { frozenAttachmentRows } from './roleReview';
 import { snapshotNotice } from './disposition';
 import type { BrowserPreview, BrowserTurnAddress, WorkbenchTurnSnapshot } from '../../../contracts-gen/i3';
@@ -196,8 +198,9 @@ export function recordedActivity<N>(h:ActivityElement<N>, options:{
   const {page,notice,sent}=options, pending=!page && !notice;
   const line=(id:string,witness:string,summary:string,revision?:string)=>h('li',{key:id},
     h('span',{class:'wk-witness','data-witness':witness},witness),
-    h('span',{class:'wk-activity-summary',title:revision?summary+' · '+revision:summary},summary,
-      revision?h('code',{class:'wk-event-revision',title:revision},' · '+revision.slice(0,12)):null));
+    h('span',{class:'wk-activity-summary'},summary,
+      revision ? h('span',{class:'wk-event-revision'},' · ' + indexedVersion(revision)) : null),
+    revision ? presentationComponents(h).TechnicalDetails({ value: { revision }, filename: 'airk-activity-revision.json' }) : null);
   return h('section',{ref:options.ref,class:'wk-inline-activity','aria-label':'Recorded tool activity','aria-busy':pending,'data-turn-refresh':options.refresh},
     sent?h('p',{class:'wk-packet-summary','aria-label':'Sent packet receipt'},sent):null,
     h('header',null,h('span',{class:'wk-eyebrow'},'Recorded tool activity'),options.controls),

@@ -31,7 +31,7 @@ export function projectTree(nodes: readonly ProjectTreeNode[], access: WriteAcce
       entry(item, singleRoot && item.kind === 'root' ? node.label : item.label));
     if (node.loading) children.push(child('loading', 'Loading…'));
     if (node.problem) children.push(child('problem', node.problem), child('retry', 'Retry', () => actions.expand(node.id, !!node.more)));
-    if (node.more && !node.loading) children.push(child('more', 'Truncated · load more', () => actions.expand(node.id, true)));
+    if (node.more && !node.loading) children.push(child('more', 'Load more files', () => actions.expand(node.id, true)));
     if (node.kind === 'file') {
       children.push(child('open', 'Open cited file', () => actions.open(node.id)), child('context', 'Add to context', () => actions.context(node.id)));
     }
@@ -42,15 +42,21 @@ export function projectTree(nodes: readonly ProjectTreeNode[], access: WriteAcce
     }
     const checkStatus = node.kind === 'index' && actions.readStatus ? () => actions.readStatus!(node.id) : undefined;
     const status = node.path ? node.status : undefined;
-    const readiness = node.readiness === 'Readiness unavailable' ? 'Ready?'
-      : node.readiness?.replace(/^Discovery readiness · /, 'Readiness ') ?? (checkStatus ? 'Check readiness' : undefined);
-    const coverage = node.coverage === 'Search coverage · complete' ? 'Cov✓' : node.coverage;
-    const watch = node.watchLabel === 'Watch unavailable' ? 'Watch?' : node.watchLabel === 'Watch paused' ? 'Paused' : node.watchLabel;
+    const readiness = node.readiness === 'Readiness unavailable' ? 'Index status unknown'
+      : node.readiness?.replace(/^Discovery readiness · /, 'Index status: ') ?? (checkStatus ? 'Check status' : undefined);
+    const coverage = node.search?.state === 'complete' || node.coverage === 'Search coverage · complete' ? 'Searched'
+      : node.search?.state === 'partial' ? 'Partly searched'
+      : node.search ? 'Search unavailable' : node.coverage;
+    const watch = node.watchLabel === 'Watch unavailable' ? 'Update monitoring status unknown'
+      : node.watchLabel === 'Watch paused' ? 'Update monitoring paused'
+      : node.watchLabel === 'Watching' ? 'Monitoring updates'
+      : node.watchLabel === 'Not watching' ? 'Update monitoring off'
+      : node.watchLabel === 'Reading watch status…' ? 'Checking update monitoring…' : node.watchLabel;
     const accessLabel = node.path ? rootWriteAccess(node.path, access) : node.status;
     const state = railBadge(accessLabel, node.search);
     const separateAccess = state !== accessLabel ? accessLabel : undefined;
     const detail = [status, separateAccess, watch, coverage, readiness].filter(Boolean).join('\u2009·\u2009');
-    const title = [node.path ?? label, state, node.watchLabel, status, separateAccess, node.coverage, node.readiness].filter(Boolean).join(' · ');
+    const title = [node.path ?? label, state, status, separateAccess, watch, coverage, readiness].filter(Boolean).join(' · ');
     return { id: node.id, label, title, detail, checkStatus, fullName: node.kind === 'root' || node.kind === 'index', notice: node.partial && node.path ? node.status : undefined,
       state, children,
       expand: node.kind==='index' && actions.readStatus ? ()=>{

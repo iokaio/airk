@@ -69,9 +69,12 @@ function helpCatalog(native = nativeHelpContent()) {
 
 const EDITOR_INPUTS = {
     instructions: ['../ui/src/workbench/instructions.ts', '../ui/src/helpMarkdown.ts', '../ui/generated/help-manifest.json'],
-    projection: ['src/editorWebview/searchProjection.ts', '../ui/src/workbench/search.ts', '../ui/src/workbench/disposition.ts', '../ui/src/workbench/turnTranscript.ts',
+    projection: ['src/editorWebview/searchProjection.ts', '../ui/src/nameResolver.ts', '../ui/src/presentation.ts', '../ui/src/workbench/search.ts', '../ui/src/workbench/disposition.ts', '../ui/src/workbench/turnTranscript.ts',
         '../ui/src/workbench/turnActivity.ts', '../ui/src/workbench/roleReview.ts', '../ui/src/workbench/composeDraft.ts'],
     browser: ['src/editorWebview/editorShell.tsx', 'src/scoringPresentation.ts', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/appearance.ts', '../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css', '../ui/src/density.css',
+        'src/editorWebview/evidenceDesk.ts', 'src/workbench/evidenceReads.ts', 'src/explorerContracts.ts', 'src/explorerEvidenceCore.ts',
+        'src/explorerErrors.ts', 'src/evidenceRows.ts', 'src/sourceVerification.ts', 'src/nativeMetadataCodec.js', '../ui/src/nativeMetadataCodec.ts',
+        '../ui/src/nameResolver.ts', '../ui/src/errorCatalog.ts', '../ui/src/errorMessages.ts', '../ui/src/additionalErrorMessages.ts', '../ui/src/presentation.ts',
         '../ui/src/workbench/search.ts', '../ui/src/workbench/roleSurface.ts', '../ui/src/workbench/roleReview.ts',
         '../ui/src/workbench/composeDraft.ts', '../ui/src/workbench/projectTree.ts', 'src/editorWebview/editorReviews.tsx',
         ...['reviewHost','disposition','dispositionScreen','caseReview','caseScreen','turnActivity','runReview','runEvidenceScreen','editorialReview','editorialScreen','digestText']

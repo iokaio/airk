@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
+import { indexedVersion } from '../../ui/src/workbench/search';
+import { workbenchPresentation } from './WorkbenchPresentation';
 import { useRef, useState } from 'preact/hooks';
 import type { EvidenceDraft } from '../../contracts-gen/i3';
 import { evidenceState, evidenceText, textBytes, trimSelection, type ContextItem } from '../../ui/src/workbench/composeDraft';
@@ -34,7 +36,8 @@ function ContextRow(props: { item: ContextItem; disabled: boolean; onChange(evid
       {'screen_context' in evidence.origin ? <p class="wb-locator">From this screen</p> : <>
         <p class="wb-locator"><code>{evidence.origin.source_relative_path}</code>
           {lines ? ' · lines ' + lines.first + '–' + lines.last : ''}</p>
-        <p class="wb-locator"><code>{evidence.origin.publication.token}</code></p>
+        <p class="wb-locator">{indexedVersion(evidence.origin.publication.token)}</p>
+        {workbenchPresentation.TechnicalDetails({ value: evidence.origin, filename: 'airk-source-origin.json' })}
       </>}
       <pre class="wb-compose-text">{evidenceText(evidence)}</pre>
       <div class="wb-actions">
@@ -49,12 +52,13 @@ function ContextRow(props: { item: ContextItem; disabled: boolean; onChange(evid
             replace(evidenceText(evidence)); setMode('edit'); setProblem('');
           }}>Edit excerpt</button>
           {evidence.edit !== 'original' ? <button type="button" class="secondary" disabled={disabled}
-            data-help-action="restore-item-text" onClick={() => { patch({ edit: 'original' }); setMode(undefined); setProblem(''); }}>Restore original text</button> : null}
+            data-help-action="restore-item-text" onClick={() => { patch({ edit: 'original' }); setMode(undefined); setProblem(''); }}>Restore original excerpt</button> : null}
         </> : null}
       </div>
       {mode === 'trim' ? <div class="wb-compose-edit">
         <label>Select the text to keep<textarea ref={original} readOnly rows={6} value={evidence.original_text} /></label>
-        <button type="button" class="secondary" disabled={disabled} data-help-action="trim-item" onClick={trim}>Keep selected text</button>
+        <button type="button" class="secondary" disabled={disabled} data-help-action="trim-item" onClick={trim}>Keep selection</button>
+        <button type="button" onClick={() => { setMode(undefined); setProblem(''); }}>Cancel</button>
       </div> : null}
       {mode === 'edit' ? <div class="wb-compose-edit">
         <label>Edited excerpt<textarea rows={6} value={replacement} disabled={disabled}

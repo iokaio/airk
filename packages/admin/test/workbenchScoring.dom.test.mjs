@@ -40,14 +40,14 @@ test('Workbench shows the two effective settings and opens local scoring without
     await browser.evaluate("document.querySelector('.wk-scoring-status summary').click()");
     const body = await browser.evaluate("document.querySelector('.wk-scoring-status details').innerText");
     assert.match(body, /Built-in model Alibaba-NLP\/gte-reranker-modernbert-base/);
-    assert.match(body, /Revision f7481e6055501a30fb19d090657df9ec1f79ab2c/);
+    assert.doesNotMatch(body, /Revision f7481e6055501a30fb19d090657df9ec1f79ab2c/);
     assert.match(body, /Verified: matches this build's fingerprints/);
     assert.match(body, /CPU scorer Ready/);
     assert.match(body, /Search reranking off \(default on\)/);
     assert.match(body, /Screen context selection on \(default on\)/);
     assert.match(body, /Reranking results may vary with the query, indexed content, and scoring model/);
     assert.deepEqual(await browser.evaluate('window.calls'), ['status']);
-    assert.equal(await browser.evaluate("[...document.querySelectorAll('button')].some(b=>/download|import model|remove model/i.test(b.textContent))"), false);
+    assert.equal(await browser.evaluate("[...document.querySelectorAll('button')].some(b=>/download model|import model|remove model/i.test(b.textContent))"), false);
   } finally {
     await browser.close();
   }
