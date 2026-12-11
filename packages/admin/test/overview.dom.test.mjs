@@ -256,8 +256,11 @@ test('Overview keeps observed states and full public replies in the real Browser
         await browser.evaluate('[...document.querySelectorAll(".admin-usage button")].find(button => button.textContent === "Prepare export").click()');
         await seen('CSV report ready to export');
         const exported = 'document.querySelector(".admin-usage details.panel .airk-technical-details")';
-        await browser.evaluate(exported + '.querySelector("summary").click()');
-        await browser.evaluate('[...document.querySelectorAll(".admin-usage button")].find(button => button.textContent === "Copy report as CSV").click()');
+        assert.equal(await browser.evaluate(exported + '.open'), false);
+        const exportPanel = 'document.querySelector(".admin-usage details.panel")';
+        const exportActions = '[...' + exportPanel + '.querySelectorAll(".actions button")].map(button => button.textContent)';
+        assert.deepEqual(await browser.evaluate(exportActions), ['Copy CSV', 'Download CSV']);
+        await browser.evaluate('[...document.querySelectorAll(".admin-usage button")].find(button => button.textContent === "Copy CSV").click()');
         await browser.observed('typeof window.copiedReport === "string"');
         assert.equal(await browser.evaluate('window.copiedReport'), csv);
         await capture('usage-csv-export', 'document.querySelector(".admin-usage details.panel p[role=status]")');
@@ -354,7 +357,7 @@ test('Overview keeps observed states and full public replies in the real Browser
           await browser.observed('document.querySelector(".admin-session-gate h1")?.textContent === "Could not open this page"');
           assert.equal(await browser.evaluate(navigation('Help') + '.disabled'), false);
           await capture('session-startup-error');
-          await browser.evaluate(navigation('Overview') + '.click()');
+          await browser.evaluate('[...document.querySelectorAll(".admin-session-gate button")].find(button => button.textContent === "Check again").click()');
           await seen('The service is running');
         } finally {
           await browser.call('Page.removeScriptToEvaluateOnNewDocument', { identifier: init.identifier });

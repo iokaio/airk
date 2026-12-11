@@ -15,8 +15,8 @@ import { currentSession, dropSession, logout, onSessionChange, type BrowserSessi
 import { Usage } from './usage';
 import { BundledHelp } from './bundledHelp';
 import { BrowserServiceHelp } from './browserServiceHelp';
-import { browserDestination, evidenceDestination, EVIDENCE_TOOLS, DESTINATION_ICONS, MAIN_DESTINATIONS, evidenceToolsPresentation, type EvidenceToolsNode } from '../../ui/src/navigation';
-import {BROWSER_EVIDENCE_ROUTES,isBrowserEvidenceRoute} from './browserEvidenceRoutes';
+import { browserDestination, evidenceDestination, EVIDENCE_TOOLS, DESTINATION_ICONS, MAIN_DESTINATIONS } from '../../ui/src/navigation';
+import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { browserReviewAction, isBrowserReviewRoute } from './ReviewScreen';
 import { guidedEvidenceAction } from './EvidenceToolsScreen';
 import { isGuidedEvidenceRoute } from './guidedEvidence';
@@ -62,20 +62,22 @@ const destinationOf = (page: string) => browserDestination(page === 'agent-setti
 export function SearchWorkspace(props:{route:Route;onView(tools:boolean,tool?:string):void}):JSX.Element {
   const tools=props.route.params.get('view')==='tools',guided=props.route.params.get('tool'),route=isBrowserEvidenceRoute(guided)?guided:undefined,queryMounted=useRef(false);const lastTool=useRef<string>();if(route)lastTool.current=route;
   if(!tools||route)queryMounted.current=true;
-  const show = (value: EvidenceToolsNode | string): ComponentChildren => {
-    if (typeof value === 'string') return value;
-    const target = value.route;
-    if (isGuidedEvidenceRoute(target) || isBrowserReviewRoute(target)) {
-      const label = isBrowserReviewRoute(target) ? browserReviewAction(target) : guidedEvidenceAction(target);
-      return <button type="button" onClick={() => props.onView(true, target)}>{label}</button>;
-    }
-    return h(value.tag, value.href ? { href: value.href } : {}, ...value.children.map(show));
+  const toolsHelp = { Code: 'Find symbols, textual occurrences and selected-source outlines. Text matches can include unrelated uses of the same name.',
+    Review: 'Suggest files and tests to check for your changes. These suggestions don’t run tests.',
   };
   const destination=route?evidenceDestination(route):'search',title=MAIN_DESTINATIONS.find(entry=>entry.id===destination)?.title??'Search';
   return <section aria-label={`${title} workspace`}><h1>{title}</h1><div class="actions" aria-label="Search views">
     <button type="button" class={tools?'secondary':''} aria-current={!tools?'page':undefined} onClick={()=>props.onView(false)}>Query</button>
     <button type="button" class={tools?'':'secondary'} aria-current={tools?'page':undefined} onClick={()=>props.onView(true)}>Evidence tools</button>
-    </div>{queryMounted.current?<section hidden={tools&&!route}><Search guidedRoute={route}/></section>:null}{tools&&!route?<section class="evidence-tools" aria-label="Evidence tools hub">{lastTool.current?<button onClick={()=>props.onView(true,lastTool.current)}>Continue last guided tool</button>:null}{show(evidenceToolsPresentation(BROWSER_EVIDENCE_ROUTES))}</section>:null}</section>;
+    </div>{queryMounted.current?<section hidden={tools&&!route}><Search guidedRoute={route}/></section>:null}{tools&&!route?<section class="evidence-tools" aria-label="Evidence tools hub">{lastTool.current?<button onClick={()=>props.onView(true,lastTool.current)}>Continue last guided tool</button>:null}<section><h2>Evidence tools</h2>{EVIDENCE_TOOLS.map(group => <section key={group.title}>
+      <h3>{group.title}</h3>
+      <p>{group.title === 'Code' || group.title === 'Review' ? toolsHelp[group.title] : group.description}</p>
+      {group.entries.map(([target]) => (isGuidedEvidenceRoute(target) || isBrowserReviewRoute(target)) &&
+        <button key={target} type="button" onClick={() => props.onView(true, target)}>
+          {isBrowserReviewRoute(target) ? browserReviewAction(target) : guidedEvidenceAction(target)}
+        </button>)}
+      <a href={`#help?guide=${encodeURIComponent(group.guide)}`}>Read {group.title} guide</a>
+    </section>)}</section></section>:null}</section>;
 }
 
 
@@ -105,16 +107,17 @@ export type Gate =
   | { kind: 'stopped' }
   | { kind: 'restarted' };
 
-function SessionNotice({ gate, browser, service, onHelp }: {
+function SessionNotice({ gate, browser, service, onHelp, onRetry }: {
   gate: Gate;
   browser: boolean;
   service?: BrowserLifecycle['service'];
   onHelp(): void;
+  onRetry(): void;
 }): JSX.Element {
   const messages: Record<Gate['kind'], { title: string; instruction: JSX.Element }> = {
     opening: { title: 'Opening AIRK Management', instruction: <p role="status">Checking the local service and session.</p> },
     'invalid-page': { title: 'Page unavailable', instruction: <p>Open Overview to return to Management.</p> },
-    'startup-error': { title: 'Could not open this page', instruction: <p>Open Overview to check the service again.</p> },
+    'startup-error': { title: 'Could not open this page', instruction: <p>AIRK couldn’t restore the requested page.</p> },
     none: { title: 'Open AIRK Management', instruction: <p>Run <code>airk open</code> in a terminal to open a new session.</p> },
     expired: {
       title: 'Your session expired',
@@ -132,6 +135,7 @@ function SessionNotice({ gate, browser, service, onHelp }: {
     <h1>{observed ?? message.title}</h1>
     <div class="admin-session-actions">
       {message.instruction}
+      {gate.kind === 'startup-error' && <button type="button" onClick={onRetry}>Check again</button>}
       {gate.kind !== 'opening' && <button type="button" class="secondary" onClick={onHelp}>Read offline Help</button>}
     </div>
   </>;
@@ -362,7 +366,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
           : <>
             {pageTitle && <p class="admin-breadcrumb">Management <span aria-hidden="true">/</span> <strong>{pageTitle}</strong></p>}
             <section class="panel gate admin-session-gate" aria-label="AIRK session">
-              <SessionNotice gate={gate} browser={browser} service={lifecycle?.service} onHelp={() => setPage('help')} />
+              <SessionNotice gate={gate} browser={browser} service={lifecycle?.service} onHelp={() => setPage('help')} onRetry={() => setPage('overview')} />
             </section>
             {lifecycle && <BrowserLifecycleStatus observation={lifecycle} />}
           </>

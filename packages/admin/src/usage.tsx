@@ -303,10 +303,11 @@ function ClientsTable(props: { clients: unknown; total: number }): JSX.Element {
 function OperationsTable(props: { operations: unknown }): JSX.Element {
   const rows = entries(props.operations).sort((a, b) => (num(obj(b[1])?.calls) ?? 0) - (num(obj(a[1])?.calls) ?? 0));
   if (rows.length === 0) return <p class="muted">No operations recorded in this window.</p>;
+  const measuredCount = (value: unknown) => num(value)?.toLocaleString() ?? '—';
   return (
     <div class="au-scroll">
       <table class="au-table">
-        <caption>Calls by operation</caption>
+        <caption>Calls by operation. A dash means the count or measurement was unavailable.</caption>
         <thead>
           <tr>
             <th scope="col">Operation</th>
@@ -352,14 +353,14 @@ function OperationsTable(props: { operations: unknown }): JSX.Element {
             return (
               <tr key={key}>
                 <td>{words(key)}</td>
-                <td class="num">{count(o.calls)}</td>
-                <td class="num">{count(o.successful)}</td>
-                <td class="num">{count(o.empty)}</td>
-                <td class={num(o.failed) ? 'num au-bad-text' : 'num'}>{count(o.failed)}</td>
-                <td class="num">{count(o.not_ready)}</td>
-                <td class="num">{count(o.cancelled)}</td>
-                <td class={num(o.capacity_limited) ? 'num au-warn-text' : 'num'}>{count(o.capacity_limited)}</td>
-                <td class={num(o.truncated) ? 'num au-warn-text' : 'num'}>{count(o.truncated)}</td>
+                <td class="num">{measuredCount(o.calls)}</td>
+                <td class="num">{measuredCount(o.successful)}</td>
+                <td class="num">{measuredCount(o.empty)}</td>
+                <td class={num(o.failed) ? 'num au-bad-text' : 'num'}>{measuredCount(o.failed)}</td>
+                <td class="num">{measuredCount(o.not_ready)}</td>
+                <td class="num">{measuredCount(o.cancelled)}</td>
+                <td class={num(o.capacity_limited) ? 'num au-warn-text' : 'num'}>{measuredCount(o.capacity_limited)}</td>
+                <td class={num(o.truncated) ? 'num au-warn-text' : 'num'}>{measuredCount(o.truncated)}</td>
                 <td class="num">{average === undefined ? '—' : `${average.toFixed(average < 10 ? 1 : 0)} ms`}</td>
                 <td class="num" title={`${count(o.measured_responses)} measured responses`}>
                   {measured > 0 ? bytes(o.returned_utf8_bytes) : '—'}
@@ -384,7 +385,7 @@ function HistoryChart(props: { history: unknown }): JSX.Element {
     .map((entry) => obj(entry))
     .filter((entry): entry is Obj => entry !== undefined)
     .sort((a, b) => (num(a.start_unix_ms) ?? 0) - (num(b.start_unix_ms) ?? 0));
-  if (days.length === 0) return <p class="muted">No recorded days in this window.</p>;
+  if (days.length === 0) return <p class="muted">No daily breakdown is available for this period.</p>;
   const max = Math.max(1, ...days.map((day) => num(day.calls) ?? 0));
   return (
     <div class="au-scroll">
@@ -434,6 +435,7 @@ function Estimates(props: { report: Obj }): JSX.Element {
   const r = props.report;
   const comparisons = entries(r.comparisons);
   const savings = r.estimated_bill_savings;
+  if (!comparisons.length && !r.calls) return <p>No comparisons are available for this window.</p>;
   return (
     <>
       <p class="muted">
@@ -530,6 +532,12 @@ function Estimates(props: { report: Obj }): JSX.Element {
 function Health(props: { view: Obj; report: Obj }): JSX.Element {
   const h = obj(props.view.health) ?? {};
   const dropped = h.dropped_observations;
+  const feedback = [
+    [num(h.useful_feedback), 'useful'],
+    [num(h.partly_useful_feedback), 'partly useful'],
+    [num(h.not_useful_feedback), 'not useful'],
+  ] as const;
+  const feedbackCounts = feedback.flatMap(([value, label]) => value === undefined ? [] : [`${value.toLocaleString()} ${label}`]);
   return (
     <Facts
       rows={[
@@ -550,7 +558,7 @@ function Health(props: { view: Obj; report: Obj }): JSX.Element {
         ['Calls outside scope or window', count(props.report.outside_scope_or_window)],
         [
           'Feedback',
-          `${count(h.useful_feedback)} useful, ${count(h.partly_useful_feedback)} partly useful, ${count(h.not_useful_feedback)} not useful`,
+          feedbackCounts.length ? feedbackCounts.join(', ') : 'Feedback counts unavailable',
         ],
       ]}
     />
@@ -635,9 +643,9 @@ function ReportExport({ text, format }: { text: string; format: ExportFormat }):
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
   return <>
-    <button type="button" onClick={() => void copy()}>Copy report as {FORMATS[format]}</button>
-    <button type="button" onClick={save}>Export report as {FORMATS[format]}</button>
-    {problem && <p role="alert">Couldn’t copy the report. Export it to save a copy.</p>}
+    <button type="button" onClick={() => void copy()}>Copy {FORMATS[format]}</button>
+    <button type="button" onClick={save}>Download {FORMATS[format]}</button>
+    {problem && <p role="alert">Couldn’t copy the report. Download it to save a copy.</p>}
   </>;
 }
 
@@ -739,9 +747,11 @@ export function Usage(): JSX.Element {
         }}>Prepare export</button>
       </div>
       <Problem state={exported} action="report export" />
-      {exportText !== undefined && <p role="status">{FORMATS[exportFormat]} report ready to export.</p>}
-      <CatalogObservation state={exported} input={exportInput} label="Report export"
-        extraActions={exportText === undefined ? undefined : <ReportExport text={exportText} format={exportFormat} />} />
+      {exportText !== undefined && <div class="actions">
+        <p role="status">{FORMATS[exportFormat]} report ready to export.</p>
+        <ReportExport text={exportText} format={exportFormat} />
+      </div>}
+      <CatalogObservation state={exported} input={exportInput} label="Report export" />
       <div class="row">
         <label class="field">Index settings
           <select value={view} onChange={event => setView(event.currentTarget.value as SettingsView)}>
