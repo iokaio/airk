@@ -310,6 +310,12 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
           gaps: tool.arguments.cursor ? [] : [{ kind: 'completion_unknown', count: 1 }],
         },
       });
+      if (tool.tool === 'review_changes' && tool.arguments.input.text === 'missing-review-file.rs') return native({
+        files: [{ path: 'missing-review-file.rs', change: { change: 'modified' }, reads: [
+          { response: { isError: false, structuredContent: { scope_observation: observation,
+            read: { status: 'unknown', requested_path: 'missing-review-file.rs', resolved_path: null } } } },
+        ] }], total: 1, read_errors: false,
+      });
       if (tool.tool === 'review_changes') return native({
         files: [{ path: sourcePath, change: { change: 'modified' }, reads: [
           { response: { isError: false, structuredContent: { scope_observation: observation } } },
@@ -444,6 +450,14 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
 
       await select(1, 'changes');
       await select(2, indexes[0].id);
+      await enter('textarea', 'missing-review-file.rs', 'input');
+      await run();
+      await seen('Some checks unavailable');
+      const changed = area + '.querySelector(\'[aria-label="Changed files"] tbody tr\')';
+      assert.deepEqual(await browser.evaluate('[...(' + changed + ').cells].map(cell => cell.innerText)'),
+        ['missing-review-file.rs', 'Modified', 'Some checks unavailable']);
+      await seen('Some files could not be read in Payout export.');
+      assert.equal(await browser.evaluate(details + '.open'), false);
       await enter('textarea', sourcePath, 'input');
       crossed = true;
       await run();

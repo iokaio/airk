@@ -33,6 +33,14 @@ const purposeLabels: Record<RelatedPurpose, string> = {
 const focusLabels: Record<MapFocus, string> = {
     full: 'All observed relationships', components: 'Component relationships', testing: 'Test relationships',
 };
+function reviewReadUnavailable(file: unknown): boolean {
+    return array(fields(file).reads).some(read => {
+        const response = fields(fields(read).response);
+        const status = fields(fields(response.structuredContent).read).status;
+        return response.isError === true || typeof status === 'string' && status !== 'content' && status !== 'not_modified';
+    });
+}
+
 const changeNames: Record<string, string> = {
     modified: 'Modified', added: 'Added', deleted: 'Deleted', renamed: 'Renamed',
     untracked: 'Untracked', conflicted: 'Conflict',
@@ -286,12 +294,12 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
                     { label: 'File', cell: file => <Text value={string(file.path) || 'Unavailable file'} /> },
                     { label: 'Change', cell: file => changeNames[string(fields(file.change).change)] ?? 'Change unavailable' },
                     { label: 'Observation', cell: file => file.test_candidate === true ? 'Test candidate · Not run'
-                        : array(file.reads).some(read => fields(fields(read).response).isError === true) ? 'Some checks unavailable'
+                        : reviewReadUnavailable(file) ? 'Some checks unavailable'
                         : 'Indexed evidence read' },
                 ],
             })}
             {observation.candidate_basis === 'static_candidates' && <p>Proposed tests are marked Not run.</p>}
-            {observation.read_errors === true && <p role="alert">
+            {(observation.read_errors === true || array(observation.files).some(reviewReadUnavailable)) && <p role="alert">
                 Some files could not be read in {selectedMember?.name ?? 'the selected index'}. Review the file observations and refresh if needed.
             </p>}
             {trailOutcome && <>
