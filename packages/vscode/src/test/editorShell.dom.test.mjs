@@ -492,9 +492,10 @@ test('editor evidence renders task drafts, loading, success, error and closed te
     assert.match(await browser.evaluate(compact + '.innerText'), /sampleTide[\s\S]*Survey guides[\s\S]*fn sampleTide\(\)/);
     assert.doesNotMatch(await browser.evaluate(compact + '.innerText'), /unbound/);
     await showNative('airk_outline', { read: { status: 'success' }, content: {
-      representation: 'minimal', items: [{ name: 'section', lines: [3, 3] }], files: [{ path: 'outline.rs' }], provenance: [],
+      representation: 'minimal', items: [{ name: 'section', lines: [3, 3], location: { Page: { number: 4 } } }],
+      files: [{ path: 'outline.pdf' }], provenance: [],
     } });
-    await browser.observed(compact + '?.innerText.includes("outline.rs · line 3")');
+    await browser.observed(compact + '?.innerText.includes("outline.pdf · Page 4")');
   } finally { await browser.close(); }
 });
 

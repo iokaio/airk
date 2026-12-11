@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { presentationComponents } from '../../../ui/src/presentation';
 import { presentError, type ErrorPresentation } from '../../../ui/src/errorCatalog';
-import { fields, array, indexedVersion, string } from '../../../ui/src/workbench/search';
+import { fields, array, indexedVersion, sourceLabel, string } from '../../../ui/src/workbench/search';
 import { evidencePayload, EVIDENCE_READS, EVIDENCE_TASKS, type EvidenceTask, type EvidenceInput, type EvidenceRequest, type checkEvidenceCitations } from '../workbench/evidenceReads';
 import { nativeSavedSourceState } from '../sourceVerification';
 
@@ -63,7 +63,7 @@ function compactFacts(result: EvidenceInput): EvidenceInput[] {
             || typeof first !== 'number' || !Number.isSafeInteger(first) || first < 1
             || typeof last !== 'number' || !Number.isSafeInteger(last) || last < first) return [];
         const path = string(fields(files[position]).path);
-        return path ? [{ ...fact, citation: { path, start_line: first, end_line: last } }] : [];
+        return path ? [{ ...fact, citation: { path, start_line: first, end_line: last, location: fact.location } }] : [];
     });
 }
 
@@ -132,12 +132,18 @@ export function projectEvidenceRows(input: EvidenceInput, name: (index: string) 
             const row = fields(value), citation = fields(row.citation);
             const first = citation.start_line ?? row.start_line ?? row.line;
             const end = citation.end_line ?? row.end_line;
-            const line = typeof first === 'number' ? ' · ' + (typeof end === 'number' && first !== end
-                ? 'lines ' + first + '–' + end : 'line ' + first) : '';
+            const document = fields(citation.location);
+            let label = '';
+            if (typeof first === 'number') {
+                const last = typeof end === 'number' ? end : first;
+                const original = Object.keys(document).length > 0 && !Object.hasOwn(document, 'Lines');
+                label = first === last ? 'line ' + first : 'lines ' + first + '–' + last;
+                if (original) label = sourceLabel(row, { start: first, end: last });
+            }
             const locator = string(citation.path) || string(row.path) || path;
             const text = string(row.text) || string(row.signature);
             const title = string(row.title) || string(row.name) || string(row.heading) || locator;
-            return title || text ? [{ ...facts, title: title || 'Indexed passage', location: locator + line, text }] : [];
+            return title || text ? [{ ...facts, title: title || 'Indexed passage', location: [locator, label].filter(Boolean).join(' · '), text }] : [];
         });
         const isPartial = limited(member) || limited(result) || member.outcome === 'exhausted' || coverage === coverageLabels.partial;
         return isPartial ? [...findings, partialRow(folder, findings.length, result.total)] : findings;
