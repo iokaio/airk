@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { ServiceLifecycleAction } from '../../vscode/src/serviceLifecycle';
+import { VerificationPlan } from './verificationPlan';
+import { Complete, ProblemLine } from './activity';
+// Service and recovery controls shared by browser and editor Management.
+import type { JSX } from 'preact';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { isUnknownOutcome, preparationOf, recoverPreparedResult, reviewedCall } from './api';
+import { body, isDigest, OPS } from './operations';
+import {
+  Confirm,
+  Field,
+  Panel,
+  resultOf,
+  useCall,
+  type CallState,
+} from './render';
+import { generatedAction } from './generatedActions';
+import { currentSession } from './session';
+import { useContext } from 'preact/hooks';
+import { PageVisible } from './pageVisibility';
+import type { CallResult } from './api';
+import type { PreviousServiceExit } from '../../contracts-gen/i3';
+
+/** Field `name` of an object result, or undefined. */
+function field(value: unknown, name: string): unknown {
+  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>)[name] : undefined;
+}
+
+/** One purgeable location (U100): plan, read every file, type the path, purge. */
+function PurgeLocation(props: { kind: 'cache' | 'logs'; title: string }): JSX.Element {
+  const [plan, runPlan] = useCall();
+  const [purge, runPurge] = useCall();
+  const [typed, setTyped] = useState('');
+  const result = plan.phase === 'done' && plan.result.kind === 'ok' ? plan.result.envelope.result : undefined;
+  const digest = field(result, 'plan_digest');
+  const path = field(field(result, 'plan'), 'path');
+  const ready = typeof digest === 'string' && isDigest(digest) && typeof path === 'string';
+  return (
+    <Panel title={props.title}>
+      <p>
+        {props.kind === 'cache'
+          ? 'Deletes every file in the service cache; the service re-creates what it needs.'
+          : 'Deletes closed log files only; the log the service is writing stays.'}{' '}
+        Nothing is deleted until you review the plan and type the location&apos;s path.
+      </p>
+      <button type="button" onClick={() => void runPlan(OPS.storagePurgePlan, body.storagePurgePlan(props.kind))}>
+        Review purge plan
+      </button>
+      <ProblemLine state={plan} /><Complete state={plan} />
+      {ready ? (
+        <div class="row">
+          <p>{String(path)} · {Array.isArray(field(field(result, 'plan'), 'files'))
+            ? (field(field(result, 'plan'), 'files') as unknown[]).length : '—'} files in this cleanup.</p>
+          {field(field(result, 'plan'), 'truncated') === true && <p>Other files are outside this review.</p>}
+          <Field label={`Type ${String(path)} to confirm`} wide value={typed} onInput={setTyped} />
+          <button
+            type="button"
+            class="danger"
+            disabled={typed !== path}
+            onClick={() =>
+              void runPurge(
+                OPS.storagePurge,
+                reviewedCall(body.storagePurge(props.kind, String(digest)), null, typed),
+              )
+            }
+          >
+            Remove reviewed files
+          </button>
+        </div>
+      ) : null}
+      {purge.phase === 'done' && purge.result.kind === 'ok' && <p role="status">The service finished the reviewed cleanup.</p>}
+      <ProblemLine state={purge} /><Complete state={purge} />
+    </Panel>
+  );
+}
+
+export function Storage(): JSX.Element {
+  const [inventory, runInventory] = useCall();
+  return (
+    <>
+      <Panel title="Storage inventory">
+        <p>Check space used by indexes, settings, logs and temporary files.</p>
+        <button
+          type="button"
+          onClick={() => void runInventory(OPS.storageInventory, body.storageInventory())}
+        >
+          Check storage
+        </button>
+        {inventory.phase === 'pending' && <p role="status">Checking storage…</p>}
+        {Array.isArray(field(field(resultOf(inventory), 'inventory'), 'locations')) && <ul>
+          {(field(field(resultOf(inventory), 'inventory'), 'locations') as unknown[]).map((item, index) => {
+            const path = field(item, 'path'), size = field(item, 'bytes'), complete = field(item, 'complete');
+            return typeof path === 'string' && typeof size === 'number' && <li key={index}>{path} · {complete === false ? 'at least ' : ''}{size.toLocaleString()} bytes</li>;
+          })}
+        </ul>}
+        <ProblemLine state={inventory} /><Complete state={inventory} />
+      </Panel>
+      <PurgeLocation kind="cache" title="Clean up the cache" />
+      <PurgeLocation kind="logs" title="Clean up closed logs" />
+    </>
+  );
+}
+
+export function Recovery(): JSX.Element {
+  const [plan, runPlan] = useCall();
+  const [items, runItems] = useCall();
+  const [selected, setSelected] = useState<{ id: string; label: string }>();
+  const list = resultOf(items);
+  const next = field(list, 'next_after');
+  const rows = field(list, 'items');
+  const pageRows = Array.isArray(rows) ? rows : [];
+  const check = (id: string) => void runPlan(OPS.recoveryPlan, body.recoveryPlan(id));
+  return <Panel title="Verification and recovery">
+    <VerificationPlan onPlan={(id, label) => { setSelected({ id, label }); check(id); }} />
+    {selected && <section class="panel">
+      <h3>{selected.label}</h3>
+      <button type="button" class="secondary" onClick={() => check(selected.id)}>Check plan</button>
+      <button type="button" class="secondary" onClick={() => void runItems(OPS.recoveryPlanItems, body.recoveryPlanItems(selected.id, null, 50))}>View planned checks</button>
+      {plan.phase === 'pending' && <p role="status">Checking the verification plan…</p>}
+      {plan.phase === 'done' && plan.result.kind === 'ok' && <p role="status">The verification plan is available. Check the planned items before taking action.</p>}
+      <ProblemLine state={plan} /><Complete state={plan} />
+      {items.phase === 'done' && items.result.kind === 'ok' && <p role="status">{pageRows.length} checks shown.</p>}
+      {typeof next === 'string' && isDigest(next) && <button type="button" onClick={() =>
+        void runItems(OPS.recoveryPlanItems, body.recoveryPlanItems(selected.id, next, 50))}>Load more</button>}
+      <ProblemLine state={items} /><Complete state={items} />
+    </section>}
+  </Panel>;
+}
+
+/** U101: start the service when you sign in to Windows. */
+function LoginStartup(): JSX.Element {
+  const [login, runLogin] = useCall();
+  return (
+    <Panel title="Start at sign-in">
+      <p>
+        Starts AIRK Service when you sign in to Windows. If this option is in use, stop the service before turning it off.
+      </p>
+      <div class="row">
+        <button type="button" onClick={() => void runLogin(OPS.loginStatus, body.loginStartup('status'))}>
+          Status
+        </button>
+        <button type="button" onClick={() => void runLogin(OPS.loginInstall, body.loginStartup('install'))}>
+          Turn on
+        </button>
+        <button type="button" onClick={() => void runLogin(OPS.loginUninstall, body.loginStartup('uninstall'))}>
+          Turn off
+        </button>
+      </div>
+      {login.phase === 'done' && login.result.kind === 'ok' && <p role="status">AIRK checked the startup setting.</p>}
+      <ProblemLine state={login} /><Complete state={login} />
+    </Panel>
+  );
+}
+
+/** Present observed measurements. The full report and reservation policy stay in Technical details. */
+export function resourceSummaryOf(value: unknown): readonly [string, string][] {
+  if (field(value, 'status') !== 'resources') return [];
+  const snapshot = field(value, 'observation');
+  const count = (value: unknown): string | undefined =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString() : undefined;
+  const quantity = (name: string): string | undefined => count(field(snapshot, name));
+  const memory = (name: string): string | undefined => {
+    const value = field(snapshot, name);
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) return;
+    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+    let size = value, unit = 0;
+    while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++; }
+    return `${unit ? size.toFixed(1) : size} ${units[unit]}`;
+  };
+  const resident = quantity('resident_workers'), limit = quantity('resident_limit');
+  const observations: [string, string | undefined][] = [
+    ['Concurrent evidence requests', count(field(field(snapshot, 'configuration'), 'query_concurrency'))],
+    ['Logical CPUs', quantity('logical_cpus')],
+    ['Resident workers', resident && (limit ? `${resident} of ${limit} slots` : resident)],
+    ['Service memory in use', memory('observed_rss_bytes')],
+    ['System memory available', memory('available_memory_bytes')],
+    ['System memory detected', memory('detected_memory_bytes')],
+    ['Running jobs', quantity('running_jobs')],
+    ['Waiting indexes', quantity('waiting_projects')],
+  ];
+  const rows = observations.filter((row): row is [string, string] => row[1] !== undefined);
+  if (rows.length < observations.length || field(snapshot, 'telemetry_complete') !== true) {
+    rows.push(['Measurements', rows.length ? 'Some measurements were unavailable.' : 'No measurements were available.']);
+  }
+  if (field(snapshot, 'provider_drain_error') === true) rows.push(['Resources', 'Provider recovery needs attention']);
+  else if (field(snapshot, 'pressure') === true) rows.push(['Resources', 'Memory pressure. Background work may wait.']);
+  return rows;
+}
+
+function ResourceSummary(props: { state: CallState }): JSX.Element {
+  if (props.state.phase === 'pending') return <p role="status">Reading CPU, memory and request capacity…</p>;
+  const rows = resourceSummaryOf(resultOf(props.state));
+  if (!rows.length) return <p role="status">AIRK could not read resource measurements. Refresh resources to try again.</p>;
+  return <dl class="summary">{rows.map(([label, value]) => <><dt>{label}</dt><dd>{value}</dd></>)}</dl>;
+}
+
+type LifecycleAction = Exclude<ServiceLifecycleAction, 'start'>;
+export type ServiceTab = 'runtime' | 'storage' | 'verification';
+export type ServiceObservation = {
+  state: 'checking' | 'unavailable' | 'original' | 'restarted' | 'sign_in';
+  lastSeenRunningAt?: number;
+};
+type LifecycleProps = {
+  onLifecycle(action: LifecycleAction): void;
+  onBrowserLifecycle?: (action: LifecycleAction, result: CallResult, unknown: boolean, accepted: boolean) => void;
+  lifecyclePending?: boolean;
+  editor?: boolean;
+  startService?(): void;
+  reconnect?(): void;
+  stopped?: boolean;
+  serviceObservation?: ServiceObservation;
+  openVerification?(): void;
+};
+
+function PreviousServiceExitNotice({ exit }: { exit: PreviousServiceExit }): JSX.Element {
+  return <p role="status">The previous service session ended without a recorded stop. Its last log was at {new Date(exit.last_log_unix_ms).toLocaleString()}.</p>;
+}
+
+export function Service(props: LifecycleProps): JSX.Element {
+  const visible = useContext(PageVisible);
+  const [health, runHealth] = useCall();
+  const [resources, runResources] = useCall();
+  const refreshResources = async () => {
+    await runResources(OPS.resources, body.resources());
+  };
+  const [lifecycle, runLifecycle] = useCall();
+  const [review, setReview] = useState<LifecycleAction>();
+  const initiatingControl = useRef<HTMLButtonElement>();
+  const confirmation = useRef<HTMLElement>(null);
+  useEffect(() => { if (review) confirmation.current?.querySelector('input')?.focus(); }, [review]);
+  const closeReview = () => { setReview(undefined); initiatingControl.current?.focus(); };
+  const [, changed] = useState(0);
+  const session = currentSession();
+  const previous = session?.kind === 'browser' ? session.previousExit
+    : (resultOf(health) as { observation?: { previous_exit?: PreviousServiceExit } } | undefined)?.observation?.previous_exit;
+  useEffect(() => {
+    if (visible && session !== null) {
+      void refreshResources();
+      void runHealth(OPS.health, body.health());
+    }
+  }, [visible, session]);
+  const lifetime = useRef<{ session: unknown; owner: ReturnType<typeof generatedAction> | null } | null>(null);
+  if (lifetime.current?.session !== session) {
+    lifetime.current?.owner?.dispose();
+    lifetime.current = { session, owner: session === null ? null : generatedAction(session, 'service.lifecycle', () => changed(value => value + 1)) };
+  }
+  const owner = lifetime.current?.owner ?? null;
+  useLayoutEffect(() => () => owner?.dispose(), [owner]);
+  const retained = owner?.snapshot();
+  const lifecycleState = retained?.intent && (retained.pending || retained.result !== null)
+    ? retained.pending ? { phase: 'pending' as const, operation: retained.intent.operation }
+      : { phase: 'done' as const, operation: retained.intent.operation, result: retained.result!, at: retained.at }
+    : lifecycle;
+  const blocked = props.lifecyclePending || retained?.pending === true || retained?.unknown === true || retained?.capacity === true;
+  const lifecycleCall = async (action: 'stop' | 'restart'): Promise<void> => {
+    if (blocked || session === null || session !== currentSession() || !owner || lifetime.current?.owner !== owner) return;
+    const intent = owner.begin(action === 'stop' ? OPS.serviceStop : OPS.serviceRestart, action === 'stop' ? body.serviceStop() : body.serviceRestart());
+    if (!intent) return;
+    let result: CallResult;
+    try { result = await runLifecycle(intent.operation, intent.method); }
+    catch { result = { kind: 'transport', status: null, message: 'The original lifecycle request did not return a usable outcome. Inspect the service status before another lifecycle action.' }; }
+    owner.settle(intent, result, Date.now());
+    if (session !== currentSession()) return;
+    const unknown = isUnknownOutcome(result);
+    const accepted = result.kind === 'ok' && !unknown && result.envelope.request?.state !== 'refused';
+    if (props.onBrowserLifecycle) props.onBrowserLifecycle(action, result, unknown, accepted);
+    else if (accepted) props.onLifecycle(action);
+  };
+  const checkOriginal = async () => {
+    const intent = retained?.intent, result = retained?.result;
+    if (!owner || !intent || !result || !preparationOf(result) || !owner.beginObservation(intent)) return;
+    let recovered: CallResult;
+    try { recovered = await recoverPreparedResult(result); }
+    catch { recovered = result; }
+    owner.settle(intent, recovered, Date.now());
+    if (session !== currentSession()) return;
+    const action = intent.operation === OPS.serviceRestart ? 'restart' : 'stop';
+    const unknown = isUnknownOutcome(recovered);
+    const accepted = recovered.kind === 'ok' && !unknown && recovered.envelope.request?.state !== 'refused';
+    if (props.onBrowserLifecycle) props.onBrowserLifecycle(action, recovered, unknown, accepted);
+    else if (accepted) props.onLifecycle(action);
+  };
+  const service = props.serviceObservation;
+  const lastRunning = service?.lastSeenRunningAt ?? (health.phase === 'done' && health.result.kind === 'ok' ? health.at : undefined);
+  const serviceStatus = service ? {
+    checking: 'Checking whether the service still answers…',
+    unavailable: 'Service unavailable at this address.',
+    original: 'The service is running.',
+    restarted: 'A new service session is running.',
+    sign_in: 'The service is reachable. Sign in again to continue.',
+  }[service.state] : props.stopped ? 'The service has stopped.'
+    : health.phase === 'pending' ? 'Checking the service…'
+      : lastRunning !== undefined ? 'The service is running.' : 'The service has not been checked.';
+  return (
+    <>
+      <Panel title="Service status">
+        <p role="status">{serviceStatus} {lastRunning !== undefined && (service?.state === 'unavailable' || service?.state === 'checking'
+          ? <>Last seen running {new Date(lastRunning).toLocaleString()}.</>
+          : !service || service.state === 'original' ? <>Checked {new Date(lastRunning).toLocaleString()}.</> : null)}</p>
+        {props.stopped && props.startService ? <button type="button" disabled={props.lifecyclePending} onClick={props.startService}>Start AIRK Service</button>
+          : <button type="button" class="secondary" disabled={health.phase === 'pending'} onClick={() => void runHealth(OPS.health, body.health())}>Check again</button>}
+        {props.reconnect && <button type="button" onClick={props.reconnect}>Reconnect</button>}
+        <div class="actions">
+          {(['restart', 'stop'] as const).map(action => <button key={action} type="button" class="secondary"
+            disabled={blocked || props.stopped || health.phase !== 'done' || health.result.kind !== 'ok'}
+            onClick={event => { initiatingControl.current = event.currentTarget; setReview(action); }}>
+            {action === 'restart' ? 'Review restart' : 'Review stop'}
+          </button>)}
+          {props.openVerification && <button type="button" class="secondary" onClick={props.openVerification}>Review recovery options</button>}
+        </div>
+        <ProblemLine state={health} /><Complete state={health} />
+      </Panel>
+      {previous && <PreviousServiceExitNotice exit={previous} />}
+      {review && <section class="panel" ref={confirmation}>
+        <h2>{review === 'restart' ? 'Stop AIRK Service for restart' : 'Stop AIRK Service'}</h2>
+        <p>Stopping ends the service connection. {review === 'restart' && (props.editor
+          ? 'Use Start AIRK Service in the VS Code Command Palette, then reconnect.'
+          : <>Run <code>airk service start</code> and <code>airk open</code> to reconnect.</>)}</p>
+        <div class="actions">
+          <Confirm key={review} phrase={review === 'restart' ? 'restart service' : 'stop service'}
+            action={review === 'restart' ? 'Stop for restart' : 'Stop AIRK Service'} danger disabled={blocked}
+            onConfirm={() => { void lifecycleCall(review).finally(closeReview); }} />
+          <button type="button" class="secondary" disabled={retained?.pending} onClick={closeReview}>Cancel</button>
+        </div>
+      </section>}
+      {retained?.unknown && <p role="alert">AIRK could not confirm the original request. Check the service before trying again.</p>}
+      {retained?.unknown && retained.result && preparationOf(retained.result) && <button type="button" class="secondary"
+        disabled={retained.pending} onClick={() => void checkOriginal()}>Check original request</button>}
+      {retained?.capacity && <p role="status">Check saved requests before starting another service action.</p>}
+      {!props.onBrowserLifecycle && lifecycleState.phase === 'done' && lifecycleState.result.kind === 'ok' && !retained?.unknown
+        && <p role="status">The service accepted the stop request.</p>}
+      <ProblemLine state={lifecycleState} /><Complete state={lifecycleState} />
+      <Panel title="Resources">
+        <button type="button" onClick={() => void refreshResources()}>
+          {resources.phase === 'pending' ? 'Reading resources...' : 'Refresh resources'}
+        </button>
+        {resources.phase === 'done' ? <p class="muted">Last observed {new Date(resources.at).toLocaleTimeString()}. Refresh after changing models or service settings.</p> : null}
+        <ResourceSummary state={resources} />
+        <Complete state={resources} />
+      </Panel>
+      <details><summary>Start AIRK when I sign in</summary>
+      <LoginStartup />
+      </details>
+    </>
+  );
+}
+
+export { BrowserScoringStatus } from './localScoring';
+
+export function ServiceWorkspace(props: LifecycleProps & { tab?: ServiceTab; onTab?(tab: ServiceTab): void }): JSX.Element {
+  const [tab, setTab] = useState(props.tab ?? 'runtime');
+  useEffect(() => { if (props.tab) setTab(props.tab); }, [props.tab]);
+  const select = (tab: ServiceTab) => { setTab(tab); props.onTab?.(tab); };
+  return <>
+    <div class="airk-toolbar actions" role="group" aria-label="Service and recovery views">
+      {([['runtime', 'Service'], ['storage', 'Storage'], ['verification', 'Verification']] as const).map(([id, label]) =>
+        <button key={id} type="button" class="secondary" aria-pressed={tab === id} onClick={() => select(id)}>{label}</button>)}
+    </div>
+    <section hidden={tab !== 'runtime'}><Service {...props} openVerification={() => select('verification')} /></section>
+    {tab === 'storage' && <Storage />}
+    {tab === 'verification' && <Recovery />}
+  </>;
+}
