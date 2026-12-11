@@ -11,6 +11,7 @@ import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { inspectLayout } from '../../../scripts/integrated-suite/browser-evidence.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
+import { exerciseClaimSelections } from '../../../scripts/ui-review/workbench-claims-journey.mjs';
 
 async function captureReview(t, browser, origin, scene) {
   const directory = process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY;
@@ -576,18 +577,47 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await browser.observed('document.querySelector(".wb-viewer details[open] pre")?.innerText.includes("index_read_unavailable")');
   await click('Close viewer');
   refuseCitedRead = false;
-  await browser.evaluate('[...document.querySelectorAll(".wk-result")].find(card=>card.textContent.includes("Payouts!D18")).querySelector(".wk-result-title").click()');
-  await browser.observed('document.querySelector("[data-help-action=graphical-add]")?.disabled===false');
-  const beforeCuration = calls.length;
   const projectLink = label => browser.evaluate('[...document.querySelectorAll(".wk-rail nav a")]'
     + '.find(a=>a.textContent.trim()===' + JSON.stringify(label) + ').click()');
   const activeRail = 'document.querySelector(".wk-rail nav [aria-current=page]")?.textContent.trim()';
+  const brief = 'document.querySelector(\'[aria-label="Brief"]\')';
+  const emptyBrief = brief + '?.querySelector(".airk-empty-state")';
+  const assertEmptyBrief = async () => {
+    await browser.observed(activeRail + ' === "Briefs" && ' + emptyBrief + '?.querySelector("h3").textContent === "No pinned evidence yet"');
+    assert.match(await browser.evaluate(emptyBrief + '.querySelector("p").textContent'), /select Pin to brief/);
+    assert.equal(await browser.evaluate(emptyBrief + '.querySelector("button").textContent'), 'Search the project');
+  };
+  const projectName = await browser.evaluate('document.querySelector(".wk-breadcrumb strong").textContent');
+  await projectLink('Briefs');
+  await assertEmptyBrief();
+  await captureReview(t, browser, origin, 'briefs-no-pins');
+  await browser.evaluate(emptyBrief + '.querySelector("button").click()');
+  await browser.observed(activeRail + ' === "Search" && document.querySelector("#wb-query")');
+  assert.equal(await browser.evaluate('document.querySelector(".wk-breadcrumb strong").textContent'), projectName);
+
+  const payoutResult = '[...document.querySelectorAll(".wk-result")].find(card=>card.textContent.includes("Payouts!D18"))';
+  await browser.evaluate(payoutResult + '.querySelector(".wk-result-title").click()');
+  await browser.observed('document.querySelector("[data-help-action=graphical-add]")?.disabled===false');
+  const beforeCuration = calls.length;
   await browser.evaluate('document.querySelector(".wk-source [data-help-action=graphical-add]").click()');
   await browser.evaluate(buttons('Pin to brief','document.querySelector(".wk-source")')+'[0].click()');
   await click('Context');
   await browser.observed('document.querySelector(".wb-citations").textContent.includes("Payouts!D18")');
   await projectLink('Briefs');
-  await browser.observed('document.querySelector(".wb-citations").textContent.includes("Payouts!D18")');
+  await browser.observed(brief + '?.querySelector(".wb-citations")?.textContent.includes("Payouts!D18")');
+  assert.equal(await browser.evaluate(emptyBrief), null);
+  const composer = 'document.querySelector(".wk-agent")';
+  await browser.evaluate(buttons('Context', composer) + '[0].click()');
+  await browser.evaluate(composer + '.querySelector(".wk-edit-context > summary").click()');
+  const pinnedContext = '[...document.querySelectorAll(".wk-edit-context .wb-citation > details")]'
+    + '.find(row=>row.querySelector("summary").textContent.includes("Pinned"))';
+  await browser.observed(pinnedContext);
+  await browser.evaluate(pinnedContext + '.querySelector("summary").click()');
+  await browser.evaluate(pinnedContext + '.querySelector(\'[data-help-action="remove-or-restore-item"]\').click()');
+  await assertEmptyBrief();
+  await browser.evaluate(buttons('Conversation', composer) + '[0].click()');
+  assert.equal(await browser.evaluate(brief + '.querySelector(".wb-citation")'), null);
+  await captureReview(t, browser, origin, 'briefs-removed-pins');
   assert.equal(calls.length, beforeCuration);
   await projectLink('Local records');
   await browser.observed(activeRail + ' === "Local records"');
@@ -756,6 +786,69 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.equal(await browser.evaluate(impact + '.querySelectorAll("select")[1].value'), '');
   assert.equal(await browser.evaluate(impact + '.querySelector("button").disabled'), true);
   assert.equal(await browser.evaluate(impact + '.querySelector("details") === null'), true);
+});
+
+test('browser Conflicts describes only selected sources and resets when cleared', { skip: !browserAvailable }, async t => {
+  const server = createServer(async (req, res) => {
+    if (req.url === projectBase + '/workbench/search') {
+      res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
+    } else if (req.url === '/admin/assets/test.js' || req.url === '/admin/assets/test.css') {
+      const js = req.url.endsWith('.js');
+      res.writeHead(200, { 'Content-Type': js ? 'application/javascript' : 'text/css' }).end(js ? javascript : stylesheet);
+    } else if (req.method === 'POST') {
+      const parts = [];
+      for await (const part of req) parts.push(part);
+      const args = JSON.parse(Buffer.concat(parts).toString());
+      const operation = req.url.split('/').at(-1);
+      res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, respond(operation, args, true)));
+    } else res.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  const browser = await browserHarness();
+  t.after(() => browser.close());
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
+  await browser.call('Page.navigate', { url: origin + projectBase + '/workbench/search' });
+  const wait = browser.observed;
+  const click = async selector => {
+    await wait(selector);
+    await browser.evaluate('(' + selector + ').click()');
+  };
+  const rail = label => 'document.querySelector(".wk-rail [aria-label=' + label + ']")';
+  const active = label => rail(label) + '?.getAttribute("aria-current") === "page"';
+  const emptyAction = 'document.querySelector(".wk-claims .airk-empty-state button")';
+  await click(rail('Conflicts'));
+  await wait(active('Conflicts') + ' && ' + emptyAction);
+  await click(emptyAction);
+  await wait(active('Search') + ' && document.querySelector("#wb-query")');
+
+  async function search(kind) {
+    await browser.evaluate('(() => { const kind = document.querySelector("#wb-search-kind"); kind.value = ' +
+      JSON.stringify(kind) + '; kind.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await browser.evaluate('(() => { const input = document.querySelector("#wb-query"); input.value = ' + JSON.stringify(query)
+      + '; input.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await browser.evaluate('document.querySelector("#wb-query").form.requestSubmit()');
+  }
+  async function collect(path) {
+    const result = '[...document.querySelectorAll(".wk-result")].find(row=>row.querySelector(".wb-locator").textContent.includes(' + JSON.stringify(path) + '))';
+    await click(result + '?.querySelector(".wk-result-add")');
+    await wait(result + '?.querySelector(".wk-result-add").getAttribute("aria-pressed") === "true"');
+  }
+  const paths = ['Payments.xlsx', 'src/csv.rs', 'tests/payout.rs'];
+  await search('code');
+  await collect(paths[1]);
+  await collect(paths[2]);
+  await search('documents');
+  await collect(paths[0]);
+  await click(rail('Conflicts'));
+  await wait(active('Conflicts'));
+  await exerciseClaimSelections({ observe: browser.evaluate, wait, click, dispatch: browser.evaluate,
+    capture: scene => captureReview(t, browser, origin, scene) }, paths);
+  await click(emptyAction);
+  await wait(active('Search') + ' && document.querySelector("#wb-query")');
+  assert.equal(await browser.evaluate('document.querySelector(".wk-breadcrumb strong").textContent'), 'Developer fixtures');
 });
 
 test('Evidence drops captures, cursors and late pages when its index or bookmark changes', {

@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { captureFixturePage } from '../../../../scripts/ui-review/capture-fixture.mjs';
+import { exerciseClaimSelections } from '../../../../scripts/ui-review/workbench-claims-journey.mjs';
 import { browserAvailable, browserHarness } from '../../../ui/test/browserHarness.mjs';
 
 const require = createRequire(import.meta.url);
@@ -320,6 +321,85 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       await browser.observed('document.querySelector(".wk-agent").innerText.includes("Stopped")');
     } finally { await browser.close(); }
   });
+
+test('editor Briefs offers Search with no pins and after every pin is removed', { skip: !browserAvailable }, async t => {
+  const browser = await browserHarness();
+  try {
+    const capture = await loadShell(browser, t);
+    const initial = initialState();
+    const index = indexes[0];
+    const passage = 'Record the tide level at the time of the survey.';
+    const pin = { id: 'survey-passage', nativeId: '71'.repeat(16), label: 'Tide survey guide',
+      origin: { source_relative_path: 'survey.md', index_id: index.id, source_root_id: index.rootId, publication: index.publication },
+      lines: { first: 12, last: 12 }, edit: 'original', originalText: passage, text: passage, pinned: true, removed: false };
+    const state = { ...initial, roots: [{ id: index.id, name: 'Survey guides', root: index.root }],
+      tree: { label: 'Coastal Atlas', binding: 'briefs-fixture', nodes: [] }, navigation: { destination: 'Briefs', sequence: 1 } };
+    const present = items => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
+      JSON.stringify({ type: 'state', state: { ...state, composer: { ...initial.composer, items } } }) + '})); true');
+    const active = 'document.querySelector(".wk-rail [aria-current=page]")?.textContent.trim()';
+    const empty = 'document.querySelector(".wk-work .airk-empty-state")';
+    const assertEmpty = async () => {
+      await browser.observed(active + ' === "Briefs" && ' + empty + '?.querySelector("h3").textContent === "No pinned evidence yet"');
+      assert.match(await browser.evaluate(empty + '.querySelector("p").textContent'), /select Pin to brief/);
+      assert.equal(await browser.evaluate(empty + '.querySelector("button").textContent'), 'Search the project');
+    };
+
+    await present([]);
+    await assertEmpty();
+    await capture('briefs-no-pins');
+
+    const unpinned = { ...pin, id: 'other-passage', nativeId: '72'.repeat(16), label: 'Loose notes', pinned: false };
+    await present([pin, unpinned]);
+    await browser.observed('document.querySelector(".wk-work .wk-context-item")?.textContent.includes("Tide survey guide")');
+    assert.equal(await browser.evaluate(empty), null);
+
+    await present([{ ...pin, removed: true }, unpinned]);
+    await assertEmpty();
+    assert.equal(await browser.evaluate('document.querySelector(".wk-work .wk-context-item")'), null);
+    await capture('briefs-removed-pins');
+
+    await browser.evaluate(empty + '.querySelector("button").click()');
+    await browser.observed(active + ' === "Search" && document.querySelector(\'[aria-label="Search project indexes"]\')');
+    assert.equal(await browser.evaluate('document.querySelector(".wk-breadcrumb strong").textContent'), 'Coastal Atlas');
+  } finally { await browser.close(); }
+});
+
+test('editor Conflicts describes only selected sources and resets when cleared', { skip: !browserAvailable }, async t => {
+  const browser = await browserHarness();
+  try {
+    const capture = await loadShell(browser, t);
+    const initial = initialState();
+    const index = indexes[0];
+    const passages = [
+      ['Survey policy', 'survey.md', 'Measure the water before recording the result.'],
+      ['Tide calculation', 'src/tide.rs', 'The calculation uses the current measurement.'],
+      ['Survey retest', 'tests/survey.rs', 'The retest records the observed water level.'],
+    ];
+    const items = passages.map(([label, path, text], offset) => ({
+      id: 'survey-' + offset, nativeId: String(71 + offset).repeat(16), label,
+      origin: { source_relative_path: path, index_id: index.id, source_root_id: index.rootId, publication: index.publication },
+      lines: { first: 12, last: 12 }, edit: 'original', originalText: text, text, pinned: false, removed: false,
+    }));
+    const state = { ...initial, roots: [{ id: index.id, name: 'Survey guides', root: index.root }],
+      tree: { label: 'Coastal Atlas', binding: 'claims-fixture', nodes: [] }, navigation: { destination: 'Conflicts', sequence: 1 },
+      composer: { ...initial.composer, items } };
+    await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
+      JSON.stringify({ type: 'state', state }) + '})); true');
+    const wait = browser.observed;
+    const click = async selector => {
+      await wait(selector);
+      await browser.evaluate('(' + selector + ').click()');
+    };
+    const active = 'document.querySelector(".wk-rail [aria-current=page]")?.getAttribute("aria-label")';
+    await wait(active + ' === "Conflicts"');
+    const titles = await exerciseClaimSelections({ observe: browser.evaluate, wait, click, dispatch: browser.evaluate, capture },
+      passages.map(([,path]) => path));
+    assert.deepEqual(titles, passages.map(([title]) => title));
+    await click('document.querySelector(".wk-claims .airk-empty-state button")');
+    await wait(active + ' === "Search" && document.querySelector(\'[aria-label="Search project indexes"]\')');
+    assert.equal(await browser.evaluate('document.querySelector(".wk-breadcrumb strong").textContent'), 'Coastal Atlas');
+  } finally { await browser.close(); }
+});
 
 test('editor selection keeps keyboard focus and preserves the original excerpt on cancel', { skip: !browserAvailable }, async t => {
   const browser = await browserHarness();

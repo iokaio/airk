@@ -270,7 +270,11 @@ preserves the bytes of every frame. Exercise it with
 Set `AIRK_WORKBENCH_SWEEP` to a comma-separated list of `navigation`,
 `search`, `tree`, `recipes`, and `evidence` to run control journeys together
 in the same isolated service. The browser and private Code verifiers record
-individual outcomes. For the Code recipe journey, set
+individual outcomes. Run `AIRK_WORKBENCH_SWEEP=conflicts` to collect three
+indexed passages from the same private project and verify the empty, partial,
+complete and cleared claim comparisons. The receipt records the native
+passage locators and the titles displayed for the selected roles. No agent
+turn is needed. For the Code recipe journey, set
 `AIRK_WORKBENCH_EDITOR_RECIPE_SEED_RECEIPT` to a fresh checked sibling of the
 editor receipt and set `AIRK_VERIFY_ASSET_COMMIT` for the headless recipe seed.
 The tree and evidence sweeps index 104 disposable files through the verified
