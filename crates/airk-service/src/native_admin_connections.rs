@@ -10,6 +10,15 @@ use airk_core::{
 };
 use anyhow::{Context, Result, ensure};
 
+#[derive(Debug)]
+pub(crate) struct ReadBoundary(pub(crate) &'static str);
+
+impl std::fmt::Display for ReadBoundary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
 pub(crate) struct NativeAdministrativePool {
     capacity: std::sync::Arc<airk_mcp::query_capacity::QueryCapacity>,
     slots: Vec<tokio::sync::Mutex<Option<NativeAdministrativeConnection>>>,
@@ -41,7 +50,9 @@ impl NativeAdministrativePool {
         let clock = gate
             .catalog_clock()
             .context("native administrative clock unavailable")?;
-        let worker = gate.administrative_worker(project)?;
+        let worker = gate
+            .administrative_worker(project)
+            .context(ReadBoundary("worker_selection"))?;
         let expected = worker.map(|worker| AdministrativeKey {
             namespace: clock.namespace,
             worker,
@@ -75,13 +86,13 @@ impl NativeAdministrativePool {
         let cached = slot.take();
         let mut connection = match cached {
             Some(connection) if expected.is_some_and(|key| connection.reusable(key)) => connection,
-            _ => {
-                management
-                    .request_administrative_read(project)
-                    .await?
-                    .connect(client)
-                    .await?
-            }
+            _ => management
+                .request_administrative_read(project)
+                .await
+                .context(ReadBoundary("worker_grant"))?
+                .connect(client)
+                .await
+                .context(ReadBoundary("worker_connect"))?,
         };
         let key = connection.key();
         ensure!(
@@ -91,7 +102,10 @@ impl NativeAdministrativePool {
                 && key.client == client,
             "native administrative cache identity changed"
         );
-        let result = connection.read(request).await;
+        let result = connection
+            .read(request)
+            .await
+            .context(ReadBoundary("worker_read"));
         if result.is_ok() && connection.reusable(key) {
             *slot = Some(connection);
         }

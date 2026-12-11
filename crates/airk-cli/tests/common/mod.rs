@@ -154,6 +154,20 @@ pub(crate) fn assert_native_mcp_catalog_names(tools: &[serde_json::Value]) {
     );
 }
 
+pub(crate) fn service_diagnostic_tail(path: &Path) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    const MAX_BYTES: u64 = 4096;
+    let read = || -> std::io::Result<String> {
+        let mut file = std::fs::File::open(path)?;
+        let length = file.metadata()?.len();
+        file.seek(SeekFrom::Start(length.saturating_sub(MAX_BYTES)))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_BYTES).read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    read().unwrap_or_default()
+}
+
 pub(crate) fn diagnostic(stage: &str) {
     if std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").is_some() {
         eprintln!("airk-service fixture: {stage}");
