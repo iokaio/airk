@@ -4,9 +4,76 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
+async function activateReturnFixture(context, vscode, descriptor) {
+    const native = JSON.parse(await fs.readFile(descriptor, 'utf8'));
+    const output = path.join(__dirname, 'out');
+    const { spawn } = require('node:child_process');
+    const { createHash } = require('node:crypto');
+    const { AirkctlSession } = require(path.join(output, 'airkctl/session.js'));
+    const { WindowScope, libraryCommands } = require(path.join(output, 'airkctl/features/windowScope.js'));
+    const { registerManagementVscode } = require(path.join(output, 'management/index.js'));
+    const { registerWorkbenchVscode } = require(path.join(output, 'workbench/index.js'));
+    assert.match(native.indexId, /^idx_[a-f0-9]{32}$/);
+    assert.match(native.project, /^prj_[a-f0-9]{32}$/);
+    assert.equal(await fs.realpath(native.cli), await fs.realpath(path.join(native.control, '../program/runtime/airk.exe')));
+    assert.match(native.cliSha256, /^[0-9a-f]{64}$/i);
+    assert.equal(createHash('sha256').update(await fs.readFile(native.cli)).digest('hex'), native.cliSha256.toLowerCase());
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    assert.ok(folder && await fs.realpath(folder) === await fs.realpath(native.folder), 'The test editor must open the private indexed folder');
+    const session = new AirkctlSession({ clientVersion: native.version, launch(image) {
+        return spawn(image.path, ['--service-runtime-dir', native.control, 'session'],
+            { cwd: folder, stdio: 'pipe', windowsHide: true });
+    } });
+    context.subscriptions.push(session);
+    session.bind({ path: native.cli, version: native.version, sha256: native.cliSha256.toLowerCase() });
+    const live = await session.control('health');
+    assert.equal(live.observation?.instance, native.instance);
+    const windowScope = new WindowScope(session, () => session.hello?.capabilities, context.workspaceState,
+        () => ({ command: native.cli, installDir: path.dirname(path.dirname(native.cli)), root: folder }),
+        () => {}, libraryCommands(session));
+    await windowScope.selectTransient([native.project], [native.indexId]);
+    await windowScope.readSearchScope();
+    const owner = { windowScope, trusted: () => vscode.workspace.isTrusted };
+    const airkctl = { session, state: { kind: 'ready', health: { instance: native.instance } },
+        onDidChangeState: () => ({ dispose() {} }) };
+    const channel = vscode.window.createOutputChannel('Isolated AIRK Management');
+    const management = registerManagementVscode(context, owner, airkctl,
+        () => workbench.openFeedback(), (...args) => workbench.addScreenEvidence(...args));
+    const workbench = registerWorkbenchVscode(context, owner, airkctl, channel, management.focusIndex);
+    context.subscriptions.push(channel, workbench, management);
+    let recording = Promise.resolve();
+    function snapshot() {
+        const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+        const received = { tab: tab?.label, view: tab?.input?.viewType,
+            selection: windowScope.managementSelection(), identity: windowScope.identity(), folder };
+        recording = recording.then(() => fs.appendFile(native.trace, JSON.stringify(received) + '\n'));
+        return recording;
+    }
+    context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(() => { void snapshot(); }),
+        windowScope.onDidChange(() => { void snapshot(); }));
+    await vscode.commands.executeCommand('airk.workbench2.open');
+    const openManagement = path.join(path.dirname(native.trace), 'open-management');
+    const trigger = require('node:fs').watch(path.dirname(native.trace), (_event, filename) => {
+        if (filename !== path.basename(openManagement)) return;
+        trigger.close();
+        void vscode.commands.executeCommand('airk.management2.open').then(snapshot, async error => {
+            await fs.writeFile(path.join(__dirname, 'return-command-error.txt'), String(error), { flag: 'wx' });
+        });
+    });
+    context.subscriptions.push({ dispose: () => trigger.close() });
+    await snapshot();
+}
+
 async function activate(context) {
     const vscode = require('vscode');
     assert.equal(context.extensionMode, vscode.ExtensionMode.Development);
+    if (process.env.AIRK_MANAGEMENT_RETURN_DESCRIPTOR) {
+        try { return await activateReturnFixture(context, vscode, process.env.AIRK_MANAGEMENT_RETURN_DESCRIPTOR); }
+        catch (error) {
+            await fs.writeFile(path.join(__dirname, 'return-activation-error.txt'), error.message, { flag: 'wx' });
+            throw error;
+        }
+    }
     const output = path.join(__dirname, 'out');
     const { ManagementController } = require(path.join(output, 'management/panel.js'));
     const instance = '11'.repeat(16);
@@ -40,6 +107,69 @@ async function activate(context) {
     await controller.open('agents');
 }
 
+async function testReturn(ui, helpers, fixture, destination, checkSignIn) {
+    const management = '!!document.querySelector("#navigation")';
+    const workbench = '!!document.querySelector(".wk-project-tree") && document.title === "AIRK Workbench"';
+    const tabs = '.tabs-container .tab.active';
+    const visibleTab = title => 'document.querySelector(' + JSON.stringify(tabs) + ')?.textContent.includes(' + JSON.stringify(title) + ')';
+    async function active(title) {
+        await helpers.until(async () => {
+            await checkSignIn();
+            return (await ui.workbench(visibleTab(title)))?.value;
+        }, 'active editor tab ' + title, 20_000);
+    }
+    async function observedScope(title, after = 0) {
+        return helpers.until(async () => {
+            const data = await fs.readFile(fixture.trace, 'utf8').catch(error => {
+                if (error.code !== 'ENOENT') throw error;
+                return '';
+            });
+            const rows = data.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+            const match = rows.slice(after).find(row => row.tab === title);
+            return match ? { row: match, count: rows.length } : undefined;
+        }, 'native scope in ' + title, 20_000);
+    }
+    const back = 'document.querySelector(\'#navigation button[aria-label="Back to Workbench"]\')';
+    async function returnFrom(kind, previous) {
+        await active('AIRK Management');
+        const before = await observedScope('AIRK Management', previous);
+        const rail = await helpers.until(() => ui.document(management, 'document.querySelectorAll("#navigation button").length'),
+            'Management navigation for ' + kind, 16_000);
+        assert.equal(rail.value, kind === 'selected folder' ? 4 : 9);
+        assert.deepEqual(before.row.selection.index_ids, [fixture.indexId]);
+        assert.deepEqual(before.row.selection.project_ids, [fixture.project]);
+        await ui.dispatch(management, '!!' + back, back + '.click(); true');
+        await active('AIRK Workbench');
+        const after = await observedScope('AIRK Workbench', before.count);
+        const receiving = await helpers.until(() => ui.document(workbench, 'document.title'), 'receiving Workbench panel', 16_000);
+        assert.equal(receiving.value, 'AIRK Workbench');
+        assert.deepEqual(after.row.selection, before.row.selection);
+        assert.equal(after.row.identity, before.row.identity);
+        assert.equal(after.row.folder, before.row.folder);
+        return { kind, before: before.row, after: after.row, count: after.count };
+    }
+
+    await active('AIRK Workbench');
+    const initial = await observedScope('AIRK Workbench');
+    await fs.writeFile(path.join(path.dirname(fixture.trace), 'open-management'), '', { flag: 'wx' });
+    const full = await returnFrom('full', initial.count);
+
+    const branch = '[...document.querySelectorAll(".wk-project-tree details")].find(node => '
+        + 'node.querySelector(":scope > summary")?.innerText.includes(' + JSON.stringify(fixture.indexName) + '))';
+    await helpers.until(() => ui.document(workbench, '!!(' + branch + ')').then(result => result?.value), 'named index in the Workbench tree', 20_000);
+    await ui.dispatch(workbench, '!!(' + branch + ')',
+        '{ const detail = ' + branch + '; for (let current = detail; current; current = current.parentElement?.closest("details")) current.open = true; true; }');
+    const manage = '[...(' + branch + ').querySelectorAll("button")].find(node => node.getClientRects().length && '
+        + '[node.textContent.trim(),node.title,node.getAttribute("aria-label")].includes("Manage index"))';
+    await helpers.until(() => ui.document(workbench, '!!(' + manage + ')').then(result => result?.value), 'Manage index action', 20_000);
+    await ui.dispatch(workbench, '!!(' + manage + ')', '(' + manage + ').click(); true');
+    const focused = await returnFrom('selected folder', full.count);
+    await fs.writeFile(path.join(destination, 'back-to-workbench.json'), JSON.stringify({
+        nativeInstance: fixture.instance, focusedIndex: fixture.indexName, full, focused,
+    }, null, 2) + '\n', { flag: 'wx' });
+    console.log('Active Workbench tab and exact native scope passed both Back to Workbench paths');
+}
+
 async function launch() {
     const [editor, destination] = process.argv.slice(2);
     assert.equal(process.env.AIRK_MANAGEMENT_VISIBLE_CAPTURE, '1', 'Run only in the scheduled private editor capture slot');
@@ -55,9 +185,11 @@ async function launch() {
     await fs.access(path.join(out, '.compile-receipt.json'));
     const product = JSON.parse(await fs.readFile(path.join(root, 'packages', 'vscode', 'package.json'), 'utf8'));
     const development = path.join(directory, 'extension');
-    const folder = path.join(directory, 'Coastal Atlas');
+    const returnTest = process.env.AIRK_MANAGEMENT_RETURN_DESCRIPTOR;
+    const realFixture = returnTest ? JSON.parse(await fs.readFile(returnTest, 'utf8')) : undefined;
+    const folder = realFixture?.folder ?? path.join(directory, 'Coastal Atlas');
     await fs.mkdir(development);
-    await fs.mkdir(folder);
+    if (!realFixture) await fs.mkdir(folder);
     await fs.copyFile(__filename, path.join(development, 'extension.cjs'));
     await fs.cp(out, path.join(development, 'out'), { recursive: true, errorOnExist: true, force: false });
     await fs.cp(path.join(root, 'packages', 'vscode', 'images'), path.join(development, 'images'), { recursive: true, errorOnExist: true, force: false });
@@ -70,7 +202,9 @@ async function launch() {
     await fs.writeFile(path.join(development, 'package.json'), JSON.stringify({
         name: product.name, publisher: product.publisher, version: product.version, engines: product.engines,
         activationEvents: ['onStartupFinished'], main: 'extension.cjs',
-        contributes: { configuration: { title: 'AIRK', properties: {
+        contributes: { ...(returnTest ? { commands: product.contributes.commands.filter(command =>
+            command.command === 'airk.management2.open' || command.command === 'airk.workbench2.open') } : {}),
+            configuration: { title: 'AIRK', properties: {
             'airk.appearance': { type: 'string', enum: ['dark', 'light'], default: 'dark' },
         } } },
     }), { flag: 'wx' });
@@ -83,7 +217,7 @@ async function launch() {
         { name: 'clipboard-limit', button: 'Copy all', modal: '.notifications-toasts', text: 'This management export exceeds 1 MiB' },
     ];
     const sizes = [['panel', 1280, 800], ['browser', 1520, 1000]];
-    for (const mode of ['dark', 'light']) {
+    for (const mode of returnTest ? ['dark'] : ['dark', 'light']) {
         const profile = path.join(directory, mode);
         const settings = path.join(profile, 'User');
         await fs.mkdir(settings, { recursive: true });
@@ -96,6 +230,7 @@ async function launch() {
         }), { flag: 'wx' });
         const environment = helpers.privateClientEnvironment(helpers.privateEditorEnvironment(process.env), path.join(profile, 'client'));
         for (const key of Object.keys(environment)) if (key.startsWith('ORCA_')) delete environment[key];
+        delete environment.NODE_OPTIONS;
         const processEnvironment = process.env;
         const observation = {};
         let job;
@@ -137,6 +272,10 @@ async function launch() {
                 await helpers.until(() => panelRead('!!(' + target + ')'), label, 15_000);
                 await ui.dispatch(panel, '!!(' + target + ')', '(' + target + ').click(); true');
             };
+            if (realFixture) {
+                await testReturn(ui, helpers, realFixture, directory, checkSignIn);
+                continue;
+            }
             await helpers.until(async () => {
                 await checkSignIn();
                 return panelRead('document.body.dataset.airkAppearance === ' + JSON.stringify(mode)

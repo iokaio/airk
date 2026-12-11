@@ -21,4 +21,14 @@ For visual review, set `AIRK_MANAGEMENT_CAPTURE_DIR` to an empty, checked direct
 
 During the scheduled native capture slot, run `node packages/vscode/scripts/management-native-capture.cjs <Code.exe> <directory>` with `AIRK_MANAGEMENT_VISIBLE_CAPTURE=1`. Use an empty, checked destination under `temp/management-review` and a fresh extension compile. The fixture opens a private VS Code development profile for each palette and exercises the repair confirmation, the Save picker and the clipboard limit notification. It cancels the confirmation and picker, retains the full-window PNGs and closes both editor profiles.
 
+## Private service checks
+
+The [Management service journey](../../../../scripts/ui-review/management-service-journey.mjs) runs through the shared native fixture launcher. It uses a hash-checked debug `airk` and `airksvc` pair, a private loopback service, and a fictional indexed folder. The editor journey uses the compiled Management HTML, the extension message handler and the real framed CLI session. The browser journey uses the private service's normal sign-in, HTTP requests and replies. The shared static overlay serves a fresh branch renderer at the same origin while the sealed bundle remains on the integration revision.
+
+Set `AIRK_UI_REVIEW_DRIVER` to the absolute journey path for the native fixture hook. Set `AIRK_MANAGEMENT_LIVE_HOST` to `editor`, `browser` or `both`, and `AIRK_MANAGEMENT_LIVE_RECEIPT` to a fresh JSON file under the checked Management review directory. Supply the matching image hashes as `AIRK_MANAGEMENT_LIVE_CLI_SHA256` and `AIRK_MANAGEMENT_LIVE_SERVICE_SHA256` and record the native commit in `AIRK_MANAGEMENT_LIVE_NATIVE_REVISION`. For the browser, also supply the checked `branch-admin-assets.mjs` path as `AIRK_MANAGEMENT_STATIC_OVERLAY` and the source revision as `AIRK_MANAGEMENT_RENDERER_REVISION`.
+
+For the visible Back to Workbench verification, use the scheduled editor slot and choose `returns` as the host. Set `AIRK_MANAGEMENT_RETURN_EDITOR` to Code.exe, `AIRK_MANAGEMENT_RETURN_DIRECTORY` to a fresh, checked directory and `AIRK_MANAGEMENT_VISIBLE_CAPTURE=1`. The private extension calls the registered Workbench and Management commands. The driver clicks both production Back to Workbench buttons and compares the active editor and exact native selection before and after each click.
+
+The receipt names each exercised control and its native operation. The fixture launcher owns service shutdown and data removal. Keep the checked run log with the receipt so it establishes the private root, source revision, elapsed time and cleanup.
+
 [Headless capture usage](../../../../scripts/ui-review/README.md) · [Verified Windows execution](../../../../CONTRIBUTING.md#checked-windows-execution)
