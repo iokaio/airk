@@ -41,6 +41,16 @@ function helpRequest(input: unknown): { id: number; arguments_: Record<string, u
     return { id: message.id, arguments_: args };
 }
 
+export function dispatchHelpRead(input: unknown, read: (request: NonNullable<ReturnType<typeof helpRequest>>) => void,
+    reject: (reply: { type: 'reply'; id: number; result: { unavailable: true } }) => void): void {
+    if (!input || typeof input !== 'object') return;
+    const message = input as Record<string, unknown>;
+    if (message.type !== 'read' || typeof message.id !== 'number') return;
+    const request = helpRequest(input);
+    if (request) read(request);
+    else reject({ type: 'reply', id: message.id, result: { unavailable: true } });
+}
+
 export function workbenchHelpHtml(nonce: string, script: string, mode: AppearanceMode = 'dark'): string {
     return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -82,8 +92,8 @@ export class WorkbenchHelpPanel implements vscode.Disposable {
                 });
                 return;
             }
-            const request = helpRequest(input);
-            if (request) void this.read(panel, transport, request);
+            dispatchHelpRead(input, request => { void this.read(panel, transport, request); },
+                reply => { void panel.webview.postMessage(reply); });
         });
         panel.onDidDispose(() => {
             this.panel = undefined;

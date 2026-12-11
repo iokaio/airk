@@ -3,58 +3,50 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
 const { build } = createRequire(new URL('../../vscode/package.json', import.meta.url))('esbuild');
 const bundle = await build({ entryPoints: [fileURLToPath(new URL('../src/helpSearch.ts', import.meta.url))], bundle: true,
   write: false, platform: 'node', format: 'esm' });
-const { helpScore, helpExcerpt } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
-const guide = { id: 'engine.installation', title: 'Install AIRK', aliases: ['silent setup'],
-  body: 'Install the service without VS Code. Chemins français et 日本語 are supported.' };
+const { installedHelpScorer, helpExcerpt } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const release = JSON.parse(await readFile(new URL('../generated/help-manifest.json', import.meta.url))).native;
+const { search, previewCases } = release.presentation;
+const guide = { id: 'uncommon-test-guide', title: 'Install the service', text: 'Install without VS Code. Chemins français et 日本語 are supported.' };
 
-test('installed Help searches complete article text, titles, aliases and Unicode words', () => {
-  assert.ok(helpScore(guide, 'without VS Code') > 0);
-  assert.ok(helpScore(guide, 'silent setup') > 0);
-  assert.ok(helpScore(guide, 'français') > 0);
-  assert.ok(helpScore(guide, '日本語') > 0);
-  assert.ok(helpScore(guide, 'engine.installation') > 0);
-  assert.equal(helpScore(guide, 'unrelatedword'), 0);
-  assert.equal(helpScore(guide, '  '), 0);
-  assert.ok(helpScore(guide, 'Install AIRK') > helpScore(guide, 'without VS Code'));
+test('installed Help uses exact authored aliases, native stemming and complete Unicode words', () => {
+  const score = phrase => installedHelpScorer({ ...search, aliases: { [guide.id]: ['quiet preparation'] } }, phrase)(guide);
+  for (const phrase of ['without VS Code', 'quiet preparation', 'français', '日本語']) assert.ok(score(phrase) > 0, phrase);
+  for (const phrase of ['a the', 'unrelatedword', 'uncommon-test-guide', 'installation', ' ']) assert.equal(score(phrase), 0, phrase);
+  for (const [question, expected] of [['indexing', 'index-folder'], ['reindex', 'index-rebuild'], ['how do I add an index', 'index-folder']]) {
+    const rank = installedHelpScorer(search, question);
+    const hits = release.topics.map(topic => [topic.id, rank(topic)]).filter(([, relevance]) => relevance > 0)
+      .sort((a, b) => b[1] - a[1]);
+    assert.ok(hits.some(([id]) => id === expected), JSON.stringify(hits));
+    if (question === 'how do I add an index') {
+      assert.equal(hits[0][0], expected);
+      assert.ok(hits.every(([id]) => id !== 'about-ioka'), JSON.stringify(hits));
+    }
+  }
 });
 
-test('installed Help ignores filler and requires meaningful whole-word matches', () => {
-  const indexing = { id: 'index-folder', title: 'Create your first index', aliases: ['add an index'],
-    body: 'Choose a folder to make its files searchable.' };
-  const falseSubstring = { id: 'colors', title: 'Address a theme preference', aliases: [],
-    body: 'Change the indexer’s theme indicator.' };
-  const matches = [guide, falseSubstring, indexing]
-    .filter(topic => helpScore(topic, 'how do I add an index') > 0).map(topic => topic.id);
-  assert.deepEqual(matches, ['index-folder']);
-  assert.equal(helpScore(falseSubstring, 'how do I add a guide'), 0);
-  assert.equal(helpScore(falseSubstring, 'a the'), 0);
-  assert.equal(helpScore(falseSubstring, 'index'), 0);
-  assert.ok(helpScore(indexing, 'index') > 0);
+test('the renderer uses the Rust-emitted excerpt cases and omits text after a release or content change', () => {
+  assert.ok(previewCases.length > 0);
+  for (const { id, text, expected, preview } of previewCases) {
+    const testRelease = { version: 'fixture', topics: [{ id, text, title: 'Fixture' }],
+      presentation: { previews: preview === null ? {} : { [id]: preview } } };
+    assert.equal(helpExcerpt(testRelease, 'fixture', id, text), expected ?? undefined);
+    assert.equal(helpExcerpt(testRelease, 'other release', id, text), undefined);
+    assert.equal(helpExcerpt(testRelease, 'fixture', id, text + ' changed'), undefined);
+  }
 });
 
-test('result excerpts use readable prose and exclude selectors, errors, digests and parameter examples', () => {
-  const text = [
-    '### Example',
-    '',
-    'Run airk library setup --name NAME for FOLDER.',
-    '',
-    'A refusal can return scope_required, idx_6e1032, prj_45bad1 or 39bc913fee1709cb.',
-    '',
-    'Your agent reads the folders you selected when you connected it.',
-    '',
-    'Use X-AIRK-Scope to send a selector.',
-  ].join('\n');
-  const keys = new Set(['workbench-agent-feedback']);
-  const excerpt = helpExcerpt(text, keys);
-  assert.equal(excerpt, 'Your agent reads the folders you selected when you connected it.');
-  assert.doesNotMatch(excerpt, /idx_|prj_|scope_required|39bc913fee1709cb|X-AIRK-Scope|--name/);
-  assert.equal(helpExcerpt('Run airk library setup --root PATH to register a folder.', keys), undefined);
-  assert.equal(helpExcerpt('A request failed with invalid_help_question.', keys), undefined);
-  assert.equal(helpExcerpt('\x60\x60\x60json\n{"topic":"index-folder"}\n\x60\x60\x60', keys), undefined);
-  assert.equal(helpExcerpt('See workbench-agent-feedback for prompts and recovery steps. A read-only mode is available for some clients.', keys),
-    'A read-only mode is available for some clients.');
-  assert.equal(helpExcerpt('See workbench-agent-feedback for prompts and recovery steps.', keys), undefined);
+test('all published guide previews leave command syntax and selectors in their source guide', () => {
+  const previews = release.topics.flatMap(topic => {
+    const excerpt = helpExcerpt(release, release.version, topic.id, topic.text);
+    return excerpt === undefined ? [] : [excerpt];
+  });
+  assert.ok(previews.length > 20);
+  for (const excerpt of previews) {
+    assert.doesNotMatch(excerpt, /[`_[\]{}*]|--[a-z]|\b(?:airk|airksvc)\s+[a-z]|\b[0-9a-f]{16,}\b/);
+    assert.ok(!release.topics.some(topic => topic.id.includes('-') && excerpt.split(/[^a-z0-9-]+/i).includes(topic.id)), excerpt);
+  }
 });

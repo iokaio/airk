@@ -7,7 +7,7 @@ import { presentationComponents } from '../../ui/src/presentation';
 import { counted } from '../../ui/src/searchCounts';
 import { blocks, helpSections } from '../../ui/src/helpMarkdown';
 import { helpHits, helpObject, nativeHelpContent } from '../../ui/src/nativeHelp';
-import { helpExcerpt, helpScore } from '../../ui/src/helpSearch';
+import { helpExcerpt, installedHelpScorer } from '../../ui/src/helpSearch';
 import {
   formatHelpLocation, GUIDE_ACTIONS, GUIDE_RELATIONS, HELP_PROBLEMS, HELP_STARTING_TASKS,
   HELP_TOPICS, isHelpGuide, parseHelpLocation, type HelpAction, type HelpLocation,
@@ -16,7 +16,7 @@ import { Markdown } from './helpMarkdownView';
 import { Text } from './helpText';
 
 export type HelpRequest = { question: string } | { topic: string; start_line?: number };
-export type HelpObservation = { output?: unknown; unavailable?: boolean };
+export type HelpObservation = { output?: unknown; unavailable?: boolean; diagnostic?: unknown };
 export type HelpReader = (request: HelpRequest) => Promise<HelpObservation>;
 export type HelpDestination = { href: string } | { open(): void } | { instruction: string; label: string };
 export type HelpNavigationProps = {
@@ -82,9 +82,10 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
 
   const topics = manifest?.native.topics ?? [];
   const library = topics.filter(topic => isHelpGuide(topic.id));
-  const topicKeys = new Set(topics.map(topic => topic.id));
+  const searchRules = manifest?.native.presentation?.search;
+  const score = searchRules ? installedHelpScorer(searchRules, query) : () => 0;
   const localHits = installed && manifest && query.trim() ? library
-    .map(topic => ({ topic, score: helpScore({ ...topic, aliases: topic.id.split('-'), body: topic.text }, query) }))
+    .map(topic => ({ topic, score: score(topic) }))
     .filter(row => row.score > 0).sort((a, b) => b.score - a.score || a.topic.title.localeCompare(b.topic.title))
     .map(({ topic }) => ({ id: topic.id, title: topic.title, text: topic.text })) : undefined;
   const hits = installed ? localHits : search?.hits;
@@ -114,7 +115,7 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
     const output = reply?.output;
     const body = nativeHelpContent(output);
     if (reply?.unavailable || !body || body.error || helpObject(output)?.isError === true) {
-      const diagnostic = helpObject(body?.error);
+      const diagnostic = helpObject(reply?.diagnostic) ?? helpObject(body?.error);
       const retryDelay = presentError({
         code: typeof diagnostic?.code === 'string' ? diagnostic.code : undefined,
         retryable: diagnostic?.retryable === true,
@@ -247,6 +248,7 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
   const sections = guide ? [...helpSections(blocks(guide.text))].filter(([heading]) => heading.level > 1) : [];
   const action = guide && GUIDE_ACTIONS[guide.id];
   const version = guide?.version ?? (installed ? manifest?.productVersion : search?.version ?? manifest?.productVersion);
+  const opening = installed && manifest === undefined;
   const page = guide?.title ?? (showResults ? hits.length || search?.truncated ? 'Search results' : 'No matching guides' : 'Help home');
 
   return <section class="help-screen" aria-label="Help">
@@ -266,8 +268,8 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
     </nav>
     <div class="help-body">
       <div class="help-breadcrumb"><button type="button" onClick={() => home()}>Help</button><span aria-hidden="true">/</span><strong><Text value={page} /></strong></div>
-      {!guide ? <h1 class="help-page-title">{installed ? 'Search installed guides' : 'Search Help'}</h1> : null}
-      {installed ? <p class="help-library">Installed guides{manifest ? ` from AIRK ${manifest.productVersion}` : ''}.
+      {!guide ? <h1 class="help-page-title">{opening ? 'Help' : installed ? 'Search installed guides' : 'Search Help'}</h1> : null}
+      {installed && !opening ? <p class="help-library">Installed guides{manifest ? ` from AIRK ${manifest.productVersion}` : ''}.
         {read ? <> <button type="button" onClick={() => switchLibrary(false)}>Search release guides</button></> : null}</p> : null}
       {!installed || manifest ? <form class="help-search" onSubmit={event => {
         event.preventDefault();
@@ -291,7 +293,7 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
         {!installed && problem.kind !== 'question' && problem.kind !== 'next' ?
           <button type="button" onClick={() => switchLibrary(true)}>Browse installed guides</button> : null}
       </div> : null}
-      {installed && manifest === undefined ? ui.LoadingState({ message: 'Opening installed guides…' }) : null}
+      {opening ? ui.LoadingState({ message: 'Opening Help…' }) : null}
       {installed && manifest === null ? <div role="alert" class="help-notice"><strong>The installed guides couldn’t be opened.</strong>
         <a href="https://airk.ioka.io/index.html" target="_blank" rel="noopener noreferrer">Installation instructions</a></div> : null}
       {guide ? <div class="help-article-layout">
@@ -315,7 +317,8 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
         {hits.length ? <><section class="help-box help-results" aria-label="Search results">
           <h2>{counted(hits.length, 'matching guide')}{search?.truncated ? ' shown' : ''}</h2>
           <ol>{hits.map(hit => {
-            const excerpt = hit.text && topics.length ? helpExcerpt(hit.text, topicKeys) : undefined;
+            const excerpt = manifest ? helpExcerpt(manifest.native,
+              installed ? manifest.native.version : search?.version ?? '', hit.id, hit.text) : undefined;
             return <li key={hit.id}>
               <button type="button" data-guide={hit.id} onClick={() => open(hit.id, { hit, version: search?.version, fromResults: true })}><Text value={hit.title} /></button>
               {AREAS.has(hit.id) ? <small>{AREAS.get(hit.id)}</small> : null}
@@ -342,7 +345,7 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
           <section class="help-box"><h2>Common problems</h2>{guideLinks(HELP_PROBLEMS)}</section>
         </div>
       </> : null}
-      <footer class="help-footer">{version ? <span>AIRK {version}</span> : <span>Version unavailable</span>}
+      <footer class="help-footer">{version ? <span>AIRK {version}</span> : opening ? null : <span>Version unavailable</span>}
         <HelpLink label="Report a problem" destination={destinations?.report} /></footer>
     </div>
   </section>;

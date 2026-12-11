@@ -58,6 +58,9 @@ async function fixture(run, app = false) {
     ` : `
       import {h,render,Fragment} from 'preact';
       import {ServiceHelp} from './serviceHelp';
+      import {browserHelpResponse} from './browserServiceHelp';
+      import {parseEnvelope} from './envelope';
+      window.replyBrowser = value => window.reply(browserHelpResponse(parseEnvelope(503, JSON.stringify(value))));
       import manifest from '../../ui/generated/help-manifest.json';
       import {appearanceTitleBar, bindAppearanceControl, browserAppearancePreference} from '../../ui/src/appearance';
       window.requests = [];
@@ -183,10 +186,12 @@ test('refused native Help suppresses code and raw response and offers installed 
     await browser.observed(`document.querySelector(${JSON.stringify(matching)})`);
     const titles = await browser.evaluate('[...document.querySelectorAll(".help-results button")].slice(0,3).map(button => button.textContent)');
     assert.ok(titles.includes(fixtureGuide.title));
+    await capture(origin, 'help-installed-guides');
+    await fill('Which agent clients are available?');
+    await browser.observed('document.querySelector(".help-results button[data-guide=workbench-manage-agents]")');
     const clientResult = await browser.evaluate('document.querySelector(".help-results button[data-guide=workbench-manage-agents]")?.closest("li")?.textContent');
     assert.match(clientResult, /How do I check which agent clients are available/);
     assert.doesNotMatch(clientResult, /workbench-agent-feedback|workbench-mcp/);
-    await capture(origin, 'help-installed-guides');
     await fill('how do I add an index');
     await browser.observed('document.querySelector(".help-results button[data-guide=index-folder]")');
     const installed = await browser.evaluate('[...document.querySelectorAll(".help-results button")].map(node => node.dataset.guide)');
@@ -198,6 +203,18 @@ test('refused native Help suppresses code and raw response and offers installed 
     await browser.observed('document.activeElement?.tagName === "ARTICLE"');
     assert.match(await pageText(), /The cited guide opens while no workspace is selected\./);
     assert.deepEqual(await browser.evaluate('window.requests'), [{ question: noProject.question }]);
+  }));
+
+test('browser Help preserves a native retry delay without exposing the failure code', { skip: !browserAvailable }, () =>
+  fixture(async origin => {
+    await fill('Create an index', true);
+    await awaitRequest(1);
+    await browser.evaluate(`window.replyBrowser({schema: 'airk-admin/1', ok: false, error: {
+      code: 'workbench_help_read_only_unavailable', class: 'unavailable', retryable: true, retry_after_ms: 2501,
+    }})`);
+    await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("Try again in 3 seconds.")');
+    await assertNoDiagnostics();
+    await capture(origin, 'help-retry');
   }));
 
 test('missing installed Help offers installation instructions without making a native request',
@@ -262,6 +279,203 @@ test('offline Help restores its search and article after Back, Forward and remou
     assert.deepEqual(await browser.evaluate('window.requests'), []);
     await browser.call('Emulation.clearDeviceMetricsOverride');
   }, true));
+
+
+async function hostFixture(host, run) {
+  const require = createRequire(import.meta.url);
+  const editor = host === 'editor';
+  const setup = editor ? `
+    window.requests = [];
+    window.sendToHelp = data => window.postMessage(data, location.origin);
+    window.acquireVsCodeApi = () => ({ postMessage(message) {
+      if (message?.type === 'appearance.ready' || message?.type === 'appearance.set') {
+        window.sendToHelp({ type: 'appearance.state', mode: message.mode ?? 'dark' });
+      } else if (message?.type === 'read') {
+        window.requests.push(message.arguments);
+        window.reply = (body, diagnostic) => window.sendToHelp({ type: 'reply', id: message.id, result: diagnostic
+          ? { unavailable: true, diagnostic }
+          : { output: { structuredContent: body } } });
+      } else if (message === 'ready') window.helpReady = true;
+      else if (message?.type === 'navigate') window.lastNavigation = message.action;
+    } });
+  ` : `
+    window.requests = [];
+    window.fetch = async (url, options) => {
+      const address = String(url);
+      const input = JSON.parse(options.body);
+      if (address.endsWith('/search.call') && input.tools_call?.tool === 'help') {
+        window.requests.push(input.tools_call.arguments);
+        return new Promise(resolve => {
+          window.reply = (body, diagnostic) => {
+            const envelope = diagnostic
+              ? { schema: 'airk-admin/1', ok: false, error: diagnostic }
+              : { schema: 'airk-admin/1', ok: true, operation: 'search.call', result: { result: { structuredContent: body } } };
+            resolve(new Response(JSON.stringify(envelope), { status: diagnostic ? 503 : 200 }));
+          };
+        });
+      }
+      throw Error('Unexpected fixture request ' + address);
+    };
+  `;
+  let page, script, style;
+  if (editor) {
+    const Module = require('node:module');
+    const load = Module._load;
+    try {
+      Module._load = function (name, ...args) {
+        return name === 'vscode' ? {} : load.call(this, name, ...args);
+      };
+      const { workbenchHelpHtml } = require('../../vscode/out/management/helpPanel.js');
+      page = workbenchHelpHtml('capture-help', '/host.js').replace('</head>', '<script nonce="capture-help" src="/setup.js"></script></head>');
+    } finally {
+      Module._load = load;
+    }
+    script = await readFile(new URL('../../vscode/out/workbenchHelpWebview.js', import.meta.url));
+  } else {
+    const built = await build({ entryPoints: [new URL('../../admin/src/main.tsx', import.meta.url)].map(fileURLToPath),
+      bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact' });
+    script = built.outputFiles[0].contents;
+    const css = await build({ entryPoints: [new URL('../../admin/src/browser.css', import.meta.url)].map(fileURLToPath), bundle: true, write: false });
+    style = css.outputFiles[0].contents;
+    page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="/host.css"></head>'
+      + '<body><div id="app"></div><script src="/setup.js"></script><script src="/host.js"></script></body></html>';
+  }
+  const server = createServer((request, response) => {
+    const paths = { '/setup.js': ['text/javascript', setup], '/host.js': ['text/javascript', script], '/host.css': ['text/css', style] };
+    const [type, body] = paths[request.url] ?? ['text/html', page];
+    response.setHeader('Content-Type', type);
+    response.end(body);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  try {
+    const path = editor ? '/' : '/admin/spaces/service/manage/help';
+    await browser.call('Page.navigate', { url: origin + path });
+    await browser.observed('document.querySelector(".help-rail")');
+    await run(origin);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
+const sendBundle = (available, bundled = true) => browser.evaluate('window.sendToHelp(' + JSON.stringify({
+  type: bundled ? 'manifest' : 'manifest-unavailable',
+  manifest: bundled ? manifest : undefined,
+  nativeAvailable: available,
+}) + ')');
+const hostReply = (body, diagnostic) => browser.evaluate('window.reply(' + JSON.stringify(body) + ',' + JSON.stringify(diagnostic) + ')');
+const hostWait = selector => browser.observed('document.querySelector(' + JSON.stringify(selector) + ')');
+
+async function captureHost(origin, host, state) {
+  assert.equal(await browser.evaluate('document.querySelectorAll(".airk-appearance-toggle").length'), 1);
+  assert.equal(await browser.evaluate('document.querySelector(".help-rail button")?.textContent'), 'Help home');
+  assert.equal(await browser.evaluate('[...document.querySelectorAll(".help-rail a, .help-rail button")].some(node => node.textContent === "Workbench")'), true);
+  await assertNoDiagnostics();
+  await capture(origin, host + '-' + state);
+}
+
+for (const host of ['browser', 'editor']) {
+  test(host + ' Help entry keeps navigation and a single appearance switch through the reader states', {
+    skip: !browserAvailable || (host === 'editor' && !process.env.AIRK_HELP_EDITOR_ENTRY), timeout: 120_000,
+  }, () => hostFixture(host, async origin => {
+    const show = state => captureHost(origin, host, state);
+    if (host === 'editor') {
+      await browser.observed('document.querySelector("[role=status]")?.textContent.includes("Opening Help")');
+      await show('opening');
+      await sendBundle(true);
+    }
+    await hostWait('.help-search input');
+    await show('home');
+    await browser.evaluate('document.querySelector(".help-home-grid details").open = true');
+    await show('browse-all');
+
+    const first = manifest.native.topics.find(topic => topic.id === 'index-folder');
+    const second = manifest.native.topics.find(topic => topic.id === 'workbench-search');
+    const text = first.text.trimEnd();
+    const lines = text.split('\n');
+    await fill(question, true);
+    await awaitRequest(1);
+    assert.deepEqual(await browser.evaluate('window.requests'), [{ question }]);
+    await show('searching');
+    await hostReply({ version: manifest.productVersion, documents: [first, second], more: [], truncated: true });
+    await hostWait('.help-results');
+    await show('ranked-results');
+
+    await browser.evaluate('document.querySelector(".help-results button").click()');
+    await awaitRequest(2);
+    await show('opening-guide');
+    await hostReply(articleReply(first, lines[0], 1, 1, lines.length));
+    await hostWait('.help-article');
+    await show('partial-guide');
+    await click('Read next section');
+    await awaitRequest(3);
+    await show('reading-next-section');
+    await hostReply(undefined, { class: 'unavailable', code: 'workbench_help_read_only_unavailable', retryable: false });
+    await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("next section")');
+    await show('next-section-error');
+    await click('Read next section');
+    await awaitRequest(4);
+    await hostReply(articleReply(first, lines.slice(1).join('\n'), 2, lines.length, lines.length, '0.0.1'));
+    await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("guide has changed")');
+    await show('guide-changed');
+    await click('Read next section');
+    await awaitRequest(5);
+    await hostReply(articleReply(first, lines.slice(1).join('\n'), 2, lines.length, lines.length));
+    await browser.observed('!document.querySelector(".help-article .help-notice")');
+    await show('article');
+    await click('← Back to search results');
+    await hostWait('.help-results');
+
+    await fill('blue beacon schedule', true);
+    await awaitRequest(6);
+    await hostReply({ version: manifest.productVersion, documents: [], more: [], truncated: false });
+    await hostWait('.help-empty');
+    await show('no-matches');
+
+    await fill('🌟'.repeat(126), true);
+    await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("shorter question")');
+    await show('query-too-long');
+
+    await fill(noProject.question, true);
+    await awaitRequest(7);
+    await hostReply(undefined, { class: 'unavailable', code: 'workbench_help_read_only_unavailable', retryable: false });
+    await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("search the release guides")');
+    await show('search-error');
+    await click('Search again');
+    await awaitRequest(8);
+    await hostReply(undefined, { class: 'unavailable', code: 'workbench_help_read_only_unavailable', retryable: true, retry_after_ms: 2501 });
+    await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("Try again in 3 seconds")');
+    await show('retry-delay');
+    await click('Browse installed guides');
+    await hostWait('.help-results');
+    await show('installed-results');
+    await fill('blue beacon schedule');
+    await hostWait('.help-empty');
+    await show('no-installed-matches');
+
+    await click('Search release guides');
+    await awaitRequest(9);
+    await hostReply({ version: manifest.productVersion, documents: [], more: [], truncated: false });
+    await hostWait('.help-empty');
+    await click('Help home');
+    await hostWait('.help-start-grid button');
+    await browser.evaluate('document.querySelector(".help-start-grid button").click()');
+    await awaitRequest(10);
+    await hostReply(undefined, { class: 'refused', code: 'help_topic_unknown', retryable: false });
+    await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("open this guide")');
+    await show('missing-guide');
+    await click('Browse installed guides');
+    await browser.observed('document.querySelector(".help-search input")?.getAttribute("aria-label") === "Search installed guides"');
+    await show('offline-home');
+    if (host === 'editor') {
+      await sendBundle(false, false);
+      await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("installed guides couldn’t be opened")');
+      await show('missing-installed-library');
+    }
+  }));
+}
 
 test('live project-free Workbench Help delivers the first query and opens its exact citation',
   { skip: !process.env.AIRK_HELP_TEST_ENTER_URL || !browserAvailable }, async () => {

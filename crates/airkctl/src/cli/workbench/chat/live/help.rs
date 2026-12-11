@@ -4,7 +4,54 @@ use super::{Context, ErrorLine, Output, Scope, console_write, json_line, owner_e
 use airk_core::service::ControlResponse;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::io::{self, Write};
+use std::{
+    collections::BTreeMap,
+    io::{self, Write},
+    sync::OnceLock,
+};
+
+#[derive(Deserialize)]
+struct PublishedHelp<'a> {
+    version: &'a str,
+    topics: Vec<PublishedTopic>,
+    presentation: PublishedPresentation,
+}
+
+#[derive(Deserialize)]
+struct PublishedTopic {
+    id: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct PublishedPresentation {
+    previews: BTreeMap<String, String>,
+}
+
+impl PublishedHelp<'_> {
+    fn excerpt(&self, version: &str, hit: &Hit) -> Option<&str> {
+        if self.version != version
+            || !self
+                .topics
+                .iter()
+                .any(|topic| topic.id == hit.id && topic.text == hit.text)
+        {
+            return None;
+        }
+        self.presentation.previews.get(&hit.id).map(String::as_str)
+    }
+}
+
+fn published_help() -> &'static PublishedHelp<'static> {
+    static RELEASE: OnceLock<PublishedHelp<'static>> = OnceLock::new();
+    RELEASE.get_or_init(|| {
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../airk-mcp/src/help/content.json"
+        )))
+        .expect("Rust-emitted Help presentation")
+    })
+}
 
 #[derive(Default)]
 pub(super) struct Help {
@@ -38,19 +85,8 @@ impl Search {
             writeln!(out, "Search results")?;
             for (offset, hit) in self.hits().enumerate() {
                 writeln!(out, "{}. {}", offset + 1, hit.title)?;
-                if let Some(excerpt) = hit
-                    .text
-                    .lines()
-                    .map(str::trim)
-                    .find(|line| !line.is_empty() && !line.starts_with('#'))
-                {
-                    let preview: String = excerpt.chars().take(130).collect();
-                    let tail = if preview.len() < excerpt.len() {
-                        "…"
-                    } else {
-                        ""
-                    };
-                    writeln!(out, "   {preview}{tail}")?;
+                if let Some(excerpt) = published_help().excerpt(&self.version, hit) {
+                    writeln!(out, "   {excerpt}")?;
                 }
             }
             writeln!(out, "Enter /help followed by a guide number.")?;
@@ -206,9 +242,15 @@ mod tests {
 
     #[test]
     fn console_help_lists_numbered_titles_and_keeps_selectors_out_of_output() {
+        let release = published_help();
+        let guide = release
+            .topics
+            .iter()
+            .find(|topic| topic.id == "index-folder")
+            .unwrap();
         let result = json!({"structuredContent":{
-            "version":"1.9.0",
-            "documents":[{"id":"index-folder","title":"Create your first index","text":"Choose a folder."}],
+            "version":release.version,
+            "documents":[{"id":"index-folder","title":"Create your first index","text":guide.text}],
             "more":[{"id":"index-progress","title":"Check indexing progress"}],
             "truncated":true
         }});
@@ -221,7 +263,7 @@ mod tests {
             concat!(
                 "Search results\n",
                 "1. Create your first index\n",
-                "   Choose a folder.\n",
+                "   Choose a folder on this computer so AIRK can find passages in its files.\n",
                 "2. Check indexing progress\n",
                 "Enter /help followed by a guide number.\n",
                 "More guides are available. Try a narrower phrase.\n",

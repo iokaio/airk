@@ -54,8 +54,8 @@ function Help() {
         host.postMessage('ready');
         return () => window.removeEventListener('message', receive);
     }, []);
-    return bundle ? <ServiceHelp key={page} read={bundle.nativeAvailable ? read : undefined}
-        manifest={bundle.manifest} destinations={destinations} /> : <p role="status">Opening Help…</p>;
+    return <ServiceHelp key={bundle ? page : 'opening'} read={bundle?.nativeAvailable ? read : undefined}
+        manifest={bundle?.manifest} destinations={destinations} />;
 }
 
 render(<Help />, document.getElementById('help')!);

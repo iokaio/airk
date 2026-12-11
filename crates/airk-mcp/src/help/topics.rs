@@ -1,57 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The structural help topics the selectors need. Everything else is a help document in
-//! `docs.md` (step 5.3, 28 November 2026; `help/CONTRACT.md`), which is also readable as a topic.
+//! The structural Help topics. Authored task guides live in docs.md.
 use super::Topic;
 
 pub(super) const TOPICS: &[Topic] = &[
     Topic {
         id: "overview",
         title: "What AIRK does",
-        text: r#"AIRK indexes local code and documents and returns bounded evidence with original locations, hashes and exact indexed revision identities. Sources remain read-only.
-One per-user airksvc service hosts index owners, source watching and local inference in-process. airk owns public commands; VS Code uses one airk session per window. Agents connect directly to loopback HTTP MCP with no token. An agent's reads use the scope its connection was configured with, else the default of its working folder.
-An agent's MCP connection offers find_code, related_code, airk_help, trail_query, read_work and read_document. The installed hooks submit observations and exit without output. Agent settings control access to the session map, covering tests and related locations. Use Browser Admin and VS Code Workbench Management for local management and Help before choosing a project. Use Workbench for project evidence and records.
-Ask airk_help a question in plain words (question="how do I install the hooks?") for the help documents that answer it. Use topic=topics for the list, topic=ID for one document, command="service status" for exact CLI help, or tool="find_code" for a tool's current description and schema.
-Bundled Help is not live configuration, source-freshness proof or platform qualification."#,
+        text: r#"AIRK indexes local code and documents so you can find passages and open their original locations. Each passage identifies the indexed revision. AIRK reads the original files and stores its index separately.
+The local service hosts indexes, watches source folders and runs local scoring. The browser and VS Code provide Management, Workbench and Help. Use Management to configure indexes and clients, and Workbench to read evidence or reopen saved records.
+Ask a question in Help before choosing a project. If the local service is unavailable, browse the installed release guides."#,
     },
     Topic {
         id: "topics",
         title: "Help topic catalog",
-        text: "Ask question for the help documents that best match it, or choose an id from topics (structural topics) or documents (help documents) and read it with topic. Use command for exact CLI help generated from this executable's parser, or tool for a current MCP description and input schema. Follow next_line with the same selector and max_bytes to continue a long answer. Help never executes a command.",
+        text: "Ask a question in Help or browse the release guides by title. Open a guide and continue in the same release if the reader offers another section.",
     },
     Topic {
         id: "cli",
         title: "CLI scope and invocation",
-        text: r#"airk is the public service client; airksvc owns native service/setup roles and has no public user command tree. Use airk --help or append --help to an exact command path. Selectors include --service-runtime-dir, --service-project, --root, --data-dir and --collection; reviewed catalog/combined sessions differ from open index/set selection.
-airk tools list --output json prints actual schemas; airk tools help find_code describes a tool. airk tools call airk_help --args '{"question":"how do I connect Codex?"}' reads guidance through the service without resolving a project. airk tests, find, related and map print the agent facts for people. Tool catalog/call reads are online; CLI --help and bundled UI/static Help remain available offline. --args-file avoids shell quoting errors.
-Ordinary online commands may start an exited service using the verified matching pair and honor saved Stop. version, service status/health, lifecycle and offline diagnostics do not automatically start it. Root airk status is selected-index evidence and keeps online admission.
-Preserve complete --output json results, error lines, truncation, continuation and retry details. Acceptance is not completion; never replay uncertain mutations with a new identity. Private roles and the tools console are not a general shell."#,
+        text: r#"Use `airk --help` to list public commands or append `--help` to a command for its options. Select the intended folder or index set before requesting evidence.
+Run `airk tools list --output json` for complete tool definitions, or `airk tools help find_code` for one description. Run `airk help` to open release guidance without choosing a project. Use `airk tests`, `airk find`, `airk related` or `airk map` to inspect indexed evidence.
+Ordinary online commands can start an exited service if the installed pair is verified. A saved Stop stays in effect until you start it. Version, service status, lifecycle and offline diagnostics leave a stopped service alone. If you lose a change's reply, check the original request before trying again."#,
     },
     Topic {
         id: "commands",
         title: "Public CLI command catalog",
-        text: "The paths below are generated by the airk parser. Ask command with a path such as service status, agents connect, agents hooks, library setup, tools call or usage report for current flags. An empty command or airk selects root help. Hidden native/setup roles are excluded. Descriptions never execute commands.",
+        text: "The command paths come from the current AIRK parser. Read an exact command's help for its current flags, defaults and requirements.",
     },
     Topic {
         id: "mcp",
         title: "MCP connections and response modes",
-        text: r#"Agents connect directly to the discovered loopback HTTP /mcp endpoint. It takes no token or credential helper (U110): any Authorization header is ignored, and any local process that can reach 127.0.0.1 can read every index of this installation. The service serves plain HTTP on 127.0.0.1 only, so there is no certificate to trust. Stdio MCP, the stable launcher and per-agent proxy processes are retired.
-An agent never names its scope. A read uses the scope written when the agent was connected (airk agents connect --scope NAME, sent as the X-AIRK-Scope header), else the workspace default of the most specific stored folder containing the client's open folder, else it refuses scope_required.
-The connection offers find_code, related_code, airk_help, trail_query, read_work and read_document. Tool descriptions list any required agent settings. A cached tool list may need a reconnect after an upgrade. Terse is the default; response_mode=full adds detailed provenance, coverage and readiness. Preserve full errors and continuations."#,
+        text: r#"Agents connect to the local HTTP tool address at `127.0.0.1`. The address takes no token and there is no certificate to trust. A local program can reach the service without a credential helper.
+To read a folder, the agent uses the index or set chosen when it was connected, or the default for its open workspace folder. If neither is set, connect again with the intended folders or save a workspace default.
+The connection offers `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. Reconnect if the client still shows an older catalog. Detailed replies include source locations, scope, coverage and readiness."#,
     },
     Topic {
         id: "tools",
         title: "MCP tool discovery and arguments",
-        text: r#"Use airk_help with tool set to an exact tool name to read its actual description and input schema. The evidence and Help tools are find_code (where a name or phrase is defined, used and tested), related_code (what belongs with a target or a described change, or the call path with purpose=trace, with the covering tests and the command that runs only those) and airk_help (these help documents). trail_query reads the Workbench trail. read_work reopens an admitted saved reference with titles-only disclosure by default. read_document reads scoped indexed document text with original locators and the revision. Required fields, defaults and enum values come from the running tool catalog.
-Use airk tools call and Workbench for additional native operations: airk_list_files discovers indexed paths; airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts; airk_file_info explains extraction and coordinates; airk_outline, airk_symbols and airk_code_facts navigate code; airk_imports, airk_references and airk_relationships supply explicitly limited dependency and occurrence evidence; airk_document_facts finds structured and prose facts; airk_capabilities reports supported adapters; airk_status reports index, runtime and work observations; airk_covering_tests and airk_session_map give the test facts and the map.
-For CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected."#,
+        text: r#"Check the current client catalog for each tool's inputs. `find_code` locates names and phrases. `related_code` finds evidence near a target or follows a call path. `airk_help` reads release guides. `trail_query` opens the Workbench trail. `read_work` reopens saved references. `read_document` reads indexed documents with their original locations.
+Run `airk tools list` to see additional command-line tools. Run `airk tools help` with a tool name for its accepted arguments. Long argument files are limited to 64 KiB."#,
     },
     Topic {
         id: "glossary",
         title: "Terminology",
-        text: r#"Index: independently owned derived evidence over admitted roots. Index set: grouping whose memberships select indexes; deleting it differs from deleting an index. Project binding: opaque native source/storage/collection identity. Publication token: exact indexed revision including incarnation.
-Service: the one resident native owner. Index owner/worker: in-process index component, even when an older field says worker. Inference owner: bounded shared in-process model lifetime. Fencing generation prevents stale publication/delivery.
-Discovery readiness describes committed extraction inventory; semantic readiness describes selected vector work. Freshness is observed source-intent/indexing watermarks, not live-file proof. Window scope is native editor authority; open default scope is an agent's assigned set; grant-bound scope is reviewed/fenced authority.
-Session map: a repository summary built from index structure and requested through airk_session_map when enabled. Covering tests: the test files that use or name a piece of code, with the command that runs only those. Agent settings: agent-settings.json in the service's control folder, edited on the Admin "Agent settings" page.
-Matched pair: airksvc and airk staged/verified together. Build receipt binds source/toolchain/profile. Retained receipt records original outcome/recovery. Unknown outcome may have effects despite a lost acknowledgment and never authorizes a blind new mutation."#,
+        text: r#"An index holds searchable evidence from selected folders. An index set groups indexes under a name. Removing a set leaves the indexes it grouped. An indexed revision identifies the searchable evidence at the time AIRK published it.
+The service manages indexes and local scoring. Search coverage shows which folders supplied evidence. Freshness describes observed changes and indexing progress. Check the original file when it matters whether the content is current.
+A session map summarizes a repository's structure. Covering tests are files that reference or exercise a piece of code. Agent settings control which tools and observations are available.
+A receipt records an action's observed outcome. If AIRK could not confirm a change, check the original request before repeating it."#,
     },
 ];

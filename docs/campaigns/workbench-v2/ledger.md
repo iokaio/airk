@@ -12215,3 +12215,34 @@ complete native Help results captured at the network boundary.
   volume had 422,961,319,936 free bytes after validation. No owned compiler
   was running when checked. The incremental files remain in
   `temp/help-implementation/cargo-target/debug/incremental`.
+
+#### 10 December 2026 · Help review corrections
+
+- The native catalog now publishes approved prose excerpts and the search
+  vocabulary for installed guides. The console and graphical readers show
+  an excerpt only for matching text from the same release. The Help guides
+  explain scope, recovery and evidence in plain language and keep exact user
+  commands in the listed command and tool references.
+- Browser Help preserves the service's retry delay for a read. The editor
+  answers rejected read requests and keeps Help navigation available while
+  the library is opening. The private headless fixture drove the browser
+  entry and compiled editor Help through the same reader states.
+- Scoped offline Clippy and the native Help emitter passed for the relevant
+  packages. The Nextest `ci` profile passed 39 tests with the `test(/help/)`
+  filter on `airk-mcp` and `airkctl`, four jobs and incremental compilation
+  in `temp/help-implementation/cargo-target`. Run ID
+  `fae096f8-505a-4443-8e21-8b90ecb84abc`. Clippy, the emitter and Nextest
+  took 12.2, 15.4 and 91.6 seconds respectively. C: had 415,363,682,304
+  free bytes when the Cargo output and cache audit finished.
+- Admin TypeScript and the VS Code compile passed. Help UI passed 18 tests
+  and skipped one installed transport case. The full Admin run passed 295,
+  failed one earlier report-entry selector and skipped two installed cases.
+  VS Code passed 496, failed three shared appearance tests after the slider
+  change and skipped two cases. Repository checks passed for 4,875 public
+  files. The sealed Admin assets are reserved for the coordinator's
+  integration build and packaged Help checks.
+- Reboot pause. Resume with the owner-approved Foundation revision and
+  the two broad-suite findings, then run the single-switch headless capture
+  pass and return the screen list to design review. Browser Admin will
+  capture offline gate row 17 after the shared Help and Admin shell land
+  together. No visible capture window was opened in this pass.

@@ -51,7 +51,7 @@ function engineGuides(content = nativeHelpContent()) {
     return content.topics.map(({ id, title, text }) => {
         const workbench = id.startsWith('workbench-') && id !== 'workbench-what';
         return { id: workbench ? id : `engine.${id}`, title: workbench ? title : `Engine: ${title}`, area: workbench ? 'guidance' : 'engine',
-            aliases: [id, ...id.split('-')], applicability: 'implemented', relatedAirkHelp: [id],
+            aliases: content.presentation?.search.aliases[id] ?? [], applicability: 'implemented', relatedAirkHelp: [id],
             source: 'crates/airk-mcp/src/help/content.json', body: `# ${title}\n\n${text}` };
     });
 }

@@ -27,6 +27,8 @@ pub(super) const MAX_QUESTION_BYTES: usize = 500;
 pub(super) struct Doc {
     pub(super) topic: Topic,
     pub(super) words: Vec<&'static str>,
+    #[cfg(test)]
+    action_title: bool,
     title_terms: BTreeSet<String>,
     word_terms: BTreeSet<String>,
     body_terms: BTreeMap<String, usize>,
@@ -66,10 +68,15 @@ fn parse_one(block: &'static str) -> Result<Doc, String> {
     }
     let rest = rest.trim_start_matches('\n');
     let (title_line, rest) = rest.split_once('\n').ok_or(format!("{id}: no title"))?;
-    let title = title_line
+    let (title, action_title) = title_line
         .strip_prefix("title:")
-        .ok_or(format!("{id}: no title line"))?
-        .trim();
+        .map(|title| (title.trim(), false))
+        .or_else(|| {
+            title_line
+                .strip_prefix("action:")
+                .map(|title| (title.trim(), true))
+        })
+        .ok_or(format!("{id}: no title line"))?;
     let (words_line, body) = rest.split_once('\n').ok_or(format!("{id}: no words"))?;
     let words: Vec<&'static str> = words_line
         .strip_prefix("words:")
@@ -81,6 +88,11 @@ fn parse_one(block: &'static str) -> Result<Doc, String> {
     let body = body.trim();
     if title.is_empty() || words.is_empty() || body.is_empty() {
         return Err(format!("{id}: empty title, words or body"));
+    }
+    if action_title == title.ends_with('?') {
+        return Err(format!(
+            "{id}: use title: for a question or action: for an action"
+        ));
     }
     let mut body_terms = BTreeMap::new();
     for term in terms(body) {
@@ -95,11 +107,13 @@ fn parse_one(block: &'static str) -> Result<Doc, String> {
         title_terms: terms(title).collect(),
         word_terms: words.iter().flat_map(|w| terms(w)).collect(),
         words,
+        #[cfg(test)]
+        action_title,
         body_terms,
     })
 }
 
-const STOP: &[&str] = &[
+pub(super) const STOP: &[&str] = &[
     "a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "is", "it", "be", "do", "does",
     "how", "what", "why", "when", "where", "which", "who", "can", "i", "my", "me", "we", "you",
     "your", "with", "this", "that", "are", "was", "not", "no", "from", "at", "by", "as", "if",
@@ -116,9 +130,12 @@ fn terms(text: &str) -> impl Iterator<Item = String> + '_ {
         .map(|w| stem(&w))
 }
 
+pub(super) const STEM_SUFFIXES: &[&str] = &["ing", "ed", "es", "s"];
+pub(super) const MIN_STEM_BYTES: usize = 4;
+
 fn stem(word: &str) -> String {
-    for suffix in ["ing", "ed", "es", "s"] {
-        if word.len() > suffix.len() + 3
+    for &suffix in STEM_SUFFIXES {
+        if word.len() >= suffix.len() + MIN_STEM_BYTES
             && let Some(base) = word.strip_suffix(suffix)
         {
             return base.to_owned();
@@ -236,16 +253,12 @@ mod tests {
                 doc.topic.id,
                 doc.topic.text.len()
             );
-            if doc.topic.id == "index-folder" {
-                assert_eq!(doc.topic.title, "Create your first index");
-                assert!(doc.words.contains(&"how do I index a folder"));
-            } else {
-                assert!(
-                    doc.topic.title.ends_with('?'),
-                    "{} title should be a question",
-                    doc.topic.id
-                );
-            }
+            assert_ne!(
+                doc.action_title,
+                doc.topic.title.ends_with('?'),
+                "{}",
+                doc.topic.id
+            );
         }
         assert!(docs().len() >= 20, "only {} help documents", docs().len());
     }
@@ -271,7 +284,6 @@ mod tests {
                 .take(3)
                 .map(|(doc, _)| doc.topic.id)
                 .collect();
-            println!("{question}: {}", ranked.join(", "));
             assert_eq!(
                 ranked.first().copied(),
                 Some(expected),
