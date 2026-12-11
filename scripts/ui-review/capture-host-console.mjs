@@ -246,8 +246,8 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         if (selection === '--save-only') {
             await start('Recipes');
             await choose('List saved searches and guides');
-            const shown = 'document.body.innerText.includes("Saved records")';
-            await until(async () => (await ui.document(shown, shown))?.value, 'the local records view');
+            await until(() => evaluate('!(' + widget(visible) + ') && document.body.innerText.includes("List saved searches and guides")'),
+                'the compiled Local records editor tab');
         }
         if (selection) {
             await start('Recipes');
