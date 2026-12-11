@@ -415,7 +415,7 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.deepEqual(calls.filter(call => call.request.method?.tools_call?.tool === 'workbench_record_export').map(call => call.request.method.tools_call.arguments),
     [{ id: '31'.repeat(16), index_id: indexes[0].id, kind: 'record', snapshot: 'a3'.repeat(32), class: 'review_note', scope_identity: scopeIdentity }]);
   assert.equal(await browser.evaluate('innerWidth === 320 && document.documentElement.scrollWidth === document.documentElement.clientWidth'), true);
-  assert.equal(await browser.evaluate('getComputedStyle(document.body).backgroundColor'), 'rgb(22, 24, 29)');
+  assert.equal(await browser.evaluate('getComputedStyle(document.body).backgroundColor'), 'rgb(23, 34, 52)');
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
   assert.equal(await browser.evaluate('matchMedia("(forced-colors: active)").matches'), true);
   await browser.evaluate('document.querySelector(".wb-activities [aria-current]").focus()');
@@ -1182,7 +1182,7 @@ test('Admin Help opens a project feedback form and only Submit queues the review
   for (let i = 0; i < labels.length; i++) await change('fieldset label:nth-of-type(' + (i + 3) + ') textarea', cases.draft.fields[i], 'input');
   await click('Preview issue'); await browser.observed(button('Submit'));
   await click('Submit'); await browser.observed('document.body.innerText.includes("feedback_interactive_required")');
-  assert.equal(await browser.evaluate('document.querySelector("fieldset input").value'), cases.draft.title);
+  assert.equal(await browser.evaluate('document.querySelector("#feedback-heading").parentElement.querySelector("fieldset input").value'), cases.draft.title);
   assert.equal(await browser.evaluate(button('Check status') + '===undefined'), true);
   assert.ok(feedback().every(c => c.path === '/admin/api/v1/spaces/' + project + '/call/workbench.feedback'
     && c.cookie === 'airk_local=fixture-feedback' && c.marker === '1'));

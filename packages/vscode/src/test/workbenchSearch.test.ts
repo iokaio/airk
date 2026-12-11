@@ -153,7 +153,9 @@ function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
         window: { activeTextEditor: { selection: {}, document: { getText: () => 'settlement date' } },
             createWebviewPanel: () => { const value = panel(); panels.push(value); return value; },
             showTextDocument: async (target: any, options: any) => { posted.push({ opened: target, options }); return { document: { uri: target } }; } },
-        workspace: { isTrusted: true, onDidChangeConfiguration: () => new Disposable(), workspaceFolders: [{ uri: uri(workspaceRoot), name: 'workspace' }], fs: { readDirectory: async () => [['contracts', 2], ['exporter', 2], ['importer', 2], ['payments', 2]] }, textDocuments: [{ uri: uri('/workspace/exporter/src/csv.rs'), isDirty: true }] },
+        workspace: { isTrusted: true, onDidChangeConfiguration: () => new Disposable(),
+            getConfiguration: (section: string) => ({ get: (key: string) => section === 'airk' && key === 'appearance' ? 'light' : undefined }),
+            workspaceFolders: [{ uri: uri(workspaceRoot), name: 'workspace' }], fs: { readDirectory: async () => [['contracts', 2], ['exporter', 2], ['importer', 2], ['payments', 2]] }, textDocuments: [{ uri: uri('/workspace/exporter/src/csv.rs'), isDirty: true }] },
         commands: { registerCommand: (name: string, action: (...args: any[]) => any) => { commands.set(name, action); return new Disposable(); },
             executeCommand: async (name: string, ...args: any[]) => { posted.push({ command: name, args }); } },
     };
@@ -257,6 +259,7 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session } as any, { appendLine: (line: string) => output.push(line) });
     assert.deepEqual([...f.commands.keys()], ['airk.workbench2.exportRecords', 'airk.workbench2.runRecordRequest', 'airk.workbench2.open', 'airk.workbench2.searchSelection', 'airk.feedback']);
     await f.commands.get('airk.workbench2.open')!(); assert.equal(f.panels.length, 1); assert.equal(f.invocations.length, 0);
+    assert.match(f.panels[0].webview.html, /<body[^>]*data-airk-appearance="light"/);
     await f.commands.get('airk.workbench2.searchSelection')!();
     assert.equal(f.panels.length, 1, 'the editor panel is a singleton'); assert.equal(f.invocations.length, 1);
     assert.deepEqual(f.invocations[0].slice(0, 4), ['tools', 'call', 'airk_find_code', '--args']);
