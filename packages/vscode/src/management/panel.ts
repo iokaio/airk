@@ -164,6 +164,9 @@ export class ManagementController implements vscode.Disposable {
         } catch (failure) {
             const observed = request.type === 'admin.call' ? this.native.sharedAdminRefusal(screen, request, failure) : undefined;
             if (observed) this.recordObservation(observed);
+            if (current() && screen === 'service' && observed?.error === 'admin_ui_context_changed') {
+                this.serviceReconnectRequired(observed.error);
+            }
             if (this.surfaces.has(webview)) {
                 if (observed) this.send(webview);
                 await webview.postMessage({ type: 'management.admin-result', requestId: request.requestId,

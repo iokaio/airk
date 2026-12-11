@@ -77,7 +77,9 @@ ${appearanceHeader(nonce, 'AIRK Management', mode)}
         <button type="button" data-export="save" data-format="json">Save all</button>
         <button type="button" data-export="copy" data-selection="selected" data-format="json">Copy selected</button>
         <button type="button" data-export="save" data-selection="selected" data-format="json">Save selected</button>
+        <button type="button" data-export="copy" data-format="markdown">Copy all as Markdown</button>
         <button type="button" data-export="save" data-format="markdown">Save all as Markdown</button>
+        <button type="button" data-export="copy" data-selection="selected" data-format="markdown">Copy selected as Markdown</button>
         <button type="button" data-export="save" data-selection="selected" data-format="markdown">Save selected as Markdown</button>
       </div>
     </details>
@@ -130,6 +132,7 @@ function renderExport(state) {
 for (const action of exportRoot.querySelectorAll('button[data-export]')) action.addEventListener('click', () => {
     const selected = action.dataset.selection === 'selected' ? [...selections] : [];
     if (action.dataset.selection === 'selected' && !selected.length) return;
+    exportRoot.open = false;
     send({ type: action.dataset.export, format: action.dataset.format, selected });
 });
 

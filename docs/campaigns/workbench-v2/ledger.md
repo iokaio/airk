@@ -12324,3 +12324,24 @@ complete native Help results captured at the network boundary.
   tooltip and visible digest was replaced because the approved preview uses
   an indexed version label and closed Technical details. The replacement
   asserts the exact attachment, full revision and digest in the disclosure.
+
+### Management export and lifecycle checks
+
+The extension compile passed. The appearance-led DOM suite passed all 13
+cases. Six shared appearance cases stayed byte-for-byte unchanged. The
+seven Management cases now drive the shared page and editor message port.
+
+| Case | Reason for the change and retained check |
+| --- | --- |
+| Export menu | The named observation menu replaces the old result panel. The check still asserts all eight copy and save variants, exact selection and format, and dismissal after export. |
+| Start service | The Service page owns Start and refreshes after it settles. The check still asserts pending, success and failure, automatic canonical reads, and no manual Refresh. |
+| Stop | The typed review replaces the old form. The check still proves cancel is local, the exact reviewed handle applies once, the complete accepted receipt is retained, and the original instance stops. |
+| Stop for restart | The typed restart review replaces the old form. The check still proves action and handle binding, the original stop, and observation of the replacement. |
+| Unconfirmed stop | The shared receipt offers Check original request. The check still proves a preparation-shaped reply leaves the action unconfirmed and only the original handle is recovered. |
+| Replacement session | The shared page sends the next review through the replacement owner. The check still proves the old handle is refused, the original framed child exits, and restart uses the replacement instance and handle. |
+| Reconnect | A retired Admin owner returns a context-changed refusal on the shared channel. The check requires explicit Reconnect, no retry of the refused review, a fresh framed child, and renewed typed confirmation before another mutation. |
+
+The two omitted Markdown copy controls were restored alongside the JSON
+and Markdown save controls. Service exposes a reconnect action after a
+retired owner refuses a request. Its collapsed receipt retains the
+reviewed lifecycle input and the preparation that admitted it.

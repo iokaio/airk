@@ -246,7 +246,10 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
         <ServiceWorkspace editor onLifecycle={() => undefined} stopped={state.ready.service === 'stopped'}
           lifecyclePending={state.lifecycle?.phase === 'pending' || state.lifecycle?.phase === 'preparing'}
           startService={() => send({ type: 'service-command' })}
-          reconnect={state.serviceAdmin?.kind === 'reconnect' ? () => { owner.reset(); send({ type: 'service-reconnect' }); } : undefined} />
+          reconnect={state.serviceAdmin?.kind === 'reconnect' ? () => {
+            owner.bind(undefined, send);
+            send({ type: 'service-reconnect' });
+          } : undefined} />
       </>, root);
     }
     return;
@@ -277,7 +280,10 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
 export function renderManagement(root: HTMLElement, state: SharedState, send: SharedProps['send']) {
   sharedPage = { root, props: { state, send } };
   const ready = state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready';
-  owner.bind(ready ? state.serviceInstance : undefined, send);
+  if (!ready) owner.bind(undefined, send);
+  else if (state.screen !== 'service' || !state.busy && state.serviceAdmin?.kind !== 'reconnect') {
+    owner.bind(state.serviceInstance, send);
+  }
   showPage(root, sharedPage.props);
 }
 

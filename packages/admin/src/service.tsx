@@ -250,9 +250,10 @@ export function Service(props: LifecycleProps): JSX.Element {
   const retained = owner?.snapshot();
   const lifecycleState = retained?.intent && (retained.pending || retained.result !== null)
     ? retained.pending ? { phase: 'pending' as const, operation: retained.intent.operation }
-      : { phase: 'done' as const, operation: retained.intent.operation, result: retained.result!, at: retained.at }
+      : { phase: 'done' as const, operation: retained.intent.operation, result: retained.result!, at: retained.at,
+          publicInput: { request: retained.intent.method, preparation: preparationOf(retained.result!)?.preparation } }
     : lifecycle;
-  const blocked = props.lifecyclePending || retained?.pending === true || retained?.unknown === true || retained?.capacity === true;
+  const blocked = Boolean(props.reconnect) || props.lifecyclePending || retained?.pending === true || retained?.unknown === true || retained?.capacity === true;
   const lifecycleCall = async (action: 'stop' | 'restart'): Promise<void> => {
     if (blocked || session === null || session !== currentSession() || !owner || lifetime.current?.owner !== owner) return;
     const intent = owner.begin(action === 'stop' ? OPS.serviceStop : OPS.serviceRestart, action === 'stop' ? body.serviceStop() : body.serviceRestart());
@@ -301,7 +302,8 @@ export function Service(props: LifecycleProps): JSX.Element {
           ? <>Last seen running {new Date(lastRunning).toLocaleString()}.</>
           : !service || service.state === 'original' ? <>Checked {new Date(lastRunning).toLocaleString()}.</> : null)}</p>
         {props.stopped && props.startService ? <button type="button" disabled={props.lifecyclePending} onClick={props.startService}>Start AIRK Service</button>
-          : <button type="button" class="secondary" disabled={health.phase === 'pending'} onClick={() => void runHealth(OPS.health, body.health())}>Check again</button>}
+          : <button type="button" class="secondary" disabled={health.phase === 'pending' || Boolean(props.reconnect)} onClick={() => void runHealth(OPS.health, body.health())}>Check again</button>}
+        {props.reconnect && <p role="status">AIRK could not open the management session. Reconnect before reviewing another service action.</p>}
         {props.reconnect && <button type="button" onClick={props.reconnect}>Reconnect</button>}
         <div class="actions">
           {(['restart', 'stop'] as const).map(action => <button key={action} type="button" class="secondary"
@@ -336,7 +338,7 @@ export function Service(props: LifecycleProps): JSX.Element {
         After the service exits, run <code>airk service start</code> locally and reload this bookmark.
         {' '}If the endpoint changed, run <code>airk open</code> to reconnect.
       </p>}
-      <ProblemLine state={lifecycleState} /><Complete state={lifecycleState} />
+      {!props.reconnect && <ProblemLine state={lifecycleState} />}<Complete state={lifecycleState} />
       <Panel title="Resources">
         <button type="button" onClick={() => void refreshResources()}>
           {resources.phase === 'pending' ? 'Reading resources...' : 'Refresh resources'}
