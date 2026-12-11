@@ -8,5 +8,6 @@ Proposals and known risks for work after the current release. **Nothing in this 
 | [orca.md](orca.md) | Proposal: a read-mostly Orca plugin that shows AIRK index status, search, tasks, reviews, galleries and agent activity beside the worktrees and agents Orca manages |
 | [tasks.md](tasks.md) | Proposal: a permanent, searchable task index that people and AI agents read and update, so planned and partly finished work is never held only in agent memory |
 | [pairing.md](pairing.md) | Proposal: AI agent pair programming as a first-class way of working, with roles, protocols, cost limits and the XP practices that fit agents |
+| [ideas.md](ideas.md) | An assessment of the last two months of development, and 17 ideas for taking AIRK forward, ordered by value |
 | [cleanup.md](cleanup.md) | Cleanup after 1.9, starting with removing the unreachable Management bridge pages |
 | [ui-known-issues.md](ui-known-issues.md) | Test failures that predate the 1.9 UI redesign, shipped as known risks and addressed after 1.9 |
