@@ -179,3 +179,19 @@ same service. It compares the verified grant with the project tree and a
 native read of the fictional Evidence passage. The browser `recipes,recipe-details`
 sweep also replays retained folder filters, executes a saved API workflow and
 reviews, cancels and confirms removal of a disposable saved search.
+
+Set `AIRK_VERIFY_FINAL_CONTROLS=1` for the final native delivery, review
+decision and editing-preference sweep. It checks the complete native
+export and writes the Code files under the checked fixture directory.
+The browser also seeds 52 scoped decisions to exercise the continuation.
+The deterministic peer does not send a tool permission request, launch
+sub-agents or provide a vendor-backed Help chat.
+
+For opt-in physical clipboard verification, the guarded Windows launcher
+dot-sources `workbench-clipboard.ps1`. Call `Start-AirkFixtureClipboard`
+before the fixture and set `AIRK_VERIFY_DESKTOP_CLIPBOARD=1` only if it
+returns an enabled snapshot. In the launcher's cleanup, call
+`Restore-AirkFixtureClipboard` with that snapshot, the checked JSON receipt
+and the exact owned scratch root. The driver compares delivery to the native
+export without logging the user's prior clipboard, and the launcher
+restores plain text only if it still sees the fixture export.

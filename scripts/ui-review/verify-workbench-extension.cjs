@@ -60,11 +60,21 @@ async function activate(context, phase) {
   assert.equal(record.locations.state, control);
   assert.equal(pointer.install_id, record.install_id);
   const stateChanges = new vscode.EventEmitter();
+  let exportCount = 0;
   const airkctl = { session,
     state: { kind: 'ready', version, capabilities: session.hello.capabilities },
     installation: { airkctl: client, pointer, record, identity: pointer.install_id },
     onDidChangeState: stateChanges.event,
-    oneShot: (argv, request) => session.invoke(argv, { stdin: request.input }),
+    async oneShot(argv, request) {
+      const result = await session.invoke(argv, { stdin: request.input });
+      if (process.env.AIRK_VERIFY_FINAL_CONTROLS === '1' && argv[0] === 'result'
+          && argv[1] === 'export' && argv[2] === 'retained' && result.class === 'success') {
+        const { format, selection } = JSON.parse(request.input);
+        const output = join(dirname(process.env.AIRK_VERIFY_ACTIVATION), 'native-export-' + (++exportCount) + '.json');
+        require('node:fs').writeFileSync(output, JSON.stringify({ format, selection, text: result.stdout }), { flag: 'wx' });
+      }
+      return result;
+    },
   };
   const output = vscode.window.createOutputChannel('AIRK Workbench control verification');
   const host = new AirkctlExplorerHost(context, airkctl, output);

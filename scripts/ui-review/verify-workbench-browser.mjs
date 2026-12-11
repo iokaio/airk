@@ -144,6 +144,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       }
     } finally { events.close(); }
   }
+  const finalControls = process.env.AIRK_VERIFY_FINAL_CONTROLS === '1';
   const start = performance.now();
   let browser;
   let owner;
@@ -371,6 +372,15 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       publicCase('Download a filtered native Markdown evidence export', { sha256: digestBytes(document.bytes) });
       await click(textButton('Use complete result', '.wk-work details.wb-export button'));
       await wait('!(' + checked + ')');
+      if (finalControls && process.env.AIRK_VERIFY_DESKTOP_CLIPBOARD === '1') {
+        const after = requests.length;
+        await browser.call('Browser.setPermission', { origin: entry.origin, permission: { name: 'clipboard-read' }, setting: 'granted' });
+        await click(textButton('Copy complete export', '.wk-work details.wb-export button'));
+        await shown(exports, 'Copied the export.');
+        const exact = await compareRead('Browser copied the complete native document', '"mode":"complete"', source, after);
+        assert.equal(await browser.evaluate('navigator.clipboard.readText()'), exact.document);
+        publicCase('Browser clipboard matches the native export bytes', { sha256: digestBytes(exact.document) });
+      }
       await nav('Search');
     });
     await check('Native Evidence task picker and citation verification', async () => {
@@ -475,6 +485,14 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       await click(textButton('Run saved search'));
       await shown(details, source);
       await compareRead('Save, list, open and replay a scoped search', '"query":"' + needle + '"', source);
+      if (finalControls) await check('Export the selected saved item', async () => {
+        const after = requests.length;
+        const file = await downloaded('airk-saved-search-or-guide.json', () => click(textButton('Export saved item')));
+        const exported = await compareRead('Export saved item returns the reviewed native bundle',
+          row => row.operation === 'workbench.record.recipe' && row.payload.includes('"operation":"export_record"'), 'Harbor API review', after);
+        assert.equal(file.bytes.toString('utf8'), exported.bundle);
+        publicCase('The selected saved item download matches the native bundle', { sha256: digestBytes(file.bytes) });
+      });
 
       await check('Reviewed record download', async () => {
         await browser.evaluate(`(() => {
@@ -548,6 +566,13 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       const wanted = element('[aria-label="Citations selected for this decision"]');
       await shown(wanted, '1 selected citation');
       await shown(wanted, source + ' · line');
+      if (finalControls) {
+        const folders = decision + '?.querySelector("label select")';
+        const selected = await browser.evaluate('(' + folders + ')?.selectedOptions[0]?.textContent');
+        assert.equal(selected, 'combined2');
+        await browser.evaluate('(() => { const field = ' + decision + '.querySelector("form select");'
+          + 'field.value = "accept_wording"; field.dispatchEvent(new Event("change",{bubbles:true})); })()');
+      }
       await fill(decision + '?.querySelector("form input")', 'Harbor QA');
       await fill(decision + '?.querySelector("form textarea")', 'Retain the probe source before changing the survey.');
       await click(decision + '?.querySelector("form button")');
@@ -565,9 +590,51 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       assert.equal(receipt?.status, 'saved');
       assert.equal(receipt.evidence.length, 1);
       assert.equal(receipt.evidence[0].locator.source_relative_path, source);
+      if (finalControls) {
+        assert.equal(request.disposition, 'accept_wording');
+        publicCase('Review decision uses the selected folder and Accept wording', { folder: 'combined2', disposition: request.disposition });
+        const noteInput = decision + '?.querySelector("form textarea")';
+        for (let index = 1; index <= 51; index++) {
+          const note = 'Private paged review ' + String(index).padStart(2, '0');
+          await fill(noteInput, note);
+          const offset = requests.length;
+          await click(decision + '?.querySelector("form button")');
+          const written = await compareRead('Persist a named private decision', row =>
+            row.operation === 'workbench.record.disposition' && row.payload.includes(note), source, offset);
+          assert.equal(written.status, 'saved');
+        }
+        const start = requests.length;
+        await click(textButton('Find saved decisions', '[aria-label="Review decisions"] button'));
+        const list = row => row.payload.includes('"view":"project_list"') && row.payload.includes('"classes":["review_note"]');
+        const first = await compareRead('List first saved decision page', list, 'Private paged review', start);
+        assert.ok(first.result.next_cursor);
+        const next = requests.length;
+        await click(textButton('Show more decisions', '[aria-label="Review decisions"] button'));
+        const second = await compareRead('Load the next native saved decision page',
+          row => list(row) && row.payload.includes(first.result.next_cursor), 'Private paged review', next);
+        assert.ok(second.result.records.length);
+        await wait(decision + '?.querySelector("label:last-of-type select")?.options.length > 50');
+      }
       assert.match(await browser.evaluate(saved + '?.innerText'), /api\/probe\.rs · lines? [0-9]+/);
       publicCase('Review and save the named indexed citation', { path: source, evidence: 1, native_body_sha256: digestBytes(body) });
       await nav('Search');
+    });
+    if (finalControls) await check('Use current search text in a saved search', async () => {
+      await nav('Search');
+      await search(needle);
+      const options = element('.wk-search-options');
+      if (!await browser.evaluate(options + '?.open')) await click(options + '?.querySelector("summary")');
+      const area = element('[aria-label="Saved searches and workflow guides"]');
+      const picker = area + '?.querySelector("select")';
+      await wait(picker + '?.options.length > 1');
+      await browser.evaluate('(() => { const select = ' + picker + '; select.selectedIndex = 1;'
+        + 'select.dispatchEvent(new Event("change",{bubbles:true})); })()');
+      await click(textButton('Saved searches and guides', '.wk-work summary'));
+      const query = '[...document.querySelectorAll(".wk-work label")].find(item => item.textContent.trim() === "Search query")?.querySelector("input")';
+      await fill(query, 'temporary draft');
+      await click(textButton('Use current search text'));
+      assert.equal(await browser.evaluate(query + '?.value'), needle);
+      publicCase('Use current search text replaces the saved-search draft with the executed query');
     });
     await check('Workflow guide', async () => {
       await nav('Local records');
@@ -654,6 +721,22 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         select.value = select.options[1].value;
         select.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
+      if (finalControls) {
+        await shown(settings, 'Effective: Ask before editing.');
+        await click(textButton('Save for this agent', '.wk-permissions button'));
+        const clear = textButton('Clear saved level', '.wk-permissions button');
+        if (!await browser.evaluate(settings + '?.open')) await click(settings + '?.querySelector("summary")');
+        await wait(clear);
+        publicCase('Save this editing level into the deterministic client native policy');
+        await click(clear);
+        await wait('!' + clear);
+        publicCase('Clear the stored editing level from the deterministic client native policy');
+        if (!await browser.evaluate(settings + '?.open')) await click(settings + '?.querySelector("summary")');
+        await browser.evaluate('(() => { const field = ' + editPolicy + '; field.value = "ask_before_editing";'
+          + 'field.dispatchEvent(new Event("change",{bubbles:true})); })()');
+        await shown(settings, 'Effective: Ask before editing.');
+        publicCase('Native editing level picker applies Ask before editing');
+      }
       await fill(element('textarea[data-help-action=message]'), 'Check the isolated fixture.');
       const prepare = element('[data-help-action=prepare-turn]');
       const send = element('[data-help-action=send-turn]');
@@ -668,6 +751,18 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       await click(send);
       await shown(element('[aria-label="Current turn"]'), 'fixture cwd verified');
       publicCase('Send launches only the verified deterministic peer in the selected folder');
+      if (finalControls) {
+        await click(textButton('Tool activity', '.wk-agent button'));
+        await shown(element('[aria-label="Current turn"]'), 'fixture cwd verified');
+        const check = element('[data-help-action=check-turn]');
+        await click(check);
+        await shown(element('[aria-label="Current turn"]'), 'fixture cwd verified');
+        publicCase('Tool activity and Check turn status retain the current deterministic turn');
+        const child = '[...document.querySelectorAll("label")].find(label => label.innerText.trim() === "Allow sub-agents")?.querySelector("input")';
+        assert.deepEqual(await browser.evaluate('({ disabled: (' + child + ')?.disabled, checked: (' + child + ')?.checked })'),
+          { disabled: true, checked: false });
+        publicCase('Browser turns keep the unsupported Allow sub-agents control unavailable');
+      }
       await click(element('[data-help-action=stop-turn]'));
       await wait(element('[data-help-action=stop-turn]') + '?.disabled');
       publicCase('Stop settles the addressed deterministic turn');
