@@ -103,6 +103,7 @@ public static class SaveDialogWindow {
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int ReadDwmFlag(
         IntPtr window, uint attribute, out int value, int size);
     [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+    [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr window, IntPtr area, IntPtr region, uint flags);
 }
 '@
 [SaveDialogWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
@@ -178,6 +179,7 @@ $screen = [Windows.Forms.Screen]::FromHandle($main)
 $monitor = $screen.WorkingArea
 $originalDialog = Bounds $dialog
 $restoreFolders = $false
+$foldersHidden = $originalDialog.Height -le 250
 function Invoke-FolderToggle([Drawing.Rectangle]$modal) {
     # The common-file dialog has its folder disclosure in the bottom-left footer.
     # Only send input if that point belongs to this exact verified dialog.
@@ -224,7 +226,7 @@ try {
         } while ($true)
         $dialogWidth = [Math]::Min(760, $frame.Width - 80)
         $currentHeight = (Bounds $dialog).Height
-        $dialogHeight = if ($currentHeight -le 250) { $currentHeight + 8 } else { [Math]::Min(560, $frame.Height - 96) }
+        $dialogHeight = if ($foldersHidden) { 284 } else { [Math]::Min(560, $frame.Height - 96) }
         $left = $frame.Right - $dialogWidth - 24
         $top = $frame.Top + [int](($frame.Height - $dialogHeight) / 2)
         if (![SaveDialogWindow]::SetWindowPos($dialog, [IntPtr](-1), $left, $top, $dialogWidth, $dialogHeight, 0x10)) {
@@ -241,7 +243,7 @@ try {
                 throw "The private editor crop was rejected. Editor $frame. Dialog $modal. Monitor $($screen.Bounds). Private window stack clear: $uncovered."
             }
         } while ($true)
-        if ($modal.Height -gt 250) {
+        if (!$foldersHidden) {
             Invoke-FolderToggle $modal
             $deadline = [DateTime]::UtcNow.AddSeconds(3)
             do {
@@ -249,11 +251,30 @@ try {
                 $modal = Bounds $dialog
                 if ($modal.Height -le 250 -and $frame.Contains($modal) -and (Test-PrivateStack $frame)) {
                     $restoreFolders = $true
+                    $foldersHidden = $true
                     break
                 }
                 if ([DateTime]::UtcNow -ge $deadline) { throw 'Native folder shortcuts remained visible.' }
             } while ($true)
         }
+        # The native controls need room to paint their text after folding.
+        if (![SaveDialogWindow]::SetWindowPos($dialog, [IntPtr](-1), $left, $top, $dialogWidth, 284, 0x10)) {
+            throw 'The compact save dialog could not be positioned.'
+        }
+        $deadline = [DateTime]::UtcNow.AddSeconds(3)
+        do {
+            [SaveDialogWindow]::RedrawWindow($dialog, [IntPtr]::Zero, [IntPtr]::Zero, 0x0181) | Out-Null
+            [SaveDialogWindow]::DwmFlush() | Out-Null
+            $modal = Bounds $dialog
+            $entry = [SaveDialogWindow+Rect]::new()
+            if (![SaveDialogWindow]::GetWindowRect($filename, [ref]$entry)) { throw 'The filename control bounds are unavailable.' }
+            $point = [SaveDialogWindow+Point]::new()
+            $point.X = $entry.Left + 20
+            $point.Y = $entry.Top + [int](($entry.Bottom - $entry.Top) / 2)
+            if ([SaveDialogWindow]::WindowFromPoint($point) -eq $filename -and $frame.Contains($modal) -and
+                (Test-PrivateStack $frame)) { break }
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The native filename field was obscured.' }
+        } while ($true)
         if ([SaveDialogWindow]::ReadText($filename) -ne $name) { throw 'The fixture filename changed.' }
         $file = Join-Path $directory ('n27-save-recipe-bundle-' + $Palette + '-' + $size.Name + '.png')
         Assert-AirkOutputPathObservation -Path $file -Root $directory -Identity $identity | Out-Null
