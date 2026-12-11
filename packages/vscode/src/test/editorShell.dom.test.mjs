@@ -179,6 +179,17 @@ test('Evidence can read a scoped project folder before any search', { skip: !bro
   } finally { await browser.close(); }
 });
 
+test('an uncertain failed turn offers Stop only while teardown remains unconfirmed', { skip: !browserAvailable }, async () => {
+  const browser = await browserHarness();
+  try {
+    await loadShell(browser);
+    const decisions = await browser.evaluate(`["not_started", "stopped", "unconfirmed"].map(stop_status =>
+      EditorWorkbench.canStopComposerTurn({ turn: { phase: "uncertain", stop_status,
+        agent_failure: { reason: "agent_error" } } }))`);
+    assert.deepEqual(decisions, [false, false, true]);
+  } finally { await browser.close(); }
+});
+
 test('the shared Workbench shell keeps navigation and search legible at 600 px', { skip: !browserAvailable }, async () => {
   const browser = await browserHarness();
   try {
