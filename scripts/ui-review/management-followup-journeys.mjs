@@ -108,7 +108,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     prove('Check status on the selected index', again);
     if (observed.semantic_readiness) {
       const facts = await screen.evaluate('document.querySelector(".index-status [data-field=semantic]")?.innerText');
-      if (observed.semantic_readiness.state === 'disabled') assert.match(facts, /off|disabled/i);
+      if (observed.semantic_readiness.state === 'disabled') assert.match(facts, /Semantic: (?:Off|Disabled|Not available in this scope)/);
       else assert.match(facts, /Semantic: (?!\s*$).+/);
       prove('Selected index status and semantic readiness', { facts, native: observed.semantic_readiness });
     }
@@ -145,10 +145,13 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
   await check(['Semantic indexing new setting', 'Review change', 'Cancel index settings review', 'Apply setting'], async prove => {
     await open();
     await detail.click('Settings');
-    const status = await result('indexes.status', undefined, input => matchIndex(fixture, input));
-    const current = statusBody(status);
-    assert.equal(typeof current?.vectors_enabled, 'boolean');
-    const enable = !current.vectors_enabled;
+    await port.select(['Setting to check'], 'vector_status', 'Semantic index status');
+    const status = await result('usage.document', () => port.click('Check settings'),
+      input => input.usage_document?.project === fixture.binding && input.usage_document?.read?.settings?.view === 'vector_status');
+    const current = status.output.result.document.enabled;
+    assert.equal(typeof current, 'boolean');
+    await port.text('Semantic index status for ' + fixture.indexName);
+    const enable = !current;
     await port.select(['New setting'], String(enable), enable ? 'On' : 'Off');
     const prepared = await receipt('indexes.prepare_configuration', () => port.click('Review change'));
     assert.deepEqual(prepared.input.prepare_configuration, { project: fixture.binding, draft: { operation: 'vectors', enabled: enable } });
@@ -290,7 +293,10 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     prove('Review recovery options', { reached: 'Verification' });
     await port.select(['Folder'], fixture.binding, fixture.indexName);
     await port.click('Review verification plan');
-    const created = await result('recovery.plan_create', () => port.click('Prepare plan'));
+    await port.click('Prepare plan');
+    await screen.observed('[...document.querySelectorAll("main button")].some(button => button.innerText === "Check plan" && !button.disabled)');
+    const created = (await port.wire()).findLast(row => row.operation === 'recovery.plan_create' && row.output?.result?.plan?.id);
+    assert.ok(created, 'a retained verification plan must be created before checking it');
     const id = created.output.result.plan.id;
     const plan = await result('recovery.plan', () => port.click('Check plan'), input => input.plan?.id === id);
     assert.equal(plan.output.result.plan.id, id);
@@ -336,12 +342,15 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     await screen.observed('!!document.querySelector(".apply")');
     await rmdir(doomed);
     const refused = await receipt('catalog.index_setup_apply', () => port.click('Add folder', '.apply button'));
-    if (!refused.output.ok) {
+    if (refused.output.error?.code === 'folder_not_readable'
+        || refused.output.error?.code?.startsWith('index_setup_path_')) {
       await port.click('Choose another folder', '.apply button');
       await screen.observed('document.activeElement?.matches("input")');
-      prove('Choose another folder', { refusal: refused.output.error?.code, focused: true });
+      prove('Choose another folder', { refusal: refused.output.error.code, focused: true });
+    } else {
+      await go('jobs');
     }
-    await begin(original);
+    await begin(original, name + ' confirmed');
     const added = await result('catalog.index_setup_apply', () => port.click('Add folder', '.apply button'));
     const created = added.output.result.receipt?.index_id;
     assert.match(created, /^idx_[a-f0-9]{32}$/);
@@ -351,13 +360,13 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     prove('Check index library', { created, listed: true });
     const view = await result('catalog.detail', () => port.click('View index details', '.apply button'),
       input => input.catalog_detail?.entity?.id === created);
-    assert.equal(view.output.result.detail.item.value.name, name);
+    assert.equal(view.output.result.detail.item.value.name, name + ' confirmed');
     prove('View index details', view.input);
     await detail.click('Maintenance');
     const retireScope = input => JSON.stringify(input).includes(created);
     await result('catalog.retirement_evidence', () => port.click('Check what will change'), retireScope);
     await result('catalog.source_draft', () => port.click('Review retirement'), retireScope);
-    await port.fill('Type ' + name + ' to confirm', name);
+    await port.fill('Type ' + name + ' confirmed to confirm', name + ' confirmed');
     const retired = await result('catalog.apply', () => port.click('Retire index'), retireScope);
     prove('Retire index review and confirmation', retired);
 
@@ -406,10 +415,12 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
 
     await go('indexes');
     await port.disclose('Export catalog');
-    await port.click('Prepare export');
-    await port.text('Export');
-    const text = await screen.evaluate('document.querySelector("main details[open] pre")?.textContent');
-    assert.ok(text?.includes(fixture.indexName));
+    await screen.evaluate('Object.defineProperty(navigator, "clipboard", { configurable:true, value:{ writeText: async text => { window.airkPrivateCopy = text; } } }); true');
+    await port.click('Copy complete export');
+    await screen.observed('typeof window.airkPrivateCopy === "string"');
+    const text = await screen.evaluate('window.airkPrivateCopy');
+    const parsed = JSON.parse(text);
+    assert.ok(parsed.pages.some(page => page.rows.length) && text.includes(fixture.indexName));
     prove('Export named catalog results', { name: fixture.indexName, generatedBytes: text.length });
   });
 

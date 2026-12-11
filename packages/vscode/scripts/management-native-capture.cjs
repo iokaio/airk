@@ -238,7 +238,7 @@ async function testFollowUp(ui, helpers, fixture, destination, checkSignIn, root
     const page = { evaluate, observed };
     const port = view(page);
     const destinations = { indexes: 'Indexes and sources', jobs: 'Jobs and logs', service: 'Service and recovery',
-        agents: 'Agents', records: 'Record settings', scoring: 'Local scoring status', workspace: 'Workspace switching' };
+        agents: 'Agents', records: 'Record settings', scoring: 'Local scoring status', workspace: 'Workspaces' };
     async function wire() {
         const text = await fs.readFile(path.join(destination, 'management-wire.jsonl'), 'utf8').catch(error => {
             if (error.code === 'ENOENT') return '';
