@@ -195,7 +195,8 @@
 .wk-shell .wk-claims>.wk-claim-reproduction {background:var(--wk-native-card,#f0f6f2)}
 .wk-claims .wk-claim>.wk-eyebrow,.wk-claims .wk-claim>.wk-claim-title {grid-column:1}
 .wk-claims .wk-claim>.wk-badge {grid-column:2;grid-row:1/4;align-self:center}
-.wk-claims .wk-claim>small {grid-column:1;font:var(--airk-body-size) var(--wk-font)}
+.wk-claims .wk-claim>small {grid-column:1;font:var(--airk-body-size) var(--wk-font);overflow-wrap:anywhere}
+.wk-claims .wk-claim>.wk-claim-excerpt {grid-column:1}
 .wk-claims .wk-claim>.wk-claim-title {font-size:var(--airk-panel-heading-size)}
 .wk-source-head {display:flex;align-items:center;justify-content:space-between}
 .wk-source-actions {display:flex;align-items:center;gap:18px;flex-wrap:wrap}
