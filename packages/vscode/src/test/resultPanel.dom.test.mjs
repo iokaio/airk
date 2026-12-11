@@ -52,8 +52,34 @@ test('editor result panel presents loading, empty, success, error and closed tec
             const show = state => browser.evaluate('window.postMessage(' + JSON.stringify({ type: 'result.state', state }) + ',"*")');
             const observed = condition => browser.observed(condition);
             const directory = process.env.AIRK_HOST_RESULT_CAPTURES;
+            const selectedScene = process.env.AIRK_HOST_RESULT_CAPTURE_SCENE;
             const capture = async scene => {
-                if (directory) for (const path of await captureFixturePage(browser, { origin, directory, scene })) t.diagnostic(path);
+                try {
+                    await browser.call('Emulation.setDeviceMetricsOverride', { width: 600, height: 800, deviceScaleFactor: 1, mobile: false });
+                    const collisions = await browser.evaluate(`new Promise(done => requestAnimationFrame(() => {
+                        const buttons = [...document.querySelectorAll('#result-navigation button')];
+                        const rail = document.querySelector('#result-navigation').getBoundingClientRect();
+                        const labels = buttons.map(button => {
+                            const range = document.createRange();
+                            range.selectNodeContents(button);
+                            return range.getBoundingClientRect();
+                        });
+                        done(buttons.flatMap((button, index) => {
+                            const label = labels[index];
+                            const bounds = button.getBoundingClientRect();
+                            const previous = buttons[index - 1]?.getBoundingClientRect();
+                            return label.left < rail.left || label.right > rail.right || label.width <= 0
+                                || (previous && bounds.top < previous.bottom) ? [button.textContent] : [];
+                        }));
+                    }))`);
+                    assert.deepEqual(collisions, [], scene + ' has separate, fully visible navigation labels at 600 px');
+                    assert.equal(await browser.evaluate('document.querySelector("[data-destination=main]").getBoundingClientRect().width > 0'), true);
+                } finally {
+                    await browser.call('Emulation.clearDeviceMetricsOverride');
+                }
+                if (directory && (!selectedScene || scene === selectedScene)) {
+                    for (const path of await captureFixturePage(browser, { origin, directory, scene })) t.diagnostic(path);
+                }
             };
             const navigation = async (section, back) => {
                 await observed('document.querySelector("nav [aria-current=page]")?.textContent === ' + JSON.stringify(section));

@@ -47,7 +47,11 @@ body.airk-surface {font-size:var(--airk-body-size)}
 .result-shell .wk-header {grid-template-columns:minmax(0,1fr) auto;align-items:center}
 .result-shell .wk-header h1 {grid-row:auto;margin:0;padding:0}
 .result-shell .airk-toolbar {justify-content:flex-end}
-.result-shell .wk-rail nav button {white-space:normal}
+.result-shell .wk-rail nav button {white-space:normal;overflow-wrap:normal;word-break:normal}
+@media (max-width:850px) {
+    .result-shell .wk-rail nav section {display:block}
+    .result-shell .wk-rail nav button {justify-content:start;padding-inline:6px}
+}
 @media (max-width:550px) {
     .result-shell .wk-rail nav {display:flex;overflow:auto}
     .result-shell .wk-rail nav section {flex:0 0 auto}
