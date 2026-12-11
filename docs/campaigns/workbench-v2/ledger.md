@@ -12126,3 +12126,29 @@ The surviving fixtures were stopped and the per-user temporary target
 and scratch were removed. Evidence is outside the lane. Neo free space
 was 106,347,528,192 bytes before the batch and 106,349,015,040 after
 cleanup. The final Windows census found no scoped writers.
+
+### Windows PDF worker fixture validation
+
+Copilot found that the PDF worker regressed on Windows after switching
+from the reviewed fixture to foreground startup. Both paths require
+the private I4 fixture feature on Windows. The Windows-only PDF
+CI step now enables `local-inference,test-i4-fixture` and builds the
+matching pinned debug `airk` client from `airkctl` in the same Cargo target.
+It verifies the fixture selector before Nextest starts. The test verifies
+the private I4 install record and pointer and runs the copied service.
+Windows installer staging and activation are covered by the installed
+integrated suite. Unix retains foreground startup because macOS
+installation setup previously consumed the 60-second watchdog.
+
+The exact Windows CI step passed all 13 selected tests with zero
+filtered. The PDF case passed in 13.941 seconds. The first local
+attempt inherited an empty external payload override from the harness.
+With that override removed, the old feature set sealed the payload
+and then reached the separate reviewed-runtime feature guard. The
+new CI step uses the verified installed pair.
+
+The kernel Balanced memory-budget case passed with 287 filtered and
+the pinned model cache provisioned. Formatting and the original
+warnings-denied airk-cli Clippy run passed. Warnings-denied Clippy
+under the final CI features passed. Windows used the verified
+human owner, four Cargo jobs and incremental compilation off.

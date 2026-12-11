@@ -45,8 +45,11 @@ fn distributed_cli_indexes_pdf_in_its_worker_and_preserves_source_locations() ->
     let state = tempfile::tempdir()?;
     let original = pdf();
     fs::write(source.path().join("original.pdf"), &original)?;
-    // The owned foreground runs the built service image and its native PDF
-    // worker. Stage/Activate and reviewed Window admission have separate tests.
+    // Windows CI verifies a private I4 installation and starts its copied
+    // service. Keep foreground startup on Unix to stay within the PDF watchdog.
+    #[cfg(windows)]
+    let service = common::Service::reviewed(source.path(), state.path(), "isolated-pdf");
+    #[cfg(not(windows))]
     let service = common::Service::start(source.path(), state.path(), "isolated-pdf");
     service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     phase("setup finished");
