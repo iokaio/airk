@@ -217,7 +217,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             visible={showCompose && !setup} items={context} onContext={item =>
               setContext(previous => previous.map(row => row.key === item.key ? item : row))} />
         </div> : null}
-        {route.view === 'logs' && !setup ? <Logs key={space} space={space} /> : null}
+        {route.view === 'logs' && !setup ? <Logs key={space + ':' + project.namespace + ':' + project.revision} project={project} /> : null}
         {route.view === 'agents' && !setup ? <AgentTrailSessions project={project} /> : null}
         {route.view === 'agent-settings' && !setup ? <><AgentProfiles project={space} /><AgentSettings readOnly /></> : null}
         {route.area === 'manage' && !['overview', 'search', 'agents', 'agent-settings', 'help', 'logs'].includes(route.view) ? <p>

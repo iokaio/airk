@@ -32,8 +32,8 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
     const record = '77'.repeat(16);
     const cases = [
       ['manage/overview', 'Workspaces', projectRoot],
-      ['manage/agents', 'Agents', 'List trail sessions'],
-      ['manage/logs', 'Jobs and logs', 'Load project logs'],
+      ['manage/agents', 'Agents', 'Check saved sessions'],
+      ['manage/logs', 'Jobs and logs', 'Check folder logs'],
       ['manage/agent-settings', 'Policy settings', 'Refresh policy'],
       ['manage/help', 'Help', 'Report a problem'],
       ['manage/index-library', null, 'Open the installation-wide index library page'],
@@ -85,16 +85,18 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
       await browser.evaluate(`[...document.querySelectorAll('.wk-rail a')].find(node => node.textContent === 'Jobs and logs').click()`);
       await browser.observed('location.pathname.endsWith("/manage/logs") && document.activeElement.matches(".wk-main")');
       assert.equal(fixture.requests.filter(request => request.operation === 'project.describe').length, start);
-      const logField = `[...document.querySelectorAll('label')].find(node => node.textContent === 'Project binding (optional)')?.querySelector('input')`;
-      await browser.observed('!!(' + logField + ')');
-      await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
-      await browser.evaluate(logField + '.focus()');
-      await browser.call('Input.insertText', { text: logBinding });
-      const loadLogs = `[...document.querySelectorAll('button')].find(node => node.textContent === 'Load project logs')`;
-      assert.equal(await browser.evaluate(logField + '.value'), logBinding, 'scoped Logs retains the typed binding');
+      const logField = 'document.querySelector(".wk-main select")';
+      const loadLogs = '[...document.querySelectorAll(".wk-main button")].find(node => node.textContent.trim() === "Check folder logs")';
+      await browser.observed(logField + ' && ' + loadLogs + '?.disabled === true');
+      assert.deepEqual(await browser.evaluate('[...(' + logField + ').options].map(option => option.textContent)'), ['Choose a folder', 'Payout export']);
+      await browser.evaluate('{ const picker = ' + logField + '; picker.selectedIndex = 1; picker.dispatchEvent(new Event("change", { bubbles: true })); }');
       await browser.observed(loadLogs + '?.disabled === false');
+      assert.equal(await browser.evaluate(logField + '.selectedOptions[0].textContent'), 'Payout export');
+      assert.equal(await browser.evaluate('document.querySelector(".wk-main").innerText.includes(' + JSON.stringify(logBinding) + ')'), false);
+      const detail = fixture.requests.find(request => request.operation === 'catalog.detail');
+      assert.equal(detail?.body?.catalog_detail?.entity?.id, await browser.evaluate(logField + '.value'));
       await browser.evaluate(loadLogs + '.click()');
-      await browser.observed('document.querySelector(".wk-main").innerText.includes("0 of 0 loaded records shown")');
+      await browser.observed('document.querySelector(".wk-main").innerText.includes("0 of 0 loaded entries shown")');
       const project = projectBase.split('/').at(-1);
       assert.deepEqual(fixture.requests.find(request => request.operation === 'logs.project_recent'), {
         path: '/admin/api/v1/spaces/' + project + '/call/logs.project_recent', operation: 'logs.project_recent',
