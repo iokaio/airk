@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { cp, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -11,6 +13,7 @@ import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJo
 const [executable, directory, selection] = process.argv.slice(2);
 assert.ok(executable && path.isAbsolute(executable) && directory);
 assert.ok(selection === undefined || selection === '--follow-up');
+if (selection === '--follow-up') assert.match(process.env.AIRK_HOST_REVIEW_SID ?? '', /^S-1-5-21-\d+-\d+-\d+-\d+$/);
 const code = await realpath(executable);
 assert.equal(path.basename(code).toLowerCase(), 'code.exe');
 const output = await realpath(directory);
@@ -46,7 +49,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         'update.mode': 'none', 'telemetry.telemetryLevel': 'off', 'extensions.autoCheckUpdates': false,
         'extensions.autoUpdate': false, 'workbench.startupEditor': 'none', 'chat.disableAIFeatures': true,
         'git.enabled': false, 'github.gitAuthentication': false, 'workbench.enableExperiments': false,
-        'workbench.tips.enabled': false, 'files.simpleDialog.enable': true,
+        'workbench.tips.enabled': false, 'files.simpleDialog.enable': false,
     }), { flag: 'wx' });
     const args = [...unattended.trustArguments(), '--new-window', '--user-data-dir', profile,
         '--extensions-dir', extensions, '--shared-data-dir', shared,
@@ -252,17 +255,15 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             const ok = `[...document.querySelectorAll('.quick-input-widget .monaco-button')].find(button => button.textContent.trim() === 'OK')`;
             await ui.dispatch(editorShell, '!!(' + ok + ')',
                 '(() => { const button = ' + ok + '; if (!button) return false; button.click(); return true; })()', 'page');
-            await until(() => evaluate('!!document.querySelector(".quick-input-widget input:focus") && !('
-                + widget(visible) + '.includes("Choose what to export"))'), 'the save destination input');
-            const bundle = 'coastal-atlas-bundle.json';
-            await key('End', 35);
-            const typed = await evaluate('document.querySelector(".quick-input-widget input:focus").value');
-            await call('Input.insertText', { text: typed.endsWith('/') || typed.endsWith('\\') ? bundle : path.sep + bundle });
-            await until(() => evaluate('document.querySelector(".quick-input-widget input:focus")?.value.endsWith('
-                + JSON.stringify(bundle) + ')'), 'the fictional bundle filename');
-            await shot('n27-save-recipe-bundle', visible, 'Save');
-            observations.at(-1).filename = bundle;
-            await key('Escape', 27);
+            const capture = fileURLToPath(new URL('./capture-host-save-dialog.ps1', import.meta.url));
+            const native = await promisify(execFile)('pwsh', [
+                '-NoProfile', '-NonInteractive', '-File', capture, '-CodePid', String(jobObservation.pid),
+                '-ExpectedSid', process.env.AIRK_HOST_REVIEW_SID, '-Profile', profile, '-Output', output, '-Palette', palette,
+            ], { timeout: 20000, windowsHide: true });
+            const files = native.stdout.trim().split(/\r?\n/);
+            assert.equal(files.length, 2);
+            observations.push({ number: 'n27-save-recipe-bundle', palette,
+                content: 'Save AIRK record bundle\ncoastal-atlas-bundle.json\nSave\nCancel', files });
         }
     } finally {
         ui?.close();

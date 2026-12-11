@@ -297,7 +297,12 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
             case 'Export saved searches and guides': {
                 const selected = await vscode.window.showQuickPick([...recipeTypes], { canPickMany: true, title: 'Choose what to export' });
                 if (!selected?.length) return;
-                const file = await vscode.window.showSaveDialog({ filters: { 'AIRK transfer bundle': ['json'] } });
+                const file = await vscode.window.showSaveDialog({
+                    title: 'Save AIRK record bundle',
+                    saveLabel: 'Save',
+                    defaultUri: vscode.workspace.workspaceFolders?.[0]?.uri,
+                    filters: { 'AIRK transfer bundle': ['json'] },
+                });
                 if (file?.scheme !== 'file') return;
                 const request = { action: 'export', source: { kind: 'native', scope, workspace: 'Workbench' },
                     classes: selected.map(item => item.value), output: file.fsPath };
