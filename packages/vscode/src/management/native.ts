@@ -54,10 +54,6 @@ export class ManagementNative implements vscode.Disposable {
         };
     }
 
-    preparationIdentity(operation: Operation, handle: string) {
-        return this.admin.preparationIdentity(operation, handle);
-    }
-
     forgetAdminSession(): void { this.admin.forgetSession(); }
 
     reconnectAdmin(): void {

@@ -12,6 +12,7 @@ import {
 import { scoringStatusLines } from '../scoringPresentation';
 import { managementHtml } from '../management/webview';
 import { settingsApplyInput } from '../airkctl/agents/management';
+import { parseAdminUiRequest } from '../adminUiContract';
 
 const observation = (id: string, operation: string): NativeObservation => ({
     id, screen: 'jobs', operation, input: { query: id }, output: { jobs: [{ id }], continuation: { after: id }, coverage: 'complete' },
@@ -35,8 +36,10 @@ test('management destinations expose their reviewed operation groups', () => {
 });
 
 test('management messages preserve exact inputs and reject unreviewed shapes', () => {
-    assert.deepEqual(parseManagementMessage({ type: 'native', operation: 'catalog.page', body: { catalog_page: { request: { limit: 32 } } } }),
-        { type: 'native', operation: 'catalog.page', body: { catalog_page: { request: { limit: 32 } } } });
+    const body = { catalog_page: { request: { limit: 32 } } };
+    const request = { v: 1, type: 'admin.call', epoch: 1, requestId: 'management-test-1', operation: 'catalog.page', payload: { body } };
+    assert.deepEqual(parseAdminUiRequest(request), request);
+    assert.equal(parseManagementMessage({ type: 'native', operation: 'catalog.page', body }), undefined);
     assert.equal(parseManagementMessage({ type: 'native', operation: 'catalog.page', body: {}, extra: true }), undefined);
     assert.equal(parseManagementMessage({ type: 'record-settings', recordClass: 'conversation', expectedRevision: 'revision-4' }), undefined);
     const scope = { type: 'workspace', indexIds: ['idx_0123456789abcdef0123456789abcdef'], projectIds: [] };
@@ -115,8 +118,9 @@ test('agent management keeps explicit probing and exact settings requests on the
         changes: [{ key: 'trace.label', value: 'Q&A' }],
     };
     const body = { agent_settings_apply: { request } };
-    assert.deepEqual(parseManagementMessage({ type: 'native', operation: 'agents.settings_apply', body }),
-        { type: 'native', operation: 'agents.settings_apply', body });
+    const message = { v: 1, type: 'admin.call', epoch: 1, requestId: 'management-test-2', operation: 'agents.settings_apply', payload: { body } };
+    assert.deepEqual(parseAdminUiRequest(message), message);
+    assert.equal(parseManagementMessage({ type: 'native', operation: 'agents.settings_apply', body }), undefined);
     assert.equal(settingsApplyInput(body), JSON.stringify(request));
     assert.throws(() => settingsApplyInput({ agent_settings_apply: { request, another: {} } }));
     assert.throws(() => settingsApplyInput({ agent_settings_apply: { request: { ...request, expected_revision: '' } } }));

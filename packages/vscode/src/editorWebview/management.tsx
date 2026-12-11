@@ -20,7 +20,7 @@ import { RecordSettings, SavedRunActivity, type RecordPolicyChange } from '../..
 import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate, SettingsDocument, SkillChange } from '../../../contracts-gen/i3';
 import { LocalScoring } from '../../../admin/src/localScoring';
 import { nativeScoringStatus } from '../scoringPresentation';
-import type { CatalogExportRequest, IndexStatusRequest, PublicManagementObservation, ScoringChange, ScoringPanelState } from '../management/pageState';
+import type { CatalogExportRequest, IndexStatusRequest, LifecycleState, PublicManagementObservation, ScoringChange, ScoringPanelState } from '../management/pageState';
 
 const ui = presentationComponents<JSX.Element>(h);
 
@@ -102,7 +102,7 @@ type WorkspaceWire = ScoringPanelState & {
 type WorkspaceMessage = { type: 'workspace'; indexIds: string[]; projectIds: string[]; reviewed: NonNullable<WorkspaceWire['workspaceRevision']> };
 type SharedState = WorkspaceWire & { screen: string; serviceInstance?: string; workspaceFolders: string[];
   focusedIndex?: string; error?: string; serviceAdmin?: { kind: string };
-  lifecycle?: { phase: string };
+  lifecycle?: LifecycleState;
   recordActivityScope?: unknown;
   recordActivityPending?: boolean;
 };
@@ -233,10 +233,20 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
   }
   if (state.screen === 'service') {
     if (!owner.isOpen() && owner.pending()) render(ui.LoadingState({ message: 'Checking the service…' }), root);
-    else render(<ServiceWorkspace editor onLifecycle={() => undefined} stopped={state.ready.service === 'stopped'}
-      lifecyclePending={state.lifecycle?.phase === 'pending' || state.lifecycle?.phase === 'preparing'}
-      startService={() => send({ type: 'service-command' })}
-      reconnect={state.serviceAdmin?.kind === 'reconnect' ? () => { owner.reset(); send({ type: 'service-reconnect' }); } : undefined} />, root);
+    else {
+      const start = state.lifecycle?.action === 'start' ? state.lifecycle : undefined;
+      render(<>
+        {start?.phase === 'pending' && ui.LoadingState({ message: 'Starting AIRK Service…' })}
+        {start?.phase === 'done' && ui.Outcome({ phase: start.failed ? 'error' : 'accepted',
+          title: start.failed ? 'Service could not start' : start.outcome,
+          status: start.failed ? start.outcome : '' },
+        start.diagnostic ? { filename: 'airk-service-start.json', value: start.diagnostic } : undefined)}
+        <ServiceWorkspace editor onLifecycle={() => undefined} stopped={state.ready.service === 'stopped'}
+          lifecyclePending={state.lifecycle?.phase === 'pending' || state.lifecycle?.phase === 'preparing'}
+          startService={() => send({ type: 'service-command' })}
+          reconnect={state.serviceAdmin?.kind === 'reconnect' ? () => { owner.reset(); send({ type: 'service-reconnect' }); } : undefined} />
+      </>, root);
+    }
     return;
   }
   if (state.screen === 'workspace') {

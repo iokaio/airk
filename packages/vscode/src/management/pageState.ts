@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ErrorLine } from '../generated/i2';
 import type { WorkbenchExportRequest } from '../generated/i3';
+import type { ServiceLifecycleAction } from '../serviceLifecycle';
 
 /** Public observations sent by the editor host to the Management renderer. */
 export interface PublicManagementObservation {
@@ -24,6 +25,13 @@ export interface ManagementReadiness {
     readonly nativeEnabled: boolean;
     readonly service: string;
 }
+
+export type LifecycleState = { readonly action: ServiceLifecycleAction } & (
+    | { readonly phase: 'preparing' | 'pending' }
+    | { readonly phase: 'review'; readonly preparation: string; readonly instance: string; readonly input: unknown }
+    | { readonly phase: 'done'; readonly outcome: string; readonly failed: boolean; readonly recover?: string;
+        readonly diagnostic?: Pick<ErrorLine, 'code' | 'message' | 'retryable'> }
+);
 
 export type ScoringSetting = 'search' | 'screen-context';
 export type ScoringChange = {

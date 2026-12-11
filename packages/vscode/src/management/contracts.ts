@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { parseAgentManagementMessage } from '../airkctl/agents/management';
-import type { PublicManagementObservation, ScoringChange, ScoringPanelState } from './pageState';
-export type { ManagementReadiness, ScoringChange, ScoringSetting } from './pageState';
+import type { LifecycleState, PublicManagementObservation, ScoringChange, ScoringPanelState } from './pageState';
+export type { LifecycleState, ManagementReadiness, ScoringChange, ScoringSetting } from './pageState';
 import { nativeScoringStatus } from '../scoringPresentation';
 import type { WorkbenchScoringStatus } from '../generated/i3';
 import type { Operation } from '../adminUiContract';
@@ -9,7 +9,6 @@ import type { ServiceLifecycleAction } from '../serviceLifecycle';
 
 export const MANAGEMENT_VIEW_ID = 'airk.management.v2';
 export const MAX_MANAGEMENT_COPY_BYTES = 1024 * 1024;
-export const MAX_MANAGEMENT_MESSAGE_BYTES = 64 * 1024;
 
 export const MANAGEMENT_SCREENS = [
     { id: 'indexes', title: 'Indexes and sources', description: 'Manage the folders AIRK can search.' },
@@ -40,14 +39,6 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly O
     records: [], scoring: [],
 };
 
-export const MUTATING_OPERATIONS = new Set<Operation>([
-    'indexes.watch', 'indexes.configure', 'jobs.enqueue',
-    'service.configure_resources', 'indexes.pause', 'catalog.preview', 'catalog.apply', 'catalog.index_setup_draft', 'catalog.index_setup_apply',
-    'catalog.source_draft', 'catalog.source_resolve',
-    'catalog.policy_resume', 'jobs.retry', 'jobs.cancel', 'service.stop', 'service.restart', 'storage.purge_plan', 'storage.purge',
-    'recovery.plan_create', 'service.login_startup_install', 'service.login_startup_uninstall', 'agents.settings_apply',
-]);
-
 export interface ResultSignals {
     readonly readiness: string[];
     readonly coverage: string[];
@@ -74,11 +65,6 @@ export interface IndexFocus {
 }
 export type ReviewedLifecycleAction = Exclude<ServiceLifecycleAction, 'start'>;
 
-export type LifecycleState = { readonly action: ServiceLifecycleAction } & (
-    | { readonly phase: 'preparing' | 'pending' }
-    | { readonly phase: 'review'; readonly preparation: string; readonly instance: string; readonly input: unknown }
-    | { readonly phase: 'done'; readonly outcome: string; readonly failed: boolean; readonly recover?: string }
-);
 
 export function lifecycleReply(observation: NativeObservation, action: ReviewedLifecycleAction, instance?: string):
     { kind: 'prepared'; handle: string } | { kind: 'accepted' } | { kind: 'refused' } | { kind: 'unknown' } {
@@ -139,7 +125,6 @@ export type ManagementMessage =
     | { readonly type: 'ready' }
     | { readonly type: 'screen'; readonly screen: ManagementScreen }
     | { readonly type: 'refresh' }
-    | { readonly type: 'native'; readonly operation: Operation; readonly body: unknown }
     | { readonly type: 'workspace'; readonly indexIds: readonly string[]; readonly projectIds: readonly string[]; readonly reviewed: ReviewedWorkspace }
     | { readonly type: 'record-settings'; readonly recordClass: string; readonly expectedRevision: string; readonly capture?: string; readonly retention?: string }
     | { readonly type: 'record-disclosure'; readonly enabled: boolean }
@@ -160,7 +145,6 @@ export function screenOf(value: unknown): ManagementScreen | undefined {
     return typeof value === 'string' && MANAGEMENT_SCREENS.some(screen => screen.id === value) ? value as ManagementScreen : undefined;
 }
 const rec = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-const jsonBytes = (value: unknown): number => { try { return Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8'); } catch { return MAX_MANAGEMENT_MESSAGE_BYTES + 1; } };
 export function parseManagementMessage(value: unknown): ManagementMessage | undefined {
     const row = rec(value);
     if (!row) return undefined;
@@ -173,17 +157,12 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
         return { type: 'run-activity', session: row.session, ...(typeof row.cursor === 'string' ? { cursor: row.cursor } : {}),
             ...(typeof row.index === 'string' ? { index: row.index } : {}) };
     }
-    if (!Object.keys(row).every(key => ['type', 'screen', 'operation', 'body', 'indexIds', 'projectIds', 'client', 'project',
+    if (!Object.keys(row).every(key => ['type', 'screen', 'indexIds', 'projectIds', 'client', 'project',
         'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'selected', 'setting', 'action', 'profileSha256', 'format', 'reviewed'].includes(key))) return undefined;
     if (row.type === 'focus.resume' || row.type === 'focus.reindex' || row.type === 'focus.return')
         return Object.keys(row).length === 1 ? {type:row.type} : undefined;
     if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'service-reconnect' || row.type === 'open-guides' || row.type === 'open-workbench' || row.type === 'open-folder' || row.type === 'feedback' || row.type === 'recipes') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
-    if (row.type === 'native') {
-        const operation = typeof row.operation === 'string' ? row.operation : '';
-        if (!operation || jsonBytes(row.body) > MAX_MANAGEMENT_MESSAGE_BYTES) return undefined;
-        return { type: 'native', operation: operation as Operation, body: row.body };
-    }
     if (row.type === 'catalog-watch-status') return Object.keys(row).length === 2 && typeof row.project === 'string' && /^[0-9a-f]{64}$/.test(row.project)
         ? { type: row.type, project: row.project } : undefined;
     if (row.type === 'workspace') {

@@ -53,8 +53,9 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
   }
   const page = 'document.querySelector("#shared-management")';
   const captureDirectory = process.env.AIRK_MANAGEMENT_CAPTURE_DIR;
+  const captureScenes = process.env.AIRK_MANAGEMENT_CAPTURE_SCENES?.split(',');
   async function captureScoring(scene) {
-    if (!captureDirectory) return;
+    if (!captureDirectory || (captureScenes && !captureScenes.includes(scene))) return;
     assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").textContent'), 'Local scoring status');
     t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory: captureDirectory, scene }) }));
   }
@@ -249,7 +250,8 @@ window.adminReply = function(message) {
       return !!other && getComputedStyle(button).backgroundColor !== getComputedStyle(other).backgroundColor;
     })`), true, 'the selected view must remain visually distinct without focus');
     const directory = process.env.AIRK_MANAGEMENT_CAPTURE_DIR;
-    if (directory) t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory, scene }) }));
+    const scenes = process.env.AIRK_MANAGEMENT_CAPTURE_SCENES?.split(',');
+    if (directory && (!scenes || scenes.includes(scene))) t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory, scene }) }));
   }
 
   await browser.evaluate('window.managementFixture.empty = true');
@@ -360,6 +362,28 @@ window.adminReply = function(message) {
   await click('Verification');
   await contains('Verification and recovery');
   await capture('editor-service-verification');
+  const stopped = { ...baseline.ready, service: 'stopped' };
+  await show('service', { ready: stopped, serviceInstance: undefined });
+  await click('Service');
+  await contains('The service has stopped.');
+  await capture('editor-service-stopped');
+  await click('Start AIRK Service');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'service-command' });
+  await show('service', { ready: stopped, serviceInstance: undefined, lifecycle: { phase: 'pending', action: 'start' } });
+  await contains('Starting AIRK Service…');
+  await capture('editor-service-starting');
+  await show('service', { lifecycle: { phase: 'done', action: 'start', failed: false, outcome: 'Start AIRK Service accepted.' } });
+  await contains('Start AIRK Service accepted.');
+  await contains('The service is running.');
+  await capture('editor-service-start-accepted');
+  const startError = { code: 'service_start_refused', retryable: false, message: 'The fixture refused startup.' };
+  await show('service', { ready: stopped, serviceInstance: undefined, lifecycle: { phase: 'done', action: 'start', failed: true,
+    outcome: 'AIRK could not start the service. Check the service status before trying again.', diagnostic: startError } });
+  await contains('Service could not start');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("service_start_refused")'), false);
+  assert.equal(await browser.evaluate(panel + '.querySelector(".airk-outcome details").open'), false);
+  assert.deepEqual(JSON.parse(await browser.evaluate(panel + '.querySelector(".airk-outcome pre").textContent')), startError);
+  await capture('editor-service-start-failed');
   await show('agents', { observations: [
     observation('agents.list', { entries: [{ agent: 'codex', status: null }] }),
     observation('workbench.clients', { clients: [{ adapter_id: 'codex', available: true, status_label: null }] }),
