@@ -46,7 +46,41 @@ const screenshots = await captureFixturePage(browser, {
 });
 ```
 
-The helper returns four PNG paths. It selects Dark and Light through the page's appearance control and captures each at 1280 × 800 and 1520 × 1000. Use a fresh output folder or unique scene name for each capture. The helper restores the original appearance and clears its viewport override. The fixture owner closes the browser, checks its profile teardown and audits the output paths before sharing them. These screenshots show fixture renderings.
+The helper returns four PNG paths. It selects Dark and Light through the shared Dark switch and captures each at 1280 × 800 and 1520 × 1000. Capture the full page with its title bar, selected navigation and return controls visible. Use a fresh output folder or unique scene name for each capture. The helper restores the original appearance and clears its viewport override. The fixture owner closes the browser, checks its profile teardown and audits the output paths before sharing them. These screenshots show fixture renderings.
+
+### Control inventory
+
+Set `AIRK_UI_REVIEW_CONTROL_INVENTORY=1` when running the existing private headless capture tests to retain a `<scene>-controls.json` sidecar beside the PNGs. It lists the rendered controls, selector choices, table and summary fields, and status messages, with their page and local section. Compare those observations against the source handler and the separately exercised private service. An inventory shows which controls the fixture rendered. It makes no service verification claim.
+
+### Browser Admin against a private service
+
+`browser-admin-controls.mjs` exercises the current Admin shell against the native response on the real fixture origin. It verifies the two fixture images against the shared `SHA256SUMS`, compares the native CLI bookmark with the fixture's authenticated entry, and records observed API replies and rendered controls in `admin-overview-controls.json`. The private browser uses the original service's admitted shell and asset URLs, their response security headers, and the current source's bundled bytes and integrity attributes. API requests and responses stay on the original transport.
+
+Use the warmed Windows `combined_reads` runner and the verified local copies of the shared binaries. Set `TEMP` and `TMP` to the fresh owner-checked `browser-admin-<timestamp>` child of the approved checkout's external `-source-scratch` sibling. Keep the receipt directory under the current worktree's private `temp`, outside the disposable fixture. Set the following environment variables in the guarded validation shell. The file URL must use the absolute path to this checkout.
+
+```powershell
+$env:AIRK_TEST_UI_NODE = (Get-Command node).Source
+$env:AIRK_TEST_I4_AIRKCTL = '<private copied airk.exe>'
+$env:AIRK_ADMIN_CONTROL_SHA256SUMS = '<private copied SHA256SUMS>'
+$env:AIRK_ADMIN_CONTROL_BUILD = '<shared native build commit>'
+$env:AIRK_ADMIN_CONTROL_UI_COMMIT = (git rev-parse HEAD)
+$env:AIRK_ADMIN_CONTROL_RECEIPTS = '<existing private output directory>'
+$env:NODE_OPTIONS = '--import=file:///C:/foundation-checkout/scripts/ui-review/fixture-hook.mjs'
+$env:AIRK_UI_REVIEW_DRIVER = 'C:\checkout\scripts\ui-review\browser-admin-controls.mjs'
+& $runner --exact combined_reads::ui_review::capture_ui_review --ignored --nocapture
+```
+
+The shared fixture hook selects the control journey for the native runner's `capture.mjs` callback. The Rust case still seeds the catalog, starts its own service, and shuts it down after the callback. The result measures the control journey described in the receipt. To use an already running owned fixture under worktree `temp`, call `node scripts/ui-review/browser-admin-controls.mjs` with the absolute `--fixture`, `--cli`, `--control`, `--receipt`, `--sums` paths and the `--build` commit. Supply the fixture owner's one-time entry in the process's `AIRK_UI_REVIEW_ENTRY`. The fixture owner verifies cleanup and removes the disposable data after the journey.
+
+To exercise Run activity from a recorded Send, stage the hash-verified matching `airkctl --lib` test image as `AIRK_TEST_I4_AIRKCTL`. Set `AIRK_ADMIN_CONTROL_RECORDER_SHA256` to that image’s expected hash and `AIRK_ADMIN_CONTROL_COMMAND_CLI` to the verified ordinary CLI copy used for bookmark and settings commands. The disposable I4 install must identify the recorder as its companion. Run builds that include the named saved-session picker. The driver registers its deterministic browser owner, sends and stops a single private turn, then selects the recorded index and session and checks its event rows. It checks the continuation when the service returns one.
+
+To verify additional Usage measurements, set `AIRK_ADMIN_CONTROL_USAGE_MEASUREMENTS=1` for the native runner. The driver reads the indexed fixture folder through Workbench and uses the corresponding native Usage binding. It resumes the selected disposable index, previews two fictional imports, pins their exact bytes and waits for their original jobs before reading Usage. The receipt retains the requests, native observations and rendered measurements.
+
+Set `AIRK_ADMIN_CONTROL_REACHABLE=1` to run the extended Browser Admin journeys. They compare displayed Usage measurements and export bytes, verify the named Management and Workbench destinations, inspect native Review and evidence results, and exercise the Help and session recovery paths. These journeys use only the disposable fixture. The Usage checks import fictional measurements, clear the selected fixture index’s measurements and turn its recording off. The recovery check delays only the browser’s health transport, then removes the delay and checks the live service again. Individual assertions and incomplete steps appear under `inventory.reachable` in the receipt. Set `AIRK_ADMIN_CONTROL_EMPTY_INDEXES=1` to exercise the empty Overview after retiring the fictional fixture’s indexes. The driver validates each backing folder under its disposable scratch lease and checks the whole catalog page before retiring any index.
+
+Set `AIRK_ADMIN_CONTROL_COVERAGE_FIXTURE=1` with reachable controls and Usage measurements to test populated and bounded evidence. Pass the verified Windows SID from the guarded shell as `AIRK_UI_REVIEW_EXPECTED_SID`. The driver audits a new fictional source tree under the disposable fixture’s selected index, queues its native scan, narrows the map and test read budgets through the revision-checked settings owner, and compares the browser’s results and warnings with the actual native response.
+
+Run `node scripts/ui-review/browser-control-report.mjs --inventory <capture-directory> --output <new-private-report> --native <native-receipt> --journey <reachable-receipt>` to join the observed controls to their source and validation evidence. Repeat `--journey` to include evidence from multiple private runs. The report joins capture sidecars to the numbered gallery under `temp/ui-admin` and gives a separate total for controls seen only on fixture routes. Unverified controls remain visible in the reachable table.
 
 ## Public display paths
 

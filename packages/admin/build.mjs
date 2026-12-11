@@ -68,7 +68,7 @@ async function bundle() {
   const js = await esbuild.build({
     entryPoints: [join(here, 'src', 'main.tsx')],
     bundle: true,
-    format: 'esm',
+    format: 'iife',
     platform: 'browser',
     target: ['es2022'],
     supported: JAVASCRIPT_SUPPORTED,

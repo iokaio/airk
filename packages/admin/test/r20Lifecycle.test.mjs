@@ -7,12 +7,10 @@ globalThis.window = { sessionStorage: { getItem: key => preparationStorage.get(k
   setItem: (key, value) => preparationStorage.set(key, value), removeItem: key => preparationStorage.delete(key) } };
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
-import { readFile } from 'node:fs/promises';
 const src = fileURLToPath(new URL('../src/', import.meta.url));
-const bundle = await build({ stdin: { contents: `export {Service} from './pages';export {Signed} from './app';`, resolveDir: src }, bundle: true,
+const bundle = await build({ stdin: { contents: `export {Service} from './pages';`, resolveDir: src }, bundle: true,
   write: false, platform: 'node', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact',
   plugins: [{ name: 'lifecycle-host', setup(plugin) {
-    plugin.onLoad({filter:/app\.tsx$/},async args=>({contents:await readFile(args.path,'utf8')+'\nexport {Signed};',loader:'tsx'}));
     plugin.onResolve({ filter: /^preact\/hooks$/ }, () => ({ path: 'hooks', namespace: 'lifecycle' }));
     plugin.onLoad({ filter: /^hooks$/, namespace: 'lifecycle' }, () => ({ contents: `
       export function useState(initial){const h=globalThis.__lifecycleHooks,i=h.cursor++;if(!(i in h.slots))h.slots[i]=typeof initial==='function'?initial():initial;
@@ -42,7 +40,9 @@ async function settle(hooks) {
   while (hooks.slots.some(slot => slot?.phase === 'pending') && Date.now() < deadline) await new Promise(resolve => setImmediate(resolve));
   assert.equal(hooks.slots.some(slot => slot?.phase === 'pending'), false);
 }
-test('restart guidance explains the local start before confirmation and after native acceptance',()=>{
+// The removed Signed export rendered a standalone gate. Production browser recovery tests
+// exercise post-dispatch guidance inside the Management shell.
+test('restart guidance explains the local start before confirmation',()=>{
   globalThis.__lifecycleSession={csrf:'private-fixture',serviceInstance:'fixture'};
   const mounted=host(),editor=host(true);
   try {
@@ -55,11 +55,6 @@ test('restart guidance explains the local start before confirmation and after na
     assert.doesNotMatch(editorGuidance,/airk open/);
     const control=nodes(tree).find(node=>node.props?.phrase==='restart service');
     assert.equal(control.props.action,'Stop for restart');
-    const after=text(actual.Signed({gate:{kind:'restarted'}})).replace(/\s+/g,' ');
-    assert.match(after,/accepted stop for restart/);
-    assert.match(after,/airk service start locally and reload this bookmark/);
-    assert.match(after,/If the endpoint changed, run airk open/);
-    assert.doesNotMatch(after,/When it is back|service is restarting/);
   }finally{mounted.close();editor.close();}
 });
 

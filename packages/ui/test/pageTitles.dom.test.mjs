@@ -10,7 +10,7 @@ import {browserAvailable,browserHarness} from './browserHarness.mjs';
 const {build}=createRequire(new URL('../../vscode/package.json',import.meta.url))('esbuild');
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 
-test('all eleven Admin destinations expose their exact independent rail label as one visible page heading',
+test('all eleven Admin destinations show their independently expected rail label and one visible page heading',
  {skip:browserAvailable?false:'Chromium unavailable.'},async t=>{
  const bundle=await build({stdin:{resolveDir:`${root}/packages/admin/src`,sourcefile:'page-titles-observation.tsx',contents:`
   import {h,render} from 'preact';import {App} from './app';import {adoptBrowserSpace} from './session';
@@ -24,18 +24,21 @@ test('all eleven Admin destinations expose their exact independent rail label as
   await browser.observed(`document.readyState==='complete'`);await browser.evaluate(bundle.outputFiles[0].text);
   await browser.observed(`document.querySelector('nav[aria-label="AIRK main navigation"]')`);
   // Deliberately independent of MAIN_DESTINATIONS and production title lookup.
-  const titles=['Overview','Search','Indexes','Activity','Agents','Service','Code','Documents','Evidence','Review','Help'];
-  for(const title of titles){
-   await browser.evaluate(`document.querySelector('nav button[aria-label="${title}"]').click()`);
-   await browser.observed(`document.querySelector('nav [aria-current="page"]')?.getAttribute('aria-label')===${JSON.stringify(title)}`);
-   const headings=await browser.evaluate(`[...document.querySelectorAll('main h1,main h2')].filter(e=>e.getClientRects().length).map(e=>e.textContent)`);
-   assert.equal(headings.filter(text=>text===title).length,1,title+' must have one matching visible heading');
+  const pages=[['Overview','Overview'],['Search','Search'],['Indexes and sources','Indexes and sources'],
+   ['Jobs and logs','Jobs and logs'],['Agents','Agents'],['Service and recovery','Service and recovery'],
+   ['Code','Code'],['Documents','Documents'],['Evidence','Evidence'],['Review','Review'],['Help','Search Help']];
+  const headings = `[...document.querySelectorAll('main h1')].filter(e=>e.getClientRects().length).map(e=>e.textContent)`;
+  for(const [label,title] of pages){
+   await browser.evaluate(`document.querySelector('nav button[aria-label="${label}"]').click()`);
+   await browser.observed(`document.querySelector('nav [aria-current="page"]')?.getAttribute('aria-label')===${JSON.stringify(label)}`);
+   await browser.observed(`(${headings}).includes(${JSON.stringify(title)})`);
+   assert.deepEqual(await browser.evaluate(headings),[title]);
   }
   // Grouped service/activity routes retain the main destination title.
   for(const [route,title]of [['storage','Storage'],['recovery','Recovery'],['logs','Logs'],['usage','Usage']]){
    await browser.evaluate(`location.hash=${JSON.stringify(route)}`);
-   await browser.observed(`document.querySelector('main > h1')?.textContent===${JSON.stringify(title)}`);
-   assert.equal(await browser.evaluate(`document.querySelectorAll('main > h1').length`),1);
+   await browser.observed(`(${headings}).includes(${JSON.stringify(title)})`);
+   assert.deepEqual(await browser.evaluate(headings),[title]);
   }
  }finally{try{await browser?.close();}finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));t.diagnostic(JSON.stringify({browser_ownership:browser?.observation}));}}
 });

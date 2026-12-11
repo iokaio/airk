@@ -30,7 +30,7 @@ const screenshot = async (browser, origin, scene) => {
 const css = (await build({ ...options, entryPoints: ['src/browser.css'] })).outputFiles[0].contents;
 
 async function productionBrowserFixture(exchange) {
-  const script = (await build({ ...options, entryPoints: ['src/main.tsx'], platform: 'browser', format: 'esm' })).outputFiles[0].contents;
+  const script = (await build({ ...options, entryPoints: ['src/main.tsx'], platform: 'browser', format: 'iife' })).outputFiles[0].contents;
   const digest = bytes => 'sha256-' + createHash('sha256').update(bytes).digest('base64');
   const html = (await readFile(new URL('../src/index.html', import.meta.url), 'utf8'))
     .replace('{{APP_CSS}}', '/admin/assets/foundation.css').replace('{{APP_CSS_SRI}}', digest(css))
@@ -57,8 +57,16 @@ test('the production browser app defaults dark and retains its appearance across
     await browser.evaluate(appearance + '.click()');
     await browser.observed(light);
     assert.equal(await browser.evaluate('localStorage.getItem("airk.appearance")'), 'light');
+    await browser.call('Page.addScriptToEvaluateOnNewDocument', { source: `
+      document.addEventListener('DOMContentLoaded', () => {
+        const toggle = document.querySelector('.airk-appearance-toggle');
+        window.firstAppearance = [document.body.dataset.airkAppearance, toggle?.getAttribute('aria-checked'),
+          !!document.querySelector('nav[aria-label="AIRK main navigation"]')];
+      }, { once: true, capture: true });
+    ` });
     await browser.call('Page.reload');
-    await browser.observed(light + ' && ' + checked('light'));
+    await browser.observed(light + ' && ' + checked('light') + ' && Array.isArray(window.firstAppearance)');
+    assert.deepEqual(await browser.evaluate('window.firstAppearance'), ['light', 'false', true]);
     await go('/admin/spaces/service/manage/overview');
     await browser.observed(light + ' && ' + label('AIRK Management'));
     const cardColor = 'getComputedStyle(document.querySelector(".admin-console main .panel")).backgroundColor';
@@ -138,7 +146,7 @@ test('the production Index Library keeps navigation through setup outcomes and t
     };
     const toLibrary = async () => {
       await browser.call('Page.navigate', { url: indexPath });
-      await browser.observed('document.querySelector("main h1")?.textContent === "Index library" && '
+      await browser.observed('document.querySelector("main h1")?.textContent === "Indexes and sources" && '
         + overview + '?.checkVisibility() && document.querySelector("main")?.innerText.includes("No indexes yet.")');
     };
     const captureState = async (scene, target) => {
@@ -156,7 +164,7 @@ test('the production Index Library keeps navigation through setup outcomes and t
       await browser.observed('location.pathname.endsWith("/manage/overview") && ' + overview + '?.getAttribute("aria-current") === "page"');
     };
     const resumeSetup = async () => {
-      await browser.evaluate('document.querySelector("nav button[aria-label=Indexes]").click()');
+      await browser.evaluate('document.querySelector(\'nav button[aria-label="Indexes and sources"]\').click()');
       await browser.observed('location.pathname.endsWith("/manage/index-library")');
     };
 

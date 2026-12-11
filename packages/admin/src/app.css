@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 @import './workbenchSearch.css';
+@import '../../ui/src/density.css';
 
 /* AIRK admin shell. --airk-* tokens (split §10.4); no external assets. */
 :root {

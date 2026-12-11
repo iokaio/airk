@@ -11,7 +11,7 @@ const src = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
 let instance = 0;
 async function actual(bootstrap = false) {
   const result = await build({
-    stdin: { contents: bootstrap ? `export * from './main';` : `export * from './api'; export * from './session'; export { useCall } from './render';`,
+    stdin: { contents: bootstrap ? `export * from './main'; export {currentSession} from './session';` : `export * from './api'; export * from './session'; export { useCall } from './render';`,
       resolveDir: src, sourcefile: `r20-${instance++}.ts` },
     bundle: true, write: false, format: 'esm', platform: 'node', target: 'node24', jsx: 'automatic', jsxImportSource: 'preact',
     plugins: [{ name: 'r20-host', setup(plugin) {
@@ -19,6 +19,7 @@ async function actual(bootstrap = false) {
       plugin.onLoad({ filter: /^hooks$/, namespace: 'r20' }, () => ({ contents: `
         export function useState(initial){const h=globalThis.__r20Hooks,i=h.cursor++;h.slots[i]??=initial;return[h.slots[i],v=>{h.slots[i]=v;}];}
         export function useRef(initial){const h=globalThis.__r20Hooks,i=h.cursor++;return h.slots[i]??={current:initial};}
+        export function useEffect(){}
 
       ` }));
       if (bootstrap) {
@@ -33,7 +34,7 @@ async function actual(bootstrap = false) {
           'export const Fragment=Symbol("Fragment"); export function h(type,props,...children){return {type,props:{...props,children}};} export function render(tree,root){globalThis.__r20Render(tree,root);}',
         }));
         plugin.onLoad({ filter: /main\.tsx$/ }, async args => ({
-          contents: (await readFile(args.path, 'utf8')).replace('void start()', 'export const boot = start()'), loader: 'tsx', resolveDir: src,
+          contents: (await readFile(args.path, 'utf8')).replace('} else void mount();', '}\nexport const boot = mount();'), loader: 'tsx', resolveDir: src,
         }));
       }
     } }],
@@ -115,8 +116,9 @@ test('a direct service bookmark loads its shell even when Health does not answer
     globalThis.fetch = async (path, options) => { requests.push([path, options]); return brokenBody(503); };
     const module = await actual(true);
     await module.boot;
-    assert.equal(host.rendered.length, 1);
-    assert.equal(host.rendered[0].props.browserView, 'overview');
+    assert.deepEqual(host.rendered.map(tree => [tree.props.browserView, tree.props.initialGate.kind]),
+      [['overview', 'opening'], ['overview', 'service-unreachable']]);
+    assert.equal(module.currentSession(), null);
     assert.equal(requests.length, 1);
     assert.equal(requests[0][0], '/admin/api/v1/call/service.health');
     assert.equal(requests[0][1].credentials, 'same-origin');
@@ -187,7 +189,7 @@ test('an unclean bookmark fails before request dispatch if history cannot be rep
     const module = await actual(true);
     await module.boot;
     assert.equal(calls, 0);
-    assert.match(JSON.stringify(host.rendered[0]), /Could not open this page/);
+    assert.deepEqual(host.rendered[0].props, { browserView: 'overview', initialGate: { kind: 'startup-error' } });
     assert.doesNotMatch(JSON.stringify(host.rendered[0]), /private-fragment|private-history-diagnostic/);
   } finally { host.close(); }
 });
