@@ -64,6 +64,49 @@ With the same paired CLI, run the I4 test named console_refuses_stale_passages_a
 
 The `console_and_cli_share_clipped_citation_ranges` I4 case uses `search_parity.py` to capture one real console Search response. It indexes 16 deterministic passages in a private project and compares the full native response from the console and the ordinary CLI. It also checks each retained line range against the fixture source. Select it with Nextest and set `AIRK_TEST_I4_CONSOLE` to the debug `i4_console.exe` and `AIRK_TEST_UI_PYTHON` to the Python runtime with pywin32. The `project_record_browsing_preserves_pages_across_native_transports` case reuses that driver with an explicit project and two index IDs. For its Windows console lane, point `AIRK_ISOLATED_FIXTURE_CLIENT` at the debug `i4_console.exe`. The driver issues `/records --limit 3` and retains the native JSON reply for comparison with CLI and framed I2. The filtered check uses `--continue-records` to submit the console's own cursor with the original options in the same session and retain both native replies.
 
+## Help controls with a private service
+
+Use the browser entry from an isolated AIRK instance with a fictional project
+in its catalog. Pass the one-use loopback entry URL in
+`AIRK_HELP_TEST_ENTER_URL`, then run
+`node --test scripts/ui-review/help-control-journey.mjs` with the suite's
+private headless browser. The authenticated browser reads release guides
+and the project catalog from the running service. The test compares those
+replies with rendered titles, counts and guide content. The offline case
+interrupts the browser connection, checks the installed guides, and then
+reconnects to exercise Retry. Choosing the report project stops at the
+project's Help page. Set `AIRK_HELP_SESSION_GATE=1` on a branch with the
+Browser Admin session gate to verify the expired-session Help and Overview
+return. This test clears the disposable browser's cookies and checks the
+real service's authentication refusal before opening the installed guides.
+
+The matching `combined_reads` binary can provision the private I4 service
+through its ignored `combined_reads::ui_review::capture_ui_review` case.
+Use an approved scratch parent outside the checkout for `TEMP` and `TMP`.
+Set `AIRK_HELP_FIXTURE_PARENT` to that disposable parent and
+`AIRK_HELP_RUN_RECEIPTS` to an empty directory under `temp/help`.
+Set `AIRK_PRIVATE_CENSUS_BASE` to the same scratch child. Run the callback
+Node process with the `fixture-hook.mjs` preloader via `NODE_OPTIONS` and
+set `AIRK_UI_REVIEW_DRIVER` to the absolute path of `help-fixture-entry.mjs`.
+The preloader selects the Help tests only for this callback. It compares the two fixture
+executables against the verified copies in `temp/help/shared-bin`, then
+records the fixture paths, image digests and elapsed time. The callback
+uses the ordinary Admin asset emitter in the receipt directory and serves
+only those static files through browser CDP at the fixture's origin. It
+records the asset hashes and keeps the original document security headers,
+native responses and authentication. Without `AIRK_HELP_BROWSER_ASSETS`,
+the browser driver uses the sealed assets from the service directly. Set
+`AIRK_HELP_PYTHON` to the verified Python executable with pywin32.
+The default mode runs the headless browser and hidden Win32 console.
+The editor mode requires `AIRK_HELP_FIXTURE_MODE=editor`,
+`AIRK_HELP_CODE` and an assigned visible window slot. It copies the
+compiled editor code into a private development extension and binds the
+production Help panel to the fixture CLI's framed session. Set
+`AIRK_HELP_EDITOR_HANDOFFS=1` to open one fresh, empty editor window
+with default Workspace Trust. The driver opens the native trust manager
+from the Workspace Trust guide, returns to Help, then checks that Report
+a problem opens an empty feedback draft with submission disabled.
+
 ## Workbench web role boards
 
 The ignored capture_graphical_role_boards I4 test seeds the maintained role workspace and registers the local deterministic Claude Code and Codex fixture helpers. capture-parity.mjs opens the project routes in Edge and selects activities, sources, context and previews through the running application. AIRK_UI_REVIEW_BOARDS optionally selects comma-separated board numbers for a focused run. parity_pair.py puts the public observation beside the accepted PNG. Run audit.ps1 with -Boards on the capture batch before copying a pair.
