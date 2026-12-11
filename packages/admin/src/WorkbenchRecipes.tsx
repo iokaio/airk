@@ -28,7 +28,7 @@ export function WorkbenchRecipes({ project, query }: { project: KnownSpace; quer
   const member = selected?.roster === roster ? members.find(member => member.id === selected.id) : undefined;
   const index = member?.id ?? '';
   return <section aria-label="Saved searches and workflow guides">
-    <label>Folder for saved searches and guides
+    <label class="wb-recipe-folder">Folder for saved searches and guides
       <select value={index} onChange={event => select({ roster, id: event.currentTarget.value })}>
         <option value="">Choose a folder</option>
         {members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
@@ -274,12 +274,12 @@ function Recipes({ project, index, query }: { project: KnownSpace; index: string
       </fieldset>
     </details>
     <details>
-      <summary>Saved searches and plans</summary>
+      <summary>Saved searches and guides</summary>
       <fieldset disabled={loading}>
-        <label>Record name<input value={title} maxLength={256} onInput={event => setTitle(event.currentTarget.value)} /></label>
+        <div class="wb-recipe-fields"><label>Record name<input value={title} maxLength={256} onInput={event => setTitle(event.currentTarget.value)} /></label>
         <label>Search query<input value={searchInput} onInput={event => setSearchInput(event.currentTarget.value)} /></label>
         <label>Search within folder<input value={searchFolder} onInput={event => setSearchFolder(event.currentTarget.value)} /></label>
-        <label>Skip folder<input value={omitFolder} onInput={event => setOmitFolder(event.currentTarget.value)} /></label>
+        <label>Skip folder<input value={omitFolder} onInput={event => setOmitFolder(event.currentTarget.value)} /></label></div>
         <button type="button" disabled={!query.trim()} onClick={() => setSearchInput(query)}>Use current search text</button>
         <button type="button" disabled={!title.trim() || !searchInput.trim()} onClick={() => void act(async () => {
           const inputs: SavedQueryInputs = { query: searchInput.trim(),
@@ -330,7 +330,7 @@ function Recipes({ project, index, query }: { project: KnownSpace; index: string
               const checked = event.currentTarget.checked;
               setTransfer(undefined);
               setTransferClasses(previous => checked ? [...previous, kind] : previous.filter(value => value !== kind));
-            }} />{kind === 'saved_query' ? 'Saved queries' : 'Reusable read plans'}</label>)}
+            }} />{kind === 'saved_query' ? 'Saved searches' : 'Workflow guides'}</label>)}
           <button type="button" disabled={!transferClasses.length} onClick={() => void act(async () => {
             const result = await mutate({ operation: 'export_classes', classes: [...transferClasses] });
             download(result, 'airk-recipe-classes');

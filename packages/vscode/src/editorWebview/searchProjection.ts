@@ -4,7 +4,7 @@ import { absoluteRoot, array, fields, outlineHeadings, passageTitle, publication
 export { codeCoverageReasons, nativeCodeLocation, publicationNotice, searchCoverageReason, workerStartRefusal } from '../../../ui/src/workbench/search';
 export { appendEvent, emptyTranscript } from '../../../ui/src/workbench/turnTranscript';
 export { turnActivityPage } from '../../../ui/src/workbench/turnActivity';
-export { confirmedDisposition } from '../../../ui/src/workbench/disposition';
+export { confirmedDisposition, dispositionLabels } from '../../../ui/src/workbench/disposition';
 import type { PassageIndex, ReadOutline } from '../workbench/searchProjection';
 import type { SearchLocation, SearchState } from '../workbench/contracts';
 import { createNameResolver } from '../../../ui/src/nameResolver';

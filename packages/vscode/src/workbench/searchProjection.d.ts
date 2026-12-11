@@ -14,6 +14,7 @@ export const emptyTranscript: OwnerTranscript;
 export function appendEvent(transcript:OwnerTranscript, event:WorkbenchOwnerEvent): OwnerTranscript;
 export function turnActivityPage(turn:WorkbenchTurnSnapshot, page:unknown):ActivityProjection;
 import type { ProjectDispositionOutcome, ProjectDispositionRequest } from '../generated/i2';
+export const dispositionLabels: Record<Extract<ProjectDispositionRequest['request'], { action: 'save' }>['disposition'], string>;
 export function confirmedDisposition(project: string, request: ProjectDispositionRequest, result: ProjectDispositionOutcome): ProjectDispositionOutcome;
 import type { IndexedRoot, SearchState } from './contracts';
 

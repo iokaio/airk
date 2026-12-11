@@ -172,8 +172,9 @@ test('browser Workbench renders indexed passages while their optional outlines a
       const member = data.members[0].result.structuredContent;
       member.scope_observation.members[0].source_root_ids = [index.rootId];
       member.scope_observation.members[0].memberships = [{ project_id: project }];
+      const queryText = request.method.tools_call.arguments.query;
       const original = member.hits[0];
-      member.hits = ['First', 'Second', 'Third'].map(label => ({...original, text:query+' '+label}));
+      member.hits = queryText === 'no matching passage' ? [] : ['First', 'Second', 'Third'].map(label => ({...original, text:query+' '+label}));
       data.members[0].result.content = [{ type: 'text', text: JSON.stringify(member) }];
       data.ranking = member.hits.map((_, offset) => ({ index_id:index.id, result_pointer:'/members/0/result/structuredContent/hits/'+offset,
         origin:{index_id:index.id,project_ids:[project],source_root_id:index.rootId,
@@ -181,7 +182,10 @@ test('browser Workbench renders indexed passages while their optional outlines a
       result.result._meta = {'airk.workbench.search-scoring/1':{state:'scored',scope:data.selection.selection,
         availability:'verified',profile_sha256:'09'.repeat(32),ordinary_count:3,eligible_count:3,
         scored:[{ordinary_rank:2,score:0.9,scored_passage_tokens:30},{ordinary_rank:1,score:0.6}]}};
+      if (!member.hits.length) delete result.result._meta;
       result.result.content = [{ type: 'text', text: JSON.stringify(data) }];
+      if (queryText === 'read unavailable') result = { status: 'tool_result', result: { isError: true,
+        structuredContent: { error: { code: 'workbench_search_unavailable' } } } };
     } else if (tool === 'airk_outline') {
       requestedOutline.resolve(request);
       await releaseOutline.promise;
@@ -246,6 +250,18 @@ test('browser Workbench renders indexed passages while their optional outlines a
     await browser.observed('document.querySelector(".wk-source .wk-source-actions button")?.disabled===false');
   }
   await captureReview(t, browser, origin, 'search');
+  const search = async text => {
+    await browser.evaluate('{const query=document.querySelector("#wb-query");query.value='+ JSON.stringify(text) +
+      ';query.dispatchEvent(new Event("input",{bubbles:true}));}');
+    await browser.evaluate('document.querySelector("#wb-query").form.requestSubmit()');
+  };
+  await search('no matching passage');
+  await browser.observed('document.querySelector(".wb-search [role=status]")?.innerText.includes("No matches in 1 folder searched")');
+  await captureReview(t, browser, origin, 'search-empty');
+  await search('read unavailable');
+  await browser.observed('document.querySelector(".wb-search [role=alert]")?.innerText.includes("AIRK could not")');
+  assert.ok(!(await browser.evaluate('document.querySelector(".wk-main").innerText')).includes('workbench_search_unavailable'));
+  await captureReview(t, browser, origin, 'search-error');
   missingProject = true;
   await browser.call('Page.navigate', { url: origin + path });
   await browser.observed(breadcrumb + ' === "Workspace unavailable"');
@@ -294,7 +310,7 @@ test('browser Workbench retains search through explicit indexing, opens the inde
       status: 'tool_result', result: { isError: false, structuredContent: {
         scope_identity: scopeIdentity, items: [{
           id: '31'.repeat(16), index_id: indexes[0].id, kind: 'record', class: 'review_note',
-          snapshot: 'a3'.repeat(32), title: 'Fixture review note',
+          snapshot: 'a3'.repeat(32), title: 'Payout settlement review',
           citation_omission: { citations: [{ ordinal: 1, reason: 'outside_scope' }] },
         }],
       } },
@@ -1287,6 +1303,16 @@ test('browser composer starts on Send, answers a permission on click and stops i
   const prompt = statements.split('\n').find(line => line.startsWith('6. Activate Send.')).split('`')[1];
   const source = await readFile(new URL('../../../fixtures/workbench-v2/workspace/exporter/src/csv.rs', import.meta.url), 'utf8');
   const originalExcerpt = source.split(/\r?\n/).slice(exporterLine - 1, 89).join('\n');
+  const capturing = !!process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY;
+  const clientId = capturing ? 'Harbor Code' : 'fixture-client';
+  const destination = capturing ? 'Harbor Code' : 'fixture client';
+  const attachment = JSON.stringify({ schema: 'airk.workbench.attachment/1', items: [{
+    origin: { index_id: indexes[0].id, source_root_id: indexes[0].rootId, source_relative_path: 'src/csv.rs', publication: indexes[0].publication },
+    lines: { first: exporterLine, last: 89 }, state: 'trimmed', text: exporterText,
+  }] });
+  const readyPacket = capturing ? { attachment_utf8: attachment, receipt: {
+    attachment_bytes: Buffer.byteLength(attachment), packet_sha256: createHash('sha256').update(attachment).digest('hex'),
+  } } : previewCases.ready;
   const calls = [];
   let prepared, starts = 0, streams = 0, stopped = false, corruptDigest = false, agentFailure;
   let clickId = 'a6'.repeat(16);
@@ -1319,8 +1345,8 @@ test('browser composer starts on Send, answers a permission on click and stops i
     calls.push({ operation, request, url: req.url, csrf: req.headers['x-airk-csrf'], cookie: req.headers.cookie, origin: req.headers.origin, requestHeader: req.headers['x-airk-request'], authorization: req.headers.authorization });
     const ok = result => res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, result));
     if (operation === 'workbench.capabilities') return ok({ status: 'capabilities', owner_generation: advertisedGeneration, clients: [
-      { adapter_id: 'fixture-client', adapter_version: advertisedGeneration === generation ? '1.1' : '2.0', available: true, executable: 'C:\\Fixture\\client.exe',
-        destination: 'fixture client', edit_modes: ['ask_before_editing', 'read_only'], billing: 'unknown' },
+      { adapter_id: clientId, adapter_version: advertisedGeneration === generation ? '1.1' : '2.0', available: true, executable: 'C:\\Fixture\\client.exe',
+        destination, edit_modes: ['ask_before_editing', 'read_only'], billing: 'unknown' },
       { adapter_id: 'missing-client', available: false, edit_modes: ['automatic'] },
     ] });
     if (operation === 'workbench.scope') return ok({ identity: 'fe'.repeat(32),
@@ -1328,13 +1354,13 @@ test('browser composer starts on Send, answers a permission on click and stops i
       selection: { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision } });
     if (operation === 'workbench.prepare_turn') {
       prepared = request;
-      const frozen = request.draft.context_enabled ? previewCases.ready : previewCases.empty;
+      const frozen = request.draft.context_enabled ? readyPacket : previewCases.empty;
       const oversized = request.draft.evidence.find(row => row.pinned && row.edit?.replace?.length > 4096);
       const omissions = request.draft.evidence.filter(row => row.removed)
         .map(row => ({ item_id: row.id, reason: 'user_removed', secret_rule: null }));
       return ok({
         owner_generation: generation, click_id: oversized ? null : clickId,
-        binding: { adapter_id: 'fixture-client', adapter_version: '1.1', destination: 'fixture client',
+        binding: { adapter_id: clientId, adapter_version: '1.1', destination,
           working_directory: indexes[0].root, intended_write_folder: indexes[0].root,
           turn_kind: 'work', effective_edit_mode: 'ask_before_editing' },
         outcome: oversized ? { status: 'blocked', reason: 'oversized_pins', required_bytes: 5000,
@@ -1342,7 +1368,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
           : { status: 'ready', attachment_utf8: frozen.attachment_utf8, receipt: { packet_id: '9a'.repeat(16),
             packet_sha256: corruptDigest ? 'ab'.repeat(32) : frozen.receipt.packet_sha256, omissions,
             draft_revision: request.viewed_revision, context_enabled: request.draft.context_enabled,
-            destination: 'fixture client', attachment_bytes: frozen.receipt.attachment_bytes,
+            destination, attachment_bytes: frozen.receipt.attachment_bytes,
             attachment_budget_bytes: 4096, included_item_ids: request.draft.evidence.filter(row => !row.removed).map(row => row.id) } },
       });
     }
@@ -1422,7 +1448,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
   await browser.observed(button('Choose or refresh clients'));
   assert.equal(calls.filter(call => call.operation === 'workbench.capabilities').length, 0);
   await press('Choose or refresh clients');
-  await browser.observed('document.querySelector(".wb-compose select")?.value==="fixture-client"');
+  await browser.observed('document.querySelector(".wb-compose select")?.value===' + JSON.stringify(clientId));
   assert.equal(await browser.evaluate('location.pathname'), composePath);
   assert.ok(await browser.evaluate('document.querySelector(".wb-compose [data-help-action=include-context]").checked'));
   assert.match(await browser.evaluate('document.querySelector(".wb-compose").textContent'), /Ask before editing/);
@@ -1443,9 +1469,9 @@ test('browser composer starts on Send, answers a permission on click and stops i
   assert.equal(await browser.evaluate('document.querySelector(".wb-compose-preview .airk-technical-details").open'), false);
   await browser.evaluate('document.querySelector(".wb-compose-preview .airk-technical-details summary").click()');
   const shown = await browser.evaluate('JSON.parse(document.querySelector(".wb-compose-preview .airk-technical-details pre").textContent).outcome');
-  assert.equal(shown.attachment_utf8, previewCases.ready.attachment_utf8);
-  assert.equal(createHash('sha256').update(shown.attachment_utf8, 'utf8').digest('hex'), previewCases.ready.receipt.packet_sha256);
-  assert.equal(shown.receipt.packet_sha256, previewCases.ready.receipt.packet_sha256);
+  assert.equal(shown.attachment_utf8, readyPacket.attachment_utf8);
+  assert.equal(createHash('sha256').update(shown.attachment_utf8, 'utf8').digest('hex'), readyPacket.receipt.packet_sha256);
+  assert.equal(shown.receipt.packet_sha256, readyPacket.receipt.packet_sha256);
   assert.equal(await browser.evaluate('document.querySelector(".wb-compose-preview .airk-technical-details img")'), null);
   assert.ok(prepared.draft.skill.text.startsWith(base));
   assert.ok(prepared.draft.skill.text.includes(skill));
@@ -1508,13 +1534,14 @@ test('browser composer starts on Send, answers a permission on click and stops i
   assert.equal(prepared.draft.evidence[1].removed, true);
   assert.equal(prepared.edit_mode, 'ask_before_editing');
   const previewText = await browser.evaluate('document.querySelector(".wb-compose-preview").textContent');
-  for (const text of ['fixture client', indexes[0].root, 'Unknown', 'Omissions', 'Removed']) assert.ok(previewText.includes(text));
+  for (const text of [destination, indexes[0].root, 'Unknown', 'Omissions', 'Removed']) assert.ok(previewText.includes(text));
   const overflowing = await browser.evaluate('[...document.querySelectorAll(".wk-main *")].filter(e=>e.getBoundingClientRect().right>document.documentElement.clientWidth+1).map(e=>e.tagName+"."+e.className).slice(0,16)');
   assert.equal(await browser.evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true, JSON.stringify(overflowing));
   if (process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY) {
     await browser.call('Emulation.setEmulatedMedia', { features: [] });
     await press('Inspect packet in workspace');
     await browser.observed('document.querySelector(".wk-packet")?.innerText.includes("Working folder")');
+    await browser.evaluate('for(const row of document.querySelectorAll(".wk-composer details[open]"))row.open=false;window.scrollTo(0,0);');
     await captureReview(t, browser, origin, 'outgoing-preview');
     await press('Edit selection');
     await browser.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });

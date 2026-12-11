@@ -27,6 +27,14 @@
 .wb-records :is(form, .wb-actions, .wb-lookup) > label { display: inline-grid; gap: 2px; }
 .wb-records :is(input, select) { min-height: var(--airk-control-height); }
 
+.wb-records > h2 { font-size: var(--airk-panel-heading-size); }
+.wb-recipe-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: var(--airk-gap); }
+.wb-recipe-fields label, .wb-recipe-folder { display: grid; gap: 2px; }
+.wb-recipe-folder { width: fit-content; max-width: 100%; }
+.wb-recipe-fields input { min-width: 0; width: 100%; }
+.wb-transfer-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px var(--airk-gap); }
+.wb-transfer-facts dd { margin: 0; overflow-wrap: anywhere; }
+
 .wb-list-detail {
   display: grid;
   grid-template-columns: minmax(11rem, 1fr) minmax(0, 2fr);

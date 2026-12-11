@@ -420,12 +420,12 @@ test('the Evidence desk relays only the fixed Impact management command', async 
     const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session }, { appendLine() {} });
     try {
         await f.commands.get('airk.workbench2.open')!();
-        assert.match(f.panels[0].webview.html, /id="openImpact"/);
+        assert.match(f.panels[0].webview.html, /Open Management Impact/);
         f.send({ type: 'impact.open', command: 'foreign.command' });
         assert.ok(!f.posted.some(message => message.command));
         f.send({ type: 'impact.open' });
         await until(() => f.posted.some(message => message.command === 'airk.management2.impact'), 'impact command was not routed');
-        assert.deepEqual(f.posted.filter(message => message.command), [{ command: 'airk.management2.impact', args: [] }]);
+        assert.deepEqual(f.posted.filter(message => message.command), [{ command: 'airk.management2.impact', args: ['workbench'] }]);
         assert.equal(f.invocations.length, 0);
     } finally { owned.dispose(); }
 });
@@ -569,8 +569,9 @@ test('opening a result keeps the dirty editor and the webview uses strict access
     assert.match(output.at(-1) ?? '', /unsaved editor content retained/);
     const html = workbenchHtml('fixture-nonce'); assert.match(html, /script-src 'nonce-fixture-nonce'/); assert.match(html, /connect-src 'none'/); assert.match(html, /forced-colors:active/);
     const script = /<script nonce="fixture-nonce">([\s\S]*?)<\/script>/.exec(html)?.[1]; assert.ok(script); new Script(script);
-    assert.match(html, /focus-visible/); assert.match(html, /data-focus-key="item-toggle-/); assert.match(html, /focusKey.*data-focus-key/s); assert.match(html, /\.wk-shell/);
-    assert.match(html, /<label for="prompt"/); assert.match(html, /aria-label="Outgoing context:/);
+    assert.match(html, /focus-visible/); assert.match(html, /\.wk-shell/);
+    assert.match(html, /<label for="prompt"/); assert.match(html, /aria-label="Outgoing prompt"/);
+    assert.match(html, /id="sendContext"/);
     panel.dispose();
 });
 

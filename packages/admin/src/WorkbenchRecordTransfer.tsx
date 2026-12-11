@@ -101,7 +101,7 @@ export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): J
     {notice && <p role="status">{notice}</p>}
     {preview && (preview.rows.length ? <div class="wb-list-detail">
       <section aria-label="Available records">
-        <h3>{preview.rows.length} records available</h3>
+        <h3>{preview.rows.length === 1 ? '1 record available' : preview.rows.length + ' records available'}</h3>
         {ui.CompactList({ label: 'Records available to download', items: preview.rows.map(row => ({
           key: row.index_id + '/' + row.kind + '/' + row.id,
           content: <button type="button" disabled={busy} aria-pressed={selected === row} onClick={() => select(row)}>
@@ -111,7 +111,7 @@ export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): J
       </section>
       {selected ? <section aria-label="Review record download">
         <h3>{selected.title || label}</h3>
-        <dl><dt>Class</dt><dd>{label}</dd><dt>Source folder</dt><dd>{folder(selected)}</dd>
+        <dl class="wb-transfer-facts"><dt>Class</dt><dd>{label}</dd><dt>Source folder</dt><dd>{folder(selected)}</dd>
           <dt>Destination</dt><dd>Browser downloads</dd><dt>Records</dt><dd>1</dd>
           <dt>Citations omitted</dt><dd>{selected.withheld}{selected.withheld ? ' outside the selected folders' : ''}</dd></dl>
         <button type="button" disabled={busy} onClick={() => void run(() => download(selected, preview))}>Download record</button>

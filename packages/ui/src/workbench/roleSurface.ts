@@ -82,8 +82,8 @@ export function roleSurfaceComponents<N>(h: View<N>) {
   function OmissionRecord(omissions: unknown, items: readonly ContextItem[], rootLabel: (item: ContextItem)=>string,
       restore: (item: ContextItem)=>void) {
     const entries = Array.isArray(omissions) ? omissions.map(fields) : undefined;
-    return h('section',{class:'wk-card wk-source','aria-label':'Local omission record'},
-      h('div',{class:'wk-eyebrow'},'Local omission record'),
+    return h('section',{class:'wk-card wk-source','aria-label':'Excluded from this message'},
+      h('div',{class:'wk-eyebrow'},'Excluded from this message'),
       ...(!entries ? [h('p',null,'Omission record unavailable.')] : !entries.length ? [h('p',null,'No evidence was omitted.')] :
         entries.map((entry,i)=>{
           const item = items.find(row=>row.evidence.id===entry.item_id);

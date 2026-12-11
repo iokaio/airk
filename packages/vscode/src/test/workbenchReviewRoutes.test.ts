@@ -49,7 +49,7 @@ test('save reconstructs native citations and grant, retains the retry ID, and sh
     assert.deepEqual(f.writes[0],{selection:f.selection,index_id:index,id:record,request:{
         action:'save',author:'Editor',text:'Approved wording',disposition:'accept_wording',evidence:[{id:source,locator:{...locator,content_sha256:digest},excerpt}]}});
     assert.deepEqual(f.writes[1],f.writes[0]);
-    assert.match(notices[0],/Manuscript[\s\S]*Disposition · accept wording[\s\S]*Author · Editor[\s\S]*Approved wording[\s\S]*notes\.md/);
+    assert.match(notices[0],/Manuscript[\s\S]*Accept wording[\s\S]*Author · Editor[\s\S]*Approved wording[\s\S]*notes\.md/);
 });
 
 test('a declined confirmation, replaced scope, removed citation or changed review epoch cannot write',async()=>{

@@ -155,7 +155,7 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       const capture = await loadShell(browser, t);
       const initial = initialState();
       const state = {...initial,roots:[{ id: indexes[0].id, name: 'Survey guides', root: 'C:/Fixture/Survey guides' }],tree:{binding:'fixture',label:'Coastal Atlas',nodes:[{id:'p',kind:'project',label:'Project',
-        children:[{id:'i',kind:'index',label:'Manuscript',path:'fixture/root',status:'1 root',watchLabel:'Watch paused',coverage:'Search coverage · complete',readiness:'Readiness unavailable',children:[{id:'r',kind:'root',label:'source3',path:'fixture/root'}]}],status:'Partial · continuation unavailable',partial:true}]}};
+        children:[{id:'i',kind:'index',label:'Manuscript',path:'fixture/root',status:'1 root',watchLabel:'Watch paused',coverage:'Search coverage · complete',readiness:'Readiness unavailable',children:[{id:'r',kind:'root',label:'source3',path:'fixture/root'}]}],status:'Some items aren\u2019t shown',partial:true}]}};
       const present = async composer => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:'+
         JSON.stringify({type:'state',state:{...state,composer}})+'})); true');
       const pending={id:'payments',kind:'index',label:'Payments spec',path:'/payments',search:{state:'unavailable',reasons:['unpublished','read_failed']}};
@@ -167,7 +167,7 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       assert.ok(await browser.evaluate('(()=>{const name='+row+'.querySelector("span[title]"),word=new Range();word.setStart(name.firstChild,0);word.setEnd(name.firstChild,8);return word.getClientRects().length===1;})()'), 'Payments wraps at the space before spec');
       assert.ok(await browser.evaluate('(()=>{const text=new Range();text.selectNodeContents('+row+'.querySelector(".wk-badge"));return text.getClientRects().length===1;})()'), 'The publication badge occupies one line');
       await present(initial.composer);
-      await browser.observed('document.querySelector(".wk-project-tree > details > summary")?.innerText.includes("continuation unavailable")');
+      await browser.observed('document.querySelector(".wk-project-tree > details > summary")?.innerText.includes("Some items aren\\u2019t shown")');
       await browser.evaluate('document.querySelector(".wk-project-tree > details").open=true');
       const index='document.querySelector(".wk-project-tree .wk-named-root")';
       const name=index+'?.querySelector(":scope > summary > span[title]")';
@@ -182,28 +182,89 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
         origin: { index_id: indexes[0].id, source_root_id: indexes[0].rootId, source_relative_path: 'survey.md', publication: indexes[0].publication },
         lines: { first: 12, last: 12 }, text: 'Record the highest water level after the tide turns.',
       }] });
-      const request = {packet_id:'fixture-packet',packet_sha256:'0'.repeat(64),destination:'Reviewed destination',prompt:'Review the contract',
+      const client = { id: 'Harbor Code', version: '1.1', capabilitiesVerified: true, permissionRelay: true,
+        workingDirectory: 'C:\\Workspaces\\Coastal Atlas\\Survey guides', destination: 'Harbor Code', billingMode: 'Local' };
+      const excerpt = { id: 'survey-excerpt', nativeId: 'ae'.repeat(16), label: 'Survey guide',
+        originalText: 'Record the highest water level after the tide turns.', text: 'Record the highest water level after the tide turns.',
+        origin: { index_id: indexes[0].id, source_root_id: indexes[0].rootId, source_relative_path: 'survey.md', publication: indexes[0].publication },
+        lines: { first: 12, last: 12 }, edit: 'original', pinned: true, removed: false };
+      const composer = { ...initial.composer, clients: [client], selectedClient: client.id, askBeforeEditing: true, items: [excerpt] };
+      const request = {packet_id:'fixture-packet',packet_sha256:'0'.repeat(64),destination:client.destination,prompt:'Review the survey guide',
         skill:{name:'Reviewed skill',text:'Cite the contract.'},history:[{role:'user',text:'Previously curated message'}],
         attachment_utf8:attachment,attachment_budget_bytes:4096,context_enabled:true};
-      await present({...initial.composer,preview:{request,binding:{working_directory:'C:\\Fixture\\Survey guides'},receipt:{included_item_ids:['kept'],
-        omissions:[{item_id:'source1',reason:'secret_redaction',secret_rule:'private_key_marker'}]}}});
+      const preview = { request, clientId: client.id, draftRevision: composer.revision,
+        binding: { working_directory: client.workingDirectory, adapter_id: client.id, adapter_version: client.version, destination: client.destination },
+        receipt: { included_item_ids: ['kept'], omissions: [{item_id:'source1',reason:'secret_redaction',secret_rule:'private_key_marker'}] } };
+      await present({ ...composer, preview });
       const visible = 'document.body.innerText';
-      for(const text of ['Reviewed destination','Reviewed skill','Previously curated message','Sensitive content redacted · private key marker']){
+      for(const text of ['Harbor Code','Survey guides','Reviewed skill','Previously curated message','Sensitive content redacted · private key marker']){
         await browser.observed(visible+'.includes('+JSON.stringify(text)+')');
       }
+      assert.equal(await browser.evaluate('document.getElementById("send").disabled'), false);
+      assert.ok(!(await browser.evaluate(visible)).includes('No agent selected'));
       await capture('outgoing-preview');
+      await present({ ...composer, clients: [{ ...client, destination: 'Another agent' }], preview });
+      await browser.observed(visible + '.includes("draft, agent or working folder changed")');
+      assert.equal(await browser.evaluate('document.getElementById("send").disabled'), true);
+      await capture('outgoing-changed');
       await browser.evaluate('[...document.querySelectorAll(".wk-rail button")].find(button=>button.textContent==="Conversation").click()');
-      await present({...initial.composer,preview:{blocked:{reason:'oversized_pins',requiredBytes:4200,budget:4096,pinIds:['source1']},
+      await present({...composer,preview:{blocked:{reason:'oversized_pins',requiredBytes:4200,budget:4096,pinIds:[excerpt.nativeId]},
         receipt:{omissions:[]}}});
-      await browser.observed('[...document.querySelectorAll("[role=alert]")].some(el=>el.getClientRects().length && el.innerText.includes("Pinned items exceed the attachment budget") && el.innerText.includes("4,200") && !el.innerText.includes("source1"))');
+      await browser.observed('[...document.querySelectorAll("[role=alert]")].some(el=>el.getClientRects().length && el.innerText.includes("Pinned items exceed the attachment budget") && el.innerText.includes("4,200") && el.innerText.includes("Survey guide") && el.innerText.includes("Edit selection"))');
       assert.ok(await browser.evaluate('document.getElementById("send").disabled'));
       await capture('outgoing-blocked');
-      await present({...initial.composer,previewError:'The native preview was refused.'});
-      await browser.observed('[...document.querySelectorAll("[role=alert]")].some(el=>el.getClientRects().length && el.innerText.includes("The native preview was refused."))');
+      await present({...composer,previewError:'workbench_search_unavailable'});
+      await browser.observed('[...document.querySelectorAll("[role=alert]")].some(el=>el.getClientRects().length && el.innerText.includes("preparing a sendable preview") && el.innerText.includes("Preview again"))');
+      assert.ok(!(await browser.evaluate(visible)).includes('workbench_search_unavailable'));
       assert.ok(await browser.evaluate('document.getElementById("send").disabled'));
       await capture('outgoing-error');
     } finally { await browser.close(); }
   });
+
+test('editor selection keeps keyboard focus and preserves the original excerpt on cancel', { skip: !browserAvailable }, async t => {
+  const browser = await browserHarness();
+  try {
+    const capture = await loadShell(browser, t);
+    const initial = initialState();
+    const original = 'Tide level café\nRecord the time.';
+    const item = { id: 'fixture-selection', nativeId: '71'.repeat(16), label: 'Survey guide',
+      origin: { source_relative_path: 'survey.md', index_id: indexes[0].id, source_root_id: indexes[0].rootId, publication: indexes[0].publication },
+      lines: { first: 12, last: 13 }, edit: 'original', originalText: original, text: original, pinned: false, removed: false };
+    const state = { ...initial, roots: [{ id: indexes[0].id, name: 'Survey guides', root: indexes[0].root }],
+      tree: { label: 'Coastal Atlas', binding: 'excerpt-fixture', nodes: [] }, composer: { ...initial.composer, items: [item] } };
+    const present = value => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
+      JSON.stringify({ type: 'state', state: { ...state, composer: { ...state.composer, items: [value] } } }) + '})); true');
+    await present(item);
+    const text = (tag, label) => '[...document.querySelectorAll(".wk-agent '+ tag +'")].find(node=>node.textContent.trim()===' + JSON.stringify(label) + ')';
+    await browser.observed(text('button', 'Context'));
+    await browser.evaluate(text('button', 'Context') + '.click()');
+    await browser.observed(text('summary', 'Edit context and history'));
+    await browser.evaluate(text('summary', 'Edit context and history') + '.click()');
+    const excerpt = 'document.querySelector(".wk-agent details.wb-citation")';
+    await browser.evaluate(excerpt + '.querySelector("summary").click()');
+    await browser.evaluate(text('button', 'Trim excerpt') + '.click()');
+    await browser.observed('document.activeElement === ' + excerpt + '.querySelector("textarea")');
+    assert.equal(await browser.evaluate(excerpt + '.querySelector("textarea").value'), original);
+    await browser.evaluate(text('button', 'Keep selection') + '.click()');
+    await browser.observed(excerpt + '?.querySelector("[role=alert]")?.innerText.includes("Select text")');
+    assert.equal(await browser.evaluate('posts.filter(message=>message.type==="composer.item").length'), 0);
+    await browser.evaluate(excerpt + '.querySelector("textarea").setSelectionRange(0, 15)');
+    await capture('context-selection');
+    await browser.evaluate(text('button', 'Cancel') + '.click()');
+    assert.equal(await browser.evaluate('document.activeElement.textContent'), 'Trim excerpt');
+    assert.equal(await browser.evaluate(excerpt + '.querySelector("pre").innerText'), original);
+    await browser.evaluate(text('button', 'Trim excerpt') + '.click()');
+    await browser.evaluate(excerpt + '.querySelector("textarea").setSelectionRange(0, 15)');
+    await browser.evaluate(text('button', 'Keep selection') + '.click()');
+    assert.deepEqual(await browser.evaluate('posts.filter(message=>message.type==="composer.item")'),
+      [{type: 'composer.item', id: item.id, action: 'trim', start: 0, end: Buffer.byteLength(original.slice(0, 15))}]);
+    await present({ ...item, edit: 'trimmed', text: original.slice(0, 15), trimStart: 0, trimEnd: Buffer.byteLength(original.slice(0, 15)) });
+    await browser.observed(text('button', 'Restore original excerpt'));
+    await browser.evaluate(text('button', 'Restore original excerpt') + '.click()');
+    assert.deepEqual(await browser.evaluate('posts.filter(message=>message.type==="composer.item").at(-1)'),
+      {type: 'composer.item', id: item.id, action: 'original'});
+  } finally { await browser.close(); }
+});
 
 test('shipped editor cards follow native scores across indexes and restore ordinary order from the same read',
   { skip: browserAvailable ? false : 'Chromium is required for editor DOM qualification.' }, async t => {

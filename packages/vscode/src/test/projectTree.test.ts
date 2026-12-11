@@ -60,7 +60,7 @@ test('tree pages keep exact continuations, member cutoffs and the issuing live r
     answer=args=>{assert.equal(args.include_watch,true);assert.equal(args.cursor,'next-project-page');return {...catalog([],'indexes'),truncated:true,continuation_unavailable:'size'};};
     await tree.expand(p.id,true);
     assert.equal(p.more,false);
-    assert.equal(p.status,'Partial · continuation unavailable');
+    assert.equal(p.status,'Some items aren\u2019t shown');
     const i=p.children![0];
     assert.equal(i.watchLabel,'Watch paused');
     const status = (identity:string) => ({schema:'airk.combined-read/1',selection:selection(),members:[{
@@ -95,7 +95,7 @@ test('tree pages keep exact continuations, member cutoffs and the issuing live r
     await tree.expand(source.id,false);
     assert.equal(source.partial,true);
     assert.equal(source.more,false,'a member-only token never resumes the combined operation');
-    assert.equal(source.status,'Partial · continuation unavailable');
+    assert.equal(source.status,'Some items aren\u2019t shown');
     revision++;
     const current=tree.snapshot()!.nodes[0];
     assert.notEqual(current.id,p.id);

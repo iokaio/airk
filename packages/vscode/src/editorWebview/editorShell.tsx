@@ -9,7 +9,7 @@ import { editorialComponents } from '../../../ui/src/workbench/editorialReview';
 import { confirmedContext, contextSentSummary, recordedActivity, useActivityViewport, turnState } from '../../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../../ui/src/workbench/runReview';
 import { snapshotWarningText } from '../../../ui/src/workbench/disposition';
-import { indexedVersion, searchFolderStatus, searchSummary } from '../../../ui/src/workbench/search';
+import { indexedVersion, nativeRoot, rootKey, searchFolderStatus, searchSummary } from '../../../ui/src/workbench/search';
 import { createNameResolver } from '../../../ui/src/nameResolver';
 import { presentError } from '../../../ui/src/errorCatalog';
 import { presentationComponents } from '../../../ui/src/presentation';
@@ -19,7 +19,7 @@ import { ROLE_GUIDES, searchResultOrder } from '../../../ui/src/workbench/search
 import { projectTree } from '../../../ui/src/workbench/projectTree';
 import { CLAIM_ROLES, indexedSourceLabel, roleReviewComponents, selectionCoverage, type ClaimRole, type ClaimSelection } from '../../../ui/src/workbench/roleReview';
 import { evidenceText, textBytes, trimSelection, type ContextItem } from '../../../ui/src/workbench/composeDraft';
-import type { ContextDraft, SearchState } from '../workbench/contracts';
+import type { ComposerState, ContextDraft, SearchState } from '../workbench/contracts';
 import '../../../ui/src/workbench/shell.css';
 
 const element = (tag: string, props: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, props, ...children);
@@ -31,6 +31,23 @@ const { Boundaries, Composer, Summary, SearchForm, SearchResult, OmissionRecord,
 const { ContextItems, Claims, Packet, Selection, LocalSearch } = roleReviewComponents<ComponentChildren>(element);
 const lookup = (id: string) => document.getElementById(id)!;
 export { agentDisplayName, searchFolderStatus, searchScoreLabel };
+
+export function previewRecipientProblem(composer: ComposerState): string | undefined {
+  const preview = composer.preview;
+  if (!preview?.request) return;
+  const client = composer.clients.find(row => row.id === composer.selectedClient);
+  const folder = nativeRoot(client?.workingDirectory ?? '');
+  if (!client?.capabilitiesVerified || !folder || !preview.request.destination) {
+    return 'Confirm the agent and working folder, then prepare the preview again.';
+  }
+  const binding = preview.binding;
+  const preparedFolder = binding ? nativeRoot(binding.working_directory) : folder;
+  if (preview.clientId !== client.id || preview.draftRevision !== composer.revision
+      || preview.request.destination !== client.destination || !preparedFolder || rootKey(preparedFolder) !== rootKey(folder)
+      || binding && (binding.adapter_id !== client.id || binding.adapter_version !== client.version || binding.destination !== client.destination)) {
+    return 'The draft, agent or working folder changed. Review the current selection and preview again.';
+  }
+}
 
 export function workbenchErrorText(error: string, action: string) {
   const diagnosis = presentError({ code: /^([a-z][a-z0-9_]+)(?:\s|$)/.exec(error)?.[1] }, { action, dispatch: 'read' });
@@ -101,8 +118,21 @@ function EditExcerpt({ item, folder, send }: { item: ContextDraft; folder: strin
   const [draft, setDraft] = useState('');
   const [problem, setProblem] = useState('');
   const selection = useRef<HTMLTextAreaElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => { if (mode) selection.current?.focus(); }, [mode]);
+  const edit = (next: 'trim' | 'edit', button: HTMLButtonElement) => {
+    trigger.current = button;
+    setMode(next);
+    setProblem('');
+  };
+  const close = () => {
+    trigger.current?.focus();
+    trigger.current = null;
+    setProblem('');
+    setMode(undefined);
+  };
   const action = (value: string, fields: Record<string, unknown> = {}) => {
-    setProblem(''); setMode(undefined);
+    close();
     send({ type: 'composer.item', id: item.id, action: value, ...fields });
   };
   return <details class="wb-citation">
@@ -114,8 +144,8 @@ function EditExcerpt({ item, folder, send }: { item: ContextDraft; folder: strin
       <button type="button" onClick={() => action(item.removed ? 'restore' : 'remove')}>{item.removed ? 'Restore item' : 'Remove item'}</button>
       {!item.removed && <>
         <button type="button" onClick={() => action('pin')}>{item.pinned ? 'Unpin item' : 'Pin item'}</button>
-        <button type="button" onClick={() => { setMode('trim'); setProblem(''); }}>Trim excerpt</button>
-        <button type="button" onClick={() => { setDraft(item.text); setMode('edit'); setProblem(''); }}>Edit excerpt</button>
+        <button type="button" onClick={event => edit('trim', event.currentTarget)}>Trim excerpt</button>
+        <button type="button" onClick={event => { setDraft(item.text); edit('edit', event.currentTarget); }}>Edit excerpt</button>
         {item.edit !== 'original' && <button type="button" onClick={() => action('original')}>Restore original excerpt</button>}
       </>}
     </div>
@@ -127,15 +157,15 @@ function EditExcerpt({ item, folder, send }: { item: ContextDraft; folder: strin
         if (!selectionEdit) { setProblem('Select text in the original excerpt.'); area?.focus(); return; }
         action('trim', selectionEdit.trim);
       }}>Keep selection</button>
-      <button type="button" onClick={() => { setMode(undefined); setProblem(''); }}>Cancel</button>
+      <button type="button" onClick={close}>Cancel</button>
     </>}
     {!item.removed && mode === 'edit' && <>
-      <label>Edited excerpt<textarea rows={5} value={draft} onInput={event => setDraft(event.currentTarget.value)} /></label>
+      <label>Edited excerpt<textarea ref={selection} rows={5} value={draft} onInput={event => setDraft(event.currentTarget.value)} /></label>
       <button type="button" onClick={() => {
         if (textBytes(draft) > 65536) { setProblem('Shorten the edited excerpt to 64 KB.'); return; }
         action('edit', { text: draft });
       }}>Save excerpt</button>
-      <button type="button" onClick={() => { setMode(undefined); setProblem(''); }}>Cancel</button>
+      <button type="button" onClick={close}>Cancel</button>
     </>}
     {problem ? <p role="alert">{problem}</p> : null}
   </details>;
@@ -210,6 +240,15 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
     return () => window.removeEventListener('keydown',focus);
   }, []);
   const c = state.composer, client = c.clients.find(row => row.id === c.selectedClient);
+  const recipientProblem = previewRecipientProblem(c);
+  function editSelection() {
+    showPreview(false);
+    setTab('Context');
+    requestAnimationFrame(() => {
+      const control = document.querySelector<HTMLDetailsElement>('[data-context-editor]');
+      if (control) { control.open = true; control.querySelector('summary')?.focus(); }
+    });
+  }
   const level = c.helpChat ? 'Read only' : c.permission?.effective === 'full_access' ? 'Full access'
     : c.permission?.effective === 'ask_before_editing' || !c.permission && c.askBeforeEditing ? 'Ask before editing'
     : c.permission?.acknowledgement_required ? 'Acknowledgement required' : client ? 'Auto' : 'No agent selected';
@@ -255,7 +294,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
   const retained = items.find(row => row.key === contextKey && !row.evidence.removed);
   const activeClaim = items.find(row => row.key === claims[claimRole] && !row.evidence.removed);
   const context = ContextItems(items, row=>{ setTab('Context'); inspectContext(row.key); },rootName);
-  const packet = preview && c.preview?.request;
+  const packet = preview && !recipientProblem && c.preview?.request;
   const hits = state.results.map(row=>({key:row.id,indexId:row.indexId,kind:row.role,relative:row.origin.source_relative_path,label:row.name}));
   const selection = headerSearch && destination === 'Search' && state.initialized && !state.busy && !state.error
     ? selectionCoverage(state.query,state.coverage.map(row=>({...row,state:row.coverage})),hits,hits.find(row=>row.key===source?.id)) : undefined;
@@ -269,7 +308,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
   const previewIds = (c.preview?.receipt as {included_item_ids?:string[]})?.included_item_ids ?? [];
   const task = packet ? Packet(packet.prompt,packet.attachment_utf8,packet.packet_sha256,new TextEncoder().encode(packet.attachment_utf8).length,
     packet.attachment_budget_bytes,previewIds.length,
-    index=>indexName(index) ?? 'Unavailable folder',()=>{showPreview(false);setTab('Context');},
+    index=>indexName(index) ?? 'Unavailable folder',editSelection,
     position=>c.preview?.evidenceWarnings?.find(warning=>warning.item_id===previewIds[position])?.status,
     { destination: packet.destination, folder: c.preview?.binding?.working_directory ?? client?.workingDirectory })
     : selection ? <>{Selection({observation:selection,project:state.tree?.label ?? 'Project',busy:state.busy,
@@ -381,7 +420,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
   const permission=<details class="wk-permissions"><summary>{level}</summary><Controls ids="permissionSettings askMode" /></details>;
   const instructions=<details><summary>Client, folder and instructions</summary><Controls ids="clientTools instructions" /></details>;
   const contextView=<><h3>Context for the next message</h3><p>{included.length} items added from search · {bytes}</p>{context}
-    <details><summary>Edit context and history</summary>
+    <details data-context-editor><summary>Edit context and history</summary>
       <Controls ids="composerContext" />
       {c.items.map(item => <EditExcerpt key={item.id} item={item} send={send} folder={
         'screen_context' in item.origin ? '' : indexName(item.origin.index_id) ?? 'Unavailable folder'} />)}
@@ -393,7 +432,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
       {activeReview?.page==='case' && tab==='Tool activity' && caseActivity ? caseActivity : packet?PacketSummary(packet,agentName,client?.billingMode):tab==='Context'?contextView:conversation?conversation:tab==='Tool activity'?<><h3>Tool activity</h3><p>{c.turn?.phase ?? 'No recorded turn'}</p><Controls ids="approvalPanel" /></>
       :selection?LocalSearch(selection):Summary(agentName,c.skillName||role,c.contextEnabled?included.length+' selected items':'Excluded',c.preview?.request?bytes:'Preview to measure the attachment',!c.turn)}</>,
     composer:Composer({prompt:<Controls ids="prompt feedbackPosting" />,context:<Controls ids="sendContext" />,bytes,
-      edit:()=>setTab('Context'),attach:()=>{navigate('Search');requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('.wb-search-input input')?.focus());},
+      edit:editSelection,attach:()=>{navigate('Search');requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('.wb-search-input input')?.focus());},
       instructions,folder:<div class="wk-composer-scope"><span>{c.helpChat?'Read only':access.enforced?'Edits go to':'Intended folder'} · <strong title={access.folder}>{writeName||'Choose a folder'}</strong></span>
       <label title="Sub-agents are off for editor turns"><input type="checkbox" disabled/> Allow sub-agents</label></div>,
       permission:level,boundary:client && !c.helpChat && !access.enforced?'This client can write elsewhere.':'',actions:<Controls ids="turnActions"/>}),
@@ -414,7 +453,14 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
       if(e.key==='Enter') search(e.currentTarget.value,true);
     }}/>,notice:<><Controls ids="notice feedback" />
       {contextScoringLines(c.preview?.screenContextScoring, id => c.items.find(item => item.nativeId === id)?.label).map(line => <p key={line}>{line}</p>)}
-      {c.previewError && <p role="alert">{c.previewError}</p>}
+      {(c.previewError || recipientProblem) && <div role="alert" class="wk-card">
+        <strong>Outgoing preview needs attention</strong>
+        <p>{recipientProblem ?? workbenchErrorText(c.previewError ?? '', 'preparing a sendable preview')}</p>
+        <button type="button" onClick={()=>send(client ? {type:'composer.preview'} : {type:'composer.clients'})}>
+          {client ? 'Preview again' : 'Choose or refresh clients'}
+        </button>
+        {c.previewError && ui.TechnicalDetails({ value: c.previewError, filename: 'airk-preview-details.json', allowDownload: false })}
+      </div>}
       {!!c.preview?.snapshotWarnings?.length && <p role="status">{snapshotWarningText(c.preview.snapshotWarnings, indexName)}</p>}
       {live && !!admissionWarnings?.length && <p role="status">{snapshotWarningText(admissionWarnings, indexName)}</p>}
       {c.preview?.blocked && <div role="alert">
@@ -422,6 +468,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
           ? 'Pinned items exceed the attachment budget. Trim or unpin an item to prepare again.'
           : 'The draft could not be prepared. Check the selected sources and preview again.'}</strong>
         {c.preview.blocked.requiredBytes!==undefined && <p>{c.preview.blocked.requiredBytes.toLocaleString()} bytes required · {c.preview.blocked.budget?.toLocaleString() ?? 'Unknown'} byte budget</p>}
+        <button type="button" onClick={editSelection}>Edit selection</button>
         {!!c.preview.blocked.pinIds.length && <p>Pinned excerpts · {c.preview.blocked.pinIds.map(id =>
           c.items.find(item => item.id === id || item.nativeId === id)?.label ?? 'Unavailable excerpt').join(', ')}</p>}
         {ui.TechnicalDetails({ value: c.preview.receipt, filename: 'airk-outgoing-preview.json', allowDownload: false })}

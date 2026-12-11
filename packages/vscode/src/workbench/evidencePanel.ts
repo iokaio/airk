@@ -455,7 +455,7 @@ export class WindowProjectTree {
             node.partial=members.some(member=>member.is_error===true || member.outcome!=='complete') || pages.some(page=>
                 page.partial===true || page.truncated===true || !!page.cutoff || page.cursor!=null || object(page.page).cursor!=null || !!page.continuation_unavailable);
             if (node.kind==='index') node.path=node.children.length===1 && !node.partial ? node.children[0].path : undefined;
-            node.status=branch.cursor?'Truncated · more available':node.partial?'Partial · continuation unavailable':node.kind==='root'?'Indexed files':
+            node.status=branch.cursor?'More items available':node.partial?'Some items aren\u2019t shown':node.kind==='root'?'Indexed files':
                 node.children.length+' '+(node.kind==='project'?(node.children.length===1?'index':'indexes'):(node.children.length===1?'root':'roots'));
         } catch (error) {
             if (this.entries.get(id)===branch) node.problem=error instanceof Error ? error.message : String(error);

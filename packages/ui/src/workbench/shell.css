@@ -157,6 +157,8 @@
   .wk-project-tree .wk-named-root>summary {grid-template-columns:14px minmax(0,1fr)}
   .wk-project-tree .wk-named-root>summary>.wk-badge {grid-column:2;justify-self:start}
 }
+.wk-project-tree .wk-tree-node:not(.wk-named-root)>summary:has(.wk-badge) {grid-template-columns:14px minmax(0,1fr)}
+.wk-project-tree .wk-tree-node:not(.wk-named-root)>summary>.wk-badge {grid-column:2;justify-self:start;max-width:100%;margin-inline-start:0;white-space:normal;overflow-wrap:anywhere}
 .wk-tree-node .wk-tree-notice {grid-column:2/-1;color:var(--wk-native-warn,#edd8ac)}
 .wk-tree-node>.wk-tree-status {display:block;width:100%;min-width:0;margin:0 0 2px;padding:0;background:none;border:0;color:var(--wk-native-muted,#acbbcc);font:12px/1.25 var(--wk-font);text-align:left;white-space:normal;overflow-wrap:anywhere}
 .wk-tree-node>button.wk-tree-status {cursor:pointer}
