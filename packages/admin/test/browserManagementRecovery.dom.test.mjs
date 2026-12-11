@@ -6,6 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const bundle = await build({
@@ -21,6 +22,9 @@ const bundle = await build({
 });
 const edge = { skip: browserAvailable ? false : 'Chromium unavailable.' };
 const prefix = '/admin/api/v1/call/';
+const auditDirectory = process.env.AIRK_MANAGEMENT_BROWSER_AUDIT_CAPTURE;
+const auditStyle = auditDirectory ? (await build({ absWorkingDir: root, entryPoints: ['src/browser.css'], bundle: true,
+  write: false })).outputFiles[0].contents : undefined;
 
 const previousExit = {
   instance: '11111111111111111111111111111111',
@@ -96,7 +100,12 @@ async function withPage(t, view, answer, exercise) {
     if (request.url === route) {
       response.writeHead(200, { 'Content-Type': 'text/html',
         'Set-Cookie': 'airk_admin=fixture; HttpOnly; SameSite=Strict; Path=/admin' });
-      response.end('<!doctype html><div id="app"></div><script defer src="/admin-fixture.js"></script>');
+      response.end('<!doctype html>' + (auditStyle ? '<link rel="stylesheet" href="/audit-fixture.css">' : '')
+        + '<div id="app"></div><script defer src="/admin-fixture.js"></script>');
+      return;
+    }
+    if (request.url === '/audit-fixture.css' && auditStyle) {
+      response.writeHead(200, { 'Content-Type': 'text/css' }).end(auditStyle);
       return;
     }
     if (request.url === '/admin-fixture.js') {
@@ -174,7 +183,7 @@ test('retry shows the named job and request phase and opens the original failed 
       schema: 'airk-admin/1', ok: true, operation, result: job(retry), request: { nonce: namespace, state: 'accepted' },
     }) : body.acknowledged === preparation ? { acknowledged: preparation } : { preparation, receipt_operation: null };
     return {};
-  }, async (browser, calls) => {
+  }, async (browser, calls, url) => {
     const choose = '[...document.querySelectorAll("table button")].find(node => node.textContent.trim() === "Indexing")';
     await browser.observed(choose);
     await browser.evaluate(choose + '.click()');
@@ -192,6 +201,13 @@ test('retry shows the named job and request phase and opens the original failed 
     assert.ok(!shown.includes(id) && !shown.includes(retry));
     assert.equal(await browser.evaluate(outcome + '.parentElement.querySelector("details.airk-technical-details").open'), false);
     assert.deepEqual(calls.filter(call => call.operation === 'jobs.retry').map(({ body }) => body), [{ retry: { id } }, { prepared: preparation }, { acknowledged: preparation }]);
+    if (auditDirectory) {
+      assert.equal(await browser.evaluate('!!document.querySelector("nav [aria-current=page]")'), true);
+      await browser.evaluate(outcome + '.scrollIntoView({ block: "center" })');
+      t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, {
+        origin: new URL(url).origin, directory: auditDirectory, scene: 'browser-audit-original-job',
+      }) }));
+    }
     await browser.evaluate(outcome + '.querySelector("button").click()');
     await browser.observed('document.querySelector(".job-action-outcome") === null && [...document.querySelectorAll("form.confirm code")].some(code => code.textContent === "retry indexing")');
     assert.deepEqual(calls.filter(call => call.operation === 'jobs.get').map(({ body }) => body), [{ job: { id } }, { job: { id } }]);

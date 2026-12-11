@@ -63,6 +63,82 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     }
   };
 
+  if (process.env.AIRK_MANAGEMENT_AUDIT_PRESENTATION === '1') {
+    await check(['New saved default folder chooser'], async prove => {
+      await go('workspace');
+      const defaultPanel = '[aria-labelledby="workspace-defaults-heading"]';
+      await port.fill('Folder path', fixture.folder);
+      const listing = await result('files.browse', () => port.click('Browse for folder…', defaultPanel + ' button'),
+        input => canonical(input.folder_browse?.path) === canonical(fixture.folder));
+      assert.equal(canonical(listing.output.result.listing.path), canonical(fixture.folder));
+      const directory = process.env.AIRK_MANAGEMENT_LIVE_CAPTURE_DIRECTORY;
+      let captures;
+      if (directory) {
+        const { captureFixturePage } = await import('./capture-fixture.mjs');
+        captures = await captureFixturePage(screen, { origin: new URL(await screen.evaluate('location.href')).origin,
+          directory, scene: host + '-audit-workspace-chooser' });
+      }
+      await noWire(port, 'scope.default', () => port.click('Use this folder', 'main [role=dialog] button'));
+      const selected = await screen.evaluate('document.querySelector(' + q(defaultPanel + ' input:not([type=checkbox])') + ')?.value');
+      assert.equal(canonical(selected), canonical(fixture.folder));
+      prove('New saved default folder chooser', { listing, selected, captures });
+    });
+    await check(['Named retirement evidence'], async prove => {
+      await open();
+      await detail.click('Maintenance');
+      const evidence = await result('catalog.retirement_evidence', () => port.click('Check what will change'));
+      assert.equal(evidence.output.result.index_id, fixture.indexId);
+      assert.equal(evidence.output.result.evidence, null);
+      await port.text('Retirement check for ' + fixture.indexName);
+      await port.text('No prior retirement was reported for this index.');
+      await port.text('removes it from every index set and keeps its history');
+      prove('Named retirement evidence', { evidence, visible: await port.snapshot() });
+    });
+    await check(['Pending source change observation', 'Source policy observation', 'Reviewed source-folder impact'], async prove => {
+      await open();
+      await detail.click('Sources');
+      const pending = await result('catalog.pending_source', () => port.click('Check for a pending source change'));
+      assert.equal(pending.output.result.index_id, fixture.indexId);
+      assert.equal(pending.output.result.observation, null);
+      await port.text('No pending source change was reported.');
+      prove('Pending source change observation', { pending, visible: await port.snapshot() });
+      const policy = await result('catalog.policy_status', () => port.click('Check source policy'));
+      assert.equal(policy.output.result.index_id, fixture.indexId);
+      await port.text('Source policy for ' + fixture.indexName);
+      if (policy.output.result.snapshot === null) await port.text('No source policy change was reported.');
+      prove('Source policy observation', { policy, visible: await port.snapshot() });
+
+      const addedFolder = join(fixture.scratch, 'Audit source ' + host);
+      await mkdir(addedFolder);
+      await port.fill('Folder name in this index', 'audit');
+      await port.fill('Folder path', addedFolder);
+      const draft = await receipt('catalog.source_draft', () => port.click('Review source change'));
+      assert.equal(draft.output.ok, true, 'Private index source review refused: ' + draft.output.error?.code);
+      const recorded = draft.output.result.draft.request.operation.plan;
+      assert.equal(canonical(recorded.after.aliases.audit), canonical(addedFolder));
+      assert.equal(Object.hasOwn(recorded.before.aliases, 'audit'), false);
+      await port.text('Add a source folder in ' + fixture.indexName);
+      await port.text('This folder is outside the index');
+      await port.text('Included after indexing');
+      prove('Reviewed source-folder impact', { request: draft.input, before: recorded.before, after: recorded.after, visible: await port.snapshot() });
+    });
+    await check(['Observed semantic setting review'], async prove => {
+      await open();
+      await detail.click('Settings');
+      await port.select(['Setting to check'], 'vector_status', 'Semantic index status');
+      const status = await result('usage.document', () => port.click('Check settings'));
+      const current = status.output.result.document.enabled;
+      assert.equal(typeof current, 'boolean');
+      await port.select(['New setting'], String(!current), current ? 'Off' : 'On');
+      const prepared = await receipt('indexes.prepare_configuration', () => port.click('Review change'));
+      assert.equal(prepared.output.ok, true, 'Private index settings review refused: ' + prepared.output.error?.code);
+      const comparison = await screen.evaluate('[...document.querySelectorAll("dl.summary")].find(node => node.getClientRects().length && node.innerText.includes("Proposed setting"))?.innerText');
+      assert.match(comparison, new RegExp('Current setting\\s+' + (current ? 'On' : 'Off') + '\\s+Proposed setting\\s+' + (current ? 'Off' : 'On')));
+      prove('Observed semantic setting review', { status, prepared, comparison });
+    });
+    return;
+  }
+
   if (!editor) await check(['Check folder logs in the selected project'], async prove => {
     await port.gotoProject('logs');
     const button = '[...document.querySelectorAll("main button")].find(node => node.innerText.trim() === "Check folder logs")';
