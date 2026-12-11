@@ -79,7 +79,7 @@ export async function verifyEditorControls(modes, ctx) {
         await click(named('.wb-search button', 'Search'));
         const row = '[...document.querySelectorAll(".wb-results .wk-result")].find(node=>'
           + 'node.querySelector(".wb-locator")?.textContent.includes(' + q(path)
-          + ') && node.querySelector(".wk-result-title")?.textContent === ' + q(query) + ')';
+          + ') && node.querySelector(".wk-result-title")?.textContent === ' + q(path.split('/').at(-1)) + ')';
         await visible('document.querySelector(".wb-status")?.dataset.query === ' + q(query) + ' && ' + row, query);
         const native = await observe('document.querySelector("#searchReceipt pre")?.textContent');
         assert.ok(native?.includes(path), 'The native search receipt should identify ' + path);
@@ -91,7 +91,7 @@ export async function verifyEditorControls(modes, ctx) {
       const titles = await exerciseClaimSelections({ observe, wait: expression => visible(expression, 'claim comparison state'), click,
         dispatch: expression => ui.dispatch(workbench, '!!document.querySelector(\'[aria-label="Claim cited source"]\')', expression) },
       nativeClaimPassages.map(({ path }) => path));
-      assert.deepEqual(titles, nativeClaimPassages.map(({ query }) => query));
+      assert.deepEqual(titles, nativeClaimPassages.map(({ path }) => path.split('/').at(-1)));
       await click(emptyAction);
       await visible(active('Search'), 'Search from the cleared comparison');
       assert.equal(await observe(element('.wk-breadcrumb strong') + '.innerText'), admitted);
