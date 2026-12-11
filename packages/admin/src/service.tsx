@@ -355,7 +355,7 @@ export function ServiceWorkspace(props: LifecycleProps & { tab?: ServiceTab; onT
   return <>
     <div class="airk-toolbar actions" role="group" aria-label="Service and recovery views">
       {([['runtime', 'Service'], ['storage', 'Storage'], ['verification', 'Verification']] as const).map(([id, label]) =>
-        <button key={id} type="button" class="secondary" aria-pressed={tab === id} onClick={() => select(id)}>{label}</button>)}
+        <button key={id} type="button" class={tab === id ? 'wk-primary' : 'secondary'} aria-pressed={tab === id} onClick={() => select(id)}>{label}</button>)}
     </div>
     <section hidden={tab !== 'runtime'}><Service {...props} openVerification={() => select('verification')} /></section>
     {tab === 'storage' && <Storage />}

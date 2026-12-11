@@ -128,6 +128,17 @@ test('browser Service and recovery keeps the original Stop or Restart with its f
   async function capture(scene) {
     assert.equal(await browser.evaluate('document.querySelectorAll(".wk-title-bar [role=switch]").length'), 1);
     assert.equal(await browser.evaluate('!!document.querySelector("nav[aria-label]")'), true);
+    const contrast = await browser.evaluate(`[...document.querySelectorAll('main [role=group]')].every(group => {
+      const selected = group.querySelector('button[aria-pressed=true]');
+      const other = group.querySelector('button[aria-pressed=false]');
+      if (!selected || !other || !group.getClientRects().length) return true;
+      const style = button => {
+        const state = getComputedStyle(button);
+        return [state.backgroundColor, state.borderColor, state.color, state.fontWeight].join();
+      };
+      return style(selected) !== style(other);
+    })`);
+    assert.equal(contrast, true, 'the chosen view remains visually marked after focus moves');
     if (directory) t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory, scene }) }));
   }
 
@@ -135,16 +146,24 @@ test('browser Service and recovery keeps the original Stop or Restart with its f
     for (const [view, text, scene] of [
       ['index-library', 'Coastal Atlas', 'browser-indexes'],
       ['activity', 'Coastal Atlas', 'browser-jobs'],
-      ['logs', 'Load recent logs', 'browser-logs'],
+      ['logs', 'Check recent service logs', 'browser-logs'],
       ['usage', 'Show usage', 'browser-usage'],
       ['agents', 'Agent connections', 'browser-agents'],
       ['records', 'Conversation records', 'browser-records'],
       ['scoring', 'Local scoring is ready', 'browser-scoring'],
-      ['storage', 'C:/Fixture AIRK storage', 'browser-storage'],
+      ['storage', 'Storage inventory', 'browser-storage'],
       ['recovery', 'Verification', 'browser-verification'],
     ]) {
       await browser.call('Page.navigate', { url: origin + manage + view });
       await contains(text);
+      if (view === 'logs') {
+        await click('Check recent service logs');
+        await contains('Service started');
+      }
+      if (view === 'storage') {
+        await click('Check storage');
+        await contains('C:/Fixture AIRK storage');
+      }
       if (view === 'records') assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes("Access by other local programs")'), false);
       if (view === 'activity') {
         assert.equal(await browser.evaluate('document.querySelectorAll("[aria-label=\\\"Jobs and logs views\\\"]").length'), 1);

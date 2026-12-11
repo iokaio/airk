@@ -243,6 +243,11 @@ window.adminReply = function(message) {
     if (!expandedTechnicalDetails) assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(index) + ')'), false);
     assert.equal(await browser.evaluate('!!document.querySelector("#navigation [aria-current=page]")'), true);
     assert.equal(await browser.evaluate('document.querySelectorAll(".wk-title-bar [role=switch]").length'), 1);
+    assert.equal(await browser.evaluate(`[...document.querySelectorAll('#shared-management button[aria-pressed=true].wk-primary')].every(button => {
+      if (!button.getClientRects().length) return true;
+      const other = button.parentElement.querySelector('button[aria-pressed=false].secondary');
+      return !!other && getComputedStyle(button).backgroundColor !== getComputedStyle(other).backgroundColor;
+    })`), true, 'the selected view must remain visually distinct without focus');
     const directory = process.env.AIRK_MANAGEMENT_CAPTURE_DIR;
     if (directory) t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory, scene }) }));
   }

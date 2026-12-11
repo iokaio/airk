@@ -27,7 +27,7 @@ export function JobsAndLogs(props: {
   return <>
     <div class="airk-toolbar actions" role="group" aria-label="Jobs and logs views">
       {tabs.filter(([id]) => id !== 'usage' || props.usage !== undefined).map(([id, label]) =>
-        <button key={id} type="button" class="secondary" aria-pressed={active === id} onClick={() => select(id)}>{label}</button>)}
+        <button key={id} type="button" class={active === id ? 'wk-primary' : 'secondary'} aria-pressed={active === id} onClick={() => select(id)}>{label}</button>)}
     </div>
     <div hidden={active === 'logs' || active === 'usage'}>
       <Activity tab={active === 'logs' || active === 'usage' ? 'jobs' : active} onLogs={next => select('logs', next)} />

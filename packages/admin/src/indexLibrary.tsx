@@ -1973,7 +1973,7 @@ function IndexDetail(props: {
       {index !== null && <div class="actions" aria-label="Index details views">
         {([['overview', 'Overview'], ['sources', 'Sources'], ['access', 'Access'], ['settings', 'Settings'],
           ['progress', 'Progress'], ['maintenance', 'Maintenance']] as const).map(([id, label]) =>
-          <button type="button" class={section === id ? '' : 'secondary'} aria-pressed={section === id}
+          <button type="button" class={section === id ? 'wk-primary' : 'secondary'} aria-pressed={section === id}
             disabled={index.tombstone === true && (id === 'settings' || id === 'progress' || id === 'maintenance')}
             onClick={() => setSection(id)}>{label}</button>)}
       </div>}
@@ -2157,7 +2157,7 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
     <>
       <div class="actions" aria-label="Index library views">
         {([['indexes', 'Indexes'], ['create', 'Add a folder'], ['sets', 'Index sets']] as const).map(([id, label]) =>
-          <button type="button" class={view === id ? '' : 'secondary'} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
+          <button type="button" class={view === id ? 'wk-primary' : 'secondary'} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
       </div>
       <div hidden={view !== 'indexes'}>
       <Panel title="Indexes">
