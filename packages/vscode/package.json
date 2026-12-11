@@ -1,7 +1,7 @@
 {
   "name": "airk",
   "displayName": "AIRK: Local Search for Coding Agents",
-  "description": "Local CPU search and scoring. Claude Code, Codex, GitHub Copilot, Grok, Antigravity. AIRK or VS Code styling. Install from VSIX. Signed/notarized Mac (Arm/Intel). https://airk.ioka.io/index.html",
+  "description": "Local CPU search and scoring. Claude Code, Codex, GitHub Copilot, Grok, Antigravity. AIRK Light and Dark palettes. Install from VSIX. Signed/notarized Mac (Arm/Intel). https://airk.ioka.io/index.html",
   "version": "1.9.0",
   "icon": "images/icon.png",
   "galleryBanner": {
@@ -411,16 +411,12 @@
           "airk.appearance": {
             "type": "string",
             "enum": [
-              "airk",
-              "vscode"
+              "dark",
+              "light"
             ],
-            "enumDescriptions": [
-              "Use AIRK style.",
-              "Follow the active VS Code theme."
-            ],
-            "default": "airk",
-            "scope": "window",
-            "description": "Appearance of AIRK Workbench and Management. VS Code high-contrast themes always use editor colors."
+            "default": "dark",
+            "scope": "application",
+            "description": "Color palette for AIRK views. VS Code high-contrast themes use editor colors."
           }
         }
       },
