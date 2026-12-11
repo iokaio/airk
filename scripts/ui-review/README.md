@@ -22,6 +22,20 @@ The Edge driver opens authenticated Admin and project pages and checks that brow
 
 Private PNGs and terminal text land in a fresh `temp/wb-final-ui-review/captures-*` directory on each run. The driver prints its path after the browser, editor and console have returned successfully. Inspect them before copying the selected captures to the public inventory. The owning sources are [the I4 review test](../../crates/airk-cli/tests/combined_reads/ui_review.rs), [the shared browser harness](../../packages/ui/test/browserHarness.mjs) and [the editor DOM driver](../editor-ui.cjs).
 
+## Headless fixture screenshots
+
+The browser DOM tests can capture the real AIRK page served by a disposable loopback fixture. Import `captureFixturePage` from [capture-fixture.mjs](capture-fixture.mjs) and use the browser returned by the [private headless Chromium harness](../../packages/ui/test/browserHarness.mjs). Wait for the application state you want to review, then pass the fixture's exact HTTP origin, a checked, existing directory in the worktree's private `temp/` output, and a lowercase scene name such as `overview-ready`.
+
+```js
+const screenshots = await captureFixturePage(browser, {
+  origin: fixture.origin,
+  directory: captureDirectory,
+  scene: 'overview-ready',
+});
+```
+
+The helper returns four PNG paths. It selects Dark and Light through the page's appearance control and captures each at 1280 × 800 and 1520 × 1000. Use a fresh output folder or unique scene name for each capture. The helper restores the original appearance and clears its viewport override. The fixture owner closes the browser, checks its profile teardown and audits the output paths before sharing them. These screenshots show fixture renderings.
+
 ## Public display paths
 
 The browser saves its original view under the batch’s ignored `raw` directory. Before taking the public PNG, its capture driver replaces the two known fixture directory prefixes in display text with the relative labels `fixture` and `installation`. Role-board captures also replace the exact path to the deterministic vendor test executable with `vendor-fixture.exe`. This leaves the input values, links, native requests, and installed product untouched. For the terminal scope frame, the driver reads the live cells, checks that the wrapped folder resolves to the selected fixture directory, and repaints that line with the equivalent relative label into a separate Win32 screen buffer at the original width. The public text is read back from those cells. Other frames retain their native text.
