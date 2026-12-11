@@ -8,8 +8,11 @@ use airk_core::{
     workbench_records::{
         RecordClass,
         reads::WorkReadClass,
-        transfer::owner::{
-            DispositionWindow, ProjectTransfer, ProjectTransferScope, Request, TransferRecord,
+        transfer::{
+            Key, OmittedCitation, OmittedItem, PortableLocator,
+            owner::{
+                DispositionWindow, ProjectTransfer, ProjectTransferScope, Request, TransferRecord,
+            },
         },
     },
 };
@@ -28,7 +31,7 @@ pub(super) struct ExportRow {
     record: TransferRecord,
     title: String,
     decision_owner: Option<String>,
-    citation_omission: Option<Value>,
+    citation_omission: Option<OmittedItem>,
 }
 
 #[derive(Deserialize)]
@@ -51,13 +54,15 @@ struct ImportReceipt {
 struct ImportReport {
     items: Vec<ImportItem>,
     #[serde(default)]
-    citation_omissions: Vec<Value>,
+    citation_omissions: Vec<OmittedItem>,
     #[serde(default)]
     citation_resolutions: Vec<CitationResolutionRow>,
 }
 
 #[derive(Deserialize)]
 struct ImportItem {
+    key: Option<Key>,
+    class: Option<RecordClass>,
     outcome: ImportOutcome,
 }
 
@@ -76,11 +81,13 @@ enum ImportOutcome {
 
 #[derive(Deserialize)]
 struct CitationResolutionRow {
+    key: Option<Key>,
     citations: Vec<ResolvedCitation>,
 }
 
 #[derive(Deserialize)]
 struct ResolvedCitation {
+    locator: Option<PortableLocator>,
     resolution: CitationResolution,
 }
 
@@ -89,13 +96,86 @@ struct ResolvedCitation {
 enum CitationResolution {
     ExactRevision,
     MatchingBytes,
-    Unresolved,
+    Unresolved { source_reason: Option<String> },
 }
 
 #[derive(Deserialize)]
 struct ExportReceipt {
     omitted_count: usize,
+    #[serde(default)]
+    omissions: Vec<ExportOmission>,
+    manifest: Option<ExportManifest>,
     unbundled_references: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+struct ExportManifest {
+    omissions: Vec<OmittedItem>,
+}
+
+#[derive(Deserialize)]
+struct ExportOmission {
+    reason: ExportOmissionReason,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ExportOmissionReason {
+    CaptureExcluded,
+    Expired,
+    OutsideScope,
+}
+
+fn class_label(class: RecordClass) -> &'static str {
+    WorkReadClass::of(class).map_or("Conversation", views::record_class)
+}
+
+fn location(source: &PortableLocator) -> String {
+    let path = &source.source_relative_path;
+    match source.lines {
+        Some(lines) if lines.first != lines.last => {
+            format!("{path}:{}–{}", lines.first, lines.last)
+        }
+        Some(lines) => format!("{path}:{}", lines.first),
+        None => path.clone(),
+    }
+}
+
+fn citation_scope(summary: &mut String, item: &OmittedItem) {
+    for citation in &item.citations {
+        match citation {
+            OmittedCitation::Admitted { ordinal, locator } => {
+                let _ = write!(
+                    summary,
+                    "\n  Citation {} · {} · In scope",
+                    ordinal + 1,
+                    location(locator)
+                );
+            }
+            OmittedCitation::Withheld { ordinal, .. } => {
+                let _ = write!(
+                    summary,
+                    "\n  Citation {} withheld · Outside the selected folders",
+                    ordinal + 1
+                );
+            }
+        }
+    }
+}
+
+impl ImportOutcome {
+    fn label(self, imported_label: &str) -> &str {
+        match self {
+            Self::Imported => imported_label,
+            Self::AlreadyImported => "Already present",
+            Self::ClassNotSelected => "Record type not selected",
+            Self::Removed => "Previously removed",
+            Self::Expired => "Retention expired",
+            Self::RecordingOff => "Recording is off",
+            Self::CaptureRefused => "Record contents cannot be imported",
+            Self::IdentityConflict => "Conflicts with an existing record",
+        }
+    }
 }
 
 impl ImportReport {
@@ -114,25 +194,19 @@ impl ImportReport {
             .citation_resolutions
             .iter()
             .flat_map(|row| &row.citations)
-            .filter(|row| matches!(row.resolution, CitationResolution::Unresolved))
+            .filter(|row| matches!(row.resolution, CitationResolution::Unresolved { .. }))
             .count();
         let excluded = self.items.len() - imported - present;
         let mut summary = format!(
             "{heading}\n{imported_label}: {imported}\nAlready present: {present}\nExcluded records: {excluded}"
         );
-        for (outcome, reason) in [
-            (ImportOutcome::ClassNotSelected, "Record type not selected"),
-            (ImportOutcome::Removed, "Previously removed"),
-            (ImportOutcome::Expired, "Retention expired"),
-            (ImportOutcome::RecordingOff, "Recording is off"),
-            (
-                ImportOutcome::CaptureRefused,
-                "Record contents cannot be imported",
-            ),
-            (
-                ImportOutcome::IdentityConflict,
-                "Conflicts with an existing record",
-            ),
+        for outcome in [
+            ImportOutcome::ClassNotSelected,
+            ImportOutcome::Removed,
+            ImportOutcome::Expired,
+            ImportOutcome::RecordingOff,
+            ImportOutcome::CaptureRefused,
+            ImportOutcome::IdentityConflict,
         ] {
             let count = self
                 .items
@@ -140,7 +214,7 @@ impl ImportReport {
                 .filter(|item| item.outcome == outcome)
                 .count();
             if count > 0 {
-                let _ = write!(summary, "\n  {reason}: {count}");
+                let _ = write!(summary, "\n  {}: {count}", outcome.label(imported_label));
             }
         }
         let _ = write!(
@@ -148,6 +222,108 @@ impl ImportReport {
             "\nOmitted citations: {}\nCitation locations unavailable: {unresolved}",
             self.citation_omissions.len()
         );
+        for (index, item) in self.items.iter().enumerate() {
+            let _ = write!(
+                summary,
+                "\nRecord {} · {} · {}",
+                index + 1,
+                item.class.map_or("Type unavailable", class_label),
+                item.outcome.label(imported_label)
+            );
+        }
+        for (index, item) in self.citation_omissions.iter().enumerate() {
+            let _ = write!(
+                summary,
+                "\nRecord with withheld citations {} · {}",
+                index + 1,
+                class_label(item.class)
+            );
+            citation_scope(&mut summary, item);
+        }
+        for (index, row) in self.citation_resolutions.iter().enumerate() {
+            let position = row
+                .key
+                .and_then(|key| self.items.iter().position(|item| item.key == Some(key)));
+            match position {
+                Some(position) => {
+                    let _ = write!(summary, "\nRecord {} · Citation verification", position + 1);
+                }
+                None => {
+                    let _ = write!(summary, "\nCitation verification group {}", index + 1);
+                }
+            }
+            for (index, citation) in row.citations.iter().enumerate() {
+                let result = match &citation.resolution {
+                    CitationResolution::ExactRevision => "Verified against the indexed version",
+                    CitationResolution::MatchingBytes => "Verified against matching file contents",
+                    CitationResolution::Unresolved { source_reason } => {
+                        match source_reason.as_deref() {
+                            Some("index_unavailable_in_scope") => "Outside the selected folders",
+                            Some("hash_mismatch") => "File contents changed",
+                            Some("file_missing") => "File could not be found",
+                            Some("ambiguous_mapping") => "More than one destination matched",
+                            _ => "Source location could not be verified",
+                        }
+                    }
+                };
+                let _ = write!(summary, "\n  Citation {}", index + 1);
+                if !matches!(citation.resolution, CitationResolution::Unresolved { .. })
+                    && let Some(source) = &citation.locator
+                {
+                    let _ = write!(summary, " · {}", location(source));
+                }
+                let _ = write!(summary, " · {result}");
+            }
+        }
+        summary
+    }
+}
+
+impl ExportReceipt {
+    fn summary(&self, title: &str, file: &std::path::Path) -> String {
+        let mut summary = format!(
+            "Record bundle saved to {}.\nExported record · {title}\nOmissions: {}\nReferences outside this bundle: {}",
+            file.display(),
+            self.omitted_count,
+            self.unbundled_references.len()
+        );
+        for (index, item) in self.omissions.iter().enumerate() {
+            let reason = match item.reason {
+                ExportOmissionReason::CaptureExcluded => "Excluded by recording settings",
+                ExportOmissionReason::Expired => "Retention expired",
+                ExportOmissionReason::OutsideScope => "Outside the selected folders",
+            };
+            let _ = write!(summary, "\nRecord {} omitted · {reason}", index + 1);
+        }
+        let citation_omissions = self
+            .manifest
+            .as_ref()
+            .map_or(&[][..], |manifest| manifest.omissions.as_slice());
+        for (index, item) in citation_omissions.iter().enumerate() {
+            let _ = write!(
+                summary,
+                "\nRecord with withheld citations {} · {}",
+                index + 1,
+                class_label(item.class)
+            );
+            citation_scope(&mut summary, item);
+        }
+        let unrecorded = self
+            .omitted_count
+            .saturating_sub(self.omissions.len() + citation_omissions.len());
+        if unrecorded > 0 {
+            let _ = write!(
+                summary,
+                "\nAdditional omissions: {unrecorded} · Individual details were not recorded"
+            );
+        }
+        for (index, _) in self.unbundled_references.iter().enumerate() {
+            let _ = write!(
+                summary,
+                "\nReference {} · Linked record was not included; its name was not supplied",
+                index + 1
+            );
+        }
         summary
     }
 }
@@ -185,8 +361,8 @@ impl Chat {
                     if let Some(owner) = &row.decision_owner {
                         let _ = write!(summary, " · {owner}");
                     }
-                    if row.citation_omission.is_some() {
-                        summary.push_str(" · Some citations will be omitted");
+                    if let Some(omission) = &row.citation_omission {
+                        citation_scope(&mut summary, omission);
                     }
                 }
                 if !preview.items.is_empty() {
@@ -200,7 +376,8 @@ impl Chat {
                 let Some(Pending::Export(rows)) = &self.transfer_pending else {
                     return Err(usage());
                 };
-                let record = rows.get(number).ok_or_else(usage)?.record;
+                let row = rows.get(number).ok_or_else(usage)?;
+                let record = row.record;
                 let result = self.request_transfer(ProjectTransfer::Export {
                     classes: vec![record.class],
                     output: file.clone(),
@@ -208,18 +385,9 @@ impl Chat {
                     archive_origin: None,
                 })?;
                 let receipt: ExportReceipt = decode(&result)?;
+                let summary = receipt.summary(&row.title, &file);
                 self.transfer_pending = None;
-                show_value(
-                    cx,
-                    &mut self.retained_result,
-                    &result,
-                    &format!(
-                        "Record bundle saved to {}.\nOmissions: {}\nReferences outside this bundle: {}",
-                        file.display(),
-                        receipt.omitted_count,
-                        receipt.unbundled_references.len()
-                    ),
-                )
+                show_value(cx, &mut self.retained_result, &result, &summary)
             }
             "import" => {
                 self.transfer_pending = None;
@@ -343,7 +511,8 @@ mod tests {
     #[test]
     fn preview_lists_plain_reasons_for_excluded_records() {
         let report: ImportReport = serde_json::from_value(serde_json::json!({"items":[
-            {"outcome":"imported"}, {"outcome":"already_imported"}, {"outcome":"class_not_selected"},
+            {"outcome":"imported","class":"saved_query"},
+            {"outcome":"already_imported","class":"reusable_read_plan"}, {"outcome":"class_not_selected"},
             {"outcome":"removed"}, {"outcome":"expired"}, {"outcome":"expired"}, {"outcome":"recording_off"},
             {"outcome":"capture_refused"}, {"outcome":"identity_conflict"}
         ]})).unwrap();
@@ -358,9 +527,37 @@ mod tests {
             "Recording is off: 1",
             "Record contents cannot be imported: 1",
             "Conflicts with an existing record: 1",
+            "Record 1 · Saved search · Ready to import",
+            "Record 2 · Workflow guide · Already present",
+            "Record 3 · Type unavailable · Record type not selected",
         ] {
             assert!(summary.contains(row), "{row} missing from {summary}");
         }
         assert!(!summary.contains("identity_conflict"));
+    }
+
+    #[test]
+    fn import_explains_verified_and_withheld_citation_locations() {
+        let portable = |path| {
+            serde_json::json!({"root_scope":"11".repeat(32),
+            "publication":format!("airk-r1:{}:1:{}", "aa".repeat(16), "bb".repeat(32)),
+            "source_relative_path":path, "content_sha256":null, "lines":{"first":8,"last":8}})
+        };
+        let report: ImportReport = serde_json::from_value(serde_json::json!({
+            "items": [],
+            "citation_resolutions": [{"citations": [
+                {"locator":portable("src/payout.rs"), "resolution":{"status":"exact_revision"}},
+                {"locator":portable("excluded/private.rs"), "resolution":{
+                    "status":"unresolved","source_reason":"index_unavailable_in_scope"
+                }}
+            ]}]
+        }))
+        .unwrap();
+        let summary = report.summary("Import preview", "Ready to import");
+        assert!(
+            summary.contains("Citation 1 · src/payout.rs:8 · Verified against the indexed version")
+        );
+        assert!(summary.contains("Citation 2 · Outside the selected folders"));
+        assert!(!summary.contains("excluded/private.rs"));
     }
 }

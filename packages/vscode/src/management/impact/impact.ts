@@ -110,6 +110,85 @@ const activityNames: Readonly<Record<string, string>> = {
     case_witness: 'Witnessed test case', mcp_read: 'Source read', agent_decision: 'Agent decision',
     gap: 'Coverage gap', workspace_change: 'Workspace change', workspace_change_coverage: 'Workspace change coverage',
 };
+const gapDetails: Readonly<Record<string, string>> = {
+    unsupported: 'The client could not record this activity.', completion_unknown: 'Completion could not be confirmed.',
+    stream_interrupted: 'The activity stream ended early.', capture_truncated: 'Recording reached its size limit.',
+    out_of_root: 'This activity concerns a file outside the recorded folders.',
+    revision_unavailable: 'The indexed version could not be verified.',
+    undisclosed_text: 'The current recording detail does not include the text.',
+    source_scope_omitted: 'Some activity concerns files outside the selected folders.',
+    scan_limited: 'The scan ended before all activity was examined.',
+};
+const unavailableActivity: Readonly<Record<string, string>> = {
+    out_of_scope: 'Outside the selected folders', invalid_snapshot: 'The recorded source could not be verified',
+    missing: 'The recording could not be found', expired: 'The recording has expired',
+};
+
+function location(value: unknown): string {
+    const source = record(value);
+    const path = text(source.source_relative_path), lines = record(source.lines);
+    return path && typeof lines.first === 'number'
+        ? path + ':' + lines.first + (typeof lines.last === 'number' && lines.last !== lines.first ? '–' + lines.last : '')
+        : path;
+}
+
+function activityDetail(event: Record<string, unknown>): string {
+    const kind = text(event.kind);
+    switch (kind) {
+        case 'command_launch': return text(event.command_text) || 'Command text is unavailable.';
+        case 'command_exit': {
+            const termination = record(event.termination);
+            if (termination.kind === 'exit') return termination.code === 0 ? 'Command completed successfully.' : 'Command ended unsuccessfully.';
+            if (termination.kind === 'timeout') return 'Command timed out.';
+            if (termination.kind === 'cancellation') return 'Command was cancelled.';
+            if (termination.kind === 'signal') return 'Command was interrupted.';
+            return 'Command outcome could not be confirmed.';
+        }
+        case 'agent_statement': return text(event.statement_text) || 'Reply text is unavailable.';
+        case 'mcp_read': {
+            const sources = records(event.citations).map(location).filter(Boolean);
+            if (record(event.outcome).kind === 'refused') return 'The service refused the read.';
+            return sources.length ? sources.join(', ') : 'No source location was recorded.';
+        }
+        case 'output_assertion':
+            return [location(event.output), event.outcome === 'passed' ? 'Passed' : 'Failed'].filter(Boolean).join(' · ');
+        case 'file_action': {
+            const action = text(event.action);
+            const actionNames: Readonly<Record<string, string>> = { read: 'Read', edit: 'Edited', search: 'Searched' };
+            return [location(event.source), actionNames[action] ?? 'Activity observed'].filter(Boolean).join(' · ');
+        }
+        case 'test_receipt': {
+            const completions: Readonly<Record<string, string>> = {
+                finished_tests: 'Tests finished', build_failed: 'Build failed', build_only: 'Build only',
+                discovery_only: 'Test discovery only', interrupted: 'Test run interrupted',
+            };
+            const counts = record(event.counts);
+            const tally = Object.keys(counts).length
+                ? [counts.passed, counts.failed, counts.ignored].map((count, i) =>
+                    typeof count === 'number' ? count + [' passed', ' failed', ' ignored'][i] : '').filter(Boolean).join(', ') : '';
+            const failing = Array.isArray(event.failing_names) ? event.failing_names.map(text).filter(Boolean) : [];
+            return [completions[text(event.completion)] ?? 'Test completion unknown', tally, ...failing].filter(Boolean).join(' · ');
+        }
+        case 'case_witness': return [location(event.fixture), event.exit_code === 0 ? 'Command succeeded' : 'Command failed',
+            ...records(event.assertions).map((assertion, i) => 'Check ' + (i + 1) + (assertion.outcome === 'passed' ? ' passed' : ' failed')),
+        ].filter(Boolean).join(' · ');
+        case 'workspace_change': return [text(event.path), changeNames[text(event.change)] ?? 'Changed',
+            event.sensitive === true ? 'Contents withheld' : ''].filter(Boolean).join(' · ');
+        case 'workspace_change_coverage': return [text(event.write_folder) || 'Write folder',
+            event.complete === true ? 'Scan completed' : 'Scan was incomplete'].join(' · ');
+        case 'agent_decision': {
+            const decision = record(event.decision);
+            if (decision.stage === 'prompt') return text(decision.text) || 'Permission was requested.';
+            if (decision.stage === 'feedback') return text(decision.message) || 'The agent reported a problem.';
+            if (decision.answer === 'allow') return 'Permission allowed.';
+            if (decision.answer === 'deny') return 'Permission denied.';
+            return decision.outcome === 'expired' ? 'Permission request expired.' : 'No decision was recorded.';
+        }
+        case 'gap': return 'Some activity could not be recorded.';
+        default: return 'Individual details were not recorded.';
+    }
+}
+
 const changeNames: Readonly<Record<string, string>> = {
     added: 'Added', modified: 'Modified', deleted: 'Deleted', renamed: 'Renamed', untracked: 'Untracked', conflicted: 'Conflicted',
 };
@@ -222,15 +301,26 @@ function impactSummary(action: typeof actions[number], pages: WorkbenchExportPag
     if (action.id === 'trail' || action.id === 'sessions') {
         const trail = record(latest.result);
         const events = records(trail.events).map(item => record(item.row));
-        const omitted = records(trail.unavailable).length, gaps = records(trail.gaps).length;
+        const omitted = records(trail.unavailable), gaps = records(trail.gaps);
+        const tables: ResultTable[] = [{ label: 'Run activity', columns: ['Observed', 'Client', 'Activity', 'Details'], rows: events.map(row => {
+            const event = record(row.event);
+            return [date(row.observed_at_ms), clientNames[text(record(row.witness).client)] ?? 'Client unavailable',
+                activityNames[text(event.kind)] ?? 'Recorded activity', activityDetail(event)];
+        }) }];
+        if (omitted.length) tables.push({ label: 'Events not included', columns: ['Event', 'Reason'], rows: omitted.map((row, i) => [
+            'Event ' + (typeof row.sequence === 'number' ? row.sequence : i + 1),
+            unavailableActivity[text(row.reason)] ?? 'Reason unavailable',
+        ]) });
+        if (gaps.length) tables.push({ label: 'Coverage notices', columns: ['Observation', 'Affected items'], rows: gaps.map(gap => [
+            gapDetails[text(gap.kind)] ?? 'Some activity could not be checked.',
+            typeof gap.count === 'number' ? gap.count + ' · individual details were not recorded' : 'Count unavailable',
+        ]) });
         return {
-            status: [events.length ? events.length + ' recorded events.' : 'No visible events for this session.',
-                omitted ? omitted + ' events could not be included.' : '', gaps ? gaps + ' coverage notices.' : '',
+            status: [events.length ? events.length + (events.length === 1 ? ' recorded event.' : ' recorded events.') : 'No visible events for this session.',
+                omitted.length ? omitted.length + (omitted.length === 1 ? ' event withheld.' : ' events withheld.') : '',
+                gaps.length ? gaps.length + (gaps.length === 1 ? ' coverage notice.' : ' coverage notices.') : '',
                 trail.next_cursor ? 'More events are available.' : ''].filter(Boolean).join(' '),
-            tables: [{ label: 'Run activity', columns: ['Observed', 'Client', 'Activity'], rows: events.map(row => [
-                date(row.observed_at_ms), clientNames[text(record(row.witness).client)] ?? 'Client unavailable',
-                activityNames[text(record(row.event).kind)] ?? 'Recorded activity',
-            ]) }],
+            tables,
         };
     }
     const files = pages.flatMap(page => records(body(page).files));

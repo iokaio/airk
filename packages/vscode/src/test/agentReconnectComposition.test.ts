@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import * as ts from 'typescript';
 import * as agents from '../airkctl/agents/index';
 import type { Entry } from '../generated/i2';
+import type { ResultSummary } from '../management/impact/resultData';
 
 const repo = path.resolve(__dirname, '../../../..');
 const projects = ['/reviewed'];
@@ -18,7 +19,7 @@ interface Host {
     folders(): string[];
     output: { appendLine(line: string): void; show(): void };
     notify(kind: string, message: string): void;
-    agentReport(kind: string, title: string, summary: { status: string }, result: unknown): void;
+    agentReport(kind: string, title: string, summary: ResultSummary, result: unknown): void;
 }
 
 function actualReconnect(vscode: unknown): (this: Host) => Promise<void> {
@@ -68,6 +69,7 @@ function fixture(initial: Entry[], options: {
     let current = structuredClone(initial);
     let lists = 0;
     const calls: string[][] = [], messages: string[] = [], logs: string[] = [], receipts: unknown[] = [], prompts: unknown[] = [];
+    const summaries: ResultSummary[] = [];
     const survivors = new Map(initial.map(row => [row.serverKey, JSON.stringify(row)]));
     const native = {
         state: { kind: 'ready' as const, capabilities: options.capabilities ?? ['agents/1', capability] },
@@ -118,10 +120,10 @@ function fixture(initial: Entry[], options: {
         airkctl: native, async requireReady() {}, folders: () => [...projects],
         output: { appendLine: line => logs.push(line), show() {} },
         notify: (_kind, message) => { messages.push(message); },
-        agentReport: (_kind, _title, summary, receipt) => { messages.push(summary.status); receipts.push(receipt); },
+        agentReport: (_kind, _title, summary, receipt) => { messages.push(summary.status); summaries.push(summary); receipts.push(receipt); },
     };
     return {
-        calls, messages, logs, survivors, receipts, prompts,
+        calls, messages, logs, survivors, receipts, prompts, summaries,
         replace(rows: Entry[]) { current = structuredClone(rows); },
         run: () => actualReconnect(vscode).call(host),
     };
@@ -191,6 +193,15 @@ for (const kind of ['repair', 'removal'] as const) {
         assert.ok([...f.messages, String(refusal ?? '')].some(message => /failed|refus|error|incomplete/i.test(message)), 'partial failure reaches the command error handler or UI');
         assert.ok(JSON.stringify(f.receipts).includes(`${kind} refused`), 'complete native action error remains in the report');
         assert.ok(!f.logs.some(line => line.includes(`${kind} refused`)), 'native action errors are absent from Output');
+        const summary = f.summaries.at(-1);
+        const checks = summary?.tables?.find(table => table.label === 'Follow-up checks');
+        assert.deepEqual(checks?.rows, [[
+            kind === 'repair' ? 'airk-repair' : 'airk-claude-retired',
+            kind === 'repair' ? '/reviewed/repair.config' : '/reviewed/claude.config',
+            kind === 'repair' ? 'Repair could not be completed' : 'Removal could not be completed',
+            'Open Agents to review this configuration, then reconnect if needed.',
+        ]]);
+        assert.doesNotMatch(JSON.stringify(summary), /repair refused|removal refused/);
         t.diagnostic(JSON.stringify({ messages: f.messages, refusal: refusal instanceof Error ? refusal.message : undefined }));
     });
 }

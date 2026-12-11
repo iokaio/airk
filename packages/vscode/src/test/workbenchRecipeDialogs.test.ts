@@ -11,7 +11,7 @@ const selected = { scope_identity: identity, window_scope_selection: {
 const ref = { class: 'saved_query', id: 'ab'.repeat(16) };
 const snapshot = '66'.repeat(32);
 
-function dialogFixture(task: string, approve = false, scope: typeof selected = selected) {
+function dialogFixture(task: string, approve = false, scope: typeof selected = selected, exportReceipt?: Record<string, unknown>) {
     const ownerWrites: Record<string, unknown>[] = [];
     const launches: string[][] = [];
     const prompts: string[] = [];
@@ -43,7 +43,7 @@ function dialogFixture(task: string, approve = false, scope: typeof selected = s
             },
             showSaveDialog: async ({ title }: { title: string }) => {
                 prompts.push(title);
-                return undefined;
+                return exportReceipt ? { scheme: 'file', fsPath: '/reviewed/records.json' } : undefined;
             },
         },
     };
@@ -86,6 +86,7 @@ function dialogFixture(task: string, approve = false, scope: typeof selected = s
             assert.deepEqual(argv, ['records', 'owner']);
             const body = JSON.parse(input);
             ownerWrites.push(body);
+            if (exportReceipt) { assert.equal(body.action, 'export'); return exportReceipt; }
             assert.equal(body.action, 'recipe');
             assert.deepEqual(body.scope, { index_id: index, roots: [root] });
             if (body.request.operation === 'preview_removal') return { status: 'previewed', preview: { snapshot } };
@@ -136,6 +137,33 @@ test('canceling the saved record destination runs no export write', async () => 
     assert.deepEqual(f.prompts, ['Choose what to export', 'Save AIRK record bundle']);
     assert.deepEqual(f.ownerWrites, []);
     assert.deepEqual(f.outcomes, []);
+});
+
+test('export explains supplied omissions and labels aggregate-only details', async () => {
+    const f = dialogFixture('Export saved searches and guides', false, selected, {
+        status: 'exported', omitted_count: 4,
+        manifest: { entries: [{ class: 'saved_query', id: ref.id }], omissions: [{ citations: [
+            { ordinal: 0, locator: { source_relative_path: 'src/settlement.py', lines: { first: 15, last: 15 } } },
+            { ordinal: 1, reason: 'outside_scope' },
+        ] }] },
+        omissions: [{ key: { id: ref.id }, reason: 'expired' }, { key: null, reason: 'outside_scope' }],
+        unbundled_references: [{ from: ref, target: ref }],
+    });
+    await f.run();
+    const outcome = f.outcomes.at(-1);
+    assert.equal(outcome?.phase, 'success');
+    assert.deepEqual(outcome.summary.facts?.slice(-2), [
+        { label: 'Records exported', value: 1 }, { label: 'Omissions', value: 4 },
+    ]);
+    assert.deepEqual(outcome.summary.tables?.map(table => [table.label, table.rows]), [
+        ['Exported records', [['Record 1', 'Saved search', 'Included in the bundle']]],
+        ['What was left out', [['Record 1', 'Retention expired'], ['Record 2', 'Outside selected folders'],
+            ['Record with withheld citations 1 · Citation 1', 'In scope · src/settlement.py:15'],
+            ['Record with withheld citations 1 · Citation 2', 'Outside selected folders'],
+            ['1 additional omission', 'Individual details were not recorded']]],
+        ['References outside the bundle', [['Reference 1', 'Linked record was not included; its name was not supplied']]],
+    ]);
+    assert.doesNotMatch(JSON.stringify(outcome.summary), /[a-f0-9]{32}|outside_scope/);
 });
 
 test('Save a search sends the reviewed query and folder filters and reports its name', async () => {

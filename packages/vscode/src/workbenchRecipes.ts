@@ -307,12 +307,42 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
                 const request = { action: 'export', source: { kind: 'native', scope, workspace: 'Workbench' },
                     classes: selected.map(item => item.value), output: file.fsPath };
                 const result = await owner(request);
-                const summary = recordSummary(result, 'The selected records were exported.');
+                const summary = recordSummary(result, 'The record bundle was saved.');
+                const manifest = fields(result.manifest);
+                const omissions = rows(result.omissions), references = rows(result.unbundled_references);
+                const included = rows(manifest.entries), scoped = rows(manifest.omissions);
+                const omitted = typeof result.omitted_count === 'number' ? result.omitted_count : omissions.length + scoped.length;
+                const unrecorded = Math.max(0, omitted - omissions.length - scoped.length);
+                const reasons: Readonly<Record<string, string>> = {
+                    capture_excluded: 'Excluded by recording settings', expired: 'Retention expired', outside_scope: 'Outside selected folders',
+                };
+                const tables: ResultTable[] = [];
+                if (omitted) tables.push({ label: 'What was left out', columns: ['Item', 'Reason'], rows: [
+                    ...omissions.map((item, index) => [
+                        'Record ' + (index + 1), reasons[words(item.reason) ?? ''] ?? 'Reason unavailable',
+                    ]),
+                    ...scoped.flatMap((item, index) => rows(item.citations).map(citation => {
+                        const cited = fields(citation.locator), lines = fields(cited.lines);
+                        const path = words(cited.source_relative_path);
+                        const label = 'Record with withheld citations ' + (index + 1);
+                        const position = typeof citation.ordinal === 'number' ? ' · Citation ' + (citation.ordinal + 1) : '';
+                        if (path) return [label + position, 'In scope · ' + path + (typeof lines.first === 'number' ? ':' + lines.first : '')];
+                        return [label + position, citation.reason === 'outside_scope' ? 'Outside selected folders' : 'Location unavailable'];
+                    })),
+                    ...(unrecorded ? [[unrecorded + (unrecorded === 1 ? ' additional omission' : ' additional omissions'),
+                        'Individual details were not recorded']] : []),
+                ] });
+                if (included.length) tables.unshift({ label: 'Exported records', columns: ['Record', 'Type', 'Outcome'],
+                    rows: included.map((entry, index) => ['Record ' + (index + 1),
+                        isRecipeClass(entry.class) ? recipeType(entry.class) : 'Type unavailable', 'Included in the bundle']) });
+                if (references.length) tables.push({ label: 'References outside the bundle', columns: ['Reference', 'Outcome'],
+                    rows: references.map((_, index) => ['Reference ' + (index + 1), 'Linked record was not included; its name was not supplied']) });
                 show('Export saved records', { ...summary, facts: [
-                    { label: 'Record types', value: selected.map(item => item.label).join(', ') },
+                    { label: 'Requested record types', value: selected.map(item => item.label).join(', ') },
                     { label: 'Destination', value: file.fsPath },
-                    ...(Array.isArray(result.omissions) ? [{ label: 'Omissions', value: result.omissions.length }] : []),
-                ] }, { request, response: result });
+                    ...(Array.isArray(manifest.entries) ? [{ label: 'Records exported', value: included.length }] : []),
+                    ...(omitted ? [{ label: 'Omissions', value: omitted }] : []),
+                ], tables }, { request, response: result });
                 return;
             }
             default: {

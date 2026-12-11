@@ -320,10 +320,7 @@ export class SplitExtension implements vscode.Disposable {
         const retired = (entry: typeof before[number]) => entry.status === 'stdio_retired' || entry.status === 'stdio_missing_command';
         const reviewed = before.filter(retired);
         const findings = Array.isArray(report.findings) ? report.findings as Record<string, unknown>[] : [];
-        if (!findings.length) {
-            if (before.some(entry => entry.status === null) || (report.blockers as unknown[]).length) {
-                throw new Error('AIRK could not check all agent configuration files. Open Agents to review the remaining connections.');
-            }
+        if (!findings.length && !before.some(entry => entry.status === null) && !(report.blockers as unknown[]).length) {
             void vscode.window.showInformationMessage('AIRK: every recognized agent entry is current.'); return;
         }
         const affected = before.filter(entry => entry.status && entry.status !== 'ok');
@@ -343,7 +340,25 @@ export class SplitExtension implements vscode.Disposable {
             repaired = await repairAgents(this.airkctl, projects);
         }
 
-        const errors = repaired === undefined ? [] : agentActionErrors(repaired);
+        const followups: string[][] = [];
+        const nextStep = 'Open Agents to review this configuration, then reconnect if needed.';
+        const followup = (target: string, file: string, outcome: string, guidance = nextStep) => {
+            const row = [target, file, outcome, guidance];
+            if (!followups.some(existing => existing.every((value, index) => value === row[index]))) followups.push(row);
+        };
+        const actionErrors = (receipt: unknown, operation: 'Repair' | 'Removal') => {
+            const failures = agentActionErrors(receipt);
+            const result = receipt as { actions: { file: string; serverKey: string; error: string | null }[];
+                blockers: { file?: string }[] };
+            for (const action of result.actions) {
+                if (action.error !== null) followup(action.serverKey, action.file, operation + ' could not be completed');
+            }
+            for (const blocker of result.blockers) {
+                followup('Agent configuration', blocker?.file ?? 'File unavailable', operation + ' was blocked');
+            }
+            return failures;
+        };
+        const errors = repaired === undefined ? [] : actionErrors(repaired, 'Repair');
         const after = repaired === undefined ? report : await listAgents(this.airkctl, projects, false) as Record<string, unknown>;
 
         let remaining;
@@ -356,12 +371,22 @@ export class SplitExtension implements vscode.Disposable {
         }
         if ((after.blockers as unknown[]).length || remaining.some(entry => entry.status === null)) {
             errors.push('AIRK could not check all agent configuration files.');
+            for (const blocker of after.blockers as { file?: string }[]) {
+                followup('Agent configuration', blocker?.file ?? 'File unavailable', 'File check could not be completed');
+            }
+            for (const entry of remaining.filter(entry => entry.status === null)) {
+                followup(entry.serverKey, entry.file, 'Connection status could not be confirmed');
+            }
         }
         const selected = reviewed.filter(entry => remaining.some(current => retired(current) && sameAgentEntry(entry, current)));
-        if (selected.length !== reviewed.length) { errors.push('Some reviewed removal targets changed or disappeared; review the current entries again.'); }
+        for (const entry of reviewed.filter(entry => !selected.includes(entry))) {
+            errors.push('A reviewed removal target changed or disappeared.');
+            followup(entry.serverKey, entry.file, 'Entry changed or disappeared during review');
+        }
         for (const entry of remaining.filter(entry => entry.status !== null && entry.status !== 'ok'
             && !selected.some(selectedEntry => sameAgentEntry(entry, selectedEntry)))) {
             errors.push(`${entry.file} / ${entry.serverKey} remains ${entry.status}; review it again.`);
+            followup(entry.serverKey, entry.file, 'Connection still needs attention');
         }
         let removed: unknown, removalCheck: unknown, removalError = '';
         const kept = { title: 'Keep entries', isCloseAffordance: true };
@@ -378,20 +403,25 @@ export class SplitExtension implements vscode.Disposable {
                 } catch {
                     removalError = 'Update AIRK Service to remove reviewed connections.';
                     errors.push(removalError);
+                    for (const entry of selected) followup(entry.serverKey, entry.file, 'Removal is unavailable', removalError);
                 }
                 if (!removalError) {
                     try {
                         removalCheck = await listAgents(this.airkctl, projects, false);
                         const fresh = agentEntries(removalCheck);
                         const stable = selected.filter(entry => fresh.some(current => retired(current) && sameAgentEntry(entry, current)));
-                        if (stable.length !== selected.length) errors.push('Some removal targets changed while awaiting confirmation.');
+                        for (const entry of selected.filter(entry => !stable.includes(entry))) {
+                            errors.push('A removal target changed while awaiting confirmation.');
+                            followup(entry.serverKey, entry.file, 'Entry changed before removal');
+                        }
                         if (stable.length) {
                             removed = await removeAgentEntries(this.airkctl, projects, stable);
-                            errors.push(...agentActionErrors(removed));
+                            errors.push(...actionErrors(removed, 'Removal'));
                         }
                     } catch (error) {
                         errors.push(error instanceof Error ? error.message : String(error));
                         removalError = 'AIRK could not confirm removal. Review the current agent connections.';
+                        for (const entry of selected) followup(entry.serverKey, entry.file, 'Removal could not be confirmed');
                     }
                 }
             } else if (repaired === undefined && !errors.length) {
@@ -411,14 +441,18 @@ export class SplitExtension implements vscode.Disposable {
             removedActions.length ? `Removed ${removedActions.length} retired ${removedActions.length === 1 ? 'connection' : 'connections'}.` : '',
             selected.length && removedActions.length < selected.length ? 'Some retired connections are still in place.' : '',
             repairedRows.length ? 'Restart running agents to reconnect.' : '',
-            removalError || (errors.length ? 'Agent connection review is incomplete. Review the remaining connections.' : ''),
+            removalError || (!findings.length && errors.length ? 'AIRK could not check all agent configuration files.'
+                : errors.length ? 'Agent connection review is incomplete. Review the remaining connections.' : ''),
         ].filter(Boolean).join(' ') || 'No agent connections changed.';
         this.agentReport(errors.length ? 'warning' : 'info', 'Agent connection repair', {
             status,
-            facts: [{ label: 'Unresolved checks', value: errors.length }],
+            facts: [{ label: 'Unresolved checks', value: followups.length }],
             tables: [{ label: 'Reviewed connections', columns: ['Client', 'Connection', 'Configuration file', 'Observation'],
                 rows: affected.map(entry => [agentLabels[entry.agent] ?? 'Agent', entry.serverKey, entry.file,
-                    isRemoved(entry) ? 'Retired connection removed' : nowCurrent(entry) ? 'Connection current' : 'Review needed']) }],
+                    isRemoved(entry) ? 'Retired connection removed' : nowCurrent(entry) ? 'Connection current'
+                        : selected.includes(entry) ? 'Retired connection still in place' : 'Review needed']) },
+            ...(followups.length ? [{ label: 'Follow-up checks', columns: ['Connection', 'Configuration file', 'Outcome', 'Next step'],
+                rows: followups }] : [])],
         }, { before: report, repaired, after, removalCheck, removed, unresolved: errors });
         if (errors.length) throw Object.assign(new Error(status), { alreadyNotified: true });
     }

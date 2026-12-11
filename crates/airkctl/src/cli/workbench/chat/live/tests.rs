@@ -130,23 +130,43 @@ fn console_records_disclose_continuations_without_printing_cursors() {
     }});
     let projects = serde_json::json!({"schema":"airk.workbench.read-work-list/2","result":{
         "project_id":project,"disclosure":"titles_only",
-        "records":[{"status":"found","index_id":index,"ref":reference,"owner":null,"record":record}],
+        "records":[{"status":"found","index_id":index,"ref":reference,"owner":null,"record":record},
+            {"status":"omitted","reason":"scope_unverifiable"}],
         "next_cursor":cursor
     }});
+    assert!(
+        views::read_summary("read_work", &projects)
+            .unwrap()
+            .contains("Record 2 · The service could not verify folder scope")
+    );
     for result in [legacy, projects] {
         let shown = views::read_summary("read_work", &result).unwrap();
         assert!(shown.contains("1 loaded. More records available."));
         assert!(shown.contains("Settlement exceptions"));
         assert!(!shown.contains(cursor));
     }
+    let mut record = record;
+    let location = serde_json::json!({"index_id":index,"source_root_id":"src_33333333333333333333333333333333",
+        "publication":format!("airk-r1:{}:1:{}", "aa".repeat(16), "bb".repeat(32)),"source_relative_path":"src/transactions.rs",
+        "content_sha256":null,"lines":{"first":12,"last":13}});
+    let selected =
+        serde_json::json!({"class":"selected_evidence","id":"cd".repeat(16),"locator":location});
+    record["citations"] = serde_json::json!([{"relation":"correction","reference":selected}]);
     let detail = serde_json::json!({"schema":"airk.workbench.read-work/1","result":{
         "status":"found","view":"trace","ref":reference,"disclosure":"titles_only","record":record,
-        "references":[{"reference":{"class":"selected_evidence","id":"cd".repeat(16),"locator":null},"retained_locator":null,"status":"resolved"}],
+        "references":[{"reference":selected,"retained_locator":location,"status":"resolved"}],
         "next_cursor":cursor
     }});
     let shown = views::read_summary("read_work", &detail).unwrap();
     assert!(shown.contains("1 linked records loaded. More records available."));
-    assert!(!shown.contains(cursor));
+    assert!(
+        shown.contains("Citation 1 · Correction · Selected evidence · src/transactions.rs:12–13")
+    );
+    assert!(
+        shown
+            .contains("Linked record 1 · Selected evidence · Verified · src/transactions.rs:12–13")
+    );
+    assert!(!shown.contains(cursor) && !shown.contains(&"cd".repeat(16)));
 }
 
 #[cfg(windows)]

@@ -244,9 +244,17 @@ test('Run activity keeps partial coverage visible while paging across named sess
         if (tool === 'workbench_trail_sessions') return args.after === firstSession
             ? { schema: 'airk.workbench.trail-sessions/1', index_id: first, sessions: [secondSession], scan_limited: false }
             : { schema: 'airk.workbench.trail-sessions/1', index_id: first, sessions: [firstSession], next_after: firstSession, scan_limited: true };
-        if (tool === 'trail_query') return { result: { session_id: args.session, index_id: first, events: [{ row: {
-            session_id: args.session, observed_at_ms: 1_700_000_000_000, witness: { client: 'codex' }, event: { kind: 'command_exit' },
-        } }] } };
+        if (tool === 'trail_query') return { result: { session_id: args.session, index_id: first,
+            events: [
+                { row: { session_id: args.session, observed_at_ms: 1_700_000_000_000, witness: { client: 'codex' },
+                    event: { kind: 'command_exit', termination: { kind: 'exit', code: 0 } } } },
+                { row: { session_id: args.session, observed_at_ms: 1_700_000_000_001, witness: { client: 'codex' },
+                    event: { kind: 'output_assertion', output: { source_relative_path: 'test-output.txt', lines: { first: 4, last: 4 } },
+                        outcome: 'failed' } } },
+            ],
+            unavailable: [{ sequence: 7, turn_id: firstSession, reason: 'out_of_scope' }],
+            gaps: [{ kind: 'capture_truncated', count: 3 }],
+        } };
     };
     await f.command();
     assert.deepEqual(f.reads.filter(read => read.name === 'workbench_trail_sessions'), [
@@ -260,7 +268,13 @@ test('Run activity keeps partial coverage visible while paging across named sess
     assert.doesNotMatch(JSON.stringify(f.sessionPrompts), /[ab]{32}|idx_/);
     const opened = f.opened[0];
     assert.equal(opened.phase, 'success');
-    assert.equal(opened.summary?.tables?.[0].rows[0][2], 'Command finished');
+    assert.deepEqual(opened.summary?.tables?.map(table => [table.label, table.rows.map(row => table.label === 'Run activity'
+        ? row.slice(2) : row)]), [
+        ['Run activity', [['Command finished', 'Command completed successfully.'], ['Output checked', 'test-output.txt:4 · Failed']]],
+        ['Events not included', [['Event 7', 'Outside the selected folders']]],
+        ['Coverage notices', [['Recording reached its size limit.', '3 · individual details were not recorded']]],
+    ]);
+    assert.doesNotMatch(JSON.stringify(opened.summary), /[ab]{32}|idx_|capture_truncated/);
 });
 
 test('canceling the Run activity picker makes no full trail read', async () => {

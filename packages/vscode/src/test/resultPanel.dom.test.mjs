@@ -140,12 +140,17 @@ test('editor result panel presents loading, empty, success, error and closed tec
             await browser.call('Page.navigate', { url: origin + '/activity' });
             await navigation('Run activity', 'Back to Workbench');
             await show({ phase: 'success', title: 'Recorded session activity', pending, technical, summary: {
-                status: 'Two events were retained.',
-                tables: [{ label: 'Recorded activity', columns: ['Observation', 'Details'], rows: [
-                    ['Agent statement', 'Settlement export checked'], ['Indexed read', 'src/payout.rs'],
+                status: '2 recorded events. 1 event withheld. 1 coverage notice.',
+                tables: [{ label: 'Run activity', columns: ['Observed', 'Client', 'Activity', 'Details'], rows: [
+                    ['2026-12-11 03:42 UTC', 'Codex', 'Source read', 'src/payout.rs:17'],
+                    ['2026-12-11 03:43 UTC', 'Codex', 'Output checked', 'tests/settlement-output.txt:4 · Failed'],
+                ] }, { label: 'Events not included', columns: ['Event', 'Reason'], rows: [
+                    ['Event 7', 'Outside the selected folders'],
+                ] }, { label: 'Coverage notices', columns: ['Observation', 'Affected items'], rows: [
+                    ['Recording reached its size limit.', '3 · individual details were not recorded'],
                 ] }],
             } });
-            await observed('document.querySelectorAll("#result tbody tr").length === 2');
+            await observed('document.querySelectorAll("#result tbody tr").length === 4');
             await capture('editor-activity-results');
             await browser.call('Page.navigate', { url: origin + '/agents' });
             await navigation('Agents', 'Back to Management');
@@ -160,6 +165,18 @@ test('editor result panel presents loading, empty, success, error and closed tec
             } });
             await observed('document.querySelector("#result tbody")?.innerText.includes("Connection current")');
             await capture('editor-agents-result');
+            await show({ phase: 'success', title: 'Agent connection repair', pending, technical, summary: {
+                status: 'Repaired 1 agent connection (Codex). Agent connection review is incomplete. Review the remaining connections.',
+                facts: [{ label: 'Unresolved checks', value: 1 }],
+                tables: [{ label: 'Reviewed connections', columns: ['Client', 'Connection', 'Configuration file', 'Observation'],
+                    rows: [['Codex', 'airk-project', 'Coastal Atlas/.codex/config.toml', 'Connection current'],
+                        ['Claude Code', 'airk-project', 'Coastal Atlas/.mcp.json', 'Review needed']] },
+                { label: 'Follow-up checks', columns: ['Connection', 'Configuration file', 'Outcome', 'Next step'],
+                    rows: [['airk-project', 'Coastal Atlas/.mcp.json', 'Repair could not be completed',
+                        'Open Agents to review this configuration, then reconnect if needed.']] }],
+            } });
+            await observed('document.querySelector("#result").innerText.includes("Repair could not be completed")');
+            await capture('editor-agents-followup');
             await browser.call('Page.navigate', { url: origin });
             await navigation('Impact and activity', 'Back to Management');
             await show({ phase: 'error', title, pending, diagnostic: { code: 'window_scope_not_granted' }, dispatch: 'read', technical });

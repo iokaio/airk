@@ -1826,10 +1826,7 @@ impl Chat {
             billing,
             &read_binding,
             allow_subagents,
-            &self.write_boundary(
-                binding.intended_write_folder.as_deref(),
-                Some(binding.effective_edit_mode),
-            ),
+            self,
         )?;
         if cx.output != Output::Json
             && let Some(selection) = &screen_context_scoring
@@ -2608,7 +2605,7 @@ fn render_preview(
     billing: WorkbenchBilling,
     scope: &search::SearchBinding,
     allow_subagents: bool,
-    boundary: &str,
+    chat: &Chat,
 ) -> Result<(), ErrorLine> {
     let (request, receipt) = match &result.outcome {
         TurnOutcome::Ready { request, receipt } => (request, receipt),
@@ -2644,7 +2641,11 @@ fn render_preview(
         safe(&binding.working_directory, false),
         safe(agent_name(&binding.adapter_id), false),
     ))?;
-    console_write(writeln!(output, "{}", safe(boundary, true)))?;
+    let boundary = chat.write_boundary(
+        binding.intended_write_folder.as_deref(),
+        Some(binding.effective_edit_mode),
+    );
+    console_write(writeln!(output, "{}", safe(&boundary, true)))?;
     for index in &scope.scope.index_ids {
         console_write(writeln!(
             output,
@@ -2684,9 +2685,30 @@ fn render_preview(
     }
     console_write(writeln!(
         output,
-        "Included evidence: {} items. Local omissions: {}.\nAttachment: {} of {} UTF-8 bytes.\nEnter /export followed by a file path to review the complete packet. Use /send to confirm.",
+        "Included evidence: {} items.",
         receipt.included_item_ids.len(),
-        receipt.omissions.len(),
+    ))?;
+    for (position, id) in receipt.included_item_ids.iter().enumerate() {
+        let label = chat
+            .draft
+            .evidence
+            .iter()
+            .find(|item| item.id == *id)
+            .map(views::evidence_origin);
+        match label {
+            Some(label) => console_write(writeln!(output, "{} · Included", safe(label, false)))?,
+            None => console_write(writeln!(
+                output,
+                "Evidence {} · Included; name unavailable",
+                position + 1
+            ))?,
+        }
+    }
+    let omissions = views::preview_omissions(&chat.draft.evidence, receipt);
+    console_write(writeln!(
+        output,
+        "{}.\nAttachment: {} of {} UTF-8 bytes.\nEnter /export followed by a file path to review the complete packet. Use /send to confirm.",
+        safe(&omissions, true),
         receipt.attachment_bytes,
         receipt.attachment_budget_bytes,
     ))?;

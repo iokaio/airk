@@ -362,30 +362,55 @@ pub(super) fn read_summary(
                         let _ = write!(text, " · {notices} coverage {label}");
                     }
                     for event in &page.events {
-                        use airk_core::workbench_records::Observation;
-                        match &event.row.event {
-                            Observation::AgentStatement {
-                                statement_text: Some(statement),
-                            } => {
-                                let _ = write!(text, "\nAgent statement · {statement}");
+                        let _ = write!(
+                            text,
+                            "\nEvent {} · {}",
+                            event.row.sequence,
+                            trail_event(&event.row.event)
+                        );
+                    }
+                    for row in page.unavailable {
+                        use airk_core::workbench_records::CitationRefusal::*;
+                        let reason = match row.reason {
+                            OutOfScope => "outside the selected folders",
+                            InvalidSnapshot => "the recorded source could not be verified",
+                            Missing => "the recording could not be found",
+                            Expired => "the recording has expired",
+                        };
+                        let _ = write!(text, "\nEvent {} withheld · {reason}", row.sequence);
+                    }
+                    for gap in page.gaps {
+                        use airk_core::workbench_records::{
+                            GapKind::*,
+                            reads::{ReadGapKind::*, TrailReadGapKind::*},
+                        };
+                        let reason = match gap.kind {
+                            Recorded(Unsupported) => "The client could not record this activity.",
+                            Recorded(CompletionUnknown) => "Completion could not be confirmed.",
+                            Recorded(StreamInterrupted) => "The activity stream ended early.",
+                            Recorded(CaptureTruncated) => "Recording reached its size limit.",
+                            Recorded(OutOfRoot) => {
+                                "Activity concerns files outside the recorded folders."
                             }
-                            Observation::McpRead(read) => {
-                                for source in &read.citations {
-                                    let _ = write!(
-                                        text,
-                                        "\nRead indexed code · {}",
-                                        source.source_relative_path
-                                    );
-                                }
+                            Recorded(RevisionUnavailable) => {
+                                "The indexed version could not be verified."
                             }
-                            Observation::FileAction { source, .. } => {
-                                let _ = write!(
-                                    text,
-                                    "\nObserved file activity · {}",
-                                    source.source_relative_path
-                                );
+                            Projected(UndisclosedText) => {
+                                "The current recording detail does not include the text."
                             }
-                            _ => {}
+                            Projected(SourceScopeOmitted) => {
+                                "Some activity concerns files outside the selected folders."
+                            }
+                            Projected(ScanLimited) => {
+                                "The scan ended before all activity was examined."
+                            }
+                        };
+                        let _ = write!(text, "\nCoverage · {reason}");
+                        if let Some(count) = gap.count {
+                            let _ = write!(
+                                text,
+                                " Affected items: {count}. Individual details were not recorded."
+                            );
                         }
                     }
                     if page.next_cursor.is_some() {
@@ -399,6 +424,193 @@ pub(super) fn read_summary(
         _ => text.push_str("Result ready. Export the complete result to inspect its contents."),
     }
     Ok(text)
+}
+
+fn trail_event(event: &airk_core::workbench_records::Observation) -> String {
+    use airk_core::{
+        agent_assist::receipt::{Completion, Termination},
+        workbench_records::{
+            Action, AgentDecisionStage, AssertionOutcome, McpOutcome, Observation::*,
+        },
+    };
+    match event {
+        CommandLaunch { command_text, .. } => format!(
+            "Command started · {}",
+            command_text
+                .as_deref()
+                .unwrap_or("Command text is unavailable.")
+        ),
+        CommandExit { termination, .. } => match termination {
+            Termination::Exit { code: 0 } => "Command completed successfully".into(),
+            Termination::Exit { .. } => "Command ended unsuccessfully".into(),
+            Termination::Timeout => "Command timed out".into(),
+            Termination::Cancellation => "Command was cancelled".into(),
+            Termination::Signal { .. } => "Command was interrupted".into(),
+            Termination::Unknown => "Command outcome could not be confirmed".into(),
+        },
+        AgentStatement { statement_text } => format!(
+            "Agent statement · {}",
+            statement_text
+                .as_deref()
+                .unwrap_or("Reply text is unavailable.")
+        ),
+        OutputAssertion {
+            output, outcome, ..
+        } => format!(
+            "Output check {} · {}",
+            if *outcome == AssertionOutcome::Passed {
+                "passed"
+            } else {
+                "failed"
+            },
+            retained_location(output)
+        ),
+        FileAction { source, action } => format!(
+            "Observed file activity · {} · {}",
+            retained_location(source),
+            match action {
+                Action::Read => "Read",
+                Action::Edit => "Edited",
+                Action::Search => "Searched",
+            },
+        ),
+        TestReceipt {
+            completion,
+            counts,
+            failing_names,
+            ..
+        } => {
+            let completion = match completion {
+                Completion::FinishedTests => "Tests finished",
+                Completion::BuildFailed => "Build failed",
+                Completion::BuildOnly => "Build only",
+                Completion::DiscoveryOnly => "Test discovery only",
+                Completion::Interrupted => "Test run interrupted",
+                Completion::Unknown => "Test completion unknown",
+            };
+            let mut summary = completion.to_owned();
+            if let Some(counts) = counts {
+                let _ = write!(
+                    summary,
+                    " · {} passed, {} failed, {} ignored",
+                    counts.passed, counts.failed, counts.ignored
+                );
+            }
+            for name in failing_names {
+                let _ = write!(summary, "\n  Failing test · {name}");
+            }
+            summary
+        }
+        CaseWitness(case) => {
+            let status = if case.exit_code == 0 {
+                "Command succeeded"
+            } else {
+                "Command failed"
+            };
+            let mut summary = format!(
+                "Witnessed test case · {} · {status}",
+                retained_location(&case.fixture)
+            );
+            for (index, assertion) in case.assertions.iter().enumerate() {
+                let outcome = if assertion.outcome == AssertionOutcome::Passed {
+                    "passed"
+                } else {
+                    "failed"
+                };
+                let _ = write!(summary, "\n  Check {} {outcome}", index + 1);
+            }
+            summary
+        }
+        McpRead(read) if matches!(read.outcome, Some(McpOutcome::Refused { .. })) => {
+            "Source read · The service refused the read".into()
+        }
+        McpRead(read) if read.citations.is_empty() => {
+            "Source read · No source location was recorded".into()
+        }
+        McpRead(read) => format!(
+            "Read indexed code · {}",
+            read.citations
+                .iter()
+                .map(retained_location)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        AgentDecision(decision) => match &decision.decision {
+            AgentDecisionStage::Prompt { text, .. } => format!(
+                "Permission requested · {}",
+                text.as_deref().unwrap_or("Request text is unavailable.")
+            ),
+            AgentDecisionStage::Resolved { answer, outcome } => match answer {
+                Some(choice) => format!("Permission decision · {}", choice.label()),
+                None if *outcome
+                    == airk_core::workbench_records::WorkbenchPermissionResolution::Expired =>
+                {
+                    "Permission request expired".into()
+                }
+                None => "No permission decision was recorded".into(),
+            },
+            AgentDecisionStage::Feedback { reason, message } => {
+                format!(
+                    "Agent feedback · {}",
+                    message.clone().unwrap_or_else(|| reason.to_string())
+                )
+            }
+        },
+        Gap => "Some activity could not be recorded".into(),
+        WorkspaceChange(change) => change.summary(None),
+        WorkspaceCoverage(coverage) => coverage.summary(),
+    }
+}
+
+fn retained_location(source: &airk_core::workbench_records::SourceLocator) -> String {
+    let path = &source.source_relative_path;
+    match source.lines {
+        Some(lines) if lines.first != lines.last => {
+            format!("{path}:{}–{}", lines.first, lines.last)
+        }
+        Some(lines) => format!("{path}:{}", lines.first),
+        None => path.clone(),
+    }
+}
+
+pub(super) fn evidence_origin(item: &airk_core::workbench_packet::EvidenceDraft) -> &str {
+    use airk_core::workbench_packet::EvidenceOrigin;
+    match &item.origin {
+        EvidenceOrigin::Source(source) => &source.source_relative_path,
+        EvidenceOrigin::Screen(source) => screen_name(source.screen_context.operation),
+    }
+}
+
+pub(super) fn preview_omissions(
+    evidence: &[airk_core::workbench_packet::EvidenceDraft],
+    receipt: &airk_core::workbench_packet::PacketReceipt,
+) -> String {
+    use airk_core::workbench_packet::OmissionReason;
+    let mut text = format!("Local omissions: {}", receipt.omissions.len());
+    for (position, omitted) in receipt.omissions.iter().enumerate() {
+        let numbered = || format!("Evidence {}", position + 1);
+        let (label, reason) = if omitted.reason == OmissionReason::SecretRedaction {
+            (numbered(), "Details withheld to protect sensitive content")
+        } else {
+            let label = evidence
+                .iter()
+                .find(|item| item.id == omitted.item_id)
+                .map_or_else(numbered, |item| evidence_origin(item).to_owned());
+            let reason = if omitted.reason == OmissionReason::UserRemoved {
+                "Removed locally"
+            } else {
+                "Omitted by the attachment budget"
+            };
+            (label, reason)
+        };
+        let _ = write!(text, "\n{label} · {reason}");
+    }
+    text
+}
+
+fn reference_target(reference: &airk_core::workbench_records::RecordReference) -> &'static str {
+    airk_core::workbench_records::reads::WorkReadClass::of(reference.class)
+        .map_or("Conversation", record_class)
 }
 
 pub(super) fn read_body<T: serde::de::DeserializeOwned>(
@@ -451,8 +663,9 @@ pub(super) fn record_class(
 
 fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> {
     use airk_core::workbench_records::reads::{
-        NativeReadWorkResponse, ProjectWorkListItem, ProjectWorkListOutcome, ReadWorkOutcome,
-        ReadWorkResponse, SavedWorkBody, WorkListOutcome,
+        CitationRelation, NativeReadWorkResponse, ProjectWorkListItem, ProjectWorkListOutcome,
+        ProjectWorkOmission, ReadWorkOutcome, ReadWorkResponse, SavedWorkBody, WorkListOutcome,
+        WorkTraceStatus,
     };
     let reply: NativeReadWorkResponse = read_body(body)?;
     let mut text = String::new();
@@ -470,20 +683,28 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
         NativeReadWorkResponse::ProjectList(result) => match result.result {
             ProjectWorkListOutcome::Page(page) => {
                 let mut rows = Vec::new();
-                let mut omitted = 0;
-                for item in page.records {
+                let mut omitted = Vec::new();
+                for (index, item) in page.records.into_iter().enumerate() {
                     match item {
                         ProjectWorkListItem::Found {
                             reference, record, ..
                         } => rows.push((reference, record.title)),
-                        ProjectWorkListItem::Omitted { .. } => omitted += 1,
+                        ProjectWorkListItem::Omitted { reason } => {
+                            omitted.push((index + 1, reason))
+                        }
                     }
                 }
-                if omitted > 0 {
-                    let _ = write!(
-                        text,
-                        "\n{omitted} records could not be included in this scope."
-                    );
+                if !omitted.is_empty() {
+                    let _ = write!(text, "\nRecords withheld: {}", omitted.len());
+                    for (position, reason) in omitted {
+                        let reason = match reason {
+                            ProjectWorkOmission::OutsideScope => "Outside the selected folders",
+                            ProjectWorkOmission::ScopeUnverifiable => {
+                                "The service could not verify folder scope"
+                            }
+                        };
+                        let _ = write!(text, "\nRecord {position} · {reason}");
+                    }
                 }
                 (rows, page.next_cursor.is_some())
             }
@@ -508,11 +729,40 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
             };
             let _ = write!(
                 text,
-                "\n{} · {}\n{} citations",
+                "\n{} · {}\nCitations: {}",
                 record.title,
                 record_class(page.reference.class),
                 record.citations.len()
             );
+            for (index, citation) in record.citations.iter().enumerate() {
+                let relation = match citation.relation {
+                    CitationRelation::Reference => "Reference",
+                    CitationRelation::Correction => "Correction",
+                };
+                let target = reference_target(&citation.reference);
+                let location = citation.reference.locator.as_ref().map(retained_location);
+                let _ = write!(
+                    text,
+                    "\nCitation {} · {relation} · {target} · {}",
+                    index + 1,
+                    location
+                        .as_deref()
+                        .unwrap_or("Source location is unavailable")
+                );
+            }
+            for (index, link) in page.references.iter().enumerate() {
+                let status = match link.status {
+                    WorkTraceStatus::Resolved => "Verified",
+                    WorkTraceStatus::Expired => "Expired",
+                    WorkTraceStatus::Missing => "Missing",
+                    WorkTraceStatus::Unresolved => "Could not be verified",
+                };
+                let target = reference_target(&link.reference);
+                let _ = write!(text, "\nLinked record {} · {target} · {status}", index + 1);
+                if let Some(source) = &link.retained_locator {
+                    let _ = write!(text, " · {}", retained_location(source));
+                }
+            }
             if let Some(owner) = record.decision_owner {
                 let _ = write!(text, "\nRecorded by {owner}");
             }
@@ -907,7 +1157,6 @@ impl Panels {
     }
 
     pub fn preview(chat: &Chat) -> Self {
-        use airk_core::workbench_packet::{EvidenceOrigin, OmissionReason};
         let Some(review) = &chat.review else {
             return Self::default();
         };
@@ -942,12 +1191,6 @@ impl Panels {
             receipt.attachment_budget_bytes
         );
         let evidence = |id| chat.draft.evidence.iter().find(|item| item.id == id);
-        fn origin(item: &airk_core::workbench_packet::EvidenceDraft) -> &str {
-            match &item.origin {
-                EvidenceOrigin::Source(src) => src.source_relative_path.as_str(),
-                EvidenceOrigin::Screen(src) => screen_name(src.screen_context.operation),
-            }
-        }
         let mut lines = Vec::new();
         if let Some(selection) = &review.screen_context_scoring {
             lines.push(PanelLine::text(super::context_scoring_text(
@@ -958,7 +1201,7 @@ impl Panels {
         lines.push(PanelLine::text(header));
         for id in &receipt.included_item_ids {
             if let Some(item) = evidence(*id) {
-                let mut label = origin(item).to_owned();
+                let mut label = evidence_origin(item).to_owned();
                 if let airk_core::workbench_packet::EvidenceEdit::Trim { start, end } = item.edit {
                     let _ = write!(label, " · Trimmed to {} bytes", end - start);
                 }
@@ -974,18 +1217,10 @@ impl Panels {
                 });
             }
         }
-        let mut omissions = format!("\nLocal omissions: {}", receipt.omissions.len());
-        for omitted in &receipt.omissions {
-            match omitted.reason {
-                OmissionReason::UserRemoved => {
-                    let label = evidence(omitted.item_id).map(origin).unwrap_or("Evidence");
-                    let _ = write!(omissions, "\n{label} · Removed locally");
-                }
-                OmissionReason::Budget => omissions.push_str("\nOmitted by the attachment budget"),
-                OmissionReason::SecretRedaction => omissions.push_str("\nRedacted item"),
-            }
-        }
-        lines.push(PanelLine::text(omissions));
+        lines.push(PanelLine::text(format!(
+            "\n{}",
+            preview_omissions(&chat.draft.evidence, receipt)
+        )));
         let context = PanelLine::plain(&lines);
         if lines.iter().all(|line| line.badge.is_none()) {
             lines.clear();

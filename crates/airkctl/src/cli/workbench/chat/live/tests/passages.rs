@@ -110,7 +110,7 @@ pub(super) fn preview_fixture() -> String {
         adapter_id: "codex".into(),
         adapter_version: "0.0.0-fixture".into(),
         executable: "fixture".into(),
-        destination: draft.destination,
+        destination: draft.destination.clone(),
         working_directory: "Coastal Atlas".into(),
         intended_write_folder: None,
         history: History::Fresh,
@@ -133,6 +133,15 @@ pub(super) fn preview_fixture() -> String {
         output: Output::Text,
         io: &mut streams,
     };
+    let root = tempfile::tempdir().unwrap();
+    let cursor = WorkbenchTurnCursor {
+        owner_id: Incarnation::from_bytes([1; 16]),
+        conversation_id: Incarnation::from_bytes([2; 16]),
+        click_id: Incarnation::from_bytes([3; 16]),
+        sequence: 1,
+    };
+    let mut chat = console_with_active_turn(root.path(), &cursor, Incarnation::from_bytes([4; 16]));
+    chat.draft = draft;
     render_preview(
         &mut cx,
         &result,
@@ -140,7 +149,7 @@ pub(super) fn preview_fixture() -> String {
         WorkbenchBilling::Unknown,
         &scope,
         false,
-        "No writes are intended.",
+        &chat,
     )
     .unwrap();
     assert!(stdout.is_empty());
@@ -1008,9 +1017,9 @@ const SESSION: &str = "e2c6c8dc2db12590b15e0ce47d9cd756";
 pub(super) fn trail_fixture() -> Value {
     let publication =
         observation(Change::None)["ranking"][0]["origin"]["publication"]["token"].clone();
-    let projected = |sequence, schema, event: Value, witness, status| {
+    let projected = |sequence: u8, schema, event: Value, witness, status| {
         json!({
-            "row":{"schema":schema,"id":if sequence == 1 { "11".repeat(16) } else { "22".repeat(16) },
+            "row":{"schema":schema,"id":format!("{sequence:02x}").repeat(16),
                 "index_id":INDEX,"session_id":SESSION,"turn_id":null,"sequence":sequence,
                 "observed_at_ms":1,"saved_at_ms":1,"witness":{"kind":witness,"client":"codex","observation_id":null},
                 "status":status,"capture":"full_text","publication":publication,"gaps":[],
@@ -1042,7 +1051,11 @@ pub(super) fn trail_fixture() -> Value {
     json!({"schema":"airk.workbench.trail-query/1","result":{"index_id":INDEX,
         "session_id":SESSION,"status":"found","recording":"on","client_coverage":"supported",
         "supported_capture":"full_text","disclosed_capture":"full_text",
-        "events":[statement,read],"gaps":[],"summary":{"edited_locations":[],"test_receipt_event_ids":[]},
+        "events":[statement,read,
+            projected(3,"airk.workbench.trail-event/1",json!({"kind":"command_exit","execution_id":"44".repeat(16),
+                "termination":{"kind":"timeout"}}),"typed_receipt","observed")],
+        "unavailable":[{"sequence":5,"turn_id":"55".repeat(16),"reason":"expired"}],
+        "gaps":[{"kind":"capture_truncated","count":2}],"summary":{"edited_locations":[],"test_receipt_event_ids":[]},
         "comparisons":[],"related_leads":[],"lead_coverage":"complete","next_cursor":null}})
 }
 
@@ -1155,7 +1168,10 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
         let summary = String::from_utf8(stderr).unwrap();
         assert!(summary.contains("Agent statement · retained answer"));
         assert!(summary.contains("Read indexed code · payout.py"));
-        assert!(!summary.contains(SESSION));
+        assert!(summary.contains("Event 3 · Command timed out"));
+        assert!(summary.contains("Event 5 withheld · the recording has expired"));
+        assert!(summary.contains("Affected items: 2. Individual details were not recorded."));
+        assert!(!summary.contains(SESSION) && !summary.contains(&"55".repeat(16)));
         drop(chat);
     });
     let (server, client) = tokio::join!(server, client);
@@ -1319,6 +1335,8 @@ async fn named_transfer_uses_the_reviewed_record_snapshot_and_cancellable_import
         let summary = String::from_utf8(stderr).unwrap();
         assert!(summary.contains("1. Settlements"));
         assert!(summary.contains("Omissions: 1"));
+        assert!(summary.contains("Exported record · Settlements"));
+        assert!(summary.contains("Additional omissions: 1 · Individual details were not recorded"));
         assert!(summary.contains("Record transfer cancelled."));
         assert!(summary.contains("Imported records: 1"));
         assert!(!summary.contains(INDEX) && !summary.contains(&"66".repeat(16)));
