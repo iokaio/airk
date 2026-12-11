@@ -33,7 +33,10 @@ import { searchScoringSummary } from '../scoringPresentation';
 
 const MAX_SELECTION = 32;
 const openCombinedScope = { project_ids: [], member_availability: 'report' } as const;
-const inside = (child: string, parent: string): boolean => { const relative = path.relative(parent, child); return relative === '' || !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative); };
+const inside = (child: string, parent: string): boolean => {
+    const relative = path.relative(displayPath(parent), displayPath(child));
+    return relative === '' || !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative);
+};
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const toolBody = (value: unknown): Record<string, unknown> => {
     const envelope = record(value), content = Array.isArray(envelope.content) ? envelope.content : [];
@@ -526,7 +529,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const parent = (vscode.workspace.workspaceFolders ?? []).find(item =>
             item.uri.scheme === folder?.uri.scheme && inside(cited, path.resolve(item.uri.fsPath)));
         if (!inside(cited, original) || !parent) throw new Error('The verified source is outside this workspace.');
-        const uri = vscode.Uri.joinPath(parent.uri, path.relative(path.resolve(parent.uri.fsPath), cited));
+        const uri = vscode.Uri.joinPath(parent.uri, path.relative(displayPath(parent.uri.fsPath), cited));
         const dirty = vscode.workspace.textDocuments.some(document => document.uri.toString() === uri.toString() && document.isDirty);
         this.state = { ...this.state, sourceOpen: { citation: selected, observation: observed.observation, dirty, verification: savedState } };
         this.send();

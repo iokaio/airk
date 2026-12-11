@@ -625,6 +625,21 @@ test('opening a result keeps the dirty editor and the webview uses strict access
     panel.dispose();
 });
 
+test('opening a native Windows citation matches an ordinary workspace URI', { skip: process.platform !== 'win32' }, async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine() {} } });
+    try {
+        await panel.open('settlement date');
+        const current = (panel as unknown as { state: { results: { id: string; root: string; relative: string }[] } }).state;
+        const result = current.results[0];
+        const expected = path.resolve(result.root, ...result.relative.split('/'));
+        result.root = path.toNamespacedPath(result.root);
+        assert.ok(result.root.startsWith('\\\\?\\'));
+        await panel.openResult(result.id);
+        assert.equal(f.posted.find(value => value?.options?.selection)?.opened.fsPath, expected);
+    } finally { panel.dispose(); }
+});
+
 test('opening a changed saved source retains the native receipt without navigating', async () => {
     const f = vscodeFixture('mismatch'), { panelApi } = loadWithVscode(f.stub);
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });

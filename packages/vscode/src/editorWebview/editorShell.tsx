@@ -99,7 +99,10 @@ function EvidenceDesk({ state, send }: { state: SearchState; send: Send }) {
       kind: 'index' as const, id: row.id, name: row.name, folder: row.roots[0]?.path,
     })))]);
   const name = (id: string) => names.resolve('index', id).label;
-  const scope = state.scope?.index_ids ?? state.roots.map(row => row.id);
+  const scope = state.scope?.index_ids ?? [...new Set([
+    ...state.roots.map(row => row.id),
+    ...(state.reviewProjects ?? []).flatMap(project => project.members.map(index => index.id)),
+  ])];
   const scopeKey = JSON.stringify(state.scope ?? scope);
   const evidence = state.evidence;
   const error = evidence?.error && presentError({ code: evidence.error }, { action: 'reading evidence', dispatch: 'read' });

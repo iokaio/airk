@@ -149,6 +149,36 @@ test('editor connection keeps the title and navigation before the host sends sta
   } finally { await browser.close(); }
 });
 
+test('Evidence can read a scoped project folder before any search', { skip: !browserAvailable }, async () => {
+  const browser = await browserHarness();
+  try {
+    await loadShell(browser);
+    const folder = indexes[0];
+    const state = { ...initialState(), tree: { binding: 'project-fixture', label: 'Harbor', nodes: [] },
+      reviewProjects: [{ id: project, name: 'Harbor', members: [{ id: folder.id, name: 'Harbor sources',
+        roots: [{ id: 'src_' + '34'.repeat(16), path: 'C:/private/harbor' }] }] }],
+      navigation: { destination: 'Evidence desk', sequence: 1 } };
+    await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
+      JSON.stringify({ type: 'state', state }) + '})); true');
+    const area = 'document.querySelector(\'[aria-label="Project evidence"]\')';
+    const picker = area + '?.querySelector(\'select[aria-label="Evidence folder"]\')';
+    const search = area + '?.querySelector("form input")';
+    await browser.observed(search + ' && !(' + search + ').disabled');
+    assert.deepEqual(await browser.evaluate('[...(' + picker + ').options].map(option => option.textContent)'),
+      ['All selected folders', 'Harbor sources']);
+    await browser.evaluate('(() => { const picker = ' + picker + '; picker.selectedIndex = 1;'
+      + 'picker.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await browser.evaluate('(() => { const input = ' + search + '; input.value = "wb_probe";'
+      + 'input.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await browser.evaluate('(' + search + ').form.requestSubmit()');
+    await browser.observed('posts.some(message => message.type === "evidence.read")');
+    const posted = await browser.evaluate('posts.find(message => message.type === "evidence.read")');
+    assert.equal(posted?.tool, 'airk_search');
+    assert.deepEqual(posted?.arguments?.index_ids, [folder.id]);
+    assert.equal(posted?.arguments?.query, 'wb_probe');
+  } finally { await browser.close(); }
+});
+
 test('the shared Workbench shell keeps navigation and search legible at 600 px', { skip: !browserAvailable }, async () => {
   const browser = await browserHarness();
   try {
