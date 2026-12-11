@@ -21,7 +21,7 @@ A surface is done after all five of these:
 | Workbench (browser and VS Code) | `ui/workbench` | 46 | Approved, with changed rows 05, 19, 20 and 36 re-approved | Approved at `9bc8bd226` | In progress | `ccbda15fe` |
 | Browser Admin | `ui/browser-admin` | 107 | Approved, with changed rows 25, 26, 27, 29, 106 and 107 re-approved | Approved at `7ddd743a5` | Done | Merged at caed864cd |
 | VS Code panels and console | `ui/host-console` | 47 | Approved | Approved at `48d969b22`, including a security review of the Local records link | Done: 60 work, 37 fixed, 10 on the manual checklist. 8 audit rows fixed and re-approved at `ef6a78647` | Merged at `5b67eaf52` |
-| VS Code Management | `ui/vscode-management` | 83 | Design-approved at `f44a3728c`; owner gallery after the owner returns (not blocking) | Not started | In progress | No |
+| VS Code Management | `ui/vscode-management` | 83 | Design-approved (111+ rows); owner gallery after the owner returns (not blocking) | Approved at `735356b1a` | In progress | Merged; sealed Admin assets regenerated at `60cfe5db3` |
 
 Merge order: foundation, Help, Workbench, Browser Admin, Management, then the VS Code panels and console.
 
