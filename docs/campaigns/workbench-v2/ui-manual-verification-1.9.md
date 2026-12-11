@@ -12,6 +12,8 @@ The control-check totals are in [ui-fix-inventory.md](ui-fix-inventory.md#contro
 
 Mark each item **Pass**, **Fail** (with a note) or **Not tried**.
 
+**Result, 11 December 2026:** the owner approved every manual check on the installed 1.8.231. Two known 1.8.231 defects are fixed for 1.8.232 and are covered there by the automated installed suite: the VS Code search delay (item 16a, `79cade130` and `e698464d0`) and the uninstaller `unins000.msg` failure (item 35, `a419c9775`).
+
 ## Installed product
 
 | # | Check | How | Expected | Result |

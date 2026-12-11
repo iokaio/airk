@@ -156,6 +156,8 @@ These failed:
 
 **Installed suite on 1.8.231 (the guarded, disposable install):** 43 passed. 2 failed on the uninstaller defect, which is fixed. 39 failed for other reasons, many of them suite scripts not yet updated for the redesigned UI, plus the VS Code search delay. 38 were not reached. Triage and the suite update are in progress on fix/integrated-suite-1.9; the full rerun is on 1.8.232. munarium indexed in 31.4 minutes: 1,441 files, 6,331 chunks, 47,141 candle-cpu vectors.
 
+**Owner manual checklist:** approved in full on the installed 1.8.231 (11 Dec).
+
 ## Deferred, with owner approval
 
 | Item | Reason | Owner |
