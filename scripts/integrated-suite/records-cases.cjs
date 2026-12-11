@@ -22,8 +22,8 @@ function readBody(reply) {
 
 async function catalog(c, kind, ...args) {
     const reply = await c.cli(['library', 'list', '--kind', kind, ...args, '--all']);
-    return { revision: reply.pages?.[0]?.page.revision,
-        rows: catalogRows(reply, c.input.health.observation.catalog_clock.namespace, kind.slice(0, -1)) };
+    const rows = catalogRows(reply, c.input.health.observation.catalog_clock.namespace, kind.slice(0, -1));
+    return { revision: (reply.status === 'catalog_list' ? reply.pages[0] : reply).page.revision, rows };
 }
 
 async function deleteSet(c, name, ids) {

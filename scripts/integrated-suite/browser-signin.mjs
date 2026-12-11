@@ -73,14 +73,22 @@ export async function navigateEntry(page, entry, origin, expectedStatus) {
   if (!isEntry(entry, origin)) throw Error('Invalid AIRK browser entry');
   try {
     const response = await page.goto(entry, { waitUntil: 'domcontentloaded' });
-    if (expectedStatus && response?.status() !== expectedStatus) throw Error('Unexpected entry response status');
+    const wanted = expectedStatus ?? 200;
+    if (response?.status() !== wanted) {
+      const error = Error('AIRK browser entry returned HTTP ' + (response?.status() ?? 'no response'));
+      error.name = 'BrowserEntryStatusError';
+      throw error;
+    }
     if (page.url() === entry) {
       await page.evaluate(() => history.replaceState(history.state, '', '/admin/enter'));
     }
     return publicUrl(page.url());
   } catch (cause) {
-    const error = Error('The private browser could not redeem the AIRK entry');
-    if (cause?.name === 'TimeoutError') error.name = 'TimeoutError';
+    if (cause?.name === 'BrowserEntryStatusError') throw cause;
+    const timedOut = cause?.name === 'TimeoutError';
+    const error = Error(timedOut ? 'AIRK browser entry timed out before the private page was ready'
+      : 'The private browser could not redeem the AIRK entry');
+    if (timedOut) error.name = 'TimeoutError';
     throw error;
   }
 }

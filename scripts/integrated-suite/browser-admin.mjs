@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { body, browserStep, catalogRows, exact, i3, MissingInput, poll, visit, withScoring } from './browser-common.mjs';
+import { body, browserStep, catalogRows, exact, i3, MissingInput, poll, technicalDetails, visit, withScoring } from './browser-common.mjs';
 import { searchWorkbench, citeWorkbench, fixtureNotePrefix } from './browser-workbench.mjs';
 import exitEvidence from './previous-exit.cjs';
 import { adminOverview, entryLifetimeMs, navigateEntry } from './browser-signin.mjs';
@@ -23,7 +23,11 @@ const open = async (c, name) => {
   c.action({ page: admin(name) });
   await visit(c.page, c.origin, admin(name));
 };
-const show = async (page, pattern) => page.getByText(pattern).first().waitFor({state: 'visible'});
+const show = async (page, pattern) => page.getByText(pattern).filter({visible: true}).first().waitFor({state: 'visible'});
+const panel = (page, title) => page.locator('section.panel:visible')
+  .filter({has: page.getByRole('heading', {name: title, exact: true, level: 2})});
+const indexRow = (page, name) => page.getByRole('table', {name: 'Index library', exact: true})
+  .getByRole('row').filter({has: button(page, name)});
 const field = (page, label) => page.getByLabel(label, {exact: true}).first();
 
 /**
@@ -71,7 +75,8 @@ export function checkStatusParity(observed, status) {
 
 async function compareIndexStatus(c, scope, index, name) {
   // Read the row again first, so the page and the CLI describe the same moment.
-  await scope.locator('.index-status[data-index-id="' + index.id + '"]').getByRole('button', {name:'Check status', exact:true}).click();
+  const live = scope.locator('.index-status[data-index-id="' + index.id + '"]');
+  await button(live, 'Check status').click();
   const status = body(await c.cli(['index', 'status', '--index', index.id], {name: name + '-cli-' + index.id}));
   assert.equal(status.discovery_readiness.state, 'ready');
   const rendered = await renderedIndexStatus(scope, index.id);
@@ -96,13 +101,13 @@ async function verifyCatalog(c, expected, name) {
 async function review(c, name, root, dataRoot, receipt, refusalCode) {
   const { page } = c;
   await open(c, 'index-library');
-  await button(page, 'Create an index').click();
-  await page.getByLabel(/^Primary root\b/).fill(root);
+  await button(page, 'Add a folder').click();
+  await field(page, 'Folder to index').fill(root);
   await field(page, 'Name').fill(name);
-  await field(page, 'Collection').fill(name);
+  const collection = basename(root);
+  assert.match(collection, /^[a-z0-9-]+$/, 'Fixture folder must have a canonical collection name');
   if (dataRoot) {
-    const storage = field(page, 'Data root');
-    await page.getByText(/^The default is a folder named .* looked up when you review\.$/).waitFor({state:'hidden'});
+    const storage = field(page, 'Index storage folder');
     await storage.fill(dataRoot);
     await storage.press('Tab');
     assert.equal(await storage.inputValue(),dataRoot,'The setup form changed the explicit fixture storage path');
@@ -127,12 +132,13 @@ async function review(c, name, root, dataRoot, receipt, refusalCode) {
   }
   if (dataRoot) {
     const selection = request.catalog_index_setup_draft.selection;
+    assert.equal(selection.collection, collection);
     assert.equal(normalFixturePath(selection.primary_root),normalFixturePath(root));
     assert.equal(normalFixturePath(selection.data_root),normalFixturePath(dataRoot),'Setup reviewed a different storage path');
     if (packet.ok) {
       const reviewed = packet.result.draft.request;
       assert.equal(reviewed.name,name);
-      assert.equal(reviewed.registration.collection,name);
+      assert.equal(reviewed.registration.collection,collection);
       assert.equal(normalFixturePath(reviewed.registration.root),normalFixturePath(root));
       assert.equal(normalFixturePath(reviewed.registration.data_root),normalFixturePath(dataRoot),'Setup returned a draft for a different storage path');
     }
@@ -176,9 +182,10 @@ async function retireOwnedFixture(c, name, root, storage) {
     }
     const {page} = c;
     await open(c,'index-library');
-    await page.locator('li.item').filter({hasText:located.id}).getByRole('button',{name:'Open',exact:true}).first().click();
+    const row = indexRow(page, located.name).filter({has: page.locator('[data-index-id="' + located.id + '"]')});
+    await button(row, located.name).click();
     await button(page,'Maintenance').click();
-    await button(page,'Read retirement evidence').click();
+    await button(page,'Check what will change').click();
     await button(page,'Review retirement').click();
     const retirement = page.locator('form.confirm').filter({has:page.getByRole('button',{name:'Retire index',exact:true})});
     const confirmation = retirement.locator('input');
@@ -211,7 +218,7 @@ async function recoverOwnedFixture(c) {
   const root = join(prior,'tmp','fixture-root'), storage = c.input.recoverFixtureData;
   const creation = receipt.result?.receipt;
   const own = catalogBefore.find(row => row.id === creation?.index_id && row.name === creation.request.name &&
-    row.backing?.collection === row.name && row.backing?.binding === creation.request.registration.binding &&
+    row.backing?.collection === creation.request.registration.collection && row.backing?.binding === creation.request.registration.binding &&
     normalFixturePath(row.backing?.root) === normalFixturePath(root) &&
     normalFixturePath(row.backing?.data_root) === normalFixturePath(storage));
   assert.ok(receipt.ok === true && own, 'The saved creation receipt does not identify the retained fixture');
@@ -235,7 +242,7 @@ export async function withOwnedFixture(c, exercise) {
   try {
     const [applied] = await Promise.all([
       page.waitForResponse(reply => reply.url().endsWith('/catalog.index_setup_apply')),
-      button(page,'Create index').click(),
+      button(page,'Add folder').click(),
     ]);
     const packet = await applied.json();
     await c.record('create-result',packet);
@@ -272,7 +279,7 @@ export function restartedServiceStatus(page, action = 'stop') {
 }
 
 async function checkBrowserLifecycle(c, action) {
-  const label = action === 'restart' ? 'Stop for restart' : 'Stop';
+  const label = action === 'restart' ? 'Stop for restart' : 'Stop AIRK Service';
   const step = (name, run, timeout) => browserStep('5.8 ' + action + ' ' + name, run, timeout);
   const cli = (name, args) => step(name, () => c.cli(args, {name:action + '-' + name}), 50_000);
   await step('open Service', () => open(c, 'service'));
@@ -283,7 +290,7 @@ async function checkBrowserLifecycle(c, action) {
   let requested = false;
   try {
     try {
-      await step('review action', () => c.page.getByText('Restart or stop AIRK', {exact:true}).click());
+      await step('review action', () => button(c.page, action === 'restart' ? 'Review restart' : 'Review stop').click());
       const submit = button(c.page,label);
       assert.equal(await submit.isDisabled(), true, 'Lifecycle command was available before confirmation');
       const phrase = action + ' service';
@@ -324,12 +331,18 @@ export const adminCases = {
     const {page} = c;
     for (const name of ['overview', 'service', 'storage', 'logs', 'recovery']) {
       await open(c, name);
-      if (name === 'overview') await show(page, version.version);
-      if (name === 'service') await show(page, /Concurrent evidence requests/i);
+      if (name === 'overview') {
+        const rendered = await technicalDetails(panel(page, 'Local service'));
+        assert.equal(rendered.output.envelope.result.observation.version, version.version);
+      }
+      if (name === 'service') {
+        await button(page, 'Refresh resources').click();
+        await show(panel(page, 'Resources'), 'Concurrent evidence requests');
+      }
       if (name === 'storage') {
         const [loaded] = await Promise.all([
           page.waitForResponse(reply => reply.url().endsWith('/storage.inventory')),
-          button(page,'Load').click(),
+          button(page,'Check storage').click(),
         ]);
         const packet = await loaded.json();
         const observed = successful({status:loaded.status(),body:packet}).inventory;
@@ -337,11 +350,12 @@ export const adminCases = {
         await c.record('storage-page-response',observed);
       }
       if (name === 'logs') {
-        const load = page.getByRole('button', {name: /load.*logs/i}).first();
-        if (await load.isVisible()) {
-          await Promise.all([page.waitForResponse(reply => reply.url().endsWith('/logs.recent')),load.click()]);
-        }
-        await page.getByRole('table').first().waitFor();
+        const [loaded] = await Promise.all([
+          page.waitForResponse(reply => reply.url().endsWith('/logs.recent')),
+          button(page, 'Check recent service logs').click(),
+        ]);
+        successful({status: loaded.status(), body: await loaded.json()});
+        await page.getByRole('table', {name: 'Log entries', exact: true}).waitFor();
         const visible = await page.locator('main').innerText();
         assert.doesNotMatch(visible, /def pin_matrix_root\(|-----BEGIN [A-Z ]+PRIVATE KEY-----|Bearer\s+[a-f0-9]{32,}/i);
         assert.ok(await page.getByRole('row').count() > 1, 'Recent log entries were not rendered');
@@ -370,24 +384,21 @@ export const adminCases = {
     const second = entries.find(row => row.id !== main?.id);
     if (!main || !second) throw new MissingInput('Two existing indexes including munarium are required');
     await open(c, 'index-library');
-    const list = c.page.locator('.catalog-list');
-    for (const index of [main, second]) {
-      await show(c.page, index.name);
-      await compareIndexStatus(c, list, index, 'status');
+    for (const index of [second, main]) {
+      const row = indexRow(c.page, index.name).filter({has: c.page.locator('[data-index-id="' + index.id + '"]')});
+      await row.locator('[data-index-status="ready"]:visible').waitFor();
+      await button(row, index.name).click();
+      const status = await compareIndexStatus(c, panel(c.page, 'Selected index · ' + index.name), index, 'detail-status');
+      assert.equal(await row.getByRole('cell').nth(3).innerText(), status.files.toLocaleString('en-US'));
+      await c.capture(index === main ? 'munarium-detail' : 'second-index-detail');
+      await button(c.page, 'Close index details').click();
     }
     await verifyCatalog(c, before, 'catalog-before');
     await c.capture('index-library');
-    const detail = c.page.locator('li.item').filter({hasText:'munarium'}).getByRole('button', {name:'Open',exact:true}).first();
-    await detail.click();
-    const panel = c.page.locator('section.panel').filter({has: c.page.getByRole('heading', {name: 'Index ' + main.name, exact: true})});
-    await compareIndexStatus(c, panel, main, 'detail-status');
-    await c.capture('munarium-detail');
     assert.equal((await review(c, c.fixtureName, join(c.input.tmp, 'cancel-root'))).ok, true);
-    await button(c.page, 'Create index').waitFor();
+    await button(c.page, 'Add folder').waitFor();
     await c.capture('cancel-review');
-    const cancel = c.page.getByRole('button', {name: /cancel(?: setup| review)?$/i}).first();
-    if (await cancel.isVisible()) await cancel.click();
-    else await open(c, 'overview'); // Leaving setup discards the pending draft.
+    await button(c.page, 'Cancel').click();
     assert.deepEqual(await catalog(c), before, 'Cancelling changed the catalog');
   },
   '5.3': async c => {
@@ -412,11 +423,13 @@ export const adminCases = {
   '5.4': c => withScoring(c, async () => {
     const project = await munariumProject(c);
     await open(c, 'search');
-    await c.page.getByRole('link', {name:/Choose a project space to search/}).waitFor();
+    const picker = c.page.getByRole('region', {name:'Choose a project to search its folders', exact:true});
+    const entry = picker.getByRole('link', {name:'Search ' + project.name, exact:true});
+    const path = '/admin/spaces/' + project.id + '/workbench/search';
+    assert.equal(await entry.getAttribute('href'), path);
     await c.capture('admin-search-entry');
-    const path = '/admin/spaces/' + project.id + '/manage/search';
     c.action({page:path});
-    await visit(c.page,c.origin,path);
+    await entry.click();
     for (const query of c.queries) {
       const result = await searchWorkbench(c, query);
       await button(c.page, 'Show ordinary order').waitFor();
@@ -427,18 +440,37 @@ export const adminCases = {
     const original = await c.cli(['scoring', 'status'], {name:'scoring-initial'});
     assert.equal(typeof original.search_enabled, 'boolean');
     await open(c, 'scoring');
-    for (const term of [original.model, original.model_revision, new RegExp(original.verification.replaceAll('_', ' '), 'i'), /CPU/i]) await show(c.page, term);
+    const scoring = c.page.getByRole('region', {name:'Local scoring', exact:true});
+    const disclosure = await technicalDetails(scoring);
+    assert.deepEqual(disclosure.result.scoring, original);
+    assert.equal(original.verification, 'verified');
+    assert.equal(original.availability, 'verified');
+    await exact(scoring, 'heading', 'Local scoring is ready').waitFor();
     await c.capture('scoring');
     const actual = successful(await i3(c.page, 'workbench.scoring_status', {})).scoring;
     await c.compare('same', await c.record('cli-scoring', original), await c.record('i3-scoring', actual));
+    const project = await munariumProject(c);
+    const chooser = c.page.getByRole('region', {name:'Choose a project to review scoring options', exact:true});
+    const link = chooser.getByRole('link', {name:project.name + ' scoring options', exact:true});
+    const linkPath = '/admin/spaces/' + project.id + '/workbench/search#local-scoring';
+    assert.equal(await link.getAttribute('href'), linkPath);
+    await link.click();
+    const projectScoring = c.page.locator('.wk-scoring-status:visible');
+    await show(projectScoring, 'CPU scorer Ready');
+    assert.deepEqual(await technicalDetails(projectScoring), original);
+    await c.capture('project-cpu-scorer');
+    await open(c, 'scoring');
     await c.record('control-owner', { owner: 'cli', page: 'status' });
     try {
       const changed = await c.cli(['scoring', original.search_enabled ? 'off' : 'on'], {name:'scoring-switch'});
       assert.equal(changed.search_enabled, !original.search_enabled);
-      const refresh = button(c.page, 'Refresh scoring status');
-      if (await refresh.isVisible()) await refresh.click();
-      await c.page.locator('dt').filter({hasText:'Search reranking'}).locator('xpath=following-sibling::dd[1]')
-        .getByText(changed.search_enabled ? /^On/i : /^Off/i).waitFor();
+      const [refreshed] = await Promise.all([
+        c.page.waitForResponse(reply => reply.url().endsWith('/workbench.scoring_status')),
+        button(scoring, 'Check again').click(),
+      ]);
+      successful({status: refreshed.status(), body: await refreshed.json()});
+      const setting = scoring.getByRole('checkbox', {name:'Sort passage search results', exact:true});
+      await poll(async () => await setting.isChecked() === changed.search_enabled, 'Displayed Search scoring setting');
       await c.capture('scoring-switched');
     } finally {
       await c.restore(async () => {
@@ -482,13 +514,21 @@ export const adminCases = {
       await open(c, name);
       await show(c.page, {records:/records|no saved/i, usage:/usage|no usage/i, agents:/agents|clients/i}[name]);
       if (name === 'agents') {
-        // The installed-client roster is read asynchronously after the page
-        // heading renders; its complete-result disclosure appears only once
-        // the inventory read has settled.
-        await c.page.locator('main').getByText('Complete agent inventory result', {exact:true}).waitFor({state:'visible'});
-        const text = (await c.page.locator('main').innerText()).toLowerCase();
+        const connections = panel(c.page, 'Agent connections');
+        const [read] = await Promise.all([
+          c.page.waitForResponse(reply => reply.url().endsWith('/workbench.client_inventory')),
+          button(connections, 'Check installed agents').click(),
+        ]);
+        const observed = successful({status: read.status(), body: await read.json()}).clients;
+        const details = await technicalDetails(connections);
+        assert.deepEqual(details.envelope.result.clients, observed);
+        const table = connections.getByRole('table', {name:'Detected agents', exact:true});
+        const names = {claude:'Claude Code', codex:'Codex', copilot:'GitHub Copilot', vscode:'GitHub Copilot',
+          grok:'Grok', agy:'Google Antigravity', gemini:'Gemini CLI'};
         for (const client of clients.filter(row => row.executable || row.installed || row.available)) {
-          assert.ok(text.includes((client.adapter_id ?? client.id).toLowerCase()), 'Installed client not rendered');
+          const id = client.adapter_id ?? client.id;
+          assert.ok(observed.some(row => row.adapter_id === id), 'Installed client absent from complete inventory: ' + id);
+          await table.getByRole('cell', {name: names[id] ?? 'Installed agent', exact:true}).waitFor();
         }
       }
       await c.capture(name);
@@ -547,32 +587,43 @@ export const adminCases = {
   },
   '5.11': c => browserStep('Admin 5.11', async () => {
     const {page} = c;
-    await open(c, 'activity');
-    const recent = page.locator('section').filter({has:page.getByRole('heading',{name:'Recent activity',exact:true})});
-    const job = recent.locator('button.link[title]').first();
-    await job.waitFor();
-    const id = await job.getAttribute('title');
-    assert.match(id,/^[a-f0-9]{64}$/);
+    const [activity] = await Promise.all([
+      page.waitForResponse(reply => reply.url().endsWith('/events.page') && reply.request().postDataJSON().events.cursor !== null),
+      open(c, 'activity'),
+    ]);
+    const events = successful({status:activity.status(),body:await activity.json()}).page.events;
+    const id = events.findLast(event => event.job)?.job;
+    assert.match(id ?? '',/^[a-f0-9]{64}$/,'The latest event window did not identify a job');
+    const recent = page.getByRole('table',{name:'Recent jobs',exact:true});
+    const job = recent.locator('tbody tr').first().getByRole('button');
     const [detail] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/jobs.get')), job.click()]);
-    const body = successful({status:detail.status(),body:await detail.json()});
-    assert.equal(body.job.id,id,'job_identity_mismatch');
-    await button(page,'View job logs').click();
-    await page.getByRole('heading',{name:/logs/i}).first().waitFor();
+    assert.equal(detail.request().postDataJSON().job.id,id,'job_request_identity_mismatch');
+    const selected = successful({status:detail.status(),body:await detail.json()});
+    assert.equal(selected.job.id,id,'job_identity_mismatch');
+    await button(panel(page,'Selected job'),'View job logs').click();
+    await exact(page,'heading','Recent service logs').waitFor();
+    await button(page,'Clear job filter').waitFor();
     await c.capture('job-logs');
     await open(c,'agent-settings');
     const settings = await c.cli(['settings','show'],{name:'policy-control'});
-    const policy = page.locator('section').filter({has:page.getByRole('heading',{name:'Policy settings',exact:true})});
-    await button(policy,'Refresh policy').click();
+    const policy = panel(page, 'Policy settings').filter({has:button(page,'Refresh policy')});
+    const [read] = await Promise.all([
+      page.waitForResponse(reply => reply.url().endsWith('/agents.settings')),
+      button(policy,'Refresh policy').click(),
+    ]);
+    const expected = successful({status:read.status(),body:await read.json()}).document;
+    const {document} = (await technicalDetails(policy)).result;
+    assert.deepEqual(document, expected);
     assert.ok(settings.revision && settings.digest && settings.entries.length,'policy_control_empty');
-    await policy.getByText(settings.revision,{exact:true}).waitFor();
-    await policy.getByText(settings.digest,{exact:true}).waitFor();
-    for (const entry of settings.entries) await policy.getByText(entry.key,{exact:true}).waitFor();
+    assert.equal(document.revision, settings.revision);
+    assert.equal(document.digest, settings.digest);
+    assert.deepEqual(document.entries.map(entry => entry.key), settings.entries.map(entry => entry.key));
     await c.capture('policy');
   }, 90_000),
   '5.12': c => browserStep('Admin 5.12', async () => {
     const project = await munariumProject(c);
     let signature;
-    for (const view of ['overview','agents','logs','help']) {
+    for (const view of ['overview','agents','logs']) {
       await visit(c.page,c.origin,'/admin/spaces/' + project.id + '/manage/' + view);
       const rail = c.page.getByRole('navigation',{name:'Project navigation'});
       await rail.getByRole('link',{name:'Indexes',exact:true}).waitFor();
@@ -589,20 +640,47 @@ export const adminCases = {
       await c.page.getByRole('region',{name:'Index setup'}).getByRole('button',{name:'Return to project'}).waitFor();
       await c.record('shell-' + view,current);
     }
+    const helpPath = '/admin/spaces/' + project.id + '/manage/help';
+    await visit(c.page,c.origin,helpPath);
+    await exact(c.page,'region','Help').waitFor();
+    await c.capture('project-help');
+    // The standalone Help route has its own rail. Follow its Workbench link
+    // and verify the project Indexes action where that rail lives.
+    const helpRail = c.page.getByRole('region',{name:'Help',exact:true});
+    const workbench = helpRail.getByRole('link',{name:'Workbench',exact:true});
+    const route = '/admin/spaces/' + project.id + '/workbench/search';
+    assert.equal(await workbench.getAttribute('href'),route);
+    await workbench.click();
+    await c.page.waitForURL(c.origin + route);
+    await c.page.locator('.wk-breadcrumb strong').getByText(project.name,{exact:true}).waitFor();
+    const indexes = c.page.getByRole('navigation',{name:'Project navigation'}).getByRole('link',{name:'Indexes',exact:true});
+    await indexes.click();
+    await c.page.getByRole('region',{name:'Index setup'}).getByRole('button',{name:'Return to project'}).waitFor();
   }, 90_000),
   '5.13': c => browserStep('Admin 5.13', async () => {
     const control = await exitEvidence.exitControl(c);
     for (const surface of ['service','logs']) {
       await open(c,surface);
       if (surface === 'service') {
-        await show(c.page,/Concurrent evidence requests/i);
+        const region = panel(c.page, 'Service status');
+        const {result} = await technicalDetails(region);
+        exitEvidence.verifyServiceExit(result.envelope.result.observation, control);
+        const warning = c.page.getByRole('status').filter({hasText:exitEvidence.exitNotice});
+        if (control.forced) await warning.waitFor();
+        assert.equal(await warning.count(), Number(control.forced), 'Service previous-exit notice');
       } else {
-        await Promise.all([c.page.waitForResponse(r=>r.url().endsWith('/logs.recent')),button(c.page,'Load recent logs').click()]);
-        await c.page.getByRole('table').first().waitFor();
+        const region = panel(c.page, 'Recent service logs');
+        const [read] = await Promise.all([
+          c.page.waitForResponse(r=>r.url().endsWith('/logs.recent')),
+          button(region,'Check recent service logs').click(),
+        ]);
+        successful({status:read.status(),body:await read.json()});
+        const {result} = await technicalDetails(region);
+        const position = exitEvidence.verifyLogExit(result.envelope.result.page.records, control);
+        const table = region.getByRole('table',{name:'Log entries',exact:true});
+        await table.waitFor();
+        if (control.forced) await show(table.locator('tbody tr').nth(position),exitEvidence.exitNotice);
       }
-      if (control.forced) await c.page.getByRole('status').filter({hasText:control.prior.instance}).first().waitFor();
-      const notices = surface === 'service' ? [await c.page.locator('main').innerText()] : await c.page.getByRole('status').allInnerTexts();
-      exitEvidence.verifyExitRows(notices,control,surface);
       await c.capture(surface + '-previous-exit');
     }
     await c.record('exit-control',control);
