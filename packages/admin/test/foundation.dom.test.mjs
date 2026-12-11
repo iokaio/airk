@@ -298,6 +298,24 @@ window.extraTechnicalDetails = () => render(ui.TechnicalDetails({
   export: (name, text) => { window.exported = { name, text }; },
   extraActions: h('button', { type: 'button' }, 'Copy Markdown'),
 }), main);
+window.showPresentationSamples = () => {
+  window.selectedAction = null;
+  const entries = [{ label: 'Field Notes', count: 3 }, { label: 'Release Journal', count: 7 }];
+  render(h('div', null,
+    ui.Toolbar({ label: 'Index operations', items: [
+      h('button', { type: 'button', onClick: () => { window.selectedAction = 'refresh'; } }, 'Refresh'),
+    ] }),
+    ui.CompactTable({
+      label: 'Index counts', rows: entries, key: row => row.label,
+      columns: [{ label: 'Index', cell: row => row.label }, { label: 'Files', cell: row => String(row.count) }],
+    }),
+    ui.CompactList({
+      label: 'Saved folders', items: entries.map(row => ({
+        key: row.label, content: h('button', { type: 'button', onClick: () => { window.selectedAction = row.label; } }, row.label),
+      })),
+    }),
+  ), main);
+};
 render(appearanceTitleBar(el, 'AIRK Management'), document.getElementById('header'));
 bindAppearanceControl(document.body, browserAppearancePreference(window));
 window.show('empty');
@@ -377,6 +395,23 @@ test('shared result states, full disclosure and appearance synchronization use t
     assert.equal(exports.copied, JSON.stringify(payload, null, 2) + '\n');
     assert.deepEqual(exports.exported, { name: 'airk-export.json', text: exports.copied });
     assert.deepEqual(exports.labels, ['Copy JSON', 'Download JSON', 'Copy Markdown']);
+
+    await browser.evaluate('showPresentationSamples(); true');
+    const components = await browser.evaluate(`({
+      toolbar: document.querySelector('[role="group"][aria-label="Index operations"]').innerText,
+      columns: [...document.querySelectorAll('.airk-compact-table th[scope="col"]')].map(col => col.innerText),
+      tableLabel: document.querySelector('table.airk-compact-table').getAttribute('aria-label'),
+      rows: [...document.querySelectorAll('.airk-compact-table tbody tr')].map(row => [...row.cells].map(cell => cell.innerText)),
+      items: [...document.querySelectorAll('ul[aria-label="Saved folders"] li')].map(item => item.innerText),
+    })`);
+    assert.deepEqual(components, {
+      toolbar: 'Refresh', columns: ['Index', 'Files'], tableLabel: 'Index counts',
+      rows: [['Field Notes', '3'], ['Release Journal', '7']], items: ['Field Notes', 'Release Journal'],
+    });
+    await browser.evaluate('document.querySelector(".airk-toolbar button").click(); true');
+    assert.equal(await browser.evaluate('window.selectedAction'), 'refresh');
+    await browser.evaluate('document.querySelector(".airk-compact-list li:last-child button").click(); true');
+    assert.equal(await browser.evaluate('window.selectedAction'), 'Release Journal');
 
     await browser.evaluate('const tab = document.createElement("iframe"); tab.src="/second"; document.body.append(tab); true');
     const second = 'document.querySelector("iframe").contentDocument';

@@ -9,6 +9,9 @@ import unattended from '../integrated-suite/unattended-editor.cjs';
 import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJob.mjs';
 
 const [editor, output, fixtureFolder] = process.argv.slice(2);
+const verifyAppearance = process.env.AIRK_UI_REVIEW_VERIFY_APPEARANCE === '1';
+const extensionStage = path.resolve(process.env.AIRK_UI_REVIEW_EXTENSION_STAGE || 'artifacts/ui-review-editor/stage');
+const appearanceChecks = [];
 const scratch = path.resolve('temp/wb-final-ui-review');
 assert.equal(path.dirname(path.resolve(output)), scratch);
 const folder = await mkdtemp(path.join(scratch, 'editor-'));
@@ -26,7 +29,7 @@ await writeFile(path.join(user, 'settings.json'), JSON.stringify({
   'chat.disableAIFeatures': true,
 }));
 const args = [...unattended.trustArguments(), '--new-window', '--user-data-dir', profile, '--extensions-dir', path.join(folder, 'extensions'),
-  '--shared-data-dir', path.join(folder, 'shared'), '--extensionDevelopmentPath=' + path.resolve('artifacts/ui-review-editor/stage'),
+  '--shared-data-dir', path.join(folder, 'shared'), '--extensionDevelopmentPath=' + extensionStage,
   '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--skip-welcome', '--skip-release-notes',
   '--disable-updates', '--disable-telemetry'];
 // Open the reviewed fixture file in this window.
@@ -70,14 +73,40 @@ try {
     await wait(async () => (await ui.workbench("Array.from(document.querySelectorAll('.quick-input-list .monaco-list-row')).some(r=>r.textContent.includes(" + exact + "))"))?.value, command);
     await key('Enter', 'Enter', 13);
     await wait(() => ui.document(marker, 'document.title'), name);
+    if (verifyAppearance) return;
     const shot = await call('Page.captureScreenshot', { format: 'png' });
     const display = await ui.document(marker, 'document.body.innerText');
     const chrome = await ui.workbench('document.body.innerText');
     await writeFile(path.join(output, 'raw', name + '-public-display.txt'), display.value + '\n' + chrome.value);
     await writeFile(path.join(output, name + '.png'), Buffer.from(shot.data, 'base64'));
   }
-  await openCommand('AIRK: Open Workbench', '!!document.querySelector("#query")', 'vscode-workbench');
-  await openCommand('AIRK: Open Management', '!!document.querySelector("#navigation")', 'vscode-management');
+  if (verifyAppearance) {
+    const control = 'document.querySelector(".wk-title-bar button[role=switch]")';
+    const saved = async mode => {
+      const values = JSON.parse(await readFile(path.join(user, 'settings.json'), 'utf8'));
+      return values['airk.appearance'] === mode;
+    };
+    const hostHas = async (marker, mode) =>
+      (await ui.document(marker, 'document.body.dataset.airkAppearance === ' + JSON.stringify(mode) +
+        ' && ' + control + '?.getAttribute("aria-checked") === ' + JSON.stringify(String(mode === 'dark'))))?.value;
+    for (const [title, before, after] of [
+      ['Workbench', 'dark', 'light'], ['Management', 'light', 'dark'], ['Help', 'dark', 'light'],
+    ]) {
+      const marker = 'document.querySelector(".wk-title-bar .wk-brand")?.textContent === ' + JSON.stringify('AIRK ' + title);
+      await openCommand('AIRK: Open ' + title, marker, title);
+      await wait(() => hostHas(marker, before), title + ' saved ' + before);
+      await ui.dispatch(marker, '!!' + control + ' && !' + control + '.disabled', control + '.click(); true');
+      await wait(() => hostHas(marker, after), title + ' switch to ' + after);
+      await wait(() => saved(after), title + ' profile preference');
+      appearanceChecks.push({ title, before, after, storedInPrivateProfile: true });
+    }
+    const receipt = path.join(output, 'appearance-controls.json');
+    await writeFile(receipt, JSON.stringify(appearanceChecks, null, 2) + '\n', { flag: 'wx' });
+    console.log(receipt);
+  } else {
+    await openCommand('AIRK: Open Workbench', '!!document.querySelector("#query")', 'vscode-workbench');
+    await openCommand('AIRK: Open Management', '!!document.querySelector("#navigation")', 'vscode-management');
+  }
 } finally {
   ui?.close();
   await job.drain(true);

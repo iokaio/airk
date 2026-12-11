@@ -149,7 +149,11 @@ function compare(expected, actualDir) {
 }
 
 async function main() {
-  const check = process.argv.includes('--check');
+  const args = process.argv.slice(2);
+  const check = args.length === 1 && args[0] === '--check';
+  const stage = args.length === 2 && args[0] === '--output' ? resolve(args[1]) : null;
+  if (args.length && !check && !stage) throw new Error('Usage: node build.mjs [--check | --output <new-directory>]');
+  if (stage && existsSync(stage)) throw new Error('The private Admin output directory already exists.');
   if (check) {
     const temp = mkdtempSync(join(tmpdir(), 'airk-admin-'));
     try {
@@ -166,7 +170,7 @@ async function main() {
       rmSync(temp, { recursive: true, force: true });
     }
   } else {
-    const files = await build(outDir);
+    const files = await build(stage ?? outDir);
     for (const [name, bytes] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
       console.log(`${name}\t${bytes.length} bytes`);
     }
