@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Local browser transport and the existing private native Admin adapter.
-import { endsSession, parseEnvelope } from './envelope';
+import { endsSession, parseEnvelope, type ParsedResponse } from './envelope';
 import type { ApiResult } from '../../ui/src/apiPort';
 import { isNativeUiSession, nativeLifetimeOf } from '../../ui/src/nativeSessionLifetime';
 import { projectId, type Operation } from './operations';
@@ -259,7 +259,7 @@ async function postBrowserForSession(
   return result;
 }
 
-async function postBrowser(path: string, body: unknown, acknowledgment = false, signal?: AbortSignal): Promise<CallResult> {
+async function postBrowser(path: string, body: unknown, acknowledgment = false, signal?: AbortSignal): Promise<ParsedResponse> {
   let response: Response;
   const controller = acknowledgment ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), 15_000) : null;
