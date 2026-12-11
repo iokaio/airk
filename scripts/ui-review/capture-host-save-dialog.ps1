@@ -34,7 +34,11 @@ public static class SaveDialogWindow {
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetTopWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr window);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flag);
@@ -44,7 +48,6 @@ public static class SaveDialogWindow {
     private delegate bool WindowVisitor(IntPtr window, IntPtr state);
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor visit, IntPtr state);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, WindowVisitor visit, IntPtr state);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr control);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr control, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(
@@ -92,6 +95,8 @@ public static class SaveDialogWindow {
 
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out Rect rect, int size);
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int ReadDwmFlag(
+        IntPtr window, uint attribute, out int value, int size);
     [DllImport("dwmapi.dll")] public static extern int DwmFlush();
 }
 '@
@@ -141,6 +146,29 @@ function Bounds([IntPtr]$window) {
     }
     return [Drawing.Rectangle]::FromLTRB($rect.Left, $rect.Top, $rect.Right, $rect.Bottom)
 }
+function Test-PrivateStack([Drawing.Rectangle]$frame) {
+    $sawDialog = $false
+    $item = [SaveDialogWindow]::GetTopWindow([IntPtr]::Zero)
+    while ($item -ne [IntPtr]::Zero) {
+        if ($item -eq $main) { return $sawDialog }
+        if ($item -eq $dialog) {
+            $sawDialog = $true
+        } elseif ([SaveDialogWindow]::IsWindowVisible($item) -and ![SaveDialogWindow]::IsIconic($item)) {
+            $cloaked = 0
+            [SaveDialogWindow]::ReadDwmFlag($item, 14, [ref]$cloaked, 4) | Out-Null
+            if (!$cloaked) {
+                $rect = [SaveDialogWindow+Rect]::new()
+                if ([SaveDialogWindow]::DwmGetWindowAttribute($item, 9, [ref]$rect, 16) -ne 0 -and
+                    ![SaveDialogWindow]::GetWindowRect($item, [ref]$rect)) { return $false }
+                if ($frame.IntersectsWith([Drawing.Rectangle]::FromLTRB($rect.Left, $rect.Top, $rect.Right, $rect.Bottom))) {
+                    return $false
+                }
+            }
+        }
+        $item = [SaveDialogWindow]::GetWindow($item, 2)
+    }
+    return $false
+}
 $screen = [Windows.Forms.Screen]::FromHandle($main)
 $monitor = $screen.WorkingArea
 try {
@@ -153,7 +181,7 @@ try {
         $y = $monitor.Top + 8
         $width = [Math]::Min($size.Width + 16, $monitor.Right - $x - 4)
         $height = [Math]::Min($size.Height + 8, $monitor.Bottom - $y - 4)
-        if (![SaveDialogWindow]::SetWindowPos($main, [IntPtr]::Zero, $x, $y, $width, $height, 0x14)) {
+        if (![SaveDialogWindow]::SetWindowPos($main, [IntPtr](-1), $x, $y, $width, $height, 0x10)) {
             throw 'The private Code window could not be resized.'
         }
         $deadline = [DateTime]::UtcNow.AddSeconds(3)
@@ -167,23 +195,22 @@ try {
                 throw "The private editor did not resize to ${width}x${height}. Observed $frame."
             }
         } while ($true)
-        $dialogWidth = [Math]::Min(880, $frame.Width - 80)
+        $dialogWidth = [Math]::Min(760, $frame.Width - 80)
         $dialogHeight = [Math]::Min(560, $frame.Height - 96)
-        $left = $frame.Left + [int](($frame.Width - $dialogWidth) / 2)
+        $left = $frame.Right - $dialogWidth - 24
         $top = $frame.Top + [int](($frame.Height - $dialogHeight) / 2)
-        if (![SaveDialogWindow]::SetWindowPos($dialog, [IntPtr]::Zero, $left, $top, $dialogWidth, $dialogHeight, 0x14)) {
+        if (![SaveDialogWindow]::SetWindowPos($dialog, [IntPtr](-1), $left, $top, $dialogWidth, $dialogHeight, 0x10)) {
             throw 'The native save dialog could not be positioned inside its editor.'
         }
-        [SaveDialogWindow]::SetForegroundWindow($dialog) | Out-Null
         $deadline = [DateTime]::UtcNow.AddSeconds(3)
         do {
             [SaveDialogWindow]::DwmFlush() | Out-Null
             $frame = Bounds $main
             $modal = Bounds $dialog
-            $foreground = [SaveDialogWindow]::GetForegroundWindow() -eq $dialog
-            if ($foreground -and $frame.Contains($modal) -and $screen.Bounds.Contains($frame)) { break }
+            $uncovered = Test-PrivateStack $frame
+            if ($uncovered -and $frame.Contains($modal) -and $screen.Bounds.Contains($frame)) { break }
             if ([DateTime]::UtcNow -ge $deadline) {
-                throw "The private editor crop was rejected. Editor $frame. Dialog $modal. Monitor $($screen.Bounds). Dialog foreground: $foreground."
+                throw "The private editor crop was rejected. Editor $frame. Dialog $modal. Monitor $($screen.Bounds). Private window stack clear: $uncovered."
             }
         } while ($true)
         $file = Join-Path $directory ('n27-save-recipe-bundle-' + $Palette + '-' + $size.Name + '.png')
@@ -194,13 +221,16 @@ try {
             $graphics = [Drawing.Graphics]::FromImage($image)
             try { $graphics.CopyFromScreen($frame.Location, [Drawing.Point]::Empty, $frame.Size) }
             finally { $graphics.Dispose() }
+            if (!(Test-PrivateStack $frame)) { throw 'Another window covered the private editor during capture.' }
             $image.Save($file, [Drawing.Imaging.ImageFormat]::Png)
         } finally { $image.Dispose() }
         Assert-AirkOutputPathObservation -Path $file -Root $directory -Identity $identity | Out-Null
         $file
     }
 } finally {
-    if ([SaveDialogWindow]::GetForegroundWindow() -eq $dialog) {
+    [SaveDialogWindow]::SetWindowPos($dialog, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
+    [SaveDialogWindow]::SetWindowPos($main, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
+    if ([SaveDialogWindow]::GetAncestor($dialog, 3) -eq $main) {
         if (![SaveDialogWindow]::PostMessage($dialog, 0x0111, [IntPtr]2, $cancel)) {
             throw 'The private save dialog could not be canceled.'
         }
