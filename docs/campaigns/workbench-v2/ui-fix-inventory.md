@@ -1,0 +1,96 @@
+# UI fix inventory for AIRK 1.9
+
+This file tracks every UI problem the owner, the design lead or a code reviewer found during the 1.9 interface redesign, and what became of each one. The coordinator keeps it current: each change is recorded when it is decided and again when it lands. For the full design, see [ui-redesign-proposal.md](ui-redesign-proposal.md) on `ui/redesign-proposal`. Decisions are in [decisions.md](decisions.md), and validation receipts are in [ledger.md](ledger.md).
+
+## How a fix counts as done
+
+A surface is done after all five of these:
+
+1. **Design review.** The design lead (Codex Astra) approves every screen and state.
+2. **Owner review.** The owner approves every numbered screen in dark and light. When a screen changes after approval, the owner approves the changed screen again.
+3. **Code review.** An independent Copilot reviewer approves the code.
+4. **Control check.** Every control on the surface has been checked: its handler, an end-to-end run against a real private service and an automated test. See the [control check](#control-check) section below.
+5. **Merge.** The surface is merged into the integration branch, `onnx/integrate`.
+
+## Status by surface
+
+| Surface | Branch | Screens | Owner approval | Copilot | Control check | Merged |
+| --- | --- | ---: | --- | --- | --- | --- |
+| Shared foundation | `ui/foundation` | (shown on other surfaces) | n/a | Approved at `a75b89e53` | In progress | `c1475e1a6` |
+| Help | `ui/help` | 43 | Approved | Approved at `102719271` | In progress | `3de5aa8f7` |
+| Workbench (browser and VS Code) | `ui/workbench` | 46 | Approved, with changed rows 05, 19, 20 and 36 re-approved | Approved at `9bc8bd226` | In progress | `ccbda15fe` |
+| Browser Admin | `ui/browser-admin` | 107 | Approved, with changed rows 25, 26, 27, 29, 106 and 107 re-approved | Approved at `2a54bc643` | In progress; a fix for test timeouts under load is due first | No |
+| VS Code panels and console | `ui/host-console` | 47 | Approved | Changes requested; fixes in progress | In progress | No |
+| VS Code Management | `ui/vscode-management` | 81 | Gallery pending | Not started | In progress | No |
+
+Merge order: foundation, Help, Workbench, Browser Admin, Management, then the VS Code panels and console.
+
+## Owner decisions on the interface
+
+| Date | Decision |
+| --- | --- |
+| 10 Dec | No raw JSON, internal IDs, internal field names or unexplained codes reach users. Raw data appears only behind a collapsed "Technical details", never on Help. |
+| 10 Dec | One Light/Dark control replaces the AIRK-style and VS Code-native switch on every surface. Dark is the default. |
+| 10 Dec | The title bar shows the logo and the view name ("AIRK Workbench", "AIRK Management", "AIRK Help") on the left and the switch on the right. The sidebar brand is removed. |
+| 10 Dec | No "(v2)" appears in any label. The Help view is called "Help". |
+| 10 Dec | Help is searched with free text. Nobody types a topic ID. |
+| 10 Dec | The UI uses IDE density: 13–14 px text, compact rows, panels, tables and toolbars, and minimal whitespace. |
+| 10 Dec | Exact native operations and request editors leave the UI and stay only in the `airk` CLI. |
+| 10 Dec | Every screen and state keeps its navigation and a way back to the main view. |
+| 10 Dec | The appearance control is a single slider switch, not two buttons. |
+| 10 Dec | The owner approves every screen personally from numbered galleries of full pages. |
+| 10 Dec | The console QA-run picker uses only existing scoped reads. Listing runs from earlier sessions is deferred until after 1.9 (see [known-issues.md](known-issues.md)). |
+| 10 Dec | Help guides about the CLI or the agent tools may show the commands and tool names that users type. These guides are listed in a content test. |
+| 11 Dec | Search shows one plain line per folder: folder, indexed version, freshness, how much was searched and why it stopped, completeness, verification, then warnings. |
+| 11 Dec | Every control on every surface is checked: handler, an end-to-end run against a real private service, and an automated test. |
+
+## Fixes found after first approval
+
+| Found by | Surface and screens | Problem | Fix | Commit | Status |
+| --- | --- | --- | --- | --- | --- |
+| Owner | All | A white strip sat at the top, and no view named itself. | Title bar with logo and view name | `6d7714e02`, `dd099df22`, `5aba71367` | Merged |
+| Owner | All | "(v2)" appeared in labels. | Labels removed, with a regression guard | `4bdbd032a` | Merged |
+| Owner | Management, Help | Raw native results and JSON were dumped on screen. | Full redesign through the shared presenter | Per surface (see the status table) | Merged for Help; in progress for Management |
+| Owner | Foundation captures | Result states were shown with no navigation. | Every state is rendered inside its page; captures are full pages | Per surface | Done |
+| Owner | All | Light and Dark were two separate buttons. | A single accessible slider switch | `439c0c002` | Merged |
+| Coordinator | Help 10, 16, 31, 37 | The "In this guide" box was empty. | The box is hidden when a guide has no sections | `f88618a99` | Merged |
+| Design lead | Browser Admin 32–80 | The "Previous source read" heading appeared with nothing under it. | Empty disclosure removed | `edaf36ca6` | On branch |
+| Design lead | Workbench 16, 35 | Navigation groups and the curated history section were empty. | Empty groups suppressed | `94db491e7` | Merged |
+| Coordinator | Workbench 17–30, 41–46 | Navigation and agent-picker labels were cut mid-word at narrow widths. | The navigation collapses or fits at 600 px | `9bc8bd226` | Merged |
+| Design lead | Management 79–81 | Navigation labels overlapped in a narrow VS Code column. | The narrow navigation was corrected | `f69e8242c` | On branch |
+| Design lead | Management 1–5, 79–81 | The "Opening Management…" message stayed under the ready and error content on pages opened directly. | The loading message is cleared once content arrives | Pending | In progress |
+| Design lead | Management 79–81 | A long folder path in the Workspace selector pushed past the editor edge and hid the folder name and the selector arrow. | The selector fits the column and shortens long paths | Pending | In progress |
+| Coordinator | Console C07, C11 and the saved decision | The console said "generation" where the graphical surfaces say "indexed version". | Wording made consistent | `fadf1f0d3` | On branch |
+| Design lead | Console C07 | The console showed "1 of 1" together with "More available". | Correct pagination wording | Pending | In progress |
+| Design lead | Console C12 | "1 citations" appeared, and a citation box was empty. | Wording and content fixed | Pending | In progress |
+| Design lead | Browser Admin 87–106 | Evidence and Run activity highlighted Search in the navigation. | The navigation highlights the current destination | Browser Admin branch | On branch |
+| Workbench agent | Browser project pages | Fallback breadcrumbs showed the project ID. | Plain labels ("Workspace loading" and "Project unavailable") | Workbench and Browser Admin branches | Merged for Workbench; on branch for Admin |
+| Foundation agent | Service status | A failed health read pointed users at "check the original outcome". | Plain read-only service guidance | `a52e9884e` | Merged |
+| Copilot | Foundation | Four Admin tests failed. Unknown request states did not fail closed. Light-mode users saw a dark flash. | Fixed with tests | `a52e9884e` | Merged |
+| Copilot | Foundation | The name check hid real names such as `2026001`. | Only identity-shaped values are hidden | `026286175` | Merged |
+| Copilot | Help | Console previews showed markup and commands. 47 guides showed codes, IDs or JSON. Offline search did not stem words. Browser retry details were dropped. Rejected requests hung. | Shared preview rule, guides rewritten, stems in the manifest, retry kept, rejected requests answered | `b62871cbb` through `715852999` | Merged |
+| Copilot | Workbench | A deleted file was still listed as packaged. Evidence rows dropped version, coverage and error details. Saved decisions could hang on "Loading". | Packaging lists fixed, evidence details shown, replies always sent | Through `9bc8bd226` | Merged |
+| Copilot | Browser Admin Search | Per-folder version, freshness, coverage, warnings and verification were hidden behind Technical details, and the test had been loosened. | Owner-approved per-folder line, with the test assertions restored | `2e307da86`, `2116a8fcb`, `b87bda6aa` | On branch |
+| Copilot | Browser Admin | Run activity dropped event subjects and order. Gate tests were missing. "Expired" was shown when the service was down. Light-mode users saw a dark flash. | Subjects and order shown, gate tests added, "Service unreachable" state, appearance applied before startup | `3d53d7c8d`, `8ed4539f5` | On branch |
+| Copilot | Browser Admin tests | About 20 DOM tests timed out when run in parallel with the UI tests. | Parallelism bounded, proven by three clean runs | Pending | In progress |
+| Copilot | Console | "Showing 1–1 of 1 · More available" appeared. Records lists hid that more records existed. Native dialogs had no tests. Reconnect asked for one consent covering both repairs and removals. | Pagination wording, "More records available", dialog tests, separate consent for removals | Pending | In progress |
+
+## Control check
+
+Each surface's agent produces `temp/<surface>/control-verification.md` with one row per control: the screens it appears on, the control, its handler (file:line), the native operation or local behaviour, the result against a real private service, the test name and the status. The coordinator adds the totals here once each surface reports.
+
+| Surface | Controls | Works | Fixed | Blocked |
+| --- | ---: | ---: | ---: | ---: |
+| Shared foundation | – | – | – | – |
+| Help | – | – | – | – |
+| Workbench | – | – | – | – |
+| Browser Admin | – | – | – | – |
+| VS Code panels and console | – | – | – | – |
+| VS Code Management | – | – | – | – |
+
+## Deferred, with owner approval
+
+| Item | Reason | Owner |
+| --- | --- | --- |
+| Listing witnessed QA runs from earlier sessions in the console picker | Needs a scoped list contract and a wire decision | Coordinator, after 1.9 |
+| A project name made only of the letters a–f plus a digit (for example `decade1`) can be hidden as an ID | Cosmetic and rare | Coordinator, after 1.9 |
