@@ -280,7 +280,8 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
                 const files = native.stdout.trim().split(/\r?\n/);
                 assert.equal(files.length, 2);
                 observations.push({ number: 'n27-save-recipe-bundle', palette,
-                    content: 'Save AIRK record bundle\ncoastal-atlas-bundle.json\nSave\nCancel', files });
+                    content: 'Save AIRK record bundle\ncoastal-atlas-bundle.json\nSave\nCancel', files,
+                    ...(native.stderr.trim() ? { note: native.stderr.trim() } : {}) });
             } catch (error) {
                 saveFailures.push(error);
                 observations.push({ number: 'n27-save-recipe-bundle', palette, error: String(error) });

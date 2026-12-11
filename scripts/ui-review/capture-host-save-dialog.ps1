@@ -180,7 +180,7 @@ $monitor = $screen.WorkingArea
 $originalDialog = Bounds $dialog
 $restoreFolders = $false
 $foldersHidden = $originalDialog.Height -le 250
-function Invoke-FolderToggle([Drawing.Rectangle]$modal) {
+function Invoke-FolderToggle([Drawing.Rectangle]$modal, [bool]$fold) {
     # The common-file dialog has its folder disclosure in the bottom-left footer.
     # Only send input if that point belongs to this exact verified dialog.
     $target = [SaveDialogWindow+Point]::new()
@@ -194,8 +194,23 @@ function Invoke-FolderToggle([Drawing.Rectangle]$modal) {
     if (![SaveDialogWindow]::GetCursorPos([ref]$pointer)) { throw 'The desktop pointer could not be observed.' }
     try {
         if (![SaveDialogWindow]::SetCursorPos($target.X, $target.Y)) { throw 'The private dialog could not receive the click.' }
-        [SaveDialogWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-        [SaveDialogWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+        for ($attempt = 0; $attempt -lt 2; $attempt++) {
+            $control = [SaveDialogWindow]::WindowFromPoint($target)
+            if ([SaveDialogWindow]::GetAncestor($control, 2) -ne $dialog) {
+                throw 'The private folder disclosure cannot receive input.'
+            }
+            [SaveDialogWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+            [SaveDialogWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+            $deadline = [DateTime]::UtcNow.AddMilliseconds(1200)
+            do {
+                [SaveDialogWindow]::DwmFlush() | Out-Null
+                $height = (Bounds $dialog).Height
+                if (($fold -and $height -lt $modal.Height - 80) -or (!$fold -and $height -gt $modal.Height + 80)) {
+                    return
+                }
+            } while ([DateTime]::UtcNow -lt $deadline)
+        }
+        throw "The private folder disclosure did not change the dialog height from $($modal.Height)."
     } finally {
         [SaveDialogWindow]::SetCursorPos($pointer.X, $pointer.Y) | Out-Null
     }
@@ -244,7 +259,7 @@ try {
             }
         } while ($true)
         if (!$foldersHidden) {
-            Invoke-FolderToggle $modal
+            Invoke-FolderToggle $modal $true
             $deadline = [DateTime]::UtcNow.AddSeconds(3)
             do {
                 [SaveDialogWindow]::DwmFlush() | Out-Null
@@ -292,7 +307,11 @@ try {
     }
 } finally {
     if ([SaveDialogWindow]::GetAncestor($dialog, 3) -eq $main) {
-        if ($restoreFolders) { Invoke-FolderToggle (Bounds $dialog) }
+        try {
+            if ($restoreFolders) { Invoke-FolderToggle (Bounds $dialog) $false }
+        } catch {
+            [Console]::Error.WriteLine('The native dialog did not restore its initial folder view before cancellation.')
+        }
         [SaveDialogWindow]::SetWindowPos($dialog, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
         [SaveDialogWindow]::SetWindowPos($main, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
         [SaveDialogWindow]::SetWindowPos($dialog, [IntPtr]::Zero, $originalDialog.X, $originalDialog.Y,
