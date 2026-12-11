@@ -109,6 +109,7 @@ test('opening names the settings file and keeps exact diagnostics within Technic
  for(const expected of ['fedcba9876543210','0123456789abcdef','[profile:small]','hooks.deadlineMs.start','invalid_value','must be from 50 to 60000'])assert.ok(text(details).includes(expected),expected);
  const alert=text(all(tree,node=>node.props?.role==='alert'));
  assert.match(alert,/AIRK could not use 1 saved setting/);
+ assert.match(alert,/Session or sub-agent start deadline/);
  assert.doesNotMatch(alert,/hooks\.deadlineMs|invalid_value/);
  assert.deepEqual(w.service.calls.filter(call=>call.operation!=='agents.settings'),[]);
 });

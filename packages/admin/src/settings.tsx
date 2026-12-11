@@ -171,7 +171,10 @@ export function SettingsPage(props: { view: SettingsView; owner: SettingsWorkspa
         {view.readProblem !== null ? <div class="au-problem" role="alert"><p><Text value={view.readProblem} /></p></div> : null}
         {document !== null && document.problems.length > 0 ? (
           <div class="au-problems" role="alert">
-            <p>AIRK could not use {document.problems.length} saved {document.problems.length === 1 ? 'setting' : 'settings'}. Check Technical details before changing the affected settings.</p>
+            <p>AIRK could not use {document.problems.length} saved {document.problems.length === 1 ? 'setting' : 'settings'}.</p>
+            <ul aria-label="Settings that need attention">{document.problems.map((problem, index) =>
+              <li key={index}>{document.entries.find(entry => entry.key === problem.key)?.description ?? 'Setting unavailable'}
+                {' · '}The saved value could not be used.</li>)}</ul>
           </div>
         ) : null}
         <SettingsDetails state={view.readState} filename="airk-agent-settings.json" />
@@ -248,6 +251,15 @@ export function SettingsPage(props: { view: SettingsView; owner: SettingsWorkspa
                 ? 'No unsaved changes.'
                 : `${unsaved} unsaved change${unsaved === 1 ? '' : 's'}${view.plan.invalid.length > 0 ? `; ${view.plan.invalid.length} invalid` : ''}.`}
             </p>
+            {unsaved > 0 && <ul aria-label="Unsaved setting changes">{view.plan.changes.map(change => {
+              const entry = document.entries.find(setting => setting.key === change.key);
+              if (!entry) return null;
+              const preview = (value: unknown) => {
+                const display = draftOf(entry, value);
+                return typeof display === 'boolean' ? display ? 'On' : 'Off' : display || 'Empty';
+              };
+              return <li key={entry.key}>{entry.description} · {preview(entry.value)} to {preview(change.value)}</li>;
+            })}</ul>}
             {view.plan.invalid.length > 0 ? (
               <ul class="au-invalid" role="alert">
                 {view.plan.invalid.map(entry => <li key={entry.key}>

@@ -443,6 +443,13 @@ export type AgentActivityOwner = {
   changeFolder(action: 'list' | 'add' | 'remove', folder?: string): void;
 };
 
+const hookEventNames: Readonly<Record<string, string>> = {
+  sessionstart: 'Session started', subagentstart: 'Sub-agent started',
+  userpromptsubmit: 'Prompt submitted', userpromptsubmitted: 'Prompt submitted',
+  pretooluse: 'Before tool use', posttooluse: 'After tool use',
+  posttoolusefailure: 'Tool failed', precompact: 'Before context is compacted', sessionend: 'Session ended',
+};
+
 export function AgentActivityHooks({ owner }: { owner: AgentActivityOwner }): JSX.Element {
   const [client, setClient] = useState<HookClient>('codex');
   const [folder, setFolder] = useState('');
@@ -454,7 +461,8 @@ export function AgentActivityHooks({ owner }: { owner: AgentActivityOwner }): JS
   const currentFolder = owner.folders.includes(folder) ? folder : owner.folders[0];
   const hooks = owner.hooks?.client === client ? owner.hooks : undefined;
   const hookResult = obj(hooks?.output);
-  const installed = Array.isArray(hookResult?.events) ? hookResult.events.filter(row => obj(row)?.installed === true) : undefined;
+  const events = Array.isArray(hookResult?.events) ? hookResult.events : undefined;
+  const installed = events?.filter(row => obj(row)?.installed === true);
   const actions = {
     install: 'Enable activity recording', repair: 'Repair activity recording', remove: 'Disable activity recording',
     silence: 'Pause activity for this folder', resume: 'Resume activity for this folder',
@@ -475,6 +483,21 @@ export function AgentActivityHooks({ owner }: { owner: AgentActivityOwner }): JS
       ? <p role="status">{installed ? `${installed.length} activity ${installed.length === 1 ? 'hook' : 'hooks'} installed for ${agentName(client)}.`
         : hookResult?.changed === true ? 'The client configuration was updated.' : 'AIRK reported no configuration changes.'}</p>
       : <p role="alert">AIRK could not check or change activity hooks for {agentName(client)}.</p>)}
+    {hooks?.ok && events?.length ? ui.CompactTable({
+      label: 'Agent recording hooks', rows: events, key: row => String(obj(row)?.event),
+      columns: [
+        { label: 'Agent event', cell: row => {
+          const event = obj(row)?.event;
+          return typeof event === 'string' ? hookEventNames[event.toLowerCase()] ?? 'Event unavailable' : 'Event unavailable';
+        } },
+        { label: 'Recording hook', cell: row => {
+          const observed = obj(row);
+          return observed?.installed === false ? 'Not installed'
+            : observed?.installed === true ? observed.current === true ? 'Installed' : 'Installed · update available'
+              : 'Status unavailable';
+        } },
+      ],
+    }) : null}
     {hookResult?.trust && client === 'codex' ? <p>Review and trust the updated hooks in Codex before they run.</p> : null}
     <div class="actions">{routes.slice(0, 3).map(([id, label]) => <button key={id} type="button" class="secondary" disabled={!owner.ready}
       onClick={event => { trigger.current = event.currentTarget; setReview(id); }}>{label}…</button>)}</div>

@@ -273,8 +273,10 @@ export function SavedRunActivity(props: ActivityProps): JSX.Element {
         {removeReview && dismissed !== removeReview && <section class="panel">
           <h3>Remove saved activity</h3>
           <p>{names.resolve('session', session).label} · {folder?.name}</p>
-          <p>Remove {String(preparedPlan.event_count)} saved activity events from this session.</p>
+          <p>Remove {String(preparedPlan.event_count)} saved activity {preparedPlan.event_count === 1 ? 'event' : 'events'} from this session.</p>
           <div class="actions">
+            {!page && <button type="button" class="secondary" disabled={props.pending}
+              onClick={() => props.read(index, session)}>Read saved events</button>}
             <button ref={confirmRemoval} type="button" disabled={props.pending}
               onClick={() => props.remove?.(index, session, removeReview)}>Remove saved activity</button>
             <button type="button" class="secondary" onClick={() => { dismiss(removeReview); reviewedControl.current?.focus(); }}>Cancel</button>

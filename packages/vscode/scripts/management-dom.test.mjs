@@ -282,6 +282,8 @@ test('Management mounts shared pages using scoped fixture responses and named co
     'scope.defaults': { status: 'workspace_scope_defaults', entries: [] },
     'logs.recent': { status: 'logs', page: { records: [{ kind: 'service_started', observed_unix_ms: timestamp }], tail_truncated: false } },
     'storage.inventory': { status: 'storage_inventory', inventory: { locations: [{ path: 'C:/Fixture AIRK storage', bytes: 2048, complete: true }] } },
+    'storage.purge_plan': { status: 'storage_purge_plan', plan_digest: '7b'.repeat(32), plan: {
+      path: 'C:/Fixture AIRK storage/cache', files: [{ relative: 'reviewed.tmp', bytes: 12 }, { relative: 'cleanup.tmp', bytes: 8 }], truncated: false } },
     'catalog.policy_status': { status: 'catalog_policy_status', index_id: index,
       snapshot: { operation_id: '35'.repeat(16), policy: { denies: [] } } },
     'service.health': { status: 'health', observation: { instance } },
@@ -328,9 +330,12 @@ window.adminReply = function(message) {
     }
     if (message.operation === 'recovery.plan') output = { status: 'plan', plan: { id: '72'.repeat(32) } };
     if (message.operation === 'recovery.plan_items') {
-      const { after } = message.payload.body.plan_items;
-      output = { status: 'plan_items', page: { items: after === null ? [{ phase: 'awaiting_inspection' }]
-        : [{ phase: 'inspected' }, { phase: 'completed' }], after: after === null ? '73'.repeat(32) : null } };
+      const { id, after } = message.payload.body.plan_items;
+      output = { status: 'plan_items', page: { plan: { id },
+        items: after === null ? [{ project: f.indexRow.value.backing.binding, phase: 'inspect_queued', action: null, availability: null }]
+          : [{ project: '75'.repeat(32), phase: 'succeeded', action: 'verify', availability: 'read_only',
+            outcome: { state: 'succeeded' } }],
+        after: after === null ? '73'.repeat(32) : null } };
     }
     if (message.operation === 'catalog.page') {
       const request = message.payload.body.catalog_page.request;
@@ -580,6 +585,13 @@ window.adminReply = function(message) {
   await click('Check storage');
   await contains('2,048 bytes');
   await capture('editor-service-storage');
+  await click('Review purge plan');
+  const cleanupFiles = 'document.querySelector(\'table[aria-label="Files in this cleanup"] tbody\')';
+  await browser.observed(cleanupFiles + '?.rows.length === 2');
+  assert.deepEqual(await browser.evaluate('[...(' + cleanupFiles + ').rows].map(row => [...row.cells].map(cell => cell.textContent))'), [
+    ['reviewed.tmp', '12 bytes', 'Remove file'], ['cleanup.tmp', '8 bytes', 'Remove file'],
+  ]);
+  await capture('editor-service-cleanup-files');
   await browser.evaluate('window.managementFixture.replies["indexes.list"].page.projects = ' +
     JSON.stringify([{ registration: { binding, root: folder, collection: 'coastal-atlas' }, paused: false }]));
   await click('Verification');
@@ -594,9 +606,18 @@ window.adminReply = function(message) {
   await contains('The verification plan is available');
   await click('View planned checks');
   await contains('1 check shown.');
+  const checks = 'document.querySelector(\'table[aria-label="Verification plan checks"] tbody\')';
+  await browser.observed(checks + '?.rows.length === 1');
+  assert.deepEqual(await browser.evaluate('[...(' + checks + ').rows[0].cells].map(cell => cell.textContent)'),
+    ['Coastal Atlas', 'Inspection queued', 'Not proposed yet', 'Not reported', 'Not recorded']);
   await capture('editor-service-verification-checks');
   await click('Load more');
   await contains('2 checks shown.');
+  assert.deepEqual(await browser.evaluate('[...(' + checks + ').rows].map(row => [...row.cells].map(cell => cell.textContent))'), [
+    ['Coastal Atlas', 'Inspection queued', 'Not proposed yet', 'Not reported', 'Not recorded'],
+    ['Unavailable index (refresh)', 'Completed', 'Verify index', 'Read-only check', 'Succeeded'],
+  ]);
+  assert.equal(await browser.evaluate(checks + '.innerText.includes(' + JSON.stringify('75'.repeat(32)) + ')'), false);
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.filter(message => message.operation === "recovery.plan_items").map(message => message.payload.body)'), [
     { plan_items: { id: '72'.repeat(32), after: null, limit: 32 } },
     { plan_items: { id: '72'.repeat(32), after: '73'.repeat(32), limit: 32 } },
@@ -766,6 +787,10 @@ window.adminReply = function(message) {
   };
   await openDetail('Activity recording');
   await contains('1 activity hook installed for Codex.');
+  const hookTable = 'document.querySelector(\'table[aria-label="Agent recording hooks"] tbody\')';
+  await browser.observed(hookTable + '?.rows.length === 1');
+  assert.deepEqual(await browser.evaluate('[...(' + hookTable + ').rows[0].cells].map(cell => cell.textContent)'),
+    ['Session ended', 'Installed']);
   await click('Pause activity for this folder…');
   await contains('This changes whether AIRK records future hook events');
   await capture('editor-agents-activity-recording-review');
@@ -782,6 +807,8 @@ window.adminReply = function(message) {
     input: { index, session: savedSession, selection: activityScope } };
   await show('agents', { ...activityState, observations: [activityList, activityMetadata, hooks, removal] });
   await contains('Remove 4 saved activity events');
+  await click('Read saved events');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'run-activity', index, session: savedSession });
   await capture('editor-agents-activity-removal-review');
   await click('Remove saved activity');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'),

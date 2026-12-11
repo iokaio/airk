@@ -3,7 +3,8 @@ import type { ServiceLifecycleAction } from '../../vscode/src/serviceLifecycle';
 import { VerificationPlan } from './verificationPlan';
 import { Complete, ProblemLine } from './activity';
 // Service and recovery controls shared by browser and editor Management.
-import type { JSX } from 'preact';
+import { h, type JSX } from 'preact';
+import { presentationComponents } from '../../ui/src/presentation';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { isUnknownOutcome, preparationOf, recoverPreparedResult, reviewedCall } from './api';
 import { body, isDigest, OPS } from './operations';
@@ -27,15 +28,21 @@ function field(value: unknown, name: string): unknown {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>)[name] : undefined;
 }
 
+const ui = presentationComponents<JSX.Element>(h);
+
 /** One purgeable location (U100): plan, read every file, type the path, purge. */
 function PurgeLocation(props: { kind: 'cache' | 'logs'; title: string }): JSX.Element {
   const [plan, runPlan] = useCall();
   const [purge, runPurge] = useCall();
   const [typed, setTyped] = useState('');
-  const result = plan.phase === 'done' && plan.result.kind === 'ok' ? plan.result.envelope.result : undefined;
+  const result = resultOf(plan);
+  const review = field(result, 'plan');
   const digest = field(result, 'plan_digest');
-  const path = field(field(result, 'plan'), 'path');
-  const ready = typeof digest === 'string' && isDigest(digest) && typeof path === 'string';
+  const path = field(review, 'path');
+  const files = field(review, 'files');
+  const receipt = field(resultOf(purge), 'receipt');
+  const changes = field(receipt, 'files');
+  const ready = typeof digest === 'string' && isDigest(digest) && typeof path === 'string' && Array.isArray(files);
   return (
     <Panel title={props.title}>
       <p>
@@ -44,20 +51,33 @@ function PurgeLocation(props: { kind: 'cache' | 'logs'; title: string }): JSX.El
           : 'Deletes closed log files only; the log the service is writing stays.'}{' '}
         Nothing is deleted until you review the plan and type the location&apos;s path.
       </p>
-      <button type="button" onClick={() => void runPlan(OPS.storagePurgePlan, body.storagePurgePlan(props.kind))}>
+      <button type="button" disabled={plan.phase === 'pending' || purge.phase === 'pending'} onClick={() => {
+        setTyped('');
+        void runPlan(OPS.storagePurgePlan, body.storagePurgePlan(props.kind));
+      }}>
         Review purge plan
       </button>
       <ProblemLine state={plan} /><Complete state={plan} />
       {ready ? (
         <div class="row">
-          <p>{String(path)} · {Array.isArray(field(field(result, 'plan'), 'files'))
-            ? (field(field(result, 'plan'), 'files') as unknown[]).length : '—'} files in this cleanup.</p>
-          {field(field(result, 'plan'), 'truncated') === true && <p>Other files are outside this review.</p>}
+          <p>{path} · {files.length === 1 ? '1 file' : files.length + ' files'} in this cleanup.</p>
+          {files.length > 0 && ui.CompactTable({
+            label: 'Files in this cleanup', rows: files, key: file => String(field(file, 'relative') ?? 'unavailable'),
+            columns: [
+              { label: 'File', cell: file => String(field(file, 'relative') ?? 'File name unavailable') },
+              { label: 'Size', cell: file => {
+                const size = field(file, 'bytes');
+                return typeof size === 'number' ? size.toLocaleString() + ' bytes' : 'Not reported';
+              } },
+              { label: 'Planned action', cell: () => 'Remove file' },
+            ],
+          })}
+          {field(review, 'truncated') === true && <p>Other files are outside this review.</p>}
           <Field label={`Type ${String(path)} to confirm`} wide value={typed} onInput={setTyped} />
           <button
             type="button"
             class="danger"
-            disabled={typed !== path}
+            disabled={typed !== path || purge.phase === 'pending'}
             onClick={() =>
               void runPurge(
                 OPS.storagePurge,
@@ -69,7 +89,18 @@ function PurgeLocation(props: { kind: 'cache' | 'logs'; title: string }): JSX.El
           </button>
         </div>
       ) : null}
-      {purge.phase === 'done' && purge.result.kind === 'ok' && <p role="status">The service finished the reviewed cleanup.</p>}
+      {Array.isArray(changes) && <>
+        <p role="status">{field(receipt, 'complete') === true ? 'The service finished the reviewed cleanup.'
+          : 'The service reported a partial cleanup.'}</p>
+        {changes.length > 0 && ui.CompactTable({
+          label: 'Cleanup results', rows: changes, key: file => String(field(file, 'relative') ?? 'unavailable'),
+          columns: [
+            { label: 'File', cell: file => String(field(file, 'relative') ?? 'File name unavailable') },
+            { label: 'Outcome', cell: file => field(file, 'deleted') === true ? 'Removed'
+              : field(file, 'deleted') === false ? 'Kept' : 'Not reported' },
+          ],
+        })}
+      </>}
       <ProblemLine state={purge} /><Complete state={purge} />
     </Panel>
   );
@@ -102,31 +133,89 @@ export function Storage(): JSX.Element {
   );
 }
 
-export function Recovery(): JSX.Element {
+const checkStages = {
+  unobserved: 'Waiting for inspection', inspect_queued: 'Inspection queued', inspecting: 'Inspecting',
+  ready: 'Ready for review', action_queued: 'Action queued', running: 'Running',
+  succeeded: 'Completed', failed: 'Failed', stale: 'Needs a new inspection', skipped: 'Skipped', canceled: 'Canceled',
+};
+const checkActions = {
+  verify: 'Verify index', recover: 'Recover index', reconcile: 'Reconcile index',
+  vectors: 'Rebuild semantic index', rebuild: 'Rebuild index', auto: 'Choose an action after inspection',
+};
+const checkImpacts = {
+  read_only: 'Read-only check', recovery_may_be_unavailable: 'Search may be unavailable during recovery',
+  preserves_committed_evidence: 'Keeps existing indexed evidence', replaces_incarnation: 'Replaces the current index',
+};
+const checkOutcomes = { succeeded: 'Succeeded', failed: 'Failed', canceled: 'Canceled' };
+
+function checkLabel(labels: Record<string, string>, value: unknown, fallback: string): string {
+  return typeof value === 'string' && Object.hasOwn(labels, value) ? labels[value] : fallback;
+}
+
+type SelectedVerification = { id: string; label: string; nameOf(binding: string): string };
+function VerificationReads({ selected }: { selected: SelectedVerification }): JSX.Element {
+  const session = currentSession();
   const [plan, runPlan] = useCall();
   const [items, runItems] = useCall();
-  const [selected, setSelected] = useState<{ id: string; label: string }>();
-  const page = field(resultOf(items), 'page');
-  const next = field(page, 'after');
-  const rows = field(page, 'items');
-  const pageRows = Array.isArray(rows) ? rows : [];
-  const check = (id: string) => void runPlan(OPS.recoveryPlan, body.recoveryPlan(id));
+  const [listing, setListing] = useState<{ rows: readonly unknown[]; next: string | null; receipts: readonly unknown[] }>();
+  const pending = useRef(false);
+  const check = () => void runPlan(OPS.recoveryPlan, body.recoveryPlan(selected.id));
+  useEffect(check, [selected.id]);
+  async function readItems(cursor: string | null) {
+    if (pending.current) return;
+    pending.current = true;
+    const input = body.recoveryPlanItems(selected.id, cursor, 32);
+    try {
+      const result = await runItems(OPS.recoveryPlanItems, input, { publicInput: input });
+      if (session !== currentSession() || result.kind !== 'ok') return;
+      const page = field(result.envelope.result, 'page');
+      const rows = field(page, 'items');
+      const after = field(page, 'after');
+      if (!Array.isArray(rows) || field(field(page, 'plan'), 'id') !== selected.id) return;
+      const next = typeof after === 'string' && isDigest(after) && after !== cursor ? after : null;
+      const receipt = { input, response: result };
+      setListing(previous => ({ rows: cursor && previous ? [...previous.rows, ...rows] : rows, next,
+        receipts: cursor && previous ? [...previous.receipts, receipt] : [receipt] }));
+    } finally { pending.current = false; }
+  }
+  const rows = listing?.rows ?? [];
+  return <section class="panel">
+    <h3>{selected.label}</h3>
+    <div class="actions">
+      <button type="button" class="secondary" disabled={plan.phase === 'pending'} onClick={check}>Check plan</button>
+      <button type="button" class="secondary" disabled={items.phase === 'pending'} onClick={() => void readItems(null)}>View planned checks</button>
+    </div>
+    {plan.phase === 'pending' && <p role="status">Checking the verification plan…</p>}
+    {plan.phase === 'done' && plan.result.kind === 'ok' && <p role="status">The verification plan is available. Check the planned items before taking action.</p>}
+    <ProblemLine state={plan} /><Complete state={plan} />
+    {items.phase === 'pending' && <p role="status">Reading planned checks…</p>}
+    {listing && <p role="status">{rows.length ? rows.length + (rows.length === 1 ? ' check shown.' : ' checks shown.')
+      : 'The service has no planned checks for this index yet.'}</p>}
+    {rows.length > 0 && ui.CompactTable({
+      label: 'Verification plan checks', rows, key: row => String(field(row, 'project') ?? 'unavailable'),
+      columns: [
+        { label: 'Index', cell: row => {
+          const project = field(row, 'project');
+          return typeof project === 'string' ? selected.nameOf(project) : 'Index unavailable';
+        } },
+        { label: 'Stage', cell: row => checkLabel(checkStages, field(row, 'phase'), 'Stage unavailable') },
+        { label: 'Proposed action', cell: row => checkLabel(checkActions, field(row, 'action'), 'Not proposed yet') },
+        { label: 'Availability impact', cell: row => checkLabel(checkImpacts, field(row, 'availability'), 'Not reported') },
+        { label: 'Outcome', cell: row => checkLabel(checkOutcomes, field(field(row, 'outcome'), 'state'), 'Not recorded') },
+      ],
+    })}
+    {listing?.next && <button type="button" disabled={items.phase === 'pending'} onClick={() => void readItems(listing.next)}>Load more</button>}
+    <ProblemLine state={items} />
+    {listing && ui.TechnicalDetails({ filename: 'airk-verification-checks.json', value: listing.receipts })}
+    {items.phase === 'done' && items.result.kind !== 'ok' && <Complete state={items} />}
+  </section>;
+}
+
+export function Recovery(): JSX.Element {
+  const [selected, setSelected] = useState<SelectedVerification>();
   return <Panel title="Verification and recovery">
-    <VerificationPlan onPlan={(id, label) => { setSelected({ id, label }); check(id); }} />
-    {selected && <section class="panel">
-      <h3>{selected.label}</h3>
-      <div class="actions">
-        <button type="button" class="secondary" onClick={() => check(selected.id)}>Check plan</button>
-        <button type="button" class="secondary" onClick={() => void runItems(OPS.recoveryPlanItems, body.recoveryPlanItems(selected.id, null, 32))}>View planned checks</button>
-      </div>
-      {plan.phase === 'pending' && <p role="status">Checking the verification plan…</p>}
-      {plan.phase === 'done' && plan.result.kind === 'ok' && <p role="status">The verification plan is available. Check the planned items before taking action.</p>}
-      <ProblemLine state={plan} /><Complete state={plan} />
-      {items.phase === 'done' && items.result.kind === 'ok' && <p role="status">{pageRows.length} {pageRows.length === 1 ? 'check' : 'checks'} shown.</p>}
-      {typeof next === 'string' && isDigest(next) && <button type="button" onClick={() =>
-        void runItems(OPS.recoveryPlanItems, body.recoveryPlanItems(selected.id, next, 32))}>Load more</button>}
-      <ProblemLine state={items} /><Complete state={items} />
-    </section>}
+    <VerificationPlan onPlan={(id, label, nameOf) => setSelected({ id, label, nameOf })} />
+    {selected && <VerificationReads key={selected.id} selected={selected} />}
   </Panel>;
 }
 

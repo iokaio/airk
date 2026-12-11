@@ -9,7 +9,7 @@ import { currentSession } from './session';
 
 const PLAN_CREATE: Operation = 'recovery.plan_create';
 
-export function VerificationPlan(props: { onPlan(id: string, label: string): void }): JSX.Element {
+export function VerificationPlan(props: { onPlan(id: string, label: string, nameOf: (binding: string) => string): void }): JSX.Element {
   const names = useIndexes();
   const session = currentSession();
   const [binding, setBinding] = useState('');
@@ -35,7 +35,7 @@ export function VerificationPlan(props: { onPlan(id: string, label: string): voi
         : await run(PLAN_CREATE, { plan_create: { request: { selection: { selected: [selected] }, operation: 'verify' } } });
       if (session !== currentSession()) return;
       const value = result?.kind === 'ok' ? result.envelope.result as { plan?: { id?: unknown } } : null;
-      if (typeof value?.plan?.id === 'string' && isDigest(value.plan.id)) props.onPlan(value.plan.id, label);
+      if (typeof value?.plan?.id === 'string' && isDigest(value.plan.id)) props.onPlan(value.plan.id, label, names.nameOf);
     } finally { pending.current = false; }
   }
   return <section>
