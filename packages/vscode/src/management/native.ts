@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
+import { isDeepStrictEqual } from 'node:util';
 import type { Airkctl } from '../airkctl';
 import { readyServiceInstance } from '../airkctl/states';
 import { readCatalogOverview } from './catalog';
@@ -253,7 +254,8 @@ export class ManagementNative implements vscode.Disposable {
         }
     }
 
-    async reviewRecordSession(message: Extract<AgentManagementMessage, { type: 'agent-sessions' }>): Promise<NativeObservation> {
+    async reviewRecordSession(message: Extract<AgentManagementMessage, { type: 'agent-sessions' }>,
+        activity: readonly NativeObservation[]): Promise<NativeObservation> {
         const scope = this.deps.host.windowScope;
         const active = scope.identity();
         const input = { index: message.index, session: message.session, selection: scope.retryScope() };
@@ -261,12 +263,44 @@ export class ManagementNative implements vscode.Disposable {
         if (!active || !scope.managementSelection()?.index_ids.includes(message.index) || !message.session)
             return this.observation('agents', operation, input, null, null, false, 'scope_required');
         try {
-            const receipt = await this.agents.agent(message, () => scope.identity() === active);
+            const target = message.review ? undefined : this.activityRemovalTarget(message.index, message.session, input.selection, activity);
+            if (!message.review && !target)
+                return this.observation('agents', operation, input, null, null, false, 'scope_required');
+            const receipt = await this.agents.agent(message, () => scope.identity() === active, target);
             return { ...receipt, input: { ...input, original: receipt.input } };
         } catch (error) {
             return this.observation('agents', operation, input, null, null, false,
                 error instanceof Error ? error.message : String(error));
         }
+    }
+
+    private activityRemovalTarget(index: string, session: string, selection: unknown, activity: readonly NativeObservation[]) {
+        const folder = this.recordActivityFolders().find(row => row.id === index);
+        if (!folder || !selection) return;
+        const scoped = activity.filter(row => row.ok && isDeepStrictEqual(record(row.input)?.selection, selection));
+        const roster = new Set<string>();
+        for (const row of scoped) {
+            const input = record(row.input), result = record(row.output);
+            if (row.operation !== 'agents.sessions' || input?.index !== index
+                || result?.schema !== 'airk.workbench.trail-sessions/1' || result.index_id !== index || !Array.isArray(result.sessions)) continue;
+            if (!input.after) roster.clear();
+            for (const id of result.sessions) if (typeof id === 'string') roster.add(id);
+        }
+        const position = [...roster].indexOf(session);
+        if (position === -1) return;
+        const summary = scoped.reverse().find(row => {
+            const args = record(record(record(row.input)?.request)?.arguments);
+            return row.operation === 'trail_query' && args?.session === session && args.recording_index === index && !args.cursor;
+        });
+        const packet = record(record(summary?.output)?.structuredContent);
+        const trail = record(packet?.result);
+        const event = packet?.schema === 'airk.workbench.trail-query/1' && trail?.session_id === session && trail.index_id === index
+            && Array.isArray(trail.events) ? record(record(trail.events[0])?.row) : undefined;
+        const at = typeof event?.observed_at_ms === 'number' ? new Date(event.observed_at_ms) : undefined;
+        return {
+            folderLabel: folder.folder && folder.folder !== folder.name ? folder.name + ' (' + folder.folder + ')' : folder.name,
+            sessionLabel: 'Saved session ' + (position + 1) + (at && Number.isFinite(at.getTime()) ? ' · ' + at.toLocaleString() : ''),
+        };
     }
 
     private folders(): string[] {

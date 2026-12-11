@@ -146,15 +146,18 @@ export function screenOf(value: unknown): ManagementScreen | undefined {
 }
 const rec = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const hasOnly = (row: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(row).every(key => keys.includes(key));
-export function parseManagementMessage(value: unknown): ManagementMessage | undefined {
+export function parseManagementMessage(value: unknown, limit?: (message: string) => void): ManagementMessage | undefined {
     const row = rec(value);
     if (!row) return undefined;
     if (typeof row.type === 'string' && row.type.startsWith('agent-')) return parseAgentManagementMessage(row);
     if (row.type === 'run-activity') {
+        if (typeof row.cursor === 'string' && (row.cursor.length > 4096 || Buffer.byteLength(row.cursor, 'utf8') > 4096)) {
+            limit?.('The saved activity page reference exceeds 4 KiB.'); return undefined;
+        }
         if (Object.keys(row).some(key => !['type', 'session', 'cursor', 'index'].includes(key))
             || typeof row.session !== 'string' || !/^[0-9a-f]{32}$/.test(row.session) || row.session === '0'.repeat(32)
             || (row.index !== undefined && (typeof row.index !== 'string' || !/^idx_[a-f0-9]{32}$/.test(row.index)))
-            || (row.cursor !== undefined && (typeof row.cursor !== 'string' || !row.cursor || row.cursor.length > 4096 || Buffer.byteLength(row.cursor, 'utf8') > 4096))) return undefined;
+            || (row.cursor !== undefined && (typeof row.cursor !== 'string' || !row.cursor))) return undefined;
         return { type: 'run-activity', session: row.session, ...(typeof row.cursor === 'string' ? { cursor: row.cursor } : {}),
             ...(typeof row.index === 'string' ? { index: row.index } : {}) };
     }
@@ -165,7 +168,10 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
     if (row.type === 'catalog-watch-status') return Object.keys(row).length === 2 && typeof row.project === 'string' && /^[0-9a-f]{64}$/.test(row.project)
         ? { type: row.type, project: row.project } : undefined;
     if (row.type === 'workspace') {
-        const valid = (items: unknown) => Array.isArray(items) && items.length <= 32 && items.every(item => typeof item === 'string' && item.length <= 64);
+        if ([row.indexIds, row.projectIds].some(items => Array.isArray(items) && items.length > 32)) {
+            limit?.('Choose up to 32 indexes and 32 index sets.'); return undefined;
+        }
+        const valid = (items: unknown) => Array.isArray(items) && items.every(item => typeof item === 'string' && item.length <= 64);
         const reviewed = rec(row.reviewed);
         if (!hasOnly(row, ['type', 'indexIds', 'projectIds', 'reviewed'])
             || !reviewed || !hasOnly(reviewed, ['namespace', 'revision'])
@@ -194,8 +200,11 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
     if (row.type === 'usage-document') return Object.keys(row).length === 3 && typeof row.id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(row.id)
         && (row.delivery === 'copy' || row.delivery === 'save') ? { type: row.type, id: row.id, delivery: row.delivery } : undefined;
     if (row.type === 'copy' || row.type === 'save' || row.type === 'export-catalog') {
-        if (!Array.isArray(row.selected) || row.selected.length > 256
-            || !row.selected.every(id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(id))) return undefined;
+        if (!Array.isArray(row.selected)) return undefined;
+        if (row.selected.length > 256) {
+            limit?.('Select up to 256 results per export.'); return undefined;
+        }
+        if (!row.selected.every(id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(id))) return undefined;
         const selected = row.selected as string[];
         if (row.type === 'export-catalog') return Object.keys(row).length === 2 ? { type: row.type, selected } : undefined;
         if (!hasOnly(row, ['type', 'selected', 'format']) || (row.format !== undefined && row.format !== 'json' && row.format !== 'markdown')) return undefined;

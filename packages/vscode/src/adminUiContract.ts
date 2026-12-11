@@ -96,7 +96,7 @@ const object = (value: unknown): Record<string, unknown> | null => value !== nul
 const fields = (value: Record<string, unknown>, expected: readonly string[]): boolean => Object.keys(value).length === expected.length && expected.every(key => Object.hasOwn(value, key));
 
 /** Copy JSON semantics without interpreting native fields or stripping unknown values. */
-export function captureAdminBody(value: unknown): { value: unknown; bytes: number } | null {
+export function captureAdminBody(value: unknown, oversized?: () => void): { value: unknown; bytes: number } | null {
     const pending = [value], seen = new WeakSet<object>();
     while (pending.length) {
         const next = pending.pop();
@@ -118,7 +118,7 @@ export function captureAdminBody(value: unknown): { value: unknown; bytes: numbe
     }
     try {
         const text = JSON.stringify(value), bytes = new TextEncoder().encode(text).length;
-        if (bytes > ADMIN_UI_BODY_BYTES) return null;
+        if (bytes > ADMIN_UI_BODY_BYTES) { oversized?.(); return null; }
         const copy: unknown = JSON.parse(text);
         const freeze = [copy];
         while (freeze.length) {
@@ -130,7 +130,7 @@ export function captureAdminBody(value: unknown): { value: unknown; bytes: numbe
     } catch { return null; }
 }
 
-export function parseAdminUiRequest(value: unknown): AdminUiRequest | null {
+export function parseAdminUiRequest(value: unknown, oversized?: () => void): AdminUiRequest | null {
     const input = object(value);
     if (!input || input.v !== ADMIN_UI_VERSION || typeof input.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(input.requestId)
         || typeof input.epoch !== 'number' || !Number.isSafeInteger(input.epoch) || input.epoch < 0) return null;
@@ -142,7 +142,7 @@ export function parseAdminUiRequest(value: unknown): AdminUiRequest | null {
         || typeof input.operation !== 'string' || !OPERATIONS.has(input.operation)) return null;
     const payload = object(input.payload);
     if (!payload || !fields(payload, ['body'])) return null;
-    const body = captureAdminBody(payload.body);
+    const body = captureAdminBody(payload.body, oversized);
     if (body === null) return null;
     return Object.freeze({ v: 1, type: 'admin.call', requestId: input.requestId, epoch: input.epoch,
         operation: input.operation as Operation, payload: Object.freeze({ body: body.value }) });

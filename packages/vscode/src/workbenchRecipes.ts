@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import { type Airkctl, errorOf } from './airkctl/index';
 import type { AirkctlExplorerHost } from './airkctl/features/explorerHost';
 import { AirkctlToolSession } from './airkctl/tools';
+import { AirkctlCommandError } from './airkctl/session';
 import type { RecipeMutation, ReusableReadPlanInputs, SavedQueryInputs } from './generated/i3';
 import { HostResultPanel } from './management/impact/resultPanel';
 import type { ResultSummary, ResultTable } from './management/impact/resultData';
@@ -56,6 +57,12 @@ function savedDate(value: unknown): string {
         ? new Date(value).toISOString().slice(0, 10) : 'Date unavailable';
 }
 
+export class RecipeHandoffError extends Error {
+    constructor(readonly destination: 'workspace' | 'service', message: string, cause?: unknown) {
+        super(message, { cause });
+    }
+}
+
 /** Runs only on the native management host and keeps the selected window scope attached to every read. */
 export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExplorerHost, active: () => boolean): Promise<void> {
     const editor = vscode.window.activeTextEditor;
@@ -65,7 +72,7 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
     const rawScope = window.retryScope();
     const captured = captureRecipeWindow(rawScope);
     if (!greeting?.serviceInstance || !captured || window.searchScopeSummary().automatic) {
-        throw Error('Apply one project and one index in Workspace switching.');
+        throw new RecipeHandoffError('workspace', 'Apply one project and one index in Workspaces, then try again.');
     }
     const selected = captured;
     const { index, project, namespace, revision } = selected;
@@ -100,9 +107,12 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
         );
         if (choice !== 'Open browser Workbench') return;
         check();
-        const result = await airkctl.openAdmin(['--path', `/admin/spaces/${project}/workbench/records`]);
-        if (result.class !== 'success') {
-            void vscode.window.showErrorMessage('AIRK could not open the browser Workbench. Check the service connection and try again.');
+        const args = ['--path', `/admin/spaces/${project}/workbench/records`];
+        try {
+            const result = await airkctl.openAdmin(args);
+            if (result.class !== 'success') throw new AirkctlCommandError(args, result);
+        } catch (cause) {
+            throw new RecipeHandoffError('service', 'AIRK couldn’t open the browser Workbench. Check the service connection before trying the import again.', cause);
         }
         return;
     }
