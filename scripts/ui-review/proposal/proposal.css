@@ -80,34 +80,43 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) {
 #theme {
   display: inline-flex;
   align-items: center;
+  gap: 7px;
   margin: 0 0 0 auto;
-  padding: 0;
-  border: 1px solid var(--wk-title-bar-edge);
-  border-radius: 3px;
-}
-#theme label { position: relative; cursor: pointer; }
-#theme input { position: absolute; opacity: 0; }
-#theme span {
-  display: block;
-  min-width: 40px;
-  padding: 2px 8px;
+  padding: 2px 5px;
+  border: 0;
   color: var(--wk-title-bar-ink);
-  font: 500 13px/18px var(--wk-font);
-  text-align: center;
+  background: transparent;
+  font: 600 13px/20px var(--wk-font);
 }
-#theme input:checked + span {
+.switch-track {
+  display: inline-flex;
+  align-items: center;
+  width: 29px;
+  height: 16px;
+  padding: 2px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+}
+.switch-track::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+}
+#theme[aria-checked="true"] .switch-track {
+  justify-content: flex-end;
   background: var(--wk-brand-ink);
   color: var(--wk-navy);
-  font-weight: 650;
-  box-shadow: inset 0 -2px currentColor;
+  border-color: var(--wk-brand-ink);
 }
-#theme input:focus-visible + span { outline: 2px solid var(--wk-focus); outline-offset: 2px; }
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) #theme .switch-track {
+  color: var(--vscode-foreground);
+  border-color: var(--vscode-contrastBorder, var(--vscode-foreground));
+  background: var(--vscode-editor-background);
+}
+#theme:focus-visible { outline: 2px solid var(--wk-focus); outline-offset: 2px; }
 #contrast-note { color: var(--wk-title-bar-ink); font-size: 12px; }
-#theme:disabled label { cursor: default; }
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) #theme input:checked + span {
-  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
-  background: var(--vscode-list-activeSelectionBackground, var(--vscode-editor-background));
-}
 
 /* Review density: ordinary rows and controls share the editor's 26 px rhythm. */
 * {

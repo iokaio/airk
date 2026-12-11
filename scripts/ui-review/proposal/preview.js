@@ -11,7 +11,7 @@ const control = document.querySelector('#theme');
 document.body.dataset.airkAppearance = mode;
 document.querySelector('#app-name').textContent = 'AIRK ' + area;
 document.title = scene.dataset.title + ' · AIRK ' + area;
-control.querySelector('input[value="' + mode + '"]').checked = true;
+control.setAttribute('aria-checked', String(mode === 'dark'));
 function reflectContrast() {
   const highContrast = document.body.matches('.vscode-high-contrast, .vscode-high-contrast-light');
   control.disabled = highContrast;
@@ -22,7 +22,7 @@ new MutationObserver(reflectContrast).observe(document.body, {attributes: true, 
 function applyMode(value) {
   mode = value === 'light' ? 'light' : 'dark';
   document.body.dataset.airkAppearance = mode;
-  control.querySelector('input[value="' + mode + '"]').checked = true;
+  control.setAttribute('aria-checked', String(mode === 'dark'));
   params.set('mode',mode);
   history.replaceState(null,'','?' + params);
   for (const link of document.querySelectorAll('a[href^="?"]')) {
@@ -31,9 +31,10 @@ function applyMode(value) {
     link.href = dest.search;
   }
 }
-control.addEventListener('change', event => {
-  localStorage.setItem('airk-design-mode', event.target.value);
-  applyMode(event.target.value);
+control.addEventListener('click', () => {
+  const next = mode === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('airk-design-mode', next);
+  applyMode(next);
 });
 window.addEventListener('storage', event => {
   if (event.key === 'airk-design-mode') applyMode(event.newValue);
@@ -58,7 +59,9 @@ function group(label, entries) {
   for (const [id, name, pic] of entries) {
     const link = document.createElement('a');
     link.href = url(id);
-    const selected = id === active || (id === 'indexes' && ['success','error','reindex','indexes-empty'].includes(active));
+    const selected = id === active
+      || (id === 'indexes' && ['success','error','reindex','indexes-empty'].includes(active))
+      || (id === 'help-results' && active === 'help-empty');
     if (selected) {link.className = 'active'; link.setAttribute('aria-current','page');}
     link.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + icons[pic || id] + '"/></svg>' + name;
     section.append(link);
@@ -76,6 +79,10 @@ if (area === 'Help') {
   group('Manage',[['indexes','Indexes and sources'],['jobs','Jobs and logs'],['agents','Agents']]);
 }
 group('Open', [...(area === 'Workbench' ? [] : [['workbench','Workbench']]), ...(area === 'Management' ? [] : [['indexes','Management']]), ...(area === 'Help' ? [] : [['help-home','Help','help']])]);
+const homeScene = {Help: 'help-home', Management: 'indexes', Workbench: 'workbench'}[area];
+const homeLink = [...nav.querySelectorAll('a')].find(link => new URL(link.href).searchParams.get('screen') === homeScene);
+homeLink.dataset.home = homeScene;
+homeLink.setAttribute('aria-label', area + ' home · ' + homeLink.textContent.trim());
 document.querySelector('#rail-foot').innerHTML = area === 'Workbench'
   ? '<div class="railfoot-title">Active workspace</div><strong>Coastal Atlas</strong><small>2 readable folders</small><nav aria-label="Workspace folders"><a href="'+url('workbench')+'">▾ &nbsp; Coastal Atlas</a><a href="'+url('evidence')+'">&nbsp; ▸ &nbsp; Survey guides</a><a href="'+url('workbench')+'">▸ &nbsp; Harbor Handbook</a></nav>'
   : '';
