@@ -13013,3 +13013,58 @@ The receipts are under temp/ci-linux-full-73854c47 in the verified worker
 workspace. They retain exact invocations, source hashes, JUnit, timings and
 the native resource samples. The Windows effective account and default
 owner matched TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002.
+
+
+### 11 December 2026 — Scoped index status while waiting for memory
+
+Decision 99 is on fix/two-worker-slots in 95922e944 and 688bc0a4e.
+A scoped single-index status read returns a successful, unobserved status
+as soon as admission reports memory_budget. It echoes the unconfirmed
+selector, leaves publication and counts null, and carries the existing
+typed reason and a plain explanation. Admin, Workbench and CLI expose the
+reason. The original three-second scoped status deadline still applies.
+Evidence reads keep their existing setup retries.
+
+The owner-mode Docker Desktop WSL2 runner used Rust 1.100.1, Nextest
+0.9.148, two CPUs and 7 GiB. The focused frontend unit test passed
+(162 skipped) and proved the memory wait returned after one admission
+attempt without advancing the paused clock. Both Admin presenter tests
+and the generated Admin asset check passed on Windows. Scoped Linux
+Clippy passed for airk-core, airk-mcp, airk-supervisor, airk-frontend,
+airkctl and airk-cli with all targets, all features and warnings denied
+(2m 25s). Windows repository validation passed for 6,604 public files.
+
+The first isolated series in the build cgroup returned five Admin status
+timeouts and five set-selection fixture startup failures. The Linux memory
+observer reads the cgroup limit minus raw usage, which includes file
+cache. More than 5 GiB was charged to file cache during the first series.
+The set-selection fixture reported 1.37–1.44 GiB available against the
+scorer's 1.50 GiB startup threshold. No OOM kill was recorded.
+
+Restarting the same runner reset its memory cgroup and preserved the
+source, models, target and limits. Raw usage went from 3,757,060,096 bytes
+after Clippy to 2,945,024 bytes immediately after restart. Admin readiness
+passed 5/5 (16 skipped per selection) and multi-index set selection passed
+5/5 (92 skipped per selection) in 2m 50s. The Admin resource sample showed
+one resident worker and a queued project while 3,254,779,904 bytes were
+reserved, followed by two residents when the running job released memory.
+The separate cgroup page-cache accounting issue remains open.
+
+The scoped selection used the Nextest ci profile with all features for
+airk-frontend and airk-cli, and enabled the library, admin_plane and
+combined_reads targets. Each repeat ran one test with one Nextest slot
+and a fresh private fixture directory. Cargo used the pinned Linux target
+directory /work/src/target, locked offline inputs, incremental disabled
+and timing reports. The scope excludes full workspace qualification.
+
+The private receipts under temp/ci-linux-decision-99 retain commands,
+commit and process identities, result counts, timestamps, JUnit, timings,
+memory observations and Docker cleanup. The effective Windows account and
+default owner were TYAI\tdotn,
+SID S-1-5-21-3678370870-3858642417-826968105-1002.
+
+
+The worker container, 11.51 GB volume and two images were removed.
+Docker reported zero images, containers, volumes and build cache after
+cleanup. The coordinator was told Docker was released. The Windows shell
+rejected removal of about 386 MiB of disposable clone and npm input files.
