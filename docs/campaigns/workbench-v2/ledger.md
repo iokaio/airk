@@ -12079,3 +12079,16 @@ checks passed. The remaining integration action is to review the signed
 local branch commit.
 The checks above cover the source and staged UI, with no installed qualification
 or publication.
+
+
+### Workbench interface review on 10 December 2026
+
+- The Evidence draft test that asserted editable native JSON and Reset was
+  replaced because the approved task form removed both controls. The typed
+  request test still checks the exact task fields and rejects invalid values.
+  The editor DOM test verifies that drafts survive task switches, and the
+  host export test checks the exact retained request and response.
+- The packet test that asserted a shortened raw revision, full revision
+  tooltip and visible digest was replaced because the approved preview uses
+  an indexed version label and closed Technical details. The replacement
+  asserts the exact attachment, full revision and digest in the disclosure.
