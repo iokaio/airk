@@ -62,7 +62,7 @@ function stateMessage(state: AirkctlState): string {
     }
 }
 
-class SplitExtension implements vscode.Disposable {
+export class SplitExtension implements vscode.Disposable {
     readonly output = vscode.window.createOutputChannel('AIRK');
     readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
     readonly airkctl: Airkctl;
@@ -241,7 +241,7 @@ class SplitExtension implements vscode.Disposable {
             if (choice === 'Open Agents') return vscode.commands.executeCommand('airk.management2.agents');
             if (choice === 'Review details' && current()) {
                 const pending = 'Opening the connection report…';
-                const panel = new HostResultPanel(title, pending, current);
+                const panel = new HostResultPanel(title, pending, current, { surface: 'management', page: 'agents' });
                 panel.show({ phase: 'success', title, pending, summary, technical: { value: result, filename: 'airk-agents.json' } });
             }
         }).then(undefined, error => this.output.appendLine(String(error)));
@@ -327,13 +327,19 @@ class SplitExtension implements vscode.Disposable {
             void vscode.window.showInformationMessage('AIRK: every recognized agent entry is current.'); return;
         }
         const affected = before.filter(entry => entry.status && entry.status !== 'ok');
-        const files = affected.map(entry => (agentLabels[entry.agent] ?? 'Agent') + ' · ' + entry.file
-            + (removableAgentEntry(entry) ? ' · Remove if unchanged' : ' · Review and repair'));
+        const groups = new Map<string, number>();
+        for (const entry of affected) {
+            const action = removableAgentEntry(entry) ? 'Remove if unchanged' : 'Repair';
+            const label = (agentLabels[entry.agent] ?? 'Agent') + ' · ' + entry.file + ' · ' + action;
+            groups.set(label, (groups.get(label) ?? 0) + 1);
+        }
+        const files = [...groups].map(([label, count]) => label + ' · ' + count + (count === 1 ? ' connection' : ' connections'));
+        const summary = `Connections to repair: ${affected.length - reviewed.length}\nEligible for removal if unchanged: ${reviewed.length}`;
         const choice = await vscode.window.showWarningMessage(
-            'Repair ' + findings.length + ' stale agent ' + (findings.length === 1 ? 'connection' : 'connections') + '?',
-            { modal: true, detail: files.join('\n') }, 'Repair',
+            'Update agent connections?',
+            { modal: true, detail: [summary, ...files].join('\n') }, 'Update connections',
         );
-        if (choice !== 'Repair') { return; }
+        if (choice !== 'Update connections') { return; }
         if (reviewed.length) { requireEntryRemoval(this.airkctl); }
         const repaired = await repairAgents(this.airkctl, projects);
 

@@ -32,7 +32,12 @@ test('editor result panel presents loading, empty, success, error and closed tec
             if (request.url === '/resultPanelWebview.js') {
                 response.writeHead(200, { 'Content-Type': 'application/javascript' }).end(asset);
             } else {
-                const html = resultPanelHtml(nonce, '/resultPanelWebview.js').replace('</head>', bridge + '</head>');
+                const location = request.url === '/workflow'
+                    ? { surface: 'workbench', page: 'Local records', heading: 'Workflow guide' }
+                    : request.url === '/activity' ? { surface: 'workbench', page: 'Run activity' }
+                    : request.url === '/agents' ? { surface: 'management', page: 'agents' }
+                    : { surface: 'management', page: 'impact' };
+                const html = resultPanelHtml(nonce, '/resultPanelWebview.js', location).replace('</head>', bridge + '</head>');
                 response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
             }
         });
@@ -50,10 +55,18 @@ test('editor result panel presents loading, empty, success, error and closed tec
             const capture = async scene => {
                 if (directory) for (const path of await captureFixturePage(browser, { origin, directory, scene })) t.diagnostic(path);
             };
+            const navigation = async (section, back) => {
+                await observed('document.querySelector("nav [aria-current=page]")?.textContent === ' + JSON.stringify(section));
+                assert.equal(await browser.evaluate('document.querySelector("button[data-destination=main]").textContent'), back);
+            };
             const title = 'Changed files';
+            await navigation('Impact and activity', 'Back to Management');
+            await browser.evaluate('document.querySelector("button[data-destination=main]").click()');
+            await observed('posts.some(post => post.type === "result.navigate" && post.destination === "main")');
             const pending = 'Reading indexed evidence…';
             await show({ phase: 'loading', title, pending });
             await observed('document.querySelector("#result [role=status]")?.textContent === ' + JSON.stringify(pending));
+            await navigation('Impact and activity', 'Back to Management');
             await capture('editor-impact-loading');
             await show({ phase: 'empty', title, pending, status: 'No changed files were observed.' });
             await observed('document.querySelector("#result")?.innerText.includes("No changed files were observed.")');
@@ -77,6 +90,8 @@ test('editor result panel presents loading, empty, success, error and closed tec
             await browser.evaluate('[...document.querySelectorAll("#result details button")].find(button => button.textContent.includes("Copy")).click()');
             await observed('posts.includes("result.copy")');
             await observed('document.querySelector("#result details [role=status]").textContent.includes("copied")');
+            await browser.call('Page.navigate', { url: origin + '/workflow' });
+            await navigation('Local records', 'Back to Workbench');
             await show({ phase: 'success', title: 'Review workflow guide', pending, technical, summary: {
                 status: 'Review the reads below before running this guide.',
                 facts: [{ label: 'Scope', value: 'Coastal Atlas' }, { label: 'Folder filter', value: 'src' }],
@@ -85,6 +100,28 @@ test('editor result panel presents loading, empty, success, error and closed tec
             await observed('document.querySelector("#result tbody")?.innerText.includes("Find references · Queue")');
             assert.equal(await browser.evaluate('document.querySelector("#result details").open'), false);
             await capture('editor-workflow-review');
+            await browser.call('Page.navigate', { url: origin + '/activity' });
+            await navigation('Run activity', 'Back to Workbench');
+            await show({ phase: 'success', title: 'Recorded session activity', pending, technical, summary: {
+                status: 'Two events were retained.',
+                tables: [{ label: 'Recorded activity', columns: ['Observation', 'Details'], rows: [
+                    ['Agent statement', 'Settlement export checked'], ['Indexed read', 'src/payout.rs'],
+                ] }],
+            } });
+            await observed('document.querySelectorAll("#result tbody tr").length === 2');
+            await capture('editor-activity-results');
+            await browser.call('Page.navigate', { url: origin + '/agents' });
+            await navigation('Agent connect and repair', 'Back to Management');
+            await show({ phase: 'success', title: 'Agent connection repair', pending, technical, summary: {
+                status: 'Agent connections were repaired. Restart running agents to reconnect.',
+                facts: [{ label: 'Unresolved checks', value: 0 }],
+                tables: [{ label: 'Reviewed connections', columns: ['Client', 'Configuration file', 'Observation'],
+                    rows: [['Codex', 'Coastal Atlas/.codex/config.toml', 'Connection current']] }],
+            } });
+            await observed('document.querySelector("#result tbody")?.innerText.includes("Connection current")');
+            await capture('editor-agents-result');
+            await browser.call('Page.navigate', { url: origin });
+            await navigation('Impact and activity', 'Back to Management');
             await show({ phase: 'error', title, pending, diagnostic: { code: 'window_scope_not_granted' }, dispatch: 'read', technical });
             await observed('document.querySelector("#result [role=alert]")?.textContent.includes("selected folders")');
             assert.doesNotMatch(await browser.evaluate('document.querySelector("#result").innerText'), /window_scope_not_granted|idx_/);

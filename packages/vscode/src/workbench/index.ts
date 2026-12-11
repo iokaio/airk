@@ -8,6 +8,7 @@ import { chooseWorkbenchExport } from './export';
 import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
 import { evidencePayload, normalizeSelection } from './evidenceReads';
 import { presentError } from '../errorCatalog';
+import { resultWorkbenchDestinations } from '../management/impact/resultData';
 
 export interface WorkbenchVscodeRegistration extends vscode.Disposable {
     isOpen(): boolean;
@@ -40,6 +41,14 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
     const panel = new WorkbenchSearchPanel(context, { host, session: airkctl.session, output, focusIndex,
         exportEvidence: (pages, current) => chooseWorkbenchExport(airkctl, 'evidence', pages, current) });
     const open = () => panel.open();
+    const openDestination = (value: unknown) => {
+        const destination = resultWorkbenchDestinations.find(page => page === value);
+        if (!destination) return;
+        const routed = panel as WorkbenchSearchPanel & {
+            openDestination?(page: typeof destination): Promise<void>;
+        };
+        return routed.openDestination ? routed.openDestination(destination) : panel.open();
+    };
     const searchSelection = async () => {
         const editor = vscode.window.activeTextEditor;
         const selected = editor?.document.getText(editor.selection) ?? '';
@@ -123,6 +132,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
         vscode.commands.registerCommand('airk.workbench2.exportRecords', exportRecords),
         vscode.commands.registerCommand('airk.workbench2.runRecordRequest', openRecords),
         vscode.commands.registerCommand('airk.workbench2.open', open),
+        vscode.commands.registerCommand('airk.workbench2.openDestination', openDestination),
         vscode.commands.registerCommand('airk.workbench2.searchSelection', searchSelection),
         vscode.commands.registerCommand('airk.feedback', () => panel.openFeedback()));
     return Object.assign(disposable, {

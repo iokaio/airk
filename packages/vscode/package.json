@@ -76,6 +76,7 @@
     "out/management/serviceWebview.js",
     "out/management/serviceRequestPage.js",
     "out/management/impact/impact.js",
+    "out/management/impact/resultData.js",
     "out/management/impact/resultPanel.js",
     "out/airkctl/**/*.js",
     "images/*.png",

@@ -189,9 +189,10 @@ async function build() {
         banner: { js: preactBanner() },
     });
     checkInputs('Result panel', resultPanel.metafile, [
-        'src/editorWebview/resultPanel.tsx', '../ui/src/presentation.ts', '../ui/src/resultPresenter.ts',
+        'src/editorWebview/resultPanel.tsx', 'src/management/impact/resultData.ts', '../ui/src/presentation.ts', '../ui/src/resultPresenter.ts',
         '../ui/src/errorCatalog.ts', '../ui/src/errorMessages.ts', '../ui/src/additionalErrorMessages.ts',
-        '../ui/src/workbench/recipes.ts', '../ui/src/workbench/search.ts', /^node_modules\/preact\//,
+        '../ui/src/workbench/recipes.ts', '../ui/src/workbench/search.ts', '../ui/src/workbench/shell.ts',
+        '../ui/src/appearance.ts', /^node_modules\/preact\//,
     ]);
     // This process must survive removal of the extension: bundle the hook alone.
     // It removes only editor-owned storage and imports Node built-ins only (plan §8.5).

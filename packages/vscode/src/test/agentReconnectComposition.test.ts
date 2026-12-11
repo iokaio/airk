@@ -110,7 +110,7 @@ function fixture(initial: Entry[], options: {
         showInformationMessage: show, showErrorMessage: show,
         showWarningMessage: async (message: string, detail: unknown, action: string) => {
             messages.push(message);
-            const selected = !options.cancel && message.includes('stale agent') ? 'Repair' : undefined;
+            const selected = !options.cancel && action === 'Update connections' ? action : undefined;
             prompts.push({ message, detail, action, selected });
             if (selected) { options.confirmation?.(); }
             return selected;
@@ -142,7 +142,16 @@ test('actual Reconnect sends only reviewed orphan and retired entries, preservin
     for (const row of initial.filter(row => row.status === 'ok')) {
         assert.equal(f.survivors.get(row.serverKey), JSON.stringify(row), 'unselected bytes');
     }
-    assert.match(JSON.stringify(f.prompts), /"action":"Repair","selected":"Repair"/);
+    assert.match(JSON.stringify(f.prompts), /"action":"Update connections","selected":"Update connections"/);
+    const [prompt] = f.prompts as [{ detail: { detail: string } }];
+    const [repairCount, removalCount, ...groups] = prompt.detail.detail.split('\n');
+    assert.equal(repairCount, 'Connections to repair: 3');
+    assert.equal(removalCount, 'Eligible for removal if unchanged: 6');
+    assert.deepEqual(groups.filter(row => row.includes('Remove if unchanged')), [
+        'Claude Code · /reviewed/claude.config · Remove if unchanged · 2 connections',
+        'Codex · /reviewed/codex.config · Remove if unchanged · 2 connections',
+        'Copilot · /reviewed/copilot.config · Remove if unchanged · 2 connections',
+    ]);
     t.diagnostic(JSON.stringify({ prompts: f.prompts, completed: f.messages.at(-1) }));
 });
 

@@ -3,7 +3,8 @@ import { h, render, type ComponentChild } from 'preact';
 import { presentationComponents } from '../../../ui/src/presentation';
 import { presentResult } from '../../../ui/src/resultPresenter';
 import { readPlanFacts } from '../../../ui/src/workbench/recipes';
-import type { ResultState, ResultSummary, ResultTable } from '../management/impact/resultData';
+import { WORKBENCH_NAVIGATION } from '../../../ui/src/workbench/shell';
+import { resultManagementDestinations, resultWorkbenchDestinations, type ResultState, type ResultSummary, type ResultTable } from '../management/impact/resultData';
 
 declare function acquireVsCodeApi(): { postMessage(value: unknown): void };
 declare function initializeAirkAppearance(api: { postMessage(value: unknown): void }): void;
@@ -11,6 +12,22 @@ declare function initializeAirkAppearance(api: { postMessage(value: unknown): vo
 const host = acquireVsCodeApi();
 const ui = presentationComponents((tag, attributes, ...children: ComponentChild[]) => h(tag, attributes, ...children));
 initializeAirkAppearance(host);
+const navigation = document.getElementById('result-navigation')!;
+if (navigation.dataset.surface === 'workbench') {
+    const allowed = new Set<string>([...resultWorkbenchDestinations, ...Object.keys(resultManagementDestinations)]);
+    render(<>{WORKBENCH_NAVIGATION.map(([group, items]) => {
+        const routes = items.filter(item => allowed.has(item));
+        return routes.length ? <section key={group}>
+            <span class="wk-eyebrow">{group}</span>
+            {routes.map(item => <button key={item} type="button" data-destination={item}
+                aria-current={item === navigation.dataset.page ? 'page' : undefined}>{item === 'Workbench Help' ? 'Help' : item}</button>)}
+        </section> : null;
+    })}</>, navigation);
+}
+document.addEventListener('click', event => {
+    const item = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>('button[data-destination]') : undefined;
+    if (item?.dataset.destination) host.postMessage({ type: 'result.navigate', destination: item.dataset.destination });
+});
 
 let copyReply: ((ok: boolean) => void) | undefined;
 function copy(): Promise<void> {
@@ -60,7 +77,7 @@ function draw(state: ResultState): void {
     const root = document.getElementById('result')!;
     root.querySelector('details')?.removeAttribute('open');
     render(<>
-        {state.phase === 'loading' || state.phase === 'error' ? <h1>{state.title}</h1> : null}
+        {state.phase === 'loading' || state.phase === 'error' ? <h2>{state.title}</h2> : null}
         {ui.Outcome(view)}
         {tables.map(table => ui.CompactTable({
             label: table.label,

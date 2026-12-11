@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
+export type ResultPage =
+    | { surface: 'management'; page: 'impact' | 'service' | 'agents' }
+    | { surface: 'workbench'; page: 'Evidence desk' | 'Run activity' | 'Local records'; heading?: 'Workflow guide' };
+
+export const resultWorkbenchDestinations = ['Search', 'Evidence desk', 'Run activity', 'Local records'] as const;
+export const resultManagementDestinations = {
+    Indexes: 'indexes', Agents: 'agents', Service: 'service', 'Jobs and logs': 'jobs',
+    Workspaces: 'workspace', 'Local model': 'scoring', 'Workbench Help': 'help',
+} as const;
+
 export type ResultTable = {
     label: string;
     columns: readonly string[];

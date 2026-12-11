@@ -9,7 +9,7 @@ import { AirkctlToolSession, ToolCallError } from '../../airkctl/tools';
 import { agentFactRequest, agentFactView, nativeRefusal, type AgentFactRequest } from '../../agentFacts';
 import { errorOf } from '../../airkctl/index';
 import { HostResultPanel } from './resultPanel';
-import type { ResultState, ResultSummary, ResultTable } from './resultData';
+import type { ResultPage, ResultState, ResultSummary, ResultTable } from './resultData';
 import { changedPaths } from '../../reviewGitChanges';
 import { caseFold, displayPath } from '../../explorerSource';
 import { chooseWorkbenchExport } from '../../workbench/export';
@@ -276,7 +276,7 @@ function impactSummary(action: typeof actions[number], pages: WorkbenchExportPag
 }
 
 export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Airkctl, attach: ScreenEvidenceSink): vscode.Disposable {
-    return vscode.commands.registerCommand(IMPACT_COMMAND, async () => {
+    return vscode.commands.registerCommand(IMPACT_COMMAND, async (origin?: unknown) => {
         let transport: AirkctlToolSession | undefined;
         let panel: HostResultPanel | undefined;
         let title = 'Read impact and activity';
@@ -288,6 +288,9 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
             const action = await vscode.window.showQuickPick([...actions], { title: 'AIRK Evidence desk and Run activity' });
             if (!action) return;
             title = action.label;
+            const location: ResultPage = origin === 'workbench'
+                ? { surface: 'workbench', page: action.id === 'sessions' || action.id === 'trail' ? 'Run activity' : 'Evidence desk' }
+                : { surface: 'management', page: 'impact' };
             const scope = host.windowScope;
             const confirmed = record(scope.retryScope());
             const active = record(confirmed.window_scope_selection);
@@ -315,7 +318,7 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
             let fact: AgentFactRequest | undefined;
             const read: ReadPage = async (name, args, retain = true) => {
                 requireCurrent();
-                if (retain) panel ??= new HostResultPanel(title, pending, current);
+                if (retain) panel ??= new HostResultPanel(title, pending, current, location);
                 const requestsFull = name !== 'trail_query' && name !== 'workbench_trail_sessions';
                 const request = { name, arguments: { ...args, ...(requestsFull ? { response_mode: 'full' } : {}) } };
                 let response: unknown;

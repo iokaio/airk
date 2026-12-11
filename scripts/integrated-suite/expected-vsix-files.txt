@@ -58,6 +58,7 @@ out/management/catalog.js
 out/management/contracts.js
 out/management/helpPanel.js
 out/management/impact/impact.js
+out/management/impact/resultData.js
 out/management/impact/resultPanel.js
 out/management/index.js
 out/management/native.js

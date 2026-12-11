@@ -108,7 +108,9 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
     }
     const pending = 'Reading saved searches and workflow guides…';
     let panel: HostResultPanel | undefined;
-    const start = () => panel ??= new HostResultPanel(action, pending, current);
+    const start = () => panel ??= new HostResultPanel(action, pending, current, {
+        surface: 'workbench', page: 'Local records', heading: action === 'Preview a workflow guide' ? 'Workflow guide' : undefined,
+    });
     let lastOwnerReceipt: { request: unknown; response: unknown } | undefined;
     const show = (title: string, summary: ResultSummary, value: unknown) => {
         check();
