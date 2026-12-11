@@ -53,6 +53,14 @@ test('the production browser app defaults dark and retains its appearance across
     await browser.observed(light + ' && ' + select('light') + '?.checked');
     await go('/admin/spaces/service/manage/overview');
     await browser.observed(light + ' && ' + label('AIRK Management'));
+    const cardColor = 'getComputedStyle(document.querySelector(".admin-console main .panel")).backgroundColor';
+    const lightCard = await browser.evaluate(cardColor);
+    await browser.evaluate(select('dark') + '.click()');
+    await browser.observed(dark + ' && localStorage.getItem("airk.appearance") === "dark"');
+    assert.notEqual(await browser.evaluate(cardColor), lightCard);
+    await browser.evaluate(select('light') + '.click()');
+    await browser.observed(light + ' && localStorage.getItem("airk.appearance") === "light"');
+    assert.equal(await browser.evaluate(cardColor), lightCard);
     await screenshot(browser, fixture.origin, 'management-title');
     await go('/admin/spaces/service/manage/help');
     await browser.observed(light + ' && ' + label('AIRK Help'));
@@ -77,27 +85,70 @@ const nonce = '7856fefe7856fefe7856fefe7856fefe';
 const names = createNameResolver([{ kind: 'index', id: index, name: 'Field Notes', folder }]);
 const at = 1234;
 const operation = 'catalog.index_setup_apply';
-const success = { phase: 'done', operation, at, publicInput: { folder }, result: {
-  kind: 'ok', status: 200, envelope: { operation, ok: true, result: { index, jobs: 1, omitted: 0 }, request: { nonce, state: 'accepted' } },
+const completed = { phase: 'done', operation, at, publicInput: { folder }, result: {
+  kind: 'ok', status: 200, envelope: { operation, ok: true, result: { index, jobs: 1, omitted: 0 }, request: { nonce, state: 'completed' } },
+} };
+const accepted = { phase: 'done', operation, at: at - 1, publicInput: { folder }, result: {
+  kind: 'ok', status: 202, envelope: {
+    operation, ok: true, result: { jobQueued: true }, request: { nonce, state: 'accepted' },
+  },
 } };
 const failure = { phase: 'done', operation, at, publicInput: { folder }, result: {
   kind: 'failed', status: 403, envelope: { ok: false, error: { code: 'folder_not_readable', class: 'forbidden', retryable: false } },
 } };
+const unknown = { phase: 'done', operation, at, publicInput: { folder }, result: {
+  kind: 'failed', status: 503, envelope: { ok: false, error: {
+    code: 'catalog_index_setup_outcome_unknown', class: 'unavailable', retryable: false,
+  } },
+} };
+const openFolderPicker = { label: 'Choose another folder', run: () => window.show('choose') };
+const openJob = { label: 'View indexing job', run: () => window.show('job') };
+const openRequest = { label: 'Check original request', run: () => window.show('receipt') };
 const description = {
   title: 'Add a folder',
   pending: 'Adding Field Notes…',
+  errorTitle: diagnostic => diagnostic.code === 'folder_not_readable' ? 'AIRK couldn’t read Field Notes' : undefined,
+  recover: diagnostic => diagnostic.code === 'folder_not_readable' ? openFolderPicker : undefined,
+  accepted: value => ({
+    title: 'Indexing request accepted',
+    status: 'The service accepted the request. Field Notes is waiting to be added.',
+    action: value.jobQueued ? openJob : undefined,
+  }),
   success: value => ({ title: names.resolve('index', value.index).label + ' was added',
     status: value.jobs === 1 ? 'Indexing is queued.' : 'Check the folder before searching.',
     facts: [{ label: 'Folder', value: folder }],
-    action: value.jobs === 1 ? { label: 'View indexing job', run: () => window.nextAction = true } : undefined }),
+    action: value.jobs === 1 ? openJob : undefined }),
 };
 if (location.search === '?blocked=1') Object.defineProperty(window, 'localStorage', { get() { throw new Error('Storage is disabled'); } });
 const main = document.getElementById('main');
+const observations = { accepted, completed, error: failure, unknown };
+function folderPicker() {
+  return h('form', { onSubmit: event => { event.preventDefault(); window.show('loading'); } },
+    h('label', null, 'Choose a source folder',
+      h('select', null, h('option', { value: folder }, folder), h('option', null, 'Projects / Lighthouse Archive'))),
+    ui.Toolbar({ label: 'Folder setup', items: [h('button', { type: 'submit' }, 'Review folder')] }));
+}
 window.show = state => {
-  const outcome = state === 'empty' ? ui.EmptyState({ title: 'Add your first folder', description: 'Choose a folder to search.' }) :
-    state === 'loading' ? h(Outcome, { state: { phase: 'pending', operation }, description }) :
-    h(Outcome, { state: state === 'success' ? success : failure, description });
-  render(h('div', { class: 'wk-main' }, h('h1', null, 'Indexes and sources'), outcome), main);
+  let content;
+  switch (state) {
+    case 'empty':
+      content = ui.EmptyState({ title: 'Add your first folder', description: 'Choose a folder to search.',
+        action: { ...openFolderPicker, label: 'Add a folder' } });
+      break;
+    case 'choose':
+      content = folderPicker();
+      break;
+    case 'job':
+      content = h('section', null, h('h2', null, 'Field Notes indexing job'), h('p', null, 'Queued'));
+      break;
+    case 'receipt':
+      content = h('section', null, h('h2', null, 'Original request'), h('p', { role: 'status' }, 'Awaiting confirmation.'));
+      break;
+    default:
+      content = h(Outcome, { state: observations[state] ?? { phase: 'pending', operation }, description,
+        checkOriginalRequest: openRequest });
+  }
+  render(h('div', { class: 'wk-main' }, h('h1', null, 'Indexes and sources'), content), main);
 };
 window.extraTechnicalDetails = () => render(ui.TechnicalDetails({
   value: { index, nonce, omitted: 0 }, filename: 'airk-export.json',
@@ -130,19 +181,26 @@ test('shared result states, full disclosure and appearance synchronization use t
     await browser.observed(dark + ' && typeof window.show === "function"');
     assert.match(await browser.evaluate('document.querySelector("main").innerText'), /Add your first folder/);
     await screenshot(browser, origin, 'result-empty');
-
-    await browser.evaluate('show("loading"); true');
+    await browser.evaluate('document.querySelector(".airk-empty-state button").click(); true');
+    assert.equal(await browser.evaluate('document.querySelector("form select").value'), 'Projects / Field Notes');
+    await browser.evaluate('document.querySelector("form").requestSubmit(); true');
     assert.equal(await browser.evaluate('document.querySelector("main [role=status]").innerText'), 'Adding Field Notes…');
     assert.equal(await browser.evaluate(tech + ' === null'), true);
     await screenshot(browser, origin, 'result-loading');
 
-    await browser.evaluate('show("success"); true');
+    await browser.evaluate('show("accepted"); true');
+    assert.match(await browser.evaluate('document.querySelector("main").innerText'), /Indexing request accepted/);
+    assert.doesNotMatch(await browser.evaluate('document.querySelector("main").innerText'), /Field Notes was added/);
+    await screenshot(browser, origin, 'result-accepted');
+
+    await browser.evaluate('show("completed"); true');
     assert.match(await browser.evaluate('document.querySelector("main").innerText'), /Field Notes was added[\s\S]*Indexing is queued/);
     assert.doesNotMatch(await browser.evaluate('document.querySelector("main").innerText'), /idx_|7856fefe|catalog\.index_setup_apply/);
     assert.equal(await browser.evaluate(tech + '.open'), false);
-    await screenshot(browser, origin, 'result-success');
+    await screenshot(browser, origin, 'result-completed');
     await browser.evaluate('document.querySelector("main .airk-outcome > button").click(); true');
-    assert.equal(await browser.evaluate('window.nextAction'), true);
+    assert.match(await browser.evaluate('document.querySelector("main").innerText'), /Field Notes indexing job/);
+    await browser.evaluate('show("completed"); true');
     await browser.evaluate(tech + '.querySelector("summary").click(); true');
     const publicResult = await browser.evaluate('JSON.parse(' + tech + '.querySelector("pre").textContent)');
     assert.deepEqual(publicResult, {
@@ -151,15 +209,25 @@ test('shared result states, full disclosure and appearance synchronization use t
       input: { folder: 'Projects / Field Notes' },
       response: { kind: 'ok', status: 200, envelope: { ok: true, operation: 'catalog.index_setup_apply',
         result: { index: 'idx_0123456789abcdef0123456789abcdef', jobs: 1, omitted: 0 },
-        request: { nonce: '7856fefe7856fefe7856fefe7856fefe', state: 'accepted' } } },
+        request: { nonce: '7856fefe7856fefe7856fefe7856fefe', state: 'completed' } } },
     });
     await screenshot(browser, origin, 'result-technical');
 
     await browser.evaluate('show("error"); true');
-    assert.match(await browser.evaluate('document.querySelector("main [role=alert]").innerText'), /Your account cannot read this location/);
+    assert.match(await browser.evaluate('document.querySelector("main [role=alert]").innerText'), /AIRK couldn’t read Field Notes[\s\S]*Your account cannot read this location/);
     assert.doesNotMatch(await browser.evaluate('document.querySelector("main").innerText'), /folder_not_readable|403/);
     assert.equal(await browser.evaluate(tech + '.open'), false);
     await screenshot(browser, origin, 'result-error');
+    await browser.evaluate('document.querySelector("main .airk-outcome > button").click(); true');
+    assert.match(await browser.evaluate('document.querySelector("form").innerText'), /Choose a source folder/);
+
+    await browser.evaluate('show("unknown"); true');
+    assert.match(await browser.evaluate('document.querySelector("main [role=alert]").innerText'), /Change could not be confirmed/);
+    assert.doesNotMatch(await browser.evaluate('document.querySelector("main").innerText'), /try again|catalog_index_setup_outcome_unknown/i);
+    await screenshot(browser, origin, 'result-unknown');
+    assert.equal(await browser.evaluate('document.querySelector("main .airk-outcome > button").innerText'), 'Check original request');
+    await browser.evaluate('document.querySelector("main .airk-outcome > button").click(); true');
+    assert.equal(await browser.evaluate('document.querySelector("main [role=status]").innerText'), 'Awaiting confirmation.');
 
     await browser.evaluate('extraTechnicalDetails(); ' + tech + '.querySelector("summary").click(); true');
     await browser.evaluate(tech + '.querySelector("button").click(); true');
