@@ -614,6 +614,7 @@ type GeneratedCustody = {
   held: HeldGenerated | null;
   sending: { method: unknown; receiptMethod: unknown } | null;
   result: CallState;
+  resultInput?: unknown;
   receipt: CallState;
   receiptOwner: unknown;
   receiptInput?: unknown;
@@ -645,6 +646,7 @@ function useGeneratedReceipt(operation: Operation, receiptOperation: Operation, 
     bindPreparationScope(submitted.method, cell);
     custody.sending = submitted;
     custody.result = { phase: 'pending', operation };
+    custody.resultInput = submitted.method;
     publishCustody(cell);
     try {
       const result = await run(operation, submitted.method);
@@ -693,7 +695,7 @@ function useGeneratedReceipt(operation: Operation, receiptOperation: Operation, 
   // With no held caption, preserve standalone receipt errors. Once an intent
   // is held, show only receipts observed for that same immutable method.
   const visibleReceipt = (held === null || custody.receiptOwner === held.method) && session === currentSession();
-  return { held, visibleReceipt, result: custody.result, receiptState: custody.receipt, receiptInput: custody.receiptInput,
+  return { held, visibleReceipt, result: custody.result, resultInput: custody.resultInput, receiptState: custody.receipt, receiptInput: custody.receiptInput,
     locked: custody.sending !== null || held?.unresolved === true, generate, receipt };
 }
 
@@ -2126,6 +2128,7 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
   const [resume, runResume] = useCall();
   const [receipt, runReceipt] = useCall();
   const [dismissed, setDismissed] = useState(false);
+  const [showCurrentStatus, setShowCurrentStatus] = useState(true);
   const snapshot = okResult(status)?.index_id === props.indexId ? rec(okResult(status)?.snapshot) : null;
   const policy = rec(snapshot?.policy);
   useEffect(() => { props.onSnapshot?.(policy); }, [policy]);
@@ -2135,8 +2138,10 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
   const generated = useGeneratedReceipt(OPS.catalogPolicyResume, OPS.catalogPolicyResumeReceipt, props.indexId, runResume, runReceipt);
   const resumeNow = (): void => {
     if (!valid || dismissed) return;
+    setShowCurrentStatus(false);
     void generated.generate(body.policyResume(props.indexId, operationId), body.policyResumeReceipt(props.indexId, operationId));
   };
+  const checkOriginal = () => void generated.receipt();
   const original = generated.held?.method;
   const retainedReceipt = generated.receiptState.phase === 'idle' ? receipt : generated.receiptState;
   const shownReceipt: CallState = generated.visibleReceipt || retainedReceipt.phase === 'pending' ? retainedReceipt : { phase: 'idle' };
@@ -2148,23 +2153,28 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
     ? rec(observedReceipt.receipt) : null;
   const savedJob = rec(originalReceipt?.job);
   const previous = savedJob !== null;
+  const supersededResume = previous && generated.resultInput === original;
   return (
     <section aria-label="Source policy actions">
       <div class="row">
         <button
           type="button"
           class="secondary"
-          onClick={() => { setDismissed(false); void runStatus(OPS.catalogPolicyStatus, body.policyStatus(props.indexId)); }}
+          onClick={() => {
+            setDismissed(false);
+            setShowCurrentStatus(true);
+            void runStatus(OPS.catalogPolicyStatus, body.policyStatus(props.indexId));
+          }}
         >
           Check source policy
         </button>
       </div>
       {policy && <PolicyScope policy={policy} />}
-      {previous && status.phase === 'done' && status.result.kind === 'ok'
+      {previous && !showCurrentStatus && status.phase === 'done' && status.result.kind === 'ok'
         ? ui.TechnicalDetails({ filename: 'airk-previous-source-policy-check.json', description: 'Earlier source policy check.', value: historicalReply(status) })
         : <Outcome state={status} description={{
           title: 'Check source policy for ' + name, pending: 'Checking source policy…',
-          success: result => ({ title: 'Source policy for ' + name, status: snapshot
+          success: result => ({ title: (previous ? 'Current source policy for ' : 'Source policy for ') + name, status: snapshot
             ? policyStage(rec(result)?.job, snapshot.application) : 'No source policy change was reported.' }),
         }} />}
       {valid && !dismissed && <p>Review resuming the saved source policy change for {name}.</p>}
@@ -2180,7 +2190,7 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
           type="button"
           class="secondary"
           disabled={generated.held?.review == null && !generated.held?.prepared}
-          onClick={() => void generated.receipt()}
+          onClick={checkOriginal}
         >
           Check original request
         </button>
@@ -2188,8 +2198,8 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
       </div>
       {original ? <p class="muted">Original source policy request for {name}. {generated.held?.unresolved ? 'Check this request before making another change.' : ''}</p> : null}
       {original !== undefined && ui.TechnicalDetails({ filename: 'airk-original-source-policy-request.json',
-        value: { input: original, earlierResponse: previous ? historicalReply(shownResume) : undefined } })}
-      {!previous && <Outcome state={shownResume} description={{
+        value: { input: original, earlierResponse: supersededResume ? historicalReply(shownResume) : undefined } })}
+      {!supersededResume && <Outcome state={shownResume} description={{
         title: 'Resume the source policy change for ' + name, pending: 'Requesting a policy resume…',
         submitted: () => ({ title: 'Policy resume sent for ' + name, status: 'AIRK has yet to confirm the request.' }),
         accepted: () => ({ title: 'Policy resume accepted for ' + name, status: 'Check the original request for progress.' }),
@@ -2201,7 +2211,7 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
             : { title: 'Policy resume for ' + name, status: 'Check the original request for the recorded job status.' };
         },
       }} checkOriginalRequest={generated.held?.review != null || generated.held?.prepared
-        ? { label: 'Check original request', run: () => void generated.receipt() } : undefined} />}
+        ? { label: 'Check original request', run: checkOriginal } : undefined} />}
       <Outcome state={shownReceipt} receiptOnly description={{
         title: 'Check the original policy request for ' + name, pending: 'Checking the policy request…',
         success: result => {

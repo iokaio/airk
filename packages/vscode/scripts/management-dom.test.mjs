@@ -699,6 +699,15 @@ window.adminReply = function(message) {
       assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /Policy job: Queued/);
       await capture('editor-audit-policy-receipt', false, 'Original policy request for Coastal Atlas');
       await browser.evaluate(`{
+        const status = window.managementFixture.replies['catalog.policy_status'];
+        status.job.state = 'succeeded';
+        status.snapshot.application = { no_index: false, physical_cleanup_pending: false, observed_unix_ms: ${timestamp} };
+      }`);
+      await click('Check source policy');
+      await browser.observed('[...document.querySelectorAll(".airk-outcome")].some(node => node.innerText.includes("Current source policy for Coastal Atlas") && node.innerText.includes("The policy was applied."))');
+      await contains('The resumed policy job failed. Check the current source policy before trying again.');
+      await capture('editor-audit-policy-checked-again', false, 'Current source policy for Coastal Atlas');
+      await browser.evaluate(`{
         const receipt = window.managementFixture.replies['catalog.policy_resume_receipt'].receipt;
         receipt.job.state = 'succeeded';
         receipt.result = { no_index: false, physical_cleanup_pending: true, removed_artifacts: 2, observed_unix_ms: ${timestamp} };
