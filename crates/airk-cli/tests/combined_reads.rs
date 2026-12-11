@@ -6605,7 +6605,7 @@ async fn check_two_member_open_set(additional_sets: bool) -> Result<()> {
             }
         }
     }
-    seed_retained_scoring(&fixture.control, &[SEARCH_KEY])?;
+    seed_retained_scoring(&fixture.control, &[SEARCH_KEY], true)?;
     let _service = fixture.start().await?;
     let set = "Fictional Project 0";
     let (code, stdout, stderr) = airkctl_full(
@@ -8220,7 +8220,7 @@ async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count
 }
 // Represent an owner setting retained from an earlier working installation.
 // This fixture has an empty private model cache.
-fn seed_retained_scoring(control: &Path, keys: &[&str]) -> Result<()> {
+fn seed_retained_scoring(control: &Path, keys: &[&str], enabled: bool) -> Result<()> {
     use airk_core::agent_assist::settings::{
         MAX_FILE_BYTES, SETTINGS_FILE, SettingChange, SettingsApply, Store,
     };
@@ -8244,7 +8244,7 @@ fn seed_retained_scoring(control: &Path, keys: &[&str]) -> Result<()> {
                 .iter()
                 .map(|key| SettingChange {
                     key: (*key).into(),
-                    value: Some(json!(true)),
+                    value: Some(json!(enabled)),
                 })
                 .collect(),
             restore_all: false,
@@ -8272,16 +8272,14 @@ fn retained_scoring_seed_is_private_under_unix_umask_022() -> Result<()> {
         let owner = tempfile::tempdir()?;
         let control = owner.path().join("control");
         airk_cli::local_ipc::prepare_root(&control)?;
-        seed_retained_scoring(&control, &[SEARCH_KEY])?;
+        seed_retained_scoring(&control, &[SEARCH_KEY], false)?;
         let path = control.join(SETTINGS_FILE);
         assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
         let bytes =
             airk_ipc::private_record::read_private(&control, SETTINGS_FILE, MAX_FILE_BYTES)?
                 .context("missing retained settings")?;
-        ensure!(
-            std::str::from_utf8(&bytes)?.contains(SEARCH_KEY),
-            "missing scorer setting"
-        );
+        let settings: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(settings[SEARCH_KEY], false);
         return Ok(());
     }
     let mut child = Command::new(std::env::current_exe()?);
@@ -8325,7 +8323,7 @@ async fn scoring_preserves_ordinary_search_without_local_inference() -> Result<(
     let settings_path = predecessor.join("configuration.json");
     let predecessor_bytes = b"intentionally invalid predecessor data";
     fs::write(&settings_path, predecessor_bytes)?;
-    seed_retained_scoring(&fixture.control, &[SEARCH_KEY, CONTEXT_KEY])?;
+    seed_retained_scoring(&fixture.control, &[SEARCH_KEY, CONTEXT_KEY], true)?;
     let _service = fixture.start().await?;
 
     let read_status = || async {
@@ -11853,7 +11851,7 @@ mod surface_closure {
         };
 
         let fixture = Fixture::with_agent_code(true, true)?;
-        seed_retained_scoring(&fixture.control, &[SEARCH_KEY])?;
+        seed_retained_scoring(&fixture.control, &[SEARCH_KEY], true)?;
         let _service = fixture.start().await?;
         let index = fixture.indexes[2];
         let project = fixture.projects[2];
@@ -12888,7 +12886,7 @@ mod surface_closure {
         };
 
         let fixture = Fixture::with_agent_code(true, true)?;
-        seed_retained_scoring(&fixture.control, &[SEARCH_KEY])?;
+        seed_retained_scoring(&fixture.control, &[SEARCH_KEY], true)?;
         let _service = fixture.start().await?;
         let index = fixture.indexes[2];
         let project = fixture.projects[2];
@@ -13060,7 +13058,7 @@ mod surface_closure {
         };
 
         let fixture = Fixture::with_agent_code(true, true)?;
-        seed_retained_scoring(&fixture.control, &[SEARCH_KEY])?;
+        seed_retained_scoring(&fixture.control, &[SEARCH_KEY], true)?;
         let _service = fixture.start().await?;
         let project = fixture.projects[2];
         let index = fixture.indexes[2];

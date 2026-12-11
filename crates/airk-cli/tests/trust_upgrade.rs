@@ -7,8 +7,8 @@
 //! ownership receipt), runs setup's legacy trust retirement with an injected
 //! trust runner (the OS store is never touched), restarts the service and
 //! checks that:
-//! - exactly the receipt's CA was removed, by its DER SHA-256, from
-//!   CurrentUser\Root, and the TLS files are gone by exact name;
+//! - Windows and macOS remove exactly the receipt's CA by its DER SHA-256.
+//!   Linux invokes no trust command. Every host removes the owned TLS files;
 //! - the published endpoint serves plain HTTP, as the next endpoint
 //!   generation chained to the old record's digest;
 //! - an agent config naming the old `https://` URL is listed as an endpoint
@@ -91,7 +91,10 @@ fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed(
 
     // The old build's shape, written while the service is stopped.
     let mut retired: Option<LegacyTrust> = None;
-    let mut scripts = Vec::new();
+    let host = Host::current();
+    let store = airk_process::cert_trust::legacy_store(host)?;
+    let mut commands = Vec::new();
+    let mut ca_present = true;
     let legacy_bytes = service.with_stopped_owner(|_| {
         let mut old = serde_json::to_value(endpoint_on_disk(&root)?)?;
         old["url"] = json!(format!("https://127.0.0.1:{port}/mcp"));
@@ -122,31 +125,59 @@ fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed(
         private(&root, "user-trust-1.lock", b"")?;
         let receipt = json!({"schema":1,"binding":{"installation":before.installation,
             "user":user,"namespace":before.namespace},"ca_sha256":CA,
-            "store":"CurrentUser/Root","phase":"installed"});
+            "store":store.as_deref().unwrap_or(Path::new("unsupported")),"phase":"installed"});
         private(&root, "user-trust-1.json", &serde_json::to_vec(&receipt)?)?;
         // Setup's upgrade step, with the OS trust command injected.
         retired = Some(legacy_trust::retire_with(
             &control,
-            Host::Windows,
+            host,
             &mut |_, args| {
-                scripts.push(args.last().cloned().unwrap_or_default());
-                Ok((true, r#"{"outcome":"removed"}"#.to_owned()))
+                commands.push(args.to_vec());
+                let output = match (host, args.first().map(String::as_str)) {
+                    (Host::Windows, _) => r#"{"outcome":"removed"}"#.to_owned(),
+                    (Host::Macos, Some("find-certificate")) if ca_present => {
+                        format!("SHA-256 hash: {CA}")
+                    }
+                    (Host::Macos, Some("find-certificate")) => String::new(),
+                    (Host::Macos, Some("delete-certificate")) => {
+                        ca_present = false;
+                        String::new()
+                    }
+                    _ => anyhow::bail!("unexpected trust command: {args:?}"),
+                };
+                Ok((true, output))
             },
         )?);
         Ok(bytes)
     })?;
     let retired = retired.context("retirement did not run")?;
-    assert_eq!(scripts.len(), 1, "exactly one trust command");
-    assert!(
-        scripts[0].contains("('Root','CurrentUser')"),
-        "{}",
-        scripts[0]
+    match host {
+        Host::Windows => {
+            assert_eq!(commands.len(), 1, "exactly one trust command");
+            let script = commands[0].last().context("missing removal script")?;
+            assert!(script.contains("('Root','CurrentUser')"), "{script}");
+            assert!(
+                script.ends_with(&format!("'{CA}'")),
+                "removal by the receipt's digest"
+            );
+        }
+        Host::Macos => {
+            let keychain = store.as_deref().context("missing login keychain")?;
+            let keychain = keychain.to_str().context("non-UTF8 login keychain")?;
+            assert_eq!(commands.len(), 3);
+            assert_eq!(commands[0], ["find-certificate", "-a", "-Z", keychain]);
+            assert_eq!(
+                commands[1],
+                ["delete-certificate", "-t", "-Z", CA, keychain]
+            );
+            assert_eq!(commands[2], commands[0]);
+        }
+        Host::Unsupported => assert!(commands.is_empty()),
+    }
+    assert_eq!(
+        retired.certificate,
+        store.map(|_| (CA.to_owned(), "removed"))
     );
-    assert!(
-        scripts[0].ends_with(&format!("'{CA}'")),
-        "removal by the receipt's digest"
-    );
-    assert_eq!(retired.certificate, Some((CA.to_owned(), "removed")));
     assert!(retired.residue.is_empty(), "{:?}", retired.residue);
     for gone in [
         "ca.pem",

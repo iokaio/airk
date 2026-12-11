@@ -1246,11 +1246,13 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
         Some("console_method_not_reviewed")
     );
     let disabled = service.request(disabled);
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
         assert_unbound_hook(reply(disabled)?);
     } else {
         assert!(
-            matches!(disabled, ControlResponse::Failure { code } if code == "agent_hook_receipt_unsupported")
+            matches!(&disabled, ControlResponse::Failure { code } if code == "agent_hook_receipt_unsupported"),
+            "{}",
+            serde_json::to_string(&disabled)?
         );
     }
 
