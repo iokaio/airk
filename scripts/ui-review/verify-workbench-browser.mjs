@@ -99,7 +99,7 @@ async function startFixtureOwner(peer, expectedHash, { control, project, folder 
   }
 }
 
-export async function run({ entry, project, client, control, folder, catalogRoot }) {
+export async function run({ entry, project, client, control, folder, catalogRoot, receiptPath, sweepModes, startAgent = true }) {
   assert.match(project, /^prj_[a-f0-9]{32}$/);
   const temporary = await realpath(tmpdir());
   for (const candidate of [client, control, folder, catalogRoot]) {
@@ -115,7 +115,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     service: process.env.AIRK_VERIFY_SERVICE_SHA256 }, 'The staged fixture pair must match the verified build');
   assert.match(entry.origin, /^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/);
   assert.ok(isEntry(entry.href, entry.origin), 'Expected a private local browser entry');
-  const output = process.env.AIRK_WORKBENCH_BROWSER_RECEIPT;
+  const output = receiptPath ?? process.env.AIRK_WORKBENCH_BROWSER_RECEIPT;
   assert.ok(output && resolve(output) === output, 'Provide an absolute checked receipt path');
   const assets = await webAssets();
   const revision = process.env.AIRK_VERIFY_ASSET_COMMIT;
@@ -273,7 +273,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
   }
   try {
     const peer = process.env.AIRK_VERIFY_OWNER_PEER;
-    if (peer) owner = await startFixtureOwner(peer, process.env.AIRK_VERIFY_OWNER_SHA256, { control, project, folder });
+    if (peer && startAgent) owner = await startFixtureOwner(peer, process.env.AIRK_VERIFY_OWNER_SHA256, { control, project, folder });
     await browser.call('Network.enable');
     await browser.call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
     await browser.call('Fetch.enable', { patterns: [
@@ -296,7 +296,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     await wait('document.body.dataset.airkAppearance === "dark"');
     publicCase('Appearance switch changes both palettes on the authenticated page');
 
-    const sweep = new Set((process.env.AIRK_WORKBENCH_SWEEP ?? '').split(',').filter(Boolean));
+    const sweep = sweepModes ?? new Set((process.env.AIRK_WORKBENCH_SWEEP ?? '').split(',').filter(Boolean));
     if (sweep.size) {
       for (const mode of sweep) assert.ok(['navigation', 'search', 'tree', 'recipes', 'evidence'].includes(mode));
       if (sweep.has('tree') || sweep.has('evidence')) {

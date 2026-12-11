@@ -16,8 +16,8 @@ const picker = [
   ['Evidence desk', 'Inspect project evidence'],
   ['Briefs', 'Prepare a brief'],
   ['Conflicts', 'Resolve conflicting claims'],
-  ['Run activity', 'Review'],
-  ['Change reports', 'Review'],
+  ['Run activity', 'Decide whether the patched export was verified'],
+  ['Change reports', 'Decide which part of the change is ready'],
   ['Assignments', 'Agent connect and repair', 'management'],
   ['Query records', 'Record settings', 'management'],
   ['Indexes', 'Indexes and sources', 'management'],
@@ -93,7 +93,100 @@ export async function verifyEditorControls(modes, ctx) {
         '[...document.querySelectorAll("input[data-scope=set]")].map(input => ({ name: input.parentElement.innerText.trim(), selected: input.checked }))')).value;
       assert.ok(choices.some(choice => choice.selected));
       mark('Switch project opens the live scoped workspace roster', { choices });
+      const alternate = choices.find(choice => !choice.selected);
+      assert.ok(alternate);
+      const namedProject = name => '[...document.querySelectorAll("input[data-scope=set]")].find(input => input.parentElement.innerText.trim() === ' + q(name) + ')';
+      const apply = named('button', 'Review and apply workspace scope');
+      const selectProject = async name => {
+        const target = namedProject(name);
+        await ui.dispatch(management, '!!(' + target + ') && !!(' + apply + ')', '(() => { for (const option of '
+          + 'document.querySelectorAll("input[data-scope]")) option.checked = option === (' + target + '); (' + apply + ').click(); return true; })()');
+        await until(readPanel(management, '(' + target + ')?.checked && document.querySelector("#controls")?.innerText.includes("workspace")'),
+          'native workspace selection update', 10000);
+      };
+      await selectProject(alternate.name);
       await showWorkbench();
+      await visible(breadcrumbs + '?.innerText === ' + q(alternate.name), 'alternate admitted project in the Workbench');
+      mark('Switch project applies the selected native scope', { original: startingProject, selected: alternate.name });
+      await click(named('.wk-header button', 'Switch project'));
+      await until(readPanel(management, '!!(' + namedProject(startingProject) + ')'), 'original native scope choice', 10000);
+      await selectProject(startingProject);
+      await showWorkbench();
+      await visible(breadcrumbs + '?.innerText === ' + q(startingProject), 'restored native project scope');
+    });
+  }
+  if (modes.has('recipes')) {
+    await check('Editor saved searches and workflow guides continue in the same native project', async () => {
+      await showWorkbench();
+      await click(rail('Query records'));
+      const button = named('button', 'Saved searches and workflow guides');
+      await ui.dispatch(management, '!!(' + button + ')', '(' + button + ').click(); true');
+      await ui.quickPick('List saved recipes', 'Saved searches and workflow guides');
+      const native = expression => async () => (await ui.workbench(expression))?.value;
+      await until(native('document.querySelector(".quick-input-widget")?.innerText.includes("Saved recipes · page 1")'),
+        'first native saved-recipe page', 12000);
+      await ui.quickPick('Load more saved recipes', 'Saved recipes · page 1');
+      await until(native('document.querySelector(".quick-input-widget")?.innerText.includes("Saved recipes · page 2")'),
+        'second native saved-recipe page', 12000);
+      await ui.quickPick('Previous page', 'Saved recipes · page 2');
+      await until(native('document.querySelector(".quick-input-widget")?.innerText.includes("Saved recipes · page 1")'),
+        'restored first native saved-recipe page', 12000);
+      const widget = await ui.workbench('!!document.querySelector(".quick-input-widget input:focus")');
+      await widget.client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await widget.client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      mark('Editor traverses both native saved-query and workflow-guide pages');
+      await showWorkbench();
+    });
+  }
+  if (modes.has('tree')) {
+    await check('Editor project tree and original file', async () => {
+      await showWorkbench();
+      await activate('Search');
+      const tools = element('.wk-project-actions');
+      await click(tools + '?.querySelector("summary")');
+      await click(named('.wk-project-actions button', 'Refresh project tree'));
+      const tree = element('.wk-project-tree');
+      const index = tree + '?.querySelector(":scope > details.wk-tree-node")';
+      await visible(index, 'refreshed native tree index');
+      await click(index + '.querySelector("summary")');
+      const readiness = named('.wk-project-tree button', 'Check index status for combined2');
+      await click(readiness);
+      await visible('(' + readiness + ')?.innerText.includes("Index status:")', 'native index readiness');
+      const root = index + '?.querySelector(":scope > details.wk-tree-node")';
+      await click(root + '?.querySelector("summary")');
+      const more = named('.wk-project-tree button', 'Load more files');
+      await visible(more, 'tree file continuation');
+      const count = await observe(root + '.querySelectorAll(":scope > details").length');
+      await click(more);
+      await visible(root + '.querySelectorAll(":scope > details").length > ' + count, 'next indexed file page');
+      const item = named('.wk-project-tree details > summary span', 'api/probe.rs');
+      await click(item + '?.closest("summary")');
+      await click(item + '?.closest("details")?.querySelector(\'button[aria-label="Open cited file"]\')');
+      await until(async () => (await ui.workbench('[...document.querySelectorAll(".tabs-container [role=tab]")].some(tab => '
+        + '(tab.getAttribute("aria-label") ?? tab.innerText).includes("probe.rs") && tab.getAttribute("aria-selected") === "true")'))?.value,
+      'verified original file in private Code', 12000);
+      mark('Editor tree refresh, status, two native file pages and Open cited file');
+      await showWorkbench();
+    });
+  }
+  if (modes.has('evidence')) {
+    await check('Editor partial native Evidence and continuation', async () => {
+      await showWorkbench();
+      await activate('Evidence desk');
+      const area = element('[aria-label="Project evidence"]');
+      const form = area + '?.querySelector("form:has(input)")';
+      const task = form + '?.querySelector("select")';
+      await ui.dispatch(workbench, '!!(' + task + ')', '(() => { const picker = ' + task + '; picker.value = "airk_symbols";'
+        + 'picker.dispatchEvent(new Event("change",{bubbles:true})); return true; })()');
+      await fill(form + '?.querySelector("input")', 'wb_page');
+      await click(form + '?.querySelector("button[type=submit]")');
+      const results = element('[aria-label="Evidence results"]');
+      await visible(results + '?.innerText.includes("Partial evidence") && ' + results + '?.innerText.includes("Indexed version")',
+        'partial Evidence with confirmed publication');
+      const count = await observe(results + '.querySelectorAll(":scope > li").length');
+      await click(named('.wk-work button', 'Load more evidence'));
+      await visible(results + '?.querySelectorAll(":scope > li").length > ' + count, 'retained and additional Evidence rows');
+      mark('Editor Evidence displays the partial page and native continuation', { initial: count });
     });
   }
   if (modes.has('search')) {

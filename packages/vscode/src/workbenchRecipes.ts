@@ -57,7 +57,7 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
         'Preview a workflow guide', 'Save search arguments from the active editor',
         'List saved recipes', 'Rerun a saved recipe', 'Preview recipe removal',
         'Export recipe classes', 'Preview and import a recipe bundle',
-    ], { placeHolder: 'Saved searches and workflow guides' });
+    ], { title: 'Saved searches and workflow guides', placeHolder: 'Choose a recipe action' });
     if (!action) return;
     const membership = await catalog('memberships');
     const roots = recipeMembershipRoots(membership, selected);
@@ -219,18 +219,42 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
                 return;
             }
             default: {
-                const result = await read('read_work', { view: 'list', project_id: project, classes, limit: 32 });
-                await show(result);
-                if (action === 'List saved recipes') return;
-                const page = fields(fields(result.response.structuredContent).result);
-                const rows = Array.isArray(page.records) ? page.records : [];
-                const options = rows.flatMap(raw => {
-                    const row = fields(raw), ref = fields(row.ref), record = fields(row.record);
-                    return typeof record.title === 'string' && typeof ref.id === 'string' && isRecipeClass(ref.class)
-                        ? [{ label: record.title, description: ref.class, ref: { id: ref.id, class: ref.class } }] : [];
-                });
-                const choice = await vscode.window.showQuickPick(options, { placeHolder: 'Choose an entry from the listed page' });
-                if (!choice) return;
+                type Choice = (vscode.QuickPickItem & { ref: { id: string; class: typeof classes[number] } })
+                    | (vscode.QuickPickItem & { page: 'previous' | 'next' });
+                const cursors: (string | undefined)[] = [undefined];
+                let position = 0;
+                let choice: Extract<Choice, { ref: unknown }> | undefined;
+                while (!choice) {
+                    const cursor = cursors[position];
+                    const { response } = await read('read_work', { view: 'list', project_id: project, classes, limit: 32,
+                        ...(cursor && { cursor }) });
+                    const page = fields(fields(response.structuredContent).result);
+                    if (page.disclosure !== 'titles_only' || !Array.isArray(page.records)) throw Error('The service did not return saved recipe titles.');
+                    const options: Choice[] = page.records.flatMap(raw => {
+                        const row = fields(raw), ref = fields(row.ref), record = fields(row.record);
+                        return typeof record.title === 'string' && typeof ref.id === 'string' && isRecipeClass(ref.class)
+                            ? [{ label: record.title, description: ref.class === 'saved_query' ? 'Saved search' : 'Workflow guide',
+                                ref: { id: ref.id, class: ref.class } }] : [];
+                    });
+                    const next = typeof page.next_cursor === 'string' && page.next_cursor ? page.next_cursor : undefined;
+                    if (position > 0) options.push({ label: 'Previous page', page: 'previous' });
+                    if (next && !cursors.slice(0, position + 1).includes(next)) options.push({ label: 'Load more saved recipes', page: 'next' });
+                    if (!options.length) {
+                        await vscode.window.showInformationMessage('No saved searches or workflow guides in this folder.');
+                        return;
+                    }
+                    const selected = await vscode.window.showQuickPick(options, { title: 'Saved recipes · page ' + (position + 1),
+                        placeHolder: 'Choose a saved search or workflow guide' });
+                    if (!selected) return;
+                    check();
+                    if ('ref' in selected) choice = selected;
+                    else if (selected.page === 'previous') position--;
+                    else if (next) cursors[++position] = next;
+                }
+                if (action === 'List saved recipes') {
+                    await vscode.window.showInformationMessage(choice.label + ' · ' + choice.description);
+                    return;
+                }
                 if (action === 'Preview recipe removal') {
                     const preview = await mutate({ operation: 'preview_removal', ...choice.ref });
                     await show(preview);

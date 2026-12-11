@@ -11,6 +11,7 @@ import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJo
 import helpers from '../editor-ui.cjs';
 import { seedSweepFiles } from './workbench-browser-control-sweep.mjs';
 import { verifyEditorControls } from './workbench-editor-control-sweep.mjs';
+import { run as seedBrowserRecipes } from './verify-workbench-browser.mjs';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const q = JSON.stringify;
@@ -24,7 +25,7 @@ async function sha256(path) {
   return hash.digest('hex');
 }
 
-export async function run({ entry, project, client, control, folder }) {
+export async function run({ entry, project, client, control, folder, catalogRoot }) {
   const started = performance.now();
   const scratch = await realpath(tmpdir());
   for (const path of [client, control, folder]) {
@@ -46,6 +47,14 @@ export async function run({ entry, project, client, control, folder }) {
   const modes = new Set((process.env.AIRK_WORKBENCH_SWEEP ?? '').split(',').filter(Boolean));
   for (const mode of modes) assert.ok(['navigation', 'search', 'tree', 'recipes', 'evidence'].includes(mode));
   const seeded = modes.has('tree') || modes.has('evidence') ? await seedSweepFiles({ client, control, folder, project }) : undefined;
+  let recipes;
+  if (modes.has('recipes')) {
+    const recipeReceipt = process.env.AIRK_WORKBENCH_EDITOR_RECIPE_SEED_RECEIPT;
+    assert.ok(isAbsolute(recipeReceipt) && dirname(recipeReceipt) === dirname(output) && recipeReceipt !== output);
+    await seedBrowserRecipes({ entry, project, client, control, folder, catalogRoot,
+      receiptPath: recipeReceipt, sweepModes: new Set(['recipes']), startAgent: false });
+    recipes = { control: 'Seed saved searches and a guide through the same private service', file: recipeReceipt };
+  }
   const executable = await realpath(process.env.AIRK_VERIFY_CODE);
   const batch = await mkdtemp(join(scratch, 'workbench-editor-'));
   const profile = join(batch, 'userdata');
@@ -101,6 +110,7 @@ export async function run({ entry, project, client, control, folder }) {
   const jobObservation = {};
   const job = launchWindowsBrowserJob(executable, args, jobObservation);
   const checks = seeded ? [{ control: 'Queue private indexed source pages', ...seeded }] : [];
+  if (recipes) checks.push(recipes);
   const deadline = Date.now() + (modes.size ? 240000 : 90000);
   const { until } = helpers;
   let ui, error;
