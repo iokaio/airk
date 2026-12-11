@@ -40,6 +40,7 @@ public static class SaveDialogWindow {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int max);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out Rect rect, int size);
+    [DllImport("dwmapi.dll")] public static extern int DwmFlush();
 }
 '@
 [SaveDialogWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
@@ -58,16 +59,29 @@ $dialogPid = [uint32]0
 if ($dialogPid -ne $CodePid) { throw 'The save dialog belongs to a different process.' }
 $native = [Windows.Automation.AutomationElement]::FromHandle($dialog)
 $scope = [Windows.Automation.TreeScope]::Descendants
-$buttonType = [Windows.Automation.PropertyCondition]::new(
-    [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
-$buttons = $native.FindAll($scope, $buttonType)
-$save = @($buttons | Where-Object { $_.Current.Name -ceq 'Save' })
-$cancel = @($buttons | Where-Object { $_.Current.Name -ceq 'Cancel' })
-if ($save.Count -ne 1 -or $cancel.Count -ne 1) { throw 'Native Save and Cancel buttons were not found.' }
+$controlType = [Windows.Automation.AutomationElement]::ControlTypeProperty
+$button = [Windows.Automation.PropertyCondition]::new($controlType, [Windows.Automation.ControlType]::Button)
+$split = [Windows.Automation.PropertyCondition]::new($controlType, [Windows.Automation.ControlType]::SplitButton)
+$buttonTypes = [Windows.Automation.OrCondition]::new($button, $split)
+$deadline = [DateTime]::UtcNow.AddSeconds(5)
+do {
+    $buttons = $native.FindAll($scope, $buttonTypes)
+    $save = @($buttons | Where-Object { ($_.Current.Name -replace '&','') -ceq 'Save' })
+    $cancel = @($buttons | Where-Object { ($_.Current.Name -replace '&','') -ceq 'Cancel' })
+    if ($save.Count -ge 1 -and $cancel.Count -eq 1) { break }
+    if ([DateTime]::UtcNow -ge $deadline) {
+        $labels = ($buttons | ForEach-Object { $_.Current.Name }) -join ', '
+        throw "Native Save and Cancel buttons were not found in the private dialog. Observed controls: $labels"
+    }
+    Start-Sleep -Milliseconds 50
+} while ($true)
 $focused = [Windows.Automation.AutomationElement]::FocusedElement
 if ($focused.Current.ProcessId -ne $CodePid -or
     $focused.Current.ControlType -ne [Windows.Automation.ControlType]::Edit) {
-    throw 'The private filename input is unavailable.'
+    $editType = [Windows.Automation.PropertyCondition]::new($controlType, [Windows.Automation.ControlType]::Edit)
+    $filename = @($native.FindAll($scope, $editType) | Where-Object { $_.Current.Name -match '^File name:?$' })
+    if ($filename.Count -ne 1) { throw 'The private filename input is unavailable.' }
+    $focused = $filename[0]
 }
 $name = 'coastal-atlas-bundle.json'
 $value = $focused.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
@@ -98,6 +112,7 @@ try {
         if (![SaveDialogWindow]::SetWindowPos($dialog, [IntPtr]::Zero, $left, $top, 0, 0, 0x15)) {
             throw 'The native save dialog could not be positioned inside its editor.'
         }
+        [SaveDialogWindow]::DwmFlush() | Out-Null
         $frame = Bounds $main
         $modal = Bounds $dialog
         if ([SaveDialogWindow]::GetForegroundWindow() -ne $dialog -or !$frame.Contains($modal) -or !$monitor.Contains($frame)) {
