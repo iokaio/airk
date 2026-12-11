@@ -66,7 +66,7 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
           coverage: document.querySelector('.wb-project-coverage')?.getAttribute('aria-label'),
         })`);
         assert.equal(rendered.url, url);
-        assert.equal(rendered.brand, path === 'manage/help' ? 'AIRK Help' : 'AIRK Workbench');
+        assert.equal(rendered.brand, path === 'manage/help' ? 'AIRK Help' : path.startsWith('manage/') ? 'AIRK Management' : 'AIRK Workbench');
         assert.equal(rendered.titleBarLogo, 'true');
         assert.equal(rendered.railBrand, null);
         assert.deepEqual(rendered.groups, ['Workspace', 'Supervision', 'Manage', 'Settings', 'Help'], path);
