@@ -1,6 +1,6 @@
 # UI fix inventory for AIRK 1.9
 
-This file tracks every UI problem the owner, the design lead or a code reviewer found during the 1.9 interface redesign, and what became of each one. The coordinator keeps it current: each change is recorded when it is decided and again when it lands. For the full design, see [ui-redesign-proposal.md](ui-redesign-proposal.md) on `ui/redesign-proposal`. Decisions are in [decisions.md](decisions.md), and validation receipts are in [ledger.md](ledger.md).
+This file tracks every UI problem the owner, the design lead or a code reviewer found during the 1.9 interface redesign, and what became of each one. The coordinator keeps it current: each change is recorded when it is decided and again when it lands. For the full design, see `ui-redesign-proposal.md` on `ui/redesign-proposal`. Decisions are in [decisions.md](decisions.md), and validation receipts are in [ledger.md](ledger.md).
 
 ## How a fix counts as done
 
