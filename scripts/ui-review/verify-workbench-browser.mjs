@@ -444,6 +444,23 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       const outcome = element('[aria-label="Workflow guide outcome"]');
       await shown(outcome, notice);
       await shown(outcome, source);
+      const referenceStep = outcome + ' && [...' + outcome + '.querySelectorAll(":scope > ol > li")].find(row => '
+        + 'row.querySelector("strong")?.textContent === "Find references · wb_probe")';
+      const reference = result.steps.find(step => {
+        const response = step.result?.structuredContent ?? step.result;
+        return response?.members?.some(member => {
+          const payload = member.result?.structuredContent ?? member.result;
+          return Array.isArray(payload?.evidence?.hits);
+        }) || Array.isArray(response?.evidence?.hits);
+      });
+      assert.ok(reference, 'The reviewed guide should retain the native references response');
+      const response = reference.result.structuredContent ?? reference.result;
+      const returned = (response.members ?? [{ result: response }]).flatMap(member =>
+        (member.result?.structuredContent ?? member.result)?.evidence?.hits ?? []);
+      assert.ok(returned.some(hit => hit.citation?.path === source), 'The fictional reference should point to api/probe.rs');
+      await shown('(' + referenceStep + ')', source);
+      assert.equal(await browser.evaluate('(' + referenceStep + ')?.querySelectorAll(":scope > ul > li strong").length >= ' + returned.length), true);
+      publicCase('Find references lists the scoped reference locations from its nested native response', { returned: returned.length, path: source });
       assert.equal(await browser.evaluate(outcome + '?.querySelectorAll(":scope > ol > li").length'), result.steps.length,
         'The visible guide should preserve each scoped native step');
       publicCase('Guide shows the completed step count from the native result', { completed, steps: result.steps.length });

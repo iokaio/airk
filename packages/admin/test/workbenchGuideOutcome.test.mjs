@@ -46,3 +46,20 @@ test('the guide shows completion alone when a step supplies no result rows', () 
   assert.match(text(WorkbenchGuideOutcome({ plan, folder: 'Harbor', result: { executed: true,
     steps: [{ id: 'check', status: 'complete' }] } })), /Completed 1 of 1 guide step\. Check supported actions Completed/);
 });
+
+test('the guide lists nested native textual reference locations and reports incomplete evidence', () => {
+  const plan = { steps: [{ id: 'refs', tool: 'references', args: { name: 'Depth' } }] };
+  const output = (payload) => text(WorkbenchGuideOutcome({ plan, folder: 'Harbor', result: { executed: true,
+    steps: [{ id: 'refs', status: 'complete', result: payload }] } })).replace(/\s+/g, ' ');
+  const scoped = { resolution: 'textual occurrences in verified lexical candidates',
+    evidence: { hits: [{ title: 'Depth', citation: { path: 'survey.rs', start_line: 23 }, text: 'let depth = Depth::zero();' }] },
+    page: { more: true, cursor: 'private-cursor', coverage: { query_complete: false, token_boundary_complete: false } } };
+  assert.match(output({ members: [{ index_id: 'idx_private', outcome: 'complete',
+    result: { structuredContent: scoped } }] }),
+    /1 textual reference location returned · The index may miss identifiers split across indexed text Depth · survey\.rs · line 23 · Harbor let depth = Depth::zero\(\); Partial evidence/);
+  assert.doesNotMatch(output(scoped), /private-cursor|verified lexical candidates/);
+  assert.match(output({ ...scoped, evidence: { hits: [] }, page: { incomplete_reason: 'bounded_native_read' } }),
+    /No textual reference locations returned Partial evidence Some results could not be shown/);
+  assert.match(output({ ...scoped, evidence: { hits: [] }, page: { more: false } }),
+    /Completed · No textual reference locations returned$/);
+});

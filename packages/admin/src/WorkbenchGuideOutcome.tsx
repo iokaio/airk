@@ -4,14 +4,26 @@ import { array, fields, string } from '../../ui/src/workbench/search';
 import { readPlanFacts } from '../../ui/src/workbench/recipes';
 import { evidenceRows } from '../../vscode/src/evidenceRows';
 import { evidencePayload } from '../../vscode/src/workbench/evidenceReads';
-import { projectEvidenceRows } from '../../vscode/src/editorWebview/evidenceDesk';
+import { projectEvidenceRows, referenceReadResult } from '../../vscode/src/editorWebview/evidenceDesk';
 
 export type GuideOutcome = { plan: Record<string, unknown>; result: Record<string, unknown> };
 
 function scopedCounts(result: Record<string, unknown>): string[] {
   const members = array(result.members).map(fields);
-  const responses = members.length ? members.map(member => evidencePayload(member.result) ?? {}) : [result];
+  const responses = members.length ? members.map(member => {
+    const payload = fields(fields(member.result).structuredContent);
+    return Object.keys(payload).length ? payload : evidencePayload(member.result) ?? {};
+  }) : [result];
   return responses.flatMap(response => {
+    const references = referenceReadResult(response);
+    if (references) {
+      const count = array(references.hits).length;
+      const coverage = fields(fields(response.page).coverage);
+      const returned = count === 0 ? 'No textual reference locations returned'
+        : count.toLocaleString() + (count === 1 ? ' textual reference location returned' : ' textual reference locations returned');
+      return [returned, ...(coverage.token_boundary_complete === false
+        ? ['The index may miss identifiers split across indexed text'] : [])];
+    }
     const files = response.files;
     if (typeof files === 'number' && Number.isSafeInteger(files) && files >= 0) {
       return [files.toLocaleString() + (files === 1 ? ' indexed file' : ' indexed files')];
@@ -61,6 +73,7 @@ export function WorkbenchGuideOutcome({ plan, result, folder }: GuideOutcome & {
         {findings.length > 0 && <ul>{findings.map((finding, index) =>
           <li key={index}><strong>{finding.title}</strong>
             {finding.location && <> · {finding.location}</>}
+            {finding.folder && <> · {finding.folder}</>}
             {finding.version && <> · {finding.version}</>}
             {finding.text && <p>{finding.text}</p>}
             {finding.problem && <p>{finding.problem.message} {finding.problem.nextStep}</p>}

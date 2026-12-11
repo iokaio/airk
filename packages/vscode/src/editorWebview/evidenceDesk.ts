@@ -45,6 +45,13 @@ function readiness(result: EvidenceInput): string[] {
     return details;
 }
 
+export function referenceReadResult(value: EvidenceInput): EvidenceInput | undefined {
+    const evidence = fields(value.evidence);
+    if (typeof value.resolution !== 'string' || !Array.isArray(evidence.hits)) return undefined;
+    const page = fields(value.page);
+    return { ...evidence, truncated: evidence.truncated === true || page.more === true || !!string(page.incomplete_reason) };
+}
+
 function limited(value: EvidenceInput): boolean {
     return value.truncated === true || value.partial === true || !!value.cutoff || !!value.continuation_unavailable
         || fields(value.page).truncated === true;
@@ -80,7 +87,8 @@ export function projectEvidenceRows(input: EvidenceInput, name: (index: string) 
         const index = string(member.index_id);
         const folder = index ? name(index) : '';
         const nested = fields(fields(member.result).structuredContent);
-        const result = Object.keys(nested).length ? nested : evidencePayload(member.result) ?? {};
+        const native = Object.keys(nested).length ? nested : evidencePayload(member.result) ?? {};
+        const result = referenceReadResult(native) ?? native;
         const source = fields(result.source);
         const path = string(source.relative_path);
         const publication = vector.find(entry => entry.index_id === index);
