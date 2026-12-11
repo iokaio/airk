@@ -31,6 +31,8 @@ clap.workspace = true
 getrandom.workspace = true
 # No-clobber file capture for `service logs --output-file`; already in the graph.
 tempfile.workspace = true
+# Display retained QA case expiry as a UTC date.
+time.workspace = true
 # Already in the dependency graph through rmcp at this version and feature set
 # (split plan U47 pilot); no new third-party identity.
 schemars = "1.2.2"

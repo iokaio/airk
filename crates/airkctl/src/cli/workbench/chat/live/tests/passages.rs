@@ -1094,6 +1094,106 @@ pub(super) fn trail_fixture() -> Value {
         "comparisons":[],"related_leads":[],"lead_coverage":"complete","next_cursor":null}})
 }
 
+#[cfg(windows)]
+pub(super) fn audit_trail_fixture() -> Value {
+    let mut result = trail_fixture();
+    result["result"]["next_cursor"] = json!("fictional-next-page");
+    let events = result["result"]["events"].as_array_mut().unwrap();
+    events.truncate(1);
+    let row = &mut events[0]["row"];
+    row["schema"] = json!("airk.workbench.trail-event/5");
+    row["witness"]["kind"] = json!("workbench_host");
+    row["status"] = json!("observed");
+    row["event"] = json!({"kind":"agent_decision","decision_id":"de".repeat(16),"decision":{
+        "stage":"prompt","text":"May I read the settlement schedule?","choices":["allow","deny"],"labels":null
+    }});
+    result["result"]["unavailable"] = json!([]);
+    result["result"]["gaps"] = json!([]);
+    result
+}
+
+#[test]
+fn record_action_guides_invalid_input_to_named_tasks() {
+    let temp = tempfile::tempdir().unwrap();
+    let cursor = WorkbenchTurnCursor {
+        owner_id: Incarnation::from_bytes([1; 16]),
+        conversation_id: Incarnation::from_bytes([2; 16]),
+        click_id: Incarnation::from_bytes([3; 16]),
+        sequence: 1,
+    };
+    let mut chat = console_with_active_turn(temp.path(), &cursor, Incarnation::from_bytes([4; 16]));
+    let mut stdin = std::io::empty();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut io = Io {
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        read_attempt: None,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Json,
+        io: &mut io,
+    };
+    for line in [
+        "/record-action",
+        "/record-action {",
+        r#"/record-action {"action":"recipe","action":"export"}"#,
+    ] {
+        let error = chat
+            .line(&mut cx, line.into(), |_| unreachable!())
+            .unwrap_err();
+        assert_eq!(
+            error.message,
+            "Open /records to browse saved work or /transfer to preview an import or export."
+        );
+    }
+    assert!(chat.retained_result.is_none());
+}
+
+#[test]
+fn exact_record_compatibility_results_name_the_item_and_keep_the_receipt() {
+    use airk_core::workbench_records::transfer::owner::Request;
+    let request: Request = serde_json::from_value(json!({
+        "action": "recipe", "scope": { "index_id": INDEX, "roots": ["src_33333333333333333333333333333333"] },
+        "request": { "operation": "save_query", "id": SESSION, "recipe": {
+            "title": "Settlement exceptions", "capture": "full_text", "inputs": { "query": "settlement", "mode": "lexical" }
+        } }
+    })).unwrap();
+    let native = json!({"status":"saved","id":SESSION,"saved_at_ms":1792224000000u64,
+        "retention":{"mode":"days_90","expires_at_ms":1800000000000u64},"capture":"full_text"});
+    let summary = views::record_operation(&request, &native);
+    let mut stdin = std::io::empty();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut io = Io {
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        read_attempt: None,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Json,
+        io: &mut io,
+    };
+    let mut retained = None;
+    super::super::show_value(&mut cx, &mut retained, &native, &summary).unwrap();
+    assert_eq!(retained, Some(native.clone()));
+    assert_eq!(serde_json::from_slice::<Value>(&stdout).unwrap(), native);
+    let visible = String::from_utf8(stderr).unwrap();
+    for text in [
+        "Saved search · Settlement exceptions",
+        "Retention: 90 days",
+        "Expires: 2027-01-15 (UTC)",
+        "Open /records",
+    ] {
+        assert!(visible.contains(text), "{text} missing from {visible}");
+    }
+    assert!(!visible.contains(SESSION));
+}
+
 #[tokio::test]
 async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()> {
     const NEXT: &str = "native-trail-cursor";
@@ -1118,7 +1218,13 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
                     assert!(matches!(selection, ToolSelection::Window { window_id, .. }
                         if window_id == Incarnation::from_bytes([2; 16])));
                     let body = match (tool.as_str(), arguments.get("session")) {
-                        ("trail_query", Some(value)) if value == SESSION => trail_fixture(),
+                        ("trail_query", Some(value)) if value == SESSION => {
+                            let mut result = trail_fixture();
+                            if arguments["cursor"].is_null() {
+                                result["result"]["next_cursor"] = json!(NEXT);
+                            }
+                            result
+                        }
                         _ => panic!("Unexpected retained trail read: {tool}: {arguments:?}"),
                     };
                     reads.push((tool, arguments));
@@ -1133,12 +1239,16 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
             let result = json!({"isError":false,"structuredContent":body});
             write_message(&mut stream, &ControlResponse::ToolResult { result }, wait).await?;
         }
-        assert_eq!(reads.len(), 2);
+        assert_eq!(reads.len(), 3);
         for (_, args) in &reads {
             assert_eq!(args["capture"], "full_text");
         }
         assert_eq!(reads[0].1["cursor"], Value::Null);
         assert_eq!(reads[1].1["cursor"], NEXT);
+        assert_eq!(
+            reads[2].1, reads[1].1,
+            "exact scripted retrieval remains available"
+        );
         Ok::<_, anyhow::Error>(())
     };
     let client = tokio::task::spawn_blocking(move || {
@@ -1177,18 +1287,34 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
                 .message
                 .contains("Open a saved activity record in Records")
         );
-        for command in [
-            format!("/trail {SESSION}"),
+        chat.line(&mut cx, format!("/trail {SESSION}"), |_| unreachable!())
+            .unwrap();
+        assert_eq!(
+            Panels::trail(String::new(), chat.trail_query.is_some()).choices[0].command,
+            "/trail more"
+        );
+        chat.line(&mut cx, "/trail more".into(), |_| unreachable!())
+            .unwrap();
+        let exhausted = chat
+            .line(&mut cx, "/trail more".into(), |_| unreachable!())
+            .unwrap_err();
+        assert!(exhausted.message.contains("There is no next page"));
+        chat.line(
+            &mut cx,
             format!("/trail {SESSION} {NEXT}"),
-        ] {
-            chat.line(&mut cx, command, |_| unreachable!()).unwrap();
-        }
+            |_| unreachable!(),
+        )
+        .unwrap();
         let results: Vec<Value> = String::from_utf8(stdout)
             .unwrap()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        assert_eq!(results.len(), 2);
+        assert_eq!(results.len(), 3);
+        assert_eq!(
+            results[0]["structuredContent"]["result"]["next_cursor"],
+            NEXT
+        );
         assert_eq!(
             results[0]["structuredContent"]["result"]["session_id"],
             SESSION
@@ -1206,7 +1332,12 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
         assert!(summary.contains("Event 3 · Command timed out"));
         assert!(summary.contains("Event 5 withheld · the recording has expired"));
         assert!(summary.contains("Affected items: 2. Individual details were not recorded."));
-        assert!(!summary.contains(SESSION) && !summary.contains(&"55".repeat(16)));
+        assert!(summary.contains("Load more recorded activity with /trail more."));
+        assert!(
+            !summary.contains(NEXT)
+                && !summary.contains(SESSION)
+                && !summary.contains(&"55".repeat(16))
+        );
         drop(chat);
     });
     let (server, client) = tokio::join!(server, client);
@@ -1564,6 +1695,16 @@ fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
         assert_eq!(&lines[1].text, "Recorded tool activity");
         assert_eq!(&lines[2].text, "No recorded activity");
     }
+    let continuation = activity.request("more").unwrap().unwrap();
+    assert_eq!(continuation.cursor.as_deref(), Some("following-page"));
+    assert_eq!(continuation.recording_index.unwrap().to_string(), INDEX);
+    let request = serde_json::to_value(&continuation).unwrap();
+    assert_eq!(request["session"], json!(owner));
+    assert_eq!(request["capture"], "outline");
+    let panels = activity.panels();
+    assert_eq!(panels.choices[0].label, "Load more");
+    assert_eq!(panels.choices[0].command, "/turn-activity more");
+    assert!(!panels.summary().contains("following-page"));
     let publication =
         observation(Change::None)["ranking"][0]["origin"]["publication"]["token"].clone();
     let row = json!({"schema":"airk.workbench.trail-event/1","id":packet_id,"index_id":INDEX,
@@ -1599,6 +1740,33 @@ fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
         assert!(witnessed[0].text.contains("api/relationship.ts"));
         assert_eq!(witnessed[0].could_not_verify, badge);
     }
+    let decision_id = "ab".repeat(16);
+    let mut prompt = row.clone();
+    prompt["schema"] = json!("airk.workbench.trail-event/5");
+    prompt["publication"] = Value::Null;
+    prompt["gaps"] = json!([{"kind":"revision_unavailable","count":null}]);
+    prompt["witness"] =
+        json!({"kind":"workbench_host","client":"codex","observation_id":packet_id});
+    prompt["event"] = json!({"kind":"agent_decision","decision_id":decision_id,
+        "decision":{"stage":"prompt","text":null,"choices":["allow","deny"],"labels":null}});
+    let mut answer = prompt.clone();
+    answer["sequence"] = json!(2);
+    answer["id"] = json!(conversation);
+    answer["witness"]["observation_id"] = json!(conversation);
+    answer["event"]["decision"] =
+        json!({"stage":"resolved","answer":"allow","outcome":"unresolved"});
+    page["events"] = json!([
+        {"row":prompt,"disclosed_capture":"outline","withheld_text":false},
+        {"row":answer,"disclosed_capture":"outline","withheld_text":false}
+    ]);
+    activity
+        .project(&serde_json::from_value(page).unwrap())
+        .unwrap();
+    let shown = activity.panels().summary();
+    assert!(shown.contains("Permission requested · Allow / Deny"));
+    assert!(shown.contains("Permission decision · Allow · Delivery could not be confirmed"));
+    assert!(!shown.contains(&decision_id));
+    assert!(activity.request("more").is_err());
     for (field, value) in [
         ("owner_id", json!(packet_id)),
         ("click_id", json!(owner)),

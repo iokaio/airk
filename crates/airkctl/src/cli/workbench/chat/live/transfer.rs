@@ -111,6 +111,8 @@ struct ExportReceipt {
 #[derive(Deserialize)]
 struct ExportManifest {
     omissions: Vec<OmittedItem>,
+    #[serde(default)]
+    entries: Vec<airk_core::workbench_records::transfer::Entry>,
 }
 
 #[derive(Deserialize)]
@@ -285,10 +287,24 @@ impl ImportReport {
 }
 
 impl ExportReceipt {
-    fn summary(&self, title: &str, file: &std::path::Path) -> String {
-        let mut summary = format!(
-            "Record bundle saved to {}.\nExported record · {title}\nOmissions: {}\nReferences outside this bundle: {}",
-            file.display(),
+    fn summary(&self, title: Option<&str>, file: &std::path::Path) -> String {
+        let mut summary = format!("Record bundle saved to {}.", file.display());
+        if let Some(title) = title {
+            let _ = write!(summary, "\nExported record · {title}");
+        } else if let Some(manifest) = &self.manifest {
+            let _ = write!(summary, "\nRecords included: {}", manifest.entries.len());
+            for (index, entry) in manifest.entries.iter().enumerate() {
+                let _ = write!(
+                    summary,
+                    "\nRecord {} · {} · Included in the bundle",
+                    index + 1,
+                    class_label(entry.class)
+                );
+            }
+        }
+        let _ = write!(
+            summary,
+            "\nOmissions: {}\nReferences outside this bundle: {}",
             self.omitted_count,
             self.unbundled_references.len()
         );
@@ -333,6 +349,114 @@ impl ExportReceipt {
     }
 }
 
+impl ExportPreview {
+    fn summary(&self) -> String {
+        let mut summary = format!("Records eligible for export: {}", self.items.len());
+        for (n, row) in self.items.iter().enumerate() {
+            let _ = write!(summary, "\n{}. {}", n + 1, row.title);
+            if let Some(owner) = &row.decision_owner {
+                let _ = write!(summary, " · {owner}");
+            }
+            if let Some(omission) = &row.citation_omission {
+                citation_scope(&mut summary, omission);
+            }
+        }
+        summary
+    }
+}
+
+pub(super) fn compatibility_summary(request: &Request, result: &Value) -> Option<String> {
+    let status = result["status"].as_str()?;
+    let summary = match (request, status) {
+        (Request::Export { output, .. }, "exported") => {
+            decode::<ExportReceipt>(result).ok()?.summary(None, output)
+        }
+        (Request::ProjectTransfer { request, .. }, "exported") => {
+            let ProjectTransfer::Export { output, .. } = request.as_ref() else {
+                return None;
+            };
+            decode::<ExportReceipt>(result).ok()?.summary(None, output)
+        }
+        (Request::ProjectTransfer { request, .. }, "previewed") => match request.as_ref() {
+            ProjectTransfer::PreviewExport { .. } => {
+                decode::<ExportPreview>(result).ok()?.summary()
+            }
+            ProjectTransfer::PreviewImport { .. } => decode::<ImportPreview>(result)
+                .ok()?
+                .plan
+                .summary("Review record import", "Eligible to import"),
+            _ => return None,
+        },
+        (Request::ProjectTransfer { request, .. }, "applied")
+            if matches!(request.as_ref(), ProjectTransfer::ApplyImport { .. }) =>
+        {
+            decode::<ImportReceipt>(result)
+                .ok()?
+                .result
+                .summary("Record import completed", "Imported records")
+        }
+        (Request::ReopenImport { .. }, "found") => imported_record(&result["result"]),
+        (Request::ProjectTransfer { request, .. }, "found")
+            if matches!(request.as_ref(), ProjectTransfer::ReopenImport { .. }) =>
+        {
+            imported_record(&result["result"])
+        }
+        _ => return None,
+    };
+    Some(summary)
+}
+
+fn imported_record(record: &Value) -> String {
+    use airk_core::workbench_records::{RecordBody, WorkRecord};
+    let origin = &record["origin"];
+    let mut summary = String::from("Imported record");
+    if let (Some(workspace), Some(index)) = (origin["workspace"].as_str(), origin["index"].as_str())
+    {
+        let _ = write!(summary, "\nSource: {workspace} · {index}");
+    }
+    let body = decode::<WorkRecord>(&record["item"]["payload"])
+        .ok()
+        .map(|record| record.body);
+    match body {
+        Some(RecordBody::SavedQuery { recipe }) => {
+            let _ = write!(summary, "\nSaved search · {}", recipe.title);
+        }
+        Some(RecordBody::ReusableReadPlan { recipe }) => {
+            let _ = write!(summary, "\nWorkflow guide · {}", recipe.title);
+        }
+        Some(RecordBody::Decision {
+            text, decided_by, ..
+        }) => {
+            let _ = write!(summary, "\nDecision by {decided_by}\n{text}");
+        }
+        Some(RecordBody::ReviewNote { text, author, .. }) => {
+            let _ = write!(summary, "\nReview note by {author}\n{text}");
+        }
+        Some(body) => {
+            let _ = write!(summary, "\n{}", class_label(body.class()));
+        }
+        None => summary.push_str("\nIndividual record details could not be displayed."),
+    }
+    if let Ok(citations) = decode::<Vec<ResolvedCitation>>(&record["locators"]) {
+        for (index, citation) in citations.iter().enumerate() {
+            let verified = match citation.resolution {
+                CitationResolution::ExactRevision => "Verified against the indexed version",
+                CitationResolution::MatchingBytes => "Verified by matching contents",
+                CitationResolution::Unresolved { .. } => {
+                    "The citation could not be verified in the selected folders"
+                }
+            };
+            let _ = write!(summary, "\nCitation {} · {verified}", index + 1);
+            if !matches!(citation.resolution, CitationResolution::Unresolved { .. })
+                && let Some(locator) = &citation.locator
+            {
+                let _ = write!(summary, " · {}", location(locator));
+            }
+        }
+    }
+    summary
+}
+
 impl Chat {
     pub(super) fn transfer(&mut self, cx: &mut Context, arg: &str) -> Result<(), ErrorLine> {
         let (action, arg) = arg.split_once(' ').unwrap_or((arg, ""));
@@ -360,16 +484,7 @@ impl Chat {
                 }) {
                     return Err(unavailable());
                 }
-                let mut summary = format!("Records eligible for export: {}", preview.items.len());
-                for (n, row) in preview.items.iter().enumerate() {
-                    let _ = write!(summary, "\n{}. {}", n + 1, row.title);
-                    if let Some(owner) = &row.decision_owner {
-                        let _ = write!(summary, " · {owner}");
-                    }
-                    if let Some(omission) = &row.citation_omission {
-                        citation_scope(&mut summary, omission);
-                    }
-                }
+                let mut summary = preview.summary();
                 if !preview.items.is_empty() {
                     summary.push_str("\nChoose a record number and a new bundle file. For the first record, run /transfer save 1 | records.json.");
                     self.transfer_pending = Some(Pending::Export(preview.items));
@@ -390,7 +505,7 @@ impl Chat {
                     archive_origin: None,
                 })?;
                 let receipt: ExportReceipt = decode(&result)?;
-                let summary = receipt.summary(&row.title, &file);
+                let summary = receipt.summary(Some(&row.title), &file);
                 self.transfer_pending = None;
                 show_value(cx, &mut self.retained_result, &result, &summary)
             }
@@ -539,6 +654,27 @@ mod tests {
             assert!(summary.contains(row), "{row} missing from {summary}");
         }
         assert!(!summary.contains("identity_conflict"));
+    }
+
+    #[test]
+    fn exact_project_import_displays_the_same_review_as_transfer() {
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "action":"project_transfer",
+            "scope":{
+                "project":"prj_11111111111111111111111111111111",
+                "selection":{
+                    "namespace":"11".repeat(16),"expected_catalog_revision":1,
+                    "project_ids":["prj_11111111111111111111111111111111"],"index_ids":[]
+                }
+            },
+            "request":{"operation":"preview_import","input":"settlement.json","classes":["saved_query"]}
+        })).unwrap();
+        let receipt = serde_json::json!({"status":"previewed","review":"22".repeat(16),
+            "plan":{"items":[{"outcome":"imported","class":"saved_query"},{"outcome":"expired","class":"saved_query"}]}});
+        let summary = compatibility_summary(&request, &receipt).unwrap();
+        assert!(summary.contains("Record 1 · Saved search · Eligible to import"));
+        assert!(summary.contains("Record 2 · Saved search · Retention expired"));
+        assert!(!summary.contains(&"22".repeat(16)));
     }
 
     #[test]

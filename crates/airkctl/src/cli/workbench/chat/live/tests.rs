@@ -169,6 +169,22 @@ fn console_records_disclose_continuations_without_printing_cursors() {
     assert!(!shown.contains(cursor) && !shown.contains(&"cd".repeat(16)));
 }
 
+#[test]
+fn case_retention_shows_the_date_and_named_policies() {
+    use airk_core::workbench_records::{Retention, RetentionMode};
+    assert_eq!(
+        cases::retention_summary(RetentionMode::UntilRemoved.stamp(1).unwrap()),
+        "Retention: Until removed"
+    );
+    assert_eq!(
+        cases::retention_summary(Retention {
+            mode: RetentionMode::Days90,
+            expires_at_ms: Some(1_800_000_000_000),
+        }),
+        "Retention: 90 days\nExpires: 2027-01-15 (UTC)"
+    );
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "Requires a dedicated visible console for the approved UI capture"]
@@ -183,6 +199,10 @@ fn capture_windowed_console_results() {
         0
     );
     let mut terminal = Terminal::open().unwrap();
+    if std::env::var_os("AIRK_HOST_REVIEW_AUDIT").is_some() {
+        capture_console_audit(&mut terminal);
+        return;
+    }
     if std::env::var_os("AIRK_WORKBENCH_PLAIN").is_some() {
         let preview = passages::preview_fixture();
         let screen = Screen::new(
@@ -248,6 +268,82 @@ fn capture_windowed_console_results() {
             Screen::new(title, scope, title, body)
         };
         terminal.paint(&screen, command, 0).unwrap();
+        match terminal.read().unwrap() {
+            Some(Input::Command) => page = (page + 1) % screens.len(),
+            Some(Input::Quit) => return,
+            _ => {}
+        }
+    }
+}
+
+#[cfg(windows)]
+fn capture_console_audit(terminal: &mut Terminal) {
+    use airk_core::workbench_records::{
+        CaseAvailability, ProjectDispositionOutcome, RetentionMode, transfer::owner::Request,
+    };
+    use serde_json::json;
+    let address = witnessed_run_fixture().1;
+    let accepted: ProjectDispositionOutcome = serde_json::from_value(json!({
+        "status":"case_accepted","id":address,"run_id":address,"case_id":"ab".repeat(32),"saved_at_ms":1792224000000u64,
+        "retention":{"mode":"days_90","expires_at_ms":1800000000000u64},
+        "evidence":{"class":"selected_evidence","id":address,"locator":null}
+    })).unwrap();
+    let reopened = ProjectDispositionOutcome::CaseFound {
+        id: address,
+        recorded_by: "Morgan Lee".into(),
+        saved_at_ms: 1,
+        retention: RetentionMode::UntilRemoved.stamp(1).unwrap(),
+        evidence_id: address,
+        availability: CaseAvailability::Qualified,
+        fixture_status: None,
+    };
+    let trail = passages::audit_trail_fixture();
+    let trail = Panels::trail(views::read_summary("trail_query", &trail).unwrap(), true);
+    let request: Request = serde_json::from_value(json!({
+        "action": "recipe", "scope": { "index_id": "idx_22222222222222222222222222222222", "roots": ["src_33333333333333333333333333333333"] },
+        "request": {"operation":"save_query","id":address,"recipe":{
+            "title":"Settlement exceptions","capture":"full_text","inputs":{"query":"settlement","mode":"lexical"}
+        }}
+    })).unwrap();
+    let saved = views::record_operation(
+        &request,
+        &json!({
+            "status":"saved","id":address,"saved_at_ms":1792224000000u64,
+            "retention":{"mode":"days_90","expires_at_ms":1800000000000u64},"capture":"full_text"
+        }),
+    );
+    let normal = |title, body| Panels {
+        label: title,
+        body,
+        ..Default::default()
+    };
+    let screens = [
+        (
+            "Case decision",
+            normal("Case decision", cases::decision_summary(&accepted)),
+        ),
+        (
+            "Case decision",
+            normal("Case decision", cases::decision_summary(&reopened)),
+        ),
+        ("Run activity", trail),
+        (
+            "Records",
+            normal("Choose a record task", RECORD_OWNER_GUIDANCE.into()),
+        ),
+        ("Records", normal("Saved records", saved)),
+    ];
+    let mut page = 0;
+    loop {
+        let (view, panel) = &screens[page];
+        let body = panel.list(0);
+        terminal
+            .paint(
+                &panel.screen(view, "Coastal Atlas · Codex", &body, 0),
+                "",
+                0,
+            )
+            .unwrap();
         match terminal.read().unwrap() {
             Some(Input::Command) => page = (page + 1) % screens.len(),
             Some(Input::Quit) => return,
@@ -532,6 +628,7 @@ fn console_with_active_turn(
         pending: BTreeMap::new(),
         permission_menu: Vec::new(),
         record_query: None,
+        trail_query: None,
         record_addresses: Vec::new(),
         transfer_pending: None,
         children: BTreeMap::new(),

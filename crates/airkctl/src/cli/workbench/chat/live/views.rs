@@ -141,18 +141,206 @@ pub(super) fn scoring(status: &super::ScoringStatus) -> String {
     )
 }
 
-pub(super) fn record_operation(result: &serde_json::Value) -> &'static str {
-    match result.get("status").and_then(serde_json::Value::as_str) {
-        Some("saved") => "Record saved.",
-        Some("found") => "Saved record found.",
-        Some("removed") => "Record removed.",
-        Some("exported") => "Record bundle exported.",
-        Some("prepared" | "preview" | "previewed") => "Record review prepared.",
-        Some("applied") => "Reviewed change applied.",
-        Some("recording_off") => "Recording is off. No record was saved.",
-        Some("missing") => "The saved record is unavailable.",
-        Some("expired") => "The saved record has expired.",
-        _ => "The record operation returned a result. Export it to inspect the complete receipt.",
+pub(super) fn record_operation(
+    request: &airk_core::workbench_records::transfer::owner::Request,
+    result: &serde_json::Value,
+) -> String {
+    use airk_core::workbench_records::{
+        RecipeMutation, Retention, reads::WorkReadClass, transfer::owner::Request,
+    };
+    if let Some(summary) = super::transfer::compatibility_summary(request, result) {
+        return summary;
+    }
+    let status = result["status"].as_str();
+    if matches!(status, Some("recording_off" | "missing" | "expired")) {
+        return match status {
+            Some("recording_off") => "Recording is off. No record was saved.",
+            Some("missing") => {
+                "The saved record is unavailable. Open /records to see what is retained."
+            }
+            _ => "The saved record has expired. Open /records to see what is retained.",
+        }
+        .into();
+    }
+    let saved = match (request, status) {
+        (
+            Request::Recipe {
+                request: RecipeMutation::SaveQuery { recipe, .. },
+                ..
+            },
+            Some("saved"),
+        ) => Some(format!("Saved search · {}", recipe.title)),
+        (
+            Request::Recipe {
+                request: RecipeMutation::SaveReadPlan { recipe, .. },
+                ..
+            },
+            Some("saved"),
+        ) => Some(format!("Workflow guide saved · {}", recipe.title)),
+        (Request::SaveReport { input, .. }, Some("saved")) => {
+            Some(format!("Change report saved from {}", input.display()))
+        }
+        _ => None,
+    };
+    if let Some(mut summary) = saved {
+        if let Ok(retention) = serde_json::from_value::<Retention>(result["retention"].clone()) {
+            let _ = write!(summary, "\n{}", super::cases::retention_summary(retention));
+        }
+        summary.push_str("\nOpen /records to find the saved item.");
+        return summary;
+    }
+    match (request, status) {
+        (
+            Request::Recipe {
+                request: RecipeMutation::PreviewRemoval { class, .. },
+                ..
+            },
+            Some("previewed"),
+        ) => format!(
+            "Review removal · {}\n{}\nThe record is still saved.",
+            WorkReadClass::of(*class).map_or("Saved item", record_class),
+            result["preview"]["title"]
+                .as_str()
+                .unwrap_or("Title unavailable")
+        ),
+        (
+            Request::Recipe {
+                request: RecipeMutation::Remove { class, .. },
+                ..
+            },
+            Some("removed"),
+        ) => format!(
+            "{} removed. Open /records to see the remaining saved items.",
+            WorkReadClass::of(*class).map_or("Saved item", record_class)
+        ),
+        (Request::RemoveImport { .. }, Some("removed")) => {
+            "Imported record removed. Open /records to see what remains.".into()
+        }
+        (Request::PreviewTrailRemoval { .. }, Some("previewed")) => format!(
+            "Review removal of a recorded session\n{}\nIndividual event details were not included in the review.",
+            result["plan"]["event_count"].as_u64().map_or_else(
+                || "Recorded event count unavailable".into(),
+                |count| format!("Recorded events in the session: {count}")
+            )
+        ),
+        (Request::ApplyTrailRemoval { .. }, Some("applied")) => {
+            result["removed"].as_u64().map_or_else(
+                || "Recorded session removal completed.".into(),
+                |count| format!("Recorded session removal completed. Events removed: {count}"),
+            )
+        }
+        (Request::ReopenReport { .. }, Some("found")) => {
+            use airk_core::workbench_records::WorkRecord;
+            let mut summary = String::from("Saved change report");
+            if let Ok(record) =
+                serde_json::from_value::<WorkRecord>(result["result"]["report"].clone())
+                && let Some(questions) = record.body.report_questions()
+            {
+                for (label, statements) in [
+                    "Requested changes",
+                    "Decision owners",
+                    "Reasons",
+                    "Changes made",
+                    "Evidence",
+                    "Remaining work",
+                ]
+                .into_iter()
+                .zip(questions)
+                {
+                    for statement in statements {
+                        let _ = write!(summary, "\n{label} · {}", statement.text);
+                    }
+                }
+                let _ = write!(
+                    summary,
+                    "\n{}",
+                    super::cases::retention_summary(record.retention)
+                );
+            } else {
+                summary.push_str("\nThe individual report details could not be displayed.");
+            }
+            summary
+        }
+        (Request::TrailSessions { .. }, _) if result["sessions"].is_array() => {
+            let count = result["sessions"].as_array().map_or(0, Vec::len);
+            let mut summary = format!("Recorded sessions loaded: {count}");
+            if count > 0 {
+                summary.push_str("\nThis list did not supply session names or dates. Open /activity to inspect recordings.");
+            }
+            if !result["next_after"].is_null() {
+                summary.push_str("\nMore recorded sessions are available.");
+            }
+            if result["scan_limited"] == true {
+                summary.push_str("\nThe recording scan was limited.");
+            }
+            summary
+        }
+        (Request::ProjectDisposition { .. }, _) => disposition_operation(result),
+        _ => "Open /records to inspect saved work or /transfer to review a bundle.".into(),
+    }
+}
+
+fn disposition_operation(result: &serde_json::Value) -> String {
+    use airk_core::workbench_records::ProjectDispositionOutcome as Outcome;
+    match serde_json::from_value(result.clone()) {
+        Ok(Outcome::Saved {
+            retention,
+            evidence_omitted,
+            ..
+        }) => format!(
+            "Decision saved\n{}\n{}Open /records to review it.",
+            super::cases::retention_summary(retention),
+            if evidence_omitted {
+                "Some evidence was withheld. "
+            } else {
+                ""
+            }
+        ),
+        Ok(Outcome::Found {
+            author,
+            disposition,
+            retention,
+            citations,
+            ..
+        }) => {
+            use airk_core::workbench_records::Disposition;
+            use airk_core::workbench_records::DispositionCitation;
+            let action = match disposition {
+                Disposition::RequestOwnerApproval => "Request owner approval",
+                Disposition::OfferPatch => "Offer patch",
+                Disposition::HoldSignOff => "Hold sign-off",
+                Disposition::AcceptWording => "Accept wording",
+            };
+            let mut summary = format!(
+                "Saved decision · {author}\nDecision: {action}\n{}",
+                super::cases::retention_summary(retention)
+            );
+            for citation in citations {
+                match citation {
+                    DispositionCitation::Available { locator, .. } => {
+                        let _ = write!(summary, "\nCitation · {}", retained_location(&locator));
+                    }
+                    DispositionCitation::Unavailable { .. } => {
+                        summary.push_str("\nA retained citation is unavailable.")
+                    }
+                }
+            }
+            summary
+        }
+        Ok(Outcome::NoteDetail { text, .. }) => format!("Saved note\n{text}"),
+        Ok(Outcome::EvidenceDetail {
+            locator, excerpt, ..
+        }) => format!(
+            "Retained evidence · {}\n{}",
+            retained_location(&locator),
+            excerpt
+                .as_deref()
+                .unwrap_or("The recorded excerpt is unavailable.")
+        ),
+        Ok(outcome) => super::cases::decision_summary(&outcome),
+        Err(_) => {
+            "The decision could not be displayed. Open /records to inspect saved work.".into()
+        }
     }
 }
 
@@ -414,7 +602,7 @@ pub(super) fn read_summary(
                         }
                     }
                     if page.next_cursor.is_some() {
-                        text.push_str("\nMore activity is available.");
+                        text.push_str("\nLoad more recorded activity with /trail more.");
                     }
                 }
                 TrailQueryOutcome::Refused(reason) => return Err(record_read_refusal(reason)),
@@ -429,9 +617,7 @@ pub(super) fn read_summary(
 fn trail_event(event: &airk_core::workbench_records::Observation) -> String {
     use airk_core::{
         agent_assist::receipt::{Completion, Termination},
-        workbench_records::{
-            Action, AgentDecisionStage, AssertionOutcome, McpOutcome, Observation::*,
-        },
+        workbench_records::{Action, AssertionOutcome, McpOutcome, Observation::*},
     };
     match event {
         CommandLaunch { command_text, .. } => format!(
@@ -535,30 +721,59 @@ fn trail_event(event: &airk_core::workbench_records::Observation) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        AgentDecision(decision) => match &decision.decision {
-            AgentDecisionStage::Prompt { text, .. } => format!(
-                "Permission requested · {}",
-                text.as_deref().unwrap_or("Request text is unavailable.")
-            ),
-            AgentDecisionStage::Resolved { answer, outcome } => match answer {
-                Some(choice) => format!("Permission decision · {}", choice.label()),
-                None if *outcome
-                    == airk_core::workbench_records::WorkbenchPermissionResolution::Expired =>
-                {
-                    "Permission request expired".into()
-                }
-                None => "No permission decision was recorded".into(),
-            },
-            AgentDecisionStage::Feedback { reason, message } => {
-                format!(
-                    "Agent feedback · {}",
-                    message.clone().unwrap_or_else(|| reason.to_string())
-                )
-            }
-        },
+        AgentDecision(decision) => agent_decision_summary(&decision.decision),
         Gap => "Some activity could not be recorded".into(),
         WorkspaceChange(change) => change.summary(None),
         WorkspaceCoverage(coverage) => coverage.summary(),
+    }
+}
+
+pub(super) fn agent_decision_summary(
+    decision: &airk_core::workbench_records::AgentDecisionStage,
+) -> String {
+    use airk_core::workbench_records::{
+        AgentDecisionStage, WorkbenchPermissionResolution as Resolution,
+    };
+    match decision {
+        AgentDecisionStage::Prompt {
+            text,
+            choices,
+            labels,
+        } => {
+            let options = labels
+                .as_ref()
+                .filter(|labels| !labels.is_empty())
+                .map_or_else(
+                    || {
+                        choices
+                            .iter()
+                            .map(|choice| choice.label())
+                            .collect::<Vec<_>>()
+                            .join(" / ")
+                    },
+                    |labels| labels.join(" / "),
+                );
+            match text.as_deref() {
+                Some(text) => format!("Permission requested · {text}"),
+                None if !options.is_empty() => format!("Permission requested · {options}"),
+                None => "Permission requested".into(),
+            }
+        }
+        AgentDecisionStage::Resolved { answer, outcome } => match (answer, outcome) {
+            (Some(choice), Resolution::Answered) => {
+                format!("Permission decision · {}", choice.label())
+            }
+            (Some(choice), _) => format!(
+                "Permission decision · {} · Delivery could not be confirmed",
+                choice.label()
+            ),
+            (None, Resolution::Expired) => "Permission request expired".into(),
+            (None, _) => "No permission decision was recorded".into(),
+        },
+        AgentDecisionStage::Feedback { reason, message } => format!(
+            "Agent feedback · {}",
+            message.clone().unwrap_or_else(|| reason.to_string())
+        ),
     }
 }
 
@@ -814,6 +1029,23 @@ fn permission_boundary(outside: Option<bool>) -> &'static str {
 }
 
 impl Panels {
+    pub fn trail(text: String, more: bool) -> Self {
+        Self {
+            label: "Recorded activity",
+            body: text,
+            choices: if more {
+                vec![Choice {
+                    label: "Load more".into(),
+                    detail: "Continue reading this recording.".into(),
+                    command: "/trail more".into(),
+                }]
+            } else {
+                Vec::new()
+            },
+            ..Self::default()
+        }
+    }
+
     pub fn screen<'a>(
         &'a self,
         view: &'a str,

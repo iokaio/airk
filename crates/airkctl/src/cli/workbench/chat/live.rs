@@ -105,8 +105,8 @@ const COMMANDS: &str = concat!(
     "/records more        Open the next page of records\n",
     "/record <number>     Open a record from the displayed page\n",
     "/transfer            Review an export or import of saved records\n",
-    "/turn-activity [cursor]   Read the current turn's recorded outline and agent reply\n",
-    "/trail [session|current] [cursor]  Reopen recorded activity\n",
+    "/turn-activity [more]  Read the current turn's recorded outline and agent reply\n",
+    "/trail [current|more]  Reopen recorded activity or load its next page\n",
     "/clients            List installed client capabilities\n",
     "/skills [agent [install|update|remove|restore skill revision]]   Manage personal AIRK skills\n",
     "/client <adapter>   Select a client for subsequent previews\n",
@@ -259,6 +259,7 @@ struct Chat {
     pending: BTreeMap<Incarnation, WorkbenchOwnerEvent>,
     permission_menu: Vec<(Incarnation, String)>,
     record_query: Option<ProjectWorkList>,
+    trail_query: Option<airk_core::workbench_records::reads::TrailQuery>,
     record_addresses: Vec<(airk_core::index_catalog::IndexId, WorkReadRef)>,
     transfer_pending: Option<transfer::Pending>,
     children: BTreeMap<Incarnation, WorkbenchChildSnapshot>,
@@ -387,6 +388,7 @@ impl Chat {
             pending: BTreeMap::new(),
             permission_menu: Vec::new(),
             record_query: None,
+            trail_query: None,
             record_addresses: Vec::new(),
             transfer_pending: None,
             children: BTreeMap::new(),
@@ -931,6 +933,7 @@ impl Chat {
                                 .turn_activity
                                 .as_ref()
                                 .map_or_else(Panels::default, activity::TurnActivity::panels),
+                            "Trail" => Panels::trail(text.clone(), self.trail_query.is_some()),
                             "Review decision" => self.decision.panels(self.turn_activity.as_ref()),
                             "QA case review" => self.cases.panel(),
                             "Permissions" if permission_list => Panels::permissions(self),
@@ -1598,18 +1601,10 @@ impl Chat {
 
     fn record_owner(&mut self, cx: &mut Context, text: &str) -> Result<(), ErrorLine> {
         use airk_core::{service::ControlMethod, workbench_records::transfer::owner::Request};
-        airk_core::workbench_records::require_unique_json_keys(text.as_bytes()).map_err(|_| {
-            owner_error(
-                "usage",
-                "Use unique keys in the native record operation JSON.",
-            )
-        })?;
-        let mut request: Request = serde_json::from_str(text).map_err(|_| {
-            owner_error(
-                "usage",
-                "Use /record-action with a native record operation JSON object.",
-            )
-        })?;
+        let choose_task = || owner_error("usage", RECORD_OWNER_GUIDANCE);
+        airk_core::workbench_records::require_unique_json_keys(text.as_bytes())
+            .map_err(|_| choose_task())?;
+        let mut request: Request = serde_json::from_str(text).map_err(|_| choose_task())?;
         if let Request::ProjectDisposition {
             request: input,
             window,
@@ -1665,20 +1660,15 @@ impl Chat {
                 "Select the record's index in this console first.",
             ));
         }
-        match self
-            .scope
-            .request(ControlMethod::WorkbenchRecordsOwner { request })?
-        {
+        match self.scope.request(ControlMethod::WorkbenchRecordsOwner {
+            request: request.clone(),
+        })? {
             ControlResponse::WorkbenchRecords { result } => {
+                let summary = views::record_operation(&request, &result);
                 for notice in case::snapshot_notices(&result) {
                     console_write(writeln!(cx.io.stderr, "{}", safe(&notice, false)))?;
                 }
-                show_value(
-                    cx,
-                    &mut self.retained_result,
-                    &result,
-                    views::record_operation(&result),
-                )
+                show_value(cx, &mut self.retained_result, &result, &summary)
             }
             other => Err(crate::service::refusal(&other)),
         }
@@ -2433,6 +2423,9 @@ fn native_arguments(value: impl serde::Serialize) -> Result<Map<String, Value>, 
         _ => Err(owner_error("usage", "Expected native object arguments.")),
     }
 }
+
+const RECORD_OWNER_GUIDANCE: &str =
+    "Open /records to browse saved work or /transfer to preview an import or export.";
 
 fn show_value<T: serde::Serialize>(
     cx: &mut Context,

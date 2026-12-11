@@ -106,6 +106,21 @@ pub(super) fn address(arg: &str) -> Result<(IndexId, WorkbenchId), ErrorLine> {
     ))
 }
 
+pub(super) fn retention_summary(retention: airk_core::workbench_records::Retention) -> String {
+    use airk_core::workbench_records::RetentionMode;
+    let mode = match retention.mode {
+        RetentionMode::Days90 => "90 days",
+        RetentionMode::UntilRemoved => "Until removed",
+    };
+    match retention.expires_at_ms {
+        Some(millis) => match time::OffsetDateTime::from_unix_timestamp((millis / 1_000) as i64) {
+            Ok(expiry) => format!("Retention: {mode}\nExpires: {} (UTC)", expiry.date()),
+            Err(_) => format!("Retention: {mode}\nExpiry date unavailable"),
+        },
+        None => format!("Retention: {mode}"),
+    }
+}
+
 impl Chat {
     pub(super) fn disposition(
         &self,
@@ -316,21 +331,11 @@ impl Chat {
                     availability_label(availability)
                 )
             }
-            Row::CaseFound {
-                recorded_by,
-                retention,
-                availability,
-                ..
-            } => {
-                self.cases.detail="Use /case note to show the saved note.\nUse /case receipt to inspect the linked receipt.".into();
-                format!(
-                    "Saved case decision\nRecorded by {recorded_by}\nRetention: {retention:?}\n{}",
-                    availability_label(availability)
-                )
+            Row::CaseFound { .. } => {
+                self.cases.detail = "Use /case note to show the saved note.\nUse /case receipt to inspect the linked receipt.".into();
+                decision_summary(&result)
             }
-            Row::CaseAccepted { retention, .. } => {
-                format!("Case accepted\nDecision saved\nRetention: {retention:?}")
-            }
+            Row::CaseAccepted { .. } => decision_summary(&result),
             Row::NoteDetail { text, .. } => format!("Saved note\n{text}"),
             other => result_message(other),
         };
@@ -502,6 +507,39 @@ fn availability_label(value: &CaseAvailability) -> String {
         CaseAvailability::Unavailable { reason } => crate::cli::case::detail(*reason).into(),
     }
 }
+pub(super) fn decision_summary(row: &Row) -> String {
+    match row {
+        Row::CaseFound {
+            recorded_by,
+            retention,
+            availability,
+            ..
+        } => format!(
+            "Saved case decision\nRecorded by {recorded_by}\n{}\n{}",
+            retention_summary(*retention),
+            availability_label(availability)
+        ),
+        Row::CaseAccepted { retention, .. } => format!(
+            "Case accepted\nDecision saved\n{}",
+            retention_summary(*retention)
+        ),
+        Row::CaseQualified { .. } => {
+            "The witnessed run meets the case checks. Review it with /case before accepting.".into()
+        }
+        Row::CaseRunDetail {
+            receipt,
+            availability,
+            ..
+        } => format!(
+            "Witnessed run\nBuild: {}\nFixture: {}\n{}",
+            receipt.build.relative_path,
+            receipt.fixture.source_relative_path,
+            availability_label(availability)
+        ),
+        _ => result_message(row),
+    }
+}
+
 fn result_message(row: &Row) -> String {
     match row {
         Row::CaseUnavailable { reason } => crate::cli::case::detail(*reason).into(),
