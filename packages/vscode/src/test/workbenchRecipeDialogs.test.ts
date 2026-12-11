@@ -74,7 +74,7 @@ function dialogFixture(task: string, approve = false, scope: typeof selected = s
                 assert.deepEqual(JSON.parse(argv[4]), {
                     view: 'list', project_id: project, classes: ['saved_query', 'reusable_read_plan'], limit: 32,
                 });
-                const result = { project_id: project, index_id: index, next_cursor: null,
+                const result = { project_id: project, index_id: index, disclosure: 'full_text', next_cursor: null,
                     records: [{ ref, record: { title: 'Settlement exceptions' } }] };
                 return { class: 'success', stdout: JSON.stringify({
                     isError: false, structuredContent: { schema: 'airk.workbench.read-work-list/1', result },
@@ -134,7 +134,7 @@ test('saved record removal requires confirmation and submits only the reviewed s
 test('canceling the saved record destination runs no export write', async () => {
     const f = dialogFixture('Export saved searches and guides');
     await f.run();
-    assert.deepEqual(f.prompts, ['Choose what to export', 'Save AIRK record bundle']);
+    assert.deepEqual(f.prompts, ['Saved searches and workflow guides', 'Choose what to export', 'Save AIRK record bundle']);
     assert.deepEqual(f.ownerWrites, []);
     assert.deepEqual(f.outcomes, []);
 });

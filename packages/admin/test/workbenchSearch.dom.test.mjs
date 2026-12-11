@@ -724,6 +724,13 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   const screen = prepareCalls[0].request.draft.evidence.find(item => item.origin.screen_context)?.origin.screen_context;
   assert.equal(screen.operation, 'review_changes');
   assert.equal(screen.read_scope_id, scopeIdentity);
+  const details = contextRow + '.querySelector(".airk-technical-details")';
+  assert.equal(await browser.evaluate(details + '.open'), false);
+  assert.match(await browser.evaluate(included + '.innerText'), /src\/probe\.rs · Changed/);
+  assert.ok(!(await browser.evaluate(included + '.innerText')).includes('scope_observation'));
+  const exact = prepareCalls[0].request.draft.evidence.find(item => item.origin.screen_context).original_text;
+  assert.match(exact, /"scope_observation"/);
+  await browser.evaluate(details + '.querySelector("summary").click()');
   const trimControl = buttons('Trim excerpt',contextRow)+'[0]';
   await browser.observed(trimControl+' && !'+trimControl+'.disabled');
   await browser.evaluate(trimControl+'.click()');

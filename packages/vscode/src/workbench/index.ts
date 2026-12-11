@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
 import type { WorkReadClass, WorkbenchExportPage } from '../generated/i3';
-import type { Airkctl } from '../airkctl';
+import { errorOf, type Airkctl, type AirkctlState } from '../airkctl/index';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { WorkbenchSearchPanel, type WorkbenchSearchDependencies } from './panel';
 import { chooseWorkbenchExport } from './export';
@@ -141,8 +141,48 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
     });
 }
 
+function launcherRecovery(error: unknown, state: AirkctlState) {
+    const diagnostic = errorOf(error);
+    const service = (message: string) => ({ message, label: 'Open Service and recovery', command: 'airk.management2.service' });
+    if (['window_scope_not_granted', 'scoped_read_unavailable', 'catalog_revision_changed'].includes(diagnostic.code)) {
+        return { message: 'Workbench could not open the selected folders. Choose a current workspace scope.',
+            label: 'Choose folders', command: 'airk.management2.workspace' };
+    }
+    if (diagnostic.code === 'workspace_untrusted' || (state.kind === 'gated' && state.reason === 'workspace_untrusted')) {
+        return { message: 'Workbench needs a trusted workspace to use AIRK Service. Review the trust settings for this workspace.',
+            label: 'Manage Workspace Trust', command: 'airk.manageWorkspaceTrust' };
+    }
+    switch (state.kind) {
+        case 'gated':
+            return { message: 'Native execution is turned off. Review the AIRK native execution setting before opening Workbench again.',
+                label: 'Open AIRK Settings', command: 'workbench.action.openSettings', args: ['@id:airk.runtime.nativeExecution'] };
+        case 'not_installed':
+            return { message: 'AIRK Service is missing. Review its setup instructions before opening Workbench again.',
+                label: 'Open setup instructions', command: 'airk.installationInstructions' };
+        case 'checking':
+            return service('AIRK is still checking the service. Open Service and recovery to see when it is ready.');
+        case 'updating':
+            return service('AIRK Service setup is in progress. Wait for setup to finish, then open Workbench again.');
+        case 'stopped':
+            return service('AIRK Service is stopped. Open Service and recovery to start it.');
+        case 'unverified':
+            return service('AIRK Service could not be verified. Open Service and recovery to review the installation.');
+        case 'incompatible':
+            return service('The installed AIRK Service and this extension are incompatible. Review both versions in Service and recovery.');
+        case 'refused': {
+            const guidance = presentError(state.error, { action: 'opening Workbench', dispatch: 'read' });
+            const delay = guidance.retryAfterSeconds === undefined ? '' : ' Try again after ' + guidance.retryAfterSeconds + ' seconds.';
+            return service(guidance.message + ' ' + guidance.nextStep + delay);
+        }
+        case 'ready':
+            return { message: 'VS Code could not open the AIRK Workbench editor. Reload this window and open Workbench again.',
+                label: 'Reload Window', command: 'workbench.action.reloadWindow' };
+    }
+}
+
 /** VS Code requires a view for an Activity Bar container. Its only action opens the editor. */
-export function registerWorkbenchLauncher(open: () => Promise<void>, output: vscode.OutputChannel): vscode.Disposable {
+export function registerWorkbenchLauncher(open: () => Promise<void>, output: vscode.OutputChannel,
+    serviceState: () => AirkctlState): vscode.Disposable {
     const launcher = vscode.window.createTreeView<vscode.TreeItem>('airk.workbenchLauncher', {
         treeDataProvider: { getChildren: () => [], getTreeItem: item => item },
     });
@@ -150,12 +190,17 @@ export function registerWorkbenchLauncher(open: () => Promise<void>, output: vsc
         if (!launcher.visible) return;
         try {
             await open();
-            if (launcher.visible) await vscode.commands.executeCommand('workbench.action.closeSidebar');
         } catch (error) {
             output.appendLine('AIRK Workbench could not open: ' + (error instanceof Error ? error.message : String(error)));
-            if (await vscode.window.showErrorMessage('AIRK Workbench could not open.', 'Try again') === 'Try again') {
-                await vscode.commands.executeCommand('airk.workbench2.open');
+            const recovery = launcherRecovery(error, serviceState());
+            if (await vscode.window.showErrorMessage('AIRK: ' + recovery.message, recovery.label) === recovery.label) {
+                await vscode.commands.executeCommand(recovery.command, ...('args' in recovery ? recovery.args ?? [] : []));
             }
+            return;
+        }
+        if (launcher.visible) {
+            try { await vscode.commands.executeCommand('workbench.action.closeSidebar'); }
+            catch (error) { output.appendLine('AIRK Workbench sidebar could not close: ' + String(error)); }
         }
     };
     const subscription = launcher.onDidChangeVisibility(event => { if (event.visible) void launch(); });

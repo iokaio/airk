@@ -132,10 +132,14 @@ test('13.5 and 13.7 project a passage from a namespaced Windows index root', asy
 
 class Disposable { constructor(private readonly action: () => void = () => {}) {} dispose() { this.action(); } }
 class Emitter<T> { readonly listeners = new Set<(value: T) => void>(); event = (listener: (value: T) => void) => { this.listeners.add(listener); return new Disposable(() => this.listeners.delete(listener)); }; fire(value: T) { for (const listener of [...this.listeners]) listener(value); } }
-function loadWithVscode(stub: any) {
+function loadWithVscode(stub: any, result?: { show(state: unknown): void }) {
     const loader = Module as unknown as { _load: (name: string, ...args: any[]) => any };
     const original = loader._load;
-    loader._load = function (name: string, ...args: any[]) { return name === 'vscode' ? stub : original.call(this, name, ...args); };
+    loader._load = function (name: string, ...args: any[]) {
+        if (name === 'vscode') return stub;
+        if (result && name === './management/impact/resultPanel') return { HostResultPanel: class { show(state: unknown) { result.show(state); } } };
+        return original.call(this, name, ...args);
+    };
     try {
         delete require.cache[require.resolve('../workbench/index')];
         delete require.cache[require.resolve('../workbench/panel')];
@@ -322,7 +326,8 @@ test('editor recipe paging reads the exact native request and keeps full-text re
             return undefined;
         },
     });
-    const { recipesApi } = loadWithVscode(f.stub);
+    const resultStates: unknown[] = [];
+    const { recipesApi } = loadWithVscode(f.stub, { show: state => resultStates.push(state) });
     const session = {
         hello: { serviceInstance: 'owned-fixture' },
         async control() {
@@ -351,6 +356,7 @@ test('editor recipe paging reads the exact native request and keeps full-text re
     const expected = { view: 'list', project_id: project, classes: ['saved_query', 'reusable_read_plan'], limit: 32 };
     assert.deepEqual(args, [expected, { ...expected, cursor: 'next-page' }, expected]);
     assert.deepEqual(titles, ['Saved searches and workflow guides', 'Saved recipes · page 1', 'Saved recipes · page 2', 'Saved recipes · page 1']);
+    assert.equal(resultStates.length, 3);
 });
 
 test('returning to Workbench republishes the current scoped state', async () => {

@@ -346,6 +346,29 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       assert.match(await browser.evaluate('document.querySelector(".wk-packet-summary").innerText'), /Harbor Code · Billing · Local/);
       assert.ok(!(await browser.evaluate('document.querySelector(".wk-packet-summary").innerText')).includes('Harbor Code · Harbor Code'));
       await capture('outgoing-preview');
+      const screenOrigin = { screen_context: { operation: 'covering_tests', read_scope_id: 'ab'.repeat(32) } };
+      const exactScreenText = JSON.stringify({ arguments: { path: 'api/settlement.ts' }, result: {
+        schema: 'airk.agent.tests/1', target: { path: 'api/settlement.ts' },
+        links: [{ path: 'tests/settlement.test.ts', tests: ['checks the settlement date'] }],
+        catalog_entry: 'fixture-engineering-token',
+      } }, null, 2);
+      const screenItem = { ...excerpt, id: 'covering-tests', label: 'Covering tests', origin: screenOrigin, lines: null,
+        text: exactScreenText, originalText: exactScreenText };
+      const screenAttachment = JSON.stringify({ schema: 'airk.workbench.attachment/1',
+        items: [{ origin: screenOrigin, lines: null, text: exactScreenText }] });
+      await present({ ...composer, items: [screenItem], preview: { ...preview,
+        request: { ...request, attachment_utf8: screenAttachment },
+      } });
+      await browser.observed('document.querySelector(".wk-packet-text")?.innerText.includes("tests/settlement.test.ts")');
+      assert.match(await browser.evaluate('document.querySelector(".wk-packet").innerText'),
+        /From this screen · Covering tests[\s\S]*Covering tests for api\/settlement.ts[\s\S]*checks the settlement date/);
+      assert.ok(!(await browser.evaluate(visible)).includes('fixture-engineering-token'));
+      const disclosure = 'document.querySelector(".wk-packet details")';
+      assert.equal(await browser.evaluate(disclosure + '.open'), false);
+      await capture('outgoing-screen-evidence');
+      await browser.evaluate(disclosure + '.open=true');
+      const technical = await browser.evaluate(disclosure + '.querySelector("pre").textContent');
+      assert.equal(JSON.parse(technical).attachment, screenAttachment, 'The preview retains the exact attachment bytes');
       await present({ ...composer, clients: [{ ...client, editModes: ['automatic'] }], preview });
       await browser.observed(visible + '.includes("Choose an editing level this agent supports")');
       assert.equal(await browser.evaluate('document.getElementById("send").disabled'), true);
