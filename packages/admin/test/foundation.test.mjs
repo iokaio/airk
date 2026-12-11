@@ -36,12 +36,14 @@ test('unknown or scoped diagnostics retain permitted recovery without displaying
   assert.equal(presentError({ code: 'constructor' }).message, 'AIRK couldn’t finish this action.');
   assert.match(presentError({ code: 'unknown_tool' }, { area: 'help' }).message, /Help library/);
   assert.match(presentError({ code: 'unknown_tool' }, { area: 'evidence' }).message, /evidence read/);
+  assert.equal(presentError({ code: 'REQUEST_TIMEOUT' }).nextStep, 'Narrow your search and try again.');
+  assert.equal(presentError({ code: 'RATE_LIMITED' }).nextStep, 'Wait for the current search to finish, then try again.');
   const uncertain = presentError({ code: 'folder_not_readable', retryable: true, retry_after_ms: 250 }, {
     dispatch: 'unknown', action: 'adding the folder', target: 'Field Notes',
   });
   assert.deepEqual(uncertain, {
     title: 'Change could not be confirmed',
-    message: 'AIRK couldn’t confirm what happened to adding the folder for Field Notes.',
+    message: 'The change for Field Notes may already have taken effect.',
     nextStep: 'Check the original request before making another change.',
     checkOriginalRequest: true,
   });
@@ -75,6 +77,11 @@ test('a typed success, pending read and delayed read refusal keep their distinct
   assert.deepEqual(presentResult({ phase: 'success', value: { name: 'Field Notes', jobs: 1 } }, description), {
     phase: 'success', title: 'Field Notes was added', status: 'Indexing is queued.', facts: [{ label: 'Jobs queued', value: 1 }], action,
   });
+  assert.equal(presentResult({ phase: 'accepted', value: { name: 'Field Notes', jobs: 1 } }, description).title, 'Request accepted');
+  assert.equal(presentResult({ phase: 'submitted', value: { name: 'Field Notes', jobs: 1 } }, description).title, 'Request sent');
+  assert.equal(presentResult({ phase: 'error', diagnostic: { code: 'folder_not_readable' } }, {
+    ...description, errorTitle: () => 'AIRK couldn’t read Field Notes',
+  }).title, 'AIRK couldn’t read Field Notes');
   const read = { code: 'registry_busy', retryable: true, retry_after_ms: 3450 };
   assert.match(presentResult({ phase: 'error', diagnostic: read, context: { dispatch: 'read' } }, description).nextStep,
     /Wait at least 4 seconds/);

@@ -66,8 +66,8 @@ export function presentError(diagnostic: NativeDiagnostic, context: ErrorContext
     return {
       title: 'Change could not be confirmed',
       message: context.target
-        ? `AIRK couldn’t confirm what happened to ${action} for ${target}.`
-        : `AIRK couldn’t confirm what happened to ${action}.`,
+        ? `The change for ${target} may already have taken effect.`
+        : 'This change may already have taken effect.',
       nextStep: 'Check the original request before making another change.',
       checkOriginalRequest: true,
     };

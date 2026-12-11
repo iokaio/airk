@@ -13,13 +13,16 @@ export type OutcomeSummary = {
 export type OutcomeView = OutcomeSummary & { phase: 'empty' | 'loading' | 'success' | 'error' };
 export type OutcomeInput<T> =
   | { phase: 'empty' | 'loading' }
-  | { phase: 'success'; value: T }
+  | { phase: 'submitted' | 'accepted' | 'success'; value: T }
   | { phase: 'error'; diagnostic: NativeDiagnostic; context?: ErrorContext };
 export type OutcomeDescription<T> = {
   title: string;
   pending: string;
   empty?: string;
   success(value: T): OutcomeSummary;
+  submitted?(value: T): OutcomeSummary;
+  accepted?(value: T): OutcomeSummary;
+  errorTitle?(diagnostic: NativeDiagnostic): string | undefined;
   recover?(diagnostic: NativeDiagnostic, checkOriginalRequest: boolean): OutcomeAction | undefined;
 };
 
@@ -29,16 +32,25 @@ export function presentResult<T>(input: OutcomeInput<T>, description: OutcomeDes
       return { phase: 'empty', title: description.title, status: description.empty ?? '' };
     case 'loading':
       return { phase: 'loading', title: description.title, status: description.pending };
+    case 'submitted':
+      return { phase: 'success', ...(description.submitted?.(input.value) ?? {
+        title: 'Request sent', status: 'Waiting for the service to confirm it.',
+      }) };
+    case 'accepted':
+      return { phase: 'success', ...(description.accepted?.(input.value) ?? {
+        title: 'Request accepted', status: 'The service accepted the request. Check its progress before continuing.',
+      }) };
     case 'success':
       return { phase: 'success', ...description.success(input.value) };
     case 'error': {
       const error = presentError(input.diagnostic, input.context);
+      const delay = error.retryAfterSeconds;
+      const wait = delay === undefined ? '' : `Wait at least ${delay} ${delay === 1 ? 'second' : 'seconds'} before you try again.`;
       return {
         phase: 'error',
-        title: error.title,
+        title: error.checkOriginalRequest ? error.title : description.errorTitle?.(input.diagnostic) ?? error.title,
         status: error.message,
-        nextStep: error.retryAfterSeconds === undefined ? error.nextStep
-          : `Wait at least ${error.retryAfterSeconds} ${error.retryAfterSeconds === 1 ? 'second' : 'seconds'} before you try again. ${error.nextStep}`,
+        nextStep: !wait ? error.nextStep : error.nextStep.startsWith('Wait ') ? wait : wait + ' ' + error.nextStep,
         action: description.recover?.(input.diagnostic, error.checkOriginalRequest === true),
       };
     }

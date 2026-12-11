@@ -40,7 +40,7 @@ test('the Marketplace description fits its budget and names the 1.9 choices', ()
     for (const client of ['Claude Code', 'Codex', 'GitHub Copilot', 'Grok', 'Antigravity']) {
         assert.ok(description.includes(client), client);
     }
-    assert.match(description, /AIRK or VS Code styling/);
+    assert.match(description, /AIRK Light and Dark palettes/);
     assert.match(description, /Install from VSIX/);
 });
 
