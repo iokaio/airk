@@ -74,6 +74,15 @@ async function execute(request, extension, api, bootstrap) {
                 .map(tab => ({ active: tab.isActive, title: tab.label }));
         case 'editor':
             return editorLocation();
+        case 'fixtureInstallVerification': {
+            const home = process.env.AIRK_TEST_INSTALL_HOME;
+            if (!home || !path.isAbsolute(home) || vscode.env.remoteName || process.platform !== 'win32') {
+                throw Error('The verification control requires the isolated Windows installation fixture');
+            }
+            const { AirkctlVerifier, systemVerifyHost } = require(path.join(extension.extensionPath, 'out', 'airkctl', 'verify.js'));
+            const result = await new AirkctlVerifier({ ...systemVerifyHost(false), home }).verify();
+            return { state: result.state, code: result.code };
+        }
         case 'recordInput': {
             if (typeof request.file !== 'string' || !/^[a-z]+(?:-[a-z0-9]+)*-request\.json$/.test(request.file)) {
                 throw Error('Expected a named Records request in the private suite mailbox');

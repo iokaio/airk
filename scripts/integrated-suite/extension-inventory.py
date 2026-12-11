@@ -22,7 +22,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def archive_payload(file, expected_digest):
+def archive_payload(file, expected_digest, *, predecessor=False):
     if digest(file.read_bytes()) != expected_digest.lower():
         raise ValueError("VSIX SHA-256 differs from the reviewed input")
     with ZipFile(file) as archive:
@@ -30,6 +30,12 @@ def archive_payload(file, expected_digest):
         names = {member.filename for member in members}
         if len(names) != len(members) or len(names) > 15000 or sum(m.file_size for m in members) > 64 * 1024**2:
             raise ValueError("VSIX inventory is duplicated or exceeds the inspection budget")
+        manifest = json.loads(archive.read("extension/package.json"))
+        if (manifest.get("publisher"), manifest.get("name")) != ("iokaio", "airk"):
+            raise ValueError("Unexpected VSIX identity")
+        roster = "expected-vsix-files-1.8.230.txt" if predecessor and manifest["version"] == "1.8.230" else "expected-vsix-files.txt"
+        sealed = {name for name in Path(__file__).with_name(roster).read_text().splitlines()
+                  if name and not name.startswith("#")}
         for member in members:
             packager.safe_name(member.filename)
             mode = member.external_attr >> 16
@@ -37,19 +43,15 @@ def archive_payload(file, expected_digest):
                 raise ValueError(f"VSIX link: {member.filename}")
             with archive.open(member) as stream:
                 reason = packager.native_content(member.filename.removeprefix("extension/"), stream.read(16), mode)
-            if reason:
+            historical_renderer = roster == "expected-vsix-files-1.8.230.txt" and member.filename == "extension/out/workbench/evidenceWebview.js"
+            if reason and not (historical_renderer and reason == "outside the reviewed client file inventory"):
                 raise ValueError(f"VSIX payload {member.filename}: {reason}")
         if names - {"[Content_Types].xml", "extension.vsixmanifest"} != {name for name in names if name.startswith("extension/")}:
             raise ValueError("Unexpected content beside the VSIX extension directory")
         payload = {name.removeprefix("extension/"): archive.read(name) for name in names if name.startswith("extension/")}
-        manifest = json.loads(payload["package.json"])
-        if (manifest.get("publisher"), manifest.get("name")) != ("iokaio", "airk"):
-            raise ValueError("Unexpected VSIX identity")
         update = json.loads(payload["airk-update.json"])
         if update.get("version") != manifest["version"] or update.get("schema") != "airk-extension-update/1":
             raise ValueError("Update inventory identity differs from the VSIX manifest")
-        sealed = {name for name in Path(__file__).with_name("expected-vsix-files.txt").read_text().splitlines()
-                  if name and not name.startswith("#")}
         if set(update["files"]) != sealed:
             raise ValueError(f"Sealed VSIX inventory differs: {sorted(set(update['files']) ^ sealed)}")
         expected = sealed | {
@@ -100,8 +102,9 @@ def main():
     parser.add_argument("vsix", type=Path)
     parser.add_argument("sha256")
     parser.add_argument("--installed", type=Path)
+    parser.add_argument("--predecessor", action="store_true")
     args = parser.parse_args()
-    manifest, payload, vsix_manifest = archive_payload(args.vsix, args.sha256)
+    manifest, payload, vsix_manifest = archive_payload(args.vsix, args.sha256, predecessor=args.predecessor)
     if args.installed:
         compare_installed(args.installed, payload, vsix_manifest)
     # Read the packaged decoder's constant from the verified bytes. Source tags
