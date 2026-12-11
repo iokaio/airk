@@ -479,6 +479,22 @@ test('editor evidence renders task drafts, loading, success, error and closed te
     await browser.observed(area + '.innerText.includes("cannot access Survey guides")');
     assert.ok(!(await browser.evaluate(area + '.innerText')).includes('Try again in'));
     assert.equal(await browser.evaluate('[...' + area + '.querySelectorAll("button")].some(button=>button.textContent==="Retry")'), false);
+    const minimal = { items: [
+      { name: 'sampleTide', file: 0, lines: [5, 7], signature: 'fn sampleTide()' },
+      { name: 'unbound', file: 1, lines: [5, 7] },
+    ], files: [{ path: 'harbor.rs' }], provenance: [] };
+    const showNative = (name, result) => present({ ...initial, evidence: { busy: false, observations: [{ request: { name }, response: {
+      members: [{ index_id: index.id, outcome: 'complete', result: { structuredContent: result } }],
+    } }] } });
+    await showNative('airk_symbols', { minimal });
+    const compact = area + '.querySelector(\'[aria-label="Evidence results"]\')';
+    await browser.observed(compact + '?.innerText.includes("harbor.rs · lines 5–7")');
+    assert.match(await browser.evaluate(compact + '.innerText'), /sampleTide[\s\S]*Survey guides[\s\S]*fn sampleTide\(\)/);
+    assert.doesNotMatch(await browser.evaluate(compact + '.innerText'), /unbound/);
+    await showNative('airk_outline', { read: { status: 'success' }, content: {
+      representation: 'minimal', items: [{ name: 'section', lines: [3, 3] }], files: [{ path: 'outline.rs' }], provenance: [],
+    } });
+    await browser.observed(compact + '?.innerText.includes("outline.rs · line 3")');
   } finally { await browser.close(); }
 });
 

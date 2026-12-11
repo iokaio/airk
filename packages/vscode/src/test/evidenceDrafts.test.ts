@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evidenceTaskRequest } from '../workbench/evidenceReads';
-import { projectEvidenceRows } from '../editorWebview/evidenceDesk';
 
 test('evidence fields produce the existing scoped requests and reject invalid fields', () => {
     const index = 'idx_' + '2'.repeat(32);
@@ -64,20 +63,4 @@ test('following a retained target executes one scoped plan and rejects a handle 
     response.publication_vector.members[0].publication.token = 'moved';
     await controller.run({ type: 'evidence.read', input: { tool: 'airk_search', arguments: {} } });
     assert.deepEqual(state?.followups, []);
-});
-
-test('compact evidence binds actual symbol and outline rows to their returned source files', () => {
-    const index = 'idx_' + '3'.repeat(32);
-    const minimal = { items: [
-        { name: 'sampleTide', file: 0, lines: [5, 7], signature: 'fn sampleTide()' },
-        { name: 'unbound', file: 1, lines: [5, 7] },
-    ], files: [{ path: 'harbor.rs' }], provenance: [] };
-    const members = [{ index_id: index, outcome: 'complete', result: { structuredContent: { minimal } } }];
-    const rows = projectEvidenceRows({ members }, () => 'Harbor');
-    assert.equal(rows.length, 1);
-    assert.deepEqual([rows[0].title, rows[0].folder, rows[0].location, rows[0].text],
-        ['sampleTide', 'Harbor', 'harbor.rs · lines 5–7', 'fn sampleTide()']);
-    const outline = { read: { status: 'success' }, content: { representation: 'minimal',
-        items: [{ name: 'sampleTide', lines: [5, 7] }], files: [{ path: 'harbor.rs' }], provenance: [] } };
-    assert.equal(projectEvidenceRows(outline, () => 'Harbor')[0].location, 'harbor.rs · lines 5–7');
 });
