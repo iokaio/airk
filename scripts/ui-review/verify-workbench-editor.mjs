@@ -9,6 +9,8 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJob.mjs';
 import helpers from '../editor-ui.cjs';
+import { seedSweepFiles } from './workbench-browser-control-sweep.mjs';
+import { verifyEditorControls } from './workbench-editor-control-sweep.mjs';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const q = JSON.stringify;
@@ -41,6 +43,9 @@ export async function run({ entry, project, client, control, folder }) {
     assert.equal(await sha256(peer), process.env.AIRK_VERIFY_OWNER_SHA256);
     assert.equal(await sha256(process.env.AIRK_VERIFY_RUNNER), process.env.AIRK_VERIFY_RUNNER_SHA256);
   }
+  const modes = new Set((process.env.AIRK_WORKBENCH_SWEEP ?? '').split(',').filter(Boolean));
+  for (const mode of modes) assert.ok(['navigation', 'search', 'tree', 'recipes', 'evidence'].includes(mode));
+  const seeded = modes.has('tree') || modes.has('evidence') ? await seedSweepFiles({ client, control, folder, project }) : undefined;
   const executable = await realpath(process.env.AIRK_VERIFY_CODE);
   const batch = await mkdtemp(join(scratch, 'workbench-editor-'));
   const profile = join(batch, 'userdata');
@@ -95,8 +100,8 @@ export async function run({ entry, project, client, control, folder }) {
     '--remote-debugging-address=127.0.0.1', folder];
   const jobObservation = {};
   const job = launchWindowsBrowserJob(executable, args, jobObservation);
-  const checks = [];
-  const deadline = Date.now() + 90000;
+  const checks = seeded ? [{ control: 'Queue private indexed source pages', ...seeded }] : [];
+  const deadline = Date.now() + (modes.size ? 240000 : 90000);
   const { until } = helpers;
   let ui, error;
   let step = 'Open private Code';
@@ -108,7 +113,7 @@ export async function run({ entry, project, client, control, folder }) {
     const port = Number(endpoint.split(/\r?\n/)[0]);
     assert.ok(Number.isSafeInteger(port) && port > 0 && port <= 65535);
     ui = await helpers.editorUi(port, deadline);
-    const panel = '!!document.querySelector(".wk-shell")';
+    const panel = 'document.title === "AIRK Workbench" && !!document.querySelector(".wk-shell")';
     const observe = async expression => (await ui.document(panel, expression))?.value;
     const visible = (expression, label) => until(() => observe(expression), label, 15000);
     const click = target => ui.dispatch(panel, '!!(' + target + ') && !(' + target + ').disabled',
@@ -124,6 +129,16 @@ export async function run({ entry, project, client, control, folder }) {
       if (status?.includes('Activation failed')) throw Error(status);
       return status?.includes('Workbench opened');
     }, 'fixture extension activation', 30000);
+    if (modes.size) {
+      const check = async (name, execute) => {
+        step = name;
+        try { await execute(); }
+        catch (cause) { checks.push({ control: name, error: cause.message.slice(0, 1000) }); }
+      };
+      await verifyEditorControls(modes, { ui, observe, click, fill, visible, until, check, receipt: checks });
+      if (checks.some(check => check.error)) throw Error('The Code Workbench control sweep recorded failed operations.');
+      return;
+    }
     const palette = one('button.airk-appearance-toggle[role=switch]');
     step = 'Change the Workbench palette';
     await visible(palette, 'Workbench appearance control');

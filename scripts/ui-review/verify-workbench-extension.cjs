@@ -10,6 +10,7 @@ const { AirkctlSession, MAX_RESPONSE_FRAME_BYTES } = require('./out/airkctl/sess
 const { fixtureFrames } = require('./verify-workbench-fixture-frames.cjs');
 const { AirkctlExplorerHost } = require('./out/airkctl/features/explorerHost.js');
 const { registerWorkbenchVscode } = require('./out/workbench/index.js');
+const { registerManagementVscode } = require('./out/management/index.js');
 
 async function activate(context, phase) {
   phase('Starting private Workbench activation');
@@ -71,8 +72,9 @@ async function activate(context, phase) {
   phase('Read the fixture catalog and select the reviewed project');
   await host.windowScope.readSearchScope();
   await host.windowScope.applySearchScope({ project_ids: [project], index_ids: [] });
-  const workbench = registerWorkbenchVscode(context, host, airkctl, output);
-  context.subscriptions.push(workbench);
+  const management = registerManagementVscode(context, host, airkctl, async () => {}, () => false);
+  const workbench = registerWorkbenchVscode(context, host, airkctl, output, management.focusIndex);
+  context.subscriptions.push(management, workbench);
   await workbench.open();
   phase('Workbench opened');
 }
