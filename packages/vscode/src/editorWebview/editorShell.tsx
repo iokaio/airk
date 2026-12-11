@@ -231,6 +231,9 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
     setHeaderSearch(false);
     if (next === 'Conversation') setTab('Conversation');
   }
+  useLayoutEffect(() => {
+    if (state.navigation) go(state.navigation.destination);
+  }, [state.navigation?.sequence]);
   const tools = <><Controls ids="help openFeedback" /><button onClick={()=>send({type:'tree.refresh'})}>Refresh project tree</button><button onClick={()=>send({type:'impact.open'})}>Open Management Impact</button></>;
   const projectNodes=state.tree?.nodes ?? [];
   const roots:RoleRoot[] = projectNodes.flatMap(project=>(project.children ?? []).flatMap(index=>(index.children ?? [])

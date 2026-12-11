@@ -93,6 +93,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     });
     private disposed = false;
     private generation = 0;
+    private navigationSequence = 0;
     private searchRequest = 0;
     private readonly reviewSnapshots = new Map<string, string>();
     private reviewSnapshotProvider?: vscode.Disposable;
@@ -120,6 +121,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (query) this.state = withQuery(this.state, query);
         this.send();
         if (query) await this.search(query, source);
+    }
+
+    async openDestination(destination: NonNullable<SearchState['navigation']>['destination']): Promise<void> {
+        if (this.disposed) throw new Error('AIRK Workbench is closed.');
+        this.state = { ...this.state, navigation: { destination, sequence: ++this.navigationSequence } };
+        await this.open();
     }
 
     async addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void> {

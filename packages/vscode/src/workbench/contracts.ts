@@ -134,6 +134,7 @@ export interface TreeState {
 }
 export interface ActivityProjection {rows:{id:string;witness:string;summary:string;gaps:string[];revision?:string}[];notices:string[]}
 export interface SearchState {
+    readonly navigation?: { destination: import('../../../ui/src/workbench/shell').Destination; sequence: number };
     readonly turnActivity?: {click:string; version:number; page?:ActivityProjection; notice?:string};
     readonly tree?: TreeState;
     readonly reviewProjects?: readonly ReviewProject[];

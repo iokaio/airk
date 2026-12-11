@@ -135,6 +135,14 @@ test('editor connection keeps the title and navigation before the host sends sta
     await browser.evaluate(nav + '.querySelector(\'[aria-current="page"]\').click()');
     assert.equal(await browser.evaluate('posts.filter(message => message.type === "ready").length'), 2);
     await capture('connecting');
+    const state = { ...initialState(), navigation: { destination: 'Evidence desk', sequence: 1 } };
+    const update = () => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
+      JSON.stringify({ type: 'state', state }) + '})); true');
+    await update();
+    await browser.observed(nav + '?.querySelector(\'[aria-current="page"]\')?.textContent === "Evidence desk"');
+    await browser.evaluate('[...' + nav + '.querySelectorAll("button")].find(button => button.textContent === "Search").click()');
+    await update();
+    await browser.observed(nav + '?.querySelector(\'[aria-current="page"]\')?.textContent === "Search"');
   } finally { await browser.close(); }
 });
 
