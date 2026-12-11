@@ -11,10 +11,13 @@
 import { Fragment, h, type ComponentChildren, type JSX } from 'preact';
 import { presentationComponents } from '../../ui/src/presentation';
 import { presentError } from '../../ui/src/errorCatalog';
+import { presentResult, type OutcomeSummary } from '../../ui/src/resultPresenter';
+import type { PublicManagementObservation } from '../../vscode/src/management/pageState';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { body, OPS } from './operations';
 import type { AgentManualEntry, WorkbenchClientInstallation } from '../../contracts-gen/i3';
 import { CLIENT_INVENTORY_OPERATION, observeBrowserClientInventory } from './api';
+import { folderLabels, readableFolderPath } from './folderPicker';
 import { Panel, Text, type CallState, useCall, useNamedCall } from './render';
 
 // ---------------------------------------------------------------------------
@@ -319,6 +322,12 @@ export type AgentConnectionView = {
   checks?: readonly { adapter_id: string; available: boolean; status_label?: string | null }[];
   connections?: readonly { agent: string; status: string | null }[];
   results?: readonly unknown[];
+  action?: PublicManagementObservation;
+  readFailed?: boolean;
+  previousConnections?: boolean;
+  needsCheck?: boolean;
+  pending?: boolean;
+  readConnections(): void;
   openFolder(): void;
   check(): void;
   connect(client: 'claude' | 'codex' | 'vscode', folder: string): void;
@@ -329,23 +338,113 @@ export type AgentConnectionView = {
 function WorkspaceFolderSelect({ folders, selected, onSelect }: {
   folders: readonly string[]; selected: string; onSelect(path: string): void;
 }): JSX.Element {
-  const paths = [...new Set(folders)].map(path => ({ path, parts: path.split(/[\\/]+/).filter(Boolean) }));
-  const selectedName = paths.find(entry => entry.path === selected);
-  const labelFor = ({ path, parts }: (typeof paths)[number]): string => {
-    const name = parts.at(-1) ?? path;
-    let depth = 1;
-    while (depth < parts.length && paths.some(other => other.path !== path &&
-      other.parts.slice(-depth).join('/') === parts.slice(-depth).join('/'))) {
-      depth++;
-    }
-    return depth === 1 ? name : name + ' — ' + parts.slice(-depth, -1).join('/');
-  };
+  const paths = folderLabels(folders);
   return <div class="agent-workspace-folder">
     <label class="field">Workspace folder <select value={selected} title={selected} onChange={event => onSelect(event.currentTarget.value)}>
-      {paths.map(entry => <option key={entry.path} value={entry.path} title={entry.path}>{labelFor(entry)}</option>)}
+      {[...paths].map(([path, label]) => <option key={path} value={path} title={path}>{label}</option>)}
     </select></label>
-    {selectedName && <details><summary>Show folder path</summary><p>{selectedName.path}</p></details>}
+    {paths.has(selected) && <details><summary>Show folder path</summary><p>{selected}</p></details>}
   </div>;
+}
+
+function ConnectionOutcome({ editor, observation }: { editor: AgentConnectionView; observation: PublicManagementObservation }): JSX.Element {
+  const output = obj(observation.output);
+  const connect = observation.operation === 'agents.connect';
+  const repair = observation.operation === 'agents.repair';
+  const action = connect ? 'adding the connection' : repair ? 'repairing connections' : 'disconnecting agents';
+  const changedLabel = repair ? 'Repaired' : 'Removed';
+  const manualChange = repair ? 'Update the AIRK entry manually in this configuration.' : 'Remove the AIRK entry manually from this configuration.';
+  const reviewed = obj(output?.reviewedList);
+  const entries = Array.isArray(reviewed?.entries) ? reviewed.entries.map(obj) : [];
+  const result = obj(output?.result) ?? output;
+  const changes = Array.isArray(result?.actions) ? result.actions.map(obj) : [];
+  const blocked = Array.isArray(result?.blockers) ? result.blockers.map(obj) : [];
+  const rows = changes.map(row => {
+    const found = entries.find(entry => entry?.file === row?.file && entry?.serverKey === row?.serverKey);
+    return { row, file: str(row?.file), agent: str(found?.agent), changed: row?.changed === true,
+      failed: typeof row?.error === 'string',
+      recoveryRefused: str(row?.error)?.includes('cannot safely retain a recovery copy') === true };
+  });
+  const count = rows.filter(row => row.changed).length;
+  const remaining = rows.filter(row => row.failed).length + blocked.length;
+  const recoveryRefusal = rows.find(row => row.recoveryRefused);
+  const input = obj(observation.input);
+  const argv = Array.isArray(input?.argv) ? input.argv : [];
+  const argument = (flag: string) => argv.includes(flag) ? str(argv[argv.indexOf(flag) + 1]) : undefined;
+  const client = str(output?.client) ?? argument('--client');
+  const folder = argument('--project-folder');
+  const config = str(output?.file);
+  const target = connect && client ? agentName(client) : 'the workspace agent connections';
+  const hook = obj(output?.hooks);
+  const check = editor.pending ? undefined : { label: 'Check status', run: editor.readConnections };
+  const summary: OutcomeSummary = connect ? {
+    title: output?.changed === true ? 'Connection added' : 'Connections checked',
+    status: output?.changed === true ? 'AIRK saved the workspace connection.' : 'The workspace connection was already configured.',
+    facts: [
+      { label: 'Client', value: target },
+      ...(folder ? [{ label: 'Workspace folder', value: readableFolderPath(folder) }] : []),
+      ...(config ? [{ label: 'Configuration', value: readableFolderPath(config) }] : []),
+      ...(hook ? [{ label: 'User-level activity recording',
+        value: typeof hook.skipped === 'string' ? 'AIRK could not install the recording hooks. Check Activity recording for this client.'
+          : hook.changed === true ? 'Recording hooks installed.' : 'Recording hooks were already configured.' }] : []),
+    ],
+  } : {
+    action: observation.ok ? undefined : check,
+    title: !observation.ok ? 'Some connections still need attention'
+      : count > 0 ? (repair ? 'Repaired agent connections' : 'Connections removed') : 'Connections checked',
+    status: !observation.ok ? count + (count === 1 ? ' connection ' : ' connections ') + (repair ? 'repaired' : 'removed')
+      + '. ' + remaining + (remaining === 1 ? ' configuration needs follow-up.' : ' configurations need follow-up.')
+      : count > 0 ? (repair ? 'AIRK repaired the listed configurations.' : 'AIRK disconnected the listed configurations.')
+      : entries.length ? 'AIRK found no configuration that needed this change.' : 'AIRK found no workspace connections to change.',
+  };
+  const unknown = observation.error === 'session_outcome_unknown';
+  const view = presentResult(observation.ok || count > 0 ? { phase: 'success', value: summary } : {
+    phase: 'error',
+    diagnostic: { code: observation.nativeError?.code, class: 'refused' },
+    context: { action, target, dispatch: unknown ? 'unknown' : undefined },
+  }, {
+    title: 'Agent connections', pending: 'Checking agent connections…',
+    success: value => value,
+    recover: () => check,
+  });
+  if (unknown) view.nextStep = editor.needsCheck ? 'Check which workspace connections are configured before changing them again.'
+    : 'AIRK checked the current configurations. Review the connection table before trying another change.';
+  if (unknown && !editor.needsCheck) view.action = undefined;
+  if (!unknown && count === 0 && recoveryRefusal?.file) {
+    view.title = 'Could not save a recovery copy';
+    view.status = readableFolderPath(recoveryRefusal.file);
+    view.nextStep = 'Save a copy of the configuration before editing it manually.';
+  }
+  const pathText = (file?: string) => file ? readableFolderPath(file) : 'Configuration path unavailable';
+  const cells = rows.length ? rows.map(row => ({
+    client: row.agent ? agentName(row.agent) : 'Workspace connection',
+    file: row.file,
+    status: row.recoveryRefused ? 'Could not save a recovery copy' : row.failed ? 'Could not change' : row.changed ? changedLabel : 'No change needed',
+    next: row.recoveryRefused ? manualChange : row.failed ? 'Check the configuration and review again.' : 'No further action needed.',
+  })) : repair && observation.ok ? entries.map(entry => ({
+    client: agentName(str(entry?.agent) ?? ''),
+    file: str(entry?.file),
+    status: entry?.status === 'ok' ? 'Connected' : 'Configuration inspected',
+    next: entry?.status === 'ok' ? 'No further action needed.' : 'Check the connection in the client.',
+  })) : [];
+  for (const blocker of blocked) {
+    const file = str(blocker?.file) ?? str(blocker?.path);
+    cells.push({ client: 'Workspace configuration', file, status: 'Could not inspect',
+      next: 'Check that AIRK can read this configuration, then check status.' });
+  }
+  return <section aria-label="Connection result" class="agent-connection-result">
+    {ui.Outcome(view)}
+    {!!cells.length && ui.CompactTable({ label: 'Connection outcomes', rows: cells,
+      key: row => [row.file, row.client, row.status].join('|'), columns: [
+        { label: 'Client', cell: row => row.client },
+        { label: 'Configuration', cell: row => pathText(row.file) },
+        { label: 'Outcome', cell: row => row.status },
+        { label: 'Next action', cell: row => row.next },
+      ] })}
+    {ui.TechnicalDetails({ filename: 'airk-agent-connection-result.json', value: {
+      operation: observation.operation, observedAt: observation.capturedAt, input: observation.input, output: observation.output,
+    } })}
+  </section>;
 }
 
 function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element {
@@ -371,7 +470,7 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
   };
   function connectionOf(id: string): string {
     const configured = editor?.connections?.find(row => row.agent === id || (id === 'copilot' && row.agent === 'vscode'));
-    if (!configured) return editor ? 'Available to connect' : 'Not checked';
+    if (!configured) return editor?.readFailed ? 'Connection unavailable' : editor ? 'Available to connect' : 'Not checked';
     if (configured.status === 'ok') return 'Connected';
     if (configured.status && ['https_endpoint_mismatch', 'https_unknown_connection', 'https_helper_missing', 'stdio_retired', 'stdio_missing_command'].includes(configured.status)) return 'Needs repair';
     return 'Configuration found';
@@ -383,6 +482,7 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
     {!editor && checkedInstalled && !!installed?.length && <p role="status">
       {installed.length} installed {installed.length === 1 ? 'agent' : 'agents'} found.
     </p>}
+    {editor?.previousConnections && <p>Last checked connections. Check status to see the current configuration.</p>}
     {clients.length ? ui.CompactTable({
       label: 'Detected agents', rows: clients, key: id => id, columns: [
         { label: 'Client', cell: agentName },
@@ -394,7 +494,12 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
     <button type="button" class="secondary" disabled={editor ? !editor.ready : state.phase === 'pending'} onClick={() => { if (!editor) setCheckedInstalled(true); read(); }}>
       {editor ? 'Check installed agents and sign-in' : 'Check installed agents'}
     </button>
+    {editor?.readFailed && <p role="alert">AIRK could not check the current connections. <button type="button"
+      class="secondary" disabled={editor.pending} onClick={editor.readConnections}>Check connections again</button></p>}
     {state.phase === 'pending' && ui.LoadingState({ message: 'Checking installed agents…' })}
+    {editor?.results?.length ? ui.TechnicalDetails({ filename: 'airk-agent-connections.json', value: editor.results,
+      description: 'Connection and sign-in checks.' })
+      : state.phase === 'done' && ui.TechnicalDetails({ filename: 'airk-installed-agents.json', value: state.result })}
     {editor && (editor.folders.length ? <>
       <div class="row">
         <label class="field">Client <select value={client} onChange={event => setClient(event.currentTarget.value as typeof client)}>
@@ -403,7 +508,7 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
         <WorkspaceFolderSelect folders={editor.folders} selected={currentFolder} onSelect={setFolder} />
       </div>
       <div class="actions">{(Object.entries(reviewLabels) as [keyof typeof reviewLabels, string][]).map(([action, label]) =>
-        <button key={action} type="button" class="secondary" disabled={!editor.ready} onClick={event => {
+        <button key={action} type="button" class="secondary" disabled={!editor.ready || editor.pending || editor.needsCheck} onClick={event => {
           trigger.current = event.currentTarget;
           setReview(action);
         }}>{label}</button>)}
@@ -414,8 +519,9 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
         <p>{review === 'connect' ? 'Add the AIRK connection to the selected client configuration.'
           : review === 'repair' ? 'Check and repair AIRK entries for these workspace folders.'
           : 'Remove the matching AIRK connections from these workspace folders.'}</p>
+        {review === 'connect' && <p>AIRK also tries to install activity recording hooks in {agentName(client)}'s user settings.</p>}
         <div class="actions">
-          <button ref={confirm} type="button" disabled={!editor.ready} onClick={() => {
+          <button ref={confirm} type="button" disabled={!editor.ready || editor.pending || editor.needsCheck} onClick={() => {
             if (review === 'connect') editor.connect(client, currentFolder);
             else if (review === 'repair') editor.repair();
             else editor.disconnect();
@@ -425,8 +531,8 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
         </div>
       </section>}
     </> : ui.EmptyState({ title: 'Open a workspace folder to connect an agent', action: { label: 'Open folder', run: editor.openFolder } }))}
-    {editor?.results?.length ? ui.TechnicalDetails({ filename: 'airk-agent-connections.json', value: editor.results })
-      : state.phase === 'done' && ui.TechnicalDetails({ filename: 'airk-installed-agents.json', value: state.result })}
+    {editor?.pending && ui.LoadingState({ message: 'Checking agent connections…' })}
+    {editor?.action && <ConnectionOutcome editor={editor} observation={editor.action} />}
   </Panel>;
 }
 

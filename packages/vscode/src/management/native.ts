@@ -342,7 +342,7 @@ export class ManagementNative implements vscode.Disposable {
         if (screen === 'agents' && folders.length) calls.push(() => this.agents.list(folders));
         if (screen === 'records') calls.push(
             () => this.command(screen, 'workbench.records.settings', ['settings', 'show']),
-            () => this.command(screen, 'workbench.records.settings.disclosure', ['records', 'settings', 'disclosure']),
+            () => this.command(screen, 'workbench.records.settings.disclosure', ['records', 'settings', 'disclosure'], {}),
         );
         if (screen === 'scoring') calls.push(() => this.scoringStatus());
         if (screen === 'workspace') {
@@ -432,15 +432,17 @@ export class ManagementNative implements vscode.Disposable {
 
     agent(message: AgentManagementMessage): Promise<NativeObservation> { return this.agents.agent(message); }
 
+    listAgentConnections(): Promise<NativeObservation> { return this.agents.list(this.folders()); }
+
     applyRecordSettings(recordClass: string, expectedRevision: string, capture?: string, retention?: string): Promise<NativeObservation> {
         const cliClass = CLI_CLASSES[recordClass];
         if (!cliClass) return Promise.reject(new Error('Unknown record class.'));
         return this.command('records', 'workbench.records.settings.set', ['records', 'settings', 'set', cliClass,
-            '--expected-revision', expectedRevision, ...(capture ? ['--capture', capture] : []), ...(retention ? ['--retention', retention] : [])]);
+            '--expected-revision', expectedRevision, ...(capture ? ['--capture', capture] : []), ...(retention ? ['--retention', retention] : [])], {});
     }
 
     recordDisclosure(enabled: boolean): Promise<NativeObservation> {
-        return this.command('records', 'workbench.records.settings.disclosure.apply', ['records', 'settings', 'disclosure', '--full-text', String(enabled)]);
+        return this.command('records', 'workbench.records.settings.disclosure.apply', ['records', 'settings', 'disclosure', '--full-text', String(enabled)], {});
     }
 
     dispose(): void { void this.admin.close().catch(error => console.error('AIRK management close failed', error)); }

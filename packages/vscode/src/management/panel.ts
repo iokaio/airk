@@ -263,7 +263,24 @@ export class ManagementController implements vscode.Disposable {
             if (this.state.screen !== 'agents') return;
             const review = agentManagementConfirmation(message);
             if (review && await vscode.window.showWarningMessage(review, { modal: true }, 'Run reviewed action') !== 'Run reviewed action') return;
-            if (!this.disposed && this.state.screen === 'agents') await this.append(this.native.agent(message));
+            if (this.disposed || this.state.screen !== 'agents') return;
+            if (message.type === 'agent-connect' || message.type === 'agent-repair' || message.type === 'agent-disconnect') {
+                if (this.state.busy) return;
+                const generation = this.generation;
+                this.state = { ...this.state, busy: true };
+                this.sendAll();
+                try {
+                    const outcome = await this.append(this.native.agent(message));
+                    if (outcome && outcome.error !== 'session_outcome_unknown' && !this.disposed && this.generation === generation) {
+                        await this.append(this.native.listAgentConnections());
+                    }
+                } finally {
+                    if (!this.disposed && this.generation === generation) {
+                        this.state = { ...this.state, busy: false };
+                        this.sendAll();
+                    }
+                }
+            } else if (!this.state.busy) await this.append(this.native.agent(message));
             return;
         }
         if (message.type === 'run-activity') {
@@ -493,12 +510,14 @@ export class ManagementController implements vscode.Disposable {
         }
     }
 
-    private async append(work: Promise<NativeObservation>): Promise<void> {
+    private async append(work: Promise<NativeObservation>): Promise<NativeObservation | undefined> {
         try {
             const observation = await work;
             this.recordObservation(observation);
-        } catch (error) { this.state = { ...this.state, error: error instanceof Error ? error.message : String(error) }; }
-        this.sendAll();
+            return observation;
+        } catch (error) {
+            this.state = { ...this.state, error: error instanceof Error ? error.message : String(error) };
+        } finally { this.sendAll(); }
     }
 
     private recordObservation(observation: NativeObservation): void {

@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import type { Airkctl } from '..';
 import type { AgentManagementMessage, ManagementReadiness, NativeObservation } from '../../management/contracts';
 import type { ErrorLine } from '../../generated/i2';
+import { SessionError } from '../session';
 import { agentActionErrors, agentEntries, connectArgv, listArgv, removeArgv, repairArgv, requireEntryRemoval } from './index';
 import { runAgentCommand, settingsApplyInput } from './management';
 
@@ -38,7 +39,9 @@ export class AgentManagementHost {
         } catch (error) {
             const commandError = error as { code?: string; result?: { error?: ErrorLine }; message?: string };
             const output = { ...history, code: commandError.code, result: commandError.result ?? result };
-            return this.observation(operation, input, output, null, false, commandError.message ?? String(error), commandError.result?.error);
+            const message = error instanceof SessionError && error.outcomeUnknown
+                ? 'session_outcome_unknown' : commandError.message ?? String(error);
+            return this.observation(operation, input, output, null, false, message, commandError.result?.error);
         }
     }
 
@@ -65,9 +68,11 @@ export class AgentManagementHost {
                 return this.agentCommand('agents.connect', connectArgv(message.client, message.project));
             case 'agent-manual':
                 return this.agentCommand('agents.manual', ['agents', 'manual', '--client', message.client, '--project-folder', message.project]);
-            case 'agent-repair':
+            case 'agent-repair': {
                 if (!folders.length) throw new Error('Open a workspace folder to repair its agent entries.');
-                return this.agentCommand('agents.repair', repairArgv(folders));
+                const listed = await this.list(folders);
+                return this.agentCommand('agents.repair', repairArgv(folders), undefined, listed);
+            }
             case 'agent-disconnect':
                 if (!folders.length) throw new Error('Open a workspace folder to disconnect its agent entries.');
                 return this.disconnectAgents(folders);
@@ -121,11 +126,16 @@ export class AgentManagementHost {
     }
 
     private async disconnectAgents(folders: readonly string[]): Promise<NativeObservation> {
-        requireEntryRemoval(this.airkctl);
+        try { requireEntryRemoval(this.airkctl); }
+        catch (error) {
+            return this.observation('agents.remove', { folders }, null, null, false,
+                error instanceof Error ? error.message : String(error));
+        }
         const listed = await this.agentCommand('agents.list', listArgv(folders, false));
-        if (!listed.ok) return listed;
+        if (!listed.ok) return this.observation('agents.remove', { folders }, { reviewedList: listed.output },
+            null, false, listed.error, listed.nativeError);
         const entries = agentEntries(listed.output);
-        if (!entries.length) return listed;
+        if (!entries.length) return this.observation('agents.remove', { folders }, { reviewedList: listed.output }, null, true);
         const labels: Readonly<Record<string, string>> = {
             claude: 'Claude Code', codex: 'Codex', vscode: 'GitHub Copilot', copilot: 'GitHub Copilot',
         };

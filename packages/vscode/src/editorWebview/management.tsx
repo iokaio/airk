@@ -77,7 +77,7 @@ export function renderRecords(root: HTMLElement, state: SharedState, send: (mess
   const ready = state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready';
   render(<RecordSettings document={document} pending={state.busy}
     activity={<SavedRunActivity key={JSON.stringify(state.recordActivityScope) ?? ''}
-      folders={state.recordActivityScope ? state.workspaceChoices : []} pending={state.recordActivityPending === true}
+      folders={state.recordActivityScope ? state.workspaceChoices : []} pending={state.busy || state.recordActivityPending === true}
       observations={state.observations}
       scope={state.recordActivityScope}
       chooseFolders={() => send({ type: 'screen', screen: 'workspace' })}
@@ -150,12 +150,24 @@ async function indexStatus(id: string, send: SharedProps['send']): Promise<CallR
 function agentView(state: SharedState, send: SharedProps['send']): AgentConnectionView {
   const find = (operation: string) => [...state.observations].reverse().find(row => row.operation === operation && row.ok)?.output;
   const checks = (find('workbench.clients') as { clients?: AgentConnectionView['checks'] } | undefined)?.clients;
-  const connections = (find('agents.list') as { entries?: AgentConnectionView['connections'] } | undefined)?.entries;
+  const latestConnectionRead = state.observations.reduce<PublicManagementObservation | undefined>((latest, row) =>
+    row.operation === 'agents.list' && (!latest || row.capturedAt >= latest.capturedAt) ? row : latest, undefined);
+  const lastSuccessfulRead = state.observations.reduce<PublicManagementObservation | undefined>((latest, row) =>
+    row.operation === 'agents.list' && row.ok && (!latest || row.capturedAt >= latest.capturedAt) ? row : latest, undefined);
+  const connections = (lastSuccessfulRead?.output as { entries?: AgentConnectionView['connections'] } | undefined)?.entries;
+  const action = [...state.observations].reverse().find(row =>
+    row.operation === 'agents.connect' || row.operation === 'agents.repair' || row.operation === 'agents.remove');
+  const needsCheck = action?.error === 'session_outcome_unknown'
+    && (!latestConnectionRead?.ok || latestConnectionRead.capturedAt <= action.capturedAt);
   return {
     folders: state.workspaceFolders,
     ready: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready',
-    checks, connections,
-    results: state.observations.map(technical),
+    checks, connections, action, needsCheck, pending: state.busy,
+    readFailed: latestConnectionRead?.ok === false,
+    previousConnections: !!connections?.length && (latestConnectionRead?.ok === false
+      || !!action && !!lastSuccessfulRead && lastSuccessfulRead.capturedAt <= action.capturedAt),
+    results: state.observations.filter(row => row.operation === 'agents.list' || row.operation === 'workbench.clients').map(technical),
+    readConnections: () => send({ type: 'refresh' }),
     openFolder: () => send({ type: 'open-folder' }),
     check: () => send({ type: 'agent-clients' }),
     connect: (client, project) => send({ type: 'agent-connect', client, project }),
@@ -222,7 +234,7 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
       <details class="panel"><summary>Skills and permissions</summary><AgentProfiles editor={editorProfiles(state, send)} /></details>
       <AgentActivityHooks owner={agentActivity(state, send)} />
       <SavedRunActivity key={JSON.stringify(state.recordActivityScope) ?? ''}
-        folders={state.recordActivityScope ? state.workspaceChoices : []} pending={state.recordActivityPending === true}
+        folders={state.recordActivityScope ? state.workspaceChoices : []} pending={state.busy || state.recordActivityPending === true}
         observations={state.observations} scope={state.recordActivityScope}
         chooseFolders={() => send({ type: 'screen', screen: 'workspace' })}
         list={(index, after) => send({ type: 'agent-sessions', index, ...(after ? { after } : {}) })}
