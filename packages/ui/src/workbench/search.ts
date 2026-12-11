@@ -261,6 +261,7 @@ type MemberSummaryOptions = {
   state: AgentCoverage;
   reasons?: readonly unknown[];
   more?: boolean;
+  resultNoun?: 'passages' | 'document results';
   returned?: number;
   total?: number;
 };
@@ -275,7 +276,7 @@ export function searchMemberCoverage(member: Fields, packet: Fields, fallback: A
 
 /** One wrapping line, in the order of the native evidence: publication, freshness, coverage, completeness, verification and warnings. */
 export function searchMemberSummary(folder: string, member: Fields, packet: Fields, publicationRow: Fields | undefined,
-  { state, reasons = [], more = false, returned, total }: MemberSummaryOptions): string {
+  { state, reasons = [], more = false, resultNoun = 'passages', returned, total }: MemberSummaryOptions): string {
   const publication = fields(packet.publication ?? member.publication ?? publicationRow?.publication);
   const version = publication.generation;
   const indexed = Number.isSafeInteger(version) && Number(version) >= 0
@@ -307,8 +308,8 @@ export function searchMemberSummary(folder: string, member: Fields, packet: Fiel
   const warningMessages = [...new Set(warnings.map(value => memberMessage(fields(value).message ?? value)
     || 'The service reported a warning for this folder.'))];
   const count = positive(total) && typeof returned === 'number' && Number.isSafeInteger(returned) && returned >= 0 && returned < total
-    ? 'Showing ' + returned + ' of ' + total + ' passages' : '';
-  const page = [count, more ? 'More passages available' : ''].filter(Boolean).join(' · ');
+    ? 'Showing ' + returned + ' of ' + total + ' ' + resultNoun : '';
+  const page = [count, more ? 'More ' + resultNoun + ' available' : ''].filter(Boolean).join(' · ');
   const omittedWarning = warningMessages.some(message => /\b(?:(?:omit|exclud|limit|miss)\w*|cut off|left out|outside (?:this|the) page)\b/i.test(message));
   const completenessText = [...new Set([
     ...notes.filter(note => note !== 'Some results omitted' || (!page && !omittedWarning)),
@@ -523,7 +524,7 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
         : incomplete ? 'partial' : 'complete', more);
     const reasons = [notice ?? '', error, cutoff, more ? 'more document results' : '', invalid ? 'unverified citation' : ''].filter(Boolean);
     coverage.push({ indexId: index.id, name: index.name, kind: 'Documents', state, reasons,
-      summary: searchMemberSummary(index.name, member, nativeBody, publication.index_id === index.id ? publication : undefined, { state, reasons, more }) });
+      summary: searchMemberSummary(index.name, member, nativeBody, publication.index_id === index.id ? publication : undefined, { state, reasons, more, resultNoun: 'document results' }) });
   }
   return { citations, coverage, partial: body.partial === true || body.truncated === true || typeof body.cursor === 'string'
     || typeof body.continuation_unavailable === 'string' || coverage.some(row => row.state !== 'complete') };
@@ -543,7 +544,9 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[], q
     const observed = array(fields(body.publication_vector).members).map(fields).find(row => row.index_id === id);
     const notice = publicationNotice(observed ?? {});
     const packet = searchMemberPacket(member);
-    const more = typeof packet.cursor === 'string' || typeof body.cursor === 'string' || typeof fields(body.page).cursor === 'string';
+    const more = member.outcome === 'complete' && member.is_error !== true && !notice && (
+      !!string(packet.cursor) || members.length === 1 && !!string(body.cursor ?? fields(body.page).cursor)
+    );
     const state = searchMemberCoverage(member, packet, member.outcome === 'unqueried' ? 'unqueried'
       : member.outcome !== 'complete' || member.is_error === true || notice ? 'unavailable' : 'complete', more);
     const reasons = [notice ?? '', error].filter(Boolean);
