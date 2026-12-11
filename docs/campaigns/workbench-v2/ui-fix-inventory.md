@@ -98,6 +98,7 @@ Each surface's agent produces `temp/<surface>/control-verification.md` with one 
 
 | The VS Code result panel's Help command opened Help but was labelled "Management", because the command moved outside the Management screen registry. | Wrong label | Fixed: the command is labelled "Help" (design-approved, W03) | None, technical fix |
 | Workbench's Send button stayed enabled when the frozen review conflicted with the selected agent's editing level. | Send could be pressed when the turn could not go through. | Fixed on ui/workbench-verify: Send is disabled with guidance on what to change; 505 editor tests pass. | None, technical fix |
+| In VS Code Workbench, after Stop the turn showed "Stopped" but the Stop button stayed enabled. | Stop looked pressable after the turn ended. | Fixed on ui/workbench-verify, with a regression test (in progress). | None, technical fix |
 
 **Significant layout change for the owner to see later:** N10a, a new separate confirmation for removing agent connections. Design-approved at `de2ba2823`.
 
