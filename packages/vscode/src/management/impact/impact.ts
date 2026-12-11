@@ -393,7 +393,7 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
                 }
                 const response = await airkctl.session.control({ catalog_page: { request: {
                     kind: 'sources', index_id: index.id, project_id: null, after: null,
-                    expected_catalog_revision: active.expected_catalog_revision, limit: 32, max_bytes: 65536,
+                    expected_catalog_revision: active.expected_catalog_revision, limit: 32, max_bytes: 48 * 1024,
                 } } });
                 requireCurrent();
                 const page = record(record(response).page);

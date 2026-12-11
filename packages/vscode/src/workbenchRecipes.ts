@@ -134,7 +134,7 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
     async function read(name: string, args: Record<string, unknown>) {
         check();
         start();
-        const request = { name, arguments: { ...args, response_mode: 'full' } };
+        const request = { name, arguments: name === 'read_work' ? args : { ...args, response_mode: 'full' } };
         const response = fields(await transport.request('tools/call', request, 90_000));
         check();
         serializeRecipeResponse({ request, response });

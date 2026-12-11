@@ -112,9 +112,12 @@ function fixture(action: string) {
             } } : argv[2] === 'airk_session_map' ? mapBody : { status: 'complete', files: [] });
             return { class: 'success', stdout: JSON.stringify({ isError: false, structuredContent: body }) };
         },
-        control: async () => ({ status: 'catalog_page', page: { namespace, revision, items: [{ kind: 'source',
-            value: { id: state.rootMatch ? source : 'src_' + '88'.repeat(16), index_id: first, canonical_path: state.canonicalPath,
-                owner: true, enabled: true, aliases: [] } }] } }),
+        control: async (input: { catalog_page: { request: { max_bytes: number } } }) => {
+            assert.equal(input.catalog_page.request.max_bytes, 48 * 1024, 'Catalog source reads must fit the native page budget.');
+            return { status: 'catalog_page', page: { namespace, revision, items: [{ kind: 'source',
+                value: { id: state.rootMatch ? source : 'src_' + '88'.repeat(16), index_id: first, canonical_path: state.canonicalPath,
+                    owner: true, enabled: true, aliases: [] } }] } };
+        },
     } };
     register({ windowScope: scope } as never, airkctl as never, async (...item) => { attached.push(item); });
     return { command, state, choices, reads, errors, opened, attached, exports, clipboard, prompts, sessionSelections, sessionPrompts };

@@ -67,7 +67,7 @@ function dialogFixture(task: string, approve = false) {
             invoke: async (argv: string[]) => {
                 assert.equal(argv[2], 'read_work');
                 assert.deepEqual(JSON.parse(argv[4]), {
-                    view: 'list', project_id: project, classes: ['saved_query', 'reusable_read_plan'], limit: 32, response_mode: 'full',
+                    view: 'list', project_id: project, classes: ['saved_query', 'reusable_read_plan'], limit: 32,
                 });
                 const result = { project_id: project, index_id: index, next_cursor: null,
                     records: [{ ref, record: { title: 'Settlement exceptions' } }] };
