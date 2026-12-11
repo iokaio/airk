@@ -67,21 +67,71 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     await check(['New saved default folder chooser'], async prove => {
       await go('workspace');
       const defaultPanel = '[aria-labelledby="workspace-defaults-heading"]';
-      await port.fill('Folder path', fixture.folder);
-      const listing = await result('files.browse', () => port.click('Browse for folder…', defaultPanel + ' button'),
+      const dialog = 'main [role=dialog]';
+      await result('files.browse', () => port.click('Browse for folder…', defaultPanel + ' button'));
+      await port.fill('Path', fixture.folder);
+      const listing = await result('files.browse', () => port.click('Go', dialog + ' button'),
         input => canonical(input.folder_browse?.path) === canonical(fixture.folder));
       assert.equal(canonical(listing.output.result.listing.path), canonical(fixture.folder));
       const directory = process.env.AIRK_MANAGEMENT_LIVE_CAPTURE_DIRECTORY;
       let captures;
-      if (directory) {
+      if (directory && !editor) {
         const { captureFixturePage } = await import('./capture-fixture.mjs');
         captures = await captureFixturePage(screen, { origin: new URL(await screen.evaluate('location.href')).origin,
           directory, scene: host + '-audit-workspace-chooser' });
       }
-      await noWire(port, 'scope.default', () => port.click('Use this folder', 'main [role=dialog] button'));
+      await noWire(port, 'scope.default', () => port.click('Use this folder', dialog + ' button'));
+      await screen.observed('!document.querySelector(' + q(dialog) + ')');
       const selected = await screen.evaluate('document.querySelector(' + q(defaultPanel + ' input:not([type=checkbox])') + ')?.value');
       assert.equal(canonical(selected), canonical(fixture.folder));
       prove('New saved default folder chooser', { listing, selected, captures });
+    });
+    if (process.env.AIRK_MANAGEMENT_AUDIT_CHOOSER_ONLY === '1') return;
+    if (!editor) await check(['Named original folder setup receipt'], async prove => {
+      const name = 'Audit field notes';
+      const root = join(fixture.scratch, name);
+      const storage = join(fixture.scratch, 'Audit field notes index');
+      await mkdir(root);
+      await mkdir(storage);
+      await writeFile(join(root, 'notes.txt'), 'Fictional field notes for checking the original request.\n', { flag: 'wx' });
+      await go('indexes');
+      await port.click('Add a folder', selectors.index);
+      await port.fill('Folder to index', root);
+      await port.fill('Index storage folder', storage);
+      await port.fill('Name', name);
+      const review = await result('catalog.index_setup_draft', () => port.click('Review setup'));
+      assert.equal(review.output.result.draft.request.name, name);
+      const applied = await result('catalog.index_setup_apply', () => port.click('Add folder', '.apply button'));
+      const read = await result('catalog.index_setup_receipt', () => port.click('Check original request', '.apply button'));
+      assert.equal(read.output.result.receipt.index_id, applied.output.result.receipt.index_id);
+      await port.text('Original folder request for ' + name);
+      const stage = read.output.result.receipt.stage;
+      if (stage === 'ready') await port.text(name + ' was added.');
+      else if (stage === 'reserved') await port.text('Setup is still pending.');
+      else if (stage === 'prepared') await port.text('The folder registration has yet to complete.');
+      else assert.fail('Unknown native setup stage ' + stage);
+      prove('Named original folder setup receipt', { read, stage, visible: await port.snapshot() });
+    });
+    if (!editor) await check(['Named enabled folders in a membership review'], async prove => {
+      await go('indexes');
+      const sets = await result('catalog.page', () => port.click('Index sets', selectors.index),
+        input => input.catalog_page?.request?.kind === 'projects');
+      const other = sets.output.result.page.items.find(item => item.value.id !== fixture.project);
+      assert.ok(other && typeof other.value.name === 'string');
+      const button = '[...document.querySelectorAll(".catalog-list .items li")].find(node => node.getClientRects().length && node.innerText.includes('
+        + q(other.value.name) + '))?.querySelector("button")';
+      await screen.observed(button);
+      await screen.evaluate(button + '.click()');
+      await port.text('Index set · ' + other.value.name);
+      await port.select(['Index to add'], fixture.indexId, fixture.indexName);
+      const sources = await result('catalog.page', () => port.click('Read its sources'),
+        input => input.catalog_page?.request?.kind === 'sources');
+      const enabled = sources.output.result.page.items.filter(item => item.value.enabled).map(item => canonical(item.value.canonical_path));
+      assert.ok(enabled.length);
+      const listed = 'Array.from(document.querySelectorAll(\'ul[aria-label="Folders this index set can search"] li\'), node => node.innerText)';
+      await screen.observed(listed + '.length > 0');
+      assert.deepEqual((await screen.evaluate(listed)).map(canonical), enabled);
+      prove('Named enabled folders in a membership review', { sources, enabled, visible: await port.snapshot() });
     });
     await check(['Named retirement evidence'], async prove => {
       await open();
@@ -94,7 +144,9 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
       await port.text('removes it from every index set and keeps its history');
       prove('Named retirement evidence', { evidence, visible: await port.snapshot() });
     });
-    await check(['Pending source change observation', 'Source policy observation', 'Reviewed source-folder impact'], async prove => {
+    const sourceActions = ['Apply a reviewed source change', 'Read the original source receipt', 'Observe the original source change'];
+    await check(['Pending source change observation', 'Source policy observation', 'Reviewed source-folder impact',
+      ...(!editor ? sourceActions : [])], async prove => {
       await open();
       await detail.click('Sources');
       const pending = await result('catalog.pending_source', () => port.click('Check for a pending source change'));
@@ -121,6 +173,28 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
       await port.text('This folder is outside the index');
       await port.text('Included after indexing');
       prove('Reviewed source-folder impact', { request: draft.input, before: recorded.before, after: recorded.after, visible: await port.snapshot() });
+      if (!editor) {
+        await port.fill('Type ' + fixture.indexName + ' to confirm', fixture.indexName);
+        const applied = await result('catalog.apply', () => port.click('Apply source change'));
+        const appliedId = applied.output.result.receipt?.operation_id;
+        assert.match(appliedId, /^[0-9a-f]{32}$/);
+        await port.text('AIRK recorded the source change.');
+        prove('Apply a reviewed source change', { applied, visible: await port.snapshot() });
+
+        const saved = await result('catalog.receipt', () => port.click('Check original request', 'main .reviewed .apply button'));
+        assert.equal(saved.output.result.receipt?.operation_id, appliedId);
+        await port.text('Original request · Add a source folder in ' + fixture.indexName);
+        await port.text('Audit source ' + host);
+        prove('Read the original source receipt', { saved, visible: await port.snapshot() });
+        const observed = await result('catalog.source_observation', () => port.click('Check original source change'),
+          input => input.catalog_source_change_observation?.begin_operation === appliedId);
+        const record = observed.output.result.observation;
+        assert.equal(record.begin.metadata.operation_id, appliedId);
+        await port.text('Add a source folder in ' + fixture.indexName);
+        if (record.completion) await port.text('AIRK confirmed the folder update.');
+        else if (record.job?.state === 'succeeded') await port.text('The folder update has yet to be confirmed.');
+        prove('Observe the original source change', { observed, visible: await port.snapshot() });
+      }
     });
     await check(['Observed semantic setting review'], async prove => {
       await open();
