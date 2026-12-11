@@ -196,6 +196,8 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
   { skip: !browserAvailable, timeout: 80_000 }, async t => {
     let hold, crossed = false;
     const sourcePath = 'src/csv.rs';
+    const savedSession = 'b5'.repeat(16);
+    const observedAt = 1796659200000;
     const testPath = 'tests/payout.rs';
     const scope = selection => ({ owner: 'admin', scope_identity: scopeIdentity, catalog_revision: selection.expected_catalog_revision });
     const fixture = await projectShellFixture(files, { scopedResult: async ({ operation, body }) => {
@@ -212,6 +214,16 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         index_id: crossed ? indexes[1].id : selection.index_ids[0], memberships: selection.project_ids.map(project_id => ({ project_id })),
       }] };
       const native = value => ({ status: 'tool_result', result: { isError: false, structuredContent: value } });
+      if (tool.tool === 'workbench_trail_sessions') return native({
+        schema: 'airk.workbench.trail-sessions/1', index_id: selection.index_ids[0],
+        sessions: [savedSession], next_after: null, scan_limited: false,
+      });
+      if (tool.tool === 'trail_query') return native({
+        schema: 'airk.workbench.trail-query/1', result: {
+          index_id: selection.index_ids[0], session_id: savedSession, status: 'found',
+          events: [{ row: { observed_at_ms: observedAt } }], next_cursor: null, gaps: [],
+        },
+      });
       if (tool.tool === 'review_changes') return native({
         files: [{ path: sourcePath, change: { change: 'modified' }, reads: [
           { response: { isError: false, structuredContent: { scope_observation: observation } } },
@@ -261,7 +273,8 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
       await browser.observed(area);
       const capture = async (scene, focus) => {
         assert.equal(await browser.evaluate('document.querySelector(".wk-title-bar .wk-brand")?.textContent'), 'AIRK Workbench');
-        if (!directory) return;
+        const selected = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
+        if (!directory || selected && !selected.includes(scene)) return;
         const destination = scene.startsWith('project-run-activity') ? 'Run activity' : 'Evidence desk';
         assert.equal(await browser.evaluate(rail(destination) + '?.getAttribute("aria-current")'), 'page');
         assert.equal(await browser.evaluate(area + '.querySelector("h2")?.innerText'), destination);
@@ -337,6 +350,27 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
       await go('Run activity', 'Run activity');
       await seen('Run activity');
       await capture('project-run-activity-ready');
+      await select(2, indexes[0].id);
+      const checkSessions = '[...' + area + '.querySelectorAll("button")].find(button => button.textContent.trim() === "Check saved sessions")';
+      if (await browser.evaluate('!!' + checkSessions)) {
+        await browser.evaluate(checkSessions + '.click()');
+        const sessionChoice = area + '.querySelector(".airk-compact-list button")';
+        await browser.observed(sessionChoice);
+        const date = await browser.evaluate('new Date(' + observedAt + ').toLocaleString()');
+        assert.equal(await browser.evaluate(sessionChoice + '.textContent'), date);
+        await browser.evaluate(sessionChoice + '.click()');
+        await capture('project-run-activity-selected', sessionChoice);
+        await run();
+        await seen('1 recorded event in this view.');
+        assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(savedSession) + ')'), false);
+        const read = fixture.requests.findLast(frame => frame.body.method?.tools_call?.tool === 'trail_query');
+        assert.deepEqual(read.body.selection.index_ids, [indexes[0].id]);
+        assert.deepEqual(read.body.method.tools_call.arguments, { session: savedSession });
+        await capture('project-run-activity-result', area + '.querySelector(' + JSON.stringify('h3') + ')');
+      } else {
+        assert.ok(!process.env.AIRK_UI_REVIEW_SCENES?.includes('project-run-activity-result'),
+          'Join the named activity selector before capturing the selected activity');
+      }
       await go('Search', 'Search');
       await browser.observed('!!document.querySelector("#wb-query")');
     } finally {

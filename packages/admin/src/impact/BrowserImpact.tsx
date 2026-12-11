@@ -80,7 +80,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
         })
         : [{ title: selectedMember?.name ?? project.name, facts: agentFactView(lastFact.request, lastFact.result) }]) : [];
     const trailPicker = selected ? {
-        project, indexId: selected, onSelect: ({ indexId, sessionId }: { indexId: string; sessionId: string }) => {
+        project, indexId: selected, selectedSessionId: sessionId || undefined, onSelect: ({ indexId, sessionId }: { indexId: string; sessionId: string }) => {
             if (indexId === selected) setSessionId(sessionId);
         },
     } : undefined;
@@ -281,7 +281,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
                 const events = array(trail.events);
                 return <>
                     <h3>Recorded activity</h3>
-                    <p>{events.length ? `${events.length} recorded events in this view.` : 'No recorded events in this view.'}</p>
+                    <p>{events.length ? `${events.length} recorded ${events.length === 1 ? 'event' : 'events'} in this view.` : 'No recorded events in this view.'}</p>
                     {array(trail.gaps).length > 0 && <p>Some activity was not available.</p>}
                     {trail.next_cursor != null && <p>More activity is available in the full project records.</p>}
                 </>;
