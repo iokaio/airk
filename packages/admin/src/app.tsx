@@ -8,6 +8,7 @@ import { IndexLibrary } from './indexLibrary';
 import type { LogTarget } from './activity';
 import { JobsAndLogs, type JobTab } from './jobsAndLogs';
 import type { ServiceTab } from './service';
+import type { CallState } from './render';
 import { Agents } from './agents';
 import { AgentSettings } from './settings';
 import { AdminAgentProfiles } from './AgentProfiles';
@@ -191,7 +192,8 @@ function BrowserLifecycleStatus({ observation, showService = true }: { observati
   </section>;
 }
 
-export function App(props: { initialGate: Gate; browserView?: ManageView; serviceObservedAt?: number }): JSX.Element {
+export function App(props: { initialGate: Gate; browserView?: ManageView; serviceObservedAt?: number;
+  openingHealth?: { owner: Session; observation: Extract<CallState, { phase: 'done' }> } }): JSX.Element {
   const [session, setSession] = useState<Session | null>(currentSession());
   const sessionOwner = useRef({ session, generation: 0 });
   if (sessionOwner.current.session !== session) sessionOwner.current = { session, generation: sessionOwner.current.generation + 1 };
@@ -453,6 +455,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
         {browser && view('workspace-switching', <WorkspaceDefaults />)}
         {view('agent-settings', <><AdminAgentProfiles /><AgentSettings readOnly={browser} /></>)}
         {view('service', <ServiceWorkspace tab={serviceTab} onTab={tab => setPage(serviceTabRoutes[tab])}
+          openingHealth={props.openingHealth?.owner === session ? props.openingHealth.observation : undefined}
           serviceObservation={lifecycleSession === session && observeUntilStopped && lifecycle
             ? { state: lifecycle.service, lastSeenRunningAt: lifecycle.lastSeenRunningAt } : undefined}
           onLifecycle={action => endWith({ kind: action === 'stop' ? 'stopped' : 'restarted' })}

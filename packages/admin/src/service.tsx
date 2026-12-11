@@ -332,6 +332,7 @@ type LifecycleProps = {
   reconnect?(): void;
   stopped?: boolean;
   serviceObservation?: ServiceObservation;
+  openingHealth?: Extract<CallState, { phase: 'done' }>;
   openVerification?(): void;
 };
 
@@ -341,7 +342,9 @@ function PreviousServiceExitNotice({ exit }: { exit: PreviousServiceExit }): JSX
 
 export function Service(props: LifecycleProps): JSX.Element {
   const visible = useContext(PageVisible);
-  const [health, runHealth] = useCall();
+  const [checkedHealth, runHealth] = useCall();
+  const health = checkedHealth.phase === 'idle' && props.openingHealth ? props.openingHealth : checkedHealth;
+  const reusedOpeningHealth = useRef<LifecycleProps['openingHealth']>();
   const [resources, runResources] = useCall();
   const refreshResources = async () => {
     await runResources(OPS.resources, body.resources());
@@ -359,9 +362,11 @@ export function Service(props: LifecycleProps): JSX.Element {
   useEffect(() => {
     if (visible && session !== null) {
       void refreshResources();
-      void runHealth(OPS.health, body.health());
+      if (props.openingHealth && reusedOpeningHealth.current !== props.openingHealth) {
+        reusedOpeningHealth.current = props.openingHealth;
+      } else void runHealth(OPS.health, body.health());
     }
-  }, [visible, session]);
+  }, [visible, session, props.openingHealth]);
   const lifetime = useRef<{ session: unknown; owner: ReturnType<typeof generatedAction> | null } | null>(null);
   if (lifetime.current?.session !== session) {
     lifetime.current?.owner?.dispose();
