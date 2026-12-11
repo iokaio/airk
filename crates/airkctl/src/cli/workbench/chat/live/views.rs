@@ -89,7 +89,7 @@ pub(super) fn child_summary(child: &super::WorkbenchChildSnapshot) -> String {
     )
 }
 
-fn screen_name(operation: airk_core::workbench_packet::ScreenOperation) -> &'static str {
+pub(super) fn screen_name(operation: airk_core::workbench_packet::ScreenOperation) -> &'static str {
     use airk_core::workbench_packet::ScreenOperation;
     match operation {
         ScreenOperation::ReviewChanges => "Changed files",
@@ -918,7 +918,7 @@ impl Panels {
         };
         let receipt = &review.receipt;
         let mut body = format!(
-            "Destination: {}\n{}\nClient: {}\nPermission: {}\nBilling: unknown\nHistory: {:?}",
+            "Destination: {}\n{}\nClient: {}\nPermission: {}\nBilling: unknown\nHistory: {}",
             review.binding.destination,
             chat.write_boundary(
                 review.binding.intended_write_folder.as_deref(),
@@ -926,7 +926,10 @@ impl Panels {
             ),
             super::agent_name(&review.binding.adapter_id),
             chat.edit_mode_label(),
-            review.binding.history
+            match review.binding.history {
+                super::History::Fresh => "New conversation",
+                super::History::Resume { .. } => "Continue the existing conversation",
+            }
         );
         if let Some(skill) = review.packet.skill() {
             let _ = write!(body, "\nSkill: {}", skill.name);
@@ -938,17 +941,16 @@ impl Panels {
             review.packet.prompt()
         );
         let header = format!(
-            "Include context: {}\n{} / {} UTF-8 attachment bytes\nPacket SHA-256 {:.8}\n\nIncluded in this packet",
+            "Include context: {}\n{} / {} UTF-8 attachment bytes\n\nIncluded in this packet",
             if receipt.context_enabled { "On" } else { "Off" },
             receipt.attachment_bytes,
-            receipt.attachment_budget_bytes,
-            receipt.packet_sha256.to_string()
+            receipt.attachment_budget_bytes
         );
         let evidence = |id| chat.draft.evidence.iter().find(|item| item.id == id);
         fn origin(item: &airk_core::workbench_packet::EvidenceDraft) -> &str {
             match &item.origin {
                 EvidenceOrigin::Source(src) => src.source_relative_path.as_str(),
-                EvidenceOrigin::Screen(src) => src.screen_context.operation.tool(),
+                EvidenceOrigin::Screen(src) => screen_name(src.screen_context.operation),
             }
         }
         let mut lines = Vec::new();
@@ -998,7 +1000,7 @@ impl Panels {
             label: "Outgoing draft",
             body,
             side: Some(("Attachment and context", context)),
-            footer: Some("F3 Exact packet  F6 Confirm Send  F1 Actions  PgUp/PgDn"),
+            footer: Some("F3 Draft details  F6 Confirm Send  F1 Actions  PgUp/PgDn"),
             ..Self::default()
         }
     }
@@ -1099,8 +1101,8 @@ impl Chat {
             if let airk_core::workbench_packet::EvidenceOrigin::Source(source) = &item.origin {
                 let _ = write!(
                     out,
-                    " · Indexed revision {:.8}",
-                    source.publication.revision.to_string()
+                    " · Indexed generation {}",
+                    source.publication.generation
                 );
             }
         }
@@ -1126,8 +1128,8 @@ impl Chat {
             if let Some(item) = page.passages.get(selected) {
                 let _ = write!(
                     out,
-                    " · Selected revision {:.8}",
-                    item.origin.publication.revision.to_string()
+                    " · Selected generation {}",
+                    item.origin.publication.generation
                 );
                 if item.hit.truncated {
                     out.push_str(" · Excerpt truncated");

@@ -281,7 +281,7 @@ impl TurnActivity {
                 Observation::WorkspaceCoverage(coverage) => coverage.summary(),
             };
             let summary = match row.publication {
-                Some(revision) => format!("{event} · Indexed revision {:.8}", revision.to_string()),
+                Some(revision) => format!("{event} · Indexed generation {}", revision.generation),
                 None => {
                     missing_revision = true;
                     event
@@ -427,7 +427,7 @@ impl Chat {
                         .ok_or_else(|| {
                             owner_error(
                                 "workbench_recording_unavailable",
-                                "Use /trail <session> to reopen the recording ID shown with the turn.",
+                                "There is no current recording to read. Open a saved activity record in Records.",
                             )
                         })?
                         .session_id,

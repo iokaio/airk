@@ -169,11 +169,13 @@ fn context_scoring_text(selection: &ContextSelection, draft: &[EvidenceDraft]) -
                         .find(|item| item.id == *id)
                         .map(|item| match &item.origin {
                             EvidenceOrigin::Source(src) => src.source_relative_path.as_str(),
-                            EvidenceOrigin::Screen(src) => src.screen_context.operation.tool(),
+                            EvidenceOrigin::Screen(src) => {
+                                views::screen_name(src.screen_context.operation)
+                            }
                         });
                 match label {
-                    Some(name) => format!("{} ({id})", safe(name, false)),
-                    None => id.to_string(),
+                    Some(name) => safe(name, false),
+                    None => "Evidence unavailable".into(),
                 }
             })
             .collect::<Vec<_>>()
@@ -181,10 +183,23 @@ fn context_scoring_text(selection: &ContextSelection, draft: &[EvidenceDraft]) -
     };
     let detail = match &selection.scoring {
         ContextScoring::Disabled => "Screen context scoring is off.".into(),
-        ContextScoring::Ordinary { reason } => format!(
-            "Using the unscored selection because local scoring {}.",
-            super::super::scoring_fallback(*reason)
-        ),
+        ContextScoring::Ordinary { reason } => {
+            use airk_core::workbench_scoring::ReadRefusal;
+            let reason = match reason {
+                ReadRefusal::ModelAbsent => "the local scoring model is unavailable",
+                ReadRefusal::Integrity => "the local scoring model could not be verified",
+                ReadRefusal::InsufficientHostMemory => {
+                    "the machine has too little memory for local scoring"
+                }
+                ReadRefusal::Budget | ReadRefusal::TimedOut => {
+                    "local scoring reached its time or work limit"
+                }
+                ReadRefusal::Busy => "local scoring was busy",
+                ReadRefusal::ConfigurationChanged => "the scoring settings changed",
+                ReadRefusal::Unsupported | ReadRefusal::Runtime => "local scoring was unavailable",
+            };
+            format!("Using the unscored selection because {reason}.")
+        }
         ContextScoring::Scored {
             ranked_item_ids,
             ordinary_count,
@@ -522,11 +537,9 @@ impl Chat {
             if filter.is_none() && !raw && view == "QA case review" {
                 screen.qualified_case = self.cases.qualified_view();
             }
-            if view == "Accept this case"
-                && let Some(decision) = case_note
-            {
+            if view == "Accept this case" && case_note.is_some() {
                 screen.disclosures = format!(
-                    "Decision {decision} · Recorded by Local QA\n{}",
+                    "Decision ready · Recorded by Local QA\n{}",
                     self.cases
                         .qualified_view()
                         .map_or("", |(metadata, _)| metadata)
@@ -872,13 +885,16 @@ impl Chat {
                                 Some("/permission" | "/mode") => "Permissions",
                                 Some("/subagents") => "Sub-agents",
                                 Some("/records" | "/record") => "Records",
+                                Some("/transfer") => "Record transfer",
                                 Some("/worksheet" | "/review") => "Review decision",
                                 Some("/case") => "QA case review",
                                 Some("/turn-activity") => "Turn activity",
                                 Some("/trail") => "Trail",
-                                Some("/find" | "/read-document" | "/related" | "/excerpt") => {
-                                    "Evidence"
-                                }
+                                Some("/find" | "/read-document" | "/excerpt") => "Evidence",
+                                Some("/related") => "Related code",
+                                Some("/impact") => "Impact",
+                                Some("/map") => "Session map",
+                                Some("/tests") => "Covering tests",
                                 Some("/help") => "Help",
                                 Some("/scoring") => "Local scoring",
                                 _ => "Activity",
@@ -989,9 +1005,13 @@ impl Chat {
             detail.push_str("\nEnter previews a draft. F6 opens Send confirmation.");
             return detail;
         }
-        for id in &self.indexes {
+        if !self.indexes.is_empty() {
             use std::fmt::Write;
-            let _ = writeln!(detail, "Read index: {id}");
+            let _ = writeln!(
+                detail,
+                "Read scope: {} selected indexes",
+                self.indexes.len()
+            );
         }
         detail.push_str("\nType /search <query> and press F2, or type a prompt and press Enter to preview it.\nF1 lists actions.");
         detail.push_str(" Press F6 to review confirmation after a preview.");
@@ -1806,18 +1826,17 @@ impl Chat {
         else {
             return Err(invalid_owner_reply());
         };
+        let prepared = serde_json::json!({"status":"turn_prepared","result":result,"binding":binding,"billing":billing,"evidence_warnings":evidence_warnings,"screen_context_scoring":screen_context_scoring});
         if cx.output == Output::Json {
-            check_output(json_line(
-                cx,
-                &serde_json::json!({"status":"turn_prepared","result":result,"binding":binding,"billing":billing,"evidence_warnings":evidence_warnings,"screen_context_scoring":screen_context_scoring}),
-            ))?;
+            check_output(json_line(cx, &prepared))?;
         }
+        self.retained_result = Some(prepared);
         render_preview(
             cx,
             &result,
             &binding,
             billing,
-            captured_scope,
+            &read_binding,
             allow_subagents,
             &self.write_boundary(
                 binding.intended_write_folder.as_deref(),
@@ -2618,18 +2637,32 @@ fn render_preview(
     result: &TurnResult,
     binding: &WorkbenchAdmissionBinding,
     billing: WorkbenchBilling,
-    scope: &SelectedScopeObservation,
+    scope: &search::SearchBinding,
     allow_subagents: bool,
     boundary: &str,
 ) -> Result<(), ErrorLine> {
     let (request, receipt) = match &result.outcome {
         TurnOutcome::Ready { request, receipt } => (request, receipt),
         TurnOutcome::Blocked { reason, .. } => {
-            return console_write(writeln!(
-                cx.io.stderr,
-                "Native preview blocked ({reason:?}). Edit the draft."
-            ));
+            use airk_core::workbench_packet::BlockReason;
+            let message = match reason {
+                BlockReason::StalePreview => "The draft changed. Review a fresh preview.",
+                BlockReason::InvalidDraft => "The draft needs attention before it can be sent.",
+                BlockReason::OversizedPins => {
+                    "Pinned context exceeds the attachment budget. Unpin or trim an item."
+                }
+                BlockReason::RequestTooLarge => {
+                    "The outgoing draft is too large. Shorten it and preview again."
+                }
+            };
+            return console_write(writeln!(cx.io.stderr, "{message}"));
         }
+    };
+    let permission = match binding.effective_edit_mode {
+        EditMode::FullAccess => "Full access",
+        EditMode::Automatic => "Auto",
+        EditMode::AskBeforeEditing => "Ask before editing",
+        EditMode::ReadOnly => "Read only",
     };
     let billing = match billing {
         WorkbenchBilling::Unknown => "unknown",
@@ -2637,28 +2670,20 @@ fn render_preview(
     let output = &mut cx.io.stderr;
     console_write(writeln!(
         output,
-        "\nDestination: {}\nWorking folder: {}\nExecutable: {}\nAdapter: {} ({})\nEdit mode: {:?}\nBilling: {billing}",
+        "\nDestination: {}\nWorking folder: {}\nClient: {}\nPermission: {permission}\nBilling: {billing}",
         safe(&binding.destination, false),
         safe(&binding.working_directory, false),
-        safe(&binding.executable, false),
         safe(agent_name(&binding.adapter_id), false),
-        safe(&binding.adapter_version, false),
-        binding.effective_edit_mode,
     ))?;
     console_write(writeln!(output, "{}", safe(boundary, true)))?;
-    for project in &scope.project_ids {
-        console_write(writeln!(output, "Read Project: {project}"))?;
+    for index in &scope.scope.index_ids {
+        console_write(writeln!(
+            output,
+            "Read index: {}",
+            safe(&scope.name(*index), false)
+        ))?;
     }
-    for index in &scope.index_ids {
-        console_write(writeln!(output, "Read index: {index}"))?;
-    }
-    console_write(writeln!(
-        output,
-        "Packet: {}\nPrompt ({} UTF-8 bytes):\n{}",
-        request.packet_id(),
-        request.prompt().len(),
-        safe(request.prompt(), true)
-    ))?;
+    console_write(writeln!(output, "Prompt\n{}", safe(request.prompt(), true)))?;
     console_write(writeln!(
         output,
         "Allow sub-agents: {}",
@@ -2668,27 +2693,33 @@ fn render_preview(
             "Off"
         }
     ))?;
-    console_write(writeln!(output, "History: {:?}", binding.history))?;
-    let preview = serde_json::to_value(request).map_err(|_| output_error())?;
-    for (label, key) in [("Curated history", "history"), ("Skill", "skill")] {
-        if let Some(value) = preview.get(key) {
-            console_write(writeln!(output, "{label}: {value}"))?;
-        }
+    let history = match binding.history {
+        History::Fresh => "New conversation",
+        History::Resume { .. } => "Continue the existing conversation",
+    };
+    console_write(writeln!(output, "History: {history}"))?;
+    for entry in request.history() {
+        let role = match entry.role {
+            airk_core::workbench_packet::HistoryRole::User => "You",
+            airk_core::workbench_packet::HistoryRole::Assistant => "Agent",
+        };
+        console_write(writeln!(output, "{role}\n{}", safe(&entry.text, true)))?;
+    }
+    if let Some(skill) = request.skill() {
+        console_write(writeln!(
+            output,
+            "Skill: {}\n{}",
+            safe(&skill.name, false),
+            safe(&skill.text, true)
+        ))?;
     }
     console_write(writeln!(
         output,
-        "Local omissions: {}",
-        serde_json::to_string(&receipt.omissions).map_err(|_| output_error())?
-    ))?;
-    let attachment =
-        std::str::from_utf8(request.attachment_bytes()).map_err(|_| invalid_owner_reply())?;
-    console_write(writeln!(
-        output,
-        "Attachment ({} of {} UTF-8 bytes, SHA-256 {}):\n{}\nUse /send to confirm this preview.",
+        "Included evidence: {} items. Local omissions: {}.\nAttachment: {} of {} UTF-8 bytes.\nEnter /export followed by a file path to review the complete packet. Use /send to confirm.",
+        receipt.included_item_ids.len(),
+        receipt.omissions.len(),
         receipt.attachment_bytes,
         receipt.attachment_budget_bytes,
-        request.packet_sha256(),
-        safe(attachment, true)
     ))?;
     console_write(output.flush())
 }
@@ -2762,13 +2793,7 @@ fn render_turn_status(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<
         }
         console_write(writeln!(
             cx.io.stderr,
-            "Recorded activity · index {} · session {}",
-            address.index_id, address.session_id
-        ))?;
-        console_write(writeln!(
-            cx.io.stderr,
-            "Reopen with /trail {}",
-            address.session_id
+            "Recorded activity is available. Enter /trail to read it."
         ))?;
     }
     Ok(())

@@ -73,9 +73,136 @@ fn observation(change: Change) -> Value {
         "cursor":"fixture-continuation"})
 }
 
+#[cfg(windows)]
+pub(super) fn search_fixture() -> search::SearchPage {
+    search::SearchPage::read("settlement date", &observation(Change::None)).unwrap()
+}
+
+pub(super) fn preview_fixture() -> String {
+    use airk_core::workbench_packet::{
+        HistoryChoice, HistoryDraft, HistoryEntry, HistoryRole, VisibleSkill,
+    };
+
+    let scope = search::SearchBinding::read(&observation(Change::None)).unwrap();
+    let revision = Incarnation::from_bytes([14; 16]);
+    let draft = TurnDraft {
+        revision,
+        read_scope_id: scope.scope.selection.scope_identity,
+        destination: "Fictional chat route".into(),
+        prompt: "Explain how the settlement queue is updated.".into(),
+        context_enabled: true,
+        attachment_budget_bytes: None,
+        history: vec![HistoryDraft {
+            entry: HistoryEntry {
+                role: HistoryRole::Assistant,
+                text: "I found the payout worker.".into(),
+            },
+            choice: HistoryChoice::Keep,
+        }],
+        evidence: Vec::new(),
+        skill: Some(VisibleSkill {
+            name: "Review changed code".into(),
+            text: "Review the source before proposing a fix.".into(),
+        }),
+    };
+    let result = freeze_turn(&draft, revision, Incarnation::from_bytes([38; 16]));
+    assert!(matches!(result.outcome, TurnOutcome::Ready { .. }));
+    let binding = WorkbenchAdmissionBinding {
+        adapter_id: "codex".into(),
+        adapter_version: "0.0.0-fixture".into(),
+        executable: "fixture".into(),
+        destination: draft.destination,
+        working_directory: "Coastal Atlas".into(),
+        intended_write_folder: None,
+        history: History::Fresh,
+        effective_edit_mode: EditMode::ReadOnly,
+        turn_kind: TurnKind::ReadOnly,
+        permission_revision: None,
+    };
+    let mut stdin = Cursor::new([]);
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut streams = Io {
+        read_attempt: None,
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Text,
+        io: &mut streams,
+    };
+    render_preview(
+        &mut cx,
+        &result,
+        &binding,
+        WorkbenchBilling::Unknown,
+        &scope,
+        false,
+        "No writes are intended.",
+    )
+    .unwrap();
+    assert!(stdout.is_empty());
+    String::from_utf8(stderr).unwrap()
+}
+
+#[test]
+fn outgoing_preview_labels_scope_and_history_without_packet_identity() {
+    let preview = preview_fixture();
+    for label in [
+        "Destination: Fictional chat route",
+        "Working folder: Coastal Atlas",
+        "Read index: Contracts",
+        "Prompt\nExplain how the settlement queue is updated.",
+        "Agent\nI found the payout worker.",
+        "Skill: Review changed code",
+        "Included evidence: 0 items.",
+        "Use /send to confirm.",
+    ] {
+        assert!(preview.contains(label), "{label:?} missing in {preview}");
+    }
+    for technical in [
+        INDEX.to_owned(),
+        "26".repeat(16),
+        "packet_id".into(),
+        "sha256".into(),
+        "{\"role\"".into(),
+    ] {
+        assert!(
+            !preview.contains(&technical),
+            "{technical:?} leaked into {preview}"
+        );
+    }
+}
+
 // Use the real window lease, selector encoding and normal I1 client. Only the
 // service's publication and scope observations are controlled by this fixture.
 async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
+    exercise_observing_review(change, command, |_| {}).await
+}
+
+#[cfg(windows)]
+pub(super) async fn decision_capture() -> Vec<(Panels, String)> {
+    let panels = Arc::new(Mutex::new(Vec::new()));
+    let captured = panels.clone();
+    exercise_observing_review(Change::Publication, "/review confirm", move |chat| {
+        captured
+            .lock()
+            .unwrap()
+            .push((chat.decision.panels(None), chat.decision.status.clone()));
+    })
+    .await
+    .unwrap();
+    Arc::try_unwrap(panels).ok().unwrap().into_inner().unwrap()
+}
+
+async fn exercise_observing_review(
+    change: Change,
+    command: &'static str,
+    observe_review: impl Fn(&Chat) + Send + 'static,
+) -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let control = temp.path().join("no-service");
     prepare_root(&control)?;
@@ -315,6 +442,7 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
             }
             let (armed, decision) = chat.decision.save_action().unwrap();
             assert!(armed);
+            observe_review(&chat);
             *head.lock().unwrap() = change;
             let result = chat.decision(&mut cx, &format!("confirm {decision}"));
             if matches!(change, Change::Scope) {
@@ -322,6 +450,7 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
             } else {
                 result.unwrap();
                 assert_eq!(chat.decision.status, "Saved · 1 citations");
+                observe_review(&chat);
             }
             return;
         }
@@ -752,9 +881,51 @@ async fn confirmed_send_delivers_the_reviewed_attachment_to_the_owner() -> anyho
     exercise(Change::None, "/send").await
 }
 
+const SESSION: &str = "e2c6c8dc2db12590b15e0ce47d9cd756";
+
+pub(super) fn trail_fixture() -> Value {
+    let publication =
+        observation(Change::None)["ranking"][0]["origin"]["publication"]["token"].clone();
+    let projected = |sequence, schema, event: Value, witness, status| {
+        json!({
+            "row":{"schema":schema,"id":if sequence == 1 { "11".repeat(16) } else { "22".repeat(16) },
+                "index_id":INDEX,"session_id":SESSION,"turn_id":null,"sequence":sequence,
+                "observed_at_ms":1,"saved_at_ms":1,"witness":{"kind":witness,"client":"codex","observation_id":null},
+                "status":status,"capture":"full_text","publication":publication,"gaps":[],
+                "retention":{"mode":"until_removed","expires_at_ms":null},"event":event},
+            "disclosed_capture":"full_text","withheld_text":false
+        })
+    };
+    let statement = projected(
+        1,
+        "airk.workbench.trail-event/1",
+        json!({"kind":"agent_statement","statement_text":"retained answer"}),
+        "agent",
+        "asserted",
+    );
+    let read = projected(
+        2,
+        "airk.workbench.trail-event/3",
+        json!({
+            "kind":"mcp_read","tool":"find_code","arguments_sha256":"aa".repeat(32),
+            "scope_identity":"bb".repeat(32),"catalog_revision":1,
+            "publications":{"authority":"bb".repeat(32),"observed_from_unix_ms":1,"observed_to_unix_ms":1,"members":[]},
+            "result_sha256":"cc".repeat(32),
+            "citations":[{"index_id":INDEX,"source_root_id":"src_33333333333333333333333333333333",
+                "source_relative_path":"payout.py","publication":publication,"content_sha256":null,"lines":null}]
+        }),
+        "workbench_host",
+        "observed",
+    );
+    json!({"schema":"airk.workbench.trail-query/1","result":{"index_id":INDEX,
+        "session_id":SESSION,"status":"found","recording":"on","client_coverage":"supported",
+        "supported_capture":"full_text","disclosed_capture":"full_text",
+        "events":[statement,read],"gaps":[],"summary":{"edited_locations":[],"test_receipt_event_ids":[]},
+        "comparisons":[],"related_leads":[],"lead_coverage":"complete","next_cursor":null}})
+}
+
 #[tokio::test]
 async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()> {
-    const SESSION: &str = "e2c6c8dc2db12590b15e0ce47d9cd756";
     const NEXT: &str = "native-trail-cursor";
     let temp = tempfile::tempdir()?;
     let control = temp.path().join("no-service");
@@ -777,45 +948,7 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
                     assert!(matches!(selection, ToolSelection::Window { window_id, .. }
                         if window_id == Incarnation::from_bytes([2; 16])));
                     let body = match (tool.as_str(), arguments.get("session")) {
-                        ("trail_query", Some(value)) if value == SESSION => {
-                            let publication = observation(Change::None)["ranking"][0]["origin"]["publication"]["token"].clone();
-                            let projected = |sequence, schema, event: Value, witness, status| {
-                                json!({
-                                    "row":{"schema":schema,"id":if sequence == 1 { "11".repeat(16) } else { "22".repeat(16) },
-                                        "index_id":INDEX,"session_id":SESSION,"turn_id":null,"sequence":sequence,
-                                        "observed_at_ms":1,"saved_at_ms":1,"witness":{"kind":witness,"client":"codex","observation_id":null},
-                                        "status":status,"capture":"full_text","publication":publication,"gaps":[],
-                                        "retention":{"mode":"until_removed","expires_at_ms":null},"event":event},
-                                    "disclosed_capture":"full_text","withheld_text":false
-                                })
-                            };
-                            let statement = projected(
-                                1,
-                                "airk.workbench.trail-event/1",
-                                json!({"kind":"agent_statement","statement_text":"retained answer"}),
-                                "agent",
-                                "asserted",
-                            );
-                            let read = projected(
-                                2,
-                                "airk.workbench.trail-event/3",
-                                json!({
-                                    "kind":"mcp_read","tool":"find_code","arguments_sha256":"aa".repeat(32),
-                                    "scope_identity":"bb".repeat(32),"catalog_revision":1,
-                                    "publications":{"authority":"bb".repeat(32),"observed_from_unix_ms":1,"observed_to_unix_ms":1,"members":[]},
-                                    "result_sha256":"cc".repeat(32),
-                                    "citations":[{"index_id":INDEX,"source_root_id":"src_33333333333333333333333333333333",
-                                        "source_relative_path":"payout.py","publication":publication,"content_sha256":null,"lines":null}]
-                                }),
-                                "workbench_host",
-                                "observed",
-                            );
-                            json!({"schema":"airk.workbench.trail-query/1","result":{"index_id":INDEX,
-                                "session_id":SESSION,"status":"found","recording":"on","client_coverage":"supported",
-                                "supported_capture":"full_text","disclosed_capture":"full_text",
-                                "events":[statement,read],"gaps":[],"summary":{"edited_locations":[],"test_receipt_event_ids":[]},
-                                "comparisons":[],"related_leads":[],"lead_coverage":"complete","next_cursor":null}})
-                        }
+                        ("trail_query", Some(value)) if value == SESSION => trail_fixture(),
                         _ => panic!("Unexpected retained trail read: {tool}: {arguments:?}"),
                     };
                     reads.push((tool, arguments));
@@ -869,7 +1002,11 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
             .line(&mut cx, "/trail".to_owned(), |_| unreachable!())
             .unwrap_err();
         assert_eq!(error.code, "workbench_recording_unavailable");
-        assert!(error.message.contains("/trail <session>"));
+        assert!(
+            error
+                .message
+                .contains("Open a saved activity record in Records")
+        );
         for command in [
             format!("/trail {SESSION}"),
             format!("/trail {SESSION} {NEXT}"),
@@ -1306,7 +1443,25 @@ fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
 }
 
 #[test]
-fn console_context_scoring_discloses_ranked_and_ordinary_item_ids() {
+fn console_context_scoring_labels_ranked_and_ordinary_items_without_ids() {
+    use airk_core::workbench_packet::ScreenOperation;
+    let scope = "cc".repeat(32).parse().unwrap();
+    let evidence = [
+        EvidenceDraft::screen(
+            "a".repeat(32).parse().unwrap(),
+            ScreenOperation::SessionMap,
+            scope,
+            "Component relationships".into(),
+        )
+        .unwrap(),
+        EvidenceDraft::screen(
+            "b".repeat(32).parse().unwrap(),
+            ScreenOperation::RelatedCode,
+            scope,
+            "Nearby code".into(),
+        )
+        .unwrap(),
+    ];
     let selection = serde_json::from_value(json!({
         "ordinary_selected_item_ids": ["a".repeat(32)],
         "scoring": {"state":"scored", "ranked_item_ids":["b".repeat(32), "a".repeat(32)],
@@ -1315,14 +1470,8 @@ fn console_context_scoring_discloses_ranked_and_ordinary_item_ids() {
     }))
     .unwrap();
     assert_eq!(
-        context_scoring_text(&selection, &[]),
-        format!(
-            "Scored 2 of 3 eligible screen items, in relevance order: {}, {}. Scored 2 of the first 3 screen items before the time limit; the rest are unscored. Long passages were scored on their first tokens: {} (300 tokens).\nUnscored selection: {}.",
-            "b".repeat(32),
-            "a".repeat(32),
-            "b".repeat(32),
-            "a".repeat(32)
-        )
+        context_scoring_text(&selection, &evidence),
+        "Scored 2 of 3 eligible screen items, in relevance order: Related code, Session map. Scored 2 of the first 3 screen items before the time limit; the rest are unscored. Long passages were scored on their first tokens: Related code (300 tokens).\nUnscored selection: Session map."
     );
     let selection = ContextSelection {
         scoring: ContextScoring::Ordinary {
@@ -1331,11 +1480,8 @@ fn console_context_scoring_discloses_ranked_and_ordinary_item_ids() {
         ordinary_selected_item_ids: selection.ordinary_selected_item_ids,
     };
     assert_eq!(
-        context_scoring_text(&selection, &[]),
-        format!(
-            "Using the unscored selection because local scoring missed its deadline (timed_out).\nUnscored selection: {}.",
-            "a".repeat(32)
-        )
+        context_scoring_text(&selection, &evidence),
+        "Using the unscored selection because local scoring reached its time or work limit.\nUnscored selection: Session map."
     );
 }
 

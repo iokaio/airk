@@ -79,6 +79,22 @@ fn capture_windowed_console_results() {
         0
     );
     let mut terminal = Terminal::open().unwrap();
+    if std::env::var_os("AIRK_WORKBENCH_PLAIN").is_some() {
+        let preview = passages::preview_fixture();
+        let screen = Screen::new(
+            "Outgoing draft",
+            "Coastal Atlas · Codex",
+            "Preview",
+            preview.trim_start(),
+        );
+        terminal.paint(&screen, "/send", 0).unwrap();
+        while !matches!(terminal.read().unwrap(), Some(Input::Quit)) {}
+        return;
+    }
+    if std::env::var_os("AIRK_HOST_REVIEW_MORE_STATES").is_some() {
+        capture_console_read_and_review(&mut terminal);
+        return;
+    }
     let summary = super::views::read_summary(
         "session_map",
         &serde_json::json!({
@@ -131,6 +147,119 @@ fn capture_windowed_console_results() {
             Screen::new(title, scope, title, body)
         };
         terminal.paint(&screen, command, 0).unwrap();
+        match terminal.read().unwrap() {
+            Some(Input::Command) => page = (page + 1) % screens.len(),
+            Some(Input::Quit) => return,
+            _ => {}
+        }
+    }
+}
+
+#[cfg(windows)]
+fn capture_console_read_and_review(terminal: &mut Terminal) {
+    use airk_core::workbench_records::reads::{
+        ProjectWorkListItem, ProjectWorkListPage, ProjectWorkListResult, SavedWorkRecord,
+        WorkDisclosureLevel, WorkReadClass, WorkReadRef,
+    };
+
+    let cursor = WorkbenchTurnCursor {
+        owner_id: Incarnation::from_bytes([1; 16]),
+        conversation_id: Incarnation::from_bytes([2; 16]),
+        click_id: Incarnation::from_bytes([3; 16]),
+        sequence: 1,
+    };
+    let sandbox = tempfile::tempdir().unwrap();
+    let mut chat =
+        console_with_active_turn(sandbox.path(), &cursor, Incarnation::from_bytes([4; 16]));
+    chat.active = None;
+    let (index, record, _) = witnessed_run_fixture();
+    let list = ProjectWorkListResult::page(ProjectWorkListPage {
+        project_id: chat.project.id,
+        disclosure: WorkDisclosureLevel::TitlesOnly,
+        records: vec![ProjectWorkListItem::Found {
+            index_id: index,
+            owner: None,
+            reference: WorkReadRef {
+                class: WorkReadClass::SavedQuery,
+                id: record,
+            },
+            record: Box::new(SavedWorkRecord {
+                title: "Settlement exceptions".into(),
+                decision_owner: None,
+                citations: Vec::new(),
+                locator: None,
+                full_text: None,
+            }),
+        }],
+        next_cursor: None,
+    });
+    let records = views::read_summary("read_work", &serde_json::to_value(list).unwrap()).unwrap();
+    let mut stdin = std::io::empty();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut io = Io {
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        read_attempt: None,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Text,
+        io: &mut io,
+    };
+    chat.transfer(&mut cx, "").unwrap();
+    let error = chat.trail(&mut cx, "").unwrap_err();
+    let transfer = String::from_utf8(stderr).unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let decisions = runtime.block_on(passages::decision_capture());
+    assert_eq!(decisions.len(), 2);
+
+    let search = passages::search_fixture();
+    let passages = Panels::search(&search, &Default::default());
+    let search_body = passages.list(0);
+    let header = "Coastal Atlas · Codex";
+    let mut search_screen = passages.screen("Search", header, &search_body, 0);
+    search_screen.results = Some((&search, 0));
+
+    let decision_bodies: Vec<_> = decisions.iter().map(|(panel, _)| panel.list(0)).collect();
+    let activity = views::read_summary("trail_query", &passages::trail_fixture()).unwrap();
+    let mut alert = Screen::new("Trail", header, "Recording unavailable", &error.message);
+    alert.footer = "F1 Actions  Esc Back";
+    let mut confirm = decisions[0]
+        .0
+        .screen("Review decision", header, &decision_bodies[0], 0);
+    confirm.disclosures = decisions[0].1.clone();
+    let mut saved = decisions[1]
+        .0
+        .screen("Review decision", header, &decision_bodies[1], 0);
+    saved.disclosures = decisions[1].1.clone();
+    let screens = [
+        (search_screen, "/search settlement date"),
+        (
+            Screen::new("Records", header, "Saved records", &records),
+            "/records",
+        ),
+        (
+            Screen::new("Record transfer", header, "Transfer records", &transfer),
+            "/transfer",
+        ),
+        (
+            Screen::new("Turn activity", header, "Recorded activity", &activity),
+            "/trail",
+        ),
+        (confirm, "/review save"),
+        (saved, ""),
+        (alert, "/trail"),
+    ];
+    let mut page = 0;
+    let deadline = Instant::now() + Duration::from_secs(150);
+    while Instant::now() < deadline {
+        let (screen, command) = &screens[page];
+        terminal.paint(screen, command, 0).unwrap();
         match terminal.read().unwrap() {
             Some(Input::Command) => page = (page + 1) % screens.len(),
             Some(Input::Quit) => return,

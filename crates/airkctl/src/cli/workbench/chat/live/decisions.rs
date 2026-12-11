@@ -192,9 +192,8 @@ impl Chat {
             }
             let _ = writeln!(
                 sources,
-                "{} @ {:.8}",
-                source.source_relative_path,
-                source.publication.revision.to_string()
+                "{} · Indexed generation {}",
+                source.source_relative_path, source.publication.generation
             );
             evidence.push(DispositionEvidence {
                 id: item
@@ -316,9 +315,9 @@ impl Chat {
         self.decision = DecisionReview {
             body: body.clone(),
             side: format!(
-                "{} @ {:.8}\nOnly the selected output passages were inspected.{}",
+                "{} · Indexed generation {}\nOnly the selected output passages were inspected.{}",
                 left.source_relative_path,
-                left.publication.revision.to_string(),
+                left.publication.generation,
                 if scope_note.is_empty() {
                     String::new()
                 } else {
