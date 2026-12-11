@@ -28,6 +28,7 @@ import { endsSession } from './envelope';
 import { presentationComponents } from '../../ui/src/presentation';
 import { PageVisible } from './pageVisibility';
 import { BrowserProjects } from './BrowserProjects';
+import { BrowserRecordSettings } from './recordSettings';
 import { WorkspaceDefaults } from './workspaceDefaults';
 import { browserPath, parseBrowserPath, PICKER, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
 
@@ -461,7 +462,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
               lastSeenRunningAt: previous?.session === session ? previous.lastSeenRunningAt ?? props.serviceObservedAt : props.serviceObservedAt,
             })) : undefined}
         />)}
-        {browser && page === 'records' && <BrowserProjects purpose="records" />}
+        {browser && page === 'records' && <><BrowserRecordSettings /><BrowserProjects purpose="records" /></>}
         {browser && page === 'scoring' && <><BrowserScoringStatus allowDownload={false} /><BrowserProjects purpose="scoring" /></>}
         {view('search', browser ? <BrowserProjects purpose={isBrowserReviewRoute(pageRoute('search').params.get('tool')) ? 'review' : 'search'} />
           : <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}

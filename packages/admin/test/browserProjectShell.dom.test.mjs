@@ -300,6 +300,50 @@ test('Management subviews keep one shared toolbar and retain bookmark selection'
     }
   });
 
+test('Record settings provides read-only policy beside the same scoped project picker',
+  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+    const policy = Promise.withResolvers();
+    const revision = 'c7'.repeat(8);
+    const setting = (name, value) => ({
+      key: 'workbench.records.conversation.' + name, value, kind: 'choice', group: 'Records', default: value,
+      description: '', global_only: true, stored: true,
+    });
+    const result = { document: { schema: 'airk.agent-settings/1', revision, section: '', digest: 'ab'.repeat(32),
+      path: 'C:/Example/settings.conf', exists: true, sections: [], problems: [],
+      entries: [setting('capture', 'outline'), setting('retention', 'days_90')],
+    } };
+    const fixture = await projectShellFixture(files, { exchange: async ({ operation }) => {
+      if (operation === 'agents.settings') {
+        await policy.promise;
+        return { envelope: { result } };
+      }
+    } });
+    const policyView = 'document.querySelector(\'main section[aria-label="Record settings"]\')';
+    let browser;
+    try {
+      browser = await browserHarness();
+      await browser.call('Page.navigate', { url: fixture.origin + '/admin/spaces/service/manage/records' });
+      await browser.observed(policyView + '?.innerText.includes("Reading saved settings")');
+      await browser.observed('document.querySelector(\'#console-navigation [aria-label="Record settings"][aria-current=page]\')');
+      policy.resolve();
+      await browser.observed(policyView + '?.innerText.includes("The policy applies to this AIRK installation.")');
+      const selects = await browser.evaluate('[...' + policyView + '.querySelectorAll("select")].map(node=>[node.selectedOptions[0].textContent,node.disabled])');
+      assert.deepEqual(selects, [['Conversation records', false], ['Outline only', true], ['90 days', true]]);
+      assert.equal(await browser.evaluate(policyView + '.querySelector(".airk-technical-details").open'), false);
+      assert.equal(await browser.evaluate(policyView + '.innerText.includes(' + JSON.stringify(revision) + ')'), false);
+      assert.deepEqual(fixture.requests.find(request => request.operation === 'agents.settings')?.body, { agent_settings: { section: '' } });
+      const picker = 'document.querySelector(' + JSON.stringify('a[href="' + projectBase + '/workbench/records"]') + ')';
+      await browser.observed(picker);
+      assert.deepEqual(fixture.requests.map(request => request.operation).sort(), ['agents.settings', 'catalog.page', 'service.health']);
+      await browser.evaluate(picker + '.click()');
+      await browser.observed('document.getElementById("project-records")');
+      assert.ok(fixture.requests.some(request => request.operation === 'project.describe'));
+    } finally {
+      policy.resolve();
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
 test('project Management and Help keep named breadcrumbs while the project loads or is unavailable',
   { skip: !browserAvailable, timeout: 30_000 }, async t => {
     let ready = Promise.withResolvers();
