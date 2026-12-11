@@ -14,14 +14,13 @@ export const appearanceMode = (value: unknown): AppearanceMode => value === 'lig
 type View<N> = (tag: string, attributes: Record<string, unknown> | null, ...children: (N | string | null)[]) => N;
 
 export function appearanceTitleBar<N>(h: View<N>, title: AppearanceTitle, selected: AppearanceMode = 'dark'): N {
-  const choice = (label: string, mode: AppearanceMode) => h('label', null,
-    h('input', { type: 'radio', name: 'airk-appearance', value: mode, checked: mode === selected }),
-    h('span', null, label));
   return h('header', { class: 'wk-title-bar' },
     h('div', { class: 'wk-brand' }, h('i', { 'aria-hidden': 'true' }), h('span', null, title)),
-    h('fieldset', { class: 'airk-appearance-toggle', 'aria-label': 'Appearance' },
-      choice('Light', 'light'), choice('Dark', 'dark'),
-      h('span', { class: 'airk-high-contrast-label', hidden: true }, 'High contrast from VS Code')));
+    h('div', { class: 'airk-appearance' },
+      h('button', { class: 'airk-appearance-toggle', type: 'button', role: 'switch',
+        'aria-label': 'Dark appearance', 'aria-checked': String(selected === 'dark') },
+        h('span', { class: 'airk-appearance-track', 'aria-hidden': 'true' }), 'Dark'),
+      h('span', { id: 'airk-high-contrast-note', class: 'airk-high-contrast-label', hidden: true }, 'High contrast from VS Code')));
 }
 
 const controlSelector = '.airk-appearance-toggle';
@@ -31,23 +30,23 @@ export function bindAppearanceControl(root: HTMLElement, preference: AppearanceP
   let mode = preference.read();
   function refresh() {
     root.dataset.airkAppearance = mode;
-    const control = root.querySelector<HTMLFieldSetElement>(controlSelector);
+    const control = root.querySelector<HTMLButtonElement>(controlSelector);
     if (!control) return;
-    for (const choice of control.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
-      choice.checked = choice.value === mode;
-    }
+    control.setAttribute('aria-checked', String(mode === 'dark'));
     const contrast = root.classList.contains('vscode-high-contrast') || root.classList.contains('vscode-high-contrast-light');
     const pending = preference.pending?.() === true;
     control.disabled = contrast || pending;
     if (pending) control.setAttribute('aria-busy', 'true');
     else control.removeAttribute('aria-busy');
-    const contrastLabel = control.querySelector<HTMLElement>('.airk-high-contrast-label');
+    const contrastLabel = control.parentElement?.querySelector<HTMLElement>('.airk-high-contrast-label');
     if (contrastLabel) contrastLabel.hidden = !contrast;
+    if (contrast) control.setAttribute('aria-describedby', 'airk-high-contrast-note');
+    else control.removeAttribute('aria-describedby');
   }
-  function change(event: Event) {
-    const input = event.target;
-    if (!(input instanceof HTMLInputElement) || !input.checked || !input.closest(controlSelector) || input.matches(':disabled')) return;
-    preference.write(appearanceMode(input.value));
+  function click(event: Event) {
+    const control = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(controlSelector) : null;
+    if (!control || control.disabled) return;
+    preference.write(mode === 'dark' ? 'light' : 'dark');
     mode = preference.read();
     refresh();
   }
@@ -58,12 +57,12 @@ export function bindAppearanceControl(root: HTMLElement, preference: AppearanceP
     if (changed) refresh();
   });
   theme.observe(root, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
-  root.addEventListener('change', change);
+  root.addEventListener('click', click);
   refresh();
   return () => {
     theme.disconnect();
     unsubscribe();
-    root.removeEventListener('change', change);
+    root.removeEventListener('click', click);
   };
 }
 

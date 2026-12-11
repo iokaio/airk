@@ -15,7 +15,8 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const options = { absWorkingDir: root, bundle: true, write: false, jsx: 'automatic', jsxImportSource: 'preact' };
 const dark = 'document.body.dataset.airkAppearance === "dark"';
 const light = 'document.body.dataset.airkAppearance === "light"';
-const select = mode => 'document.querySelector(".airk-appearance-toggle input[value=' + mode + ']")';
+const appearance = 'document.querySelector(".airk-appearance-toggle[role=switch]")';
+const checked = mode => appearance + '?.getAttribute("aria-checked") === ' + JSON.stringify(String(mode === 'dark'));
 const tech = 'document.querySelector(".airk-technical-details")';
 const captures = process.env.AIRK_FOUNDATION_CAPTURES;
 const screenshot = async (browser, origin, scene) => {
@@ -43,22 +44,22 @@ test('the production browser app defaults dark and retains its appearance across
     const label = name => 'document.querySelector(".wk-title-bar .wk-brand")?.textContent === ' + JSON.stringify(name);
     await go(projectBase + '/workbench/search');
     await browser.observed(dark + ' && ' + label('AIRK Workbench'));
-    assert.equal(await browser.evaluate(select('dark') + '.checked'), true);
+    assert.equal(await browser.evaluate(checked('dark')), true);
     assert.equal(await browser.evaluate('getComputedStyle(document.body).backgroundColor'), 'rgb(23, 34, 52)');
     await screenshot(browser, fixture.origin, 'workbench-title');
-    await browser.evaluate(select('light') + '.click()');
+    await browser.evaluate(appearance + '.click()');
     await browser.observed(light);
     assert.equal(await browser.evaluate('localStorage.getItem("airk.appearance")'), 'light');
     await browser.call('Page.reload');
-    await browser.observed(light + ' && ' + select('light') + '?.checked');
+    await browser.observed(light + ' && ' + checked('light'));
     await go('/admin/spaces/service/manage/overview');
     await browser.observed(light + ' && ' + label('AIRK Management'));
     const cardColor = 'getComputedStyle(document.querySelector(".admin-console main .panel")).backgroundColor';
     const lightCard = await browser.evaluate(cardColor);
-    await browser.evaluate(select('dark') + '.click()');
+    await browser.evaluate(appearance + '.click()');
     await browser.observed(dark + ' && localStorage.getItem("airk.appearance") === "dark"');
     assert.notEqual(await browser.evaluate(cardColor), lightCard);
-    await browser.evaluate(select('light') + '.click()');
+    await browser.evaluate(appearance + '.click()');
     await browser.observed(light + ' && localStorage.getItem("airk.appearance") === "light"');
     assert.equal(await browser.evaluate(cardColor), lightCard);
     await screenshot(browser, fixture.origin, 'management-title');
@@ -181,20 +182,17 @@ test('shared result states, full disclosure and appearance synchronization use t
     await browser.call('Page.navigate', { url: origin });
     await browser.observed(dark + ' && typeof window.show === "function"');
     assert.match(await browser.evaluate('document.querySelector("main").innerText'), /Add your first folder/);
-    await screenshot(browser, origin, 'result-empty');
     await browser.evaluate('document.querySelector(".airk-empty-state button").click(); true');
     assert.equal(await browser.evaluate('document.querySelector("form select").value'), 'Projects / Field Notes');
     await browser.evaluate('document.querySelector("form").requestSubmit(); true');
     assert.equal(await browser.evaluate('document.querySelector("main [role=status]").innerText'), 'Adding Field Notes…');
     assert.equal(await browser.evaluate(tech + ' === null'), true);
-    await screenshot(browser, origin, 'result-loading');
 
     await browser.evaluate('show("accepted"); true');
     assert.match(await browser.evaluate('document.querySelector("main").innerText'), /Indexing request accepted/);
     assert.ok(await browser.evaluate('!!document.querySelector(".airk-outcome-accepted")'));
     const acceptedColor = await browser.evaluate('getComputedStyle(document.querySelector(".airk-outcome")).borderInlineStartColor');
     assert.doesNotMatch(await browser.evaluate('document.querySelector("main").innerText'), /Field Notes was added/);
-    await screenshot(browser, origin, 'result-accepted');
 
     await browser.evaluate('show("completed"); true');
     assert.match(await browser.evaluate('document.querySelector("main").innerText'), /Field Notes was added[\s\S]*Indexing is queued/);
@@ -202,7 +200,6 @@ test('shared result states, full disclosure and appearance synchronization use t
     assert.equal(await browser.evaluate(tech + '.open'), false);
     assert.ok(await browser.evaluate('!!document.querySelector(".airk-outcome-success")'));
     assert.notEqual(await browser.evaluate('getComputedStyle(document.querySelector(".airk-outcome")).borderInlineStartColor'), acceptedColor);
-    await screenshot(browser, origin, 'result-completed');
     await browser.evaluate('document.querySelector("main .airk-outcome > button").click(); true');
     assert.match(await browser.evaluate('document.querySelector("main").innerText'), /Field Notes indexing job/);
     await browser.evaluate('show("completed"); true');
@@ -216,20 +213,17 @@ test('shared result states, full disclosure and appearance synchronization use t
         result: { index: 'idx_0123456789abcdef0123456789abcdef', jobs: 1, omitted: 0 },
         request: { nonce: '7856fefe7856fefe7856fefe7856fefe', state: 'completed' } } },
     });
-    await screenshot(browser, origin, 'result-technical');
 
     await browser.evaluate('show("error"); true');
     assert.match(await browser.evaluate('document.querySelector("main [role=alert]").innerText'), /AIRK couldn’t read Field Notes[\s\S]*Your account cannot read this location/);
     assert.doesNotMatch(await browser.evaluate('document.querySelector("main").innerText'), /folder_not_readable|403/);
     assert.equal(await browser.evaluate(tech + '.open'), false);
-    await screenshot(browser, origin, 'result-error');
     await browser.evaluate('document.querySelector("main .airk-outcome > button").click(); true');
     assert.match(await browser.evaluate('document.querySelector("form").innerText'), /Choose a source folder/);
 
     await browser.evaluate('show("unknown"); true');
     assert.match(await browser.evaluate('document.querySelector("main [role=alert]").innerText'), /Change could not be confirmed/);
     assert.doesNotMatch(await browser.evaluate('document.querySelector("main").innerText'), /try again|catalog_index_setup_outcome_unknown/i);
-    await screenshot(browser, origin, 'result-unknown');
     assert.equal(await browser.evaluate('document.querySelector("main .airk-outcome > button").innerText'), 'Check original request');
     await browser.evaluate('document.querySelector("main .airk-outcome > button").click(); true');
     assert.equal(await browser.evaluate('document.querySelector("main [role=status]").innerText'), 'Awaiting confirmation.');
@@ -247,17 +241,17 @@ test('shared result states, full disclosure and appearance synchronization use t
     await browser.evaluate('const tab = document.createElement("iframe"); tab.src="/second"; document.body.append(tab); true');
     const second = 'document.querySelector("iframe").contentDocument';
     await browser.observed(second + '.body?.dataset.airkAppearance === "dark"');
-    await browser.evaluate(select('light') + '.click()');
+    await browser.evaluate(appearance + '.click()');
     await browser.observed(second + '.body?.dataset.airkAppearance === "light" && ' + light);
-    await browser.evaluate(second + '.querySelector(".airk-appearance-toggle input[value=dark]").click()');
+    await browser.evaluate(second + '.querySelector(".airk-appearance-toggle[role=switch]").click()');
     await browser.observed(dark);
     for (const blocked of ['read', 'write']) {
       await browser.call('Page.navigate', { url: origin + '/?blocked=' + blocked });
-      await browser.observed(dark + ' && ' + select('dark') + '?.checked');
-      await browser.evaluate(select('light') + '.click()');
-      await browser.observed(light + ' && ' + select('light') + '.checked');
-      await browser.evaluate(select('dark') + '.click()');
-      await browser.observed(dark + ' && ' + select('dark') + '.checked');
+      await browser.observed(dark + ' && ' + checked('dark'));
+      await browser.evaluate(appearance + '.click()');
+      await browser.observed(light + ' && ' + checked('light'));
+      await browser.evaluate(appearance + '.click()');
+      await browser.observed(dark + ' && ' + checked('dark'));
     }
   } finally {
     try { await browser?.close(); } finally { await new Promise(resolve => server.close(resolve)); }
