@@ -19,7 +19,7 @@ A surface is done after all five of these:
 | Shared foundation | `ui/foundation` | (shown on other surfaces) | n/a | Approved at `a75b89e53` | In progress | `c1475e1a6` |
 | Help | `ui/help` | 43 | Approved | Approved at `102719271` | In progress | `3de5aa8f7` |
 | Workbench (browser and VS Code) | `ui/workbench` | 46 | Approved, with changed rows 05, 19, 20 and 36 re-approved | Approved at `9bc8bd226` | In progress | `ccbda15fe` |
-| Browser Admin | `ui/browser-admin` | 107 | Approved, with changed rows 25, 26, 27, 29, 106 and 107 re-approved | Approved at `2a54bc643` | In progress | No |
+| Browser Admin | `ui/browser-admin` | 107 | Approved, with changed rows 25, 26, 27, 29, 106 and 107 re-approved | Approved at `7ddd743a5` | Done | Merged at caed864cd |
 | VS Code panels and console | `ui/host-console` | 47 | Approved | Approved at `48d969b22`, including a security review of the Local records link | Done: 60 work, 37 fixed, 10 on the manual checklist | No; merges last |
 | VS Code Management | `ui/vscode-management` | 83 | Design-approved at `f44a3728c`; owner gallery after the owner returns (not blocking) | Not started | In progress | No |
 
