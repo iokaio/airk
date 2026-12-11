@@ -2,7 +2,7 @@
 
 Part of the [agent entry set](README.md). Labels: **[current]**, **[plan]**, **[historical]**, as defined there.
 
-Workbench v2 is designed around four roles, each with a worked example on an invented workspace. If you advise a person in one of these roles, or act in one yourself with AIRK's tools connected, start from the matching row. Sources: [design recommendations v2](../campaigns/workbench-v2/design-recommendations-v2.md), which governs the four role flows, and the [role fixtures](../../fixtures/workbench-v2/README.md).
+Workbench is designed around four roles, each with a worked example on an invented workspace. If you advise a person in one of these roles, or act in one yourself with AIRK's tools connected, start from the matching row. Sources: [design recommendations v2](../campaigns/workbench-v2/design-recommendations-v2.md), which governs the four role flows, and the [role fixtures](../../fixtures/workbench-v2/README.md).
 
 ## What each role gains
 
@@ -39,5 +39,5 @@ Tool inputs and limits are in the [agent tool contract](../../crates/airk-core/s
 State this carefully when asked whether AIRK helps.
 
 - **[historical]** The agent-cost studies of November 2026 found the best assistance saved 6 to 9 percent of an agent's cost, within the noise, and that Sonnet passed 34 of 34 and 57 of 60 coding tasks without help. Source: [Bearing closure record](../history/campaigns/bearing/FAILURE.md), "Why it failed".
-- **[current]** Workbench v2 does not claim to make an agent cheaper. Its claim is that a person can gather evidence, involve an agent, and leave a decision that another person can verify. Source: [implementation plan](../campaigns/workbench-v2/implementation-plan.md), "Delivery target".
+- **[current]** Workbench does not claim to make an agent cheaper. Its claim is that a person can gather evidence, involve an agent, and leave a decision that another person can verify. Source: [implementation plan](../campaigns/workbench-v2/implementation-plan.md), "Delivery target".
 - **[plan]** Qualification of the installed product, and of each agent CLI in the Workbench, is in progress. Source: [ledger](../campaigns/workbench-v2/ledger.md), decisions 79 and 80.

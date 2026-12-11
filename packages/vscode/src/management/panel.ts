@@ -87,12 +87,12 @@ export class ManagementController implements vscode.Disposable {
     }
 
     async open(screen: ManagementScreen = 'indexes', target?:IndexFocus): Promise<void> {
-        if (this.disposed) throw new Error('AIRK Management (v2) is closed.');
+        if (this.disposed) throw new Error('AIRK Management is closed.');
         this.focused=target;this.focusExpired=false;
         this.state={...this.state,screen,focusedIndex:target?this.native.focusedRegistration(target)?.name:undefined,
             observations:[],workspaceChoices:[],workspaceFolders:[],workspaceRevision:undefined,busy:false,error:undefined};
         if (!this.editor) {
-            const panel = vscode.window.createWebviewPanel(MANAGEMENT_VIEW_ID, 'AIRK Management (v2)', vscode.ViewColumn.Active, {
+            const panel = vscode.window.createWebviewPanel(MANAGEMENT_VIEW_ID, 'AIRK Management', vscode.ViewColumn.Active, {
                 enableScripts: true, enableCommandUris: false, retainContextWhenHidden: true, localResourceRoots: [],
             });
             panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'images', 'airk.svg');
@@ -113,7 +113,7 @@ export class ManagementController implements vscode.Disposable {
         const messages = webview.onDidReceiveMessage((input: unknown) => {
             if (appearance.receive(input)) return;
             const message = parseManagementMessage(input);
-            if (!message) { void vscode.window.showErrorMessage('AIRK Management (v2) rejected an invalid or oversized request.'); return; }
+            if (!message) { void vscode.window.showErrorMessage('AIRK Management rejected an invalid or oversized request.'); return; }
             void this.receive(message);
         });
         const disposed = surface.onDidDispose(() => {
@@ -182,7 +182,7 @@ export class ManagementController implements vscode.Disposable {
         if (message.type === 'native') {
             const screen = this.state.screen;
             if (!(MANAGEMENT_OPERATIONS[screen] as readonly string[]).includes(message.operation)) {
-                void vscode.window.showErrorMessage(`AIRK Management (v2): ${message.operation} is not available on this screen.`); return;
+                void vscode.window.showErrorMessage(`AIRK Management: ${message.operation} is not available on this screen.`); return;
             }
             const { operation, body } = message;
             if (operation === 'service.stop' || operation === 'service.restart') {

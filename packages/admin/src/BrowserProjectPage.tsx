@@ -175,7 +175,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const title = observation?.state === 'not_found' ? 'Project space not found'
     : page?.title ?? route.view[0].toUpperCase() + route.view.slice(1).replaceAll('-', ' ');
   return <>{workbench.Shell({
-    className: 'wk-theme', project: project?.name ?? space, title, destination, tree: [],
+    className: 'wk-theme', brandTitle: route.view === 'help' ? 'AIRK Help' : undefined, project: project?.name ?? space, title, destination, tree: [],
     destinations: projectPageDestinations, link: item => projectDestinationPath(space, item), onNavigate: navigate,
     mainRef: node => { main.current = node; },
     switchProject: <><a href={PICKER}>Project picker</a>{' '}

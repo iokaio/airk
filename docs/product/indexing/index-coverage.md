@@ -11,7 +11,7 @@ See [permanent exclusions](source-policy.md) and the
 
 **1.8.8 P4 development:** [Saved-source verification](../interfaces/source-verification.md) defaults to Report for evidence reads, with bounded native checks and explicit Off/Require choices. CLI, MCP, Workbench and Inspector/Checker retain dated outcomes and uncertainty. Phase acceptance and performance qualification remain in the [ledger](../../research/implementation-v190.md).
 
-AIRK measures how much of a folder's eligible saved content matches its indexed revision. Review the selected index in **AIRK: Manage Indexes and Sources (v2)**. Coverage measures freshness and eligibility.
+AIRK measures how much of a folder's eligible saved content matches its indexed revision. Review the selected index in **AIRK: Manage Indexes and Sources**. Coverage measures freshness and eligibility.
 
 ## Definition and eligibility
 

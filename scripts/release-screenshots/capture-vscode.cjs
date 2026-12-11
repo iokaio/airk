@@ -61,7 +61,7 @@ async function main() {
             ui:c.ui,
             async command(id) {
                 if (id !== 'airk.workbench2.open') throw Error('Unexpected capture command');
-                await editorCommand(c.ui, 'AIRK: Open Workbench (v2)');
+                await editorCommand(c.ui, 'AIRK: Open Workbench');
             },
         }, input.query);
         const expression = '(' + captureText.toString() + ')()';

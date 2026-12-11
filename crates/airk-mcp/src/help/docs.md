@@ -417,7 +417,7 @@ The budget follows the index size: under 500 files 1,000 tokens; under 5,000 fil
 title: How do I see the session map myself?
 words: airk map, show map, preview map, print map, map command, what will the agent get
 
-Enable tools.map.enabled in Agent settings. Open Check related locations in Workbench Help for impact guidance. To read the map on demand, run airk map from the indexed folder or with --root FOLDER. Use --focus full|components|testing to choose what it covers. Use --output json for the complete result. The native operation is airk_session_map.
+Enable tools.map.enabled in Agent settings. Open Check related locations in Help for impact guidance. To read the map on demand, run airk map from the indexed folder or with --root FOLDER. Use --focus full|components|testing to choose what it covers. Use --output json for the complete result. The native operation is airk_session_map.
 
 ## tests-after-edit
 title: What does my agent get after it edits a file?
@@ -555,7 +555,7 @@ words: help, help command, cli help, --help, documentation, reference, where is 
 
 - airk --help, or airk COMMAND --help, prints the exact flags of this build's parser.
 - airk tools call airk_help --args '{"question":"how do I install the hooks?"}' asks these documents.
-- Admin Help and Workbench Help are bundled and work offline.
+- Help is bundled in Admin and VS Code and works offline.
 - docs/cli-reference.md in the source holds every airk command and its help text.
 
 ## hooks-what
@@ -758,9 +758,9 @@ Search reranking and Screen context selection each default on. Their effective v
 title: What is the AIRK Workbench?
 words: workbench, open workbench, evidence plan, parse, management, plan steps, slash files, evidence transcript, airk parse
 
-The Workbench (v2) editor panel searches selected indexes and opens the cited result. Select AIRK in the Activity Bar, run AIRK: Open Workbench (v2), or use Search Selection in Workbench (v2) from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.
+The Workbench editor panel searches selected indexes and opens the cited result. Select AIRK in the Activity Bar, run AIRK: Open Workbench, or use Search Selection in Workbench from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.
 
-Use **Themed** in the upper-right header to switch between AIRK style and the current VS Code theme across Workbench, Management and Help. High-contrast themes use VS Code colors.
+Use **Themed** at the right of the AIRK title bar to switch between AIRK style and the current VS Code theme across Workbench, Management and Help. High-contrast themes use VS Code colors.
 
 Use Recipes in Management Records to prepare a plan for review. An evidence plan is read-only and bounded to six steps, twelve reads, twelve fan-out targets and 512 KiB. Use command=parse in native Help for the exact CLI reference. Review copy and export destinations when the selected session contains source excerpts.
 
@@ -927,7 +927,7 @@ words: find help before choosing a project, no project, offline help, search gui
 
 ### Find a guide before setup
 
-Before choosing a project, open Help in Browser Admin or run AIRK: Open Management Help (v2) in VS Code. Enter a task in Service Help and submit the search. Select a guide, then open its cited section. The bundled editor Help identifies its release and can open without a service connection. Native Help uses the local service and requires no project or agent configuration. An unavailable service is reported separately from an empty search.
+Before choosing a project, open Help in Browser Admin or run AIRK: Open Help in VS Code. Enter a task in Service Help and submit the search. Select a guide, then open its cited section. The bundled editor Help identifies its release and can open without a service connection. Native Help uses the local service and requires no project or agent configuration. An unavailable service is reported separately from an empty search.
 
 The cited guide opens while no workspace is selected.
 
@@ -939,7 +939,7 @@ words: workbench search, editor selection, missing index, partial coverage, sour
 
 ### Search and open a source
 
-In VS Code, type a query in Workbench (v2) or run Search Selection in Workbench (v2). In the browser Workbench, enter a query under Search across indexes. Choose a workspace folder to check for missing indexes. Open the role guide to fill the search box from a sample. Use Open citation to see the browser's indexed text and publication.
+In VS Code, type a query in Workbench or run Search Selection in Workbench. In the browser Workbench, enter a query under Search across indexes. Choose a workspace folder to check for missing indexes. Open the role guide to fill the search box from a sample. Use Open citation to see the browser's indexed text and publication.
 
 Check the listed coverage and missing roots. Select Index this folder to open setup for an eligible missing root, complete setup explicitly, then repeat the query. The browser's Index library also opens setup. Return to Workbench after checking progress. Open a result to verify its root and original location. An unsaved editor buffer stays separate from the indexed revision.
 
@@ -1077,17 +1077,17 @@ The host verifies a read-only tool policy before sending a Help question. Select
 
 ## workbench-start
 title: Where do I start with the Workbench search panel?
-words: open workbench v2, editor workbench, search selection, missing index, guide
+words: open workbench, editor workbench, search selection, missing index, guide
 
 ### Open Workbench in the editor
 
-Run Open Workbench (v2) from the VS Code command palette. Submit a query or use Search Selection in Workbench (v2) for text already selected in an editor. Check the active workspace and any missing indexes before interpreting the result. Help opens without project setup.
+Run Open Workbench from the VS Code command palette. Submit a query or use Search Selection in Workbench for text already selected in an editor. Check the active workspace and any missing indexes before interpreting the result. Help opens without project setup.
 
 The panel shows its query and reported index coverage. Opening the panel starts no agent.
 
 ### Open Workbench in the browser
 
-Open Workbench from the local browser application's navigation. Search across the available indexes or choose a workspace folder to check which indexes are missing. Use Workbench Help to open the guide, including before project setup.
+Open Workbench from the local browser application's navigation. Search across the available indexes or choose a workspace folder to check which indexes are missing. Use Help to open the guide, including before project setup.
 
 The browser shows the selected Search, Context, Brief or Records activity. Guide lookup and opening the Workbench start zero agents.
 
@@ -1155,7 +1155,7 @@ Explain which retained observation supports the decision and which work remains 
 ### Impact
 Check a related location before using it as evidence. Identify test links that still need a witnessed run.
 
-### Workbench Help
+### Help
 Cite the release guide and heading for each recommendation. Label any authorized project citation separately.
 
 The chosen activity contributes only its stated instruction to the visible turn preview. It grants no operation or permission.
@@ -1499,7 +1499,7 @@ words: connect editor, open the bundled editor Workbench
 
 ### Connect the editor
 
-Open the installed AIRK extension, use Workbench (v2) and check the displayed service connection. Open bundled Help even while offline.
+Open the installed AIRK extension, use Workbench and check the displayed service connection. Open bundled Help even while offline.
 
 The editor reports connection readiness and Help opens before project selection.
 

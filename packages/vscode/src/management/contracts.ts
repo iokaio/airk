@@ -19,7 +19,7 @@ export const MANAGEMENT_SCREENS = [
     { id: 'agents', title: 'Agent connect and repair', description: 'Endpoint, connection, repair and policy settings.' },
     { id: 'records', title: 'Record settings', description: 'Owner-channel capture, retention and disclosure settings.' },
     { id: 'scoring', title: 'Local scoring status', description: 'Offline scoring/model status. Search remains available without a model.' },
-    { id: 'help', title: 'Workbench Help', description: 'Offline screen guidance and exact native Help topics.' },
+    { id: 'help', title: 'Help', description: 'Offline screen guidance and exact native Help topics.' },
 ] as const;
 export type ManagementScreen = (typeof MANAGEMENT_SCREENS)[number]['id'];
 

@@ -16,7 +16,7 @@ type View<N> = (tag: string, attributes: Record<string, unknown> | null, ...chil
 type ShellOptions<N> = {
   project: string; destination?: Destination; title: string; subtitle?: string;
   tree: readonly TreeEntry[]; onNavigate?(destination: Destination): void; link?(destination: Destination): string | undefined;
-  destinations?: readonly Destination[]; className?: string; mainRef?(node: HTMLElement | null): void;
+  destinations?: readonly Destination[]; className?: string; hostTitleBar?: boolean; brandTitle?: 'AIRK Help'; mainRef?(node: HTMLElement | null): void;
   switchProject: N; search?: N; content: N; conversation?: N; footer?: N; notice?: N; projectTools?: N;
 };
 
@@ -62,8 +62,9 @@ export function workbenchComponents<N>(h: View<N>) {
   }
   function Shell(props: ShellOptions<N>): N {
     return h('div', { class: props.className ? 'wk-shell ' + props.className : 'wk-shell' },
+      props.hostTitleBar ? null : h('header', { class: 'wk-title-bar' },
+        h('div', { class: 'wk-brand' }, h('i', { 'aria-hidden': 'true' }), h('span', null, props.brandTitle ?? 'AIRK Workbench'))),
       h('aside', { class: 'wk-rail', 'aria-label': 'Workbench navigation' },
-        h('div', { class: 'wk-brand' }, h('i', { 'aria-hidden': 'true' }), 'AIRK'),
         h('nav', { 'aria-label': 'Project navigation' }, ...WORKBENCH_NAVIGATION.map(([group, items]) =>
           h('section', { key: group }, label(group), ...items.filter(item => !props.destinations || props.destinations.includes(item)).map(item => {
             const href = props.link?.(item);
@@ -72,7 +73,7 @@ export function workbenchComponents<N>(h: View<N>) {
               'aria-current': item === props.destination ? 'page' : undefined, onClick: (event: MouseEvent) => {
                 if (!props.onNavigate || href && (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
                 event.preventDefault(); props.onNavigate(item);
-              } }, icon(item), item);
+              } }, icon(item), item === 'Workbench Help' ? 'Help' : item);
           })))),
         h('section', { class: 'wk-project-tree', 'aria-label': 'Project, indexes, roots and files' },
           label('Active project'), h('strong', null, props.project), ...props.tree.map(treeNode),props.projectTools ? h('details',{class:'wk-project-actions'},h('summary',null,'Project actions'),props.projectTools) : null)),

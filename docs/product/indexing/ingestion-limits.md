@@ -51,7 +51,7 @@ Optional retained-object compression is off by default. The former `compression 
 
 ## Inspect and configure
 
-In **AIRK: Manage Indexes and Sources (v2)**, choose the index under **Registered indexes**, set **Project settings view** to **scan limits** and select **Read settings**. The policy reports the automatic recommendation and any saved override. **Inspect source status** reads the cached inspection. For a fresh measurement, run `airk inspect` for the selected project, then read the inspection again after the job finishes.
+In **AIRK: Manage Indexes and Sources**, choose the index under **Registered indexes**, set **Project settings view** to **scan limits** and select **Read settings**. The policy reports the automatic recommendation and any saved override. **Inspect source status** reads the cached inspection. For a fresh measurement, run `airk inspect` for the selected project, then read the inspection again after the job finishes.
 
 To change a limit, validate the policy file first. In Management, enter the configuration draft under **Configuration draft (JSON)**, choose **Review configuration**, inspect the request and select **Apply this reviewed configuration**. From the CLI:
 

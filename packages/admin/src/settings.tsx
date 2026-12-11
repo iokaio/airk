@@ -297,7 +297,7 @@ function ReadOnlySettings(props: { view: SettingsView; owner: SettingsWorkspace 
   const document = view.document;
   return <>
     <Panel title="Policy settings">
-      <p>Change this in the CLI or VS Code. Open <strong>AIRK: Connect and Repair Agents (v2)</strong> or use{' '}
+      <p>Change this in the CLI or VS Code. Open <strong>AIRK: Connect and Repair Agents</strong> or use{' '}
         <code>airk settings show</code> and <code>airk settings apply</code> with the reviewed revision.</p>
       <button type="button" class="secondary" disabled={view.reading} onClick={() => void owner.read()}>Refresh policy</button>
       {view.reading ? <p role="status">Reading policy…</p> : null}

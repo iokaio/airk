@@ -13,7 +13,7 @@ export const projectManagementPages: Partial<Record<ManageView, { title: string;
   agents: { title: 'Agent sessions', destination: 'Agents' },
   'agent-settings': { title: 'Policy settings', destination: 'Policy settings' },
   logs: { title: 'Logs', destination: 'Jobs and logs' },
-  help: { title: 'Help and feedback', destination: 'Workbench Help' },
+  help: { title: 'Help', destination: 'Workbench Help' },
   search: { title: 'Search', destination: 'Search' },
 };
 

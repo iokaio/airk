@@ -150,7 +150,7 @@ test('compiled VS Code Management Help opens bundled guidance without reading th
     const packaged = JSON.parse(await readFile(new URL('../../vscode/out/help-manifest.json', import.meta.url), 'utf8'));
     assert.deepEqual(packaged, manifest);
     await browser.evaluate('window.unmountHelp?.();document.body.replaceChildren(Object.assign(document.createElement("main"), {id:"help"}));');
-    const header = appearanceHeader('fixture');
+    const header = appearanceHeader('fixture', 'AIRK Help');
     const [markup, init] = header.split('<script nonce="fixture">');
     await browser.evaluate(`window.helpPosts = [];
       document.body.insertAdjacentHTML('afterbegin', ${JSON.stringify(markup)});

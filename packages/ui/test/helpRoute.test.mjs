@@ -24,7 +24,7 @@ test('Help routes refuse active selectors and bound text without interpreting it
 
 
 test('both Help hosts use the exact task landing labels and inert existing guide destinations',async()=>{
-  assert.deepEqual(actual.HELP_STARTING_TASKS,[['workbench-manage-indexes','Create an index'],['workbench-manage-agents','Connect an agent'],['workbench-search','Find missing results'],['workbench-open-help','Find Workbench Help before setup']]);
+  assert.deepEqual(actual.HELP_STARTING_TASKS,[['workbench-manage-indexes','Create an index'],['workbench-manage-agents','Connect an agent'],['workbench-search','Find missing results'],['workbench-open-help','Find Help before setup']]);
   const native = JSON.parse(await readFile(new URL('../../../crates/airk-mcp/src/help/content.json', import.meta.url)));
   for (const [id] of actual.HELP_STARTING_TASKS) {
     assert.equal(native.topics.filter(topic => topic.id === id).length, 1, id);

@@ -238,7 +238,7 @@ export class ManagementNative implements vscode.Disposable {
         if (screen === 'records') calls.push(() => this.command(screen, 'workbench.records.settings', ['settings', 'show']));
         if (screen === 'scoring') calls.push(() => this.scoringStatus());
         if (screen === 'help') {
-            const local = { title: 'AIRK Workbench Help', screens: ['Indexes and sources', 'Jobs and logs', 'Service and recovery',
+            const local = { title: 'Help', screens: ['Indexes and sources', 'Jobs and logs', 'Service and recovery',
                 'Workspace switching', 'Agent connect and repair', 'Record settings', 'Local scoring status'], note: 'This bundled screen guide is available before AIRK Service setup. Native tool and command topics remain available from the exact airk_help response when the service is ready.' };
             const observations = [this.observation(screen, 'management.help.offline', {}, local, null, true)];
             if (this.readiness().service === 'ready') observations.push(await this.help(''));

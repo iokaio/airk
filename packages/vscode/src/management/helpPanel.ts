@@ -28,14 +28,14 @@ export function workbenchHelpHtml(nonce: string, script: string): string {
     return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'">
-<title>AIRK Workbench Help</title><style nonce="${nonce}">
+<title>AIRK Help</title><style nonce="${nonce}">
 #help :is(button,input,select){color:inherit;background:var(--vscode-input-background);border:1px solid var(--vscode-panel-border)}
 button,select,input{font:inherit;padding:.35rem;margin:.25rem} button{cursor:pointer} label{display:block}
 :focus-visible{outline:2px solid var(--vscode-focusBorder)} a{color:var(--vscode-textLink-foreground)}
 section,article{margin-block:1rem;padding:.75rem;border:1px solid var(--vscode-panel-border)}
 .bundled-help article{min-block-size:calc(100dvh - 2rem)}
 pre{white-space:pre-wrap;overflow-wrap:anywhere} [role="alert"]{color:var(--vscode-errorForeground)}
-</style>${appearanceStyles(nonce)}</head><body class="airk-surface airk-simple">${appearanceHeader(nonce)}<main id="help"></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
+</style>${appearanceStyles(nonce)}</head><body class="airk-surface airk-simple">${appearanceHeader(nonce, 'AIRK Help')}<main id="help"></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
 }
 
 export class WorkbenchHelpPanel implements vscode.Disposable {
@@ -46,7 +46,7 @@ export class WorkbenchHelpPanel implements vscode.Disposable {
     open(): void {
         if (this.panel) { this.panel.reveal(vscode.ViewColumn.Active); return; }
         const out = vscode.Uri.joinPath(this.context.extensionUri, 'out');
-        const panel = vscode.window.createWebviewPanel('airk.management.help', 'AIRK Workbench Help', vscode.ViewColumn.Active, {
+        const panel = vscode.window.createWebviewPanel('airk.management.help', 'Help', vscode.ViewColumn.Active, {
             enableScripts: true, enableCommandUris: false, localResourceRoots: [out], retainContextWhenHidden: true,
         });
         this.panel = panel;

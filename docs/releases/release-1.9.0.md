@@ -9,11 +9,11 @@
 | Installed gate candidate | 1.8.229 on Windows x64 |
 | Installed 1.8.229 gate result | **Pending.** Coordinator records the verdict and receipt. |
 
-AIRK 1.9 is the first release of AIRK Workbench v2. Workbench is where you check an agent's work against indexed evidence, in the browser, in VS Code and in the terminal. AIRK still indexes and searches on your own machine. The bundled scorer now ranks results offline as well.
+AIRK 1.9 introduces AIRK Workbench. Workbench is where you check an agent's work against indexed evidence, in the browser, in VS Code and in the terminal. AIRK still indexes and searches on your own machine. The bundled scorer now ranks results offline as well.
 
 ## What's new
 
-### Workbench v2 and the four role flows
+### Workbench and the four role flows
 
 Workbench starts from what each role is trying to settle. [Four ways to review agent work](../campaigns/workbench-v2/design-recommendations-v2.md)
 
@@ -40,7 +40,7 @@ How a turn works:
 
 ### Appearance, Management and browser navigation
 
-Workbench, Management and Workbench Help share a **Themed** switch in the upper-right header. AIRK style is the default. Turn **Themed** off to use your VS Code theme across open AIRK webviews. High-contrast themes always use VS Code colors. In Management, **Copy or save…** contains the complete and selected JSON and Markdown exports. Service controls show when an action is running, refresh the service status when it settles, and display the outcome or refusal. Browser Admin refreshes after Stop or Stop for restart. In VS Code, review and confirm Stop or Stop for restart before Management submits the prepared request. The page reports acceptance from the service receipt. After Start launches a replacement, the same Management panel connects to it before enabling another review. If the panel asks you to sign in again, choose **Reconnect**.
+Workbench, Management and Help share a **Themed** switch at the right of the AIRK title bar. AIRK style is the default. Turn **Themed** off to use your VS Code theme across open AIRK webviews. High-contrast themes always use VS Code colors. In Management, **Copy or save…** contains the complete and selected JSON and Markdown exports. Service controls show when an action is running, refresh the service status when it settles, and display the outcome or refusal. Browser Admin refreshes after Stop or Stop for restart. In VS Code, review and confirm Stop or Stop for restart before Management submits the prepared request. The page reports acceptance from the service receipt. After Start launches a replacement, the same Management panel connects to it before enabling another review. If the panel asks you to sign in again, choose **Reconnect**.
 
 Browser project pages share the Workbench sidebar, breadcrumb and project picker. **Indexes** opens the Index Library in the current page, and **Return to project** restores the page you came from. In VS Code, the Workbench breadcrumb shows the project's catalog display name when it is available. Workbench shows the effective read scope even when the active editor belongs to a different project.
 

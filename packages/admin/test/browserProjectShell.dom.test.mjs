@@ -32,7 +32,7 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
       ['manage/agents', 'Agents', 'List trail sessions'],
       ['manage/logs', 'Jobs and logs', 'Load project logs'],
       ['manage/agent-settings', 'Policy settings', 'Refresh policy'],
-      ['manage/help', 'Workbench Help', 'Feedback and issue reporting'],
+      ['manage/help', 'Help', 'Feedback and issue reporting'],
       ['manage/index-library', null, 'Open the installation-wide index library page'],
       ['manage/activity', null, 'Open the installation-wide activity page'],
       ['manage/storage', null, 'Open the installation-wide storage page'],
@@ -56,6 +56,9 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
         await browser.observed('document.querySelector(".wk-breadcrumb strong")?.textContent === ' + JSON.stringify(projectName));
         const rendered = await browser.evaluate(`({
           url: location.pathname,
+          brand: document.querySelector(".wk-title-bar .wk-brand")?.textContent,
+          titleBarLogo: document.querySelector(".wk-title-bar .wk-brand i")?.getAttribute("aria-hidden"),
+          railBrand: document.querySelector(".wk-rail .wk-brand")?.textContent ?? null,
           groups: [...document.querySelectorAll('.wk-shell .wk-rail nav section > .wk-eyebrow')].map(node => node.textContent),
           active: document.querySelector('.wk-shell .wk-rail [aria-current=page]')?.textContent ?? null,
           picker: document.querySelector('.wk-shell .wk-header .wk-switch a')?.getAttribute('href'),
@@ -63,6 +66,9 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
           coverage: document.querySelector('.wb-project-coverage')?.getAttribute('aria-label'),
         })`);
         assert.equal(rendered.url, url);
+        assert.equal(rendered.brand, path === 'manage/help' ? 'AIRK Help' : 'AIRK Workbench');
+        assert.equal(rendered.titleBarLogo, 'true');
+        assert.equal(rendered.railBrand, null);
         assert.deepEqual(rendered.groups, ['Workspace', 'Supervision', 'Manage', 'Settings', 'Help'], path);
         assert.equal(rendered.active, active, path);
         assert.equal(rendered.picker, picker, path);
@@ -136,7 +142,7 @@ test('every installation-wide Admin page uses the Management shell',
         const url = '/admin/spaces/service/manage/' + view;
         await browser.call('Page.navigate', { url: fixture.origin + url });
         await browser.observed('document.querySelector(".admin-console .wk-navigation") && document.querySelector(".admin-console main")');
-        assert.match(await browser.evaluate('document.querySelector(".admin-console .wk-brand").textContent'), /AIRK Admin/);
+        assert.equal(await browser.evaluate('document.querySelector(".admin-console .wk-brand").textContent'), view === 'help' ? 'AIRK Help' : 'AIRK Admin');
         assert.equal(await browser.evaluate('location.pathname'), url);
       }
     } finally {

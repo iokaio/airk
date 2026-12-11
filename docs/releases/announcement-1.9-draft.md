@@ -2,11 +2,11 @@
 
 > Draft for the user's review. Not published. The figures and open items below must be rechecked against the final 1.9.0 candidate and its ledger entry before publication.
 
-AIRK 1.9 introduces Workbench v2, where you can review an agent's work against evidence indexed on your own machine. Work on performance and reliability continues toward 2.0.
+AIRK 1.9 introduces Workbench, where you can review an agent's work against evidence indexed on your own machine. Work on performance and reliability continues toward 2.0.
 
 ## What's new
 
-- **Workbench v2.** Search, chat and verification are now organized around four roles: architect, developer, QA and writer. The Workbench is available in the browser, in VS Code and in the terminal console. When you start a turn, AIRK launches the agent CLI you chose. AIRK never starts an agent on its own.
+- **Workbench.** Search, chat and verification are now organized around four roles: architect, developer, QA and writer. The Workbench is available in the browser, in VS Code and in the terminal console. When you start a turn, AIRK launches the agent CLI you chose. AIRK never starts an agent on its own.
 - **Built-in reranking.** AIRK includes the gte reranker (`Alibaba-NLP/gte-reranker-modernbert-base`) in the installers and portable archives. Search reranking and Screen context selection work offline and are on by default. Each can be turned off independently. If scoring produces zero scores, AIRK gives the reason and returns ordinary search order or unscored context.
 - **Offline scoring and indexing.** Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. AIRK re-ranks up to the top 10 results within 6 seconds, or 12 seconds when any result is long. Screen context uses the same limits. The result identifies passages AIRK shortened. At the deadline, it keeps the scores for the consecutive leading candidates that finished and reports how many scored. AIRK sizes the shared inference pool from the service CPU budget at startup.
 - **Saved records.** Browse a project's records across its indexes in the browser, the console or `airk records`. Portable v3 bundles carry records with citations to several indexes. Records Help explains how to find and reopen them.

@@ -383,7 +383,7 @@
       "read-record",
       "local-records",
       "impact",
-      "workbench-help"
+      "help"
     ]
   },
   "activity_topics": ["workbench-architect","workbench-developer","workbench-qa","workbench-writer","workbench-code","workbench-documents","workbench-evidence","workbench-curate-history","workbench-child-control","workbench-briefs","workbench-decisions","workbench-notes","workbench-change-report","workbench-transfer-records","workbench-workspaces","workbench-manage-indexes","workbench-manage-agents","workbench-manage-service","workbench-jobs-logs-usage","workbench-conversation-settings","workbench-local-scoring","workbench-connect-editor"],

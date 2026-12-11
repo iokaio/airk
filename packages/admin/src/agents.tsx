@@ -195,7 +195,7 @@ function ConnectCard(): JSX.Element {
       </p>
       <h3>From VS Code</h3>
       <p>
-        Run <strong>AIRK: Connect and Repair Agents (v2)</strong> in VS Code. Choose an agent and workspace folder to read manual setup,
+        Run <strong>AIRK: Connect and Repair Agents</strong> in VS Code. Choose an agent and workspace folder to read manual setup,
         connect, repair or disconnect entries. The Workbench client check reports adapter readiness and sign-in separately.
       </p>
       <h3>From a terminal</h3>

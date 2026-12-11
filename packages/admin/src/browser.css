@@ -29,7 +29,7 @@
     --wk-green: #a6e0bf;
   }
 }
-.wk-theme > header { background: var(--wk-white); }
+.wk-theme > header:not(.wk-title-bar) { background: var(--wk-white); }
 .wk-theme a { color: var(--wk-purple); text-underline-offset: .18em; }
 .admin-console main h1 { font-size: var(--wk-title-size); line-height: 1.18; margin: 0 0 1.25rem; }
 .wk-theme :is(h1,h2,h3) { font-weight: 650; }

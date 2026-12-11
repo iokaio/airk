@@ -152,7 +152,7 @@ async function editorUi(port,deadline=Date.now()+600000){
         }
     }
     const workbench=expression=>document('!!document.querySelector(".monaco-workbench")',expression,'page');
-    const management=expression=>document("document.title==='AIRK Management (v2)' && !!document.querySelector('#readiness')",expression);
+    const management=expression=>document("document.title==='AIRK Management' && !!document.querySelector('#readiness')",expression);
     async function dispatch(predicate,ready,expression,type='iframe',knownClick=false){
         const diagnostic=beginUiDiagnostic(mutationDiagnostics,{next_dispatch:dispatches+1,type,ready_sha256:require('node:crypto').createHash('sha256').update(ready).digest('hex'),samples:[]});
         const discover=timeout=>until(async()=>{
@@ -210,7 +210,7 @@ async function editorUi(port,deadline=Date.now()+600000){
                 retainUiDiagnostic(diagnostic.samples,result.value.diagnostic);
                 if(!result.value.coordinates&&(!sampledViews||(!sampledError&&result.value.diagnostic.notification_count>0))){
                     const reason=sampledViews?'visible notification after picker nonmatch':'first picker nonmatch';sampledViews=true;sampledError=result.value.diagnostic.notification_count>0;
-                    for(const [name,predicate]of [['management',"document.title==='AIRK Management (v2)'"],['workbench',"!!document.querySelector('#evidenceDesk')"]]){
+                    for(const [name,predicate]of [['management',"document.title==='AIRK Management'"],['workbench',"!!document.querySelector('#evidenceDesk')"]]){
                         try{const value=(await document(predicate,body))?.value;diagnostic.views.push({name,reason,value:value??null});}
                         catch(error){diagnostic.views.push({name,reason,observation_unavailable:String(error).slice(0,4096)});}
                     }

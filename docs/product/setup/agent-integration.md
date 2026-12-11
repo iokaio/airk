@@ -37,7 +37,7 @@ MiniLM encodes indexed evidence for local retrieval. Use `find_code` to locate c
 
 ## Select scope and provision the actual client
 
-**Connect (U110).** In **AIRK: Connect and Repair Agents (v2)**, pick the agent
+**Connect (U110).** In **AIRK: Connect and Repair Agents**, pick the agent
 (Claude Code, Codex or VS Code / GitHub Copilot) and **Connect**; the page then
 shows its status, the endpoint with **Copy**, and this window's workspace
 default. From a terminal, choose the client you want to connect:

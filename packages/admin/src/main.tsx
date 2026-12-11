@@ -23,7 +23,7 @@ async function start(): Promise<void> {
   if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
   root.className = '';
   root.replaceChildren();
-  document.title = route.area === 'workbench' ? 'AIRK Workbench' : 'AIRK Admin';
+  document.title = route.area === 'workbench' ? 'AIRK Workbench' : route.view === 'help' ? 'Help' : 'AIRK Admin';
   if (route.space === 'service' && route.area === 'manage') {
     const health = route.view === 'help' ? null : await observeBrowserHealth();
     const instance = health ? observedInstance(health) : null;

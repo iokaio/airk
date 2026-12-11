@@ -106,7 +106,7 @@ Selection is recomputed before extraction reuse. Files whose effective profile r
 
 ## Inspecting a policy
 
-Open **AIRK: Manage Indexes and Sources (v2)** in VS Code to find the target index. From the CLI, `airk settings project extraction_policy` reports its native policy. Follow the validation and configuration steps above to change it. Run `airk index` when you are ready to publish the new extraction.
+Open **AIRK: Manage Indexes and Sources** in VS Code to find the target index. From the CLI, `airk settings project extraction_policy` reports its native policy. Follow the validation and configuration steps above to change it. Run `airk index` when you are ready to publish the new extraction.
 
 ## Explicit versioned retained profiles
 

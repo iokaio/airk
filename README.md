@@ -15,7 +15,7 @@ AIRK 1.8.7 was published on 2 November 2026. [1.8.7 publication record](docs/rel
 - **The AIRK service and the `airk` CLI.** One per-user service, `airksvc`, owns indexing, storage and reads. It runs in the background and is the only AIRK process that stays resident. Its SQLite registry uses write-ahead logging (WAL), so writes can commit alongside saved readers. The `airk` command-line client, installed with the default shortcut `rk`, covers indexing, search, scope, records, scoring, agent setup and the Workbench. [CLI guide](docs/cli.md) · [CLI reference](docs/cli-reference.md) · [Running AIRK headless](docs/headless-cli.md) · [Process ownership](docs/architecture/process-model.md)
 - **Admin and Workbench in the browser.** `airk open` opens the Admin pages: Overview, Index library, Activity, Agents, Storage, Recovery, Service, Logs, Usage, Records, Scoring, Search and Help. `airk workbench --web` opens the browser Workbench for the current project. Both are served only on the loopback address.
 - **The Workbench console.** `airk workbench` with no subcommand opens the Workbench in the terminal. One-shot subcommands such as `airk workbench preview` and `airk workbench send` run the same steps from a script.
-- **The VS Code extension (optional).** The extension adds the Workbench and Management views to VS Code 1.140 or later. Install AIRK Service first. Use **Themed** in the webview header to switch between AIRK style and your VS Code theme across Workbench, Management and Help.
+- **The VS Code extension (optional).** The extension adds the Workbench and Management views to VS Code 1.140 or later. Install AIRK Service first. Use **Themed** at the right of the AIRK title bar to switch between AIRK style and your VS Code theme across Workbench, Management and Help.
 - **MCP tools for coding agents.** Claude Code, Codex and GitHub Copilot in VS Code connect to the service over MCP and read the indexes you assign. See [Connect a coding agent](#connect-a-coding-agent).
 
 ## AIRK Workbench
@@ -38,7 +38,7 @@ When an agent asks about folder trust, a permission or sign-in, or stops with a 
 1. Install the AIRK service. Windows has a Setup installer and Linux has its own installer. The release workflow signs and notarizes macOS installers for Apple silicon and Intel. Portable archives are available for each platform. Setup offers `rk` as a shortcut for `airk`. [Installation](docs/product/setup/service-installation.md) · [Run commands with rk](docs/cli.md#run-commands-with-rk)
 2. To install the optional VS Code extension manually, download the universal VSIX. In VS Code, open **Extensions → … → Install from VSIX…** and choose the file. [AIRK downloads](https://airk.ioka.io/)
 3. Create an index. Use **Index library** in Admin (`airk open --page index-library`) or `airk library setup`. Opening a folder does not index it.
-4. Open the Workbench with `airk workbench`, `airk workbench --web` or **AIRK: Open Workbench (v2)** in VS Code.
+4. Open the Workbench with `airk workbench`, `airk workbench --web` or **AIRK: Open Workbench** in VS Code.
 5. Connect a coding agent, as described below.
 
 Windows Setup upgrades a current-format installation in place and keeps its indexes. AIRK converts a supported 1.8.x registry to WAL once on first start. Older builds cannot open the converted registry. Windows uninstall keeps indexes and settings unless you choose **Remove everything**; silent uninstall keeps them too. A later setup under the same account picks up the kept data after it checks the format. [Keep indexes when uninstalling](docs/product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
@@ -67,7 +67,7 @@ Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, 
 
 Locations that `find_code` and `related_code` return are checked against the file itself. AIRK keeps no change history, so use Git to see what changed.
 
-**Hooks.** Connecting Claude Code, Codex or GitHub Copilot also tries to install user-level hooks. In the Workbench v2 source, hooks only record activity. They add nothing to the agent's prompt and exit silently. The session map, covering tests and related locations remain available as tools that you turn on in settings.
+**Hooks.** Connecting Claude Code, Codex or GitHub Copilot also tries to install user-level hooks. In Workbench, hooks only record activity. They add nothing to the agent's prompt and exit silently. The session map, covering tests and related locations remain available as tools that you turn on in settings.
 
 - `rk agents hooks status --client codex` shows the hook file, the installed command and each event's status. Use `claude` or `copilot` for those clients.
 - AIRK can create a missing hook file. An existing ordinary profile needs a manual edit: follow the [manual setup, repair and removal steps](crates/airk-core/src/agent_assist/CONTRACT.md#manual-hook-setup-repair-and-removal).
@@ -121,7 +121,7 @@ In browser Admin, **Evidence** lets you inspect citations and check their source
 
 The service embeds MiniLM for indexed retrieval and gte-reranker-modernbert-base for offline Search reranking and Screen context selection. Both models run on the CPU. Both scoring settings default on. Run `airk scoring status` to inspect the model, verification and CPU scoring readiness. Product Help shares a generated catalog across interfaces and stays available where bundled.
 
-**Agents need no token (U110, 15 November 2026).** Coding agents connect to the service's `http://127.0.0.1:<port>/mcp` endpoint with no credential; any `Authorization` header is ignored, and any local process that can reach 127.0.0.1 can read every index. Since local trust plan C (23 November 2026) loopback is plain HTTP: there is no AIRK CA or certificate trust step, and `rk agents endpoint` prints the URL. `rk agents connect --client claude|codex|vscode` (or **AIRK: Connect and Repair Agents (v2)**) writes the endpoint URL and `X-AIRK-Response-Mode` in the MCP entry and reports hook setup separately; `rk agents repair` strips tokens and credential helpers from older entries. Agent reads use the connection’s configured scope or the workspace default. Management lists indexes and index sets, and `rk scope defaults` shows saved workspace defaults. See [agent setup](docs/product/setup/agent-integration.md). In the current source, `rk --output json agents manual --client codex --project-folder "<absolute project folder>"` returns the exact target file, format and complete entry; replace `codex` with `claude` or `vscode` for those clients. Merge that entry into the named file while preserving other settings. Automatic editing can refuse a folder whose complete file and recovery copy cannot be protected. The UI exposes the same entry under **Set up manually**. Sealed Windows R3 assets, packages and signed client/model checks pass under their recorded candidate identity; installed qualification remains open. Regenerate the entry after a service port change. Older notices below that mention agent tokens, credential helpers or open connections are historical.
+**Agents need no token (U110, 15 November 2026).** Coding agents connect to the service's `http://127.0.0.1:<port>/mcp` endpoint with no credential; any `Authorization` header is ignored, and any local process that can reach 127.0.0.1 can read every index. Since local trust plan C (23 November 2026) loopback is plain HTTP: there is no AIRK CA or certificate trust step, and `rk agents endpoint` prints the URL. `rk agents connect --client claude|codex|vscode` (or **AIRK: Connect and Repair Agents**) writes the endpoint URL and `X-AIRK-Response-Mode` in the MCP entry and reports hook setup separately; `rk agents repair` strips tokens and credential helpers from older entries. Agent reads use the connection’s configured scope or the workspace default. Management lists indexes and index sets, and `rk scope defaults` shows saved workspace defaults. See [agent setup](docs/product/setup/agent-integration.md). In the current source, `rk --output json agents manual --client codex --project-folder "<absolute project folder>"` returns the exact target file, format and complete entry; replace `codex` with `claude` or `vscode` for those clients. Merge that entry into the named file while preserving other settings. Automatic editing can refuse a folder whose complete file and recovery copy cannot be protected. The UI exposes the same entry under **Set up manually**. Sealed Windows R3 assets, packages and signed client/model checks pass under their recorded candidate identity; installed qualification remains open. Regenerate the entry after a service port change. Older notices below that mention agent tokens, credential helpers or open connections are historical.
 
 **Advanced split source checkpoint (13 November 2026).** P0 restores extracted
 component test ownership and the `airk` one-shot command stack. The first P1
@@ -212,7 +212,7 @@ system refuses the registration, AIRK starts on demand instead and reports why.
 **Agents connect directly over HTTP:** agents use the service's
 `http://127.0.0.1:<port>/mcp` endpoint, and no AIRK process runs per agent.
 The endpoint takes no token or credential. After a replacement, use
-**AIRK: Connect and Repair Agents (v2)** to repair an agent entry for an existing
+**AIRK: Connect and Repair Agents** to repair an agent entry for an existing
 index. See [agent setup](docs/product/setup/agent-integration.md#reconnecting-after-a-replacement).
 
 **Fresh installation.** Setup completes the owned predecessor's uninstall
@@ -312,14 +312,14 @@ AIRK builds a searchable local index of your project so you and your coding tool
 - **Inspect the evidence:** open cited sources, read surrounding context and keep source locations and indexed revisions with your results.
 - **Keep retrieval local:** indexing, lexical and semantic search run on your machine with bundled models. AIRK needs no cloud service or API key.
 
-Open **AIRK: Open Workbench (v2)** to search from the main editor panel, inspect cited sources and choose which evidence to send with an agent turn. Use **AIRK: Open Management (v2)** for indexes, jobs, service health and agent connections. Workbench Help provides release guides before you select a project.
+Open **AIRK: Open Workbench** to search from the main editor panel, inspect cited sources and choose which evidence to send with an agent turn. Use **AIRK: Open Management** for indexes, jobs, service health and agent connections. Help provides release guides before you select a project.
 
 ## Try AIRK
 
 1. Install [AIRK Service](docs/product/setup/service-installation.md), then optionally install the extension from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=iokaio.airk), or use an identified candidate VSIX when testing unreleased changes. The extension contains no service runtime; VS Code 1.140+ is required for the editor client.
 2. **Create an index and choose what to search.** Open a trusted folder, then use **Indexes > Index library** to review source, storage and watching choices and create the index. In **Search scope**, check the indexes or index sets you want and apply the selection. Opening a folder alone does not register or index it. Activity and index details show progress, readiness and skipped or failed work.
-3. Run **AIRK: Open Workbench (v2)**. Search for a term from your project, inspect a cited result and open its source.
-4. To connect an agent, use **AIRK: Connect and Repair Agents (v2)** or run `airk agents connect --client claude` from the project folder. Use `codex` or `vscode` for those clients. Verify the connection with a scoped read.
+3. Run **AIRK: Open Workbench**. Search for a term from your project, inspect a cited result and open its source.
+4. To connect an agent, use **AIRK: Connect and Repair Agents** or run `airk agents connect --client claude` from the project folder. Use `codex` or `vscode` for those clients. Verify the connection with a scoped read.
 
 Try asking “I want to know about struct Owner.” with a symbol from your project, finding a feature’s implementation and design notes, collecting code and test mentions for a bug, or exporting a cited evidence set for a change. AIRK retrieves indexed evidence; your agent handles reasoning and edits. Returned evidence can go to that agent’s provider under its policies. AIRK does not promise complete language understanding, live-file freshness or universal token/cost savings.
 
@@ -417,7 +417,7 @@ The [native management clients](docs/architecture/service/service-native-managem
 
 1.4 is a clean break. It does not read, convert or share live 1.3 indexes, journals, jobs or revision tokens. Old state and agent configurations remain for explicit review. Fresh indexing requires additional disk space. Known older workers can still compete for resources; review and stop their owned registrations separately.
 
-Use **AIRK: Manage Indexes and Sources (v2)** to review the project and its index. **AIRK: Manage Jobs and Logs (v2)** shows indexing work. **AIRK: Manage Service and Recovery (v2)** opens service controls.
+Use **AIRK: Manage Indexes and Sources** to review the project and its index. **AIRK: Manage Jobs and Logs** shows indexing work. **AIRK: Manage Service and Recovery** opens service controls.
 
 ## Current native management
 

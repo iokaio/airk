@@ -2,7 +2,7 @@
 
 `src/management` owns the IDE-native AIRK management view. It calls the verified `airk` window session and the private native Admin owner directly; it does not fetch or render service-owned UI.
 
-The main Workbench editor, Management and Workbench Help share the VS Code
+The main Workbench editor, Management and Help share the VS Code
 `airk.appearance` setting. The Management shell uses
 the shared Workbench styles. **Copy or save…** sends the existing export
 requests for the complete data or a selection.
@@ -61,7 +61,7 @@ only on explicit confirmation. A receipt check uses the original preparation.
 The storage form displays the complete plan and requires the exact path before
 the native owner checks the digest and applies the purge.
 
-`AIRK: Open Management Help (v2)` opens a separate guide panel before a
+`AIRK: Open Help` opens a separate guide panel before a
 project is selected. It reads the packaged `out/help-manifest.json` once
 per panel for bundled guides. Search and exact native Help requests go
 through the verified I2 session as `airk_help` and carry no project scope.

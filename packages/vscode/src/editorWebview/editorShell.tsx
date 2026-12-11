@@ -292,7 +292,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
   </div>;
   return <>{Shell({project:state.tree?.label ?? 'Select a workspace',destination,title:packet?'Review the evidence going to the agent':reviewLabels?reviewLabels.page+(activeReview?.page==='editorial' && activeReview.flow==='architecture' && activeReview.step==='decision' && reviewOwner?' for '+reviewOwner.split(' · ')[0]:''):selection?'Find the definition behind the code':title,
     subtitle:packet?'Inspect the frozen attachment and its digest before choosing Send.':reviewLabels?reviewLabels.subtitle:selection?'The header search runs locally. See which project indexes were searched.':destination==='Conflicts'?'Compare the governing passage, the implementation and the recorded reproduction.':guide?.question ?? 'Find indexed code and documents, inspect a source and choose evidence for the next message.',
-    tree,projectTools:tools,onNavigate:go,switchProject:<button onClick={()=>go('Workspaces')}>Switch project</button>,
+    tree,projectTools:tools,onNavigate:go,hostTitleBar:true,switchProject:<button onClick={()=>go('Workspaces')}>Switch project</button>,
     search:<input ref={query} aria-label={node?'Search within selected node':'Global project search'} placeholder={node?'Search within selected node':'Search the project'} onKeyDown={e=>{
       if(e.key==='Enter') search(e.currentTarget.value,true);
     }}/>,notice:<><Controls ids="notice feedback" />

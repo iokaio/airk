@@ -16,7 +16,7 @@ export function managementHtml(nonce: string): string {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AIRK Management (v2)</title>
+<title>AIRK Management</title>
 <style nonce="${nonce}">
 .airk-management nav section { min-width: 0; }
 .airk-management .wk-rail nav button { white-space: normal; }
@@ -49,11 +49,11 @@ export function managementHtml(nonce: string): string {
 @media (forced-colors: active) { .airk-management :is(button, input, select, textarea, .wk-card, .operation, .airk-export-options) { border: 1px solid CanvasText; } .airk-management nav [aria-current="page"] { outline: 2px solid Highlight; } }
 </style>
 ${appearanceStyles(nonce, true)}</head>
-<body class="airk-surface">${appearanceHeader(nonce)}
+<body class="airk-surface">${appearanceHeader(nonce, 'AIRK Management')}
 <a class="skip" href="#main">Skip to management screen</a>
-<div class="wk-shell airk-management"><aside class="wk-rail"><div class="wk-brand"><i aria-hidden="true"></i>AIRK</div>
+<div class="wk-shell airk-management"><aside class="wk-rail">
 <nav id="navigation" aria-label="AIRK management screens"></nav></aside>
-<main class="wk-main" id="main" tabindex="-1"><header class="wk-header"><h1 id="title">AIRK Management (v2)</h1><p id="description"></p></header>
+<main class="wk-main" id="main" tabindex="-1"><header class="wk-header"><h1 id="title">Management</h1><p id="description"></p></header>
 <div id="readiness" class="status"></div><p id="lifecycle-outcome" role="status" hidden></p>
 <section id="controls" aria-label="Management controls"></section><section id="observations" class="wk-card" aria-label="Complete native results" aria-live="polite"></section></main></div>
 <script nonce="${nonce}">
@@ -305,7 +305,7 @@ function renderObservation(observation) {
 }
 function render() {
     const definition = screens.find(item => item.id === state.screen) ?? screens[0];
-    $('title').textContent = definition.title + ' — AIRK Management (v2)'; $('description').textContent = definition.description;
+    $('title').textContent = definition.title; $('description').textContent = definition.description;
     renderNavigation(); renderReadiness(); const controls = $('controls'); controls.replaceChildren(); if (state.busy) controls.append(text('p', 'Reading exact native results…', 'muted'));
     if (state.error) controls.append(text('p', state.error, 'error')); addScreenControls(controls);
     const results = $('observations'); results.replaceChildren(text('h2', 'Complete native results'));

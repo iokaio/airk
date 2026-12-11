@@ -1,4 +1,4 @@
-# AIRK 1.9.0: Workbench v2
+# AIRK 1.9.0: Workbench
 
 Merge `feat/workbench2` into `main` for the AIRK 1.9.0 release.
 
@@ -6,9 +6,9 @@ Merge `feat/workbench2` into `main` for the AIRK 1.9.0 release.
 
 ## Summary
 
-This branch delivers AIRK Workbench v2 and the release work around it. [Release notes](release-1.9.0.md)
+This branch delivers AIRK Workbench and the release work around it. [Release notes](release-1.9.0.md)
 
-- **Workbench v2.** Four role flows (architect, developer, QA and writer) in the browser, VS Code and the terminal console. Agents run only on a user's Send, under the selected CLI's own signed-in profile. The exact post-redaction evidence is previewed before it leaves.
+- **Workbench.** Four role flows (architect, developer, QA and writer) in the browser, VS Code and the terminal console. Agents run only on a user's Send, under the selected CLI's own signed-in profile. The exact post-redaction evidence is previewed before it leaves.
 - **Per-turn AIRK tools.** Each launched agent gets a private MCP connection limited to the turn's grant, bound to its process, revoked at the end of the turn and recorded in the trail.
 - **Agent CLIs and permission levels.** Full access, Auto and Ask before editing, mapped to Claude Code, Codex, GitHub Copilot, Grok and Antigravity. Grok and Antigravity are offered in Full access only.
 - **Agent prompts and feedback.** Folder trust, permission, sign-in, usage and configuration prompts reach the user. AIRK relays only the user's choice and never answers for them.

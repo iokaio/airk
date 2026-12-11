@@ -12023,3 +12023,59 @@ Windows verified the effective account, default owner and Explorer SID as
 `TYAI\tdotn`, `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tools
 were unavailable. Local receipts and the retained diagnostic diff record
 the commands, inputs, Cargo timings, test results and final disk observations.
+
+## 10 December 2026 · Workbench title bar and release labels
+
+The title bar takes the space used by the appearance-only row. VS Code shows
+the mark and AIRK Workbench, AIRK Management or AIRK Help on the left and
+Themed on the right. The browser Workbench uses the same brand and keeps its
+existing browser appearance behavior. Workbench navigation starts at
+Workspace. Current product labels drop the version suffix, and the Help
+navigation item and tab read Help. Command IDs and Help topic IDs are
+preserved. The generated activity-guide section slug follows its new heading.
+The CLI reference already used the current labels.
+
+The approved role boards and the original Search, Management and Help mocks
+place the AIRK mark and short name in the rail. They put AIRK Workbench in the
+window chrome, use task headings such as Manage indexes, and show AIRK
+Workbench Help as the Help heading. The 10 December title-bar decision
+supersedes that placement and Help name.
+
+The Windows guard verified the interactive account, effective token and
+default owner as `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable.
+The baseline was `6d7714e02` in the dispatched worktree. The owner withdrew
+the screenshot deliverable and VS Code window checks after the private
+captures had run. The process census found zero private editor processes.
+The final runs used only headless Node and DOM tests. Automatic command
+review blocked recursive removal of the ignored capture and build scratch.
+No private files were staged.
+
+- `npm test --prefix packages/vscode` selected 496 tests with 494 passed,
+  two fixture-dependent skips and zero failures. The command rebuilt the
+  extension and ran both TypeScript checks.
+- `npm test --prefix packages/admin` selected 291 tests with 289 passed,
+  two native-capture skips and zero failures.
+- `node --test packages/ui/test/*.test.mjs` selected 244 tests with 243
+  passed, one live Help skip and zero failures.
+- The Admin emitter and `npm run check --prefix packages/admin` passed.
+  The sealed assets are `app.7a8d4a1c.js` and `app.9d1d5263.css`.
+  The shared Help emitter and coverage check passed with 364 mappings
+  and four existing pending items.
+- Before the owner narrowed the remaining checks, native Help generation and
+  drift both ran `cargo test -p airk-mcp --lib --locked --offline --timings help`.
+  Both selected 26 passing tests with 182 filtered out. The generator set
+  `AIRK_WRITE_HELP_CONTENT=1` and `AIRK_WRITE_UI_PILOT_HELP=1`.
+  The first build took 2 minutes 18 seconds. Drift took 4.3 seconds.
+  `python -B scripts/dev-check.py -p airk-frontend -p airk-host --offline`
+  passed formatting and Clippy in 117.4 seconds. Cargo used
+  `temp/header-brand/cargo-target` with incremental compilation on.
+  The checkout volume had 443,062,956,032 free bytes before the batch.
+  The owned target held 5,217,262,159 bytes after validation.
+  The private logs and timing receipts are under `temp/header-brand/`.
+
+The repository check passed for 4,857 public files, and Git whitespace
+checks passed. The remaining integration action is to review the signed
+local branch commit.
+The checks above cover the source and staged UI, with no installed qualification
+or publication.

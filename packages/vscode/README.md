@@ -20,11 +20,11 @@ Download [airk-1.9.0.vsix](https://github.com/iokaio/airk/releases/download/v1.9
 
 ## What AIRK does
 
-AIRK indexes your code and documents on your own machine. AIRK Workbench v2 lets you search that evidence from VS Code, send exactly the passages you choose to the coding agent you pick, and keep a record the next person can reopen. Indexing, search and scoring run locally, with no cloud service or API key.
+AIRK indexes your code and documents on your own machine. AIRK Workbench lets you search that evidence from VS Code, send exactly the passages you choose to the coding agent you pick, and keep a record the next person can reopen. Indexing, search and scoring run locally, with no cloud service or API key.
 
 ![AIRK Workbench in VS Code with cited search results from a fictional fixture](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-workbench-vscode.png)
 
-## Workbench v2
+## Workbench
 
 Workbench starts from what you are trying to settle:
 
@@ -33,7 +33,7 @@ Workbench starts from what you are trying to settle:
 - **QA.** Compare an agent's report with what was observed on a build. Hold sign-off until a receipt covers the case, then accept it.
 - **Writer.** Check which sentence the sources support, and accept wording with a citation.
 
-Select **AIRK** in the Activity Bar or run **AIRK: Open Workbench (v2)**. To search from a file, select text and run **AIRK: Search selection in Workbench (v2)**. Results cite the file, the location and the indexed revision, and open at the cited line.
+Select **AIRK** in the Activity Bar or run **AIRK: Open Workbench**. To search from a file, select text and run **AIRK: Search selection in Workbench**. Results cite the file, the location and the indexed revision, and open at the cited line.
 
 How an agent turn works:
 
@@ -72,17 +72,17 @@ The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `
 
 ## Manage AIRK from VS Code
 
-The **AIRK Management (v2)** editor panel brings together indexes and sources, jobs and logs, service status, agent connections, Records and local scoring. The **AIRK: Appearance** setting applies across Workbench, Management and Help. Choose AIRK style or follow the active VS Code theme. **Open AIRK Admin** opens browser management.
+The **AIRK Management** editor panel brings together indexes and sources, jobs and logs, service status, agent connections, Records and local scoring. The **AIRK: Appearance** setting applies across Workbench, Management and Help. Choose AIRK style or follow the active VS Code theme. **Open AIRK Admin** opens browser management.
 
 Use **Records** to find saved evidence, recommendations, holds and accepted wording. Read across the indexes in a selected index set, or narrow the read to specific member indexes. Reopen a record to see its saved evidence and citations.
 
-Use **Themed** in the upper-right header to switch between the default AIRK style and your VS Code theme. The setting (`airk.appearance`) applies immediately across open AIRK webviews. VS Code saves it for the workspace or in your user settings when no workspace is open. High-contrast themes always use VS Code colors.
+Use **Themed** at the right of the AIRK title bar to switch between the default AIRK style and your VS Code theme. The setting (`airk.appearance`) applies immediately across open AIRK webviews. VS Code saves it for the workspace or in your user settings when no workspace is open. High-contrast themes always use VS Code colors.
 
 In Management, **Copy or save…** offers JSON and Markdown for either the complete results or the rows you select.
 
 ![AIRK Admin project overview with a fictional project and source folder](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-admin-web.png)
 
-AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status (v2)** shows the model and CPU scoring readiness. You can turn off either scoring setting independently.
+AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status** shows the model and CPU scoring readiness. You can turn off either scoring setting independently.
 
 Indexing and scoring run on the CPU on every platform. The service embeds MiniLM for retrieval and gte for scoring. Nothing else needs to be installed. AIRK re-ranks up to the top 10 results within 6 seconds, or 12 seconds when any result is long. The same limits apply to Screen context. If a query and passage exceed the model's 512-token input, AIRK scores the leading passage tokens that fit and reports the shortened span. At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and keeps the rest in ordinary order. If scoring cannot run at all, AIRK gives the reason and keeps ordinary order.
 

@@ -447,7 +447,7 @@ export function ServiceWorkspace(props: LifecycleProps): JSX.Element {
     </div>
     <section hidden={showModels}><Service {...props} /></section>
     <section hidden={!showModels}>{showModels && (props.editor
-      ? <p>Open Local scoring status in AIRK Management (v2).</p>
+      ? <p>Open Local scoring status in AIRK Management.</p>
       : <BrowserScoringStatus />)}</section>
   </>;
 }

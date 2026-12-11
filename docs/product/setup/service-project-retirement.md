@@ -125,6 +125,6 @@ This operation owns only the selected 1.4 collection. [Explicit legacy 1.3 retir
 
 ## Reviewing retained AIRK data
 
-Run `airk service inventory` to see the service’s program, data, state, cache and log locations and sizes. In VS Code, open **AIRK: Manage Service and Recovery (v2)**. Under **Storage purge**, choose **Review purge of cache** or **Review purge of closed logs**. Inspect the plan and type the path it names to confirm the selected purge.
+Run `airk service inventory` to see the service’s program, data, state, cache and log locations and sizes. In VS Code, open **AIRK: Manage Service and Recovery**. Under **Storage purge**, choose **Review purge of cache** or **Review purge of closed logs**. Inspect the plan and type the path it names to confirm the selected purge.
 
 The CLI gives the same preview with `airk service purge-plan --kind cache` or `--kind logs`. To apply it, pass the same kind, the returned digest and the exact location path to `airk service purge --kind <kind> --plan-digest <digest> --confirm <path>`. To retire an index, preview the separate operation with `airk library retire --index <index>`. Index retirement preserves source files. These operations provide logical deletion.

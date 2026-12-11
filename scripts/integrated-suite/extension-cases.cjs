@@ -11,8 +11,8 @@ const { withRecordProject, seedRecords, browsePage, assertBrowsedNotes, transfer
     require('./records-cases.cjs');
 
 const WORKBENCH = 'document.title.includes("Workbench") && !!document.querySelector("#query") && document.visibilityState === "visible"';
-const MANAGEMENT = 'document.title === "AIRK Management (v2)" && document.visibilityState === "visible"';
-const HELP = 'document.title === "AIRK Workbench Help" && !!document.querySelector("#help")';
+const MANAGEMENT = 'document.title === "AIRK Management" && document.visibilityState === "visible"';
+const HELP = 'document.title === "AIRK Help" && !!document.querySelector("#help")';
 const RECORDS = 'section[aria-label="Project dispositions"]';
 const SCORING = 'airk.workbench.search-scoring/1';
 

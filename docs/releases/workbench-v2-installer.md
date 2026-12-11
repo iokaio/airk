@@ -1,4 +1,4 @@
-# Workbench v2 installer release notes
+# Workbench installer release notes
 
 ## Built-in local scoring
 

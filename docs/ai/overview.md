@@ -34,7 +34,7 @@ Read these before proposing that AIRK push information into an agent's context o
 
 ## What it is now becoming
 
-- **[current, in progress] Workbench v2.** One Workbench, in the browser, the editor and the terminal, where a person starts from a dispute, selected code, a previous test or a draft sentence, gathers indexed evidence, asks a chosen agent CLI for help, and saves a decision another person can verify. Source: [implementation plan](../campaigns/workbench-v2/implementation-plan.md).
+- **[current, in progress] Workbench.** One Workbench, in the browser, the editor and the terminal, where a person starts from a dispute, selected code, a previous test or a draft sentence, gathers indexed evidence, asks a chosen agent CLI for help, and saves a decision another person can verify. Source: [implementation plan](../campaigns/workbench-v2/implementation-plan.md).
 - **[plan]** Before publication, the release workflow signs and notarizes the macOS installers for Apple silicon and Intel. Read the release notes for the gate and publication status. [1.9.0 release notes](../releases/release-1.9.0.md)
 
 ## What to check before you rely on a claim

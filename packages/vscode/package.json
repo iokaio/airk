@@ -327,7 +327,7 @@
       },
       {
         "command": "airk.workbench2.open",
-        "title": "AIRK: Open Workbench (v2)"
+        "title": "AIRK: Open Workbench"
       },
       {
         "command": "airk.feedback",
@@ -335,47 +335,47 @@
       },
       {
         "command": "airk.management2.open",
-        "title": "AIRK: Open Management (v2)"
+        "title": "AIRK: Open Management"
       },
       {
         "command": "airk.management2.impact",
-        "title": "AIRK: Review Changes and Agent Facts (v2)"
+        "title": "AIRK: Review Changes and Agent Facts"
       },
       {
         "command": "airk.management2.indexes",
-        "title": "AIRK: Manage Indexes and Sources (v2)"
+        "title": "AIRK: Manage Indexes and Sources"
       },
       {
         "command": "airk.management2.jobs",
-        "title": "AIRK: Manage Jobs and Logs (v2)"
+        "title": "AIRK: Manage Jobs and Logs"
       },
       {
         "command": "airk.management2.service",
-        "title": "AIRK: Manage Service and Recovery (v2)"
+        "title": "AIRK: Manage Service and Recovery"
       },
       {
         "command": "airk.management2.workspace",
-        "title": "AIRK: Switch Workspace Scope (v2)"
+        "title": "AIRK: Switch Workspace Scope"
       },
       {
         "command": "airk.management2.agents",
-        "title": "AIRK: Connect and Repair Agents (v2)"
+        "title": "AIRK: Connect and Repair Agents"
       },
       {
         "command": "airk.management2.records",
-        "title": "AIRK: Manage Record Settings (v2)"
+        "title": "AIRK: Manage Record Settings"
       },
       {
         "command": "airk.management2.scoring",
-        "title": "AIRK: Local Scoring Status (v2)"
+        "title": "AIRK: Local Scoring Status"
       },
       {
         "command": "airk.management2.help",
-        "title": "AIRK: Open Management Help (v2)"
+        "title": "AIRK: Open Help"
       },
       {
         "command": "airk.workbench2.searchSelection",
-        "title": "AIRK: Search selection in Workbench (v2)",
+        "title": "AIRK: Search selection in Workbench",
         "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
       }
     ],

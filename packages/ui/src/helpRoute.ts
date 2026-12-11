@@ -16,5 +16,5 @@ export function formatHelpLocation(location: HelpLocation): URLSearchParams {
 /** Shared task labels and inert guide destinations; selecting one never starts an operation. */
 export const HELP_STARTING_TASKS = [
   ['workbench-manage-indexes', 'Create an index'], ['workbench-manage-agents', 'Connect an agent'], ['workbench-search', 'Find missing results'],
-  ['workbench-open-help', 'Find Workbench Help before setup'],
+  ['workbench-open-help', 'Find Help before setup'],
 ] as const;

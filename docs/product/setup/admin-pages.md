@@ -109,7 +109,7 @@ Removing or retiring something asks you to type the target's name. A wrong
 name is refused and nothing is sent.
 
 The page can be opened on a route: `airk open --page index-library
---for-folder <folder>` prefills a new index for that folder. In VS Code, run **AIRK: Manage Indexes and Sources (v2)** for index management or **AIRK: Open AIRK Admin** to open the standalone console in your browser.
+--for-folder <folder>` prefills a new index for that folder. In VS Code, run **AIRK: Manage Indexes and Sources** for index management or **AIRK: Open AIRK Admin** to open the standalone console in your browser.
 
 **Usage** shows whether usage recording is on and what it keeps, then the
 report for a chosen index and period (1, 7, 14 or 30 days): calls and
@@ -120,7 +120,7 @@ shown ready to copy.
 
 **Agents** shows your MCP endpoint (`http://127.0.0.1:<port>/mcp` and its
 state), how to connect
-an agent automatically (**AIRK: Connect and Repair Agents (v2)** or
+an agent automatically (**AIRK: Connect and Repair Agents** or
 `airk agents connect --client codex` for Codex), how the service resolves the configured `--scope` or the workspace
 default saved with `airk scope default`, and how to configure
 one by hand: ready-to-copy entries for Claude Code (`.mcp.json`), Codex

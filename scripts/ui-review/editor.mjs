@@ -76,8 +76,8 @@ try {
     await writeFile(path.join(output, 'raw', name + '-public-display.txt'), display.value + '\n' + chrome.value);
     await writeFile(path.join(output, name + '.png'), Buffer.from(shot.data, 'base64'));
   }
-  await openCommand('AIRK: Open Workbench (v2)', '!!document.querySelector("#query")', 'vscode-workbench');
-  await openCommand('AIRK: Open Management (v2)', '!!document.querySelector("#navigation")', 'vscode-management');
+  await openCommand('AIRK: Open Workbench', '!!document.querySelector("#query")', 'vscode-workbench');
+  await openCommand('AIRK: Open Management', '!!document.querySelector("#navigation")', 'vscode-management');
 } finally {
   ui?.close();
   await job.drain(true);

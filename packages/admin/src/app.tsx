@@ -301,7 +301,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   return (
     <div class="layout admin-console wk-theme">
       <header>
-        <span class="brand wk-brand"><i aria-hidden="true" />AIRK Admin</span>
+        <span class="brand wk-brand"><i aria-hidden="true" />{page === 'help' ? 'AIRK Help' : 'AIRK Admin'}</span>
         <span class="muted instance">Local service</span>
         {browser ? <a class="admin-action secondary" href={PICKER}>Project spaces</a> : null}
         <button class="secondary console-menu" type="button" aria-controls="console-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>Menu</button>

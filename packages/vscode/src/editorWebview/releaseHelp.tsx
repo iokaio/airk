@@ -31,8 +31,8 @@ function Help() {
         });
         host.postMessage('ready');
     }, []);
-    return <><h1>AIRK Workbench Help</h1>
-        <p>Use <strong>Themed</strong> in the header to switch between AIRK style and VS Code colors across open AIRK views. High-contrast themes always use VS Code colors.</p>
+    return <><h1>Help</h1>
+        <p>Use <strong>Themed</strong> at the right of the AIRK title bar to switch between AIRK style and VS Code colors across open AIRK views. High-contrast themes always use VS Code colors.</p>
         <ServiceHelp read={read} />
         {manifest ? <BundledHelpView manifest={manifest} /> : manifest === null
             ? <p role="alert">Bundled Help is unavailable in this installation.</p> : <p role="status">Opening bundled Help…</p>}</>;

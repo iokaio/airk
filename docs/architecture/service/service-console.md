@@ -15,7 +15,7 @@ The historical `check-service-console-client.cjs` fixture refuses current
 single-image payloads. Its dated results below do not qualify a modern
 Management repair/configuration or controller upgrade/rollback sequence.
 
-In 1.9, open **AIRK: Open Management (v2)** to inspect indexes, jobs, service recovery and agent connections. The console buttons and panels described below belong to the 1.4 interface.
+In 1.9, open **AIRK: Open Management** to inspect indexes, jobs, service recovery and agent connections. The console buttons and panels described below belong to the 1.4 interface.
 
 Installation and upgrades now display a VS Code progress notification with the current stage: version and payload checks, staging, native activation, agent connection updates, workspace setup and cleanup. Progress uses actual stages without an invented percentage. On Windows and Linux, an admitted upgrade hard-stops verified preceding AIRK processes and disconnects their clients; success and failure remain explicit. VS Code owns the earlier VSIX installation UI, before AIRK can activate.
 

@@ -1,6 +1,6 @@
 # Native VS Code extension
 
-In 1.9, use **AIRK: Open Workbench (v2)** for the main editor panel and **AIRK: Open Management (v2)** for service, index and agent settings. Workbench Help provides release guides. The extension verifies the installed CLI and uses its window session for native operations. Install the service separately. The following sections describe the pre-split extension.
+In 1.9, use **AIRK: Open Workbench** for the main editor panel and **AIRK: Open Management** for service, index and agent settings. Help provides release guides. The extension verifies the installed CLI and uses its window session for native operations. Install the service separately. The following sections describe the pre-split extension.
 
 **1.8.16 source implementation; unpublished, with final native/installed-platform
 qualification pending.** The extension presents the native Artifact Indexing and
@@ -103,7 +103,7 @@ have their own redacted or explicitly selected path scope.
 ### Data inventory and purge
 
 Run `airk service inventory` to inspect owned locations and their sizes. In
-**AIRK: Manage Service and Recovery (v2)**, use **Storage purge** to preview
+**AIRK: Manage Service and Recovery**, use **Storage purge** to preview
 cache or closed-log cleanup and confirm the exact path. To review retirement
 of an index, run `airk library retire --index <index>`. Logical retirement and
 completion of physical cleanup are reported separately. Runtime uninstall preserves
@@ -113,9 +113,9 @@ changes are preserved. See [retirement](service-project-retirement.md) and
 
 ## AIRK Workbench
 
-Select AIRK in the Activity Bar, click the AIRK status bar item or run **AIRK: Open Workbench (v2)**. Each window opens one Workbench editor panel. **Search Selection in Workbench (v2)** uses the selected text and opens the same panel. Results retain the selected indexes and indexed revision. Open a citation to inspect the source at its original location.
+Select AIRK in the Activity Bar, click the AIRK status bar item or run **AIRK: Open Workbench**. Each window opens one Workbench editor panel. **Search Selection in Workbench** uses the selected text and opens the same panel. Results retain the selected indexes and indexed revision. Open a citation to inspect the source at its original location.
 
-**Management (v2)** opens indexes, workspace scope, jobs and logs, service status, agent connections, Records and scoring. In Records, use Recipes to prepare a plan, review its scope, rerun saved inputs or export a receipt. **Workbench Help** works before you select a project.
+**Management** opens indexes, workspace scope, jobs and logs, service status, agent connections, Records and scoring. In Records, use Recipes to prepare a plan, review its scope, rerun saved inputs or export a receipt. **Help** works before you select a project.
 
 When the extension updates in place, the active loader verifies the replacement package, disposes the previous host and reopens the Workbench if it was open. An incomplete package leaves the active host in place and reports the failed update.
 

@@ -142,7 +142,7 @@ On Unix, inspect the test shell's descriptor limits with `ulimit -Sn` and `ulimi
 
 ## Candidate and release versions
 
-Follow [versioning](docs/development/versioning.md) before distributing a changed installable candidate or preparing a feature/fix PR. The release source version is **1.9.0** for Workbench v2. The release notes track the installed gate and publication and retain the earlier source-candidate record under Development history. [1.9.0 release notes](docs/releases/release-1.9.0.md)
+Follow [versioning](docs/development/versioning.md) before distributing a changed installable candidate or preparing a feature/fix PR. The release source version is **1.9.0** for Workbench. The release notes track the installed gate and publication and retain the earlier source-candidate record under Development history. [1.9.0 release notes](docs/releases/release-1.9.0.md)
 
 Earlier versions 1.8.35 ([record](docs/releases/release-1.8.35.md)); 1.8.34 ([record](docs/releases/release-1.8.34.md)); 1.8.33 ([record](docs/releases/release-1.8.33.md)); 1.8.32 ([record](docs/releases/release-1.8.32.md)); 1.8.31 ([record](docs/releases/release-1.8.31.md)); 1.8.30 ([record](docs/releases/release-1.8.30.md)); 1.8.29 ([record](docs/releases/release-1.8.29.md)); 1.8.28 was not used; 1.8.27 ([record](docs/releases/release-1.8.27.md)), 1.8.26 ([record](docs/releases/release-1.8.26.md)), 1.8.25 ([record](docs/releases/release-1.8.25.md)), 1.8.24, the first split build ([record](docs/releases/release-1.8.24.md)), and 1.8.23 ([record](docs/releases/release-1.8.23.md)) are dated history.
 

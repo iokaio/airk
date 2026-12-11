@@ -6,8 +6,9 @@ export function appearanceStyles(nonce: string, includeWorkbench = false): strin
 }
 
 /** Host pages include this immediately after <body> and use their existing VS Code API handle. */
-export function appearanceHeader(nonce: string): string {
-    return `<header class="airk-view-header" aria-label="AIRK appearance">
+export function appearanceHeader(nonce: string, title: 'AIRK Workbench' | 'AIRK Management' | 'AIRK Help'): string {
+    return `<header class="wk-title-bar">
+<div class="wk-brand"><i aria-hidden="true"></i><span>${title}</span></div>
 <button type="button" class="airk-appearance-toggle" aria-pressed="true" title="Switch to the VS Code theme" disabled>
 <span class="airk-toggle-track" aria-hidden="true"></span>Themed</button>
 </header>
