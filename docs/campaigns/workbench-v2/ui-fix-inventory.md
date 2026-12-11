@@ -138,9 +138,11 @@ The full Windows validation ran on `60cfe5db3`, with a scoped delta run on `a1ac
 
 These failed:
 
-- **VSIX staging:** `savedSourceObservation` is missing from the packaging module list (introduced by `2116a8fcb`). Fix in progress on ui/vsix-modules.
-- **Help contract tests (3):** the Help rewrite dropped `airk_search` and `read_document` from the tools topic and the base instruction, and the I2 help_native fixture drifted. Fix in progress on ui/help-contract; the fixture is regenerated with its emitter.
-- **18 other workspace Nextest failures:** combined-read timing, record-store bootstrap (SQLite 14), recorder binding, Windows relocation, Python fixture provisioning, and Workbench host fixture paths. These are being baselined against the pre-UI commit `5aba71367` to separate UI regressions from pre-existing or environment-dependent failures.
+- **VSIX staging:** `savedSourceObservation` was missing from the packaging module list (introduced by `2116a8fcb`). Fixed and merged (`4456ed1c7`). Packaging fixtures are now generated from the staging roster, and all 36 packaging tests pass.
+- **Help contract tests (3):** the Help rewrite dropped `airk_search` and `read_document` from the tools topic and the base instruction, and the I2 help_native fixture drifted. Fixed and merged (`8b5402a50`): tool names restored, the installed Help skill identifier kept stable, and the I2/I3 projections regenerated. The sealed Admin assets were refreshed (`869346762`).
+- **Baseline at `5aba71367`:** 3 UI regressions (the two Help tests above, plus the record-witness parity driver waiting for the old console pagination marker, now being fixed on ui/parity-marker). 11 were already failing before the UI work: record-store SQLite 14, recorder binding, Windows relocation, and the skills roster. 5 depend on the environment (Python provisioning, scratch path length). 2 deadline-sensitive combined-read cases passed at base but have no UI change in their path.
+- **The last hosted CI (`6d7714e02`, before the UI work) was already red.** Windows test_support panics, container and native builds failed. The fixes are on the unmerged `fix/ci-elevated-owner` branch (elevated Windows token owners, container smoke, and the default service memory budget the scorer needs), now in Copilot review before merging.
+- **Original list of 18 other workspace Nextest failures:** combined-read timing, record-store bootstrap (SQLite 14), recorder binding, Windows relocation, Python fixture provisioning, and Workbench host fixture paths. These are being baselined against the pre-UI commit `5aba71367` to separate UI regressions from pre-existing or environment-dependent failures.
 
 ## Deferred, with owner approval
 
