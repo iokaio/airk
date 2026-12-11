@@ -12205,8 +12205,9 @@ complete native Help results captured at the network boundary.
   check passed. The compiled editor Help DOM case passed after synchronizing
   initial bookmark state before the first input event. The editor integration
   unit check `node --test --test-name-pattern 13.6 scripts/integrated-suite/extension-suite.test.cjs`
-  passed. The installed browser and editor cases remain for the integrated
-  candidate. The sealed-browser Help test and full live browser transport
+  passed. The headless project-shell bookmark check also passed after the
+  Help case started looking for the footer's Report a problem action.
+  The installed browser and editor cases remain for the integrated candidate. The sealed-browser Help test and full live browser transport
   case depend on that candidate. No installer or visible browser was opened.
 - Automatic command review rejected both attempts to remove the owned Cargo
   incremental directory before the shell ran either command. The verified
