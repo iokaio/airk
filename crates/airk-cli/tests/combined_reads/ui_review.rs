@@ -14,7 +14,8 @@ fn capture_ui_review() -> Result<()> {
     let capture = (|| -> Result<()> {
         let installed = service.installation();
         let project = fixture.projects[2];
-        let destination = if std::env::var("AIRK_UI_REVIEW_HOST_CONTROLS").as_deref() == Ok("1") {
+        let host_controls = std::env::var("AIRK_UI_REVIEW_HOST_CONTROLS").as_deref() == Ok("1");
+        let destination = if host_controls {
             format!("/admin/spaces/{project}/workbench/records")
         } else {
             "/admin/spaces/service/manage/index-library".into()
@@ -25,7 +26,36 @@ fn capture_ui_review() -> Result<()> {
             &destination,
         )
         .map_err(|error| anyhow::anyhow!("Browser launch refused: {}", error.code))?;
-        let status = fixture_child_command(node)
+        let mut driver = fixture_child_command(node);
+        if host_controls {
+            use airk_core::workbench_records::{Gap, GapKind, TrailEvent};
+            use airk_service::workbench_records::{RecordScope, WriteResult, bind};
+            let owner = bind(&installed.control)?;
+            let index = fixture.indexes[2];
+            let scope = RecordScope::new(index, []);
+            let fixture = include_str!(
+                "../../../airk-core/tests/fixtures/workbench_records/trail-event-v1.jsonl"
+            );
+            for (position, row) in fixture.lines().take(2).enumerate() {
+                let mut event = TrailEvent::decode(row.as_bytes())?.draft();
+                event.index_id = index;
+                if position == 0 {
+                    event.gaps.push(Gap {
+                        kind: GapKind::CaptureTruncated,
+                        count: Some(2),
+                    });
+                    driver.env(
+                        "AIRK_HOST_CONTROL_TRAIL_SESSION",
+                        event.session_id.to_string(),
+                    );
+                }
+                assert!(matches!(
+                    owner.append(&scope, event)?,
+                    WriteResult::Accepted(_)
+                ));
+            }
+        }
+        let status = driver
             .creation_flags(0x0800_0000)
             .current_dir(&root)
             .arg("scripts/ui-review/capture.mjs")

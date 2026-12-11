@@ -13,7 +13,7 @@ import win32console
 from console import fixture_client_image, key, wait_for
 
 
-def verify(client, control, source, project, index, output):
+def verify(client, control, source, project, index, recorded_session, output):
     width = 120
     terminal = win32console.GetStdHandle(win32console.STD_ERROR_HANDLE)
     terminal.SetConsoleWindowInfo(True, win32console.PySMALL_RECTType(0, 0, 39, 15))
@@ -52,6 +52,9 @@ def verify(client, control, source, project, index, output):
         observe("Open empty witnessed-run chooser", "No witnessed runs are available in this session")
         submit("/trail")
         observe("Explain missing recording", "There is no current recording to read.")
+        submit("/trail " + recorded_session)
+        activity = observe("Explain recorded commands and limited capture", "Recording reached its size limit", empty_composer=True)
+        assert "Command completed successfully" in activity and recorded_session not in activity
         submit("/help commands")
         observe("Open optional command reference", "Workbench command reference")
         key(win32con.VK_NEXT)
@@ -106,11 +109,28 @@ def verify(client, control, source, project, index, output):
         observe("Reopen the saved decision", "Recorded by Local QA", empty_composer=True)
         submit("/review note")
         observe("Read the exact retained decision note", "Probe API sign-off", empty_composer=True)
+        submit("/transfer export 6")
+        observe("Review the named record for transfer", "1. Probe API sign-off", empty_composer=True)
+        bundle = Path(source) / "probe-records.json"
+        type_text("/transfer save 1 | " + str(bundle))
+        wait_for(child, width, bundle.name)
+        key(win32con.VK_F2)
+        transfer = observe("Save the named review note", "Exported record", empty_composer=True)
+        assert "Probe API sign-off" in transfer
+        with bundle.open(encoding="utf-8") as retained:
+            assert "Probe API sign-off" in json.dumps(json.load(retained))
+        type_text("/transfer import 6 | " + str(bundle))
+        wait_for(child, width, bundle.name)
+        key(win32con.VK_F2)
+        imported = observe("Review the note in the import preview", "Record 1", empty_composer=True)
+        assert "Record 1 · Review note · Eligible to import" in imported
+        submit("/transfer cancel")
+        observe("Cancel the import review", "Record transfer cancelled.", empty_composer=True)
         key(win32con.VK_F8)
         observe("Refuse Stop with no active turn", "There is no active turn to stop.")
-        type_text("Explain the probe")
-        key(win32con.VK_F5)
-        observe("Prepare the console draft", "Preview")
+        submit("/draft Explain the probe")
+        preview = observe("Prepare the console draft", "Included in this packet", heading="Outgoing preview", empty_composer=True)
+        assert "api/probe.rs" in preview
         key(win32con.VK_F10)
         if child.wait(timeout=10):
             raise RuntimeError("The private console did not close successfully.")

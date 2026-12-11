@@ -116,9 +116,29 @@ export async function runHostControlFixture({ project, client, control, folder, 
         },
         window: {
             showQuickPick: async (items, options) => choose('choices', items, options),
+            createQuickPick: () => {
+                let accept, hide;
+                const disposable = { dispose() {} };
+                return {
+                    onDidAccept(listener) { accept = listener; return disposable; },
+                    onDidChangeActive() { return disposable; },
+                    onDidHide(listener) { hide = listener; return disposable; },
+                    show() {
+                        const selected = choose('choices', this.items, { title: this.title });
+                        this.selectedItems = selected ? [selected] : [];
+                        queueMicrotask(() => selected ? accept() : hide());
+                    },
+                    hide() { hide(); },
+                    dispose() {},
+                };
+            },
             showInputBox: async options => { interaction.prompts.push({ kind: 'input', title: options.title, prompt: options.prompt }); return interaction.inputs.shift(); },
             showInformationMessage: async (message, ...items) => choose('notices', items, { message }),
-            showWarningMessage: async (message, options, ...items) => choose('notices', items, { message, options }),
+            showWarningMessage: async (message, options, ...items) => {
+                const selected = choose('notices', items, { message, options });
+                await interaction.onWarning?.(message, selected);
+                return selected;
+            },
             showErrorMessage: async (message, ...items) => choose('notices', items, { message, error: true }),
             showSaveDialog: async options => { interaction.prompts.push({ kind: 'destination', title: options.title }); return interaction.destination; },
         },
@@ -228,7 +248,11 @@ export async function runHostControlFixture({ project, client, control, folder, 
         });
         await exercise('Export saved search bundle', { choices: ['Export saved searches and guides', ['Saved searches']],
             destination: { fsPath: bundle, scheme: 'file' } }, recipe, async record => {
-            assert.equal(record.states.at(-1).summary.status, 'The selected records were exported.');
+            const state = record.states.at(-1);
+            assert.equal(state.summary.status, 'The record bundle was saved.');
+            assert.deepEqual(state.summary.facts.find(fact => fact.label === 'Records exported'), { label: 'Records exported', value: 1 });
+            assert.deepEqual(state.summary.tables.find(table => table.label === 'Exported records').rows,
+                [['Record 1', 'Saved search', 'Included in the bundle']]);
             assert.match(await readFile(bundle, 'utf8'), /Probe review search/);
         });
         await exercise('Cancel reviewed removal', { choices: ['Review removal', title] }, recipe, (record, calls) => {
@@ -333,9 +357,19 @@ export async function runHostControlFixture({ project, client, control, folder, 
             assert.equal(record.attachment.origin.operation, 'related_code');
             assert.match(JSON.stringify(state.technical), /wb_probe/);
         });
-        await exercise('Show no recorded sessions', { choices: ['Tracked agent sessions'] }, run, record => {
-            assert.ok(record.prompts.some(prompt => prompt.options?.message === 'No recorded sessions are available in this index.'));
-            assert.deepEqual(record.states, []);
+        const recordedSession = process.env.AIRK_HOST_CONTROL_TRAIL_SESSION;
+        assert.match(recordedSession, /^[0-9a-f]{32}$/);
+        await exercise('Read the named session and its recording limit', {
+            choices: ['Read activity from a recorded session', 'Recorded session 1'],
+        }, () => run('workbench'), record => {
+            const summary = record.states.at(-1).summary;
+            assert.deepEqual(summary.tables[0].rows.map(row => row.slice(2)), [
+                ['Command started', 'Command text is unavailable.'], ['Command finished', 'Command completed successfully.'],
+            ]);
+            assert.deepEqual(summary.tables.find(table => table.label === 'Coverage notices').rows, [
+                ['Recording reached its size limit.', '2 · individual details were not recorded'],
+            ]);
+            assert.ok(!JSON.stringify(summary).includes(recordedSession));
         });
         const settings = new Map();
         const pointer = JSON.parse(await readFile(join(serviceRoot, 'install-pointer', 'current.json'), 'utf8'));
@@ -411,12 +445,28 @@ export async function runHostControlFixture({ project, client, control, folder, 
             assert.ok(configText.includes(endpoint[0]));
             assert.doesNotMatch(configText, /airk-retired/);
         });
+        const different = retired.replace('"airk"', '"another-tool"');
+        await writeFile(config, fresh + retired);
+        await exercise('Report a real retired entry that changed before removal', {
+            notices: ['Remove entries'],
+            async onWarning(message) {
+                if (message === 'Remove retired agent connections?') await writeFile(config, fresh + different);
+            },
+        }, async () => {
+            await assert.rejects(extension.reconnectAgents(), /review is incomplete/i);
+        }, async (record, calls) => {
+            const followup = record.agentReport.summary.tables.find(table => table.label === 'Follow-up checks');
+            assert.deepEqual(followup.rows, [['airk-retired', config, 'Entry changed before removal',
+                'Open Agents to review this configuration, then reconnect if needed.']]);
+            assert.equal(calls.filter(call => call.request.includes('remove')).length, 0);
+            assert.match(await readFile(config, 'utf8'), /another-tool/);
+        });
         if (process.env.AIRK_HOST_TERMINAL_CONTROLS === '1') {
             const python = process.env.AIRK_TEST_UI_PYTHON;
             assert.ok(python && isAbsolute(python));
             const path = join(dirname(evidence), 'terminal-controls.json');
             const script = 'scripts/ui-review/host-console-controls.py';
-            const terminal = await spawnBounded(python, ['-B', script, client, control, workspace, project, index, path], {
+            const terminal = await spawnBounded(python, ['-B', script, client, control, workspace, project, index, recordedSession, path], {
                 env: environment, cwd: process.cwd(), timeoutMs: 95_000, maxStdout: 32 * 1024, maxStderr: 128 * 1024,
             });
             assert.equal(terminal.exitCode, 0, terminal.stderr.toString('utf8'));
