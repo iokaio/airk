@@ -364,7 +364,16 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             }
             const current = () => vscode.workspace.isTrusted && !this.disposed && generation===this.generation
                 && binding===JSON.stringify(owner.retryScope());
-            const catalog = open ? await Promise.all((await owner.openIndexRoots(indexes, stamp.catalog_revision)).map(async index => {
+            const discovery = open ? undefined : await this.tree.passageIndexes(transport, [...indexes], byIndex, current);
+            if (discovery && 'problem' in discovery) {
+                if (current()) {
+                    const message = discovery.problem.message + ' ' + discovery.problem.nextStep;
+                    this.state = { ...this.state, searchLimitNote: message, partial: true };
+                    this.error(message);
+                }
+                return;
+            }
+            const catalog = discovery?.indexes ?? await Promise.all((await owner.openIndexRoots(indexes, stamp.catalog_revision)).map(async index => {
                 const sources = await Promise.all([...openRoots.get(index.id) ?? []].map(root => owner.openSourceRoot(index.id, root, stamp.catalog_revision)));
                 const projects = [...byIndex.get(index.id) ?? []];
                 if (!projects.length) return { ...index, sources, open: true as const };
@@ -374,7 +383,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                     return scope.length ? [{ index_id: index.id, project_id: member.project_id, source_root_id: source.id,
                         original_root: source.canonical_path, aliases: source.aliases, scope }] : [];
                 })) };
-            })) : await this.tree.passageIndexes(transport,[...indexes],byIndex,current);
+            }));
             if(!current()) return;
             const titleReads: import('./evidenceReads').EvidenceObservation[] = [];
             const projected=await projectEditorPassages(payload,catalog,query,generation,async (indexId,projectIds,path,revision)=>{
@@ -567,25 +576,31 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private async listSavedDecisions(message: ReviewListMessage): Promise<void> {
         const panel = this.panel, owner = this.deps.host.windowScope;
         const selection = owner.managementSelection(), identity = owner.identity(), binding = JSON.stringify(owner.retryScope());
-        if (!panel || !identity || !selection) return;
-        const current = () => !this.disposed && this.panel === panel && panel.visible && vscode.workspace.isTrusted && this.deps.host.trusted()
+        if (!panel) return;
+        const current = () => !!identity && !!selection && !this.disposed && this.panel === panel && panel.visible && vscode.workspace.isTrusted && this.deps.host.trusted()
             && identity === owner.identity() && binding === JSON.stringify(owner.retryScope())
             && this.tree.reviewProjects().some(project => project.id === message.project && project.binding === message.scope
                 && project.members.some(member => member.id === message.index));
-        if (!current() || !selection.project_ids.includes(message.project) || !selection.index_ids.includes(message.index)) return;
+        const scopeChanged = { error: 'The workspace changed. Choose a folder and find saved decisions again.' };
+        const deliver = (value: { result: ReviewListResult } | { error: string }) => {
+            if (!this.disposed && this.panel === panel) void panel.webview.postMessage({
+                type: 'review.list.result', ticket: message.ticket, scope: message.scope, ...(current() ? value : scopeChanged),
+            });
+        };
+        if (!selection || !current() || !selection.project_ids.includes(message.project) || !selection.index_ids.includes(message.index)) {
+            deliver(scopeChanged);
+            return;
+        }
         const transport = new AirkctlToolSession(this.deps.session, { window: true, requireWindowScope: selection }, {
             windowReadScope: () => owner.retryScope(), windowReadFailed: code => owner.refused(code),
         });
-        const deliver = (value: { result: ReviewListResult } | { error: string }) => {
-            if (current()) void panel.webview.postMessage({ type: 'review.list.result', ticket: message.ticket, scope: message.scope, ...value });
-        };
         try {
             const input = { view: 'project_list', project_id: message.project, classes: ['review_note'], cursor: message.cursor };
             const request = { name: 'read_work', arguments: {
                 ...input, index_ids: [message.index], project_ids: [message.project], response_mode: 'full',
             } };
             const response = await transport.request('tools/call', request, 30000);
-            if (!current()) return;
+            if (!current()) { deliver(scopeChanged); return; }
             const packet = evidencePayload(response) ?? {}, page = record(packet.result);
             const next = page.next_cursor;
             if (packet.schema !== 'airk.workbench.read-work-list/2' || page.project_id !== message.project

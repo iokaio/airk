@@ -757,6 +757,10 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
       response.selection.selection.catalog_revision = currentRevision;
       for (const member of response.members) member.result.structuredContent.scope_observation.selection.catalog_revision = currentRevision;
       response.cursor = 'fixture-cursor-' + reads.length;
+      if (args.method.tools_call.tool === 'airk_search') {
+        const observed = response.members[0].result.structuredContent;
+        Object.assign(observed, { coverage: 'partial', semantic_readiness: { state: 'partial' }, truncated: true, total: 4 });
+      }
       if (args.method.tools_call.tool === 'airk_list_files') {
         const member=response.members[0], index=indexes.find(index=>index.id===member.index_id);
         const more=!!args.method.tools_call.arguments.cursor, path=more?'second.rs':'first.rs';
@@ -825,7 +829,9 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   await browser.evaluate('{const input=document.querySelector("[aria-label=\\"Project evidence\\"] input");input.value="fixture";input.dispatchEvent(new Event("input",{bubbles:true}));}');
   await browser.evaluate(read + '.click()');
   await browser.observed(next + ' && ' + result + ' && ' + exportControl);
-  await browser.observed('document.querySelector(\'[aria-label="Evidence results"]\')?.innerText.includes("src/csv.rs")');
+  const evidenceText = 'document.querySelector(\'[aria-label="Evidence results"]\')?.innerText';
+  await browser.observed(evidenceText + '?.includes("src/csv.rs")');
+  assert.match(await browser.evaluate(evidenceText), /Indexed version \d+[\s\S]*Partly searched[\s\S]*Meaning-based search partly ready[\s\S]*Showing 1 of 4 results/);
   await captureReview(t, browser, origin, 'evidence');
   await chooseIndex(indexes[1]);
   await browser.observed(empty + ' && !' + read + '.disabled');

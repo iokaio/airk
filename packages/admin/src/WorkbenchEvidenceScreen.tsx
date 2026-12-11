@@ -33,6 +33,7 @@ export function WorkbenchEvidenceScreen({ port, project, passages, showHeading =
   const [rows, setRows] = useState<EvidenceRow[]>([]);
   const [batch, setBatch] = useState<EvidenceBatch>();
   const [next, setNext] = useState<EvidenceRequest>();
+  const [retry, setRetry] = useState<EvidenceRequest>();
   const [busy, setBusy] = useState(false);
   const [scopeLoading, setScopeLoading] = useState(true);
   const exportPages = useMemo(() => evidenceExportPages(observations), [observations]);
@@ -44,6 +45,7 @@ export function WorkbenchEvidenceScreen({ port, project, passages, showHeading =
 
   function clearResults() {
     setNext(undefined);
+    setRetry(undefined);
     setObservations([]);
     setRows([]);
     setBatch(undefined);
@@ -116,9 +118,13 @@ export function WorkbenchEvidenceScreen({ port, project, passages, showHeading =
         current();
         setBatch(result);
       } else if (input) {
-        const result = await capture.read(input, current, retain);
+        const result = await capture.read(input, current, retain, true);
         current();
-        setRows(prior => [...prior, ...projectEvidenceRows(result.payload, name)]);
+        const selected = input.arguments.index_ids;
+        const origin = Array.isArray(selected) && selected.length === 1 && typeof selected[0] === 'string' ? selected[0] : undefined;
+        const projected = projectEvidenceRows(result.payload, name, origin);
+        setRows(prior => [...prior, ...projected]);
+        if (action === 'read' && projected.some(row => row.problem?.retry)) setRetry(input);
         const cursor = continuationOf(result.payload);
         if (cursor) setNext({ ...input, arguments: { ...input.arguments, cursor } });
       }
@@ -132,7 +138,7 @@ export function WorkbenchEvidenceScreen({ port, project, passages, showHeading =
   return <section aria-label="Project evidence">
     {showHeading && <h2>Evidence desk</h2>}
     {desk.Form({
-      draft, change(value) { if (value.index !== index) clearScope(); setDraft(value); },
+      draft, change(value) { if (value.index !== index) clearScope(); setRetry(undefined); setDraft(value); },
       indexes: capture?.indexes ?? [], disabled: busy || !capture,
       passages: passages.map(hit => ({ key: hit.key, title: hit.title, path: hit.path, start: hit.range.start,
         end: hit.range.end, index: hit.indexId, revision: hit.revision, hash: hit.hash })),
@@ -141,7 +147,8 @@ export function WorkbenchEvidenceScreen({ port, project, passages, showHeading =
     })}
     {scopeLoading || busy ? workbenchPresentation.LoadingState({ message: scopeLoading ? 'Checking available folders…' : 'Reading evidence…' }) : null}
     {error ? <p role="alert">{error}</p> : null}
-    {!scopeLoading && !busy && !error ? desk.Results({ rows, batch, name, observed: observations.length > 0 }) : null}
+    {!scopeLoading && !busy && !error ? desk.Results({ rows, batch, name, observed: observations.length > 0,
+      retry: retry ? () => void run('read', retry) : undefined }) : null}
     {next && <button type="button" disabled={busy} onClick={() => void run('continue', next)}>Load more evidence</button>}
     {exportPages.length > 0 && <>
       {workbenchPresentation.TechnicalDetails({ value: exportPages, filename: 'airk-evidence.json' })}
