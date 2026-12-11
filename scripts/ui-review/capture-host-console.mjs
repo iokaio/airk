@@ -8,8 +8,9 @@ import uiHelpers from '../editor-ui.cjs';
 import unattended from '../integrated-suite/unattended-editor.cjs';
 import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJob.mjs';
 
-const [executable, directory] = process.argv.slice(2);
+const [executable, directory, selection] = process.argv.slice(2);
 assert.ok(executable && path.isAbsolute(executable) && directory);
+assert.ok(selection === undefined || selection === '--follow-up');
 const code = await realpath(executable);
 assert.equal(path.basename(code).toLowerCase(), 'code.exe');
 const output = await realpath(directory);
@@ -45,7 +46,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         'update.mode': 'none', 'telemetry.telemetryLevel': 'off', 'extensions.autoCheckUpdates': false,
         'extensions.autoUpdate': false, 'workbench.startupEditor': 'none', 'chat.disableAIFeatures': true,
         'git.enabled': false, 'github.gitAuthentication': false, 'workbench.enableExperiments': false,
-        'workbench.tips.enabled': false,
+        'workbench.tips.enabled': false, 'files.simpleDialog.enable': true,
     }), { flag: 'wx' });
     const args = [...unattended.trustArguments(), '--new-window', '--user-data-dir', profile,
         '--extensions-dir', extensions, '--shared-data-dir', shared,
@@ -90,8 +91,8 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         const widget = selector => 'Array.from(document.querySelectorAll(' + JSON.stringify(selector)
             + ')).filter(element => element.getBoundingClientRect().height > 0).map(element => element.innerText).join("\\n")';
         const waitText = (selector, text) => until(() => evaluate(widget(selector) + '.includes(' + JSON.stringify(text) + ')'), text);
-        async function key(code, vk) {
-            for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, code, key: code, windowsVirtualKeyCode: vk });
+        async function key(code, vk, keyName = code) {
+            for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, code, key: keyName, windowsVirtualKeyCode: vk });
         }
         async function choose(label) {
             await ui.quickPick(label, '');
@@ -138,73 +139,113 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             } finally { await call('Emulation.clearDeviceMetricsOverride'); }
             observations.push({ number, palette, content, files });
         }
-        await command('Impact');
-        await shot('n01-impact-task', visible, 'Read session map');
-        await choose('Read session map');
-        await shot('n02-map-focus', visible, 'Component relationships');
-        await choose('Component relationships');
-        await shot('n03-map-follow-up', visible, 'Add current result to outgoing context');
-        await key('Escape', 27);
+        async function originalScreens() {
+            await command('Impact');
+            await shot('n01-impact-task', visible, 'Read session map');
+            await choose('Read session map');
+            await shot('n02-map-focus', visible, 'Component relationships');
+            await choose('Component relationships');
+            await shot('n03-map-follow-up', visible, 'Add current result to outgoing context');
+            await key('Escape', 27);
 
-        await command('Impact');
-        await choose('Read related code');
-        await shot('n04-related-input', visible, 'Indexed path or symbol');
-        await choose('Indexed path or symbol');
-        await shot('n05-related-target', visible, 'Target path, path:line or symbol');
-        await call('Input.insertText', { text: 'payout' });
-        await key('Enter', 13);
-        await shot('n06-related-purpose', visible, 'Trace related code');
-        await choose('Trace related code');
-        await shot('n07-related-detail', visible, 'Full location detail');
-        await key('Escape', 27);
+            await command('Impact');
+            await choose('Read related code');
+            await shot('n04-related-input', visible, 'Indexed path or symbol');
+            await choose('Indexed path or symbol');
+            await shot('n05-related-target', visible, 'Target path, path:line or symbol');
+            await call('Input.insertText', { text: 'payout' });
+            await key('Enter', 13);
+            await shot('n06-related-purpose', visible, 'Trace related code');
+            await choose('Trace related code');
+            await shot('n07-related-detail', visible, 'Full location detail');
+            await key('Escape', 27);
 
-        await start('Expired Scope');
-        await choose('Read session map');
-        await shot('n09-scope-error', notices, 'Review the scope');
-        await start('Reconnect');
-        await shot('n10-reconnect-confirm', modal, 'Update agent connections?');
-        await key('Escape', 27);
-        await start('Reconnect');
-        await waitText(modal, 'Update connections');
-        await ui.confirm('Update connections', ['Update agent connections?', 'Eligible for removal if unchanged: 2']);
-        await shot('n11-reconnect-outcome', notices, 'Agent connections were repaired');
-        await start('Connect');
-        await shot('n12-connect-client', visible, 'GitHub Copilot Chat');
-        await key('Escape', 27);
-        await start('Copilot Connection');
-        await shot('n13-copilot-choice', visible, 'Disable the AIRK connection for Copilot');
-        await key('Escape', 27);
-        await start('Recipes');
-        await shot('n14-recipe-choices', visible, 'List saved searches and guides');
-        await choose('Import saved searches and guides');
-        await shot('n15-recipe-import-handoff', notices, 'Open browser Workbench');
+            await start('Expired Scope');
+            await choose('Read session map');
+            await shot('n09-scope-error', notices, 'Review the scope');
+            await start('Reconnect');
+            await shot('n10-reconnect-confirm', modal, 'Update agent connections?');
+            await key('Escape', 27);
+            await start('Reconnect');
+            await waitText(modal, 'Update connections');
+            await ui.confirm('Update connections', ['Update agent connections?', 'Eligible for removal if unchanged: 2']);
+            await shot('n11-reconnect-outcome', notices, 'Agent connections were repaired');
+            await start('Connect');
+            await shot('n12-connect-client', visible, 'GitHub Copilot Chat');
+            await key('Escape', 27);
+            await start('Copilot Connection');
+            await shot('n13-copilot-choice', visible, 'Disable the AIRK connection for Copilot');
+            await key('Escape', 27);
+            await start('Recipes');
+            await shot('n14-recipe-choices', visible, 'List saved searches and guides');
+            await choose('Import saved searches and guides');
+            await shot('n15-recipe-import-handoff', notices, 'Open browser Workbench');
 
-        await start('Impact');
-        await choose('Read related code');
-        await choose('Described change');
-        await shot('n16-related-change-description', visible, 'Describe the change');
-        await key('Escape', 27);
-        await start('Impact');
-        await choose('Read covering tests');
-        await shot('n17-covering-tests-source', visible, 'Indexed source path');
-        await call('Input.insertText', { text: 'src/payout.rs' });
-        await key('Enter', 13);
-        await shot('n18-covering-tests-symbol', visible, 'Leave blank to inspect the whole file.');
-        await key('Escape', 27);
-        await start('Recipes');
-        await choose('Preview a workflow guide');
-        await shot('n19-workflow-guide-choice', visible, 'Choose a workflow guide');
-        await choose('Investigate a bug');
-        await shot('n20-workflow-guide-folder', visible, 'Relative path prefix');
-        await key('Escape', 27);
-        await start('Recipes');
-        await choose('Export saved searches and guides');
-        await shot('n21-recipe-export-types', visible, 'Choose what to export');
-        await key('Escape', 27);
-        await start('Recipes');
-        await choose('Open a saved search or guide');
-        await shot('n22-saved-recipe-choice', visible, 'Settlement exceptions');
-        await key('Escape', 27);
+            await start('Impact');
+            await choose('Read related code');
+            await choose('Described change');
+            await shot('n16-related-change-description', visible, 'Describe the change');
+            await key('Escape', 27);
+            await start('Impact');
+            await choose('Read covering tests');
+            await shot('n17-covering-tests-source', visible, 'Indexed source path');
+            await call('Input.insertText', { text: 'src/payout.rs' });
+            await key('Enter', 13);
+            await shot('n18-covering-tests-symbol', visible, 'Leave blank to inspect the whole file.');
+            await key('Escape', 27);
+            await start('Recipes');
+            await choose('Preview a workflow guide');
+            await shot('n19-workflow-guide-choice', visible, 'Choose a workflow guide');
+            await choose('Investigate a bug');
+            await waitText(visible, 'Folder within this index (optional)');
+            await shot('n20-workflow-guide-folder', visible, 'Leave blank to use the whole selected index.');
+            await key('Escape', 27);
+            await start('Recipes');
+            await choose('Export saved searches and guides');
+            await shot('n21-recipe-export-types', visible, 'Choose what to export');
+            await key('Escape', 27);
+            await start('Recipes');
+            await choose('Open a saved search or guide');
+            await shot('n22-saved-recipe-choice', visible, 'Settlement exceptions');
+            await key('Escape', 27);
+        }
+        if (!selection) await originalScreens();
+        if (selection === '--follow-up') {
+            await start('Impact');
+            await choose('Read session map');
+            await choose('Component relationships');
+            await waitText(visible, 'Add current result to outgoing context');
+            await key('Escape', 27);
+            await start('Recipes');
+            await choose('Preview a workflow guide');
+            await choose('Inspect a component');
+            await waitText(visible, 'Folder within this index (optional)');
+            await shot('n20-workflow-guide-folder', visible, 'Leave blank to use the whole selected index.');
+            await key('Enter', 13);
+            await shot('n23-workflow-confirmation', notices, 'Run reviewed guide');
+            const save = `[...document.querySelectorAll('.notifications-toasts .monaco-button')].find(button => button.textContent.trim() === 'Save workflow guide')`;
+            await until(() => evaluate('!!(' + save + ')'), 'the reviewed guide save action');
+            await evaluate('(' + save + ').click()');
+            await shot('n24-workflow-save-title', visible, 'Name this reusable read plan');
+            await key('Escape', 27);
+            await start('Workbench Impact');
+            await choose('Tracked agent sessions');
+            await shot('n25-session-picker', visible, 'First recorded activity ·');
+            await key('Escape', 27);
+            await start('Recipes');
+            await choose('Review removal');
+            await choose('Settlement exceptions');
+            await shot('n26-remove-recipe-confirm', modal, 'Remove Settlement exceptions from Coastal Atlas?');
+            await key('Escape', 27);
+            await start('Recipes');
+            await choose('Export saved searches and guides');
+            await waitText(visible, 'Saved searches');
+            await key('Space', 32, ' ');
+            await until(() => evaluate('!!document.querySelector(".quick-input-widget [role=checkbox][aria-checked=true], .quick-input-widget input[type=checkbox]:checked")'), 'a selected bundle class');
+            await key('Enter', 13);
+            await shot('n27-save-recipe-bundle', visible, 'Save');
+            await key('Escape', 27);
+        }
     } finally {
         ui?.close();
         await job.drain(true);

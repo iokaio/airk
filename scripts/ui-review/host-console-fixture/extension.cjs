@@ -6,6 +6,8 @@ const vscode = require('vscode');
 
 const index = 'idx_' + '11'.repeat(16);
 const project = 'prj_' + '33'.repeat(16);
+const source = 'src_' + '77'.repeat(16);
+const recording = '11'.repeat(16);
 const selection = { scope_identity: '66'.repeat(32), window_scope_selection: {
     namespace: '55'.repeat(16), expected_catalog_revision: 7, index_ids: [index], project_ids: [project],
 } };
@@ -34,14 +36,15 @@ exports.activate = context => {
     const session = {
         hello: { serviceInstance: 'fictional' },
         async control({ catalog_page: { request } }) {
-            assert.equal(request.kind, 'memberships');
             assert.equal(request.index_id, index);
-            assert.equal(request.project_id, project);
+            assert.equal(request.project_id, request.kind === 'memberships' ? project : null);
+            assert.ok(['memberships', 'sources'].includes(request.kind));
             return { status: 'catalog_page', page: { namespace: selection.window_scope_selection.namespace,
-                revision: selection.window_scope_selection.expected_catalog_revision, continuation: null, items: [
-                    { kind: 'membership', value: { index_id: index, project_id: project,
-                        scope: [{ kind: 'subtree', path: '', source_root_id: 'src_' + '77'.repeat(16) }] } },
-                ] } };
+                revision: selection.window_scope_selection.expected_catalog_revision, continuation: null,
+                items: request.kind === 'memberships'
+                    ? [{ kind: 'membership', value: { index_id: index, project_id: project,
+                        scope: [{ kind: 'subtree', path: '', source_root_id: source }] } }]
+                    : [{ kind: 'source', value: { index_id: index, enabled: true, id: source } }] } };
         },
         async invoke(argv) {
             if (argv[2] === 'read_work') {
@@ -55,6 +58,26 @@ exports.activate = context => {
                         record: { title, full_text: { saved_at_ms: 1796860800000 } },
                     })) };
                 const body = { schema: 'airk.workbench.read-work-list/1', result };
+                return { class: 'success', stdout: JSON.stringify({ isError: false, structuredContent: body }) };
+            }
+            const scope = { schema: 1, qualifier: 'selected_subset', fingerprint: '88'.repeat(32),
+                selection: { owner: 'window', scope_identity: selection.scope_identity,
+                    catalog_revision: selection.window_scope_selection.expected_catalog_revision },
+                members: [{ index_id: index, memberships: [{ project_id: project }], source_root_ids: [source] }] };
+            if (argv[2] === 'airk_parse') {
+                const args = JSON.parse(argv[4]);
+                assert.equal(args.mode, 'prepare');
+                const plan = { digest: 'de'.repeat(32), path_prefix: '',
+                    steps: [{ tool: 'outline', args: { path: 'src/payout.rs' } }] };
+                const body = { status: 'prepared', executed: false, scope_observation: scope, plan };
+                return { class: 'success', stdout: JSON.stringify({ isError: false, structuredContent: body }) };
+            }
+            if (argv[2] === 'workbench_trail_sessions' || argv[2] === 'trail_query') {
+                const body = argv[2] === 'workbench_trail_sessions'
+                    ? { schema: 'airk.workbench.trail-sessions/1', index_id: index, sessions: [recording], next_after: null }
+                    : { result: { index_id: index, session_id: recording, events: [{ row: {
+                        session_id: recording, observed_at_ms: 1796860800000, witness: { client: 'codex' },
+                    } }] } };
                 return { class: 'success', stdout: JSON.stringify({ isError: false, structuredContent: body }) };
             }
             const body = argv[2] === 'airk_session_map' ? {
@@ -87,7 +110,15 @@ exports.activate = context => {
         searchScopeSummary: () => ({ label: 'Coastal Atlas', automatic: false }), refused: () => {} };
     const host = { windowScope, trusted: () => vscode.workspace.isTrusted };
     const native = { session, state: { kind: 'ready', capabilities: ['agents/1', 'agents-entry-remove/1'] },
-        installation: { pointer: { install_id: 'fixture' } } };
+        installation: { pointer: { install_id: 'fixture' } },
+        async oneShotJson(argv, options) {
+            assert.deepEqual(argv, ['records', 'owner']);
+            const args = JSON.parse(options.input);
+            assert.equal(args.action, 'recipe');
+            assert.deepEqual(args.scope, { index_id: index, roots: [source] });
+            assert.equal(args.request.operation, 'preview_removal');
+            return { status: 'previewed', preview: { snapshot: '99'.repeat(32) } };
+        } };
     const service = Object.assign(Object.create(SplitExtension.prototype), {
         airkctl: native, context, disposed: false, output: { appendLine() {} }, definitions: { fire() {} },
     });
