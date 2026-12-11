@@ -36,8 +36,8 @@ const changeNames: Record<string, string> = {
     untracked: 'Untracked', conflicted: 'Conflict',
 };
 
-export function BrowserImpact({ project, initialScreen = 'changes', onContext }: {
-    project: KnownSpace; initialScreen?: Screen; onContext?(item: ContextItem): boolean;
+export function BrowserImpact({ project, initialScreen = 'changes', onContext, showHeading = true }: {
+    project: KnownSpace; initialScreen?: Screen; onContext?(item: ContextItem): boolean; showHeading?: boolean;
 }): JSX.Element {
     const [screen, setScreen] = useState<Screen>(initialScreen);
     const [index, setIndex] = useState('');
@@ -208,11 +208,10 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
     }
 
     return <section class="project-impact" aria-label="Workbench impact and agent facts">
-        <h2>{initialScreen === 'trail' ? 'Run activity' : 'Evidence desk'}</h2>
+        {showHeading && <h2>{initialScreen === 'trail' ? 'Run activity' : 'Evidence desk'}</h2>}
         <form onSubmit={event => { event.preventDefault(); void run(); }}>
-            <fieldset class="project-impact-fields" disabled={busy}>
-                <legend>Map impact and agent facts</legend>
-                <label>Read <select value={screen} onChange={event => {
+            <fieldset class="project-impact-fields" aria-label="Task inputs" disabled={busy}>
+                <label>Task <select value={screen} onChange={event => {
                     const nextMode = modes.find(([value]) => value === event.currentTarget.value);
                     if (nextMode) { setScreen(nextMode[0]); setIndex(''); setLine(''); setSessionId(''); }
                 }}>{modes.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
@@ -314,7 +313,9 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
                 setAttachment(onContext?.(capture.item) ? 'Added to outgoing context.' : 'Remove an item before adding more context.');
             }}>Add current result to context</button>}
             {attachment && <p role="status">{attachment}</p>}
-        </> : !busy && !problem && ui.EmptyState({ title: 'Choose an index and a task to review' })}
+        </> : !busy && !problem && (screen === 'trail' && !selected
+            ? <p>Choose an index to see its recorded sessions.</p>
+            : related ? <p>Enter a file, symbol or change to find related code.</p> : null)}
         {(pages.length > 0 || rejected) && (() => {
             const details = {
                 filename: 'airk-project-review.json',
