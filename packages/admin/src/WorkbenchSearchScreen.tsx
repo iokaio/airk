@@ -461,7 +461,6 @@ export function WorkbenchSearchScreen(props: {
         folders: result?.coverage.map(row => ({ id: row.indexId, state: row.state })) ?? [] })}</p>
       {!observation && <>{coverage}{resultOptions}</>}
     </> : null}
-    {props.graphical && activity !== 'Search' && <details class="wk-search-options" open><summary>Workbench activities</summary>{activityNav}</details>}
     {activity === 'Evidence' && visible ? <>
       <button type="button" class="secondary" aria-pressed={impact} onClick={() => setImpact(value => !value)}>
         Impact and agent facts
