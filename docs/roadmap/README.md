@@ -4,6 +4,7 @@ Proposals and known risks for work after the current release. **Nothing in this 
 
 | File | Contents |
 | --- | --- |
+| [architecture.md](architecture.md) | Proposal: a staged reorganization of the code (generated lists, test seams, narrower crate boundaries) that keeps every behaviour and makes change safer |
 | [orca.md](orca.md) | Proposal: a read-mostly Orca plugin that shows AIRK index status, search, tasks, reviews, galleries and agent activity beside the worktrees and agents Orca manages |
 | [tasks.md](tasks.md) | Proposal: a permanent, searchable task index that people and AI agents read and update, so planned and partly finished work is never held only in agent memory |
 | [pairing.md](pairing.md) | Proposal: AI agent pair programming as a first-class way of working, with roles, protocols, cost limits and the XP practices that fit agents |
