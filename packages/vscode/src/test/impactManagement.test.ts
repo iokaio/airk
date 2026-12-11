@@ -13,6 +13,9 @@ const selection = (ids = [first]) => ({
     window_scope_selection: { index_ids: ids, project_ids: [project], namespace, expected_catalog_revision: revision },
 });
 
+const mapBody = { schema: 'airk.agent.map/1', focus: 'components', files: 2,
+    text: 'Fictional folder connects the API to the queue.' };
+
 function deferred() {
     let resolve!: () => void;
     const promise = new Promise<void>(next => { resolve = next; });
@@ -23,9 +26,10 @@ function fixture(action: string) {
     let command!: () => Promise<void>;
     const state = { selection: selection() as ReturnType<typeof selection> | undefined, workspace: root, git: 0,
         beforeChoices: async () => {}, beforeRead: async () => {}, beforeAttach: async () => {}, rootMatch: true, canonicalPath: root };
-    const errors: string[] = [], reads: { name: string; arguments: unknown }[] = [], opened: unknown[] = [], attached: unknown[] = [];
+    const errors: string[] = [], reads: { name: string; arguments: unknown }[] = [], opened: import('../management/impact/resultData').ResultState[] = [], attached: unknown[] = [];
+    const prompts: { options: (string | { label: string })[]; selected: string | undefined }[] = [];
     const exports: unknown[] = [], clipboard: string[] = [];
-    const choices = [action, 'components', 'Add current result to outgoing context'];
+    const choices = [action, 'Component relationships', 'Add current result to outgoing context'];
     const answers = ['wb_probe', ''];
     const stub = {
         env: { clipboard: { writeText: async (value: string) => { clipboard.push(value); } } },
@@ -35,11 +39,12 @@ function fixture(action: string) {
         window: {
             showQuickPick: async (options: (string | { label: string })[]) => {
                 const label = choices.shift();
+                prompts.push({ options, selected: label });
                 if (label === 'Add current result to outgoing context') await state.beforeAttach();
                 return options.find(option => (typeof option === 'string' ? option : option.label) === label);
             },
             showInputBox: async () => answers.shift(),
-            showTextDocument: async (value: unknown) => { opened.push(value); },
+            showTextDocument: async () => { assert.fail('Impact must not open a JSON text document.'); },
             showErrorMessage: async (value: string) => { errors.push(value); },
         },
         commands: { registerCommand: (_name: string, run: () => Promise<void>) => { command = run; return { dispose() {} }; } },
@@ -52,7 +57,9 @@ function fixture(action: string) {
     };
     const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown };
     const original = loader._load;
-    loader._load = (name, ...args) => name === 'vscode' ? stub : original.call(loader, name, ...args);
+    loader._load = (name, ...args) => name === 'vscode' ? stub : name === './resultPanel' ? {
+        HostResultPanel: class { show(value: import('../management/impact/resultData').ResultState) { opened.push(value); } },
+    } : original.call(loader, name, ...args);
     let register: typeof import('../management/impact/impact').registerImpactManagement;
     try {
         for (const file of ['../management/impact/impact', '../reviewGitChanges', '../workbench/export']) {
@@ -77,7 +84,7 @@ function fixture(action: string) {
             const body = argv[2] === 'index_status' ? { scope_observation: {
                 selection: { owner: 'window', scope_identity: identity, catalog_revision: revision },
                 members: [{ index_id: first, source_root_ids: [source] }],
-            } } : { focus: 'components' };
+            } } : argv[2] === 'airk_session_map' ? mapBody : { status: 'complete', files: [] };
             return { class: 'success', stdout: JSON.stringify({ isError: false, structuredContent: body }) };
         },
         control: async () => ({ status: 'catalog_page', page: { namespace, revision, items: [{ kind: 'source',
@@ -85,7 +92,7 @@ function fixture(action: string) {
                 owner: true, enabled: true, aliases: [] } }] } }),
     } };
     register({ windowScope: scope } as never, airkctl as never, async (...item) => { attached.push(item); });
-    return { command, state, choices, reads, errors, opened, attached, exports, clipboard };
+    return { command, state, choices, reads, errors, opened, attached, exports, clipboard, prompts };
 }
 
 test('Impact uses the current WindowScope and attaches the exact native read', async () => {
@@ -93,16 +100,21 @@ test('Impact uses the current WindowScope and attaches the exact native read', a
     await f.command();
     assert.deepEqual(f.reads, [{ name: 'airk_session_map', arguments: { focus: 'components', response_mode: 'full' } }]);
     assert.equal(f.opened.length, 1);
+    const opened = f.opened[0];
+    assert.equal(opened.phase, 'success');
+    assert.match(JSON.stringify(opened.summary), /Fictional folder connects the API to the queue/);
+    assert.deepEqual(f.prompts[1].options.map(item => typeof item === 'string' ? item : item.label),
+        ['All observed relationships', 'Component relationships', 'Test relationships']);
     assert.equal(f.errors.length, 0);
     const [origin, text] = f.attached[0] as [object, string];
     assert.deepEqual(origin, { operation: 'session_map', read_scope_id: identity });
-    assert.deepEqual(JSON.parse(text), { arguments: { focus: 'components', response_mode: 'full' }, result: { focus: 'components' } });
+    assert.deepEqual(JSON.parse(text), { arguments: { focus: 'components', response_mode: 'full' }, result: mapBody });
 });
 
 test('Impact Related uses only the exact active Project and index subset', async () => {
     const f = fixture('Read related code');
     f.state.selection = selection([first, second]);
-    f.choices.splice(1, 1, 'Indexed path or symbol', 'trace', 'Full location detail');
+    f.choices.splice(1, 1, 'Indexed path or symbol', 'Trace how code is connected', 'Full location detail');
     await f.command();
     assert.equal(f.errors.length, 0);
     assert.deepEqual(f.reads, [{ name: 'airk_related_code', arguments: { target: 'wb_probe', purpose: 'trace', detail: true,
@@ -113,11 +125,11 @@ test('Impact refuses an absent authority and a scope change during catalog loadi
     const absent = fixture('Changed files');
     absent.state.selection = undefined;
     await absent.command();
-    assert.match(absent.errors[0], /readable WindowScope/);
+    assert.match(absent.errors[0], /review the scope/i);
     const changed = fixture('Changed files');
     changed.state.beforeChoices = async () => { changed.state.selection = selection([second]); };
     await changed.command();
-    assert.match(changed.errors[0], /scope changed/);
+    assert.match(changed.errors[0], /review the scope/i);
     assert.equal(absent.reads.length + changed.reads.length + absent.state.git + changed.state.git, 0);
 });
 
@@ -125,12 +137,12 @@ test('Impact checks workspace containment and the granted source before opening 
     const outside = fixture('Changed files');
     outside.state.workspace = path.join(root, 'test');
     await outside.command();
-    assert.match(outside.errors[0], /outside the current workspace/);
+    assert.match(outside.errors[0], /review the scope/i);
     assert.deepEqual(outside.reads, []);
     const foreign = fixture('Changed files');
     foreign.state.rootMatch = false;
     await foreign.command();
-    assert.match(foreign.errors[0], /scope does not grant/);
+    assert.match(foreign.errors[0], /review the scope/i);
     assert.equal(outside.state.git + foreign.state.git, 0);
     const accepted = fixture('Changed files');
     await accepted.command();
@@ -160,7 +172,7 @@ test('Impact drops a late native result and refuses attachment after scope chang
     read.state.selection = undefined;
     hold.resolve();
     await pending;
-    assert.equal(read.opened.length, 0);
+    assert.ok(read.opened.every(result => result.phase === 'error'));
     assert.equal(read.attached.length, 0);
     const attach = fixture('Read session map');
     attach.state.beforeAttach = async () => { attach.state.selection = selection([second]); };
@@ -179,6 +191,6 @@ test('session-map exports use the complete retained request and response', async
     assert.equal(captured.request.format, 'markdown');
     assert.deepEqual(captured.request.selection, { mode: 'complete' });
     assert.equal(captured.request.pages.length, 1);
-    assert.deepEqual(captured.request.pages[0].response, { isError: false, structuredContent: { focus: 'components' } });
+    assert.deepEqual(captured.request.pages[0].response, { isError: false, structuredContent: mapBody });
     assert.deepEqual(captured.request.pages[0].request, { name: 'airk_session_map', arguments: { focus: 'components', response_mode: 'full' } });
 });

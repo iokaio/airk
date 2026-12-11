@@ -18,6 +18,7 @@ interface Host {
     folders(): string[];
     output: { appendLine(line: string): void; show(): void };
     notify(kind: string, message: string): void;
+    agentReport(kind: string, title: string, summary: { status: string }, result: unknown): void;
 }
 
 function actualReconnect(vscode: unknown): (this: Host) => Promise<void> {
@@ -33,7 +34,7 @@ function actualReconnect(vscode: unknown): (this: Host) => Promise<void> {
     assert.ok(imports && ts.isImportDeclaration(imports), 'real native agent wrappers');
     const bindings = imports.importClause?.namedBindings;
     assert.ok(bindings && ts.isNamedImports(bindings));
-    const dependencies: Record<string, unknown> = { vscode };
+    const dependencies: Record<string, unknown> = { vscode, agentLabels: { claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot' } };
     for (const binding of bindings.elements.filter(item => !item.isTypeOnly)) {
         dependencies[binding.name.text] = (agents as Record<string, unknown>)[binding.propertyName?.text ?? binding.name.text];
     }
@@ -70,7 +71,7 @@ function fixture(initial: Entry[], options: {
 } = {}) {
     let current = structuredClone(initial);
     let lists = 0;
-    const calls: string[][] = [], messages: string[] = [], logs: string[] = [];
+    const calls: string[][] = [], messages: string[] = [], logs: string[] = [], receipts: unknown[] = [], prompts: unknown[] = [];
     const survivors = new Map(initial.map(row => [row.serverKey, JSON.stringify(row)]));
     const native = {
         state: { kind: 'ready' as const, capabilities: options.capabilities ?? ['agents/1', capability] },
@@ -107,8 +108,9 @@ function fixture(initial: Entry[], options: {
     const show = async (message: string) => { messages.push(message); return undefined; };
     const vscode = { window: {
         showInformationMessage: show, showErrorMessage: show,
-        showWarningMessage: async (message: string) => {
+        showWarningMessage: async (message: string, detail: unknown, action: string) => {
             messages.push(message);
+            prompts.push({ message, detail, action });
             if (message.includes('stale agent')) { options.confirmation?.(); return 'Repair'; }
             return undefined;
         },
@@ -117,9 +119,10 @@ function fixture(initial: Entry[], options: {
         airkctl: native, async requireReady() {}, folders: () => [...projects],
         output: { appendLine: line => logs.push(line), show() {} },
         notify: (_kind, message) => { messages.push(message); },
+        agentReport: (_kind, _title, summary, receipt) => { messages.push(summary.status); receipts.push(receipt); },
     };
     return {
-        calls, messages, logs, survivors,
+        calls, messages, logs, survivors, receipts, prompts,
         replace(rows: Entry[]) { current = structuredClone(rows); },
         run: () => actualReconnect(vscode).call(host),
     };
@@ -164,7 +167,8 @@ for (const kind of ['repair', 'removal'] as const) {
         try { await f.run(); } catch (error) { refusal = error; }
         assert.ok(!f.messages.some(message => message.includes('agent entries were repaired.')), 'partial errors are not success');
         assert.ok([...f.messages, String(refusal ?? '')].some(message => /failed|refus|error|incomplete/i.test(message)), 'partial failure reaches the command error handler or UI');
-        assert.ok(f.logs.some(line => line.includes(`${kind} refused`)), 'complete native action error remains logged');
+        assert.ok(JSON.stringify(f.receipts).includes(`${kind} refused`), 'complete native action error remains in the report');
+        assert.ok(!f.logs.some(line => line.includes(`${kind} refused`)), 'native action errors are absent from Output');
     });
 }
 
@@ -173,12 +177,13 @@ test('actual Reconnect treats malformed follow-up evidence as unavailable, never
     try { await f.run(); } catch { /* The existing safe command wrapper displays thrown failures. */ }
     assert.equal(f.calls.filter(argv => argv[1] === 'remove').length, 0);
     assert.ok(!f.messages.some(message => message.includes('agent entries were repaired.')), 'missing evidence is not a pass');
-    assert.ok(f.logs.some(line => line.includes('"entries": null') && line.includes('"findings": "unavailable"')), 'the complete unavailable native observation remains inspectable');
+    assert.ok(f.receipts.some(receipt => JSON.stringify(receipt).includes('"entries":null,"findings":"unavailable"')),
+        'the complete malformed native observation remains available in the report');
 });
 
 test('actual Reconnect does not call unclassified native entries current', async () => {
     const f = fixture([entry('claude', 'airk-unknown', null, '1'.repeat(32))]);
-    await assert.rejects(f.run(), /incomplete|unavailable/i);
+    await assert.rejects(f.run(), /could not check/i);
     assert.equal(f.calls.filter(argv => argv[1] !== 'list').length, 0);
     assert.ok(!f.messages.some(message => message.includes('every recognized agent entry is current')));
 });

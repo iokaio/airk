@@ -81,22 +81,27 @@ test('Management previews the nine native recipes on the reviewed window selecti
         { id: 'airk.core/api', parameters: { query: 'queue text', symbol: 'Queue' } },
         { id: 'airk.core/explain', parameters: {} },
     ];
-    let chosen = '', document: unknown;
+    let chosen = '', rendered: import('../management/impact/resultData').ResultState | undefined;
     const reads: string[][] = [];
     const ui = {
-        workspace: { openTextDocument: async (value: { content: string }) => JSON.parse(value.content) },
         window: {
-            showQuickPick: async (options: string[]) => options.includes('Preview a workflow guide')
-                ? 'Preview a workflow guide' : options.find(option => option === chosen),
+            showQuickPick: async (options: (string | { value: string })[]) => options.includes('Preview a workflow guide')
+                ? 'Preview a workflow guide' : options.find(option => typeof option === 'object' && option.value === chosen),
             showInputBox: async ({ prompt }: { prompt: string }) => prompt.startsWith('Relative path') ? 'lib/'
                 : prompt === 'Search words' ? 'queue text' : 'Queue',
-            showTextDocument: async (value: unknown) => { document = value; },
+            showTextDocument: async () => { assert.fail('Workflow review must never open an exact-data document.'); },
             showInformationMessage: async () => undefined,
         },
     };
     const loader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
     const original = loader._load;
-    loader._load = function (name, ...args) { return name === 'vscode' ? ui : original.call(this, name, ...args); };
+    loader._load = function (name, ...args) {
+        if (name === 'vscode') return ui;
+        if (name === './management/impact/resultPanel') return {
+            HostResultPanel: class { show(result: import('../management/impact/resultData').ResultState) { rendered = result; } },
+        };
+        return original.call(this, name, ...args);
+    };
     let manage: typeof import('../workbenchRecipes').manageWorkbenchRecipes;
     try { ({ manageWorkbenchRecipes: manage } = require('../workbenchRecipes')); }
     finally { loader._load = original; }
@@ -125,6 +130,8 @@ test('Management previews the nine native recipes on the reviewed window selecti
         assert.equal(argv[5], '--require-window-scope');
         assert.deepEqual(JSON.parse(argv[6]), selection);
         assert.deepEqual(argv.slice(7), ['--output', 'json']);
-        assert.deepEqual(document, { request: { name: 'airk_parse', arguments: args }, response });
+        assert.equal(rendered?.phase, 'success');
+        assert.match(rendered?.summary.status ?? '', /review the reads/i);
+        assert.deepEqual(rendered?.technical?.value, { request: { name: 'airk_parse', arguments: args }, response });
     }
 });

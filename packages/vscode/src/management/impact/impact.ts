@@ -6,7 +6,10 @@ import { catalogItems } from '../../indexingCatalog';
 import type { Airkctl } from '../../airkctl';
 import type { AirkctlExplorerHost } from '../../airkctl/features/explorerHost';
 import { AirkctlToolSession, ToolCallError } from '../../airkctl/tools';
-import { agentFactRequest, MAP_FOCI, RELATED_PURPOSES, SESSIONS_ARGV } from '../../agentFacts';
+import { agentFactRequest, agentFactView, nativeRefusal, type AgentFactRequest } from '../../agentFacts';
+import { errorOf } from '../../airkctl/index';
+import { HostResultPanel } from './resultPanel';
+import type { ResultState, ResultSummary, ResultTable } from './resultData';
 import { changedPaths } from '../../reviewGitChanges';
 import { caseFold, displayPath } from '../../explorerSource';
 import { chooseWorkbenchExport } from '../../workbench/export';
@@ -24,7 +27,7 @@ const actions = [
     { id: 'covering', label: 'Read covering tests' },
     { id: 'related', label: 'Read related code' },
     { id: 'sessions', label: 'Tracked agent sessions' },
-    { id: 'trail', label: 'Read run activity by session ID' },
+    { id: 'trail', label: 'Read activity from a recorded session' },
 ] as const;
 
 function record(value: unknown): Record<string, unknown> {
@@ -37,8 +40,12 @@ function input(title: string, prompt?: string) {
 
 async function factRequest(action: 'map' | 'covering' | 'related') {
     if (action === 'map') {
-        const focus = await vscode.window.showQuickPick(MAP_FOCI.map(label => ({ label })), { title: 'Session map focus' });
-        return focus ? agentFactRequest({ read: 'map', focus: focus.label }) : undefined;
+        const focus = await vscode.window.showQuickPick([
+            { label: 'All observed relationships', description: 'Components, files and tests', value: 'full' },
+            { label: 'Component relationships', description: 'How source files are organized', value: 'components' },
+            { label: 'Test relationships', description: 'How tests relate to source files', value: 'testing' },
+        ] as const, { title: 'Choose what to show on the session map' });
+        return focus ? agentFactRequest({ read: 'map', focus: focus.value }) : undefined;
     }
     if (action === 'covering') {
         const path = await input('Indexed source path');
@@ -50,22 +57,37 @@ async function factRequest(action: 'map' | 'covering' | 'related') {
     if (!kind) return;
     const subject = await input(kind === 'Described change' ? 'Describe the change' : 'Target path, path:line or symbol');
     if (subject === undefined) return;
-    const purpose = await vscode.window.showQuickPick(RELATED_PURPOSES.map(label => ({ label })), { title: 'Related code purpose' });
+    const purpose = await vscode.window.showQuickPick([
+        { label: 'Estimate the effect of a change', value: 'change' },
+        { label: 'Trace how code is connected', value: 'trace' },
+    ] as const, { title: 'What do you want to find out?' });
     if (!purpose) return;
-    const detail = await vscode.window.showQuickPick(['Full location detail', 'Standard location detail'], { title: 'Related code detail' });
-    if (!detail) return;
-    const deadline = await vscode.window.showInputBox({
-        title: 'Related code deadline in milliseconds',
-        prompt: 'Leave blank to use the service default.',
-        validateInput: value => !value || (/^[0-9]+$/.test(value) && Number(value) >= 1 && Number(value) <= 30000)
-            ? undefined : 'Use a whole number from 1 to 30000.',
+    const detail = await vscode.window.showQuickPick(['Standard location detail', 'Full location detail', 'Set a read time limit…'], {
+        title: 'Choose the related-code detail',
     });
-    if (deadline === undefined) return;
+    if (!detail) return;
+    let deadline: number | undefined;
+    let full = detail === 'Full location detail';
+    if (detail === 'Set a read time limit…') {
+        const time = await vscode.window.showInputBox({
+            title: 'Maximum read time in seconds',
+            validateInput: value => /^(?:[0-9]+(?:\.[0-9]{1,3})?|\.[0-9]{1,3})$/.test(value)
+                && Number(value) >= 0.001 && Number(value) <= 30
+                ? undefined : 'Enter a time from 0.001 to 30 seconds.',
+        });
+        if (time === undefined) return;
+        deadline = Math.round(Number(time) * 1000);
+        const locations = await vscode.window.showQuickPick(['Standard location detail', 'Full location detail'], {
+            title: 'Choose the related-code detail',
+        });
+        if (!locations) return;
+        full = locations === 'Full location detail';
+    }
     const request = agentFactRequest({
-        read: 'related', purpose: purpose.label, detail: detail === 'Full location detail',
+        read: 'related', purpose: purpose.value, detail: full,
         ...(kind === 'Described change' ? { change: subject } : { symbol: subject }),
     });
-    return deadline ? { ...request, arguments: { ...request.arguments, deadline_ms: Number(deadline) } } : request;
+    return deadline === undefined ? request : { ...request, arguments: { ...request.arguments, deadline_ms: deadline } };
 }
 
 async function editorChanges(root: string) {
@@ -84,15 +106,188 @@ function body(page: WorkbenchExportPage): Record<string, unknown> {
     return record(record(page.response).structuredContent);
 }
 
+function records(value: unknown): Record<string, unknown>[] {
+    return Array.isArray(value) ? value.map(record) : [];
+}
+
+function text(value: unknown): string {
+    return typeof value === 'string' ? value : '';
+}
+
+function date(value: unknown): string {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 8.64e15
+        ? new Date(value).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'Date unavailable';
+}
+
+const clientNames: Readonly<Record<string, string>> = {
+    claude_code: 'Claude Code', codex: 'Codex', copilot: 'Copilot', grok: 'Grok', antigravity: 'Antigravity',
+};
+const activityNames: Readonly<Record<string, string>> = {
+    command_launch: 'Command started', command_exit: 'Command finished', agent_statement: 'Agent reply',
+    output_assertion: 'Output checked', file_action: 'File activity', test_receipt: 'Test result',
+    case_witness: 'Witnessed test case', mcp_read: 'Source read', agent_decision: 'Agent decision',
+    gap: 'Coverage gap', workspace_change: 'Workspace change', workspace_change_coverage: 'Workspace change coverage',
+};
+const changeNames: Readonly<Record<string, string>> = {
+    added: 'Added', modified: 'Modified', deleted: 'Deleted', renamed: 'Renamed', untracked: 'Untracked', conflicted: 'Conflicted',
+};
+
+type ReadPage = (tool: string, args: Record<string, unknown>, retain?: boolean) => Promise<WorkbenchExportPage>;
+
+function sessions(page: WorkbenchExportPage, index: string): { ids: string[]; next?: string; limited: boolean } {
+    const value = body(page);
+    if (value.schema !== 'airk.workbench.trail-sessions/1' || value.index_id !== index || !Array.isArray(value.sessions)
+        || !value.sessions.every(id => typeof id === 'string' && /^[0-9a-f]{32}$/.test(id))) {
+        throw Error('The recorded session list is unavailable in this index.');
+    }
+    return {
+        ids: value.sessions as string[],
+        next: typeof value.next_after === 'string' && /^[0-9a-f]{32}$/.test(value.next_after) ? value.next_after : undefined,
+        limited: value.scan_limited === true,
+    };
+}
+
+type SessionChoice = vscode.QuickPickItem & { session?: string; more?: string };
+
+async function chooseSession(read: ReadPage, index: string, current: () => boolean): Promise<string | undefined> {
+    let after: string | undefined;
+    let listed = 0;
+    do {
+        const page = sessions(await read('workbench_trail_sessions', after ? { after } : {}, false), index);
+        if (!current()) return;
+        if (!page.ids.length && !page.next) {
+            void vscode.window.showInformationMessage(page.limited
+                ? 'No visible sessions were found within this scan.' : 'No recorded sessions are available in this index.');
+            return;
+        }
+        const picker = vscode.window.createQuickPick<SessionChoice>();
+        picker.title = 'Choose a recorded session';
+        picker.matchOnDescription = true;
+        const choices: SessionChoice[] = page.ids.map((session, offset) => ({
+            label: 'Recorded session ' + (listed + offset + 1), description: 'First recorded activity not checked', session,
+        }));
+        if (page.next) choices.push({ label: 'Load more sessions', more: page.next });
+        picker.items = choices;
+        let visible = true;
+        const lookup = async (choice: SessionChoice) => {
+            if (!choice.session || choice.description !== 'First recorded activity not checked') return;
+            choice.description = 'Checking first recorded activity…';
+            let description = 'Date unavailable';
+            try {
+                const response = await read('trail_query', { session: choice.session, capture: 'outline', limit: 1 }, false);
+                const result = record(body(response).result);
+                const first = record(records(result.events)[0]?.row);
+                if (result.session_id === choice.session && result.index_id === index && first.session_id === choice.session) {
+                    const client = clientNames[text(record(first.witness).client)];
+                    if (client) choice.label = client + ' · ' + choice.label;
+                    const observed = date(first.observed_at_ms);
+                    description = observed === 'Date unavailable' ? observed : 'First recorded activity · ' + observed;
+                }
+            } catch {
+                // Missing metadata leaves the native session selectable.
+            }
+            choice.description = description;
+            if (visible && current()) {
+                const selected = picker.activeItems;
+                picker.items = [...choices];
+                picker.activeItems = selected;
+            }
+        };
+        const selected = await new Promise<SessionChoice | undefined>(resolve => {
+            const selected = picker.onDidAccept(() => { resolve(picker.selectedItems[0]); picker.hide(); });
+            const active = picker.onDidChangeActive(items => { if (items[0]) void lookup(items[0]); });
+            const closed = picker.onDidHide(() => {
+                visible = false;
+                selected.dispose();
+                active.dispose();
+                closed.dispose();
+                resolve(undefined);
+                picker.dispose();
+            });
+            picker.show();
+            for (const choice of choices.slice(0, 4)) void lookup(choice);
+        });
+        if (!selected || !current()) return;
+        if (selected.session) return selected.session;
+        listed += page.ids.length;
+        after = selected.more;
+    } while (after);
+}
+
+function factTables(request: AgentFactRequest, payload: Record<string, unknown>): ResultSummary {
+    const view = agentFactView(request, payload);
+    if (view.error) return { status: 'The evidence could not be displayed. Review the selected source and try again.' };
+    const tables: ResultTable[] = view.sections.map(section => ({
+        label: section.title, columns: ['Name', 'Location', 'Evidence'],
+        rows: section.rows.length ? section.rows.map(row => [
+            row.title, row.location ?? '', [...row.tags, ...row.lines].join(' · '),
+        ]) : [[section.empty ?? 'Nothing was returned.', '', '']],
+    }));
+    if (view.text) tables.unshift({ label: 'Relationships', columns: ['Indexed observations'], rows: view.text.split('\n').map(line => [line]) });
+    return {
+        status: [view.headline, view.note, ...view.cuts].filter(Boolean).join(' '),
+        facts: view.facts.filter(fact => !['Revision', 'Publication', 'Settings', 'Test-run catalog entry', 'Size'].includes(fact.label)),
+        tables,
+    };
+}
+
+function impactSummary(action: typeof actions[number], pages: WorkbenchExportPage[], fact?: AgentFactRequest): ResultSummary {
+    const latest = body(pages[pages.length - 1]);
+    if (fact) return factTables(fact, latest);
+    if (action.id === 'trail' || action.id === 'sessions') {
+        const trail = record(latest.result);
+        const events = records(trail.events).map(item => record(item.row));
+        const omitted = records(trail.unavailable).length, gaps = records(trail.gaps).length;
+        return {
+            status: [events.length ? events.length + ' recorded events.' : 'No visible events for this session.',
+                omitted ? omitted + ' events could not be included.' : '', gaps ? gaps + ' coverage notices.' : '',
+                trail.next_cursor ? 'More events are available.' : ''].filter(Boolean).join(' '),
+            tables: [{ label: 'Run activity', columns: ['Observed', 'Client', 'Activity'], rows: events.map(row => [
+                date(row.observed_at_ms), clientNames[text(record(row.witness).client)] ?? 'Client unavailable',
+                activityNames[text(record(row.event).kind)] ?? 'Recorded activity',
+            ]) }],
+        };
+    }
+    const files = pages.flatMap(page => records(body(page).files));
+    const facts: ResultSummary['facts'] = [
+        { label: 'Changed files shown', value: files.length },
+        ...(typeof latest.total === 'number' ? [{ label: 'Changed files supplied', value: latest.total }] : []),
+        ...(typeof latest.tests_executed === 'number' ? [{ label: 'Tests run', value: latest.tests_executed }] : []),
+    ];
+    const tables: ResultTable[] = [{ label: 'Changed files', columns: ['Path', 'Change', 'Test candidate'],
+        rows: files.map(file => [text(file.path), changeNames[text(record(file.change).change)] ?? 'Changed',
+            file.test_candidate === true ? 'Candidate' : '']) }];
+    for (const file of files) {
+        for (const observation of records(file.reads)) {
+            const request = record(observation.request), response = record(observation.response);
+            const tool = request.tool;
+            if (tool !== 'related_code' && tool !== 'covering_tests') continue;
+            const candidate = agentFactRequest({ read: tool === 'related_code' ? 'related' : 'tests', path: text(file.path) });
+            const summary = factTables(candidate, record(response.structuredContent));
+            tables.push(...(summary.tables ?? []).map(table => ({ ...table, label: text(file.path) + ' · ' + table.label })));
+        }
+    }
+    return {
+        status: [files.length ? 'Changed files and available evidence are listed below.' : 'No changed files were observed.',
+            latest.next_offset !== null && latest.next_offset !== undefined ? 'More changed files are available.' : '',
+            pages.some(page => body(page).read_errors === true) ? 'Some evidence reads could not finish.' : ''].filter(Boolean).join(' '),
+        facts, tables,
+    };
+}
+
 export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Airkctl, attach: ScreenEvidenceSink): vscode.Disposable {
     return vscode.commands.registerCommand(IMPACT_COMMAND, async () => {
         let transport: AirkctlToolSession | undefined;
+        let panel: HostResultPanel | undefined;
+        let title = 'Read impact and activity';
+        const pending = 'Reading indexed evidence…';
         try {
             if (!vscode.workspace.isTrusted || airkctl.state.kind !== 'ready') {
                 throw Error('Impact reads require a trusted workspace and the verified AIRK Service.');
             }
             const action = await vscode.window.showQuickPick([...actions], { title: 'AIRK Evidence desk and Run activity' });
             if (!action) return;
+            title = action.label;
             const scope = host.windowScope;
             const confirmed = record(scope.retryScope());
             const active = record(confirmed.window_scope_selection);
@@ -117,9 +312,12 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
             });
             const pages: WorkbenchExportPage[] = [];
             let operation: ScreenOperation | undefined;
-            const read = async (name: string, args: Record<string, unknown>) => {
+            let fact: AgentFactRequest | undefined;
+            const read: ReadPage = async (name, args, retain = true) => {
                 requireCurrent();
-                const request = { name, arguments: { ...args, ...(name === 'trail_query' ? {} : { response_mode: 'full' }) } };
+                if (retain) panel ??= new HostResultPanel(title, pending, current);
+                const requestsFull = name !== 'trail_query' && name !== 'workbench_trail_sessions';
+                const request = { name, arguments: { ...args, ...(requestsFull ? { response_mode: 'full' } : {}) } };
                 let response: unknown;
                 try {
                     response = await nativeSession().request('tools/call', request, 90_000);
@@ -128,21 +326,19 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
                     response = { status: 'failure', error: error.result.error, stdout: error.result.stdout, stderr: error.result.stderr };
                 }
                 if (!current()) throw Error('The window scope changed before the native read returned.');
-                pages.push({ request, response });
+                const page = { request, response };
+                if (retain) pages.push(page);
+                return page;
             };
-            if (action.id === 'sessions') {
-                if (!current()) return;
-                const response = await airkctl.session.json(SESSIONS_ARGV);
-                if (!current()) throw Error('The window scope changed before the native read returned.');
-                pages.push({ request: { argv: SESSIONS_ARGV }, response });
-            } else if (action.id === 'trail') {
-                if (selection.index_ids.length !== 1) throw Error('Choose one index in Workspace switching for run activity.');
-                const session = await input('Tracked session ID');
+            if (action.id === 'sessions' || action.id === 'trail') {
+                if (selection.index_ids.length !== 1) throw Error('Choose one index in Workspace switching to browse recorded sessions.');
+                const session = await chooseSession(read, selection.index_ids[0], current);
                 if (session === undefined) return;
                 await read('trail_query', { session });
             } else if (action.id === 'related' || action.id === 'covering' || action.id === 'map') {
                 const request = await factRequest(action.id);
                 if (!request) return;
+                fact = request;
                 const combined = action.id === 'related' && selection.index_ids.length > 1;
                 if (!combined && selection.index_ids.length !== 1) {
                     throw Error('Choose one index in Workspace switching for this read.');
@@ -218,12 +414,20 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
                     await read('review_changes', { ...arguments_, offset: next });
                 }
             }
-            if (!current() || !pages.length) return;
-            const document = await vscode.workspace.openTextDocument({ language: 'json', content: JSON.stringify(pages, null, 2) });
-            if (!current()) return;
-            await vscode.window.showTextDocument(document, { preview: true });
+            if (!current() || !pages.length || !panel) return;
             const page = pages[pages.length - 1];
             const result = record(page.response);
+            const technical = { value: pages, filename: 'airk-evidence.json' };
+            const failed = pages.find(item => {
+                const response = record(item.response);
+                return response.status === 'failure' || response.isError === true || nativeRefusal(body(item));
+            });
+            const native = failed && (nativeRefusal(body(failed)) ?? record(record(failed.response).error));
+            const state: ResultState = native ? {
+                phase: 'error', title, pending, dispatch: 'read', diagnostic: native, technical,
+            } : { phase: 'success', title, pending, summary: impactSummary(action, pages, fact), technical };
+            panel.show(state);
+            if (failed) return;
             const choices = ['Leave result open'];
             if (readScope && operation && result.isError === false && result.structuredContent !== undefined) {
                 choices.push('Add current result to outgoing context');
@@ -237,7 +441,16 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
             }
             if (choice === 'Copy or save retained results') await chooseWorkbenchExport(airkctl, 'evidence', pages, current);
         } catch (error) {
-            void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+            if (panel) {
+                const detail = errorOf(error);
+                panel.show({ phase: 'error', title, pending, dispatch: 'read',
+                    diagnostic: { code: detail.code, retryable: detail.retryable } });
+            } else {
+                void Promise.resolve(vscode.window.showErrorMessage('AIRK could not read the selected evidence. Review the scope and try again.',
+                    'Choose folders')).then(choice => {
+                    if (choice === 'Choose folders') return vscode.commands.executeCommand('airk.management2.workspace');
+                });
+            }
         } finally {
             transport?.close();
         }

@@ -31,6 +31,7 @@ MODULES = (
     "extension.js", "extensionUpdateLoader.js", "uninstallHook.js", "serviceExtension.js",
     "legacyShim.js", "legacyShimScript.js",
     "appearance.js", "appearanceView.js", "appearanceAssets.js", "serviceLifecycle.js",
+    "errorCatalog.js",
  "nativeGate.js", "nativeMetadata.js", "nativeMetadataCodec.js",
     "nativeMetadataOwner.js", "generated/readBudget.js",
  "sourceVerification.js",
@@ -52,13 +53,14 @@ MODULES = (
     "workbench/evidenceReads.js", "workbench/evidenceWebview.js", "workbench/export.js",
     "workbench/releaseInstructions.js", "workbench/searchProjection.js",
     "workbench/reviewIntents.js", "workbench/reviewOperations.js", "management/impact/impact.js",
+    "management/impact/resultPanel.js",
     "management/catalog.js", "management/index.js", "management/panel.js", "management/contracts.js",
     "management/native.js", "management/helpPanel.js", "management/webview.js",
     "management/serviceWebview.js", "management/serviceRequestPage.js", "workbenchRecipes.js",
     "workbenchRecipeScope.js", "evidenceRows.js",
 )
 # esbuild outputs; referenced by URI or path from host modules, never require()d.
-BUNDLES = ("workbenchHelpWebview.js", "help-manifest.json")
+BUNDLES = ("workbenchHelpWebview.js", "resultPanelWebview.js", "help-manifest.json")
 MODEL_NOTICE_FILES = ("notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json",
                       "notices/gte-reranker-modernbert-base/LICENSE-Apache-2.0.txt",
                       "notices/gte-reranker-modernbert-base/NOTICE.md", "notices/gte-reranker-modernbert-base/provenance.json")
@@ -344,7 +346,7 @@ def stage_bundles(compiled, destination, preact_version, help_source=None):
             marker = next((value for value in HOST_MARKERS if value in text), None)
             if marker:
                 raise ValueError("Bundle contains host implementation " + marker + ": " + name)
-        if name == "workbenchHelpWebview.js":
+        if name in {"workbenchHelpWebview.js", "resultPanelWebview.js"}:
             if re.search(r"\brequire\s*\(", text):
                 raise ValueError("Webview bundle must not require modules")
             if not text.startswith("/*! AIRK Workbench webview. Includes Preact " + preact_version + " (MIT).\n"):
