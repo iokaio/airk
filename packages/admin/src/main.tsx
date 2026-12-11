@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render } from 'preact';
+import { h, render, type ComponentChildren } from 'preact';
+import { appearanceTitleBar, bindAppearanceControl, browserAppearancePreference } from '../../ui/src/appearance';
 import { App } from './app';
 import { BrowserProjectPage } from './BrowserProjectPage';
 import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER } from './browserRoutes';
@@ -7,23 +8,29 @@ import { observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace } from './session';
 import type { PreviousServiceExit } from '../../contracts-gen/i3';
 
+const managementTitle = () => appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), 'AIRK Management');
+
 async function start(): Promise<void> {
   const root = document.getElementById('app');
   if (root === null) return;
+  document.body.classList.add('airk-surface');
+  bindAppearanceControl(document.body, browserAppearancePreference(window));
   const { pathname, hash, search } = window.location;
   // The root redirect carries the old fragment to the project picker.
   const legacyHelp = hash === '#help' && (pathname === '/admin' || pathname === '/admin/' || pathname === PICKER);
   const path = legacyHelp ? browserPath({ space: 'service', area: 'manage', view: 'help' }) : pathname;
   const route = parseBrowserPath(path);
   if (!route) {
-    render(<div class="gate"><h1>Choose a project space</h1><a href={PICKER}>Open project picker</a></div>, root);
+    root.className = '';
+    root.replaceChildren();
+    render(<>{managementTitle()}<div class="gate"><h1>Choose a project space</h1><a href={PICKER}>Open project picker</a></div></>, root);
     return;
   }
   const anchor = route.area === 'workbench' && route.view === 'search' && hash === LOCAL_SCORING_ANCHOR ? hash : '';
   if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
   root.className = '';
   root.replaceChildren();
-  document.title = route.area === 'workbench' ? 'AIRK Workbench' : route.view === 'help' ? 'Help' : 'AIRK Admin';
+  document.title = route.view === 'help' ? 'Help' : route.area === 'workbench' ? 'AIRK Workbench' : 'AIRK Management';
   if (route.space === 'service' && route.area === 'manage') {
     const health = route.view === 'help' ? null : await observeBrowserHealth();
     const instance = health ? observedInstance(health) : null;
@@ -41,7 +48,7 @@ async function start(): Promise<void> {
 void start().catch(() => {
   const root = document.getElementById('app');
   if (root === null) return;
-  root.className = 'gate';
-  render(<div><h1>AIRK Admin</h1><p>Could not open this page. Reload it or choose a project space.</p>
-    <a href={PICKER}>Open project picker</a></div>, root);
+  root.className = '';
+  render(<>{managementTitle()}<div class="gate"><h1>Could not open this page</h1><p>Reload it or choose a project space.</p>
+    <a href={PICKER}>Open project picker</a></div></>, root);
 });

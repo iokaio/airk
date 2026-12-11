@@ -185,7 +185,7 @@ test('management HTML is an accessible, self-contained IDE view', () => {
     assert.match(html, /@media \(forced-colors: active\)/);
     assert.match(html, /aria-live="polite"/);
     assert.match(html, /Copy or save…/);
-    assert.match(html, /<header class="wk-title-bar">[\s\S]*?AIRK Management[\s\S]*?class="airk-appearance-toggle"[\s\S]*?Themed<\/button>\s*<\/header>/);
+    assert.match(html, /<header class="wk-title-bar">[\s\S]*?AIRK Management[\s\S]*?class="airk-appearance-toggle"[\s\S]*?Light<\/span>[\s\S]*?Dark<\/span>[\s\S]*?<\/fieldset><\/header>/);
     assert.match(html, /Content-Security-Policy/);
     assert.doesNotMatch(html, /https:\/\//);
     assert.match(html, /record-disclosure/);
