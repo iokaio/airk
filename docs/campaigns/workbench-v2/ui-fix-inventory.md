@@ -82,7 +82,7 @@ Each surface's agent produces `temp/<surface>/control-verification.md` with one 
 | Surface | Controls | Works | Fixed | Blocked |
 | --- | ---: | ---: | ---: | ---: |
 | Shared foundation | – | – | – | – |
-| Help | 84 | 74 | 0 | 10, of which 8 are accepted: continuation and timed retry can't happen with the shipped guides and are covered by tests; Report a problem and Workspace Trust are being checked in VS Code |
+| Help | 84 | 76 | 0 | 8, accepted: continuation and timed retry can't happen with the shipped guides and are covered by tests. Report a problem and Workspace Trust were confirmed working in VS Code. |
 | Workbench | – | – | – | – |
 | Browser Admin | – | – | – | – |
 | VS Code panels and console | – | – | – | – |
