@@ -17,6 +17,7 @@ import { presentationComponents } from '../../ui/src/presentation';
 import type { UsageTab } from '../../ui/src/usagePresentation';
 import { browserPath } from './browserRoutes';
 import { CatalogObservation, useCatalogCall } from './CatalogObservation';
+import { ProjectSettingObservation, type SettingView } from './CatalogProjectSettings';
 import { Panel, Text, type CallState } from './render';
 import { currentSession } from './session';
 
@@ -715,7 +716,6 @@ const SETTING_NAMES = {
   quota_policy: 'Storage limits',
   quota_status: 'Storage usage',
 } as const;
-type SettingsView = keyof typeof SETTING_NAMES;
 type ExportFormat = 'markdown' | 'csv';
 const FORMATS: Record<ExportFormat, string> = { markdown: 'Markdown', csv: 'CSV' };
 
@@ -751,12 +751,11 @@ export function Usage(): JSX.Element {
   const [report, runReport, reportInput] = useCatalogCall();
   const [policy, runPolicy, policyInput] = useCatalogCall();
   const [exported, runExport, exportInput] = useCatalogCall();
-  const [settings, runSettings, settingsInput] = useCatalogCall();
   const [binding, setBinding] = useState('');
   const [days, setDays] = useState(7);
   const [format, setFormat] = useState<ExportFormat>('markdown');
   const [exportFormat, setExportFormat] = useState<ExportFormat>('markdown');
-  const [view, setView] = useState<SettingsView>('roots');
+  const [view, setView] = useState<SettingView>('roots');
   const [loaded, setLoaded] = useState<{ binding: string; label: string; days: number }>();
   const prior = useRef<{ value: Obj; state: CallState; request: unknown; label: string; days: number }>();
   useEffect(() => indexes.load(false), []);
@@ -850,16 +849,12 @@ export function Usage(): JSX.Element {
       <CatalogObservation state={exported} input={exportInput} label="Report export" />
       <div class="row">
         <label class="field">Index settings
-          <select value={view} onChange={event => setView(event.currentTarget.value as SettingsView)}>
+          <select value={view} onChange={event => setView(event.currentTarget.value as SettingView)}>
             {Object.entries(SETTING_NAMES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
-        <button type="button" class="secondary" disabled={settings.phase === 'pending'}
-          onClick={() => void runSettings(OPS.usageDocument, read({ settings: { view } }))}>Read settings</button>
       </div>
-      <Problem state={settings} action="index settings" />
-      {documentOf(settings) !== undefined && <p role="status">Index settings are available in Technical details.</p>}
-      <CatalogObservation state={settings} input={settingsInput} label="Index settings" />
+      <ProjectSettingObservation key={binding + ':' + view} project={binding} name={chosen.label} view={view} label="Read settings" />
     </details>}
   </div>;
 }

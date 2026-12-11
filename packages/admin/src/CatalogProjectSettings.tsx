@@ -22,7 +22,7 @@ const views: Record<typeof PROJECT_SETTING_VIEWS[number], string> = {
   quota_status: 'Storage use',
 };
 
-type SettingView = typeof PROJECT_SETTING_VIEWS[number];
+export type SettingView = typeof PROJECT_SETTING_VIEWS[number];
 type SettingFact = readonly [string, string];
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -130,14 +130,16 @@ function configuredRules(view: SettingView, document: unknown): RuleRow[] | unde
   return undefined;
 }
 
-function ProjectSettingObservation({ project, name, view }: { project: string; name: string; view: SettingView }) {
+export function ProjectSettingObservation({ project, name, view, label = 'Check settings' }: {
+  project: string; name: string; view: SettingView; label?: string;
+}) {
   const [state, run, input] = useCatalogCall();
   const result = record(resultOf(state));
   const facts = result?.status === 'usage_document' ? settingFacts(view, result.document) : [];
   const rules = result?.status === 'usage_document' ? configuredRules(view, result.document) : undefined;
   return <>
     <button type="button" disabled={state.phase === 'pending'} onClick={() => void run(OPS.usageDocument, projectSettingsBody(project, view))}>
-      {state.phase === 'done' && state.result.kind !== 'ok' ? 'Check again' : 'Check settings'}
+      {state.phase === 'done' && state.result.kind !== 'ok' ? 'Check again' : label}
     </button>
     {state.phase === 'pending' && ui.LoadingState({ message: 'Checking index settings…' })}
     {state.phase === 'done' && <>
