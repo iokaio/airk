@@ -254,7 +254,9 @@ export async function run({ entry, project, client, control, folder, catalogRoot
   }
 
   const failures = [];
+  const selectedCases = new Set((process.env.AIRK_WORKBENCH_FINAL_BROWSER_CASES ?? '').split(',').filter(Boolean));
   async function check(action, work) {
+    if (finalControls && selectedCases.size && !selectedCases.has(action)) return;
     try { await work(); }
     catch (error) {
       const visible = await browser.evaluate('({ title: document.title, path: location.pathname, headings: ' +
