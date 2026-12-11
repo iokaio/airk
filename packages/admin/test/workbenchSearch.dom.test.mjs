@@ -1137,12 +1137,15 @@ test('Admin Help opens a project feedback form and only Submit queues the review
   const button = text => '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()===' + JSON.stringify(text) + ')';
   const click = async label => browser.evaluate(button(label) + '.click()');
   await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/help' });
-  const summary = '[...document.querySelectorAll("summary")].find(s=>s.textContent==="Report feedback or an issue")';
-  await browser.observed(summary);
+  const report = '[...document.querySelectorAll(".help-footer button")].find(b=>b.textContent==="Report a problem")';
+  await browser.observed(report);
   assert.equal(calls.length, 0);
-  await browser.evaluate(summary + '.click()');
+  await browser.evaluate(report + '.click()');
   await browser.observed('document.querySelector(' + JSON.stringify('a[href="' + helpPath + '"]') + ')');
   await browser.evaluate('document.querySelector(' + JSON.stringify('a[href="' + helpPath + '"]') + ').click()');
+  await browser.observed(report + ' && document.querySelector(".wk-breadcrumb strong")?.textContent === "Developer fixtures"');
+  assert.equal(feedback().length, 0);
+  await browser.evaluate(report + '.click()');
   await browser.observed(button('Open feedback form'));
   assert.equal(feedback().length, 0);
   await click('Open feedback form'); await browser.observed('document.body.innerText.includes("workbench_helper_unavailable")');

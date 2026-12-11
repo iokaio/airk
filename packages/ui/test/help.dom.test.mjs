@@ -102,7 +102,19 @@ async function fixture(run, app = false) {
 async function capture(origin, scene) {
   const directory = process.env.AIRK_HELP_SCREENSHOTS;
   const selected = process.env.AIRK_HELP_SCREENSHOT_SCENES?.split(',');
-  if (directory && (!selected || selected.includes(scene))) for (const path of await captureFixturePage(browser, { origin, directory, scene })) console.log(path);
+  if (!directory || (selected && !selected.includes(scene))) return;
+  const fullPage = {
+    ...browser,
+    async call(method, parameters) {
+      if (method !== 'Page.captureScreenshot') return browser.call(method, parameters);
+      const { cssContentSize } = await browser.call('Page.getLayoutMetrics');
+      // Chrome's document width can exclude the viewport scrollbar gutter.
+      const width = Math.max(cssContentSize.width, await browser.evaluate('window.innerWidth'));
+      return browser.call(method, { ...parameters, captureBeyondViewport: true,
+        clip: { x: 0, y: 0, width, height: cssContentSize.height, scale: 1 } });
+    },
+  };
+  for (const path of await captureFixturePage(fullPage, { origin, directory, scene })) console.log(path);
 }
 
 function articleReply(topic, content, first, last, total, version = manifest.productVersion) {
@@ -314,6 +326,12 @@ async function hostFixture(host, run) {
           };
         });
       }
+      if (address.endsWith('/catalog.page')) return new Response(JSON.stringify({
+        schema: 'airk-admin/1', ok: true, operation: 'catalog.page', result: { page: {
+          namespace: '90'.repeat(16), revision: 1, continuation: null,
+          items: [{ kind: 'project', value: { id: 'prj_' + '10'.repeat(16), name: 'Sample project' } }],
+        } },
+      }), { status: 200 });
       throw Error('Unexpected fixture request ' + address);
     };
   `;
@@ -390,6 +408,7 @@ for (const host of ['browser', 'editor']) {
     await show('home');
     await browser.evaluate('document.querySelector(".help-home-grid details").open = true');
     await show('browse-all');
+    await browser.evaluate('document.querySelector(".help-home-grid details").open = false');
 
     const first = manifest.native.topics.find(topic => topic.id === 'index-folder');
     const second = manifest.native.topics.find(topic => topic.id === 'workbench-search');
@@ -451,6 +470,10 @@ for (const host of ['browser', 'editor']) {
     await click('Browse installed guides');
     await hostWait('.help-results');
     await show('installed-results');
+    await browser.evaluate('document.querySelector(".help-results button").click()');
+    await hostWait('.help-article');
+    await show('installed-article');
+    await click('← Back to search results');
     await fill('blue beacon schedule');
     await hostWait('.help-empty');
     await show('no-installed-matches');
@@ -470,9 +493,18 @@ for (const host of ['browser', 'editor']) {
     await browser.observed('document.querySelector(".help-search input")?.getAttribute("aria-label") === "Search installed guides"');
     await show('offline-home');
     if (host === 'editor') {
+      await sendBundle(false);
+      await browser.observed('!Array.from(document.querySelectorAll(".help-library button")).some(button => button.textContent === "Search release guides")');
+      await show('installed-only-home');
+      await click('Management');
+      assert.equal(await browser.evaluate('window.lastNavigation'), 'management');
       await sendBundle(false, false);
       await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("installed guides couldn’t be opened")');
       await show('missing-installed-library');
+    } else {
+      await click('Report a problem');
+      await hostWait('#help-report-draft li a');
+      await show('report-project-picker');
     }
   }));
 }
