@@ -48,7 +48,7 @@ These use real agent CLIs. The automated checks used only a test stand-in.
 
 | # | Check | How | Expected | Result |
 | --- | --- | --- | --- | --- |
-| 16 | Per-folder Search line | Search munarium in browser Management, browser Workbench and VS Code Workbench. | Each folder gets one line: name, indexed version, freshness, coverage and reason, verification, warnings. | |
+| 16a | Search speed in VS Code | In VS Code Workbench on munarium, search for a phrase and time it until results appear. | Results appear within a few seconds of the search finishing (about 10 s with scoring at most), not after a minute. 1.8.231 has a known delay of about 65 s here; the fix comes in the next build. | |`n| 16 | Per-folder Search line | Search munarium in browser Management, browser Workbench and VS Code Workbench. | Each folder gets one line: name, indexed version, freshness, coverage and reason, verification, warnings. | |
 | 17 | Partial results | Search with a low result limit. | "Partly searched (result limit reached)" appears, separate from ordinary paging. | |
 | 18 | Evidence desk | Find passages and inspect one, in the browser and in VS Code. | The source folder, indexed version and coverage are shown next to the evidence. | |
 | 19 | Management Investigate hand-offs | From browser Management, open Search and evidence, then Review. | Each opens the right Workbench page for the chosen project. Review lands on the Change files form. | |
