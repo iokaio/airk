@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { scoringStatusLines } from '../explorerSearch';
 import * as vscode from 'vscode';
-import { bindAppearance } from '../appearance';
+import { bindAppearance, currentAppearance } from '../appearance';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { errorOf, type Airkctl } from '../airkctl/index';
@@ -106,7 +106,7 @@ export class ManagementController implements vscode.Disposable {
     private attach(surface: Surface): void {
         const webview = surface.webview;
         webview.options = { enableScripts: true, enableCommandUris: false };
-        webview.html = managementHtml(this.nonce());
+        webview.html = managementHtml(this.nonce(), currentAppearance());
         const appearance = bindAppearance(webview);
         const refreshVisible = () => { if (surface.visible) appearance.refresh(); };
         const visibility = surface.onDidChangeViewState(refreshVisible);

@@ -19,7 +19,7 @@ const input = (body: unknown) => ({ type: 'native', operation, body });
 test('the editor retains the original lost retry through Refresh and navigation', { timeout: 5000 }, async () => {
     const subscription = () => ({ dispose() {} });
     const vscode = {
-        workspace: { isTrusted: true, workspaceFolders: [], getConfiguration: () => ({ inspect: () => ({ globalValue: true }) }),
+        workspace: { isTrusted: true, workspaceFolders: [], getConfiguration: () => ({ inspect: () => ({ globalValue: true }), get: () => undefined }),
             onDidChangeConfiguration: subscription },
         Disposable: { from: (...items: ReturnType<typeof subscription>[]) => ({ dispose: () => items.forEach(item => item.dispose()) }) },
         window: { showWarningMessage: async () => 'Run exact request' },

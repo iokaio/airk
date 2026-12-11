@@ -13,7 +13,7 @@ const original = Module._load;
 const commands = {};
 const eventSubscription = () => ({ dispose() {} });
 const vscode = { Uri: { joinPath: (_, ...parts) => parts.at(-1) }, commands, window: {},
-    workspace: { isTrusted: true, workspaceFolders: [], onDidChangeConfiguration: eventSubscription, getConfiguration: () => ({ inspect: () => undefined }) },
+    workspace: { isTrusted: true, workspaceFolders: [], onDidChangeConfiguration: eventSubscription, getConfiguration: () => ({ inspect: () => undefined, get: () => undefined }) },
     Disposable: { from: (...items) => ({ dispose: () => items.forEach(item => item.dispose()) }) } };
 Module._load = function (name, ...args) {
     if (name === 'vscode') return vscode;
@@ -32,11 +32,11 @@ const { AirkctlSession, FrameReader } = require('./out/airkctl/session.js');
 const nonce = 'appearance-fixture';
 const asset = name => readFileSync(new URL('../../out/' + name, import.meta.url), 'utf8');
 const withScript = (html, name) => html.replace(' src="' + name + '"></script>', () => '>' + asset(name) + '</script>');
-const management = () => managementHtml(nonce);
+const management = mode => managementHtml(nonce, mode);
 const rows = [
-    ['Workbench editor', 'AIRK Workbench', () => workbenchHtml(nonce)],
+    ['Workbench editor', 'AIRK Workbench', mode => workbenchHtml(nonce, mode)],
     ['Management view and editor', 'AIRK Management', management],
-    ['Help', 'AIRK Help', () => withScript(workbenchHelpHtml(nonce, 'workbenchHelpWebview.js'), 'workbenchHelpWebview.js')],
+    ['Help', 'AIRK Help', mode => withScript(workbenchHelpHtml(nonce, 'workbenchHelpWebview.js', mode), 'workbenchHelpWebview.js')],
 ];
 
 let browser;
@@ -57,6 +57,17 @@ async function load(render) {
 }
 
 for (const [name, title, render] of rows) {
+    test(name + ' starts in saved Light before the first host reply', { skip: !browserAvailable }, async () => {
+        assert.match(render('light'), /<body[^>]*data-airk-appearance="light"/);
+        assert.match(render('light'), /value="light" checked/);
+        await load(() => render('light'));
+        assert.deepEqual(await browser.evaluate(`({
+            mode: document.body.dataset.airkAppearance,
+            checked: document.querySelector('.airk-appearance-toggle input:checked').value,
+            background: getComputedStyle(document.body).backgroundColor,
+        })`), { mode: 'light', checked: 'light', background: 'rgb(242, 244, 248)' });
+    });
+
     test(name + ' applies both AIRK palettes live, then restores the saved mode after high contrast', { skip: !browserAvailable }, async () => {
         await load(render);
         if (name === 'Workbench editor') await emit({ type: 'state', state: initialState() });

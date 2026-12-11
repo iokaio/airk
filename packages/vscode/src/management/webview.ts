@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { appearanceHeader, appearanceStyles } from '../appearanceView';
+import { appearanceAttribute, appearanceHeader, appearanceStyles, type AppearanceMode } from '../appearanceView';
 import { agentControlsScript } from '../airkctl/agents/managementWebview';
 import { MANAGEMENT_OPERATIONS, MANAGEMENT_SCREENS } from './contracts';
 import { serviceControls } from './serviceWebview';
@@ -9,7 +9,7 @@ import { PROJECT_SETTING_VIEWS } from '../adminUiContract';
 import { SERVICE_LIFECYCLE } from '../serviceLifecycle';
 
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
-export function managementHtml(nonce: string): string {
+export function managementHtml(nonce: string, mode: AppearanceMode = 'dark'): string {
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -49,7 +49,7 @@ export function managementHtml(nonce: string): string {
 @media (forced-colors: active) { .airk-management :is(button, input, select, textarea, .wk-card, .operation, .airk-export-options) { border: 1px solid CanvasText; } .airk-management nav [aria-current="page"] { outline: 2px solid Highlight; } }
 </style>
 ${appearanceStyles(nonce, true)}</head>
-<body class="airk-surface">${appearanceHeader(nonce, 'AIRK Management')}
+<body class="airk-surface" ${appearanceAttribute(mode)}>${appearanceHeader(nonce, 'AIRK Management', mode)}
 <a class="skip" href="#main">Skip to management screen</a>
 <div class="wk-shell airk-management"><aside class="wk-rail">
 <nav id="navigation" aria-label="AIRK management screens"></nav></aside>

@@ -196,7 +196,7 @@ test('management HTML is an accessible, self-contained IDE view', () => {
 
 test('Management applies the confirmed narrowing, clear and external WindowScope change to the choices it sends to the webview', async () => {
     const subscription = () => ({ dispose() {} });
-    const vscode = { workspace: { isTrusted: true, workspaceFolders: [], getConfiguration: () => ({ inspect: () => undefined }),
+    const vscode = { workspace: { isTrusted: true, workspaceFolders: [], getConfiguration: () => ({ inspect: () => undefined, get: () => undefined }),
         onDidChangeConfiguration: subscription }, Disposable: { from: (...items: ReturnType<typeof subscription>[]) => ({ dispose: () => items.forEach(item => item.dispose()) }) },
         window: { showErrorMessage: (message: string) => assert.fail(message) } };
     const moduleLoader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };

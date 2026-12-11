@@ -10,7 +10,7 @@ export type OutcomeSummary = {
   nextStep?: string;
   action?: OutcomeAction;
 };
-export type OutcomeView = OutcomeSummary & { phase: 'empty' | 'loading' | 'success' | 'error' };
+export type OutcomeView = OutcomeSummary & { phase: 'empty' | 'loading' | 'submitted' | 'accepted' | 'success' | 'error' };
 export type OutcomeInput<T> =
   | { phase: 'empty' | 'loading' }
   | { phase: 'submitted' | 'accepted' | 'success'; value: T }
@@ -33,11 +33,11 @@ export function presentResult<T>(input: OutcomeInput<T>, description: OutcomeDes
     case 'loading':
       return { phase: 'loading', title: description.title, status: description.pending };
     case 'submitted':
-      return { phase: 'success', ...(description.submitted?.(input.value) ?? {
+      return { phase: 'submitted', ...(description.submitted?.(input.value) ?? {
         title: 'Request sent', status: 'Waiting for the service to confirm it.',
       }) };
     case 'accepted':
-      return { phase: 'success', ...(description.accepted?.(input.value) ?? {
+      return { phase: 'accepted', ...(description.accepted?.(input.value) ?? {
         title: 'Request accepted', status: 'The service accepted the request. Check its progress before continuing.',
       }) };
     case 'success':

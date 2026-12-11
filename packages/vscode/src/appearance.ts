@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
+import type { AppearanceMode } from './appearanceAssets';
 
 const setting = 'appearance';
 
-function currentAppearance(): 'dark' | 'light' {
+export function currentAppearance(): AppearanceMode {
     return vscode.workspace.getConfiguration('airk').get(setting) === 'light' ? 'light' : 'dark';
 }
 
@@ -32,7 +33,7 @@ export function bindAppearance(webview: Pick<vscode.Webview, 'postMessage'>) {
     return { receive, refresh, dispose() { ready = false; subscription.dispose(); } };
 }
 
-async function saveAppearance(mode: 'dark' | 'light'): Promise<void> {
+async function saveAppearance(mode: AppearanceMode): Promise<void> {
     try {
         await vscode.workspace.getConfiguration('airk').update(setting, mode, vscode.ConfigurationTarget.Global);
     } catch {

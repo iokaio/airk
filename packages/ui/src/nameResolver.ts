@@ -15,7 +15,7 @@ const kinds: Record<NameKind, string> = {
 
 function displayName(value: string | undefined, identity: string): string | undefined {
   const name = value?.trim();
-  if (!name || name === identity || /^(?:idx|prj|src|set|job|ses|ctx|grt|deny)_[a-z0-9_-]+$|^[a-f0-9]{32,}$/i.test(name)) {
+  if (!name || name === identity || /^(?:(?:idx|prj|src|set|job|ses|ctx|grt|deny)_[a-z0-9_-]+|[a-f0-9]{7,}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(name)) {
     return undefined;
   }
   return name;

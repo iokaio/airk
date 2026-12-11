@@ -13,9 +13,9 @@ export const appearanceMode = (value: unknown): AppearanceMode => value === 'lig
 
 type View<N> = (tag: string, attributes: Record<string, unknown> | null, ...children: (N | string | null)[]) => N;
 
-export function appearanceTitleBar<N>(h: View<N>, title: AppearanceTitle): N {
+export function appearanceTitleBar<N>(h: View<N>, title: AppearanceTitle, selected: AppearanceMode = 'dark'): N {
   const choice = (label: string, mode: AppearanceMode) => h('label', null,
-    h('input', { type: 'radio', name: 'airk-appearance', value: mode, checked: mode === 'dark' }),
+    h('input', { type: 'radio', name: 'airk-appearance', value: mode, checked: mode === selected }),
     h('span', null, label));
   return h('header', { class: 'wk-title-bar' },
     h('div', { class: 'wk-brand' }, h('i', { 'aria-hidden': 'true' }), h('span', null, title)),
@@ -69,21 +69,25 @@ export function bindAppearanceControl(root: HTMLElement, preference: AppearanceP
 
 export function browserAppearancePreference(host: Window): AppearancePreference {
   const key = 'airk.appearance';
+  let mode: AppearanceMode = 'dark';
+  let storage: Storage | undefined;
+  try {
+    const local = host.localStorage;
+    mode = appearanceMode(local.getItem(key));
+    storage = local;
+  } catch { /* The tab owns the preference in memory when storage is unavailable. */ }
   return {
-    read() {
-      try { return appearanceMode(host.localStorage.getItem(key)); }
-      catch { return 'dark'; }
-    },
-    write(mode) {
-      try { host.localStorage.setItem(key, mode); }
-      catch { /* Keep the default when storage is unavailable. */ }
+    read: () => mode,
+    write(next) {
+      mode = next;
+      try { storage?.setItem(key, mode); }
+      catch { storage = undefined; }
     },
     subscribe(change) {
       const observe = (event: StorageEvent) => {
-        if (event.key !== key && event.key !== null) return;
-        try {
-          if (event.storageArea === host.localStorage) change(appearanceMode(event.newValue));
-        } catch { change('dark'); }
+        if (!storage || event.storageArea !== storage || event.key !== key && event.key !== null) return;
+        mode = appearanceMode(event.newValue);
+        change(mode);
       };
       host.addEventListener('storage', observe);
       return () => host.removeEventListener('storage', observe);
@@ -92,7 +96,7 @@ export function browserAppearancePreference(host: Window): AppearancePreference 
 }
 
 export function initializeEditorAppearance(api: { postMessage(message: unknown): void }): void {
-  let mode: AppearanceMode = 'dark';
+  let mode = appearanceMode(document.body.dataset.airkAppearance);
   let pending = true;
   bindAppearanceControl(document.body, {
     read: () => mode,

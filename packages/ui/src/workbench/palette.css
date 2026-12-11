@@ -181,7 +181,10 @@ body.airk-surface .wk-shell {
   background: var(--wk-white);
   color: var(--wk-ink);
 }
-.airk-outcome { border-inline-start: 3px solid var(--wk-green); }
+.airk-outcome { border-inline-start: 3px solid var(--wk-edge); }
+.airk-outcome-submitted { border-inline-start-color: var(--wk-purple); }
+.airk-outcome-accepted { border-inline-start-color: var(--wk-warn); }
+.airk-outcome-success { border-inline-start-color: var(--wk-green); }
 .airk-outcome-error { border-inline-start-color: var(--wk-error); }
 .airk-outcome h3, .airk-empty-state h3 { font-size: var(--airk-panel-heading-size); margin: 0; }
 .airk-outcome p, .airk-empty-state p, .airk-loading-state { margin: 2px 0; }

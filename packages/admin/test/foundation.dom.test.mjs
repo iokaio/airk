@@ -119,7 +119,8 @@ const description = {
     facts: [{ label: 'Folder', value: folder }],
     action: value.jobs === 1 ? openJob : undefined }),
 };
-if (location.search === '?blocked=1') Object.defineProperty(window, 'localStorage', { get() { throw new Error('Storage is disabled'); } });
+if (location.search === '?blocked=read') Object.defineProperty(window, 'localStorage', { get() { throw new Error('Storage is disabled'); } });
+if (location.search === '?blocked=write') Storage.prototype.setItem = () => { throw new Error('Storage is read-only'); };
 const main = document.getElementById('main');
 const observations = { accepted, completed, error: failure, unknown };
 function folderPicker() {
@@ -190,6 +191,8 @@ test('shared result states, full disclosure and appearance synchronization use t
 
     await browser.evaluate('show("accepted"); true');
     assert.match(await browser.evaluate('document.querySelector("main").innerText'), /Indexing request accepted/);
+    assert.ok(await browser.evaluate('!!document.querySelector(".airk-outcome-accepted")'));
+    const acceptedColor = await browser.evaluate('getComputedStyle(document.querySelector(".airk-outcome")).borderInlineStartColor');
     assert.doesNotMatch(await browser.evaluate('document.querySelector("main").innerText'), /Field Notes was added/);
     await screenshot(browser, origin, 'result-accepted');
 
@@ -197,6 +200,8 @@ test('shared result states, full disclosure and appearance synchronization use t
     assert.match(await browser.evaluate('document.querySelector("main").innerText'), /Field Notes was added[\s\S]*Indexing is queued/);
     assert.doesNotMatch(await browser.evaluate('document.querySelector("main").innerText'), /idx_|7856fefe|catalog\.index_setup_apply/);
     assert.equal(await browser.evaluate(tech + '.open'), false);
+    assert.ok(await browser.evaluate('!!document.querySelector(".airk-outcome-success")'));
+    assert.notEqual(await browser.evaluate('getComputedStyle(document.querySelector(".airk-outcome")).borderInlineStartColor'), acceptedColor);
     await screenshot(browser, origin, 'result-completed');
     await browser.evaluate('document.querySelector("main .airk-outcome > button").click(); true');
     assert.match(await browser.evaluate('document.querySelector("main").innerText'), /Field Notes indexing job/);
@@ -246,10 +251,14 @@ test('shared result states, full disclosure and appearance synchronization use t
     await browser.observed(second + '.body?.dataset.airkAppearance === "light" && ' + light);
     await browser.evaluate(second + '.querySelector(".airk-appearance-toggle input[value=dark]").click()');
     await browser.observed(dark);
-    await browser.call('Page.navigate', { url: origin + '/?blocked=1' });
-    await browser.observed(dark + ' && ' + select('dark') + '?.checked');
-    await browser.evaluate(select('light') + '.click()');
-    assert.equal(await browser.evaluate(dark + ' && ' + select('dark') + '.checked'), true);
+    for (const blocked of ['read', 'write']) {
+      await browser.call('Page.navigate', { url: origin + '/?blocked=' + blocked });
+      await browser.observed(dark + ' && ' + select('dark') + '?.checked');
+      await browser.evaluate(select('light') + '.click()');
+      await browser.observed(light + ' && ' + select('light') + '.checked');
+      await browser.evaluate(select('dark') + '.click()');
+      await browser.observed(dark + ' && ' + select('dark') + '.checked');
+    }
   } finally {
     try { await browser?.close(); } finally { await new Promise(resolve => server.close(resolve)); }
   }
