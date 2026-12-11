@@ -2,7 +2,7 @@
 // Exercise the browser Workbench in a real authenticated I4 fixture.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -49,9 +49,17 @@ export async function seedSweepFiles({ client, control, folder, project }) {
   await Promise.all(Array.from({ length: files }, (_, number) =>
     writeFile(join(fixture, 'passage-' + String(number).padStart(3, '0') + '.rs'),
       '// AIRK isolated control verification\npub fn wb_page() { }\n', { flag: 'wx' })));
-  const reply = await run(client, ['--service-runtime-dir', control, 'index', '--project', project, '--output', 'json'],
-    { cwd: folder, windowsHide: true, timeout: 30000, maxBuffer: 1048576 });
-  return { files, response: JSON.parse(reply.stdout) };
+  const options = { cwd: folder, windowsHide: true, timeout: 30000, maxBuffer: 1048576 };
+  const registry = await run(client, ['projects', '--runtime-dir', control, '--output', 'json'], options);
+  const projects = JSON.parse(registry.stdout).projects;
+  const target = await realpath(folder);
+  const matched = (await Promise.all(projects.map(async row =>
+    (await realpath(row.root)).toLowerCase() === target.toLowerCase() ? row : undefined))).filter(Boolean);
+  assert.equal(matched.length, 1, 'The disposable folder must have one selected service registration');
+  assert.match(matched[0].project, /^[0-9a-f]{64}$/);
+  const reply = await run(client, ['--service-runtime-dir', control, 'index', '--service-project', matched[0].project, '--output', 'json'],
+    options);
+  return { files, project, response: JSON.parse(reply.stdout) };
 }
 
 export async function verifyBrowserControls(modes, ctx) {
@@ -73,13 +81,17 @@ export async function verifyBrowserControls(modes, ctx) {
       const admitted = await browser.evaluate(projectTitle + '?.innerText');
       await click(rail(name));
       if (name === 'Indexes') {
-        await shown(element('.wk-work'), title);
+        await wait(element('[aria-label="Index setup"]') + '?.querySelector("[data-help-action=return-to-project]")');
       } else {
         const heading = outside.has(name) ? 'h1' : '.wk-header h1';
         await wait('[...document.querySelectorAll(' + q(heading) + ')].some(node => node.getClientRects().length && node.innerText.includes(' + q(title) + '))');
         if (!outside.has(name)) await wait(active(name));
       }
       const path = await browser.evaluate('location.pathname');
+      if (name !== 'Service') {
+        assert.notEqual(await browser.evaluate(projectTitle + '?.innerText'), project, 'The loading shell exposes a native project ID');
+        await wait(projectTitle + '?.innerText === ' + q(admitted));
+      }
       const nameShown = await browser.evaluate(projectTitle + '?.innerText');
       if (name === 'Service') assert.match(path, /^\/admin\/spaces\/service\//);
       else {
@@ -110,6 +122,42 @@ export async function verifyBrowserControls(modes, ctx) {
       await reset();
     });
   }
+  if (modes.has('tree')) {
+    await check('Browser native project tree, status and continuation', async () => {
+      await reset();
+      const tree = element('.wk-project-tree');
+      const index = tree + '?.querySelector(":scope > details.wk-tree-node")';
+      await click(index + '?.querySelector("summary")');
+      const root = index + '?.querySelector(":scope > details.wk-tree-node")';
+      await wait(root);
+      await shown(index, 'Update monitoring');
+      const start = requests.length;
+      await click(root + '.querySelector("summary")');
+      const item = named('.wk-project-tree details > summary span', source);
+      await wait(item);
+      const listing = await compareRead('Browser tree root lists native indexed files', '"airk_list_files"', source, start);
+      assert.ok(listing.ranking.length, 'The native root should return at least one indexed file');
+      const more = named('.wk-project-tree button', 'Load more files');
+      await wait(more);
+      const before = await browser.evaluate(root + '.querySelectorAll(":scope > details").length');
+      const next = requests.length;
+      await click(more);
+      const second = await compareRead('Browser tree reads the next qualified file page', '"airk_list_files"', 'workbench-sweep/', next);
+      assert.ok(second.ranking.length);
+      await wait(root + '.querySelectorAll(":scope > details").length > ' + before);
+      await click(item + '?.closest("summary")');
+      const open = item + '?.closest("details")?.querySelector(\'button[aria-label="Open cited file"]\')';
+      const opened = requests.length;
+      await click(open);
+      await compareRead('Browser tree opens and verifies the chosen original', '"airk_file_info"', source, opened);
+      await shown(element('.wk-work'), 'Original matches the indexed copy');
+      const tools = element('.wk-project-actions');
+      await click(tools + '?.querySelector("summary")');
+      await click(element('[data-help-action="refresh-project"]'));
+      await wait(index);
+      publicCase('Refresh project reopens the same admitted indexed project', { project });
+    });
+  }
   if (modes.has('search')) {
     await check('Browser Global search and scope picker', async () => {
       await reset();
@@ -133,8 +181,10 @@ export async function verifyBrowserControls(modes, ctx) {
         await choose(browser, wait, select, kind);
         const start = requests.length;
         await search(needle);
-        await compareRead('Browser scoped Search kind ' + kind, '"query":"' + needle + '"', undefined, start);
-        const call = requests.slice(start).find(row => row.payload.includes('"query":"' + needle + '"'));
+        const term = kind === 'Documents' ? 'name' : 'query';
+        const operation = q(term) + ':' + q(needle);
+        await compareRead('Browser scoped Search kind ' + kind, operation, undefined, start);
+        const call = requests.slice(start).find(row => row.payload.includes(operation));
         assert.equal(JSON.parse(call.payload).selection.index_ids.length, 1);
       }
       publicCase('Browser search kind and folder pickers retain the chosen native index', { choices });

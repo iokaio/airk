@@ -174,8 +174,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     : undefined);
   const title = observation?.state === 'not_found' ? 'Project space not found'
     : page?.title ?? route.view[0].toUpperCase() + route.view.slice(1).replaceAll('-', ' ');
-  const fallbackName = route.area === 'workbench' ? problem || observation?.state === 'not_found'
-    ? 'Workspace unavailable' : 'Workspace loading' : space;
+  const fallbackName = problem || observation?.state === 'not_found' ? 'Workspace unavailable' : 'Workspace loading';
   return <>{workbench.Shell({
     className: 'wk-theme', brandTitle: route.view === 'help' ? 'AIRK Help' : route.area === 'manage' ? 'AIRK Management' : 'AIRK Workbench', project: project?.name ?? fallbackName, title, destination, tree: [],
     destinations: projectPageDestinations, link: item => projectDestinationPath(space, item), onNavigate: navigate,
