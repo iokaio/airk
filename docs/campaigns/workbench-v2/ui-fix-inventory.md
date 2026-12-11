@@ -132,6 +132,16 @@ Of the additional findings, Workbench A01 (Briefs) and A02 (Conflicts) are corre
 
 **Final integrated count at `a1ac311d0`:** 564 corrected, 40 outside the released route, 0 partly addressed, 0 present and 0 unresolved. A01, A02 and A03 are corrected. No original blocker or major finding remains open.
 
+## Full local validation
+
+The full Windows validation ran on `60cfe5db3`, with a scoped delta run on `a1ac311d0`. These passed: Admin (606), VS Code (542), the VS Code compile and I2/I3 checks, the sealed Admin assets and staging, formatting, workspace Clippy with warnings denied, and the repository and whitespace checks.
+
+These failed:
+
+- **VSIX staging:** `savedSourceObservation` is missing from the packaging module list (introduced by `2116a8fcb`). Fix in progress on ui/vsix-modules.
+- **Help contract tests (3):** the Help rewrite dropped `airk_search` and `read_document` from the tools topic and the base instruction, and the I2 help_native fixture drifted. Fix in progress on ui/help-contract; the fixture is regenerated with its emitter.
+- **18 other workspace Nextest failures:** combined-read timing, record-store bootstrap (SQLite 14), recorder binding, Windows relocation, Python fixture provisioning, and Workbench host fixture paths. These are being baselined against the pre-UI commit `5aba71367` to separate UI regressions from pre-existing or environment-dependent failures.
+
 ## Deferred, with owner approval
 
 | Item | Reason | Owner |
