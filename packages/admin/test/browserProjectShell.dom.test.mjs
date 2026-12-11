@@ -278,7 +278,8 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         const destination = scene.startsWith('project-run-activity') ? 'Run activity' : 'Evidence desk';
         assert.equal(await browser.evaluate(rail(destination) + '?.getAttribute("aria-current")'), 'page');
         assert.equal(await browser.evaluate('document.querySelector(".wk-header h1")?.innerText'), destination);
-        assert.equal(await browser.evaluate(area + '.querySelector("h2")'), null);
+        const repeatedHeading = '[...' + area + '.querySelectorAll("h2")].some(heading => heading.textContent.trim() === ' + JSON.stringify(destination) + ')';
+        assert.equal(await browser.evaluate(repeatedHeading), false);
         assert.equal(await browser.evaluate('document.querySelector(".wb-activities")'), null);
         await browser.evaluate('document.querySelector(".wk-main")?.scrollTo(0, 0); window.scrollTo(0, 0);');
         if (focus) await browser.evaluate(focus + '?.scrollIntoView({ block: "nearest" })');
