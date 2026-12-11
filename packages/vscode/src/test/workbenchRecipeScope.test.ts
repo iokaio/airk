@@ -83,6 +83,7 @@ test('Management previews the nine native recipes on the reviewed window selecti
     ];
     let chosen = '', rendered: import('../management/impact/resultData').ResultState | undefined;
     const reads: string[][] = [];
+    const reviewNotices: string[] = [];
     const ui = {
         window: {
             showQuickPick: async (options: (string | { value: string })[]) => options.includes('Preview a workflow guide')
@@ -95,7 +96,7 @@ test('Management previews the nine native recipes on the reviewed window selecti
                 return prompt === 'Search words' ? 'queue text' : 'Queue';
             },
             showTextDocument: async () => { assert.fail('Workflow review must never open an exact-data document.'); },
-            showInformationMessage: async () => undefined,
+            showInformationMessage: async (message: string) => { reviewNotices.push(message); return undefined; },
         },
     };
     const loader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
@@ -126,6 +127,8 @@ test('Management previews the nine native recipes on the reviewed window selecti
     for (const recipe of cases) {
         reads.length = 0;
         chosen = recipe.id.replace('airk.core/', '');
+        const stepCount = recipe.id === 'definition' ? 1 : 2;
+        Object.assign(response.structuredContent.plan, { steps: Array.from({ length: stepCount }, () => ({})) });
         await manage({ session } as never, host as never, () => true);
         assert.equal(reads.length, 1, recipe.id);
         const argv = reads[0];
@@ -137,6 +140,9 @@ test('Management previews the nine native recipes on the reviewed window selecti
         assert.deepEqual(argv.slice(7), ['--output', 'json']);
         assert.equal(rendered?.phase, 'success');
         assert.match(rendered?.summary.status ?? '', /review the reads/i);
+        assert.equal(reviewNotices.at(-1), stepCount === 1
+            ? 'Review the step below before running or saving this guide.'
+            : 'Review the 2 workflow steps below before running or saving this guide.');
         assert.deepEqual(rendered?.technical?.value, { request: { name: 'airk_parse', arguments: args }, response });
     }
 });

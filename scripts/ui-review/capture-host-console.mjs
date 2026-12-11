@@ -222,12 +222,12 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await waitText(visible, 'Folder within this index (optional)');
             await shot('n20-workflow-guide-folder', visible, 'Leave blank to use the whole selected index.');
             await key('Enter', 13);
-            await shot('n23-workflow-confirmation', notices, 'Run reviewed guide');
+            await shot('n23-workflow-confirmation', notices, 'Review the step below before running or saving this guide.');
             const save = `[...document.querySelectorAll('.notifications-toasts .monaco-button')].find(button => button.textContent.trim() === 'Save workflow guide')`;
             const editorShell = '!!document.querySelector(".monaco-workbench")';
             await ui.dispatch(editorShell, '!!(' + save + ')',
                 '(() => { const button = ' + save + '; if (!button) return false; button.click(); return true; })()', 'page');
-            await shot('n24-workflow-save-title', visible, 'Name this reusable read plan');
+            await shot('n24-workflow-save-title', visible, 'Name this workflow guide');
             await key('Escape', 27);
             await start('Workbench Impact');
             await choose('Tracked agent sessions');
@@ -244,15 +244,24 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             const checkbox = `(() => {
                 const row = [...document.querySelectorAll('.quick-input-widget .monaco-list-row')]
                     .find(item => item.innerText.trim() === 'Saved searches');
-                const toggle = row?.querySelector('[role=checkbox], input[type=checkbox], .monaco-custom-toggle');
-                const rect = toggle?.getBoundingClientRect();
-                return rect?.width ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
+                return row?.querySelector('input[type=checkbox], .monaco-custom-toggle, [role=checkbox]');
             })()`;
-            const toggle = await until(() => evaluate(checkbox), 'the Saved searches checkbox');
-            await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...toggle, button: 'left', clickCount: 1 });
-            await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...toggle, button: 'left', clickCount: 1 });
-            await key('Enter', 13);
+            await ui.dispatch(editorShell, '!!(' + checkbox + ')',
+                '(() => { const toggle = ' + checkbox + '; if (!toggle) return false; toggle.click(); return true; })()', 'page');
+            await waitText(visible, '1 Selected');
+            const ok = `[...document.querySelectorAll('.quick-input-widget .monaco-button')].find(button => button.textContent.trim() === 'OK')`;
+            await ui.dispatch(editorShell, '!!(' + ok + ')',
+                '(() => { const button = ' + ok + '; if (!button) return false; button.click(); return true; })()', 'page');
+            await until(() => evaluate('!!document.querySelector(".quick-input-widget input:focus") && !('
+                + widget(visible) + '.includes("Choose what to export"))'), 'the save destination input');
+            const bundle = 'coastal-atlas-bundle.json';
+            await key('End', 35);
+            const typed = await evaluate('document.querySelector(".quick-input-widget input:focus").value');
+            await call('Input.insertText', { text: typed.endsWith('/') || typed.endsWith('\\') ? bundle : path.sep + bundle });
+            await until(() => evaluate('document.querySelector(".quick-input-widget input:focus")?.value.endsWith('
+                + JSON.stringify(bundle) + ')'), 'the fictional bundle filename');
             await shot('n27-save-recipe-bundle', visible, 'Save');
+            observations.at(-1).filename = bundle;
             await key('Escape', 27);
         }
     } finally {

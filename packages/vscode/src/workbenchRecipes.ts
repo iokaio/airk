@@ -193,7 +193,8 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
             workflow: { plan: prepared },
         }, preview);
         const choice = await vscode.window.showInformationMessage(
-            'Review the ' + stepCount + ' workflow steps before running the guide or saving its inputs.',
+            stepCount === 1 ? 'Review the step below before running or saving this guide.'
+                : 'Review the ' + stepCount + ' workflow steps below before running or saving this guide.',
             'Run reviewed guide', 'Save workflow guide',
         );
         check();
@@ -209,7 +210,7 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
                 await chooseWorkbenchExport(airkctl, 'evidence', [preview, result], current);
             }
         } else if (choice === 'Save workflow guide') {
-            const title = await input('Name this reusable read plan');
+            const title = await input('Name this workflow guide');
             if (!title) return;
             const { tier, path_prefix, steps, budgets, output, verification_scope,
                 verification, verification_max_sources, verification_max_bytes, verification_deadline_ms } = prepared;
