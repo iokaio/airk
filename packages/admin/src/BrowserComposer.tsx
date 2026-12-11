@@ -84,8 +84,8 @@ function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client
     {binding.intended_write_folder && !props.client.writeRootEnforced ? <p>This client can write elsewhere.</p> : null}
     {outcome.status === 'ready' && !outcome.attachment_utf8 ? <p>No attachment will be sent.</p> : null}
     {!props.help && workbenchPresentation.TechnicalDetails({ value: props.value, filename: 'airk-outgoing-preview.json' })}
-    <section aria-label="Curated history"><h3>Curated history · {props.history.length} messages</h3>
-      {props.history.map((row,index)=><div key={index}><strong>{row.entry.role}</strong><pre class="wb-compose-text">{row.entry.text}</pre></div>)}</section>
+    {props.history.length > 0 && <section aria-label="Curated history"><h3>Curated history · {props.history.length} messages</h3>
+      {props.history.map((row,index)=><div key={index}><strong>{row.entry.role}</strong><pre class="wb-compose-text">{row.entry.text}</pre></div>)}</section>}
     {props.instruction ? <details><summary>Outgoing instructions</summary>
       <pre class="wb-compose-text">{props.instruction.text}</pre>
     </details> : null}

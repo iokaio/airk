@@ -133,6 +133,8 @@ test('editor connection keeps the title and navigation before the host sends sta
     await browser.observed(nav + '?.querySelector(\'[aria-current="page"]\')?.textContent === "Search"');
     assert.match(await browser.evaluate('document.querySelector(".wk-title-bar").innerText'), /AIRK Workbench/);
     assert.match(await browser.evaluate('document.querySelector(".wk-main [role=status]").innerText'), /Connecting to the Workbench/);
+    assert.deepEqual(await browser.evaluate('[...' + nav + '.querySelectorAll("button")].map(button=>button.textContent)'), ["Search", "Workspaces", "Help"]);
+    assert.ok(await browser.evaluate('[...' + nav + '.querySelectorAll("section")].every(group=>group.querySelector("button"))'));
     await browser.evaluate(nav + '.querySelector(\'[aria-current="page"]\').click()');
     assert.equal(await browser.evaluate('posts.filter(message => message.type === "ready").length'), 2);
     await capture('connecting');
@@ -248,6 +250,7 @@ test('editor selection keeps keyboard focus and preserves the original excerpt o
     await browser.evaluate(text('button', 'Context') + '.click()');
     await browser.observed(text('summary', 'Edit context and history'));
     await browser.evaluate(text('summary', 'Edit context and history') + '.click()');
+    assert.equal(await browser.evaluate('document.querySelector("#curatedHistoryHeading").hidden'), true);
     const excerpt = 'document.querySelector(".wk-agent details.wb-citation")';
     await browser.evaluate(excerpt + '.querySelector("summary").click()');
     await browser.evaluate(text('button', 'Trim excerpt') + '.click()');

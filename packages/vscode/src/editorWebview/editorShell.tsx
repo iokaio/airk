@@ -449,7 +449,8 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
   const agent = Agent({picker:<div class="wb-compose-controls wk-client-picker"><Controls ids="client" /></div>,
     boundaries:Boundaries({permission,access,roots,client:!!client,help:c.helpChat}),
     active:tab, select:next=>{setTab(next);showPreview(false);},curate:<button type="button" class="wk-curate" aria-expanded={curating} onClick={()=>setCurating(!curating)}>Curate messages</button>,
-    body:<>{curating && <section><h3>Curate messages</h3><Controls ids="historySummary history" /></section>}
+    body:<>{curating && <section><h3>Curate messages</h3>{c.history.length
+      ? <Controls ids="historySummary history" /> : <p>No completed messages to curate.</p>}</section>}
       {activeReview?.page==='case' && tab==='Tool activity' && caseActivity ? caseActivity : packet?PacketSummary(packet,agentName,client?.billingMode):tab==='Context'?contextView:conversation?conversation:tab==='Tool activity'?<><h3>Tool activity</h3><p>{c.turn?.phase ?? 'No recorded turn'}</p><Controls ids="approvalPanel" /></>
       :selection?LocalSearch(selection):Summary(agentName,c.skillName||role,c.contextEnabled?included.length+' selected items':'Excluded',c.preview?.request?bytes:'Preview to measure the attachment',!c.turn)}</>,
     composer:Composer({prompt:<Controls ids="prompt feedbackPosting" />,context:<Controls ids="sendContext" />,bytes,
