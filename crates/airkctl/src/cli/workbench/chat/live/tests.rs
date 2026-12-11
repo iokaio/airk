@@ -66,6 +66,26 @@ fn ordinary_command_palette_shows_named_tasks_without_shell_syntax() {
 }
 
 #[test]
+fn console_session_map_accepts_native_read_metadata() {
+    let body = serde_json::json!({
+        "schema": "airk.agent.map/1", "publication": "fictional publication", "focus": "components",
+        "files": 8, "budget_tokens": 1000, "approximate_tokens": 11, "cuts": [],
+        "text": "The probe belongs to the fictional API.", "request_id": "fictional-request",
+        "scope_observation": { "qualifier": "selected_subset" }
+    });
+    let rendered =
+        views::read_summary("session_map", &body).expect("the native body should render");
+    assert_eq!(
+        rendered,
+        "Session map · 8 indexed files\nThe probe belongs to the fictional API."
+    );
+    assert_eq!(
+        body["request_id"], "fictional-request",
+        "the exact retained response stays available for export"
+    );
+}
+
+#[test]
 fn console_search_keeps_paging_distinct_from_partial_folder_coverage() {
     let root = tempfile::tempdir().unwrap();
     let cursor = WorkbenchTurnCursor {

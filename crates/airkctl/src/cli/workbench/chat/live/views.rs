@@ -407,6 +407,7 @@ pub(super) fn read_body<T: serde::de::DeserializeOwned>(
     let mut body = body.clone();
     if let Some(fields) = body.as_object_mut() {
         fields.remove("scope_observation");
+        fields.remove("request_id");
     }
     serde_json::from_value(body).map_err(|_| {
         super::owner_error(
