@@ -122,6 +122,80 @@ export async function verifyBrowserControls(modes, ctx) {
       await reset();
     });
   }
+  if (modes.has('recipes')) {
+    await check('Browser named recipes and native continuation', async () => {
+      await reset();
+      await click(rail('Local records'));
+      await wait(active('Local records'));
+      const area = element('[aria-label="Saved searches and workflow guides"]');
+      await click(named('.wk-work summary', 'Saved searches and workflow guides'));
+      await choose(browser, wait, area + '?.querySelector("select")', 'combined2');
+      await click(named('.wk-work summary', 'Saved searches and guides'));
+      const field = label => '[...document.querySelectorAll(".wk-work label")].find(node => '
+        + 'node.getClientRects().length && node.textContent.trim() === ' + q(label) + ')?.querySelector("input")';
+      const saved = named('.wk-work button', 'Save search');
+      await fill(field('Search query'), needle);
+      for (let i = 0; i < 34; i++) {
+        const title = 'Harbor source search ' + String(i + 1).padStart(2, '0');
+        await fill(field('Record name'), title);
+        await click(saved);
+        await shown(area, 'Saved ' + title + '.');
+      }
+      await click(named('.wk-work summary', 'Workflow guide'));
+      await fill(field('Search words'), needle);
+      await fill(field('Symbol'), needle);
+      await fill(field('Limit to a folder within the index'), 'api');
+      await click(named('.wk-work button', 'Preview workflow guide'));
+      await shown(element('[aria-label="Workflow guide preview"]'), 'Searches combined2 / api.');
+      await fill(field('Record name'), 'Harbor source workflow');
+      await click(named('.wk-work button', 'Save workflow guide'));
+      await shown(area, 'Saved Harbor source workflow.');
+      const start = requests.length;
+      await click(named('.wk-work button', 'List saved recipes'));
+      const more = named('.wk-work button', 'More saved recipes');
+      await wait(more);
+      const first = await compareRead('Browser recipes return the first scoped native page', '"view":"list"', undefined, start);
+      assert.equal(first.schema, 'airk.workbench.read-work-list/1');
+      const before = await browser.evaluate('document.querySelectorAll("[aria-label=\\\"Saved recipes\\\"] li").length');
+      const next = requests.length;
+      await click(more);
+      const second = await compareRead('Browser saved recipes follow the native continuation', '"view":"list"', undefined, next);
+      assert.ok(second.result.records.length);
+      assert.notEqual(second.result.records[0].ref.id, first.result.records[0].ref.id);
+      const unique = new Set([...first.result.records, ...second.result.records].map(record => record.record.title));
+      assert.ok(unique.has('Harbor source workflow') && unique.size >= 35);
+      await shown(area, 'Harbor source search 01');
+      await shown(area, 'Harbor source workflow');
+      publicCase('Browser lists named saved searches and a saved guide across pages', { count: unique.size, initial_rows: before });
+    });
+  }
+  if (modes.has('evidence')) {
+    await check('Browser native partial evidence and continuation', async () => {
+      await reset();
+      await click(rail('Evidence desk'));
+      await wait(active('Evidence desk'));
+      const area = element('[aria-label="Project evidence"]');
+      await choose(browser, wait, area + '?.querySelector("select")', 'combined2');
+      const form = area + '?.querySelector("form:has(input)")';
+      await choose(browser, wait, form + '?.querySelector("select")', 'Find a symbol');
+      await fill(form + '?.querySelector("input")', 'wb_page');
+      const start = requests.length;
+      await click(form + '?.querySelector("button[type=submit]")');
+      const first = await compareRead('Browser Evidence observes the first partial native symbol page',
+        '"airk_symbols"', 'workbench-sweep/', start);
+      assert.ok(first.ranking.length);
+      const records = element('[aria-label="Evidence results"]');
+      await shown(records, 'Partial evidence');
+      await shown(records, 'Indexed version');
+      const count = await browser.evaluate(records + '.querySelectorAll(":scope > li").length');
+      await click(named('.wk-work button', 'Load more evidence'));
+      const second = await compareRead('Browser Evidence loads the next qualified native symbol page',
+        '"airk_symbols"', 'workbench-sweep/', requests.slice(start).findIndex(row => row.payload.includes('"airk_symbols"')) + start + 1);
+      assert.ok(second.ranking.length);
+      await wait(records + '?.querySelectorAll(":scope > li").length > ' + count);
+      publicCase('Browser Evidence retains the initial rows after Load more', { first: first.ranking.length, subsequent: second.ranking.length });
+    });
+  }
   if (modes.has('tree')) {
     await check('Browser native project tree, status and continuation', async () => {
       await reset();
