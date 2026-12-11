@@ -106,6 +106,9 @@ const TOOL_REFERENCE_GUIDES: &[&str] = &[
     "ts-agent-no-tools",
     "workbench-read-record",
     "workbench-mcp",
+    "workbench-instructions",
+    "workbench-activity-skills",
+    "workbench-briefs",
 ];
 const PUBLIC_TOOLS: &[&str] = &[
     "find_code",
@@ -114,6 +117,25 @@ const PUBLIC_TOOLS: &[&str] = &[
     "trail_query",
     "read_work",
     "read_document",
+];
+// Exact CLI tool names retained in the structural tools topic.
+const NATIVE_TOOLS_TOPIC_NAMES: &[&str] = &[
+    "airk_list_files",
+    "airk_search",
+    "airk_context",
+    "airk_read_file",
+    "airk_file_info",
+    "airk_outline",
+    "airk_symbols",
+    "airk_code_facts",
+    "airk_imports",
+    "airk_references",
+    "airk_relationships",
+    "airk_document_facts",
+    "airk_capabilities",
+    "airk_status",
+    "airk_covering_tests",
+    "airk_session_map",
 ];
 // These guides cover terminal commands or named agent tools and their CLI equivalents.
 const CLI_REFERENCE_GUIDES: &[&str] = &[
@@ -173,6 +195,12 @@ fn help_guides_have_no_internal_fields_codes_ids_or_raw_payloads() {
     assert!(command.is_match("airk\tfuture-subcommand"));
     assert!(command.is_match("airk future_subcommand"));
     let topics = all_topics();
+    let native_tools = crate::local::tools();
+    let tools_topic = topics.iter().find(|topic| topic.id == "tools").unwrap();
+    for &name in NATIVE_TOOLS_TOPIC_NAMES {
+        assert!(native_tools.iter().any(|tool| tool.name == name), "{name}");
+        assert!(tools_topic.text.contains(&format!("`{name}`")), "{name}");
+    }
     for &id in TOOL_REFERENCE_GUIDES.iter().chain(CLI_REFERENCE_GUIDES) {
         assert!(
             topics.iter().any(|topic| topic.id == id),
@@ -196,10 +224,12 @@ fn help_guides_have_no_internal_fields_codes_ids_or_raw_payloads() {
         }
         for (offset, part) in topic.text.split('`').enumerate() {
             for token in identifiers.find_iter(part) {
+                let public_tool = TOOL_REFERENCE_GUIDES.contains(&topic.id)
+                    && PUBLIC_TOOLS.contains(&token.as_str());
+                let native_tool =
+                    topic.id == "tools" && NATIVE_TOOLS_TOPIC_NAMES.contains(&token.as_str());
                 assert!(
-                    offset % 2 == 1
-                        && TOOL_REFERENCE_GUIDES.contains(&topic.id)
-                        && PUBLIC_TOOLS.contains(&token.as_str()),
+                    offset % 2 == 1 && (public_tool || native_tool),
                     "{}: {}",
                     topic.id,
                     token.as_str()

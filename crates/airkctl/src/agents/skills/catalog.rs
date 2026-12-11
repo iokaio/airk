@@ -45,7 +45,7 @@ fn guide(heading: &str) -> &'static str {
         "Read record" => "workbench-read-record",
         "Local records" => "workbench-record-settings",
         "Impact" => "workbench-impact",
-        "Workbench help" | "Workbench Help" | "Help chat" => "workbench-open-help",
+        "Help" | "Workbench help" | "Workbench Help" | "Help chat" => "workbench-open-help",
         _ => "workbench-activity-skills",
     }
 }
@@ -81,10 +81,13 @@ pub(super) fn catalog() -> (&'static str, Vec<Activity>) {
             } else {
                 continue;
             };
-            let id = format!(
-                "airk-workbench-{}",
+            // The Help label changed while installed profiles retain their existing skill key.
+            let slug = if name == "Help" {
+                "workbench-help".to_owned()
+            } else {
                 name.to_ascii_lowercase().replace(' ', "-")
-            );
+            };
+            let id = format!("airk-workbench-{slug}");
             activities.push(Activity {
                 id,
                 name,

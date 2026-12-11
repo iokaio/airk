@@ -38,7 +38,10 @@ The connection offers `find_code`, `related_code`, `airk_help`, `trail_query`, `
         id: "tools",
         title: "MCP tool discovery and arguments",
         text: r#"Check the current client catalog for each tool's inputs. `find_code` locates names and phrases. `related_code` finds evidence near a target or follows a call path. `airk_help` reads release guides. `trail_query` opens the Workbench trail. `read_work` reopens saved references. `read_document` reads indexed documents with their original locations.
-Run `airk tools list` to see additional command-line tools. Run `airk tools help` with a tool name for its accepted arguments. Long argument files are limited to 64 KiB."#,
+Run `airk tools list` to see additional command-line tools. `airk_list_files` lists indexed paths, `airk_search` finds passages, `airk_context` and `airk_read_file` expand excerpts, and `airk_file_info` explains extraction and source locations.
+`airk_outline`, `airk_symbols` and `airk_code_facts` navigate code. `airk_imports`, `airk_references` and `airk_relationships` find bounded dependency and occurrence evidence. `airk_document_facts` finds structured and prose facts.
+`airk_capabilities` reports supported adapters, and `airk_status` reports index, service and work status. `airk_covering_tests` finds candidate tests, and `airk_session_map` summarizes repository structure.
+Run `airk tools help` with a tool name for its accepted arguments. Long argument files are limited to 64 KiB."#,
     },
     Topic {
         id: "glossary",
