@@ -4,7 +4,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { WorkbenchExportPage } from '../../contracts-gen/i3';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
 import { browserPath } from './browserRoutes';
-import { workbenchPresentation } from './WorkbenchPresentation';
+import { workbenchReadProblem, workbenchPresentation } from './WorkbenchPresentation';
 import { array, fields, string } from '../../ui/src/workbench/search';
 import { readPlanFacts } from '../../ui/src/workbench/recipes';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
@@ -102,7 +102,7 @@ function RecordRow(props: { record: RecordDisplay; project: KnownSpace; bookmark
       const timestamp = typeof savedAt === 'number' && Number.isSafeInteger(savedAt) && savedAt > 0 && savedAt <= 8.64e15 ? savedAt : undefined;
       setDetail(text ? { text, pages, savedAt: timestamp } : { message: 'This record has no saved passage or note.', pages, savedAt: timestamp });
     } catch (error) {
-      if (ticket === generation.current) setDetail({ message: error instanceof Error ? error.message : 'Record details are unavailable.' });
+      if (ticket === generation.current) setDetail({ message: workbenchReadProblem(error, 'opening a saved record') });
     }
   }
 
@@ -153,7 +153,7 @@ function RecordBrowse({ project }: { project: KnownSpace }): JSX.Element {
       const next = await browseRecords(project, { classes: kind ? [kind] : undefined, retention: retention || undefined }, cursor);
       if (ticket === generation.current) setPage(next);
     } catch (error) {
-      if (ticket === generation.current) setProblem(error instanceof Error ? error.message : 'Saved records are unavailable.');
+      if (ticket === generation.current) setProblem(workbenchReadProblem(error, 'listing saved records'));
     } finally {
       if (ticket === generation.current) setBusy(false);
     }
@@ -228,7 +228,7 @@ export function ProjectRecords(props: { project: KnownSpace; bookmark?: string; 
             const row = await readRecordSummary(project, address);
             if (ticket === epoch.current) setRows(current => [...current, row]);
           } catch (error) {
-            if (ticket === epoch.current) setProblem(error instanceof Error ? error.message : 'A saved record is unavailable.');
+            if (ticket === epoch.current) setProblem(workbenchReadProblem(error, 'opening a recent record'));
           }
         }
         if (ticket === epoch.current) setBusy(false);

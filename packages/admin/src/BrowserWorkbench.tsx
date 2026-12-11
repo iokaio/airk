@@ -347,7 +347,8 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
         <WorkbenchSearchScreen project={project} graphical role={role} command={command} chatItems={props.items} onRole={setRole}
           removeFromChat={item=>props.updateItem({...item,evidence:{...item.evidence,removed:true}})} onIndexFolder={props.showIndexes}
           onIndexLibrary={props.showIndexes} onExistingIndex={props.showExistingIndex} reportSelection={setSelection} reportCoverage={setCoverage}
-          reportActivity={activity => { if (activity === 'Evidence') select('Evidence desk'); else if (activity === 'Search') select('Search'); }}
+          reportActivity={activity => select(({ Search: 'Search', Evidence: 'Evidence desk', Context: 'Conversation',
+            Brief: 'Briefs', 'Run activity': 'Run activity', Records: 'Local records' } as const)[activity])}
           onChatContext={props.onContext}/>
         {role==='Developer' && <button type="button" class="wk-review-launch" data-run-open="patch" onClick={()=>openRun('patch')}>Review exporter patch →</button>}
         {role==='QA' && <div class="wk-run-links"><button type="button" data-run-open="worksheet" onClick={()=>openRun('worksheet')}>Reopen earlier worksheet</button>

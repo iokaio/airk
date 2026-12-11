@@ -77,7 +77,7 @@ async function loadShell(browser, t) {
     + "if(message.type==='appearance.ready'||message.type==='appearance.set')queueMicrotask(()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'appearance.state',mode:message.mode||'dark'}})));}});";
   const html = workbenchHtml('fixture').replace(tag, tag + stub);
   const directory = process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY;
-  if (directory && t) {
+  if (t) {
     const server = createServer((_request, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(html));
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -86,6 +86,7 @@ async function loadShell(browser, t) {
     await browser.call('Page.navigate', { url: origin });
     await browser.observed('window.posts?.some(message=>message.type==="ready")');
     return async scene => {
+      if (!directory) return;
       const paths = await captureFixturePage(browser, { origin, directory, scene: 'editor-' + scene });
       for (const path of paths) t.diagnostic(path);
     };
@@ -191,13 +192,16 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
         await browser.observed(visible+'.includes('+JSON.stringify(text)+')');
       }
       await capture('outgoing-preview');
+      await browser.evaluate('[...document.querySelectorAll(".wk-rail button")].find(button=>button.textContent==="Conversation").click()');
       await present({...initial.composer,preview:{blocked:{reason:'oversized_pins',requiredBytes:4200,budget:4096,pinIds:['source1']},
         receipt:{omissions:[]}}});
       await browser.observed('[...document.querySelectorAll("[role=alert]")].some(el=>el.getClientRects().length && el.innerText.includes("Pinned items exceed the attachment budget") && el.innerText.includes("4,200") && !el.innerText.includes("source1"))');
       assert.ok(await browser.evaluate('document.getElementById("send").disabled'));
+      await capture('outgoing-blocked');
       await present({...initial.composer,previewError:'The native preview was refused.'});
       await browser.observed('[...document.querySelectorAll("[role=alert]")].some(el=>el.getClientRects().length && el.innerText.includes("The native preview was refused."))');
       assert.ok(await browser.evaluate('document.getElementById("send").disabled'));
+      await capture('outgoing-error');
     } finally { await browser.close(); }
   });
 
@@ -237,6 +241,24 @@ test('shipped editor cards follow native scores across indexes and restore ordin
       }
       await browser.observed('document.querySelector(".wk-current-excerpt")?.textContent==="Full Alpha"');
       await capture('search');
+      const present = next => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
+        JSON.stringify({ type: 'state', state: next }) + '})); true');
+      const nav = 'document.querySelector(".wk-rail [aria-current=page]")';
+      for (const [scene, disposition, role, text] of [
+        ['search-fresh', {}, 'status', 'Enter a query'],
+        ['search-loading', { busy: true, query: 'high tide' }, 'status', 'Searching'],
+        ['search-empty', { initialized: true, query: 'high tide', coverage: [
+          { indexId: 'first', name: 'Survey guides', coverage: 'complete', reasons: [] },
+        ] }, 'status', 'No matches'],
+        ['search-unsearched', { initialized: true, query: 'high tide' }, 'status', 'No folders could be searched'],
+        ['search-error', { initialized: true, query: 'high tide', error: 'workbench_search_unavailable' }, 'alert', 'AIRK could not complete searching this workspace'],
+      ]) {
+        await present({ ...state, ...disposition });
+        const status = 'document.querySelector(".wk-main [role=' + role + ']")?.innerText';
+        await browser.observed(status + '?.includes(' + JSON.stringify(text) + ')');
+        assert.equal(await browser.evaluate(nav + '.textContent'), 'Search');
+        await capture(scene);
+      }
     } finally { await browser.close(); }
   });
 
@@ -245,7 +267,7 @@ test('editor evidence renders task drafts, loading, success, error and closed te
   try {
     const capture = await loadShell(browser, t);
     const index = { id: indexes[0].id, name: 'Survey guides', root: '/fixture' };
-    const initial = { ...initialState(), roots: [index] };
+    const initial = { ...initialState(), roots: [index], tree: { label: 'Coastal Atlas', binding: 'evidence-fixture', nodes: [] } };
     const present = state => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
       JSON.stringify({ type: 'state', state }) + '})); true');
     await present(initial);
@@ -253,6 +275,7 @@ test('editor evidence renders task drafts, loading, success, error and closed te
     await browser.observed('[...document.querySelectorAll("nav button")].some(button=>button.textContent==="Evidence desk")');
     await browser.evaluate('[...document.querySelectorAll("nav button")].find(button=>button.textContent==="Evidence desk").click()');
     await browser.observed(area + '?.innerText.includes("Choose an evidence task")');
+    await capture('evidence-fresh');
     await browser.evaluate('{const form=' + area + '.querySelector("form"), query=form.querySelector("input");query.value="high tide";query.dispatchEvent(new Event("input",{bubbles:true}));}');
     const select = task => browser.evaluate('{const tool=' + area + '.querySelector("form select");tool.value=' + JSON.stringify(task)
       + ';tool.dispatchEvent(new Event("change",{bubbles:true}));}');
@@ -261,6 +284,7 @@ test('editor evidence renders task drafts, loading, success, error and closed te
     assert.equal(await browser.evaluate(area + '.querySelector("form input").value'), 'high tide');
     await present({ ...initial, evidence: { busy: true, observations: [] } });
     await browser.observed(area + '?.innerText.includes("Reading evidence")');
+    await capture('evidence-loading');
     const response = { members: [{ index_id: index.id, result: { hits: [{ title: 'High tide', text: 'Record the observation.',
       citation: { path: 'Field Guide.md', start_line: 12 } }] } }] };
     await present({ ...initial, evidence: { busy: false, observations: [{ request: { name: 'airk_search' }, response }] } });
@@ -269,10 +293,12 @@ test('editor evidence renders task drafts, loading, success, error and closed te
     assert.ok(!(await browser.evaluate(area + '.innerText')).includes(index.id));
     await capture('evidence');
     await browser.evaluate(area + '.querySelector("summary").click()');
+    await capture('evidence-technical-details');
     assert.deepEqual(await browser.evaluate('JSON.parse(' + area + '.querySelector("pre").textContent)[0].response'), response);
     await present({ ...initial, evidence: { busy: false, observations: [], error: 'workbench_search_unavailable' } });
     await browser.observed(area + '.querySelector("[role=alert]")?.textContent.includes("reading evidence")');
     assert.ok(!(await browser.evaluate(area + '.innerText')).includes('workbench_search_unavailable'));
+    await capture('evidence-error');
   } finally { await browser.close(); }
 });
 
@@ -293,11 +319,13 @@ test('editor saved decisions show the scoped titles returned by the host', { ski
     await browser.observed(button('Local records'));
     await browser.evaluate(button('Local records') + '.click()');
     await browser.observed(button('Find saved decisions'));
+    await capture('records-fresh');
     await browser.evaluate(button('Find saved decisions') + '.click()');
     await browser.observed('posts.find(message=>message.type==="review.list")');
     const sent = await browser.evaluate('posts.find(message=>message.type==="review.list")');
     assert.equal(sent.project, project);
     assert.equal(sent.index, index.id);
+    await capture('records-loading');
     const id = 'ea'.repeat(16);
     await emit({ type:'review.list.result', scope: binding, ticket: sent.ticket,
       result: { rows: [{ id, title: 'Keep the governing passage' }], next: null } });

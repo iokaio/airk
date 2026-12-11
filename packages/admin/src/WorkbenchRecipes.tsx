@@ -12,7 +12,7 @@ import { searchBody } from './SearchScreen';
 import { currentSession, onSessionChange } from './session';
 import { captureRecipeWindow, recipeReadMatchesScope, serializeRecipeResponse } from '../../vscode/src/workbenchRecipeScope';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
-import { workbenchPresentation } from './WorkbenchPresentation';
+import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
 import { projectEvidenceRows, type EvidenceRow } from '../../vscode/src/editorWebview/evidenceDesk';
 
 const classes = ['saved_query', 'reusable_read_plan'] as const;
@@ -83,7 +83,7 @@ function Recipes({ project, index, query }: { project: KnownSpace; index: string
     setProblem('');
     setNotice('');
     try { await run(); }
-    catch (error) { if (current()) setProblem(error instanceof Error ? error.message : String(error)); }
+    catch (error) { if (current()) setProblem(workbenchReadProblem(error, 'reading saved searches and workflow guides')); }
     finally { busy.current = false; if (current()) setLoading(false); }
   }
 

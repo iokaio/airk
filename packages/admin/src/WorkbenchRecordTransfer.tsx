@@ -9,7 +9,7 @@ import { recordId } from './browserRoutes';
 import { searchBody } from './SearchScreen';
 import { array, fields, string } from '../../ui/src/workbench/search';
 import { createNameResolver } from '../../ui/src/nameResolver';
-import { workbenchPresentation as ui } from './WorkbenchPresentation';
+import { workbenchPresentation as ui, workbenchReadProblem } from './WorkbenchPresentation';
 
 const classes = RECORD_CLASSES;
 type TransferSelection = ReturnType<typeof projectSelection>;
@@ -32,7 +32,7 @@ export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): J
     setProblem('');
     setNotice('');
     try { await action(); }
-    catch (error) { if (live.current) setProblem(error instanceof Error ? error.message : 'Record transfer is unavailable.'); }
+    catch (error) { if (live.current) setProblem(workbenchReadProblem(error, 'transferring a saved record')); }
     finally { if (live.current) setBusy(false); }
   }
 

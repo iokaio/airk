@@ -142,6 +142,11 @@ test('browser Workbench renders indexed passages while their optional outlines a
   const path = projectBase + '/workbench/search';
   const requestedOutline = Promise.withResolvers();
   const releaseOutline = Promise.withResolvers();
+  const searchEntered = Promise.withResolvers();
+  const releaseSearch = Promise.withResolvers();
+  const describing = Promise.withResolvers();
+  const releaseDescription = Promise.withResolvers();
+  let missingProject = false;
   const index = indexes[0];
   const sourcePath = 'src/csv.rs';
   const server = createServer(async (req, res) => {
@@ -155,7 +160,14 @@ test('browser Workbench renders indexed passages while their optional outlines a
     const operation = req.url.split('/').at(-1);
     const tool = request.method?.tools_call?.tool;
     let result = respond(operation, request);
+    if (operation === 'project.describe') {
+      describing.resolve();
+      await releaseDescription.promise;
+      if (missingProject) result = { project_id: project, state: 'not_found' };
+    }
     if (tool === 'airk_search') {
+      searchEntered.resolve();
+      await releaseSearch.promise;
       const data = result.result.structuredContent;
       const member = data.members[0].result.structuredContent;
       member.scope_observation.members[0].source_root_ids = [index.rootId];
@@ -182,6 +194,8 @@ test('browser Workbench renders indexed passages while their optional outlines a
   await once(server, 'listening');
   t.after(() => {
     releaseOutline.resolve();
+    releaseSearch.resolve();
+    releaseDescription.resolve();
     return new Promise(resolve => server.close(resolve));
   });
   const browser = await browserHarness();
@@ -189,7 +203,15 @@ test('browser Workbench renders indexed passages while their optional outlines a
   const origin = 'http://127.0.0.1:' + server.address().port;
   await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
   await browser.call('Page.navigate', { url: origin + path });
+  await describing.promise;
+  const breadcrumb = 'document.querySelector(".wk-breadcrumb strong")?.innerText';
+  await browser.observed(breadcrumb + ' === "Workspace loading"');
+  assert.ok(!(await browser.evaluate(breadcrumb)).includes(project));
+  assert.equal(await browser.evaluate('document.querySelector(".wk-rail [aria-current=page]").textContent'), 'Search');
+  await captureReview(t, browser, origin, 'workspace-loading');
+  releaseDescription.resolve();
   await browser.observed('document.querySelector("#wb-query")');
+  await captureReview(t, browser, origin, 'search-fresh');
   const select = (selector, value) => browser.evaluate(`{const input=document.querySelector(${JSON.stringify(selector)});input.value=${JSON.stringify(value)};
     input.dispatchEvent(new Event("change",{bubbles:true}));}`);
   await browser.evaluate('document.querySelector(".wk-search-options").open = true');
@@ -198,6 +220,11 @@ test('browser Workbench renders indexed passages while their optional outlines a
   await browser.evaluate(`{const input=document.querySelector("#wb-query");input.value=${JSON.stringify(query)};
     input.dispatchEvent(new Event("input",{bubbles:true}));}`);
   await browser.evaluate('document.querySelector("#wb-query").form.requestSubmit()');
+  await searchEntered.promise;
+  await browser.observed('document.querySelector(".wb-search [role=status]")?.innerText.includes("Searching")');
+  await browser.evaluate('document.querySelector(".wk-search-options").open = false');
+  await captureReview(t, browser, origin, 'search-loading');
+  releaseSearch.resolve();
 
   const results = 'document.querySelector(\'[aria-labelledby="wb-results"] .wb-citations\')';
   await browser.observed(results + '?.innerText.includes("src/csv.rs")');
@@ -219,6 +246,13 @@ test('browser Workbench renders indexed passages while their optional outlines a
     await browser.observed('document.querySelector(".wk-source .wk-source-actions button")?.disabled===false');
   }
   await captureReview(t, browser, origin, 'search');
+  missingProject = true;
+  await browser.call('Page.navigate', { url: origin + path });
+  await browser.observed(breadcrumb + ' === "Workspace unavailable"');
+  assert.ok(!(await browser.evaluate(breadcrumb)).includes(project));
+  assert.equal(await browser.evaluate('document.querySelector(".wk-rail [aria-current=page]").textContent'), 'Search');
+  assert.equal(await browser.evaluate('document.querySelector(".wk-switch a").textContent'), 'Project picker');
+  await captureReview(t, browser, origin, 'workspace-unavailable');
 });
 
 test('browser Workbench retains search through explicit indexing, opens the indexed cell, and curates locally', {
@@ -436,8 +470,10 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await browser.observed('document.querySelector(\'[aria-label="Record transfer"]\')?.textContent.includes(' + JSON.stringify(transferHeading) + ')');
   assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Record transfer"]\').querySelector("button")?.textContent'), 'Review portable downloads');
   assert.equal(calls.length, beforeCuration);
+  await captureReview(t, browser, origin, 'record-transfer-fresh');
   await click('Review portable downloads');
   await browser.observed('document.querySelector(\'[aria-label="Available records"] button\')');
+  await captureReview(t, browser, origin, 'record-transfer-list');
   await browser.evaluate('document.querySelector(\'[aria-label="Available records"] button\').click()');
   await browser.observed('document.querySelector(\'[aria-label="Review record download"]\')?.textContent.includes("1 outside the selected folders")');
   await captureReview(t, browser, origin, 'record-transfer');
@@ -685,6 +721,7 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   await browser.observed(button('Evidence'));
   await browser.evaluate(button('Evidence') + '.click()');
   await browser.observed(read + ' && !' + read + '.disabled');
+  await captureReview(t, browser, origin, 'evidence-fresh');
   await browser.evaluate('window.evidencePagesRead=0; const originalEvidenceFetch=window.fetch; window.fetch=async (...args)=>{'
     + 'const reply=await originalEvidenceFetch(...args);if(String(args[0]).endsWith("search.call")'
     + '&&JSON.parse(args[1].body).method.tools_call.arguments.cursor){await reply.clone().text();window.evidencePagesRead++;}return reply;}');
@@ -702,6 +739,7 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
 
   const oldIndex = await startHeldPage();
   assert.equal(reads.at(-1).method.tools_call.arguments.cursor, 'fixture-cursor-2');
+  await captureReview(t, browser, origin, 'evidence-loading');
   await chooseIndex(indexes[0]);
   await browser.observed(empty + ' && !' + read + '.disabled');
   oldIndex.release.resolve();
@@ -720,6 +758,7 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   oldRevision.release.resolve();
   await browser.observed('window.evidencePagesRead === 2 && ' + empty + ' && ' + read + '.disabled');
   assert.equal(await browser.evaluate(select + '.value'), '');
+  await captureReview(t, browser, origin, 'evidence-error');
   refuseCapture = false;
   await browser.evaluate(button('Refresh project') + '.click()');
   await browser.observed('!' + read + '.disabled');
@@ -961,8 +1000,8 @@ test('project records browse both indexes and bookmarks fetch one record only on
       await browser.call('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
       for (const theme of ['light', 'dark']) {
         await browser.call('Emulation.setEmulatedMedia', { features: [] });
-        const choice = 'document.querySelector("input[name=airk-appearance][value=" + ' + JSON.stringify(theme) + ' + "]")';
-        await browser.evaluate(choice + '.click()');
+        const toggle = 'document.querySelector(".airk-appearance-toggle[role=switch]")';
+        await browser.evaluate('if (document.body.dataset.airkAppearance !== ' + JSON.stringify(theme) + ') ' + toggle + '.click()');
         const actual = await browser.evaluate(`(() => ({
           ...(${inspectLayout})(), width: innerWidth,
           themeMatches: document.body.dataset.airkAppearance === '${theme}',
