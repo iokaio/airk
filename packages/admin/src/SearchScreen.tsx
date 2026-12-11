@@ -240,11 +240,26 @@ type SearchResultProps = {
   more?(cursor: string): void;
 };
 
-function Results({ state, request, binding, verifiedScope, logicalBody, metadataError, names, more }: SearchResultProps): JSX.Element | null {
+function Results(props: SearchResultProps): JSX.Element {
+  const retained = useRef<SearchResultProps>();
+  if (props.state.phase === 'idle') retained.current = undefined;
+  if (props.state.phase === 'done' && props.verifiedScope && props.logicalBody) retained.current = props;
+  const previous = retained.current;
+  if (props.state.phase === 'pending') return <>
+    {ui.LoadingState({ message: 'Searching…' })}
+    {previous && previous.request?.scopeIdentity === props.request?.scopeIdentity && <>
+      <p class="muted">Showing the previous result while the search runs.</p>
+      <SearchResultPage {...previous} more={undefined} />
+    </>}
+  </>;
+  return <SearchResultPage {...props} />;
+}
+
+function SearchResultPage({ state, request, binding, verifiedScope, logicalBody, metadataError, names, more }: SearchResultProps): JSX.Element | null {
   const [notice, setNotice] = useState('');
   const [ordinaryView, setOrdinaryView] = useState<{ result: unknown; show: boolean }>();
   if (state.phase === 'idle') return ui.EmptyState({ title: 'Search the selected sources' });
-  if (state.phase === 'pending') return ui.LoadingState({ message: 'Searching…' });
+  if (state.phase === 'pending') return null;
   if (state.result.kind !== 'ok') {
     const error = state.result.kind === 'failed' ? state.result.envelope.error : undefined;
     const problem = presentError({ ...error, retry_after_ms: error?.retry_after_ms ?? undefined },
@@ -331,8 +346,9 @@ function Results({ state, request, binding, verifiedScope, logicalBody, metadata
       const packet = searchBody(member.result);
       const hits = readHits(packet);
       const failed = member.outcome === 'failed' || member.is_error === true || packet.error !== undefined;
-      const state = failed ? 'Couldn’t search' : memberStates[label(member.outcome)] ?? 'Search status unavailable';
       const incomplete = packet.truncated === true || packet.partial === true || member.outcome === 'unqueried' || member.cutoff !== undefined;
+      const state = failed ? 'Couldn’t search' : member.outcome === 'unqueried' ? memberStates.unqueried
+        : incomplete ? 'Partial results' : memberStates[label(member.outcome)] ?? 'Search status unavailable';
       return <section key={memberNumber} aria-label="Selected member evidence">
         <h4><Text value={memberLabel(member)} /> · {state}</h4>
         {failed && <p role="alert">{presentError(rec(packet.error), { action: 'search', dispatch: 'read' }).message}</p>}

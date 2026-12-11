@@ -54,6 +54,21 @@ test('browser guided Search chooses names without IDs, sends typed search option
  await browser.evaluate(`document.querySelector('[aria-label="Search results"] .airk-technical-details summary').click()`);
  await browser.evaluate(`[...document.querySelectorAll('button')].find(node=>node.textContent==='Copy complete JSON').click()`);await browser.observed('window.copied!==undefined');assert.deepEqual(JSON.parse(await browser.evaluate('window.copied')),raw);
  await browser.evaluate(`[...document.querySelectorAll('button')].find(node=>node.textContent==='Copy complete Markdown').click()`);await browser.observed(`window.copied.startsWith('# AIRK indexed evidence')`);assert.ok((await browser.evaluate('window.copied')).includes(JSON.stringify(raw,null,2)));
+ await browser.evaluate(`(() => {
+   const run = window.testRun;
+   window.testRun = async (...args) => {
+     if (args[0] === 'search.call') await new Promise(resolve => { window.releaseSearch = resolve; });
+     return run(...args);
+   };
+   const query = document.querySelector('form input');
+   query.value = 'next question';
+   query.dispatchEvent(new Event('input', { bubbles: true }));
+ })()`);
+ await browser.evaluate(`document.querySelector('form').requestSubmit()`);
+ await browser.observed(`document.body.innerText.includes('Showing the previous result while the search runs.') &&
+   document.querySelector('[aria-label="Search results"]').innerText.includes('owner cancellation')`);
+ await browser.evaluate('window.releaseSearch()');
+ await browser.observed(`document.querySelector('[aria-label="Search results"]').innerText.includes('next question')`);
  } catch(error) { t.diagnostic(JSON.stringify({stage,browser_ownership:browser?.observation}));throw error; }
 });
 
@@ -108,7 +123,7 @@ test('Admin Search keeps member provenance and refusals in both orders and on sc
   const verifyMembers = async () => {
     const details = await members();
     assert.equal(details.length, 3);
-    assert.match(details[0], /Primary library · Read complete.*Coverage is incomplete.*Saved-source verification unavailable/);
+    assert.match(details[0], /Primary library · Partial results.*Coverage is incomplete.*Saved-source verification unavailable/);
     assert.match(details[1], /Failed library · Couldn’t search/);
     assert.match(details[2], /Unqueried library · Search did not reach this folder/);
     assert.ok(details.every(text => !text.includes('idx_') && !text.includes('fixture_member_error') && !text.includes('fixture_budget_stop')));

@@ -150,6 +150,8 @@ test('Overview keeps observed states and full public replies in the real Browser
       await t.test('failure is announced without the raw error identifier', async () => {
         settleHealth();
         await browser.observed('!!document.querySelector(".admin-overview [role=alert]")');
+        await seen('Couldn’t check whether the service is running.');
+        assert.equal(await browser.evaluate('document.querySelector(".admin-overview [role=alert]").innerText.includes("original request")'), false);
         assert.equal(await browser.evaluate('document.querySelector(".admin-overview").innerText.includes(' + JSON.stringify(error.code) + ')'), false);
         assert.equal(await browser.evaluate(button('Check again') + '.disabled'), false);
         if (process.env.AIRK_UI_REVIEW_DIRECTORY) {
@@ -183,6 +185,12 @@ test('Overview keeps observed states and full public replies in the real Browser
         await seen('Some days or calls are missing');
         await seen('Measured activity');
         await seen('Estimated context savings');
+        await seen('Window starts (UTC)');
+        await seen('Window ends before (UTC)');
+        for (const instant of [usage.report.start_unix_ms, usage.report.end_unix_ms_exclusive]) {
+          const formatted = await browser.evaluate('new Date(' + instant + ').toLocaleString(undefined, {timeZone:"UTC"})');
+          assert.equal(await browser.evaluate(view + '.innerText.includes(' + JSON.stringify(formatted) + ')'), true);
+        }
         assert.equal(await browser.evaluate(index + '.selectedOptions[0].textContent'), 'Coastal Atlas · ' + folder);
         assert.equal(await browser.evaluate(view + '.innerText.includes(' + JSON.stringify(binding) + ')'), false);
         const disclosure = '[...document.querySelectorAll(".admin-usage .airk-technical-details")].find(node => node.textContent.includes("future_native"))';

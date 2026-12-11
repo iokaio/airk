@@ -64,6 +64,11 @@ function localTime(ms: unknown): string {
   return n === undefined ? 'not available' : new Date(n).toLocaleString();
 }
 
+function utcBoundary(ms: unknown): string {
+  const time = num(ms);
+  return time === undefined ? 'not available' : new Date(time).toLocaleString(undefined, { timeZone: 'UTC' });
+}
+
 function utcDay(ms: unknown): string {
   const n = num(ms);
   return n === undefined ? '?' : new Date(n).toISOString().slice(0, 10);
@@ -562,8 +567,8 @@ function ReportView({ view, days, tab }: { view: Obj; days: number; tab: UsageTa
   return <>
     <Facts rows={[
       ['Period', days === 1 ? 'Today (UTC)' : `Last ${days} UTC days`],
-      ['Window starts', localTime(report.start_unix_ms)],
-      ['Window ends before', localTime(report.end_unix_ms_exclusive)],
+      ['Window starts (UTC)', utcBoundary(report.start_unix_ms)],
+      ['Window ends before (UTC)', utcBoundary(report.end_unix_ms_exclusive)],
       ['Recording coverage', coverage],
       ['Calls outside the selected folder or window', count(report.outside_scope_or_window)],
     ]} />

@@ -37,7 +37,12 @@ function ServiceStatus(props: { onService?: () => void }): JSX.Element {
   });
 
   return <Panel title="Local service">
-    {ui.Outcome(presentation)}
+    {ui.Outcome(presentation.phase === 'error' ? {
+      ...presentation,
+      title: 'Service status unavailable',
+      status: 'Couldn’t check whether the service is running.',
+      nextStep: undefined,
+    } : presentation)}
     {!running && lastObserved !== undefined && <p class="muted">Last seen running {new Date(lastObserved).toLocaleString()}.</p>}
     {ui.Toolbar({ label: 'Service actions', items: [
       <button type="button" disabled={busy} onClick={check}>Check again</button>,
