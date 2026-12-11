@@ -12497,3 +12497,17 @@ Windows runs use the guarded human account TYAI\tdotn, with the same effective S
 - The local incremental-cache cleanup was rejected by automatic command review. The directory remains under the worktree target.
 
 The final integration uncovered a result-panel DOM fixture race. The static navigation appears before its new document attaches the result listener. The test now waits for the existing readiness message before posting each state, under the original deadline. The asserted agent connection result, other outcomes and production code are unchanged.
+
+
+### Management presentation audit closure
+
+The shared Management pages close 21 original findings. Jobs names the request and provides the original job. Agent settings identifies ignored entries and their scope, with units and effective values. Saved defaults can use the common folder chooser while preserving the exact folder path. Index reviews show the observed current setting, proposed change and impact. Named catalog receipts distinguish acceptance, completion and uncertainty. Source-policy views list included and excluded paths and keep the last confirmed result separate from the original request. A completed policy hides Resume. Failed or canceled work and completed work with storage cleanup pending follow the native admission rules.
+
+The editor fixes for 460, 507 and 512 come from `525be969e`, joined at `62b01e14b`. The subsequent integration checkpoint `b096a248c` joined at `bc9c76cf4`. The design lead approved gallery rows 115–127 and 123a. The private gallery records the exact source revision and all four paths per row.
+
+- The previous-engine regression now returns a real-shaped queued job record and verifies the exact job opened from its result. The empty result in the old fixture could establish submission only. The original confirmation and payload assertions remain.
+- Folder setup tests now use the native ready stage and assert the named original receipt. The former completed string is a request phase rather than a folder setup stage.
+- The Management guide assertion identifies the exact new open-guides message after the click. Independent folder-browse messages can legitimately arrive in the same turn.
+- The source-policy custody fixtures supply an observed job state and application, as the product now gates Resume on those fields. The admission case checks available and absent controls directly. Every earlier receipt, retry and stale-session assertion remains.
+
+Private verification uses the signed `ccbda15fe` service and CLI images with isolated data, application and agent homes. The browser and editor both verified the scoped chooser, the observed semantic setting and the reported configuration job phase. The browser also verified the original setup receipt, membership folder list, retirement evidence, source-policy read and exact source-change apply, receipt and resolution request. The native resolve answered uncertain for the retained request, so the named completed path is also exercised in the DOM suite. Existing receipts, new gallery paths, final suite logs and the grouped owner checklist are in `temp/management-review`.
