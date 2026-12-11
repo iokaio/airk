@@ -12,7 +12,7 @@ import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJo
 
 const [executable, directory, selection] = process.argv.slice(2);
 assert.ok(executable && path.isAbsolute(executable) && directory);
-assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only'].includes(selection));
+assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only', '--import-only'].includes(selection));
 if (selection) assert.match(process.env.AIRK_HOST_REVIEW_SID ?? '', /^S-1-5-21-\d+-\d+-\d+-\d+$/);
 const code = await realpath(executable);
 assert.equal(path.basename(code).toLowerCase(), 'code.exe');
@@ -222,13 +222,18 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await key('Escape', 27);
         }
         if (!selection) await originalScreens();
-        if (selection === '--reconnect-only') {
+        if (selection === '--reconnect-only' || selection === '--import-only') {
             await start('Impact');
             await choose('Read session map');
             await choose('Component relationships');
             await waitText(visible, 'Add current result to outgoing context');
             await key('Escape', 27);
-            await reconnectScreens();
+            if (selection === '--reconnect-only') await reconnectScreens();
+            else {
+                await start('Recipes');
+                await choose('Import saved searches and guides');
+                await shot('n15-recipe-import-handoff', notices, 'Open browser Workbench');
+            }
         }
         const editorShell = '!!document.querySelector(".monaco-workbench")';
         if (selection === '--follow-up') {

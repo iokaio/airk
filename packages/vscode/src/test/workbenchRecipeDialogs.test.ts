@@ -11,7 +11,7 @@ const selected = { scope_identity: identity, window_scope_selection: {
 const ref = { class: 'saved_query', id: 'ab'.repeat(16) };
 const snapshot = '66'.repeat(32);
 
-function dialogFixture(task: string, approve = false) {
+function dialogFixture(task: string, approve = false, scope: typeof selected = selected) {
     const ownerWrites: Record<string, unknown>[] = [];
     const launches: string[][] = [];
     const prompts: string[] = [];
@@ -81,7 +81,7 @@ function dialogFixture(task: string, approve = false) {
                 }) };
             },
         },
-        oneShot: async (argv: string[]) => { launches.push(argv); return { class: 'success' }; },
+        openAdmin: async (argv: string[]) => { launches.push(argv); return { class: 'success' }; },
         oneShotJson: async (argv: string[], { input }: { input: string }) => {
             assert.deepEqual(argv, ['records', 'owner']);
             const body = JSON.parse(input);
@@ -93,7 +93,7 @@ function dialogFixture(task: string, approve = false) {
         },
     };
     const host = { trusted: () => true, windowScope: {
-        retryScope: () => selected, searchScopeSummary: () => ({ automatic: false, label: 'Coastal Atlas' }),
+        retryScope: () => scope, searchScopeSummary: () => ({ automatic: false, label: 'Coastal Atlas' }),
     } };
     return { run: () => manage(airkctl as never, host as never, () => true), prompts, outcomes, ownerWrites, launches };
 }
@@ -101,11 +101,18 @@ function dialogFixture(task: string, approve = false) {
 test('import handoff opens the browser Workbench for the selected project only when accepted', async () => {
     const confirmed = dialogFixture('Import saved searches and guides', true);
     await confirmed.run();
-    assert.deepEqual(confirmed.launches, [['workbench', '--web', '--project', project]]);
+    assert.deepEqual(confirmed.launches, [['--path', `/admin/spaces/${project}/workbench/records`]]);
     assert.deepEqual(confirmed.ownerWrites, []);
     const canceled = dialogFixture('Import saved searches and guides');
     await canceled.run();
     assert.deepEqual(canceled.launches, []);
+});
+
+test('import handoff refuses a malformed project before requesting a browser bookmark', async () => {
+    const f = dialogFixture('Import saved searches and guides', true, { ...selected,
+        window_scope_selection: { ...selected.window_scope_selection, project_ids: ['prj_invalid'] } });
+    await assert.rejects(f.run(), /Apply one project and one index/);
+    assert.deepEqual(f.launches, []);
 });
 
 test('saved record removal requires confirmation and submits only the reviewed snapshot', async () => {

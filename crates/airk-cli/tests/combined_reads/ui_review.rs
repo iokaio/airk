@@ -14,10 +14,15 @@ fn capture_ui_review() -> Result<()> {
     let capture = (|| -> Result<()> {
         let installed = service.installation();
         let project = fixture.projects[2];
+        let destination = if std::env::var("AIRK_UI_REVIEW_HOST_CONTROLS").as_deref() == Ok("1") {
+            format!("/admin/spaces/{project}/workbench/records")
+        } else {
+            "/admin/spaces/service/manage/index-library".into()
+        };
         let entry = airkctl::admin::browser_entry_for_fixture(
             &installed.control,
             env!("CARGO_PKG_VERSION"),
-            "/admin/spaces/service/manage/index-library",
+            &destination,
         )
         .map_err(|error| anyhow::anyhow!("Browser launch refused: {}", error.code))?;
         let status = fixture_child_command(node)

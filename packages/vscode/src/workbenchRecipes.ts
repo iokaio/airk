@@ -100,7 +100,7 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
         );
         if (choice !== 'Open browser Workbench') return;
         check();
-        const result = await airkctl.oneShot(['workbench', '--web', '--project', project]);
+        const result = await airkctl.openAdmin(['--path', `/admin/spaces/${project}/workbench/records`]);
         if (result.class !== 'success') {
             void vscode.window.showErrorMessage('AIRK could not open the browser Workbench. Check the service connection and try again.');
         }
