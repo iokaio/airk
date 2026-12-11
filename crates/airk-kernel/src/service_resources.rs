@@ -100,6 +100,7 @@ pub struct Resources {
     cpus: usize,
     memory: Option<u64>,
     limit: u64,
+    background_limit_without_optional: u64,
     service_bytes: u64,
     source_threads: u16,
     inference_threads: u16,
@@ -318,18 +319,25 @@ impl Resources {
         let scorer_floor = first_lane
             + WORK_BYTES
             + u64::from(cpus >= GTE_SECOND_LANE_MIN_CPUS) * GTE_EXTRA_LANE_BYTES;
-        // Repair a default Balanced limit that otherwise excludes the first
-        // scorer lane, leaving room for a minimum job and the ordinary query
-        // reserve. Larger defaults and explicit configurations keep their limit.
+        // A warm scorer must fit alongside one minimum job and the ordinary
+        // query reserve. The scorer fitting by itself does not guarantee that.
         let limit = if cfg!(feature = "local-inference")
             && configuration.memory_bytes.is_none()
             && configuration.preset == ResourcePreset::Balanced
-            && first_lane > ordinary_limit
+            && scorer_floor > ordinary_limit
             && memory.is_some_and(|total| scorer_floor <= total / 2)
         {
             scorer_floor
         } else {
             ordinary_limit
+        };
+        // Where the ordinary budget already admitted scoring, reserve the
+        // added capacity for coexistence with optional compute. Without its
+        // charge, background grants use the ordinary budget as before.
+        let background_limit_without_optional = if first_lane <= ordinary_limit {
+            ordinary_limit
+        } else {
+            limit
         };
         let cap = resident_cap(&configuration, memory);
         Ok(Self {
@@ -337,6 +345,7 @@ impl Resources {
             cpus,
             memory,
             limit,
+            background_limit_without_optional,
             service_bytes,
             source_threads,
             inference_threads,
@@ -366,23 +375,32 @@ impl Resources {
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.configuration = proposed.configuration;
         self.limit = proposed.limit;
+        self.background_limit_without_optional = proposed.background_limit_without_optional;
         self.source_threads = proposed.source_threads;
         self.inference_threads = proposed.inference_threads;
         // Sessions already created stay charged: the shared owner releases idle
         // sessions only at its next batch, which this policy cannot observe.
         self.model_threads = self.model_threads.max(proposed.inference_threads);
-        self.resident_limit = resident_limit(self.limit, self.model_threads, self.service_bytes);
+        self.resident_limit = resident_limit(
+            self.background_limit_without_optional,
+            self.model_threads,
+            self.service_bytes,
+        );
         self.resident_cap = resident_cap(&self.configuration, self.memory);
         Ok(())
     }
+    fn optional_reserved(&self) -> u64 {
+        self.optional
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .sum()
+    }
     fn reserved(&self) -> u64 {
+        self.reserved_without_optional() + self.optional_reserved()
+    }
+    fn reserved_without_optional(&self) -> u64 {
         model_bytes(self.model_threads)
-            + self
-                .optional
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .values()
-                .sum::<u64>()
             + self.service_bytes
             + self.residents.len() as u64 * RESIDENT_BYTES
             + self
@@ -486,13 +504,16 @@ impl Resources {
         })
     }
     fn headroom(&self, additional: u64) -> bool {
+        self.headroom_under(self.reserved(), additional, self.limit)
+    }
+    fn headroom_under(&self, reserved: u64, additional: u64, limit: u64) -> bool {
         !self.blocked
-            && !self.pressure()
-            && self
-                .reserved()
+            && !self.low_available_memory
+            && self.rss.is_none_or(|rss| rss < self.limit)
+            && reserved
                 .max(self.rss.unwrap_or(0))
                 .saturating_add(additional)
-                <= self.limit
+                <= limit
     }
     // Background extraction must leave room for four query workers where the
     // configured budget can support them plus one minimum background grant.
@@ -502,6 +523,17 @@ impl Resources {
     }
     fn work_headroom(&self, additional: u64) -> bool {
         self.headroom(additional.saturating_add(self.query_headroom()))
+    }
+    fn background_headroom(&self, additional: u64) -> bool {
+        let optional = self.optional_reserved();
+        let limit = self
+            .limit
+            .min(self.background_limit_without_optional + optional);
+        self.headroom_under(
+            self.reserved_without_optional() + optional,
+            additional.saturating_add(self.query_headroom()),
+            limit,
+        )
     }
     fn io_reserved(&self) -> u64 {
         self.running
@@ -582,7 +614,7 @@ impl Resources {
         {
             return Some(WaitReason::ExtractionCapacity);
         }
-        if !self.work_headroom(WORK_BYTES) {
+        if !self.background_headroom(WORK_BYTES) {
             return Some(WaitReason::MemoryBudget);
         }
         if IO_BYTES_PER_SECOND.saturating_sub(self.io_reserved()) < 1 << 20 {
@@ -654,7 +686,9 @@ impl Resources {
             .map(|grant| grant.extraction_threads)
             .sum::<u16>();
         let io_available = IO_BYTES_PER_SECOND.saturating_sub(self.io_reserved());
-        if used >= self.source_threads || !self.work_headroom(WORK_BYTES) || io_available < 1 << 20
+        if used >= self.source_threads
+            || !self.background_headroom(WORK_BYTES)
+            || io_available < 1 << 20
         {
             return Ok(None);
         }
@@ -696,7 +730,8 @@ impl Resources {
             / (self.waiting.len().min(u16::MAX as usize) as u16 + 1))
             .clamp(1, 4);
         while threads > 1
-            && !self.work_headroom(WORK_BYTES + u64::from(threads - 1) * EXTRA_EXTRACTOR_BYTES)
+            && !self
+                .background_headroom(WORK_BYTES + u64::from(threads - 1) * EXTRA_EXTRACTOR_BYTES)
         {
             threads -= 1;
         }
@@ -1081,6 +1116,34 @@ mod tests {
 
         let smaller = Resources::new(ResourceConfiguration::default(), 3, Some(6 << 30))?;
         assert_eq!(smaller.snapshot().memory_limit_bytes, 2 << 30);
+        Ok(())
+    }
+
+    #[cfg(feature = "local-inference")]
+    #[test]
+    fn hosted_linux_balanced_budget_grants_background_work_with_warm_scorer() -> Result<()> {
+        // Hosted job 150103992423 reported 16,760,320,000 bytes. At four
+        // CPUs, the old 4,190,080,000-byte ceiling fit the scorer and query
+        // reserve with only 2,331,456 bytes to spare.
+        let mut resources =
+            Resources::new(ResourceConfiguration::default(), 4, Some(16_760_320_000))?;
+        let now = Instant::now();
+        let worker = identity(2);
+        resources.resident_started(worker)?;
+        let _scorer = resources.reserve_optional(
+            Incarnation::from_bytes([33; 16]),
+            1280 << 20,
+            Some(4 << 30),
+        )?;
+        resources.pending(worker.project, worker.project, JobKind::Index, now)?;
+        let grant = resources
+            .next(now)?
+            .expect("an admitted scorer must leave room for the indexing grant");
+        assert_eq!(grant.identity, worker);
+        assert_eq!(grant.working_memory_bytes, 768 << 20);
+        assert_eq!(grant.extraction_threads, 1);
+        assert_eq!(resources.snapshot().query_headroom_bytes, 1536 << 20);
+        assert_eq!(resources.snapshot().memory_limit_bytes, 4_993_054_912);
         Ok(())
     }
 
