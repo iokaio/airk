@@ -6,12 +6,14 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const route = '/admin/spaces/service/manage/agents';
 const bookmark = route + '#agents?view=workspaces';
 const folder = 'C:/Fixture workspace';
 const pickedFolder = 'C:/Second workspace';
+const windowsDrive = '\\\\?\\C:\\';
 const indexIds = ['idx_' + 'bb'.repeat(16), 'idx_' + 'aa'.repeat(16)];
 const setIds = ['prj_' + 'dd'.repeat(16), 'prj_' + 'cc'.repeat(16)];
 const saved = { folder, index_ids: indexIds, index_set_ids: setIds, applied_unix_ms: 1700000000123 };
@@ -24,6 +26,9 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
     entryPoints: ['src/main.tsx'],
     bundle: true, write: false, platform: 'browser', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact',
   });
+  const captureDirectory = process.env.AIRK_MANAGEMENT_BROWSER_AUDIT_CAPTURE;
+  const css = captureDirectory ? (await build({ absWorkingDir: root, entryPoints: ['src/browser.css'], bundle: true,
+    write: false })).outputFiles[0].contents : undefined;
   let entries = [saved];
   const calls = [];
   const requests = new EventEmitter();
@@ -31,7 +36,10 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
     if (request.method === 'GET') {
       if (request.url === route) {
         response.writeHead(200, { 'Content-Type': 'text/html' })
-          .end('<!doctype html><div id="app"></div><script type="module" src="/app.js"></script>');
+          .end('<!doctype html>' + (css ? '<link rel="stylesheet" href="/style.css">' : '') +
+             '<div id="app"></div><script type="module" src="/app.js"></script>');
+      } else if (request.url === '/style.css' && css) {
+        response.writeHead(200, { 'Content-Type': 'text/css' }).end(css);
       } else if (request.url === '/app.js') {
         response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(bundle.outputFiles[0].contents);
       } else response.writeHead(404).end();
@@ -57,7 +65,8 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
       calls.push({ operation, body });
       const selected = body.folder_browse.path === pickedFolder;
       result = { status: 'folders', listing: { ...(selected ? { path: pickedFolder } : {}),
-        breadcrumb: [], entries: selected ? [] : [{ name: 'Second workspace', path: pickedFolder, kind: 'folder' }],
+        breadcrumb: selected ? [{ name: windowsDrive, path: windowsDrive }, { name: 'Second workspace', path: pickedFolder }] : [],
+        entries: selected ? [] : [{ name: 'Second workspace', path: pickedFolder, kind: 'folder' }],
         truncated: false, marks_complete: true } };
     }
     if (operation === 'service.health') result = { observation: { instance: '11'.repeat(16) } };
@@ -137,6 +146,15 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
   const choice = 'document.querySelector(' + JSON.stringify('.folders button[title="' + pickedFolder + '"]') + ')';
   await browser.observed(choice + ' && !' + choice + '.disabled');
   await browser.evaluate(choice + '.click()');
+  await browser.observed(button('Use this folder') + '?.disabled === false');
+  assert.equal(await browser.evaluate('document.querySelector(".picker .crumbs button").textContent'), 'C:');
+  assert.equal(await browser.evaluate('document.querySelector(".picker p strong[title]").textContent'), 'Second workspace');
+  assert.equal(await browser.evaluate('document.querySelector(".picker p strong[title]").title'), pickedFolder);
+  if (captureDirectory) {
+    t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, {
+      origin: new URL(url).origin, directory: captureDirectory, scene: 'browser-audit-folder-chooser',
+    }) }));
+  }
   await click('Use this folder');
   assert.equal(await browser.evaluate(path + '.value'), pickedFolder);
   await browser.evaluate(toggler(indexIds[1]) + '.click()');

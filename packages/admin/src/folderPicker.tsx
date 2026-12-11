@@ -273,6 +273,10 @@ export function FolderPicker(props: {
   const cleanNew = newName.trim();
   const newValid = cleanNew === '' || validFolderName(cleanNew);
   const selected = here === null ? null : cleanNew !== '' && newValid ? joinPath(here, cleanNew) : here;
+  const selectedPath = selected === null ? undefined : readableFolderPath(selected);
+  const selectedName = selectedPath === undefined ? undefined : folderLabels([selectedPath,
+    ...[...starts, ...(listing?.breadcrumb ?? []), ...(listing?.entries ?? [])].map(entry => readableFolderPath(entry.path)),
+  ]).get(selectedPath);
 
   return (
     <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="folder-picker-title" onKeyDown={onKeyDown} ref={dialog}>
@@ -320,7 +324,7 @@ export function FolderPicker(props: {
               <span key={crumb.path}>
                 {index > 0 ? ' › ' : ''}
                 <button type="button" class="link" disabled={busy} onClick={() => void open(crumb.path)}>
-                  {crumb.name}
+                  {/^([A-Z]:)[\\/]*$/i.exec(readableFolderPath(crumb.path))?.[1] ?? crumb.name}
                 </button>
               </span>
             ))}
@@ -389,7 +393,7 @@ export function FolderPicker(props: {
           </label>
         ) : null}
         <p>
-          Selected: <code>{selected ?? 'choose a folder'}</code>
+          Selected: <strong title={selectedPath}>{selectedName ?? 'choose a folder'}</strong>
         </p>
         <div class="actions">
           <button type="button" class="secondary" onClick={props.onClose}>
