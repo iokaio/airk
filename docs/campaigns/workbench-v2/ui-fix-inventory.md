@@ -146,6 +146,14 @@ These failed:
 
 **Owner decisions on 11 Dec:** the significant layout changes are approved. The pre-existing test failures ship as known risks, listed in [docs/roadmap/ui-known-issues.md](../../roadmap/ui-known-issues.md). Removing the bridge pages is roadmap work after 1.9, in [docs/roadmap/cleanup.md](../../roadmap/cleanup.md). The UI list is done.
 
+## Found on the installed 1.8.231
+
+| Finding | Effect | Status |
+| --- | --- | --- |
+| VS Code Workbench search kept 'Searching' for 65.7 s, although the native reply arrived in about 9.6 s. The editor made 25 title and outline reads one after another before clearing the busy state. | Searches feel broken in VS Code. | Fix in progress on fix/workbench-search-latency; manual checklist item 16a. |
+| The signed uninstaller exits 1: the custody check in `setup_role/inno.rs` admits only the DAT and EXE pair, but Inno also writes `unins000.msg`. 1.8.229 failed the same way. | Uninstall leaves its registration and PATH entry behind. | Release blocker; fix in progress on fix/inno-msg. The owner machine was recovered by moving the leftovers to a backup. |
+| Scoring on the installed service, 24 munarium queries: scoring adds a median of 2.27 s, p90 2.98 s and a maximum of 4.34 s per search; 217 of 217 pairs were scored with no budget hits. | Within the 6 s and 12 s limits (decision 96). | Measured. The full report comes with the installed-suite results. |
+
 ## Deferred, with owner approval
 
 | Item | Reason | Owner |
