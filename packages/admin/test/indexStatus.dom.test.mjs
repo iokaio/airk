@@ -174,7 +174,7 @@ test('a previous-engine index starts one replacement only after its named rebuil
     await openStatus(browser, READY, 'ready-index');
     await browser.observed("[...document.querySelectorAll('button')].some(button => button.textContent === 'Settings')");
     await clickButton(browser, 'Settings');
-    await clickButton(browser, 'Review update the index');
+    await clickButton(browser, 'Update the index\u2026');
     assert.equal(queued.length, 1);
     await clickButton(browser, 'Update the index');
     await browser.observed("document.querySelector('section .airk-technical-details') !== null");
