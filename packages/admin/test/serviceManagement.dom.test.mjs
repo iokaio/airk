@@ -149,6 +149,7 @@ test('browser Service and recovery keeps the original Stop or Restart with its f
       ['logs', 'Check recent service logs', 'browser-logs'],
       ['usage', 'Show usage', 'browser-usage'],
       ['agents', 'Agent connections', 'browser-agents'],
+      ['agents#agents?view=workspaces', 'Saved folder defaults', 'browser-workspace-saved-defaults'],
       ['records', 'Conversation records', 'browser-records'],
       ['scoring', 'Local scoring is ready', 'browser-scoring'],
       ['storage', 'Storage inventory', 'browser-storage'],
@@ -165,15 +166,20 @@ test('browser Service and recovery keeps the original Stop or Restart with its f
         await contains('C:/Fixture AIRK storage');
       }
       if (view === 'records') assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes("Access by other local programs")'), false);
-      if (view === 'activity') {
-        assert.equal(await browser.evaluate('document.querySelectorAll("[aria-label=\\\"Jobs and logs views\\\"]").length'), 1);
+      if (view.startsWith('agents#')) {
+        await contains('Edit ' + folder);
+        assert.equal(await browser.evaluate('document.querySelector("nav [aria-current=page]").textContent.trim()'), 'Workspace switching');
       }
       await capture(scene);
-      if (view === 'agents') {
-        await contains('Saved folder defaults');
-        await click('Check again', '#workspace-defaults-heading ~ button');
-        await contains('Edit ' + folder);
-        await capture('browser-workspace-saved-defaults');
+      if (view === 'activity') {
+        const tabs = '[aria-label="Jobs and logs views"]';
+        assert.equal(await browser.evaluate('document.querySelectorAll(' + JSON.stringify(tabs) + ').length'), 1);
+        await click('Events');
+        await contains('1 event shown');
+        await capture('browser-jobs-events');
+        await click('Requests');
+        await contains('No requests are waiting.');
+        await capture('browser-jobs-requests');
       }
     }
   }
@@ -200,6 +206,10 @@ test('browser Service and recovery keeps the original Stop or Restart with its f
       + '; field.dispatchEvent(new Event("input", { bubbles: true })); })()');
     await click(action === 'stop' ? 'Stop AIRK Service' : 'Stop for restart', 'main form.confirm button');
     await contains(notice);
+    if (parity && state === 'unavailable') {
+      await contains('Last seen running');
+      assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes("The service is running")'), false);
+    }
     assert.deepEqual(calls[previous + 1], { operation: 'service.' + action, body: { prepared: preparation } });
     assert.equal(await browser.evaluate(button('Review restart') + '.disabled'), state !== 'refused');
     await capture('browser-service-' + action + '-' + state);
