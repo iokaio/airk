@@ -751,7 +751,17 @@ impl ServiceManager {
 
     fn require_legacy_domain(&self) -> Result<()> {
         if self.platform == Platform::Macos && self.legacy_review {
-            checked(&self.launchctl(&["print", &self.domain()]))?;
+            // Ask about this one label. A whole GUI domain listing exceeds the
+            // native command output bound on an ordinary Mac.
+            let output = execute(&self.launchctl(&["print", &self.target()]))?;
+            ensure!(
+                matches!(
+                    mac_label(&self.id, output.success, &output.text),
+                    MacLabel::Present | MacLabel::Absent
+                ),
+                "service manager command failed: {}",
+                output.text
+            );
         }
         Ok(())
     }
@@ -1320,6 +1330,30 @@ fn windows_path(value: &str) -> String {
         .map(|rest| format!(r"\\{rest}"))
         .unwrap_or_else(|| value.trim_start_matches(r"\\?\").into())
 }
+/// What one `launchctl print gui/<uid>/<label>` reply says. launchd names a
+/// missing service only inside a domain it found, so the label query also
+/// answers whether the GUI domain exists. No caller lists the whole domain,
+/// whose output exceeds the native command bound on an ordinary Mac.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MacLabel {
+    Present,
+    Absent,
+    DomainMissing,
+    Unknown,
+}
+
+pub(crate) fn mac_label(label: &str, success: bool, text: &str) -> MacLabel {
+    if success {
+        MacLabel::Present
+    } else if text.contains(&format!("Could not find service \"{label}\"")) {
+        MacLabel::Absent
+    } else if text.contains("Could not find domain") {
+        MacLabel::DomainMissing
+    } else {
+        MacLabel::Unknown
+    }
+}
+
 fn checked(invocation: &Invocation) -> Result<()> {
     let output = execute(invocation)?;
     ensure!(
@@ -2005,6 +2039,42 @@ mod tests {
         assert!(!service.owns_restart()?);
         Ok(())
     }
+    #[test]
+    fn mac_label_query_answers_domain_and_job_without_a_domain_listing() {
+        let label = "io.iokaio.airk.service.stable";
+        // Replies recorded on macOS 26.5 for a present label, a missing label
+        // and a missing GUI domain.
+        assert_eq!(
+            mac_label(
+                label,
+                true,
+                "gui/501/io.iokaio.airk.service.stable = {\n}\n"
+            ),
+            MacLabel::Present
+        );
+        assert_eq!(
+            mac_label(
+                label,
+                false,
+                "Bad request.\nCould not find service \"io.iokaio.airk.service.stable\" in domain for user gui: 501\n"
+            ),
+            MacLabel::Absent
+        );
+        assert_eq!(
+            mac_label(
+                label,
+                false,
+                "Bad request.\nCould not find domain for user gui: 99999\n"
+            ),
+            MacLabel::DomainMissing
+        );
+        // An oversized or otherwise failed command never becomes an absence.
+        assert_eq!(
+            mac_label(label, false, "manager output exceeds 64 KiB"),
+            MacLabel::Unknown
+        );
+    }
+
     #[test]
     fn legacy_mac_job_requires_exact_user_label_origin_program_and_all_arguments() -> Result<()> {
         let root = airk_host::test_support::tempdir()?;

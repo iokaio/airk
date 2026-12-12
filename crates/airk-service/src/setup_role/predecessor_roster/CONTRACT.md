@@ -26,6 +26,11 @@ pins and bounded direct names; Unix names/read handles stay descriptor-relative.
 Shell reads are bounded by the existing 128-KiB native configuration limit and
 report only marker presence and location, never profile contents. Native command
 input/output/deadline bounds remain those of `airk-process::bounded_command`.
+On macOS the roster asks launchd about each candidate label: both channel
+labels and every old identifier that has a LaunchAgent definition in the
+roster. It never lists the whole GUI domain, whose output exceeds that bound on
+an ordinary Mac (12 December 2026). A missing domain, an oversized reply or any
+other failed query stays `discovery_unknown`.
 
 Core's existing 256-Leftover bound is unchanged. Bounded merging prioritizes known
 restart risks and retains an explicit conservative omission marker at the known

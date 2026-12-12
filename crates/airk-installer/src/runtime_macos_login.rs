@@ -199,26 +199,21 @@ fn job_pid(text: &str) -> Result<Option<u32>> {
 #[cfg(target_os = "macos")]
 fn observe_job(main: &Path, channel: RuntimeChannel, entry: &str) -> Result<Option<String>> {
     let domain = format!("gui/{}", crate::local_ipc::current_user()?);
-    let (domain_available, _) = airk_host::native_command::execute_native_observation(
-        Path::new("/bin/launchctl"),
-        &["print", &domain],
-    )?;
-    ensure!(
-        domain_available,
-        "Mac GUI user domain is unavailable; use the explicit direct foreground workflow"
-    );
     let label = format!("io.iokaio.airk.service.{}", channel_name(channel));
     let target = format!("{domain}/{label}");
+    // One label query answers both questions. The whole GUI domain listing
+    // exceeds the native command output bound on an ordinary Mac.
     let (present, text) = airk_host::native_command::execute_native_observation(
         Path::new("/bin/launchctl"),
         &["print", &target],
     )?;
-    if !present {
-        ensure!(
-            text.contains(&format!("Could not find service \"{label}\"")),
-            "Mac job absence could not be proven"
-        );
-        return Ok(None);
+    match crate::service_manager::mac_label(&label, present, &text) {
+        crate::service_manager::MacLabel::Present => {}
+        crate::service_manager::MacLabel::Absent => return Ok(None),
+        crate::service_manager::MacLabel::DomainMissing => {
+            bail!("Mac GUI user domain is unavailable; use the explicit direct foreground workflow")
+        }
+        crate::service_manager::MacLabel::Unknown => bail!("Mac job absence could not be proven"),
     }
     let plist = bundle(main)?
         .join("Contents/Library/LaunchAgents")

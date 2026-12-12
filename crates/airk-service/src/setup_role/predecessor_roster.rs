@@ -618,13 +618,13 @@ fn native_os(roster: &mut Roster) {
     }
     #[cfg(target_os = "macos")]
     {
-        if let Ok(home) = airk_host::user_paths::home() {
-            roster.directory(
-                &home.join("Library/LaunchAgents"),
-                "old LaunchAgent definition",
-                true,
-                |name| old_id(name) || name.starts_with("io.iokaio.airk.service."),
-            );
+        let agents = airk_host::user_paths::home()
+            .map(|home| home.join("Library/LaunchAgents"))
+            .unwrap_or_default();
+        if !agents.as_os_str().is_empty() {
+            roster.directory(&agents, "old LaunchAgent definition", true, |name| {
+                old_id(name) || name.starts_with("io.iokaio.airk.service.")
+            });
         }
         let uid = match airk_ipc::endpoint::current_user() {
             Ok(uid) => uid,
@@ -663,17 +663,15 @@ fn native_os(roster: &mut Roster) {
                 ));
             }
         }
-        match airk_host::native_command::execute(&airk_host::native_command::Invocation::new(
-            "/bin/launchctl",
-            &["print", &domain],
-        )) {
-            Ok(output) if output.success => mac_observations(roster, &output.text, &current),
-            _ => roster.failed(
-                "launchd AIRK registrations",
-                "native GUI-domain observation unavailable",
-                true,
-            ),
-        }
+        let labels = mac_candidate_labels(&roster.items, &agents);
+        mac_label_observations(roster, &domain, &labels, &current, |target| {
+            airk_host::native_command::execute(&airk_host::native_command::Invocation::new(
+                "/bin/launchctl",
+                &["print", target],
+            ))
+            .ok()
+            .map(|output| (output.success, output.text))
+        });
     }
 }
 
@@ -718,19 +716,58 @@ fn process_path(roster: &mut Roster) {
     }
 }
 
+/// The AIRK launchd labels worth one query each: both fixed channel labels and
+/// every old identifier that still has a LaunchAgent definition in the roster.
 #[cfg(any(target_os = "macos", test))]
-fn mac_observations(roster: &mut Roster, output: &str, current: &BTreeSet<String>) {
-    let mut names = BTreeSet::new();
-    for token in output.split_whitespace() {
-        let token = token.trim_matches(['"', '\'', ',', ';', '{', '}', '=']);
-        if (old_id(token) || token.starts_with("io.iokaio.airk.service."))
-            && !current.contains(token)
-        {
-            names.insert(token);
+fn mac_candidate_labels(items: &[Leftover], agents: &Path) -> BTreeSet<String> {
+    let mut labels = BTreeSet::from([
+        "io.iokaio.airk.service.stable".to_owned(),
+        "io.iokaio.airk.service.preview".to_owned(),
+    ]);
+    if agents.as_os_str().is_empty() {
+        return labels;
+    }
+    for item in items {
+        let Some(name) = Path::new(&item.item)
+            .strip_prefix(agents)
+            .ok()
+            .and_then(Path::to_str)
+        else {
+            continue;
+        };
+        let label = name.strip_suffix(".plist").unwrap_or(name);
+        if old_id(label) || label.starts_with("io.iokaio.airk.service.") {
+            labels.insert(label.to_owned());
         }
     }
-    for name in names {
-        roster.add(name,"unproven_preserved","GUI-domain launchd candidate; retain original login receipt; U72 permits only its verified native unregister owner",true);
+    labels
+}
+
+/// One bounded query per AIRK label. A whole GUI domain listing exceeds the
+/// native command output bound on an ordinary Mac, so it is never requested.
+/// launchd names a missing service only inside a domain it found.
+#[cfg(any(target_os = "macos", test))]
+fn mac_label_observations(
+    roster: &mut Roster,
+    domain: &str,
+    labels: &BTreeSet<String>,
+    current: &BTreeSet<String>,
+    observe: impl Fn(&str) -> Option<(bool, String)>,
+) {
+    for label in labels.iter().filter(|label| !current.contains(*label)) {
+        match observe(&format!("{domain}/{label}")) {
+            Some((true, _)) => roster.add(label,"unproven_preserved","GUI-domain launchd candidate; retain original login receipt; U72 permits only its verified native unregister owner",true),
+            Some((false, text))
+                if text.contains(&format!("Could not find service \"{label}\"")) => {}
+            _ => {
+                roster.failed(
+                    "launchd AIRK registrations",
+                    "native GUI-domain observation unavailable",
+                    true,
+                );
+                return;
+            }
+        }
     }
 }
 

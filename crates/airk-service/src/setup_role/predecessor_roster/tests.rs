@@ -67,20 +67,77 @@ fn predecessor_orphan_os_custom_executable_locations_are_disclosed_without_execu
 fn predecessor_orphan_mac_gui_candidates_preserve_orphans_and_exclude_only_verified_current_labels()
 {
     let current = BTreeSet::from(["io.iokaio.airk.service.stable".to_owned()]);
+    let agents = Path::new("/Users/fiction/Library/LaunchAgents");
     let mut report = roster(Path::new("receipt"));
-    mac_observations(
-        &mut report,
-        "services = {\n io.iokaio.airk.service.stable = {\n }\n io.iokaio.airk.service.preview = {\n }\n airk-11111111111111111111111111111111 = {\n }\n}",
-        &current,
+    report.add(
+        agents
+            .join("airk-11111111111111111111111111111111.plist")
+            .display()
+            .to_string(),
+        "unproven_preserved",
+        "old LaunchAgent definition",
+        true,
+    );
+    let labels = mac_candidate_labels(&report.items, agents);
+    assert_eq!(
+        labels.iter().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "airk-11111111111111111111111111111111",
+            "io.iokaio.airk.service.preview",
+            "io.iokaio.airk.service.stable",
+        ]
+    );
+    let asked = std::cell::RefCell::new(Vec::new());
+    mac_label_observations(&mut report, "gui/501", &labels, &current, |target| {
+        asked.borrow_mut().push(target.to_owned());
+        // A whole-domain listing is larger than the 64 KiB command bound on an
+        // ordinary Mac. Only a label query receives a reply here.
+        assert_ne!(target, "gui/501", "the whole GUI domain was requested");
+        Some(if target.ends_with("io.iokaio.airk.service.preview") {
+            (
+                false,
+                "Bad request.\nCould not find service \"io.iokaio.airk.service.preview\" in domain for user gui: 501\n".into(),
+            )
+        } else {
+            (true, format!("{target} = {{\n}}\n"))
+        })
+    });
+    assert_eq!(
+        *asked.borrow(),
+        [
+            "gui/501/airk-11111111111111111111111111111111",
+            "gui/501/io.iokaio.airk.service.preview",
+        ],
+        "one query per candidate label, and none for the verified current label"
     );
     assert_eq!(report.items.len(), 2);
     assert!(report.items.iter().all(|item| item.restarts_old_service));
     assert!(
+        report
+            .items
+            .iter()
+            .any(|item| item.item == "airk-11111111111111111111111111111111")
+    );
+    assert!(
         !report
             .items
             .iter()
-            .any(|item| item.item == "io.iokaio.airk.service.stable")
+            .any(|item| item.item.starts_with("io.iokaio.airk.service."))
     );
+
+    // A missing domain, an oversized reply or any other failure stays unknown.
+    let mut unknown = roster(Path::new("receipt"));
+    mac_label_observations(&mut unknown, "gui/99999", &labels, &current, |_| {
+        Some((
+            false,
+            "Bad request.\nCould not find domain for user gui: 99999\n".into(),
+        ))
+    });
+    assert_eq!(unknown.items.len(), 1);
+    assert!(unknown.items[0].reason.starts_with("discovery_unknown:"));
+    let mut refused = roster(Path::new("receipt"));
+    mac_label_observations(&mut refused, "gui/501", &labels, &current, |_| None);
+    assert!(refused.items[0].reason.starts_with("discovery_unknown:"));
 }
 
 #[test]
