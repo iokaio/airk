@@ -239,6 +239,7 @@ COPY packages/contracts-gen/vector_engine.schema.json ./packages/contracts-gen/v
 COPY packages/contracts-gen/i3.schema.json ./packages/contracts-gen/i3.schema.json
 COPY packages/vscode/src/generated/i2.schema.json ./packages/vscode/src/generated/i2.schema.json
 COPY scripts/check-container.py ./scripts/check-container.py
+COPY scripts/test_time.py ./scripts/test_time.py
 COPY scripts/check-macos-direct-runtime.py ./scripts/check-macos-direct-runtime.py
 COPY scripts/check-managed-runtime.py ./scripts/check-managed-runtime.py
 COPY scripts/check-runtime-activation.py ./scripts/check-runtime-activation.py
@@ -468,6 +469,7 @@ RUN python3 scripts/build-admin-assets.py --output /build/artifacts/admin/admin-
 
 FROM source AS test
 ARG AIRK_QUALIFICATION=false
+ARG AIRK_TEST_TIME_SCALE=1
 RUN rustup show active-toolchain \
     && useradd --create-home --uid 10001 airkbuild \
     && chown -R airkbuild:airkbuild /build /usr/local/cargo /usr/local/rustup

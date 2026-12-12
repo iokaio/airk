@@ -162,7 +162,7 @@ def native_body(scope, tool, arguments):
         path = Path(__file__).parents[2] / "examples/workspaces" / scope["collection"] / "README.md"
         result["hits"] = [{"citation": {"path": "README.md", "content_hash": hashlib.sha256(path.read_bytes()).hexdigest()}, "text": "authenticate"}] if matches else []
     else:
-        result.update({"index_state": "available", "files": 2})
+        result.update({"index_state": "available", "files": 2, "discovery_readiness": {"state": "ready"}})
     ranking = [{"index_id": selected["index_ids"][0], "origin": {"index_id": selected["index_ids"][0], "source_root_id": scope["source_id"],
         "project_ids": selected["project_ids"], "source_relative_path": "README.md", "publication_ref": {"member": 0}}}] if tool == "airk_search" and matches else []
     return delivered({"schema": "airk.combined-read/1", "selection": selection, "members": [{"index_id": selected["index_ids"][0],
@@ -285,7 +285,54 @@ class ContainerCheckTests(unittest.TestCase):
         rejected = {**envelope({"message": "untyped read refusal"}), "isError": True}
         self.whole_smoke(True, split=True, rejected=rejected)
 
-    def whole_smoke(self, modern, split=False, *, rejected=None):
+    def test_current_split_smoke_reports_and_rejects_permanent_scoped_refusal(self):
+        rejected = {**envelope({"error": {"schema": 1, "code": "scoped_read_unavailable",
+                                         "retryable": False}}), "isError": True}
+        self.whole_smoke(True, split=True, rejected=rejected, reject_tool="airk_query_scope")
+
+    def test_project_readiness_polls_only_documented_pending_observations(self):
+        scope = smoke.reviewed_fixture(NativeCatalog(), "project-a", open_read=True)
+        waiting = {"index_state": "unknown", "publication": None, "files": None, "chunks": None,
+                   "requested_scope": {"confirmed": False},
+                   "index_error": {"code": "memory_budget", "stage": "setup", "retryable": True}}
+        available = {"index_state": "available", "collection": "project-a",
+                     "read_scope": {"source": "named", "index_ids": scope["selection"]["index_ids"]},
+                     "publication": {"token": "airk-r1:" + "a" * 32 + ":1:" + "b" * 64}}
+        pending = {**available, "discovery_readiness": {"state": "pending"}}
+        ready = {**available, "discovery_readiness": {"state": "ready"}}
+        read = MagicMock(side_effect=[waiting, pending, ready])
+        with patch.object(smoke.time, "sleep") as wait:
+            smoke.wait_project_ready(read, scope, smoke.time.monotonic() + 3)
+            self.assertEqual(read.call_count, 3)
+            self.assertEqual(wait.call_count, 2)
+        for refused in (
+            {**waiting, "index_error": {"code": "memory_budget", "stage": "setup", "retryable": False}},
+            {**available, "discovery_readiness": {"state": "failed"}},
+        ):
+            read = MagicMock(return_value=refused)
+            with self.subTest(refused=refused), self.assertRaises(AssertionError):
+                smoke.wait_project_ready(read, scope, smoke.time.monotonic() + 3)
+            read.assert_called_once()
+
+    def test_named_query_scope_arguments_select_the_set_on_http_reads(self):
+        scope = smoke.reviewed_fixture(NativeCatalog(), "project-a", open_read=True)
+        for tool, arguments in smoke.evidence_requests(scope):
+            scoped = smoke.named_read_arguments(scope, tool, arguments)
+            key = "index_set_ids" if tool == "airk_query_scope" else "index_ids"
+            selected = "project_ids" if tool == "airk_query_scope" else "index_ids"
+            self.assertEqual(scoped, {**arguments, key: scope["selection"][selected]})
+
+    def test_test_time_scale_defaults_multiplies_and_rejects_invalid_values(self):
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(smoke.test_time.scaled_wait(60), 60)
+        with patch.dict("os.environ", {"AIRK_TEST_TIME_SCALE": "4"}):
+            self.assertEqual(smoke.test_time.scaled_wait(60), 240)
+        for value in ("", "0", "-1", "+1", " 4", "1.5", "04", "4294967296"):
+            with self.subTest(value=value), patch.dict("os.environ", {"AIRK_TEST_TIME_SCALE": value}), \
+                 self.assertRaises(ValueError):
+                smoke.test_time.scaled_wait(60)
+
+    def whole_smoke(self, modern, split=False, *, rejected=None, reject_tool="airk_symbols"):
         native = NativeCatalog()
         running = False
         volume_removed = False
@@ -294,7 +341,9 @@ class ContainerCheckTests(unittest.TestCase):
         job_inputs = {}
         observed_mcp = []
         selection_inputs = {}
-        def docker(*args, check=True, timeout=60):
+        readiness_seen = set()
+        native_diagnostics = []
+        def docker(*args, check=True, timeout=60, input=None):
             nonlocal running, volume_removed, starts, token
             self.assertGreater(timeout, 0); self.assertLessEqual(timeout, 60)
             output = ""
@@ -306,11 +355,28 @@ class ContainerCheckTests(unittest.TestCase):
                 self.assertFalse(running, "Container must release the volume first"); volume_removed = True
             elif args[0] == "run":
                 self.assertFalse(running); running = True; starts += 1
+                readiness_seen.clear()
                 self.assertIn("--read-only", args); self.assertIn("none", args); self.assertIn("ALL", args)
             elif args[0] == "stop":
                 self.assertEqual(args[1], "owned-id")
             elif args[0] == "rm":
                 self.assertEqual(args[-1], "owned-id"); running = False
+            elif args[:2] == ("inspect", "--format"):
+                output = "true 0"
+            elif args[0] == "logs":
+                output = "container output"
+            elif args[:5] == ("exec", "-i", "owned-id", "airk", "service"):
+                self.assertEqual(timeout, 5)
+                request = json.loads(input)
+                if request == "resources":
+                    native_diagnostics.append("resources")
+                    output = '{"status":"resources","observation":{"resident_workers":2,"waiting_projects":0}}'
+                else:
+                    self.assertEqual(request, {"workers": {"projects": [
+                        scope["registration"]["binding"] for scope in native.scopes.values()
+                    ]}})
+                    native_diagnostics.append("workers")
+                    output = '{"status":"workers","observations":[]}'
             elif args[0] == "inspect":
                 output = json.dumps([{"Id":"owned-id","Config":{"Labels":{"io.airk.fixture":token},"User":"10001:10001"},
                     "HostConfig":{"NetworkMode":"none","ReadonlyRootfs":True,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"]},
@@ -349,6 +415,11 @@ class ContainerCheckTests(unittest.TestCase):
                         "endpoint":{"service_instance":"44"*16,"user":"10001","executable_sha256":"55"*32,"namespace":native.namespace}})
                 elif command[:2] == ("service", "health"):
                     output = "{}"
+                elif command[:2] in (("service", "logs"), ("service", "status")):
+                    self.assertEqual(args[1], "owned-id")
+                    self.assertEqual(timeout, 5)
+                    native_diagnostics.append(command[1])
+                    output = "native " + command[1]
                 elif command[:2] == ("runtime", "prepare-client"):
                     output = json.dumps({"launcher":"/data/install/airk-launcher","service_lifecycle_changed":False})
                 elif command[:2] == ("runtime", "inspect"):
@@ -366,23 +437,37 @@ class ContainerCheckTests(unittest.TestCase):
                     if tail == ("tools", "list", "--json"):
                         output = json.dumps({"tools":tool_catalog(smoke.clients.TOOLS)})
                     elif tail[:2] == ("tools", "call"):
-                        index = tail[tail.index("--index")+1]
-                        record = next(scope for scope in native.scopes.values() if scope["index"] == index)
                         arguments = json.loads(tail[tail.index("--args")+1])
+                        if tail[2] == "airk_query_scope":
+                            self.assertNotIn("--index", tail)
+                            project = tail[tail.index("--set")+1]
+                            record = next(scope for scope in native.scopes.values() if scope["project"] == project)
+                            if "project_id" in arguments:
+                                self.assertEqual(arguments["project_id"], project)
+                            index = record["index"]
+                        else:
+                            self.assertNotIn("--set", tail)
+                            index = tail[tail.index("--index")+1]
+                            record = next(scope for scope in native.scopes.values() if scope["index"] == index)
                         collection = record["registration"]["collection"]
-                        if rejected is not None and tail[2] == "airk_symbols":
+                        if tail[2] == "airk_status":
+                            readiness_seen.add(collection)
+                        else:
+                            self.assertIn(collection, readiness_seen)
+                        if rejected is not None and tail[2] == reject_tool and arguments.get("view") != "projects":
                             return subprocess.CompletedProcess(args, 1, json.dumps(rejected), "")
                         value = {"collection":collection, "read_scope":{"source":"named", "index_ids":[index]},
                             "publication":{"token":"airk-r1:"+"a"*32+":1:"+"b"*64, "collection":collection}}
                         if tail[2] == "airk_query_scope":
-                            value.update(schema="airk.query-scope/1",mode="selection",view=arguments["view"])
+                            value.update(schema="airk.query-scope/1", mode="frozen_single_index",
+                                         observed_selection={"project_ids": [project], "index_ids": [index]})
                         elif tail[2] == "airk_symbols":
                             value["items"] = [{"name":"authenticate"}] if collection == "project-a" else []
                         elif tail[2] == "airk_search":
                             original = Path(__file__).parents[2] / "examples/workspaces" / collection / "README.md"
                             value["hits"] = [{"citation":{"path":"README.md", "content_hash":hashlib.sha256(original.read_bytes()).hexdigest()},"text":"authenticate"}] if collection == "project-a" else []
                         else:
-                            value.update(index_state="available",files=2)
+                            value.update(index_state="available", files=2, discovery_readiness={"state": "ready"})
                         output = json.dumps(envelope(value))
                     elif tail == ("collections", "remove", "project-b"):
                         self.assertFalse(check); return subprocess.CompletedProcess(args,2,"","retired writer")
@@ -441,14 +526,17 @@ class ContainerCheckTests(unittest.TestCase):
             report = Path(folder)/"report.json"
             with patch.object(smoke,"docker",side_effect=docker), patch.object(smoke.subprocess,"run",side_effect=metadata), \
                  patch.object(smoke,"check_stdio",side_effect=mcp) as stdio, patch.object(smoke,"check_http",side_effect=http_reads) as http, patch("sys.argv",["check-container.py","--report",str(report)]), \
-                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as diagnostics:
                 if rejected is not None:
                     with self.assertRaisesRegex(AssertionError, "Container read failed without typed rejection") as error:
                         smoke.main()
-                    self.assertIn("project-a/airk_symbols (exit 1)", str(error.exception))
+                    self.assertIn(f"project-a/{reject_tool} (exit 1)", str(error.exception))
                     self.assertIn(json.dumps(rejected), str(error.exception))
                     stdio.assert_not_called()
                     http.assert_not_called()
+                    self.assertEqual(native_diagnostics, ["logs", "status", "resources", "workers"])
+                    for expected in ("native logs", "native status", '"resident_workers":2', '"status":"workers"'):
+                        self.assertIn(expected, diagnostics.getvalue())
                 else:
                     smoke.main()
                     if modern:
@@ -480,7 +568,7 @@ class ContainerCheckTests(unittest.TestCase):
         events = []
         error = subprocess.CalledProcessError(1, ["docker", "exec"])
 
-        def docker(*args, check=True, timeout=60):
+        def docker(*args, check=True, timeout=60, input=None):
             nonlocal token
             output = ""
             if args[:2] == ("volume", "create"):

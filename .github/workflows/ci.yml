@@ -34,6 +34,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 env:
+  AIRK_TEST_TIME_SCALE: '4'
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: '2'
   CARGO_INCREMENTAL: '0'
@@ -554,6 +555,7 @@ jobs:
           target: smoke
           build-args: |
             AIRK_QUALIFICATION=${{ inputs.qualification && 'true' || 'false' }}
+            AIRK_TEST_TIME_SCALE=${{ env.AIRK_TEST_TIME_SCALE }}
           load: true
           tags: airk:dev
           cache-from: ${{ !inputs.fresh_build && format('type=gha,scope=airk-container-v2-{0}', steps.model-inputs.outputs.digest) || '' }}
@@ -561,7 +563,7 @@ jobs:
       - name: One-container collection smoke test
         run: python scripts/check-container.py --image airk:dev
       - name: Export container phase and test timings
-        run: docker buildx build --build-arg AIRK_QUALIFICATION=${{ inputs.qualification && 'true' || 'false' }} --target report --output type=local,dest=artifacts/container-ci .
+        run: docker buildx build --build-arg AIRK_QUALIFICATION=${{ inputs.qualification && 'true' || 'false' }} --build-arg AIRK_TEST_TIME_SCALE=${{ env.AIRK_TEST_TIME_SCALE }} --target report --output type=local,dest=artifacts/container-ci .
       - name: Summarize container measurements
         run: python scripts/ci-metrics.py summary --file artifacts/container-ci/timings.jsonl --junit artifacts/container-ci/junit.xml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

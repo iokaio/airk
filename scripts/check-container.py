@@ -21,6 +21,9 @@ spec.loader.exec_module(clients)
 spec = importlib.util.spec_from_file_location("combined_evidence", Path(__file__).with_name("combined_evidence.py"))
 combined = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(combined)
+spec = importlib.util.spec_from_file_location("test_time", Path(__file__).with_name("test_time.py"))
+test_time = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(test_time)
 
 
 def identifier(value, prefix="", length=32):
@@ -212,8 +215,11 @@ def query_scope(value, scope, view):
     if scope.get("open_read"):
         assert value["schema"] == "airk.query-scope/1", value
         assert value.get("read_scope") == {"source": "named", "index_ids": scope["selection"]["index_ids"]}, value
-        # Open one-index reads expose the canonical selection observation;
-        # reviewed-grant discovery is separately retained predecessor coverage.
+        assert value["mode"] == "frozen_single_index", value
+        assert value["observed_selection"] == {
+            "project_ids": scope["selection"]["project_ids"],
+            "index_ids": scope["selection"]["index_ids"],
+        }, value
         return value
     assert value["schema"] == "airk.query-scope/1" and value["mode"] == "reviewed_grant" and value["view"] == view, value
     selected = selected_scope(value, scope)
@@ -281,8 +287,8 @@ def logical_result(raw, scope, refused=False):
     return parity_value(logical)
 
 
-def docker(*args, check=True, timeout=60):
-    result = subprocess.run(["docker", *args], check=False, text=True,
+def docker(*args, check=True, timeout=60, input=None):
+    result = subprocess.run(["docker", *args], check=False, text=True, input=input,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     if check and result.returncode:
         print(result.stderr[-4096:], file=sys.stderr, flush=True)
@@ -360,8 +366,8 @@ def owned_container(name, token, *, timeout=60):
     return container["Id"]
 
 
-def report_container_failure(name, token):
-    """Collect a short tail from the verified public fixture before cleanup."""
+def report_container_failure(name, token, control=None, projects=()):
+    """Collect bounded diagnostics from the verified public fixture before cleanup."""
     try:
         identity = owned_container(name, token, timeout=5)
     except Exception:
@@ -382,14 +388,29 @@ def report_container_failure(name, token):
         pass
     print(f"Container state ({state}).", file=sys.stderr, flush=True)
 
+    diagnostic_tail("Container log tail", token, "logs", "--tail", "24", identity)
+    if control is None:
+        return
+    service = ("exec", identity, "airk", "service")
+    diagnostic_tail("AIRK service log tail", token, *service, "logs", "--runtime-dir",
+                    control, "--limit", "24", "--format", "text")
+    diagnostic_tail("AIRK service status", token, *service, "status", "--runtime-dir",
+                    control, "--output", "json")
+    rpc = ("exec", "-i", identity, "airk", "service", "rpc", "--runtime-dir", control, "--stdin")
+    diagnostic_tail("AIRK resource admission", token, *rpc, input=json.dumps("resources"))
+    if projects:
+        diagnostic_tail("AIRK worker admission", token, *rpc,
+                        input=json.dumps({"workers": {"projects": projects}}))
+
+
+def diagnostic_tail(label, token, *command, input=None):
     try:
-        logs = docker("logs", "--tail", "24", identity, check=False, timeout=5)
+        result = docker(*command, check=False, timeout=5, input=input)
     except Exception:
-        print("Container logs unavailable.", file=sys.stderr, flush=True)
+        print(f"{label} unavailable.", file=sys.stderr, flush=True)
         return
-    if logs.returncode:
-        print("Container logs unavailable.", file=sys.stderr, flush=True)
-        return
+    if result.returncode:
+        print(f"{label} exited {result.returncode}.", file=sys.stderr, flush=True)
 
     # The fixture sends only public inputs and no credentials. Suppress
     # credential-bearing lines and prevent log text from issuing CI commands.
@@ -400,7 +421,7 @@ def report_container_failure(name, token):
     )
     tail = []
     remaining = 4096
-    for line in reversed((logs.stdout + "\n" + logs.stderr).splitlines()):
+    for line in reversed((result.stdout + "\n" + result.stderr).splitlines()):
         if not line:
             continue
         line = "".join(char for char in line if char.isprintable())
@@ -413,7 +434,7 @@ def report_container_failure(name, token):
         if remaining < 0:
             break
         tail.append(rendered)
-    print("Container log tail:", file=sys.stderr)
+    print(f"{label}:", file=sys.stderr)
     print("".join(reversed(tail)) or "  | (empty)\n", end="", file=sys.stderr, flush=True)
 
 
@@ -476,7 +497,8 @@ def check_mcp(exchange, notify, scope, cli_tool, catalog, records):
     for tool_name, arguments in evidence_requests(scope):
         expected = cli_tool(tool_name, arguments)
         def read(until):
-            return exchange("tools/call", {"name": tool_name.removeprefix("airk_"), "arguments": arguments}, clients.remaining(until, 60))
+            return exchange("tools/call", {"name": tool_name.removeprefix("airk_"),
+                "arguments": named_read_arguments(scope, tool_name, arguments)}, clients.remaining(until, 60))
         envelope, _ = clients.read_envelope(read, time.monotonic() + 60)
         assert envelope.get("isError") is not True, envelope
         actual = clients.tool_value(envelope)
@@ -566,7 +588,8 @@ finally:
             assert actual[tool]["inputSchema"] == expected["inputSchema"], tool
         for tool, arguments in evidence_requests(scope):
             expected = cli_tool(tool, arguments)
-            envelope = raw({"fixture_api": "read", "tool": tool.removeprefix("airk_"), "arguments": arguments})
+            envelope = raw({"fixture_api": "read", "tool": tool.removeprefix("airk_"),
+                            "arguments": named_read_arguments(scope, tool, arguments)})
             assert envelope.get("isError") is not True
             actual = clients.tool_value(envelope)
             assert logical_result(actual, scope) == logical_result(expected, scope), "CLI/JSON API full result differs: " + tool
@@ -580,6 +603,43 @@ finally:
         errors = process.stderr.read(65_537)
         records.append({"transport": "http-client-exit", "exit_code": process.returncode, "stderr": errors})
         assert len(errors) <= 65_536 and process.returncode == 0, "Owned container HTTP test client failed"
+
+
+def named_read_selector(scope, tool):
+    # Discovery names a set in its arguments. A direct index selection has
+    # whole-index authority with no membership in that set.
+    if tool == "airk_query_scope":
+        return "--set", "index_set_ids", scope["selection"]["project_ids"]
+    return "--index", "index_ids", scope["selection"]["index_ids"]
+
+
+def named_read_arguments(scope, tool, arguments):
+    if not scope.get("open_read"):
+        return arguments
+    _, key, identifiers = named_read_selector(scope, tool)
+    return {**arguments, key: identifiers}
+
+
+def wait_project_ready(read, scope, deadline):
+    while True:
+        raw = read(deadline)
+        remaining = clients.remaining(deadline, 60)
+        error = raw.get("index_error")
+        waiting_for_memory = (
+            scope.get("open_read") and raw.get("index_state") == "unknown"
+            and isinstance(error, dict) and error.get("code") == "memory_budget"
+            and error.get("stage") == "setup" and error.get("retryable") is True
+            and raw.get("requested_scope", {}).get("confirmed") is False
+            and all(key in raw and raw[key] is None for key in ("publication", "files", "chunks"))
+        )
+        if not waiting_for_memory:
+            status = member_result(raw, scope)
+            assert status["index_state"] == "available", status
+            discovery = status["discovery_readiness"]["state"]
+            if discovery == "ready":
+                return
+            assert discovery in ("pending", "partial"), status
+        time.sleep(min(0.2, remaining))
 
 
 def evidence_requests(scope):
@@ -603,6 +663,7 @@ def main():
     volume_created = False
     scopes = {}
     split = False
+    control = None
     report = args.report or Path("artifacts/container-check-" + token + ".json")
     evidence = {"schema": "airk-container-check/2", "image": args.image, "records": [], "scopes": scopes, "status": "running"}
     records = evidence["records"]
@@ -620,9 +681,11 @@ def main():
         selected = scopes[collection]["selection"]
         selected_client = ("airk", "--service-runtime-dir", control) if split else ("airk", "--service-install-dir", install)
         if split:
-            # U110 commands select their whole index per call. Tool catalog needs no scope.
-            exact = ("exec", name, *selected_client, *command_args,
-                     *(("--index", selected["index_ids"][0]) if command_args[:2] == ("tools", "call") else ()))
+            selectors = ()
+            if command_args[:2] == ("tools", "call"):
+                flag, _, identifiers = named_read_selector(scopes[collection], command_args[2])
+                selectors = (flag, identifiers[0])
+            exact = ("exec", name, *selected_client, *command_args, *selectors)
         else:
             exact = ("exec", name, *selected_client, "--combined-session", json.dumps(selected), *command_args)
         record = {"transport": "cli", "input": exact}; records.append(record)
@@ -646,12 +709,12 @@ def main():
         return clients.metadata_rpc(invoke, method, deadline)
 
     def ready():
-        deadline = time.monotonic() + 120
+        deadline = time.monotonic() + test_time.scaled_wait(120)
         while time.monotonic() < deadline:
-            location = docker("exec", name, "/usr/lib/airk/airksvc" if split else "airk", *(["__airk_role", "setup-interim"] if split else []), "runtime", "location", check=False)
+            location = docker("exec", name, "/usr/lib/airk/airksvc" if split else "airk", *(["__airk_role", "setup-interim"] if split else []), "runtime", "location", check=False, timeout=clients.remaining(deadline, 60))
             if location.returncode == 0:
                 control = json.loads(location.stdout)["user_paths"]["state"] + "/control"
-                health = docker("exec", name, "airk", "service", "health", "--runtime-dir", control, check=False)
+                health = docker("exec", name, "airk", "service", "health", "--runtime-dir", control, check=False, timeout=clients.remaining(deadline, 60))
                 if health.returncode == 0:
                     return control
             time.sleep(0.2)
@@ -659,7 +722,7 @@ def main():
 
     def wait_job(control, accepted):
         job_id = accepted["job"]["id"]
-        deadline = time.monotonic() + 180
+        deadline = time.monotonic() + test_time.scaled_wait(180)
         while time.monotonic() < deadline:
             job = rpc({"job": {"id": job_id}}, deadline)["job"]
             assert job["id"] == job_id
@@ -690,9 +753,18 @@ def main():
             assert envelope.get("isError") is not True, envelope
         return clients.tool_value(envelope)
 
+    def wait_index_ready(collection):
+        wait_project_ready(lambda until: tool(collection, "airk_status", deadline=until),
+                           scopes[collection], time.monotonic() + test_time.scaled_wait(60))
+
     def published_status(collection):
         return clients.observe_publication(lambda until: member_result(tool(collection, "airk_diagnostics", deadline=until), scopes[collection], allow_unpublished=True),
-                                           collection, scopes[collection]["registration"]["binding"], time.monotonic() + 60)
+                                           collection, scopes[collection]["registration"]["binding"],
+                                           time.monotonic() + test_time.scaled_wait(60))
+
+    def report_failure():
+        projects = [scope["registration"]["binding"] for scope in scopes.values()]
+        report_container_failure(name, token, control, projects)
 
     try:
         docker("volume", "create", "--label", f"io.airk.fixture={token}", volume)
@@ -716,6 +788,7 @@ def main():
             accepted = json.loads(indexed.stdout)
             wait_job(control, accepted)
             print(f"Indexed isolated collection {collection}.", flush=True)
+            wait_index_ready(collection)
         snapshots = {collection: catalog_snapshot(rpc, scope) for collection, scope in scopes.items()}
         statuses = {collection: published_status(collection) for collection in scopes}
         publications = {collection: status["publication"] for collection, status in statuses.items()}
@@ -799,6 +872,8 @@ def main():
         remove_owned_container(name, token)
         start()
         assert ready() == control
+        for collection in scopes:
+            wait_index_ready(collection)
         assert {collection: catalog_snapshot(rpc, scope) for collection, scope in scopes.items()} == snapshots
         assert {collection: published_status(collection)["publication"] for collection in scopes} == publications
         assertions("project-a"); assertions("project-b")
@@ -810,7 +885,7 @@ def main():
         assert published_status("project-a")["files"] == 2
     except BaseException as error:
         evidence["failure"] = {"type": type(error).__name__, "message": str(error)}
-        report_container_failure(name, token)
+        report_failure()
         raise
     finally:
         try:
@@ -825,7 +900,7 @@ def main():
         except BaseException as error:
             evidence["cleanup_failure"] = {"type": type(error).__name__, "message": str(error)}
             if not evidence.get("failure"):
-                report_container_failure(name, token)
+                report_failure()
             raise
         finally:
             evidence["status"] = "failed" if evidence.get("failure") or evidence.get("cleanup_failure") else "passed"

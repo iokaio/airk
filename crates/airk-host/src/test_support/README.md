@@ -9,3 +9,8 @@ links below that directory to exercise refusal.
 
 Use `temp_base()` when a test needs the native temporary parent itself, for
 example to leave a diagnostic file available after a failed assertion.
+
+Use `scaled_wait(Duration)` for fixture deadlines that wait for events such
+as service startup or indexing completion. `AIRK_TEST_TIME_SCALE` is a
+positive integer multiplier with a default of 1. Keep product request budgets
+and timing assertions independent of the scale.
