@@ -204,7 +204,10 @@ def owned_client_fixture():
     # Only a new random child is created. Existing base permissions/ACL stay intact.
     temporary = tempfile.TemporaryDirectory(prefix="airk-service-clients-",dir=parent)
     try:
-        yield temporary.name
+        # The default temporary parent can sit behind a link (Darwin /var, a
+        # Windows short name, a linked Linux home). Native readers refuse links
+        # in every ancestor, so every caller receives the physical spelling.
+        yield str(Path(temporary.name).resolve(strict=True))
     except BaseException:
         # Uncertain native lifecycle outcomes retain their exact owned state.
         temporary._finalizer.detach()
@@ -879,9 +882,14 @@ def split_fixture_source(pair, destination, *, preserve_pair_metadata=False):
     if preserve_pair_metadata:
         return original_split_pair_payload(pair)
     metadata = original_pair_json(original_pair_metadata(pair / "airk-runtime.json", 4096))
-    # In a current Mac bundle the legacy single-image path names the CLI.
-    # Retain the complete pair so native staging resolves the service and CLI separately.
-    if metadata["os"] == "macos":
+    builder = runtime_builder()
+    # In a current pair the legacy single-image path names the CLI on every
+    # platform (airk.exe, airk, AIRK.app/Contents/MacOS/airk). The schema-2
+    # adapter would bind the service digest to that CLI file, and native staging
+    # refuses the pair. Retain the complete pair so native staging resolves the
+    # service and CLI separately.
+    legacy_main = builder.runtime_names(metadata["os"])[0]
+    if legacy_main == builder.split_receipts().IMAGES[metadata["os"]]["airkctl"]:
         return original_split_pair_payload(pair)
     return split_fixture_payload(pair, destination)
 
@@ -973,7 +981,9 @@ class Fixture:
     def __init__(self, runtime, owner, command_timeout=120, job_timeout=180, cli=None,
                  *, preserve_pair_metadata=False):
         self.runtime = runtime_root(runtime)
-        self.owner = owner.resolve(strict=True)
+        # Every native path below derives from the resolved owner, never from
+        # the caller's spelling, which may pass through a link.
+        self.owner = owner = owner.resolve(strict=True)
         self.binary = self.runtime / ("airk.exe" if os.name == "nt" else "airk")
         if not self.binary.is_file():
             self.binary = self.runtime / "AIRK.app/Contents/MacOS/airk"

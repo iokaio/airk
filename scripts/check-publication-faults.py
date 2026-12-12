@@ -280,7 +280,10 @@ def main():
     binary = args.binary.resolve(strict=True)
     parent = args.isolated_tmpfs.resolve(strict=True) if args.isolated_tmpfs else None
     # The explicit isolated mount must start empty; reject host/shared tmpfs paths.
-    if parent and (parent == Path("/dev/shm") or parent == Path("/tmp") or any(parent.iterdir())):
+    # The selected parent is resolved, so compare it with the resolved shared
+    # locations: /tmp and /dev/shm are links on some hosts.
+    shared = {Path(name).resolve() for name in ("/dev/shm", "/tmp")}
+    if parent and (parent in shared or any(parent.iterdir())):
         parser.error("isolated tmpfs must be a dedicated, initially empty mount")
     with owned_fault_fixture(parent) as temporary:
         report = run_campaign(binary, Path(temporary).resolve(strict=True), args.attempts, parent, args.airkctl,

@@ -163,6 +163,8 @@ class ServiceClientTests(unittest.TestCase):
         if operating_system == "macos":
             service = "AIRK.app/Contents/MacOS/airksvc"
             cli = "AIRK.app/Contents/MacOS/airk"
+        elif operating_system == "linux":
+            service, cli = "airksvc", "airk"
         else:
             service, cli = "airksvc.exe", "airk.exe"
         files = {service: b"fictional airksvc service image", cli: b"fictional airk image",
@@ -323,26 +325,30 @@ class ServiceClientTests(unittest.TestCase):
             self.assertFalse((legacy / "airk-build.json").exists())
             self.assertEqual(json.loads(before["airk-runtime.json"]), metadata)
 
-    def test_mac_split_pair_stages_original_source_by_default(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            runtime, _ = self.original_c7_pair(root, operating_system="macos")
-            manifest = runtime / "airk-install.json"
-            identity = CLIENTS.file_sha256(manifest)
-            owner = root / "owner"
-            owner.mkdir()
-            fixture = CLIENTS.Fixture(runtime, owner)
-            try:
-                with patch.object(fixture, "service_run", side_effect=RuntimeError("stage observed")) as native:
-                    with self.assertRaisesRegex(RuntimeError, "stage observed"):
-                        fixture.start()
-                native.assert_called_once_with("runtime", "stage", "--source", runtime,
-                    "--install-dir", fixture.install, "--state-dir", owner / "state",
-                    "--approved-sha256", identity, "--verification-basis", "organization-digest")
-                self.assertFalse((owner / "pair-fixture-payload").exists())
-                self.assertEqual(CLIENTS.file_sha256(manifest), identity)
-            finally:
-                fixture.log.close()
+    def test_current_split_pair_stages_original_source_by_default(self):
+        # The legacy single-image name is the CLI in every current pair, so the
+        # schema-2 adapter can never describe one. Each platform stages the original.
+        for operating_system in ("windows", "linux", "macos"):
+            with self.subTest(operating_system=operating_system), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                runtime, _ = self.original_c7_pair(root, operating_system=operating_system)
+                manifest = runtime / "airk-install.json"
+                identity = CLIENTS.file_sha256(manifest)
+                owner = root / "owner"
+                owner.mkdir()
+                fixture = CLIENTS.Fixture(runtime, owner)
+                try:
+                    self.assertFalse(fixture.preserve_pair_metadata)
+                    with patch.object(fixture, "service_run", side_effect=RuntimeError("stage observed")) as native:
+                        with self.assertRaisesRegex(RuntimeError, "stage observed"):
+                            fixture.start()
+                    native.assert_called_once_with("runtime", "stage", "--source", runtime,
+                        "--install-dir", fixture.install, "--state-dir", owner / "state",
+                        "--approved-sha256", identity, "--verification-basis", "organization-digest")
+                    self.assertFalse((owner / "pair-fixture-payload").exists())
+                    self.assertEqual(CLIENTS.file_sha256(manifest), identity)
+                finally:
+                    fixture.log.close()
 
     def test_original_pair_fixture_opt_in_stages_original_source_without_receipt_projection(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -452,7 +458,7 @@ class ServiceClientTests(unittest.TestCase):
     def test_split_pair_routes_user_commands_to_airkctl_and_service_operations_to_airk(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            runtime, _ = self.split_pair(root)
+            runtime, _ = self.original_c7_pair(root)
             owner = root / "owner"
             owner.mkdir()
             with self.assertRaisesRegex(ValueError, "--airkctl"):
@@ -476,7 +482,9 @@ class ServiceClientTests(unittest.TestCase):
                         operation = arguments[2:4]
                         if operation == ["runtime", "stage"]:
                             source = Path(arguments[arguments.index("--source") + 1])
-                            self.assertEqual(source, owner / "pair-fixture-payload")
+                            # A current pair stages its original, unprojected payload.
+                            self.assertEqual(source, runtime)
+                            self.assertFalse((owner / "pair-fixture-payload").exists())
                             state["identity"] = CLIENTS.file_sha256(source / "airk-install.json")
                             installed = fixture.install / "runtimes" / state["identity"]
                             CLIENTS.shutil.copytree(source, installed)

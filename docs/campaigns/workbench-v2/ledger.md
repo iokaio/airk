@@ -14788,3 +14788,40 @@ relative Markdown fragments and the Docker MCP example's JSON shape also
 passed. No test under `scripts/tests` names `operations.md`. This assignment
 used the source and existing CI smoke flow as evidence. It did not execute
 AIRK, build an image or start a container.
+
+## 12 December 2026 — Cross-platform sweep of the CI failure classes
+
+The owner asked for every failure class seen in CI on 11 and 12 December to be searched on Windows, Linux and macOS in one pass, in product code, scripts, test helpers and workflows, so that a class fixed on one platform does not fail again on another. Work is on `fix/cross-platform-sweep` from `onnx/integrate` at `20d5f30bc`. The eight classes are unresolved temporary folders, stale command shapes, program names that predate the service and CLI pair, elevated-token ownership, registry WAL files after a clean stop, open handles during publish, unscaled waits, and hosted-runner layout.
+
+The Windows shell, Git Bash, the edit tool and the token default owner all matched `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Ubuntu WSL ran as `tyler`, UID and GID 1000. On the Mac Neo at 192.168.68.60 the SSH UID and the console UID were both 501 before every batch. AIRK MCP was unavailable in this session. C: started with 364.1 GiB free and D: with 1,806.0 GiB. This task reserved 64 GiB on C: for the Ubuntu disk image and swap and 30 GiB for a Windows release target and fixtures, above the 100 GiB and 200 GiB floors. The Neo started with 102,448,520 KiB free and reserved 30 GiB above a 35 GiB floor.
+
+### Canary set: classes 1 and 3 in the shared check helpers
+
+The first part covers what the three release canaries and their shared helpers use.
+
+| Class | Location | Platforms | Finding | Result |
+| --- | --- | --- | --- | --- |
+| 1 | `scripts/check-service-clients.py`, `owned_client_fixture` | macOS, Windows short names, linked Linux homes | The helper returned the unresolved temporary path. Each caller had to resolve it. `check-http-port-relocation.py:230`, `check-raw-http-clients.py:280`, `check-usage-inputs.py:125` and the two qualification functions in `check-service-clients.py` did not. | Fixed in `090c780ac`: the helper returns the physical path. |
+| 1 | `scripts/check-service-clients.py`, `Fixture.__init__` | same | The fixture resolved its owner and then built its install, control and log paths from the caller's unresolved spelling. | Fixed in `090c780ac`: every path derives from the resolved owner. |
+| 1 | `scripts/check-publication-faults.py`, tmpfs guard | Linux | The guard compared a resolved parent with the literal `/tmp` and `/dev/shm`, which are links on some hosts. | Fixed in `090c780ac`: it compares resolved locations. |
+| 1 | `scripts/check-service-install.py:77`, `check-transformer-model.py:69`, `check-publication-faults.py:286` | all | These already resolve their fixture root. | Safe. |
+| 3 | `scripts/check-service-clients.py`, `split_fixture_source` | Linux, Windows | Without `--preserve-pair-metadata` the fixture staged a schema-2 single-image projection. That projection binds the service digest to the legacy name `airk` or `airk.exe`, which is the CLI in every current pair. Native staging refused it with `runtime executable pair digest mismatch`. macOS already staged the original pair. | Fixed in `443ef853f`: the existing macOS rule applies wherever the legacy name is the CLI. The adapter function is unchanged, and `crates/airk-supervisor/src/runtime_metadata/CONTRACT.md` records the rule. |
+
+The class 3 defect did not show in canary CI because the three canary commands pass `--preserve-pair-metadata`. It stops the full-mode Native job, which main pushes and the release workflow run. At `20d5f30bc` in WSL, `check-document-tables.py` failed in 2.36 s and plain `check-service-install.py --runtime` in 1.87 s, both with that refusal. With the fix both pass (26.20 s and 148.52 s).
+
+Validation of the canary set:
+
+| Host | Check | Result |
+| --- | --- | --- |
+| Windows | `python -B -m unittest discover -s scripts/tests -p 'test_service_*.py'` | 198 passed, 3 skipped, 29.4 s. |
+| Windows | `python -B -m unittest discover -s scripts/tests` | 1,406 ran in 265.8 s: 1,381 passed, 22 skipped, 3 errors. The three errors are `test_package_extension` cases that need `npm run compile --prefix packages/vscode`, which this worktree had not run. |
+| WSL | Release runtime at `20d5f30bc` | Passed in 552 s. Six Cargo jobs, incremental off, private target `/home/tyler/airk-builds/xplat-sweep-20d5f30bc/target`, Rust 1.100.1, GCC 13.3.0 sysroot, Node 24.15.0, Python 3.12.3. |
+| WSL | Three canaries at `20d5f30bc` | Install 149.08 s, model 33.79 s, publication 30.11 s. All passed. |
+| WSL | Release runtime at `443ef853f` | Passed in 13 s with no native recompilation. Source seal `13e16f9156fd8aaf3a2f7c09f113161eeabc519aeb8058e6ff45da20c6f319fa`. |
+| WSL | Three canaries at `443ef853f`, clean checkout | Install 146.82 s, model 32.58 s, publication 29.72 s. All passed, and the runtime hashes were unchanged afterwards. |
+| Mac Neo | Release runtime at `20d5f30bc` | Passed in 907 s. Four Cargo jobs, incremental off, deployment target 13.3, Rust 1.100.1, Python 3.13.18, Node 24.15.0. |
+| Mac Neo | Three canaries at `20d5f30bc` | Install 336 s, model 65 s, publication 65 s. All passed with the default aliased `TMPDIR` under `/var/folders`. |
+| Mac Neo | Release runtime at `443ef853f` | Passed in 16 s with no native recompilation and the same source seal as WSL. |
+| Mac Neo | Three canaries at `443ef853f`, clean checkout | Install 324 s, model 62 s, publication 64 s. All passed with the default aliased `TMPDIR`, and the runtime hashes were unchanged afterwards. |
+
+The canary commands were the three in `ci.yml`, with `--preserve-pair-metadata`, `AIRK_TEST_TIME_SCALE=4`, `AIRK_PROCESS_DIAGNOSTICS=1` and the model cache. WSL used a fresh `mktemp` directory for `TMPDIR` and `AIRK_PRIVATE_CENSUS_BASE`, as the workflow does on Linux. The Neo left both at their defaults, as the workflow does on macOS. Commands, logs and Cargo timing reports are in `/home/tyler/airk-builds/xplat-sweep-20d5f30bc/receipts` and `~/airk-builds/xplat-sweep-20d5f30bc/receipts`.
