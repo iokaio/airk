@@ -44,7 +44,7 @@ Each of these is the owner's, under `AGENTS.md`. None is assumed.
 | "AIRK runs no planning loop, starts no agent on its own and routes no model." | A recorded exception, like the 1 December 2026 one for Workbench: a chat turn a signed-in person starts may run a bounded retrieve-and-answer loop against one configured model |
 | A new crate needs approval | At least one: the server executable. See [Where the code would live](#where-the-code-would-live) |
 | Wire shapes and persisted formats need a recorded contract decision | The remote read shapes, the remote index entry in the local catalog, and any shared cache or snapshot format |
-| The service is loopback-only, and "AIRK itself sends nothing to a cloud service" ([trust and scope](../ai/trust-and-scope.md)) | A second trust model, for the server only. A local service that attaches a remote server makes outbound calls to it |
+| The service is loopback-only, and "AIRK itself sends nothing to a cloud service" ([trust and scope](../../ai/trust-and-scope.md)) | A second trust model, for the server only. A local service that attaches a remote server makes outbound calls to it |
 
 ## What exists today
 
@@ -52,20 +52,20 @@ Each of these is the owner's, under `AGENTS.md`. None is assumed.
 
 | Area | Today | Source | For the server |
 | --- | --- | --- | --- |
-| Process model | One resident `airksvc` per user and installation. No database server, no model sidecar. | [Architecture guide, section 2](../architecture/airk-architecture.md#2-processes-and-protocol-planes) | Unchanged locally. The server is a separate product with its own executable. |
-| Trust | Loopback only, plain HTTP, same-account peer check, Host and Origin checks. `/mcp` takes no token: any local process running as the user can read every index. | [Trust and scope](../ai/trust-and-scope.md), decisions 20 and 25 | Cannot be reused. The server needs TLS, authentication and per-repository authorization on every read. |
-| Engine crates | `airk-kernel` depends on `airk-core`, `airk-ingest`, `airk-retrieval` and `airk-store`. `airk-mcp` (the canonical read handlers) depends only on `airk-core` and `airk-kernel`. | [Direct production dependencies](../architecture/airk-architecture.md#direct-production-dependencies) | Reusable as they are. A server can link the kernel and the canonical handlers without the service crates. |
-| Combined composition | `airk-frontend` owns it, and depends on 13 AIRK crates, the installer and supervisor among them. | Same table | The local federation adapter belongs here. The server should not link this crate until its edges are narrowed ([architecture.md](architecture.md), steps 7 and 8). |
-| Index store | `airk-index/1`: one `index.sqlite3` (WAL, one transaction per batch, contentless FTS5) and one `vectors-<generation>.f32` file. A reader is a snapshot. One writer, locked by the caller. Crash-safe and checksummed, not tamper-evident. | [Store index contract](../../crates/airk-store/src/index/CONTRACT.md) | One such index per tracked branch needs no new format. |
-| Vector search | Exact: one dot product per row over unit-length 384-dimension vectors. Each index is sized for about a million vectors held in memory, and larger sources use index sets. | Same contract; [performance plan](../indexing/performance-plan.md), decision D4 | Memory is rows × 1,536 bytes for each open index. The server has many indexes open. |
-| Embedding | MiniLM-L6-v2 on Candle, CPU only, FP16 on disk widened to FP32 at load, 256-token inputs. Admission reserves 384 MiB for the first inference lane and 96 MiB for each further lane. | [MiniLM catalog contract](../../crates/airk-retrieval/src/model_catalog/CONTRACT.md), decision 86 | Initial indexing of many branches is bounded by CPU inference unless work is shared. |
-| Embedding reuse | Vectors are reused only for identical prepared input under the same pipeline digest. The cache packs are local to one collection, with at most 64 packs and 65,536 live references. | [Embedding cache packs](../product/indexing/embedding-cache-packs.md) | The reuse rule is the right one for sharing between branches. Its scope and bounds are not. |
-| Scoring | The gte reranker reorders at most the top 10 results within 6 seconds, or 12 seconds when a pair is long, in one lane. | [Embedded models](../product/indexing/embedded-models.md), decision 86 | A single lane serves one person well. It is the first bottleneck with many. |
-| Combined reads | `airk.combined-read/1`: up to 32 unique indexes, each member's complete native result retained, a publication for each member, equal-weight rank fusion, `member_availability` of `report` or `require`, one original deadline. | [Combined reads](../product/interfaces/combined-reads.md), decision 89 | This is the model for mixing local and remote indexes. A remote index is another member. |
-| Agent tools | Six public MCP tools: `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work`, `read_document`. The native catalogue keeps `airk_search` and the other reads for the CLI, Admin and Workbench. | [`tool_names.rs`](../../crates/airk-core/src/tool_names.rs), [agent tool contract](../../crates/airk-core/src/agent_assist/CONTRACT.md) | The chat tools start from these and differ where the setting differs. |
+| Process model | One resident `airksvc` per user and installation. No database server, no model sidecar. | [Architecture guide, section 2](../../architecture/airk-architecture.md#2-processes-and-protocol-planes) | Unchanged locally. The server is a separate product with its own executable. |
+| Trust | Loopback only, plain HTTP, same-account peer check, Host and Origin checks. `/mcp` takes no token: any local process running as the user can read every index. | [Trust and scope](../../ai/trust-and-scope.md), decisions 20 and 25 | Cannot be reused. The server needs TLS, authentication and per-repository authorization on every read. |
+| Engine crates | `airk-kernel` depends on `airk-core`, `airk-ingest`, `airk-retrieval` and `airk-store`. `airk-mcp` (the canonical read handlers) depends only on `airk-core` and `airk-kernel`. | [Direct production dependencies](../../architecture/airk-architecture.md#direct-production-dependencies) | Reusable as they are. A server can link the kernel and the canonical handlers without the service crates. |
+| Combined composition | `airk-frontend` owns it, and depends on 13 AIRK crates, the installer and supervisor among them. | Same table | The local federation adapter belongs here. The server should not link this crate until its edges are narrowed ([architecture.md](../architecture.md), steps 7 and 8). |
+| Index store | `airk-index/1`: one `index.sqlite3` (WAL, one transaction per batch, contentless FTS5) and one `vectors-<generation>.f32` file. A reader is a snapshot. One writer, locked by the caller. Crash-safe and checksummed, not tamper-evident. | [Store index contract](../../../crates/airk-store/src/index/CONTRACT.md) | One such index per tracked branch needs no new format. |
+| Vector search | Exact: one dot product per row over unit-length 384-dimension vectors. Each index is sized for about a million vectors held in memory, and larger sources use index sets. | Same contract; [performance plan](../../indexing/performance-plan.md), decision D4 | Memory is rows × 1,536 bytes for each open index. The server has many indexes open. |
+| Embedding | MiniLM-L6-v2 on Candle, CPU only, FP16 on disk widened to FP32 at load, 256-token inputs. Admission reserves 384 MiB for the first inference lane and 96 MiB for each further lane. | [MiniLM catalog contract](../../../crates/airk-retrieval/src/model_catalog/CONTRACT.md), decision 86 | Initial indexing of many branches is bounded by CPU inference unless work is shared. |
+| Embedding reuse | Vectors are reused only for identical prepared input under the same pipeline digest. The cache packs are local to one collection, with at most 64 packs and 65,536 live references. | [Embedding cache packs](../../product/indexing/embedding-cache-packs.md) | The reuse rule is the right one for sharing between branches. Its scope and bounds are not. |
+| Scoring | The gte reranker reorders at most the top 10 results within 6 seconds, or 12 seconds when a pair is long, in one lane. | [Embedded models](../../product/indexing/embedded-models.md), decision 86 | A single lane serves one person well. It is the first bottleneck with many. |
+| Combined reads | `airk.combined-read/1`: up to 32 unique indexes, each member's complete native result retained, a publication for each member, equal-weight rank fusion, `member_availability` of `report` or `require`, one original deadline. | [Combined reads](../../product/interfaces/combined-reads.md), decision 89 | This is the model for mixing local and remote indexes. A remote index is another member. |
+| Agent tools | Six public MCP tools: `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work`, `read_document`. The native catalogue keeps `airk_search` and the other reads for the CLI, Admin and Workbench. | [`tool_names.rs`](../../../crates/airk-core/src/tool_names.rs), [agent tool contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md) | The chat tools start from these and differ where the setting differs. |
 | Live confirmation | `find_code`, `related_code` and `read_document` compare the saved file in the source root with the indexed bytes before they return a location or text. | Agent tool contract, decisions A9, A10 and 64 | Needs a different meaning on a server. See [Verification against a commit](#verification-against-a-commit). |
-| Contracts | One Rust owner for each shared shape. TypeScript is generated by `packages/contracts-gen`. | `AGENTS.md`; [how it works](../ai/how-it-works.md) | The remote shapes follow the same rule. |
-| Container | A `Dockerfile` and `compose.yaml` that build from a checkout. No published image, and stale documentation. | [deployment.md](deployment.md) | The server needs the published, signed image that proposal leaves as an open decision. |
+| Contracts | One Rust owner for each shared shape. TypeScript is generated by `packages/contracts-gen`. | `AGENTS.md`; [how it works](../../ai/how-it-works.md) | The remote shapes follow the same rule. |
+| Container | A `Dockerfile` and `compose.yaml` that build from a checkout. No published image, and stale documentation. | [deployment.md](../deployment.md) | The server needs the published, signed image that proposal leaves as an open decision. |
 
 ## Use cases and personas
 
@@ -96,7 +96,7 @@ One case shapes the design more than the others: the developer's local index and
 2. **Fetch** into one bare mirror for the repository, with a read-only credential.
 3. **Diff** the last indexed commit against the new head, as a tree diff. It works across force-pushes because it does not depend on ancestry.
 4. **Materialize** the changed files for the indexer. See [Giving the indexer the files](#giving-the-indexer-the-files).
-5. **Index** with the existing ingest and kernel path: extract, chunk, record facts, embed. The changed paths are passed as hints, which the kernel already accepts ([indexing contract](../../crates/airk-kernel/src/current/indexing/CONTRACT.md)).
+5. **Index** with the existing ingest and kernel path: extract, chunk, record facts, embed. The changed paths are passed as hints, which the kernel already accepts ([indexing contract](../../../crates/airk-kernel/src/current/indexing/CONTRACT.md)).
 6. **Publish.** The store commits the batch. Readers holding the previous snapshot are unaffected. The publication is labelled with the new commit only when the whole diff has been applied.
 7. **Record** the branch's indexed commit, the observed head and the time in the catalog, and emit an audit and a metric event.
 
@@ -171,7 +171,7 @@ Run the existing service unchanged, one container for each repository, with each
 
 - **For.** The least new engine code. Each repository is isolated in its own process and volume.
 - **Against.**
-  - `airksvc` answers only loopback, with an exact `Host` and a same-account peer check ([local HTTP API](../product/interfaces/local-http-api.md)). The gateway would have to run inside each container, or drive the `airk` command line, as the current container documentation does.
+  - `airksvc` answers only loopback, with an exact `Host` and a same-account peer check ([local HTTP API](../../product/interfaces/local-http-api.md)). The gateway would have to run inside each container, or drive the `airk` command line, as the current container documentation does.
   - Every container loads its own MiniLM and scorer: at least 384 MiB of model reservation for each repository before any index.
   - The service is built to watch saved files for one user. Branch tracking, schedules and forge credentials would live in the gateway and reach the service indirectly.
   - Search across repositories becomes a fan-out over processes.
@@ -289,7 +289,7 @@ Keep the embedded store and MiniLM, and use Postgres for control data only (opti
 1. **One retrieval implementation.** A local index and a remote index return the same kind of result because the same kernel produced both. That is what makes a combined read across them honest, and what `AGENTS.md` requires of read surfaces.
 2. **Snapshots stay portable.** The same files serve the server, a query replica and a developer's laptop.
 3. **Isolation by construction.** A read opens only the indexes its caller may read.
-4. **No evidence yet that it is not enough.** Nothing has been measured at server scale. The repository's own rule is to spike before adopting a store or a model ([ideas.md](ideas.md), idea 11).
+4. **No evidence yet that it is not enough.** Nothing has been measured at server scale. The repository's own rule is to spike before adopting a store or a model ([ideas.md](../ideas.md), idea 11).
 
 Switch on evidence:
 
@@ -387,7 +387,7 @@ Content-Type: application/json
 
 ### Pagination and continuation
 
-- **Opaque cursors,** as in local [discovery](../product/interfaces/discovery.md): a cursor binds the member publications, the filters and the representation. Changing any of them returns a typed error.
+- **Opaque cursors,** as in local [discovery](../../product/interfaces/discovery.md): a cursor binds the member publications, the filters and the representation. Changing any of them returns a typed error.
 - **A cursor is a consistency selector, not an authorization token.** Every page is admitted again under the caller's current grants.
 - **A moved branch expires its cursors.** The store keeps only the current publication, so a continuation across a new publication returns `publication_expired` with the new commit, and the caller restarts. Keeping earlier publications for a grace period would need retained snapshots, which arrive with the snapshot phase.
 - **No silent cuts.** `truncated`, `limit_reached` and, where it applies, `required_record_bytes` are always present, as today.
@@ -559,7 +559,7 @@ Collapsing identical rows is a display of two retained results, not a deletion: 
 
 ### Freshness and coverage
 
-Each member gets the line that Search shows for each folder, as [orca.md](orca.md) describes it (folder, indexed version, freshness, how much was searched and why it stopped, completeness, verification, warnings), with the remote facts in the same places:
+Each member gets the line that Search shows for each folder, as [orca.md](../orca.md) describes it (folder, indexed version, freshness, how much was searched and why it stopped, completeness, verification, warnings), with the remote facts in the same places:
 
 ```text
 acme/payments @ main · remote, team-airk · commit 9c1e5d2 · indexed 10:14, head checked 10:20: current
@@ -715,7 +715,7 @@ Every model call is recorded with person, conversation, model, input, output and
 
 ## Web UI
 
-The interface follows the rules the owner set for Admin and Workbench on 10 December 2026, recorded in the [UI fix inventory](../campaigns/workbench-v2/ui-fix-inventory.md): the density of a development tool (compact rows, panels, tables and toolbars, little whitespace), a title bar with the logo and view name at the left and one Light/Dark switch at the right (dark by default), and no raw JSON shown to users. Navigation stays present in every state. It is built on `packages/ui` and the generated contract types. It is a different application from the local Workbench: there is no agent picker, no write folder, no permission level and no evidence preview, because nothing is sent to an agent and nothing is written.
+The interface follows the rules the owner set for Admin and Workbench on 10 December 2026, recorded in the [UI fix inventory](../../campaigns/workbench-v2/ui-fix-inventory.md): the density of a development tool (compact rows, panels, tables and toolbars, little whitespace), a title bar with the logo and view name at the left and one Light/Dark switch at the right (dark by default), and no raw JSON shown to users. Navigation stays present in every state. It is built on `packages/ui` and the generated contract types. It is a different application from the local Workbench: there is no agent picker, no write folder, no permission level and no evidence preview, because nothing is sent to an agent and nothing is written.
 
 Three areas, in a left rail. Readers see the first two.
 
@@ -891,7 +891,7 @@ Assets: the source text held in indexes and snapshots, forge credentials, provid
 | **Kubernetes, one replica** | Most organizations at first | A StatefulSet with a persistent volume, managed Postgres, an ingress with TLS, secrets from the platform's store, workload identity |
 | **Kubernetes, split** | Option B | A query Deployment with local cache disks, an indexer Deployment scaled by queue depth, the control service, managed Postgres, object storage for snapshots |
 
-The image runs as a non-root user, as [deployment.md](deployment.md) proposes for the local container, with a read-only root file system. The Linux file-cache accounting issue listed there must be fixed first: a long-running server would otherwise count reclaimable file cache as used memory.
+The image runs as a non-root user, as [deployment.md](../deployment.md) proposes for the local container, with a read-only root file system. The Linux file-cache accounting issue listed there must be fixed first: a long-running server would otherwise count reclaimable file cache as used memory.
 
 ### Scaling
 
@@ -952,7 +952,7 @@ Each phase ends with something usable and a point at which to stop. Sizes are ro
 
 | Phase | Delivers | Exit check | Size |
 | --- | --- | --- | --- |
-| **0. Decide and measure** | The recorded decisions from [Decisions this proposal needs](#decisions-this-proposal-needs-before-any-work). Measurements on munarium, askthefiles and ServiceWire: index size and indexing time for a branch, the share of time spent in inference, the reuse a second branch would get, query time under concurrent readers, memory for each open index. A one-page product gate as [ideas.md](ideas.md) idea 1 asks: who will use it, and what result would matter. | The owner has the numbers and decides to go on, change course or stop | 1 to 2 weeks |
+| **0. Decide and measure** | The recorded decisions from [Decisions this proposal needs](#decisions-this-proposal-needs-before-any-work). Measurements on munarium, askthefiles and ServiceWire: index size and indexing time for a branch, the share of time spent in inference, the reuse a second branch would get, query time under concurrent readers, memory for each open index. A one-page product gate as [ideas.md](../ideas.md) idea 1 asks: who will use it, and what result would matter. | The owner has the numbers and decides to go on, change course or stop | 1 to 2 weeks |
 | **1. A read-only search server** | Option A in one container with Postgres. Repositories registered by an admin with one credential type. Tracked branches by exact name. Polling. A full index for each branch on checkouts. The search and tool routes. A minimal web interface: Search, File, Repositories, and Management for repositories, access and jobs. Entra sign-in and a break-glass local admin. Reader and admin roles, grants, personal tokens, the audit log. | A person outside the project searches two repositories in the browser. A reader cannot reach an ungranted repository by any route, shown by a test with an independent expected list. | 8 to 12 weeks |
 | **2. The local service reads through** | The federation index list and member read. The remote index entry in the local catalog. Remote members in combined reads, run beside local ones. The freshness line. The opt-in for the tokenless endpoint. A result cache. | An agent connected to a local AIRK gets one combined result from a local index and a remote `main`, with each member's commit and state. Transport parity is shown by comparing complete results, not rendered views. | 5 to 8 weeks |
 | **3. Chat** | One provider adapter, then the second. The tool loop, citation handles, the sources panel, budgets and quotas, conversation storage, the provider policy for each repository. | A reviewer gets a cited answer. An injection fixture in an indexed file cannot produce a tool call outside scope, a remote image or an unlisted link. | 5 to 8 weeks |
@@ -973,7 +973,7 @@ Phases 2 and 3 are independent of each other after phase 1, and either can come 
 | CPU-only embedding is too slow for the first indexing of many branches | Measured in phase 0. The derived cache. A GPU model only on evidence. |
 | Grants drift from the forge's permissions | Stated in the documentation. Entra groups. Mirroring later. |
 | Chat cost outruns its value | Quotas at four levels, a spend ceiling, and usage shown to people and admins |
-| The crate graph drags local service code into the server | The server links the engine crates only. The steps in [architecture.md](architecture.md) that narrow `airk-frontend` come before any shared composition code. |
+| The crate graph drags local service code into the server | The server links the engine crates only. The steps in [architecture.md](../architecture.md) that narrow `airk-frontend` come before any shared composition code. |
 | Rebuilding hundreds of indexes on an upgrade | Rebuild beside, then switch, from phase 5. Until then, format changes are scheduled. |
 
 ## Open questions for the owner
