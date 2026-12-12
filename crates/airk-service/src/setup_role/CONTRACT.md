@@ -285,10 +285,14 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   The private receipts in the state root stay available for custody and do
   not block a fresh install. Decision 77 lets Windows Setup and portable setup
   adopt roots from a settled current-format Inno or portable keep-data removal.
-  The latest settled owner projects Core's retained installation proof. Setup
-  checks the closed uninstall receipt, exact original I4 image, absence of its
-  pointer and record, and the original private data, state, cache and logs
-  identities. A settled native receipt cannot establish that the outer Inno
+  Setup checks the matching active settled Keep owner first. If the active
+  removal is unrelated or absent, setup searches private
+  `setup-history/<operation_id>.json` for the exact four selected paths. It
+  selects the matching Keep record with the latest admission time and refuses
+  a tie at that time. Active and archived adoption both require Core's retained
+  installation proof. Setup checks the closed uninstall receipt, exact
+  original I4 image, absence of its pointer and record, and the original
+  private data, state, cache and logs identities. A settled native receipt cannot establish that the outer Inno
   cleanup finished. A keep-data uninstall with an owned program file left
   behind fails the portable uninstall receipt or the outer Inno uninstall,
   as applicable. Any remaining program file blocks adoption. An empty owned
@@ -301,9 +305,11 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   Adoption requires the original data, state, cache and logs paths. Setup
   checks the record's state contract and uses the store's read-only service
   registry, catalog and index format checks. Unreadable or incompatible
-  formats refuse before admission. Admission archives the settled removal
-  before atomically replacing its fixed record. The new install ID reuses the
-  kept catalog and publications without reindexing.
+  formats refuse before admission. Setup rechecks the selected archive's
+  authority and canonical bytes under the installation lock. Admission retains
+  any unrelated active settled removal before atomically replacing its fixed
+  record. The new install ID reuses the kept catalog and publications without
+  reindexing.
 
   A fresh install with separate locations verifies the current private setup
   authority and flushes the canonical settled removal under
@@ -670,7 +676,9 @@ Wrapper recovery uses exclusive `--recovery-field <closed-selector>` with the
 original operation. Native Core canonical/private decoding, original admitted
 key/time and live roots, actual native image/inventory/C10 authorize projection.
 Fresh unadmitted valid-TTL requests are reviewable but still require Prepare's
-full preflight before placement; competing unsettled owners refuse. Selectors
+full preflight before placement; competing unsettled owners refuse. An unadmitted placing request that matches
+an archived Keep removal uses the same adoption checks before recovery
+projects its fields. Selectors
 include requested-by, kind, operation-id, inventory-sha256, all five locations,
 login-startup, start, placement-required and completion-required (the `trust`
 selector was removed with the option, local trust plan C). Each

@@ -351,9 +351,28 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     } else {
         None
     };
+    let kept = if predecessor.is_none() {
+        transaction::Owner::kept_removal(&pointer_path, &operation)?
+    } else {
+        None
+    };
+    let adopting_active = kept
+        .as_ref()
+        .is_some_and(transaction::KeptRemoval::is_active);
     #[cfg(windows)]
     let retired_program = retired_removal
         .as_ref()
+        .or_else(|| {
+            kept.as_ref().filter(|kept| {
+                !kept.is_active()
+                    && operation.requested_by == "inno"
+                    && matches!(request.mode, SetupMode::Plan | SetupMode::Prepare)
+                    && kept.owner.active.operation.locations.program == operation.locations.program
+                    && matches!(&kept.owner.active.target,
+                        airk_core::install_record::setup_recovery::active::Target::Remove { installation }
+                            if installation.record.installed_by.installer == Installer::Inno)
+            }).map(|kept| &kept.owner)
+        })
         .map(|owner| inno::reusable_program(&pointer_path, owner))
         .transpose()?
         .flatten();
@@ -362,11 +381,6 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         (retired_removal.is_some(), retired_program.is_some());
     #[cfg(not(windows))]
     let (has_retired_removal, reusable_program) = (false, false);
-    let kept = if predecessor.is_none() && detached.is_none() {
-        transaction::Owner::kept_removal(&pointer_path, &operation)?
-    } else {
-        None
-    };
     if !read_only
         && active_admission.is_none()
         && !plan::removes(operation.kind)
@@ -378,7 +392,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     {
         bail!("{}", uninstall_first(&installed));
     }
-    let owner = if read_only || has_retired_removal || kept.is_some() || detached.is_some() {
+    let owner = if read_only || has_retired_removal || adopting_active || detached.is_some() {
         None
     } else {
         transaction::Owner::load(&pointer_path, &operation)?
@@ -568,14 +582,15 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             problems.join("; ")
         );
         #[cfg(windows)]
+        if let Some(program) = retired_program {
+            program
+                .clear()
+                .context("location_refused: the retired program folder could not be cleared")?;
+        }
+        #[cfg(windows)]
         if let Some(retired) = retired_removal {
-            if let Some(program) = retired_program {
-                program
-                    .clear()
-                    .context("location_refused: the retired program folder could not be cleared")?;
-            }
             drop(retired);
-            if kept.is_none() {
+            if !adopting_active {
                 transaction::Owner::load(&pointer_path, &setup.operation)?;
             }
         }
@@ -615,19 +630,21 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         } else {
             Some(setup.candidate_image()?)
         };
-        let removal = if let Some(removal) = &detached {
-            if let Some(locations) = removal.kept_locations() {
-                for path in locations.retained_paths() {
-                    setup.leave(
-                        path,
-                        "kept after uninstall and left in place by fresh setup",
-                        false,
-                    );
-                }
+        if let Some(locations) = detached
+            .as_ref()
+            .and_then(transaction::DetachedRemoval::kept_locations)
+        {
+            for path in locations.retained_paths() {
+                setup.leave(
+                    path,
+                    "kept after uninstall and left in place by fresh setup",
+                    false,
+                );
             }
-            Some(transaction::RemovalAdmission::Separate(removal))
-        } else {
-            kept.as_ref().map(transaction::RemovalAdmission::Adopt)
+        }
+        let removal = transaction::RemovalAdmission {
+            kept: kept.as_ref(),
+            detached: detached.as_ref(),
         };
         setup.owner = Some(transaction::Owner::admit(
             &pointer_path,
@@ -636,7 +653,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             setup.existing.as_ref(),
             candidate,
             Some(&admission_roots),
-            removal,
+            Some(removal),
         )?);
     }
     drop(detached);

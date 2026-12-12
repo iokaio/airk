@@ -75,7 +75,9 @@ fn portable_location_changes_select_a_fresh_setup() {
         logs: None,
         skip_path_alias_check: false,
     };
-    let (adopted, adopting) = setup_locations(&options, None, Some(&kept)).unwrap();
+    let root = airk_ipc::test_support::PrivateTempDir::new().unwrap();
+    let pointer = root.path().join("current.json");
+    let (adopted, adopting) = setup_locations(&options, None, Some(&kept), &pointer).unwrap();
     assert!(adopting);
     assert_eq!(adopted.data, kept.data);
     assert_eq!(adopted.state, kept.state);
@@ -84,15 +86,70 @@ fn portable_location_changes_select_a_fresh_setup() {
     assert_ne!(adopted.program, kept.program);
 
     options.data = Some(PathBuf::from(&kept.data));
-    assert!(setup_locations(&options, None, Some(&kept)).unwrap().1);
+    assert!(
+        setup_locations(&options, None, Some(&kept), &pointer)
+            .unwrap()
+            .1
+    );
 
     options.data = Some(PathBuf::from(format!("{base}/new-data")));
-    let (fresh, adopting) = setup_locations(&options, None, Some(&kept)).unwrap();
+    let (fresh, adopting) = setup_locations(&options, None, Some(&kept), &pointer).unwrap();
     assert!(!adopting);
     assert_eq!(fresh.data, format!("{base}/new-data"));
     assert_ne!(fresh.state, kept.state);
     assert_ne!(fresh.cache, kept.cache);
     assert_ne!(fresh.logs, kept.logs);
+}
+
+#[cfg(windows)]
+#[test]
+fn portable_explicit_locations_can_select_an_archived_keep() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/split/i4/setup_active_2.json"
+    ))
+    .unwrap();
+    let row = fixture["decode_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "remove_settled")
+        .unwrap();
+    let mut archived: ActiveSetup = serde_json::from_str(row["text"].as_str().unwrap()).unwrap();
+    let root = airk_ipc::test_support::PrivateTempDir::new().unwrap();
+    let pointer = root.path().join("current.json");
+    let authority = OpenedDirectory::open(root.path()).unwrap();
+    archived.authority_root = native_identity(&authority).unwrap();
+    let history =
+        airk_ipc::endpoint::create_root_at(&authority, std::ffi::OsStr::new("setup-history"))
+            .unwrap();
+    airk_ipc::private_record::write_private_at(
+        &history,
+        &format!("{}.json", archived.operation.operation_id),
+        &canonical(&archived),
+        MAX_RECOVERY_BYTES,
+        false,
+    )
+    .unwrap();
+    let original = archived.operation.locations;
+    let mut other = original.clone();
+    other.data.push_str("-disposable");
+    let mut options = Options {
+        program: Some(root.path().join("new-program")),
+        data: Some(PathBuf::from(&original.data)),
+        state: Some(PathBuf::from(&original.state)),
+        cache: Some(PathBuf::from(&original.cache)),
+        logs: Some(PathBuf::from(&original.logs)),
+        resume: None,
+        skip_path_alias_check: false,
+    };
+    let (selected, adopting) = setup_locations(&options, None, Some(&other), &pointer).unwrap();
+    assert!(adopting);
+    assert_eq!(selected.retained_paths(), original.retained_paths());
+
+    options.logs = Some(PathBuf::from(format!("{}-different", original.logs)));
+    let (selected, adopting) = setup_locations(&options, None, Some(&other), &pointer).unwrap();
+    assert!(!adopting);
+    assert_ne!(selected.retained_paths(), original.retained_paths());
 }
 
 #[test]

@@ -244,6 +244,15 @@ current-image/C10, mutation, process or cleanup authority. R10 requires this
 proof and exact raw digest before copying full runtime inventory. Missing proof
 preserves legacy artifacts and reports original/manual removal guidance.
 
+For Keep adoption, `install_reader::archived_keep` selects owner-private
+canonical settled removal metadata for the exact data, state, cache and logs
+paths. It checks the archive filename and installation authority, orders
+matches by admission time, and refuses a tie at the latest time. The setup
+role uses the pinned history directory and rechecks the record bytes at
+admission. The portable CLI uses the result to set the request's startup
+option. The setup role verifies removal completion and live roots before
+adopting them.
+
 ## Original ToolsCall allowance (A6 correction)
 
 Core owns the optional read_attempt carrier and strict old-reader/None byte

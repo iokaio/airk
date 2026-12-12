@@ -11,7 +11,7 @@ use std::{
 };
 
 mod history;
-pub use history::completed_inventory;
+pub use history::{ArchivedKeep, archived_keep, completed_inventory, keep_locations};
 
 /// A verified installation.
 #[derive(Debug)]

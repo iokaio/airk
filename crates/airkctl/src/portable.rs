@@ -132,13 +132,20 @@ fn setup_locations(
     options: &Options,
     current: Option<&Locations>,
     kept: Option<&Locations>,
+    pointer: &Path,
 ) -> Result<(Locations, bool)> {
     let selected = locations(options, current.or(kept))?;
-    match kept {
-        Some(old) if selected.retained_paths() == old.retained_paths() => Ok((selected, true)),
-        Some(_) => Ok((locations(options, None)?, false)),
-        None => Ok((selected, false)),
+    if kept.is_some_and(|old| selected.retained_paths() == old.retained_paths()) {
+        return Ok((selected, true));
     }
+    let selected = if kept.is_some() {
+        locations(options, None)?
+    } else {
+        selected
+    };
+    let adopting =
+        current.is_none() && airk_ipc::install_reader::archived_keep(pointer, &selected)?.is_some();
+    Ok((selected, adopting))
 }
 
 fn operation(
@@ -410,14 +417,7 @@ fn kept_locations(pointer: &Path) -> Result<Option<Locations>> {
         .context("cannot read the airk-active-setup/1 kept installation metadata")?;
     let active = ActiveSetup::decode(&bytes, &active.operation)
         .map_err(|error| anyhow::anyhow!("airk-active-setup/1: {}", error.code()))?;
-    Ok(active.kept_installation().and_then(|kept| {
-        use airk_core::install_record::Installer;
-        matches!(
-            kept.installation.record.installed_by.installer,
-            Installer::Inno | Installer::Portable
-        )
-        .then_some(kept.installation.record.locations)
-    }))
+    Ok(airk_ipc::install_reader::keep_locations(&active))
 }
 
 pub(crate) fn setup(
@@ -466,7 +466,7 @@ pub(crate) fn setup(
             None
         };
         let selected = existing.as_ref().map(|image| &image.record.locations);
-        let (locations, adopting) = setup_locations(&options, selected, kept.as_ref())?;
+        let (locations, adopting) = setup_locations(&options, selected, kept.as_ref(), &pointer)?;
         if let Some(current) = &existing {
             ensure!(
                 locations.retained_paths() == current.record.locations.retained_paths(),
