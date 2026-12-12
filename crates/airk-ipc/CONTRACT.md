@@ -32,12 +32,18 @@ The same-user local transport between `airk` and its clients:
   Unix sockets), peer identity checks before any message is read, bounded
   message reads and writes, and `require_owner_private` for a file this user
   wrote. On Windows, the owner must match the token user or default owner SID,
-  and allowed ACL entries still have their own principal checks. On Unix the file
-  must be regular, single-link and owned by the effective user without group or
-  other bits (U84). On Windows, `require_not_writable_by_others` accepts that
+  and allowed ACL entries have their own principal checks. `require_owner_private`
+  and the VS Code bootstrap's `windowsOwnerPrivate` accept Administrators-owned
+  install files only when Administrators is the verifying token's default owner.
+  If an elevated installer leaves an install file owned by Administrators,
+  non-elevated VS Code verification reports `installation_not_owner_private`
+  when its token names the individual account as its default owner. On Unix
+  the file must be regular, single-link and owned by the effective user without
+  group or other bits (U84). On Windows, `require_not_writable_by_others` accepts that
   token ownership or a trusted SYSTEM or Administrators owner for a location's
-  parent folder. The `foreign_write_grant` rule rejects write-type entries for
-  other accounts (U96). Platform code lives in
+  parent folder. That parent check admits these two trusted owners regardless
+  of the token's default owner. The `foreign_write_grant` rule rejects
+  write-type entries for other accounts (U96). Platform code lives in
   `endpoint/windows.rs` and `endpoint/unix.rs`, selected by `cfg`.
 - `private_record` (split U90): owner-private bounded record files under an
   owner-only root, `read_private`/`write_private` (atomic replace or
