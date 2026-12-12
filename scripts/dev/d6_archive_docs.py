@@ -137,6 +137,7 @@ UNRESOLVED_OK = {
 # script: published path -> where the content came from. Indexed with the moves.
 ADDED = {
     "docs/history/architecture-log-2026-11-09.md": "docs/architecture/architecture.md (phase log, step D6c)",
+    "docs/history/operations-1.2.md": "docs/operations.md (predecessor instructions)",
 }
 
 LINK_SUFFIXES = {".md", ".html"}

@@ -14738,3 +14738,53 @@ The original repeated text could compress below its one-MiB growth allowance. Th
 Windows focused `python -B -m unittest discover -s scripts/tests -p <pattern>` runs passed 152 tests across native script authority (9), transformer qualification (5), reviewed source fixture (9), service clients (79), service install (20), fixture workload admission (2) and CI planner (28). Self-review, repository checks for 6,612 public paths, D6, version agreement, and whitespace checks passed.
 
 The audited failed fixtures were cleared between attempts. After the last process exited, the private source, runtime, build target, cache and scratch were removed. Final cleanup reclaimed 8,095,036,046 logical bytes in addition to the failed fixtures cleared earlier. Only small receipts remain. Post-cleanup free space was 393,962,151,936 bytes on C: and 1,939,202,129,920 on D:.
+
+## 12 December 2026 — AIRK 1.9 operations guide
+
+Reviewed the operations guide against `d09549c3e` on
+`docs/operations-update`. The 1.2 upgrade, direct-store operations, old
+container and extension recovery instructions are preserved in
+[Historical AIRK 1.2 operations](../../history/operations-1.2.md). The D6 added
+records roster indexes the archive and keeps the live operations path pinned.
+
+| Old command or instruction | Status and 1.9 procedure | Source |
+| --- | --- | --- |
+| `airk --root … --data-dir … --collection … index`, including in Docker, and unscoped `airk index` | Service indexing is current. Review and apply `library setup` first for a new index. Queue `airk --service-project <binding> index`, adding `--service-runtime-dir <control>` in the container. Use `jobs get <id>` for completion and `tools call airk_status --index <idx>` for readiness. | `crates/airkctl/src/cli.rs` (`project_for`, `job`, `jobs_command`), `crates/airkctl/src/cli/library.rs` (`setup`, `setup_apply`), `scripts/check-container.py` (`reviewed_fixture`, `accepted_command`, `wait_job`, `wait_index_ready`). |
+| `--root`, `--data-dir`, `--collection` | Current parser flags. Keep root and data paths for `library setup`. Use `--index-collection` for the new collection name. The exact old triple can still resolve an existing registration, so its use in legacy lookup is retained. Use the service binding for jobs and the catalog ID for named reads. | `crates/airkctl/src/cli.rs` (`Cli`, `project_for`, `ToolsCommand`), `crates/airkctl/src/cli/library.rs` (`LibraryCommand::Setup`, `setup`). |
+| `airk watch on` | Renamed to `airk index watch on --index <idx>`. The same subcommand accepts `status` and `off`. | `crates/airkctl/src/workbench.rs` (`IndexCommand`), `crates/airkctl/src/cli/workbench.rs` (`index`, `index_control`), bundled Help `index-watching`. |
+| `airk status` | Renamed to `airk index status --index <idx>` for index health. Use `airk service status` for service lifecycle. | `crates/airkctl/src/cli/workbench.rs` (`IndexCommand::Status`), `crates/airkctl/src/cli.rs` (`ServiceCommand::Status`), bundled Help `index-health`. |
+| `airk pause` and `airk resume` | Renamed to `airk index pause --index <idx>` and `airk index resume --index <idx>`. | `crates/airkctl/src/workbench.rs` (`IndexCommand`), `crates/airkctl/src/cli/workbench.rs` (`index_control`), bundled Help `index-pause`. |
+| `airk inspect` | Current. Pass `--service-project <binding>`. It queues an index and configuration inspection. Read the job outcome via `airk jobs get <id>`. | `crates/airkctl/src/cli.rs` (`Command::Inspect`, `job`, `jobs_command`), `crates/airk-supervisor/src/project_worker.rs` (`record_inspection`). |
+| `airk usage report --format markdown` | Current. Pass `--service-project <binding>`. | `crates/airkctl/src/cli.rs` (`UsageCommand::Report`, `usage_document`), bundled Help `usage-report`. |
+| `airk projects` and `collections list` | `projects` is current for service bindings. `collections list` is retired. Use `airk library list --all` for catalog indexes. | `crates/airkctl/src/cli.rs` (`projects`), `crates/airkctl/src/cli/library.rs` (`LibraryCommand::List`), `crates/airk-service/src/service_management.rs` (`ControlMethod::Projects`). |
+| `service requests prepare --service-project <binding> --kind maintain`, `service requests retry <nonce>`, `collections maintain` | Prepare and retry are current. Retry submits the saved nonce. The direct collection command is retired. | `crates/airkctl/src/cli.rs` (`RequestsCommand`, `requests`), `crates/airk-supervisor/src/project_worker.rs` (`JobKind::Maintain`). |
+| `collections remove` and legacy unregister as the operator path | Use Index library retirement or preview with `airk library retire --index <idx>`. | `crates/airkctl/src/cli/library.rs` (`LibraryCommand::Retire`), [index retirement](../../product/setup/service-project-retirement.md), `scripts/check-container.py` (`retired_command`). |
+| `agents connect --client codex --connection-id <id>` | `agents connect` is current. The connection ID is retired. Use `airk agents connect --client codex --scope <index-or-set>`. | `crates/airkctl/src/cli.rs` (`AgentsCommand::Connect`), [agent integration](../../product/setup/agent-integration.md#select-scope-and-provision-the-actual-client). |
+| `docker exec … symbol authenticate` | `symbol` is still a native alias. The current container example uses `tools call airk_symbols --index <idx>` with the name argument, following the smoke test. | `crates/airkctl/src/evidence.rs` (`EvidenceCommand::Symbol`), `crates/airkctl/src/cli.rs` (`ToolsCommand::Call`), `scripts/check-container.py` (`named_read_selector`, `evidence_requests`). |
+| `docker exec -i … mcp` and legacy MCP launcher flags | Stdio is retired. The template uses the actual loopback HTTP URL and `X-AIRK-Scope` for a client in the same network namespace. Compose publishes no port. | `compose.yaml`, `Dockerfile`, `scripts/check-container.py` (`open_container_endpoint`, `check_http`), [agent integration](../../product/setup/agent-integration.md). |
+| `index --scheduled`, `schedule run --watch`, `coverage --refresh` | Retired. The resident service owns the queue and watcher. Use named `index status` to read coverage and `inspect` to queue an inspection. | `crates/airkctl/src/cli.rs` (`Command`), `crates/airkctl/src/cli/workbench.rs` (`index`), bundled Help `index-watching` and `index-health`. |
+| `collections diagnose` and predecessor retained-data flags, direct storage relocation, `index --full` | Removed predecessor commands from live guidance. Use `service status`, `service logs`, `tools call airk_diagnostics --index <idx>` and `jobs retry <id>` for recovery. The parser still accepts `index --full` and directs operators to guarded maintenance. | `crates/airkctl/src/cli.rs` (`dispatch`, `jobs_command`, `ServiceCommand`), `scripts/check-container.py` (`published_status`), bundled Help `index-rebuild` and `service-logs`. |
+| Container start and control discovery | Keep `docker compose up -d --build` and Compose stop/start. Derive the control directory from the container's native `runtime location`, then use `airk service health --runtime-dir <control>`. | `compose.yaml`, `Dockerfile`, `scripts/build-service-container.py` (entrypoint), `scripts/check-container.py` (`ready`). |
+| Linux portable setup and login startup | `airk service setup --portable --program <archive-root>` registers the archive per user. `airk service start` starts it. The Linux installer's default enables and starts the systemd user unit. Portable setup leaves login startup alone. | `crates/airkctl/src/cli.rs` (`ServiceCommand::Setup`), `crates/airkctl/src/portable.rs` (`operation`), `installers/linux/install.sh.in` (login and start defaults), `crates/airk-installer/src/service_manager.rs` (systemd user unit), [portable contract](../../../installers/CONTRACT.md#portable-packages). |
+
+The deployment roadmap had attributed the Linux installer's login registration
+to portable setup. The source explicitly sets `login_startup: false` for
+portable setup. The bundled Help command-group summary still names top-level
+`status` and `watch`, and the `agents endpoint` CLI help still says
+HTTPS even though the live endpoint uses HTTP. These are documentation or help
+text discrepancies. Source inspection found no runtime defect.
+
+Verified the Windows shell, token default owner and session-2 Explorer as
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The Windows guard passed on the output parents and files. AIRK MCP was
+unavailable in this session. Source review and static checks were used.
+
+Validation on Windows passed `pwsh -NoProfile -File scripts/check-repo.ps1`
+(6,614 public files, 370 bundled Help mappings, four recorded pending items
+and zero Help errors), `python -B scripts/dev/d6_archive_docs.py --check`
+(zero problems), `python -B scripts/release-version.py check --expected 1.9.0`
+and `git diff --check`. Git Bash parse-checked nine shell blocks. Four
+relative Markdown fragments and the Docker MCP example's JSON shape also
+passed. No test under `scripts/tests` names `operations.md`. This assignment
+used the source and existing CI smoke flow as evidence. It did not execute
+AIRK, build an image or start a container.
