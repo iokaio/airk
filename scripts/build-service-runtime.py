@@ -38,12 +38,20 @@ def split_receipts():
     return module
 
 
+def staged_output(command, operating_system, timeout=None):
+    # An executable path and its process working directory are independent.
+    # Windows probes use the repository directory, including when called from elsewhere.
+    cwd = None
+    if operating_system == "windows":
+        command = [str(Path(command[0]).absolute()), *command[1:]]
+        cwd = ROOT
+    return subprocess.check_output(command, cwd=cwd, text=True, encoding="utf-8", timeout=timeout)
+
+
 def verify_embedded_models(staging, operating_system, version="1.8.13"):
     executable = (service_executable(operating_system, version) if single_image_version(version)
                   else runtime_executables(operating_system, version)[1])
-    report = json.loads(subprocess.check_output(
-        [str(staging / executable), "--verify-bundled-models"],
-        text=True, encoding="utf-8"))
+    report = json.loads(staged_output([str(staging / executable), "--verify-bundled-models"], operating_system))
     return load_script("model-policy").verify_embedded(report)
 
 
@@ -58,6 +66,12 @@ def profile_arguments(profile):
     raise ValueError(f"unknown build profile {profile!r}")
 
 
+def msvc_environment(environment=None):
+    # Limit the VS developer-shell telemetry setting to the tool process tree.
+    source = os.environ if environment is None else environment
+    return {**source, "VSCMD_SKIP_SENDTELEMETRY": "1"}
+
+
 def cargo_binary(name, profile, features, package="airk-cli", environment=None):
     """The one Cargo build owner: `airksvc` from airk-cli (shipping features), `airk` from its crate."""
     command = ["cargo", "build", "--locked", "-p", package, "--bin", name,
@@ -65,6 +79,8 @@ def cargo_binary(name, profile, features, package="airk-cli", environment=None):
     command += profile_arguments(profile)
     if features:
         command += ["--features", features]
+    if os.name == "nt":
+        environment = msvc_environment(environment)
     result = subprocess.run(command, cwd=ROOT, text=True, encoding="utf-8",
                             stdout=subprocess.PIPE, check=True,
                             **({"env": environment} if environment is not None else {}))
@@ -90,6 +106,8 @@ def cargo_pair(profile, features=PAIR_FEATURES, environment=None):
     command = ["cargo", "build", "--locked", "-p", "airk-cli", "--bin", "airksvc", "-p", "airkctl",
                "--bin", "airk", "--no-default-features", "--features", features,
                "--message-format=json-render-diagnostics", "--timings", *profile_arguments(profile)]
+    if os.name == "nt":
+        environment = msvc_environment(environment)
     result = subprocess.run(command, cwd=ROOT, text=True, encoding="utf-8",
                             stdout=subprocess.PIPE, check=True,
                             **({"env": environment} if environment is not None else {}))
@@ -148,7 +166,7 @@ def windows_import_tool():
     # Plain PowerShell need not have loaded the Visual Studio developer shell.
     locator = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
     installation = subprocess.check_output([str(locator), "-latest", "-products", "*", "-requires",
-        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], text=True).strip()
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], cwd=ROOT, text=True).strip()
     if not installation:
         raise RuntimeError("The installed Windows C toolchain has no import inspector")
     vc = Path(installation) / "VC"
@@ -163,8 +181,11 @@ def verify_static_imports(executable, operating_system):
     """Inspect the produced image's actual imports; missing tools fail closed."""
     command = {"windows": [windows_import_tool(), "/NOLOGO", "/DEPENDENTS"] if operating_system == "windows" else [],
                "macos": ["/usr/bin/otool", "-L"],
-               "linux": ["readelf", "-d"]}[operating_system] + [str(executable)]
+               "linux": ["readelf", "-d"]}[operating_system]
+    windows = operating_system == "windows"
+    command.append(str(Path(executable).absolute() if windows else executable))
     completed = subprocess.run(command, check=True, text=True, encoding="utf-8",
+                               cwd=ROOT if windows else None, env=msvc_environment() if windows else None,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
     report = completed.stdout
     if not report.strip() or len(report.encode("utf-8")) > 8192:
@@ -203,8 +224,8 @@ def verify_cli_imports(executable, operating_system):
 
 def verify_model_smoke(staging, operating_system, version):
     executable = service_executable(operating_system, version)
-    report = json.loads(subprocess.check_output([str(staging / executable), "--verify-model-smoke"],
-                                              text=True, encoding="utf-8", timeout=120))
+    report = json.loads(staged_output([str(staging / executable), "--verify-model-smoke"],
+                                     operating_system, timeout=120))
     try:
         return load_script("model-policy").verify_model_smoke(report)
     except ValueError as error:
@@ -369,6 +390,19 @@ def publish_staging(staging, destination):
             time.sleep(0.1)
 
 
+def publish_staging_with_diagnostics(staging, destination):
+    try:
+        publish_staging(staging, destination)
+    except OSError as error:
+        if os.name == "nt" and error.winerror in (5, 32, 33):
+            try:
+                details = load_script("windows-staging-diagnostics").snapshot(staging, destination)
+                error.add_note(json.dumps(details))
+            except Exception as diagnostic_error:
+                error.add_note(f"Could not collect Windows staging diagnostics: {diagnostic_error}")
+        raise
+
+
 def seal_install_payload(staging, version, operating_system, architecture):
     """Inventory the complete offline payload; its digest needs independent approval."""
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
@@ -396,8 +430,7 @@ def write_pair_metadata(staging, version, operating_system, architecture, admin_
         split_receipts().validate_pair_metadata(manifest)
         (staging / "airk-runtime.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         for executable in executables:
-            identity = subprocess.check_output(version_command(staging, executable, version),
-                                               text=True, encoding="utf-8").strip()
+            identity = staged_output(version_command(staging, executable, version), operating_system).strip()
             if identity != f"{Path(executable).stem} {version}":
                 raise RuntimeError(f"Unexpected executable identity: {identity}")
         return manifest
@@ -408,7 +441,7 @@ def write_pair_metadata(staging, version, operating_system, architecture, admin_
         manifest["embed_sha256"] = digest(staging / executables[1])
     (staging / "airk-runtime.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     for executable in executables:
-        identity = subprocess.check_output([str(staging / executable), "--version"], text=True, encoding="utf-8").strip()
+        identity = staged_output([str(staging / executable), "--version"], operating_system).strip()
         if identity != f"{Path(executable).stem} {version}":
             raise RuntimeError(f"Unexpected executable identity: {identity}")
     return manifest
@@ -646,6 +679,8 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--destination", type=Path, required=True)
+    parser.add_argument("--diagnose-publish", action="store_true",
+                        help="On a Windows publish failure, report staged file users before cleanup")
     parser.add_argument("--staging-parent", type=Path,
                         help="Dedicated, access-checked private directory under the destination parent")
     parser.add_argument("--profile", choices=["debug", "release", "release-local"], default="debug")
@@ -695,7 +730,10 @@ def main():
                                source, admin_inventory if split else None, admin_block,
                                development_macos_signing=True)
         # The final directory is created only after both artifacts and identities verify.
-        publish_staging(staging, destination)
+        if args.diagnose_publish and os.name == "nt":
+            publish_staging_with_diagnostics(staging, destination)
+        else:
+            publish_staging(staging, destination)
     print(f"Staged {version} {args.profile} runtime: {destination}")
 
 
