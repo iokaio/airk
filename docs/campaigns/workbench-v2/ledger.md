@@ -13284,3 +13284,19 @@ Shell policy rejected incremental cleanup before execution. Both directories hel
 - `C:\Users\tdotn\orca\workspaces\airk\wb-build-1831\artifacts\windows-1.8.232\cargo-target\release\incremental`
 
 The installed Windows suite, including the actual uninstall journey, remains pending on these exact artifacts.
+
+### 11 December 2026 — Windows 1.8.232 owner upgrade, scoring and uninstall stop
+
+The signed 1.8.232 installer from `ef0fc16bb` matched SHA-256 `59ae8b279c33a7f29c2f5a52afa774d0d1f23bd659eb317be61c7b8351b01422` and returned exit 0 with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`. The in-place upgrade kept installation ID `6e1f0005498e05ee65fa55590ad9d433`. Munarium retained the same ready publication at generation 54 with 1,441 files, 6,331 chunks, 47,141 Candle CPU vectors and 1,436 of 1,436 semantic artifacts. The in-place run issued no reindex. The effective account, token default owner and Explorer session owner were `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tools were unavailable.
+
+| Wall time | 1.8.231 median / p90 / max | 1.8.232 median / p90 / max |
+| --- | ---: | ---: |
+| Scored | 3.757 / 4.677 / 5.707 s | 3.577 / 4.237 / 5.323 s |
+| Unscored | 1.442 / 1.697 / 2.480 s | 1.391 / 1.543 / 1.928 s |
+| Paired wall delta | 2.268 / 2.979 / 4.338 s | 2.149 / 2.673 / 3.972 s |
+
+The unchanged 24-query panel on the Threadripper PRO 5975WX had 64 logical processors and used 16 Candle and 16 Rayon threads. Both builds scored 217 of 217 pairs, including 186 short and 31 long, with no hits on the nine 6-second and fifteen 12-second budgets. Scored order matched across builds. The median changed positions and Kendall tau versus same-mode ordinary order were 8.5 and 0.04445. The delta is paired request overhead. Installed Search exposes no isolated scorer clock.
+
+The signed `unins000.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` exited 1 in 39.081 seconds. Keep removed the service process, pointer, startup task and user PATH component, and retained 22 index-data files totaling 230,302,064 bytes. Final Inno cleanup failed with `inno_program_cleanup_incomplete` and Windows sharing violation 32 at the wrapper's `--finish-inno-removal` step. The exact file handle is unconfirmed. The program directory with its EXE, DAT, MSG and handoff, Start-menu shortcut and HKCU uninstall registration remain. The Windows installer owner's boundary is [native wrapper cleanup](../../../crates/airk-service/src/setup_role/inno.rs#L374) and [Inno's call](../../../installers/windows/airk-service.iss#L1506).
+
+The task stopped at that failure. Guarded suite results were 0 pass, 0 fail and 121 skipped, excluding the retired automated 13.12. The 1.8.231 baseline was 43 pass, 41 fail and 38 not reached. The disposable install, teardown, owner reinstall and owner VSIX update were skipped. VS Code still registers `iokaio.airk@1.8.231`. Munarium remained at `9306838d3c6b50b84d5a0ff15576e4148b140ff0` with its pre-existing untracked `matrix/` directory. The owner's profiles were untouched. The detailed report and receipts are private under `temp/airk-installed-1.8.232/` in the QA worktree. The installer failure needs review before owner recovery and any guarded rerun.
