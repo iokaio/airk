@@ -13197,3 +13197,55 @@ No Cargo or fixture writers remained. Automatic approval review rejected
 recursive cleanup of the exact isolated Cargo target as `blocked by policy`.
 The target remains at `temp/stale-keep-cargo`. C: then had 520,182,140,928
 free bytes and D: still had 1,941,033,562,112.
+
+### Copilot review follow-ups
+
+An interrupted fresh setup could leave the removal archived with an empty
+active-owner slot. A later Prepare then lost the overlap check. The fixture
+stops at the archive boundary and re-enters Prepare with a destination
+inside the kept data root. On `2566b560a` the retry reached placement
+admission. The fixed transaction flushes the settled removal archive,
+retains the active removal and uses the verified placing owner's atomic
+replacement as the admission step. The retry also checks case-variant
+paths and ancestors of the kept root through both Inno Prepare and
+portable Complete. A disjoint install still settles and reports the kept
+folders. The release note again describes adoption in either direction.
+
+#### Post-1.9 follow-ups
+
+- Same-location adoption refuses when the original successful uninstall
+  receipt is missing. Recovery needs a reviewed source of equivalent
+  custody proof. The existing refusal remains a regression assertion.
+- Malformed `active-setup.json` hard-fails. Recovery of malformed owner
+  metadata needs a reviewed procedure that preserves the original evidence
+  and proves which operation owns the locations.
+
+The follow-up reused the same-user Windows target and pinned tools above,
+with a 10 GiB additional reservation and the same free-space floors.
+At admission C: had 520,144,887,808 free bytes and D: had
+1,941,030,977,536. The interrupted-archive regression failed on the prior
+code with 1,165 filtered tests. The corrected suite passed 117 setup-role
+tests with 1,049 filtered and six portable tests with 481 filtered.
+The red run took 26.466 seconds and the final suite took 32.598 seconds.
+Clippy passed in 64.944 seconds. The Keep harness passed all 35 checks.
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy -p airk-service --all-targets --no-default-features --offline --locked --timings -- -D warnings
+cargo nextest run --target-dir "$env:CARGO_TARGET_DIR" --profile ci -p airk-service -p airkctl --lib --offline --locked --timings -E 'package(airk-service) & test(inno_keep_archive_interruption_preserves_kept_roots_and_overlap_guards)'
+cargo nextest run --target-dir "$env:CARGO_TARGET_DIR" --profile ci -p airk-service -p airkctl --lib --offline --locked --timings -E '(package(airk-service) & test(setup_role::)) | (package(airkctl) & test(portable::tests::))'
+pwsh -NoProfile -File scripts/integrated-suite/Test-KeepDataSuite.ps1
+pwsh -NoProfile -File scripts/check-repo.ps1
+git diff --check
+```
+
+Review receipts are under `temp/stale-keep-review-*`, and Cargo timing
+reports are under `temp/stale-keep-timings`.
+
+The repository check passed for 6,604 public files. The review JUnit
+SHA-256 is `84f987851b829c36ce6f55971af0d49c30ae75178b1634781204b501d6deba12`.
+The ownership audit found no remaining writers and verified 19,560 entries
+totaling 12,541,926,434 logical file bytes in the isolated Cargo target.
+After the checks passed, PowerShell removed `temp/stale-keep-cargo`.
+Observed free space on C: rose from 519,383,826,432 to 531,456,843,776
+bytes. D: had 1,941,030,977,536 free bytes at both checks.

@@ -306,10 +306,13 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   kept catalog and publications without reindexing.
 
   A fresh install with separate locations verifies the current private setup
-  authority and archives the canonical settled removal under
-  `setup-history/<operation_id>.json` before admitting the new operation.
-  The archive names the original locations. The fresh setup receipt lists
-  the four kept folders as leftovers. Setup leaves their paths and contents
+  authority and flushes the canonical settled removal under
+  `setup-history/<operation_id>.json`. The settled removal stays active
+  until admission atomically replaces it with the new owner. If setup
+  stops after archival, the next attempt still checks for overlap against
+  the active removal. The archive names the original locations. The fresh
+  setup receipt lists the four kept folders as leftovers. Setup leaves their
+  paths and contents
   untouched, independently of whether the original receipt and data still
   exist. A selected folder that overlaps any kept folder refuses placement.
   The original receipt and root checks still apply when adopting kept data

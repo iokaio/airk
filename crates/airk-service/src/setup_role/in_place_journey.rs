@@ -1308,18 +1308,6 @@ async fn fresh_install_after_removal(destination: Installer, keep_data: bool) ->
     fresh.locations.cache = new_location(&remove.locations.cache, "fresh-cache");
     fresh.locations.logs = new_location(&remove.locations.logs, "fresh-logs");
 
-    if keep_data && destination == Installer::Inno {
-        let mut overlapping = fresh.clone();
-        overlapping.locations.data = format!("{}/child", remove.locations.data);
-        let error = journey
-            .run(&overlapping, SetupMode::Prepare)
-            .await
-            .unwrap_err();
-        assert!(
-            format!("{error:#}").contains("overlaps the kept folder"),
-            "{error:#}"
-        );
-    }
     journey.run(&fresh, SetupMode::Plan).await?;
     let plan: Value =
         serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
@@ -1327,6 +1315,42 @@ async fn fresh_install_after_removal(destination: Installer, keep_data: bool) ->
     assert_eq!(plan["blockers"], json!([]));
     assert_eq!(fs::read(&active_path)?, settled);
     assert!(!archived.try_exists()?);
+
+    if keep_data && destination == Installer::Inno {
+        // Stop after archiving, before admitting a placing owner. The retry
+        // enters setup again after the previous lock and handles have dropped.
+        let _lock = files::lock()?;
+        let original = transaction::DetachedRemoval::find(pointer, &fresh)?
+            .context("settled removal missing before the interruption")?;
+        original.retain_for_admission(pointer)?;
+        assert_eq!(fs::read(&archived)?, settled);
+    }
+    if keep_data {
+        let mode = if destination == Installer::Inno {
+            SetupMode::Prepare
+        } else {
+            SetupMode::Complete
+        };
+        let data = &remove.locations.data;
+        let case_variant = data.to_ascii_uppercase();
+        assert_ne!(&case_variant, data);
+        let ancestor = Path::new(data)
+            .parent()
+            .context("kept data has no parent")?
+            .display()
+            .to_string();
+        for path in [format!("{data}/child"), case_variant, ancestor] {
+            let mut overlapping = fresh.clone();
+            overlapping.locations.data = path.clone();
+            let error = journey.run(&overlapping, mode).await.unwrap_err();
+            assert!(
+                format!("{error:#}").contains("overlaps the kept folder"),
+                "{mode:?} allowed or misclassified {path}: {error:#}"
+            );
+            assert_eq!(fs::read(&active_path)?, settled);
+            assert!(!pointer.try_exists()?);
+        }
+    }
 
     let installed = if destination == Installer::Inno {
         journey
@@ -1378,7 +1402,7 @@ async fn fresh_install_after_removal(destination: Installer, keep_data: bool) ->
 }
 
 #[tokio::test]
-async fn inno_keep_then_inno_at_different_locations_preserves_the_kept_roots() -> Result<()> {
+async fn inno_keep_archive_interruption_preserves_kept_roots_and_overlap_guards() -> Result<()> {
     fresh_install_after_removal(Installer::Inno, true).await
 }
 

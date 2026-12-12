@@ -615,8 +615,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         } else {
             Some(setup.candidate_image()?)
         };
-        if let Some(removal) = detached {
-            removal.retire(&pointer_path)?;
+        let removal = if let Some(removal) = &detached {
             if let Some(locations) = removal.kept_locations() {
                 for path in locations.retained_paths() {
                     setup.leave(
@@ -626,7 +625,10 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
                     );
                 }
             }
-        }
+            Some(transaction::RemovalAdmission::Separate(removal))
+        } else {
+            kept.as_ref().map(transaction::RemovalAdmission::Adopt)
+        };
         setup.owner = Some(transaction::Owner::admit(
             &pointer_path,
             &setup.operation,
@@ -634,9 +636,10 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             setup.existing.as_ref(),
             candidate,
             Some(&admission_roots),
-            kept.as_ref(),
+            removal,
         )?);
     }
+    drop(detached);
     drop(kept);
     setup
         .owner
