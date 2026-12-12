@@ -1,42 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-# PRs and manual runs without qualification use one release build per selected
-# native platform, three black-box checks on that build, and the container smoke.
-# These runs skip Rust test suites and Clippy. The debug Rust suites run locally
-# on Windows, Linux (WSL) and Mac Neo. See Before a release PR in CONTRIBUTING.md.
-# Qualification, main pushes and workflow_call keep the full steps.
+# PRs, main pushes and manual checks use standard public runners. The explicit
+# GitHub release workflow owns compilation and testing of distributable pairs.
 name: CI
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
-    inputs:
-      fresh_build:
-        description: Disable native and container cache restores for a cold qualification build
-        type: boolean
-        default: false
-      qualification:
-        description: Also run the full workspace on every OS, container tests and native lifecycle campaigns
-        type: boolean
-        default: false
-      intel_canary:
-        description: Run only the macOS Intel canary (release build and checks on macos-15-large)
-        type: boolean
-        default: false
   workflow_call:
-    inputs:
-      channel:
-        type: string
-        default: stable
-      expected_version:
-        type: string
-        default: ''
-      fresh_build:
-        type: boolean
-        default: false
-      qualification:
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
@@ -44,58 +15,21 @@ concurrency:
   cancel-in-progress: true
 env:
   AIRK_TEST_TIME_SCALE: '4'
-  CARGO_TERM_COLOR: always
-  CARGO_BUILD_JOBS: '2'
   CARGO_INCREMENTAL: '0'
-  MACOSX_DEPLOYMENT_TARGET: '13.3'
 jobs:
-  plan:
+  quick:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
     outputs:
-      plan: ${{ steps.plan.outputs.plan }}
-      full: ${{ steps.plan.outputs.full }}
-      native-build: ${{ steps.plan.outputs.native-build }}
-      native: ${{ steps.plan.outputs.native }}
-      native_matrix: ${{ steps.plan.outputs.native_matrix }}
-      promoted: ${{ steps.plan.outputs.promoted }}
-      container: ${{ steps.plan.outputs.container }}
-      extension: ${{ steps.plan.outputs.extension }}
-      contracts: ${{ steps.plan.outputs.contracts }}
+      code: ${{ steps.scope.outputs.code }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Select checks and promote the merged PR's identical-tree candidate on main
-        id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-          AIRK_QUALIFICATION: ${{ inputs.qualification }}
-          AIRK_INTEL_CANARY: ${{ inputs.intel_canary }}
-        run: python scripts/ci-plan.py plan --promotion artifacts/promotion
-      - name: Retain the verified promotion record
-        if: ${{ steps.plan.outputs.promoted == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: airk-promotion-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/promotion/promotion.json
-          if-no-files-found: error
-          retention-days: 7
-  quick:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
+      - id: scope
+        run: python scripts/ci-plan.py plan
       - name: Verify native, extension and lockfile version agreement
-        env:
-          AIRK_EXPECTED_VERSION: ${{ inputs.expected_version }}
         run: python scripts/release-version.py check
       - run: cargo fmt --all --check
       - run: python -m unittest discover -s scripts/tests -p test_ci_plan.py -v
@@ -115,8 +49,8 @@ jobs:
       - run: git diff --check
   contracts:
     name: Contracts / ${{ matrix.os }}
-    needs: [plan, quick]
-    if: needs.plan.outputs.contracts == 'true'
+    needs: quick
+    if: needs.quick.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -152,8 +86,8 @@ jobs:
               env=environment,
           ))
   extension:
-    needs: [plan, quick]
-    if: needs.plan.outputs.extension == 'true'
+    needs: quick
+    if: needs.quick.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -170,463 +104,55 @@ jobs:
       - name: Restore locked dependencies for shared Admin views
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix packages/admin
       - run: npm ci --ignore-scripts --no-audit --no-fund --prefix packages/vscode
+      - run: npm test --prefix packages/admin
       - run: npm test --prefix packages/vscode
       - name: Verify compiled extension staging and listing contracts
         run: python -m unittest discover -s scripts/tests -p test_package_extension.py -v
-      # The UI-only universal VSIX (U29) needs no native artifact; it branches after the
-      # extension's own compilation (split §10.5.3) and never waits for native-build.
-      - name: Package and verify the universal UI-only VSIX
-        env:
-          AIRK_CHANNEL: ${{ inputs.channel || 'stable' }}
-        run: python scripts/package-extension.py --channel "$AIRK_CHANNEL"
-      # Split versions: ci-candidates.py selects this single airk-vsix-universal-<commit>-<run>-<attempt>
-      # artifact with the per-target native candidates; a promoted main run reuses the PR run's copy.
-      - name: Retain the universal extension and checksums
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: airk-vsix-universal-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/extension/universal/publish/
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-  native-build:
-    # PRs and ordinary manual runs build once in release mode, then run four
-    # black-box checks here and the smoke in the container job. Rust suites and
-    # Clippy stay out of canary CI. Run the debug suites on Windows, Linux (WSL)
-    # and Mac Neo before each release PR (CONTRIBUTING.md, Before a release PR).
-    # Qualification, main and workflow_call keep the full build and validation steps.
-    needs: [plan, quick, contracts, extension]
-    if: ${{ !cancelled() && needs.plan.outputs.native-build == 'true' && needs.quick.result == 'success' && (needs.contracts.result == 'success' || needs.contracts.result == 'skipped') && (needs.extension.result == 'success' || needs.extension.result == 'skipped') }}
-    env:
-      CARGO_BUILD_JOBS: ${{ matrix.cargo_jobs }}
-      NEXTEST_TEST_THREADS: ${{ matrix.test_threads }}
-      # Test images retain symbols/backtraces but omit costly DWARF/PDB data.
-      # These settings do not change the release profile or shipped payloads.
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_PROFILE_TEST_DEBUG: '0'
-      AIRK_QUALIFICATION: ${{ inputs.qualification || false }}
-      # The hosted Windows administrator creates a trusted junction. This
-      # fixture needs a non-elevated creator to exercise RedirectionGuard.
-      AIRK_HOSTED_WINDOWS_TEST_FILTER: 'not (package(airk-service) & test(=setup_role::shortcuts::tests::windows_alias_probe_skips_a_real_untrusted_junction_on_path))'
-    permissions:
-      contents: read
-      actions: read
-    name: Native build / ${{ matrix.target }}
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      # PRs and manual runs: Linux, Windows and Apple Silicon. Promoted main: macOS Intel only.
-      # Other main and qualification builds: all four (scripts/ci-plan.py, decision 103).
-      matrix: ${{ fromJSON(needs.plan.outputs.native_matrix) }}
-    # matrix.os is the planner's runs-on label: the AIRK-only larger runners
-    # airk-linux-8 and airk-windows-8 (runner group airk-ci), macos-15-xlarge and
-    # GitHub's larger Intel macos-15-large. Steps select platform behavior with runner.os.
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout_minutes || 90 }}
+  cli:
+    needs: quick
+    if: needs.quick.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - name: Compile and launch the lightweight CLI
+        run: cargo run --locked --timings -p airkctl --bin airk --no-default-features -- --version
+  fixtures:
+    name: Native fixture / ${{ matrix.os }}
+    needs: quick
+    if: needs.quick.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            test: windows_owner::tests::windows_file_owner_requires_the_token_user_or_default_owner
+          - os: macos-15
+            test: child_group::tests::native_group_observations_distinguish_live_exited_and_killed_children
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          python-version: '3.13.7'
-      - name: Reuse a successful build from this exact run when rerunning validation
-        id: resume
-        if: ${{ needs.plan.outputs.full == 'true' && !inputs.fresh_build }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python scripts/ci-runtime.py resume --target ${{ matrix.target }} --runtime-dir artifacts/runtime/${{ matrix.target }} --transfer artifacts/runtime-transfer/${{ matrix.target }}
-      # PrivateTempDir uses both the test executable's parent and an external
-      # scratch directory on Windows. Protect the roots before restoring Cargo.
-      - name: Prepare private Windows native test paths
-        if: ${{ runner.os == 'Windows' && steps.resume.outputs.restored != 'true' }}
-        shell: pwsh
-        run: ./scripts/ci-windows-test-paths.ps1
-      - name: Prepare private Linux native test paths
-        if: ${{ runner.os == 'Linux' && steps.resume.outputs.restored != 'true' }}
-        shell: bash
-        run: |
-          # Source fixtures reject shared, sticky parents such as /tmp.
-          scratch="$(mktemp -d "$HOME/.airk-test-XXXXXX")"
-          printf 'TMPDIR=%s\nAIRK_PRIVATE_CENSUS_BASE=%s\n' "$scratch" "$scratch" >> "$GITHUB_ENV"
-      - name: Install pinned compiler and checks
-        if: steps.resume.outputs.restored != 'true'
-        run: rustup show
-      - name: Restore dependency compiler cache
-        if: ${{ !inputs.fresh_build && steps.resume.outputs.restored != 'true' }}
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
-        timeout-minutes: 8
-        with:
-          shared-key: native-${{ matrix.target }}-debug0-${{ hashFiles('crates/airk-retrieval/src/model_catalog.json', 'scripts/workbench-scoring/gte-catalog.json', 'scripts/model-build-inputs.py', 'scripts/provision-local-model.py', 'scripts/indexing-plan/convert_checkpoints.py') }}
-          cache-workspace-crates: false
-          cache-on-failure: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - name: Install pinned process-isolated test runner
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
-        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2
+          persist-credentials: false
+      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283
         with:
           tool: cargo-nextest@0.9.148
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        if: steps.resume.outputs.restored != 'true'
-        with:
-          node-version: '24.15.0'
-          package-manager-cache: false
-      # Build order (split §10.5.3): admin bundle check/seal before any native compilation;
-      # `airk` embeds crates/airk-cli/admin-assets and a stale bundle must stop the build.
-      - name: Check the locked admin bundle before the native build
-        if: steps.resume.outputs.restored != 'true'
-        run: python scripts/build-admin-assets.py --output artifacts/admin/admin-assets.json
-      - name: Record runner capacity before native compilation
-        run: python scripts/ci-diagnostics.py --output artifacts/ci/runner-before.json
-      - name: Prepare pinned bundled model build inputs
-        if: steps.resume.outputs.restored != 'true'
-        shell: bash
-        run: |
-          python -m pip install --only-binary=:all: numpy==2.3.2
-          python -I -B scripts/model-build-inputs.py fetch --destination target/model-sources
-          python -I -B scripts/provision-local-model.py --source-directory target/model-sources --destination target/local-vector-model
-          python -c "import os, pathlib; print('AIRK_BUNDLED_MODEL_DIR=' + str(pathlib.Path('target/local-vector-model').resolve()), file=open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8'))"
-      - name: Verify native child ownership before workspace qualification
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
-        run: cargo nextest run --profile ci -p airk-process --locked --target ${{ matrix.target }}
-      - name: Compile the separate lightweight CLI component configuration
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
-        run: python scripts/ci-metrics.py run --name lightweight-component-compile -- cargo check -p airk-cli --no-default-features --all-targets --locked --target ${{ matrix.target }}
-      - name: Prove the airkctl CLI carries no inference dependency
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
-        shell: bash
-        # Write the tree first so a failing cargo tree cannot hide inside the grep condition.
-        run: |
-          cargo tree --locked -p airkctl --target ${{ matrix.target }} --edges normal --prefix none --format '{p}' > "$RUNNER_TEMP/airkctl-dependencies.txt"
-          test -s "$RUNNER_TEMP/airkctl-dependencies.txt"
-          if awk '{print $1}' "$RUNNER_TEMP/airkctl-dependencies.txt" | grep -Ex 'candle-.*|safetensors|tokenizers|tract-.*'; then
-            echo "::error::airkctl depends on an inference crate"
-            exit 1
-          fi
-      - name: airkctl unit and contract tests
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
-        run: python scripts/ci-metrics.py run --name airkctl-tests -- cargo nextest run --profile ci -p airkctl --locked --target ${{ matrix.target }}
-      - name: Clippy for the airk CLI on hosts without workspace Clippy
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}
-        run: python scripts/ci-metrics.py run --name airkctl-clippy -- cargo clippy -p airkctl --all-targets --locked --target ${{ matrix.target }} -- -D warnings
-      # The pdf_worker and combined_reads binaries run here on macOS only, and on Linux in
-      # the workspace run. On Windows their owned services need the private I4 installed
-      # pair (a debug test-i4-fixture build and companion clients), which hosted CI does
-      # not build. For the same reason three tests in legacy_native and native_read_retry
-      # carry a conditional ignore for Windows builds without that fixture. Windows
-      # coverage comes from local release qualification with the I4 companions.
-      - name: Native platform ownership and retrieval regressions
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}
-        env:
-          AIRK_PROCESS_DIAGNOSTICS: '1'
-        run: python scripts/ci-metrics.py run --name platform-regressions -- cargo nextest run --profile ci --test-threads 2 -p airk-cli --no-default-features --features local-inference --lib --test native_read_retry --test legacy_native ${{ runner.os != 'Windows' && '--test pdf_worker --test combined_reads' || '' }} --test unix_guardian --test native_worker_storage --locked --target ${{ matrix.target }}
-      # Extraction keeps public compatibility paths in airk-cli, but each private
-      # library test belongs to its new crate and must run on its native host.
-      - name: Extracted native component regressions
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}
-        env:
-          AIRK_PROCESS_DIAGNOSTICS: '1'
-        run: python scripts/ci-metrics.py run --name platform-component-regressions -- cargo nextest run --profile ci --test-threads 2 -p airk-host -p airk-endpoint -p airk-inference -p airk-catalog-control -p airk-installer -p airk-supervisor -p airk-frontend -p airk-https -p airk-service --no-default-features --features local-inference --lib --locked --target ${{ matrix.target }} -E '${{ runner.os == 'Windows' && runner.environment == 'github-hosted' && env.AIRK_HOSTED_WINDOWS_TEST_FILTER || 'all()' }}'
-      - name: Clippy for this native platform
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
-        run: python scripts/ci-metrics.py run --name clippy -- cargo clippy --workspace --all-targets --all-features --locked --target ${{ matrix.target }} -- -D warnings
-      - name: Compile workspace tests
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
-        run: python scripts/ci-metrics.py run --name test-compile -- cargo nextest run --profile ci --workspace --all-features --locked --target ${{ matrix.target }} --no-run
-      - name: Build pinned native candidate
-        if: steps.resume.outputs.restored != 'true'
-        run: python scripts/ci-metrics.py run --name release-runtime -- python scripts/build-service-runtime.py --profile release --destination artifacts/runtime/${{ matrix.target }} ${{ runner.os == 'Windows' && '--diagnose-publish' || '' }}
-      # Use the same Python as the full runtime validation job. The private paths,
-      # AIRK_BUNDLED_MODEL_DIR and AIRK_TEST_TIME_SCALE are already set above.
-      # Stage the original sealed pair for every check so the service and CLI
-      # stay bound to their own executable names and digests.
-      - name: Set up Python for the runtime canary
-        if: needs.plan.outputs.full == 'false'
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.11'
-      - name: Prepare runtime canary diagnostics
-        if: needs.plan.outputs.full == 'false'
-        shell: bash
-        run: |
-          printf 'AIRK_PROCESS_DIAGNOSTICS=1\nAIRK_NATIVE_DIAGNOSTIC_DIR=%s\n' "$GITHUB_WORKSPACE/artifacts/ci/native-failures" >> "$GITHUB_ENV"
-      - name: Installed process roles and client lifetime
-        if: needs.plan.outputs.full == 'false'
-        run: python scripts/check-service-install.py --runtime artifacts/runtime/${{ matrix.target }} --preserve-pair-metadata
-      - name: Real embedded model indexing and vector retrieval
-        if: needs.plan.outputs.full == 'false'
-        run: python scripts/check-transformer-model.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }} --preserve-pair-metadata
-      - name: Abrupt process termination preserves a coherent published revision
-        if: needs.plan.outputs.full == 'false'
-        run: python scripts/check-publication-faults.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }} --preserve-pair-metadata --attempts 1 --output artifacts/ci/publication-faults.json
-      - name: Run isolated workspace tests
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
-        env:
-          # All features activate the real scoring tests. Use the exact sealed-model input
-          # already staged in the release runtime, including both license/notice files.
-          AIRK_TEST_GTE_PAYLOAD: ${{ github.workspace }}/target/local-vector-model/gte-reranker-modernbert-base
-        run: python scripts/ci-metrics.py run --name test-execution -- cargo nextest run --profile ci --workspace --all-features --locked --target ${{ matrix.target }} ${{ inputs.qualification && '--ignore-default-filter' || '' }} -E '${{ runner.os == 'Windows' && runner.environment == 'github-hosted' && env.AIRK_HOSTED_WINDOWS_TEST_FILTER || 'all()' }}'
-      - name: Run documentation tests
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
-        run: python scripts/ci-metrics.py run --name doctests -- cargo test --doc --workspace --locked --target ${{ matrix.target }}
-      - name: Kernel real-model cache and incremental-work regressions
-        if: ${{ steps.resume.outputs.restored != 'true' && inputs.qualification }}
-        env:
-          AIRK_TEST_MODEL_DIR: ${{ github.workspace }}/target/local-vector-model/minilm-l6-v2-candle-fp16-v1
-        run: cargo test -p airk-kernel --features local-inference --test vector_performance --locked --target ${{ matrix.target }} -- --ignored --test-threads=1
-      - name: Seal the exact runtime handoff
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
-        run: python scripts/ci-runtime.py seal --target ${{ matrix.target }} --runtime-dir artifacts/runtime/${{ matrix.target }} --transfer artifacts/runtime-transfer/${{ matrix.target }}
-      - name: Retain build output for validation and same-run reruns
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: airk-runtime-${{ matrix.target }}-${{ github.sha }}-${{ github.run_id }}
-          path: artifacts/runtime-transfer/${{ matrix.target }}/
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-          overwrite: true
-      - name: Summarize build phase durations and slow tests
-        if: always()
-        run: python scripts/ci-metrics.py summary
-      - name: Record runner capacity after a build failure
-        if: failure()
-        run: python scripts/ci-diagnostics.py --output artifacts/ci/runner-failure.json
-      - name: Retain build timing evidence even on failure
-        if: ${{ always() && needs.plan.outputs.full == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: airk-ci-build-timings-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            artifacts/ci/
-            target/nextest/ci/junit.xml
-          if-no-files-found: warn
-          retention-days: 7
-  native:
-    needs: [plan, native-build]
-    if: ${{ !cancelled() && needs.plan.outputs.native == 'true' && needs.native-build.result == 'success' }}
-    name: Native / ${{ matrix.target }}
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix: ${{ fromJSON(needs.plan.outputs.native_matrix) }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout_minutes || 90 }}
-    env:
-      AIRK_QUALIFICATION: ${{ inputs.qualification || false }}
-      AIRK_PROCESS_DIAGNOSTICS: '1'
-      AIRK_NATIVE_DIAGNOSTIC_DIR: ${{ github.workspace }}/artifacts/ci/native-failures
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.11'
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: '24.15.0'
-          package-manager-cache: false
-      - name: Restore locked extension build tools
-        run: npm ci --ignore-scripts --no-audit --no-fund --prefix packages/vscode
-      - name: Install pinned compiler for package provenance (no native compilation)
-        run: rustup show
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: airk-runtime-${{ matrix.target }}-${{ github.sha }}-${{ github.run_id }}
-          path: artifacts/runtime-transfer/${{ matrix.target }}
-      - name: Verify source and complete payload before executing the transferred runtime
-        run: python scripts/ci-runtime.py restore --target ${{ matrix.target }} --runtime-dir artifacts/runtime/${{ matrix.target }} --transfer artifacts/runtime-transfer/${{ matrix.target }}
-      - name: Record runner capacity before native validation
-        run: python scripts/ci-diagnostics.py --output artifacts/ci/runner-before.json
-      # Split harness row (split plan 10.5.2): `airk` is service-only. Every harness below runs user
-      # commands on the pair's airk (matrix.airkctl) and keeps service start, process-exit
-      # and U93 interim runtime operations on airk (matrix.executable). check-service-clients.py
-      # and check-service-install.py take the runtime directory and resolve both images from its
-      # pair metadata; the --binary harnesses also receive --airkctl, verified against the pair.
-      - name: Native direct clients, retained reads and shared offline inference
-        run: python scripts/check-service-clients.py --runtime-dir artifacts/runtime/${{ matrix.target }} --files 16 --model --report artifacts/benchmarks/${{ matrix.target }}-clients.json
-      - name: Two additional full native qualification passes
-        if: ${{ inputs.qualification }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          for pass in 2 3; do
-            python scripts/check-service-clients.py --runtime-dir artifacts/runtime/${{ matrix.target }} --files 16 --model --report artifacts/benchmarks/${{ matrix.target }}-clients-$pass.json
-          done
-      - name: Two additional cold four-client first-status passes
-        if: ${{ !inputs.qualification }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          for pass in 2 3; do
-            python scripts/check-service-clients.py --runtime-dir artifacts/runtime/${{ matrix.target }} --cold-clients-only --report artifacts/benchmarks/${{ matrix.target }}-cold-$pass.json
-          done
-
-      - name: Installed process roles and client lifetime
-        run: python scripts/check-service-install.py --runtime artifacts/runtime/${{ matrix.target }}
-      - name: Real embedded model indexing and vector retrieval
-        if: ${{ inputs.qualification }}
-        run: python scripts/check-transformer-model.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }}
-      - name: Bounded code indexing correctness and measurement smoke
-        if: ${{ inputs.qualification }}
-        run: python scripts/benchmark-code.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }} --files 64 --output artifacts/benchmarks/${{ matrix.target }}.json
-      - name: Persistent retrieval ranking and scoped recall receipts
-        if: ${{ inputs.qualification }}
-        run: python scripts/check-retrieval-quality.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }} --output artifacts/benchmarks/${{ matrix.target }}-retrieval.json
-      - name: DOCX and XLSX table indexing through the public CLI
-        run: python scripts/check-document-tables.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }}
-      - name: Source aliases and storage quota lifecycle through the public CLI
-        if: ${{ inputs.qualification }}
-        run: python scripts/check-storage-lifecycle.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }}
-      - name: Validate usage imports and calibration
-        if: ${{ inputs.qualification }}
-        run: python scripts/check-usage-inputs.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }}
-      - name: Abrupt process termination preserves a coherent published revision
-        if: ${{ inputs.qualification }}
-        run: python scripts/check-publication-faults.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }} --attempts 3 --output artifacts/benchmarks/${{ matrix.target }}-faults.json
-      # The UI-only extension compiles shared Admin view modules.
-      - name: Restore locked Admin dependencies for the extension suite
-        if: ${{ inputs.qualification }}
-        run: npm ci --ignore-scripts --no-audit --no-fund --prefix packages/admin
-      - name: Full extension contract suite
-        if: ${{ inputs.qualification }}
-        run: npm test --prefix packages/vscode
-      # packages/vscode/src/test/nativeSmoke.test.ts was removed in split Phase 6. Its native
-      # coverage now runs in "Native direct clients" above: the airk session/2 smoke (hello,
-      # control health relay, clean exit), three concurrent HTTPS MCP clients reconnected twice,
-      # and full MCP/JSON API catalog parity. Native direct clients also owns the fresh
-      # sequential/concurrent four-HTTPS-client first-status checks; routine CI adds two passes.
-      - name: Package and verify allowlisted native payload
-        run: python scripts/package-native.py --target ${{ matrix.target }} --runtime-dir artifacts/runtime/${{ matrix.target }}
-      # The VSIX is universal and UI-only (U29); the extension job packages it once without
-      # native bytes. A universal VSIX never replaces this per-target native evidence.
-      - name: Retain native candidate and checksums
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: airk-native-${{ matrix.target }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/native/${{ matrix.target }}/publish/
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-      - name: Retain code measurement report
-        if: ${{ inputs.qualification }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: airk-code-measurements-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            artifacts/benchmarks/${{ matrix.target }}.json
-            artifacts/benchmarks/${{ matrix.target }}-faults.json
-            artifacts/benchmarks/${{ matrix.target }}-retrieval.json
-          if-no-files-found: error
-          retention-days: 7
-      - name: Summarize phase durations and slow tests
-        if: always()
-        run: python scripts/ci-metrics.py summary
-      - name: Record runner capacity after a native validation failure
-        if: failure()
-        run: python scripts/ci-diagnostics.py --output artifacts/ci/runner-failure.json
-      - name: Retain timing evidence even on failure
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: airk-ci-timings-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-          # Validation reuses the transferred runtime; nextest never runs here.
-          path: artifacts/ci/
-          if-no-files-found: warn
-          retention-days: 7
-  container:
-    needs: [plan, quick]
-    if: needs.plan.outputs.container == 'true'
-    # AIRK-only 8-core larger runner (runner group airk-ci, Ubuntu 24.04 image).
-    runs-on: airk-linux-8
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.11'
-      - name: Create isolated BuildKit builder
-        id: buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - name: Fingerprint the model inputs for container caches
-        id: model-inputs
-        env:
-          MODEL_INPUT_HASH: ${{ hashFiles('crates/airk-retrieval/src/model_catalog.json', 'scripts/workbench-scoring/gte-catalog.json', 'scripts/model-build-inputs.py', 'scripts/provision-local-model.py', 'scripts/indexing-plan/convert_checkpoints.py') }}
-        run: echo "digest=$MODEL_INPUT_HASH" >> "$GITHUB_OUTPUT"
-      - name: Restore and save trusted dependency mounts
-        if: ${{ !inputs.fresh_build && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        id: docker-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: artifacts/docker-cache
-          key: airk-docker-deps-v3-linux-x64-${{ steps.model-inputs.outputs.digest }}-${{ hashFiles('Dockerfile', 'rust-toolchain.toml', 'scripts/ci-prune-target.py') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: |
-            airk-docker-deps-v3-linux-x64-${{ steps.model-inputs.outputs.digest }}-${{ hashFiles('Dockerfile', 'rust-toolchain.toml', 'scripts/ci-prune-target.py') }}-
-      - name: Restore dependency mounts without writing PR caches
-        if: ${{ !inputs.fresh_build && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: artifacts/docker-cache
-          key: airk-docker-deps-v3-linux-x64-${{ steps.model-inputs.outputs.digest }}-${{ hashFiles('Dockerfile', 'rust-toolchain.toml', 'scripts/ci-prune-target.py') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: |
-            airk-docker-deps-v3-linux-x64-${{ steps.model-inputs.outputs.digest }}-${{ hashFiles('Dockerfile', 'rust-toolchain.toml', 'scripts/ci-prune-target.py') }}-
-      - name: Persist the actual Cargo cache mounts
-        if: ${{ !inputs.fresh_build }}
-        uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          cache-map: |
-            {
-              "artifacts/docker-cache/registry": {"target": "/usr/local/cargo/registry", "id": "airk-cargo-registry"},
-              "artifacts/docker-cache/git": {"target": "/usr/local/cargo/git", "id": "airk-cargo-git"},
-              "artifacts/docker-cache/target": {"target": "/build/target", "id": "airk-linux-target"}
-            }
-          skip-extraction: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' || steps.docker-cache.outputs.cache-hit == 'true' }}
-      - name: Container build-cache ownership regression
-        # A small real-container check covers cache replacement and root-owned
-        # imports before the expensive build. It runs no duplicate Rust suites.
-        run: python scripts/check-container-build-cache.py
-      - name: Build runtime image (workspace tests are opt-in)
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: .
-          target: smoke
-          build-args: |
-            AIRK_QUALIFICATION=${{ inputs.qualification && 'true' || 'false' }}
-            AIRK_TEST_TIME_SCALE=${{ env.AIRK_TEST_TIME_SCALE }}
-          load: true
-          tags: airk:dev
-          cache-from: ${{ !inputs.fresh_build && format('type=gha,scope=airk-container-v2-{0}', steps.model-inputs.outputs.digest) || '' }}
-          cache-to: ${{ !inputs.fresh_build && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope=airk-container-v2-{0}', steps.model-inputs.outputs.digest) || '' }}
-      - name: One-container collection smoke test
-        run: python scripts/check-container.py --image airk:dev
-      - name: Export container phase and test timings
-        run: docker buildx build --build-arg AIRK_QUALIFICATION=${{ inputs.qualification && 'true' || 'false' }} --build-arg AIRK_TEST_TIME_SCALE=${{ env.AIRK_TEST_TIME_SCALE }} --target report --output type=local,dest=artifacts/container-ci .
-      - name: Summarize container measurements
-        run: python scripts/ci-metrics.py summary --file artifacts/container-ci/timings.jsonl --junit artifacts/container-ci/junit.xml
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: airk-container-timings-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/container-ci/
-          retention-days: 7
+      - name: Run the platform fixture
+        run: cargo nextest run --locked --timings --profile ci -p airk-process --lib --no-tests fail -E 'test(=${{ matrix.test }})'
   required:
     name: Required checks
-    # Keep PR and feature-ref cancellation fail-closed: a skipped required job
-    # can satisfy branch protection, including a manually dispatched PR-head run.
-    # Only canceled non-PR main runs skip redundant failure aggregation.
-    if: ${{ always() && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main' || !cancelled()) }}
-    needs: [plan, quick, contracts, extension, native-build, native, container]
+    if: ${{ always() }}
+    needs: [quick, contracts, extension, cli, fixtures]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Require exactly the checks selected by the complete diff
+      - name: Require every selected job to succeed
         env:
           AIRK_NEEDS: ${{ toJSON(needs) }}
         run: python scripts/ci-plan.py gate

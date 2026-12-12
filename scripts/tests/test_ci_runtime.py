@@ -292,37 +292,5 @@ class SplitTransferTests(unittest.TestCase):
         self.assertFalse((self.root / "other-transfer").exists())
 
 
-class WorkflowSplitTests(unittest.TestCase):
-    def test_validation_needs_successful_build_and_cannot_rebuild_or_publish_before_smoke(self):
-        workflow = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        build = workflow.split("\n  native-build:\n")[1].split("\n  native:\n")[0]
-        validation = workflow.split("\n  native:\n")[1].split("\n  container:\n")[0]
-        self.assertIn("needs: [plan, native-build]", validation)
-        self.assertIn("needs.native-build.result == 'success'", validation)
-        for command in ("cargo build", "cargo test", "cargo nextest", "build-service-runtime.py"):
-            self.assertNotIn(command, validation)
-        self.assertLess(validation.index("ci-runtime.py restore"), validation.index("check-service-clients.py"))
-        # Split: the removed nativeSmoke.test.ts MCP smoke is replaced by the airk
-        # session smoke and HTTPS MCP clients inside check-service-clients.py, which
-        # runs in the full validation job before packaging. The cold-client repetitions are a
-        # recorded follow-up, never a step that runs a deleted test file.
-        self.assertLess(validation.index("check-service-clients.py"), validation.index("package-native.py"))
-        self.assertLess(validation.index("check-service-install.py"), validation.index("package-native.py"))
-        self.assertNotIn("nativeSmoke.test.js", validation)
-        self.assertNotIn("AIRK_TEST_BINARY", validation)
-        for step in validation.split("      - ")[1:]:
-            if "--binary artifacts/runtime/" in step:
-                self.assertIn("--binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} "
-                              "--airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }}", step)
-        self.assertIn("CARGO_PROFILE_DEV_DEBUG: '0'", build)
-        self.assertIn("CARGO_PROFILE_TEST_DEBUG: '0'", build)
-        self.assertNotIn("CARGO_PROFILE_RELEASE", workflow)
-        self.assertIn("if: ${{ needs.plan.outputs.full == 'true' && !inputs.fresh_build }}", build)
-        self.assertNotIn("continue-on-error", build + validation)
-        for step in build.split("      - ")[1:]:
-            if any(command in step for command in ("cargo nextest", "cargo clippy", "cargo test", "build-service-runtime.py")):
-                self.assertIn("steps.resume.outputs.restored != 'true'", step)
-
-
 if __name__ == "__main__":
     unittest.main()
