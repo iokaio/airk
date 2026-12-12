@@ -14027,3 +14027,11 @@ Windows. Exact command and results are in
 `temp/macos-portable-docs/packaging-tests-final.log` (SHA-256 `13e9112653761db2a2941fa8190320095ab512de197e0b99469839173614ab9f`).
 The worker self-reviewed the package and documentation diff. Repository,
 whitespace and version checks passed.
+
+### 11 December 2026 — Windows 1.8.234 adopted the owner's kept munarium index
+
+Under the verified interactive Windows account `TYAI\tdotn` and default owner SID `S-1-5-21-3678370870-3858642417-826968105-1002`, the Ioka Authenticode-signed 1.8.234 installer (SHA-256 `1c27a29619dbf4c7d368c338805e3b933e155383088f33247d702ae65c7062f7`) exited 0 in 95.468 seconds at the owner's default locations. The matching Keep operation `24c365feba1ec8d87bfc5ddd833df2ce` was already archived. Setup archived the unrelated active disposable removal `b8cc3f762249d00ec708f0c20bc27115` and left a healthy 1.8.234 service running. Munarium's `idx_a7b771220250cb5b2a157524885451f8` remained ready at generation 54 with 1,441 files and the exact prior publication token. No reindex ran.
+
+All 57 kept files and 14 setup-history records matched the 1.8.233 preinstall inventory. After installation and the checks, all 57 files remained present and 52 matched, including every original index-data file except the usage ledger. The five changes were the usage database, the diagnostic log (original prefix verified), the active HTTP endpoint and the registry WAL and shared-memory files. Setup added login registration and its own receipt. The local built-in scorer scored 8 of 8 eligible results in one search with 3.837 seconds of wall time. The owner's VS Code registry and manifest confirmed `iokaio.airk@1.8.234`. Munarium's HEAD and its pre-existing untracked `matrix/` were preserved.
+
+The private report and receipts are in `temp/airk-installed-1.8.234/report.md` and its directory. AIRK MCP tools were unavailable. This Windows check covered archived Keep adoption, one local scored CLI search and VSIX installation on the owner profile.
