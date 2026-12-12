@@ -14116,3 +14116,38 @@ skip, 14 container-input tests, 79 service-client tests and 25 CI-planner
 tests. Repository and whitespace checks passed. The local checks cover the
 fixture logic and refusal contract. The next hosted smoke exercises the
 shipped CLI, MCP and JSON API and will retain diagnostics if any read fails.
+
+## 12 December 2026 — Container CLI and transport audit
+
+Hosted run 48945873670 on `819c51d5d` reached the tool catalog after the
+readiness waits and initial scoped reads. The schema-4 client rejected
+`tools list --json` with exit 2. The smoke uses the global `--output json`
+on the current client. The legacy fixture retains the subcommand-local
+flag declared in the predecessor source at `c1e753420^`.
+
+| Smoke path | Audited contract and result |
+| --- | --- |
+| `scripts/check-container.py:913` tool catalog | `crates/airkctl/src/cli.rs:100` declares global `--output`. `ToolsCommand::List` at line 795 has no local flag. The handler at line 1024 requests full schemas and prints the JSON document with the `tools` array. The current fake independently requires that command and public names. |
+| `scripts/check-container.py:552` HTTP MCP and JSON API | The old smoke sent symbols, search, query_scope and read_file to MCP. `crates/airk-mcp/src/remote.rs:781` refuses those calls. The six advertised agent tools come from `crates/airk-core/src/tool_names.rs:57`. Use MCP Find for the scoped read, compare it with CLI and API, and check that the retired MCP search name returns `UNKNOWN_TOOL`. Move the original retrieval and isolation probes to the JSON API with the canonical public names. Verify the catalog projections owned by `crates/airk-mcp/src/open.rs:64` and `crates/airk-mcp/src/remote.rs:545`, including the open selectors, removal of the legacy projects entry and the operator API's read allowlist. |
+| `scripts/check-container.py:299` endpoint and `scripts/http_fixture.py:71` | The current endpoint comes from the protected `http-1/endpoint.json`. `crates/airk-core/src/service_http.rs:24` declares the state, namespace, service instance and executable identity. The current endpoint fake supplies the complete ready descriptor. The transport checks authenticated health, negotiates MCP at `/mcp` and uses GET/POST `/api/v1/tools` as implemented in `crates/airk-mcp/src/remote/http.rs:676`. |
+| `scripts/check-container.py:329` enrollment and line 449 stdio | Schema 2 uses the predecessor's `runtime http-connection --install-dir --selection-file --connection-id --client`. The current installer enum at `crates/airk-installer/src/runtime_install.rs:108` has discovery and retained lookup in place of enrollment. Remove the unused split enrollment parameter. Schema 1 keeps its predecessor `--service-install-dir --combined-session … mcp` dispatch. Current `airk` has no public stdio or enrollment command. The plain HTTP fixture rejects an old HTTPS endpoint, so the schema-2 credentialed transport remains unqualified here. |
+| `scripts/check-container.py:783` and line 870 control and indexing | `crates/airkctl/src/cli.rs:698` accepts `service rpc --runtime-dir --stdin` and writes a compact control response. Line 740 declares the health probe. Lines 100 and 235 declare the global control/binding selectors and the index action. The observed indexing reply has `job.id`. Line 795 declares `tools call`, the argument JSON, and `--index` and `--set`. |
+| `scripts/check-container.py:394` diagnostics | `crates/airkctl/src/cli.rs:624` accepts `logs --runtime-dir --limit --format`. Line 656 accepts `status --runtime-dir` with the global JSON output switch. Resources and workers use the same metadata RPC as setup and readiness. |
+| `scripts/check-container.py:799`, line 865 and line 931 runtime pin | `crates/airk-cli/src/main.rs:280` dispatches the private `airksvc __airk_role setup-interim` parser, which names the service executable `airksvc`. `crates/airk-installer/src/runtime_install.rs:179`, line 269 and line 316 declare location, legacy launcher preparation and inspect. `crates/airk-cli/src/runtime_commands.rs:197`, line 439 and line 458 produce `install_dir`, `user_paths.state`, `launcher`, `service_lifecycle_changed`, and the pin's `approval.version` and `managed_policy.lifecycle`. The current `airk --version` is provided by the Clap declaration at `crates/airkctl/src/cli.rs:94`. |
+| `scripts/check-container.py:968` teardown refusal | The Docker stop/remove/volume commands have no AIRK CLI dependency. The deliberate retired direct-writer probe now requires exit 5 and the CLI's JSON `not_yet_served` diagnostic on schema 4. Unknown-subcommand handling is at `crates/airkctl/src/cli.rs:3881` and the refusal owner is at line 919. The persisted publication and source-isolation assertions still run. |
+
+Validation used the verified Windows account `TYAI\tdotn`, effective,
+default owner and interactive SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable
+for source navigation. The audit used `819c51d5d` as the base. The hosted
+container needs to execute the corrected catalog, transport, pin and
+restart checks on the resulting commit.
+
+The focused Python suites passed 18 smoke-driver tests, 13 runtime-build
+tests with one Windows symlink privilege skip, 14 container-input tests and
+19 raw HTTP tests. The commands were `python -B -m unittest discover -s
+scripts/tests -p <pattern>` for `test_container_check.py`,
+`test_container_runtime_build.py`, `test_container_inputs.py` and
+`test_raw_http_clients.py`, with `AIRK_TEST_TIME_SCALE=4`.
+`pwsh -NoProfile -File scripts/check-repo.ps1` and `git diff --check`
+passed.

@@ -175,6 +175,28 @@ def envelope(value):
     return {"content": [{"type": "text", "text": json.dumps(value)}]}
 
 
+LEGACY_NATIVE_TOOLS = {
+    "airk_capabilities", "airk_changes", "airk_code_facts", "airk_context", "airk_document_facts",
+    "airk_file_info", "airk_help", "airk_imports", "airk_list_files", "airk_outline", "airk_parse",
+    "airk_query_scope", "airk_read_file", "airk_references", "airk_relationships", "airk_search",
+    "airk_status", "airk_diagnostics", "airk_symbols",
+}
+LEGACY_MCP_TOOLS = {
+    "capabilities", "changes", "code_facts", "read_around", "document_facts", "file_info", "help",
+    "imports", "list_indexed_files", "outline_file", "parse", "query_scope", "read_indexed_range",
+    "find_identifier_occurrences", "relationships", "search_passages", "index_status", "diagnostics",
+    "find_definition", "projects",
+}
+CLI_TOOLS = {
+    "capabilities", "changes", "code_facts", "covering_tests", "diagnostics", "document_facts",
+    "file_info", "find_code", "find_definition", "find_identifier_occurrences", "help", "imports",
+    "index_status", "list_indexed_files", "outline_file", "parse", "projects", "query_scope",
+    "read_around", "read_document", "read_indexed_range", "read_work", "related_code",
+    "relationships", "search_passages", "session_map", "trail_query",
+}
+AGENT_TOOLS = {"find_code", "related_code", "airk_help", "trail_query", "read_work", "read_document"}
+
+
 def tool_catalog(names):
     return [{"name": name, "inputSchema": {"type": "object", "properties": {"full": {"type": "boolean"}}}} for name in sorted(names)]
 
@@ -247,8 +269,8 @@ class ContainerCheckTests(unittest.TestCase):
 
     def test_stdio_requires_exact_catalog_inputs_and_full_result_parity(self):
         _, scope = fixture()
-        native = tool_catalog(smoke.clients.TOOLS)
-        mcp = tool_catalog(smoke.clients.MCP_TOOLS)
+        native = tool_catalog(LEGACY_NATIVE_TOOLS)
+        mcp = tool_catalog(LEGACY_MCP_TOOLS)
         for mutation in (None, "missing", "duplicate", "retired", "inputs", "result", "denial"):
             tools = deepcopy(mcp)
             if mutation == "missing": tools.pop()
@@ -271,6 +293,84 @@ class ContainerCheckTests(unittest.TestCase):
                 else:
                     with self.assertRaises(AssertionError): smoke.check_stdio(*args)
             self.assertTrue(process.stdin.closed); process.wait.assert_called_once_with(timeout=10)
+
+    def test_current_http_uses_agent_and_operator_surfaces_for_their_supported_reads(self):
+        scope = smoke.reviewed_fixture(NativeCatalog(), "project-a", open_read=True)
+        index = scope["selection"]["index_ids"][0]
+        project = scope["selection"]["project_ids"][0]
+        read_scope = {"source": "named", "index_ids": [index]}
+        result = {"collection": "project-a", "read_scope": read_scope,
+                  "publication": {"token": "airk-r1:" + "a" * 32 + ":1:" + "b" * 64}}
+        discovery = {"schema": "airk.query-scope/1", "mode": "frozen_single_index",
+                     "read_scope": read_scope,
+                     "observed_selection": {"project_ids": [project], "index_ids": [index]}}
+        find = {"schema": "airk.agent.find/1", "read_scope": read_scope,
+                "results": [{"path": "auth.py", "line": 1}]}
+        refusal = {"error": {"code": "invalid_native_arguments", "retryable": False}}
+        requests = []
+
+        def exchange(method, params, timeout=60):
+            if method == "initialize":
+                self.assertEqual(params["protocolVersion"], "2025-11-25")
+                return {"serverInfo": {"name": "airk"}}
+            if method == "tools/list":
+                tools = tool_catalog(AGENT_TOOLS)
+                for row in tools:
+                    row["annotations"] = {"readOnlyHint": True}
+                return {"tools": tools}
+            self.assertEqual(method, "tools/call")
+            requests.append(("mcp", params["name"]))
+            if params == {"name": "find_code", "arguments": {"query": "authenticate", "response_mode": "full"}}:
+                return envelope(find)
+            self.assertEqual(params, {"name": "search_passages", "arguments": {"query": "authenticate"}})
+            return {**envelope({"error": {"code": "UNKNOWN_TOOL"}}), "isError": True}
+
+        def raw(message):
+            if message == {"fixture_api": "catalog"}:
+                tools = tool_catalog((CLI_TOOLS - {"projects", "read_work", "trail_query"}) | {"list_scopes"})
+                for row in tools:
+                    if row["name"] != "help":
+                        row["inputSchema"]["properties"]["index_ids"] = {"type": "array"}
+                return {"schema": "airk.local-api/1", "contract_version": 1, "tools": tools}
+            self.assertEqual(message["fixture_api"], "read")
+            name, arguments = message["tool"], message["arguments"]
+            requests.append(("api", name))
+            if name == "query_scope":
+                self.assertEqual(arguments["index_set_ids"], [project])
+                self.assertNotIn("index_ids", arguments)
+                return envelope(discovery)
+            self.assertEqual(arguments["index_ids"], [index])
+            if name == "read_indexed_range":
+                self.assertEqual(arguments["path"], "../project-b/README.md")
+                return {**envelope(refusal), "isError": True}
+            if name == "find_code":
+                return envelope(find)
+            self.assertIn(name, ("find_definition", "search_passages"))
+            return envelope(result)
+
+        def cli_tool(name, arguments):
+            if name == "airk_query_scope":
+                return discovery
+            if name == "airk_find_code":
+                return find
+            if name == "airk_read_file":
+                return refusal
+            self.assertIn(name, ("airk_symbols", "airk_search"))
+            return result
+
+        catalog = tool_catalog(CLI_TOOLS)
+        for row in catalog:
+            if row["name"] not in ("help", "projects"):
+                row["inputSchema"]["properties"]["project"] = {"type": "string"}
+        notify = MagicMock()
+        smoke.check_open_http(exchange, notify, raw, scope, cli_tool, catalog)
+        notify.assert_called_once_with({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.assertEqual(requests, [
+            ("api", "find_definition"), ("api", "search_passages"),
+            ("api", "query_scope"), ("api", "query_scope"), ("api", "query_scope"),
+            ("api", "read_indexed_range"), ("mcp", "find_code"), ("api", "find_code"),
+            ("mcp", "search_passages"),
+        ])
 
     def test_whole_smoke_keeps_reviewed_scope_publications_and_releases_before_volume_cleanup(self):
         self.whole_smoke(False)
@@ -389,7 +489,8 @@ class ContainerCheckTests(unittest.TestCase):
                 self.assertTrue(split)
                 output = json.dumps({"schema":1, "url":"http://127.0.0.1:57421/mcp",
                     "service_instance":"44"*16, "user":"10001", "executable_sha256":"55"*32,
-                    "namespace":native.namespace})
+                    "namespace":native.namespace, "state":"ready", "generation":1,
+                    "installation":"66"*32, "predecessor_digest":None})
             elif args[0] == "exec" and args[2] == "/data/install/airk-launcher":
                 output = "airk 1.8.12\n"
             elif args[0] == "exec" and args[2] == "python3":
@@ -413,16 +514,20 @@ class ContainerCheckTests(unittest.TestCase):
                     self.assertEqual(selection["kind"], "combined")
                     output = json.dumps({"schema":1,"connection_id":identifier,"selection":selection,
                         "endpoint":{"service_instance":"44"*16,"user":"10001","executable_sha256":"55"*32,"namespace":native.namespace}})
-                elif command[:2] == ("service", "health"):
+                elif command == ("service", "health", "--runtime-dir", "/data/state/control"):
                     output = "{}"
-                elif command[:2] in (("service", "logs"), ("service", "status")):
+                elif command in (
+                    ("service", "logs", "--runtime-dir", "/data/state/control", "--limit", "24", "--format", "text"),
+                    ("service", "status", "--runtime-dir", "/data/state/control", "--output", "json"),
+                ):
                     self.assertEqual(args[1], "owned-id")
                     self.assertEqual(timeout, 5)
                     native_diagnostics.append(command[1])
                     output = "native " + command[1]
-                elif command[:2] == ("runtime", "prepare-client"):
+                elif command == ("runtime", "prepare-client", "--install-dir", "/data/install"):
+                    self.assertFalse(modern)
                     output = json.dumps({"launcher":"/data/install/airk-launcher","service_lifecycle_changed":False})
-                elif command[:2] == ("runtime", "inspect"):
+                elif command == ("runtime", "inspect", "--install-dir", "/data/install"):
                     output = json.dumps({"launcher":"/data/install/airk-launcher","managed_policy":{"lifecycle":"external"},"approval":{"version":"1.8.12"}})
                 elif command == ("--version",) and modern:
                     output = Path(args[2]).name + " 1.8.12\n"
@@ -434,8 +539,8 @@ class ContainerCheckTests(unittest.TestCase):
                 elif split and "--service-runtime-dir" in command:
                     self.assertEqual(args[2], "airk")
                     tail = command[command.index("--service-runtime-dir")+2:]
-                    if tail == ("tools", "list", "--json"):
-                        output = json.dumps({"tools":tool_catalog(smoke.clients.TOOLS)})
+                    if tail == ("tools", "list", "--output", "json"):
+                        output = json.dumps({"tools":tool_catalog(CLI_TOOLS)})
                     elif tail[:2] == ("tools", "call"):
                         arguments = json.loads(tail[tail.index("--args")+1])
                         if tail[2] == "airk_query_scope":
@@ -469,8 +574,9 @@ class ContainerCheckTests(unittest.TestCase):
                         else:
                             value.update(index_state="available", files=2, discovery_readiness={"state": "ready"})
                         output = json.dumps(envelope(value))
-                    elif tail == ("collections", "remove", "project-b"):
-                        self.assertFalse(check); return subprocess.CompletedProcess(args,2,"","retired writer")
+                    elif tail == ("collections", "remove", "project-b", "--output", "json"):
+                        self.assertFalse(check)
+                        return subprocess.CompletedProcess(args, 5, "", '{"code":"not_yet_served"}')
                     else: self.fail(tail)
                 elif "--combined-session" in command:
                     selected = json.loads(command[command.index("--combined-session")+1])
@@ -478,8 +584,9 @@ class ContainerCheckTests(unittest.TestCase):
                     scope = {"selection":selected,"collection":record["registration"]["collection"],"registration":record["registration"],
                              "membership":record["membership"],"source_id":record["source"]}
                     tail = command[command.index("--combined-session")+2:]
-                    if tail == ("tools","list","--json"):
-                        output = json.dumps({"tools":tool_catalog(smoke.clients.TOOLS)})
+                    if tail == ("tools", "list", "--json"):
+                        # The retained predecessor has a subcommand-local --json flag.
+                        output = json.dumps({"tools":tool_catalog(LEGACY_NATIVE_TOOLS)})
                     elif tail[:2] == ("tools","call"):
                         arguments = json.loads(tail[tail.index("--args")+1]); output = json.dumps(envelope(native_body(scope,tail[2],arguments)))
                     elif tail == ("collections","remove","project-b"):
@@ -497,6 +604,7 @@ class ContainerCheckTests(unittest.TestCase):
                 self.assertNotIn(args[-1], selection_inputs)
                 selection_inputs[args[-1]] = method
                 return subprocess.CompletedProcess(args, 0, "", "")
+            self.assertEqual(args[4:], ["airk", "service", "rpc", "--runtime-dir", "/data/state/control", "--stdin"])
             self.assertFalse(isinstance(method,dict) and "http_enroll" in method)
             if method == "health":
                 self.assertTrue(modern)

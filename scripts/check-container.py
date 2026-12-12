@@ -326,8 +326,8 @@ def validate_predecessor_enrollment(connection, selection, connection_id):
     return connection
 
 
-def enroll_container_http(name, install, control, selection, identifier, records, *, split=False):
-    """One public installer submission using an owned in-container input file."""
+def enroll_container_http(name, install, control, selection, identifier, records):
+    """Submit the schema-2 predecessor's enrollment with an owned input file."""
     until = time.monotonic() + 60
     payload = json.dumps(selection, separators=(",", ":"))
     assert len(payload.encode()) <= 49152
@@ -341,8 +341,7 @@ def enroll_container_http(name, install, control, selection, identifier, records
     record.update(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
     result.check_returncode()
     try:
-        native = ["airk", *(["__airk_role", "setup-interim"] if split else []),
-                  "runtime", "http-connection", "--install-dir", install,
+        native = ["airk", "runtime", "http-connection", "--install-dir", install,
                   "--selection-file", path, "--connection-id", identifier, "--client", "unknown"]
         record["native_command"] = native
         response = docker("exec", name, *native, timeout=clients.remaining(until,60))
@@ -480,12 +479,16 @@ def check_stdio(name, install, scope, cli_tool, catalog, records):
             process.kill(); process.wait(timeout=10)
 
 
-def check_mcp(exchange, notify, scope, cli_tool, catalog, records):
+def mcp_catalog(exchange, notify):
     initialized = exchange("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
         "clientInfo": {"name": "airk-container-check", "version": "1"}})
     assert initialized["serverInfo"]["name"] == "airk"
     notify({"jsonrpc": "2.0", "method": "notifications/initialized"})
-    tools = exchange("tools/list", {})["tools"]
+    return exchange("tools/list", {})["tools"]
+
+
+def check_mcp(exchange, notify, scope, cli_tool, catalog, records):
+    tools = mcp_catalog(exchange, notify)
     names = [tool["name"] for tool in tools]
     assert len(names) == len(clients.MCP_TOOLS) and set(names) == clients.MCP_TOOLS, names
     native = {tool["name"].removeprefix("airk_"): tool for tool in catalog}
@@ -504,9 +507,15 @@ def check_mcp(exchange, notify, scope, cli_tool, catalog, records):
         actual = clients.tool_value(envelope)
         assert logical_result(actual, scope) == logical_result(expected, scope), tool_name
     # Deliberately refused exact input: no retry, even if an envelope looks transient.
-    denied_args = {"path": "../project-b/README.md", "start_line": 1, "end_line": 2, "response_mode": "full"}
-    expected_denial = cli_tool("airk_read_file", denied_args)
-    denied = exchange("tools/call", {"name": "read_file", "arguments": denied_args})
+    expected_denial = cli_tool("airk_read_file", OUTSIDE_READ)
+    denied = exchange("tools/call", {"name": "read_file", "arguments": OUTSIDE_READ})
+    compare_read_refusal(denied, expected_denial, scope)
+
+
+OUTSIDE_READ = {"path": "../project-b/README.md", "start_line": 1, "end_line": 2, "response_mode": "full"}
+
+
+def compare_read_refusal(denied, expected_denial, scope):
     assert denied.get("isError") is True, denied
     def no_evidence(value):
         if isinstance(value, dict):
@@ -518,7 +527,80 @@ def check_mcp(exchange, notify, scope, cli_tool, catalog, records):
     no_evidence(actual_denial); no_evidence(expected_denial)
     for value in (actual_denial, expected_denial):
         if "delivery_observation" in value: validate_delivery(value, scope)
-    assert logical_result(actual_denial, scope, refused=True) == logical_result(expected_denial, scope, refused=True), "CLI/MCP refusal data differs"
+    assert logical_result(actual_denial, scope, refused=True) == logical_result(expected_denial, scope, refused=True), "CLI/transport refusal data differs"
+
+
+def schema_without_selectors(tool, fields):
+    schema = deepcopy(tool["inputSchema"])
+    branches = (schema.get("$defs", {}).get(branch["$ref"].removeprefix("#/$defs/"))
+                for branch in schema.get("anyOf", []) if "$ref" in branch)
+    for part in (schema, *branches):
+        if part is None:
+            continue
+        for field in fields:
+            part.get("properties", {}).pop(field, None)
+        if "required" in part:
+            part["required"] = [field for field in part["required"] if field not in fields]
+        if "dependentRequired" in part:
+            part["dependentRequired"] = {key: value for key, value in part["dependentRequired"].items()
+                                         if key not in fields}
+            if not part["dependentRequired"]:
+                del part["dependentRequired"]
+    return schema
+
+
+def check_open_http(exchange, notify, raw, scope, cli_tool, catalog):
+    agent_rows = mcp_catalog(exchange, notify)
+    agent = {row["name"]: row for row in agent_rows}
+    assert len(agent_rows) == len(agent) and set(agent) == set(clients.tool_names.mcp_tools()), agent
+    assert all(row["annotations"]["readOnlyHint"] is True for row in agent.values()), agent
+
+    api_catalog = raw({"fixture_api": "catalog"})
+    assert api_catalog["schema"] == "airk.local-api/1" and api_catalog["contract_version"] == 1
+    native = {row["name"]: row for row in catalog}
+    api = {row["name"]: row for row in api_catalog["tools"]}
+    # The operator API replaces legacy projects with list_scopes. Its read
+    # allowlist excludes the Workbench-specific trail and record tools.
+    assert len(native) == len(catalog) and len(api) == len(api_catalog["tools"])
+    assert set(api) == (set(native) - {"projects", "trail_query", "read_work"}) | {"list_scopes"}, api
+    for name in set(api) & set(native):
+        assert schema_without_selectors(api[name], {"index_ids", "index_set_ids", "workspace", "limit_per_index"}) == \
+            schema_without_selectors(native[name], {"project"}), name
+    connection_fields = {"project", "project_ids", "index_ids", "index_set_ids", "workspace",
+                         "member_availability", "origin_publication", "configured_scope"}
+    for name, row in agent.items():
+        assert schema_without_selectors(row, connection_fields) == row["inputSchema"], name
+        operator = api.get("help" if name == "airk_help" else name)
+        if operator is not None:
+            assert schema_without_selectors(operator, connection_fields) == row["inputSchema"], name
+
+    def api_read(tool, arguments):
+        return raw({"fixture_api": "read", "tool": clients.tool_names.public(tool),
+                    "arguments": named_read_arguments(scope, tool, arguments)})
+
+    for tool, arguments in evidence_requests(scope):
+        expected = cli_tool(tool, arguments)
+        envelope = api_read(tool, arguments)
+        assert envelope.get("isError") is not True, envelope
+        assert logical_result(clients.tool_value(envelope), scope) == logical_result(expected, scope), tool
+    compare_read_refusal(api_read("airk_read_file", OUTSIDE_READ), cli_tool("airk_read_file", OUTSIDE_READ), scope)
+
+    arguments = {"query": "authenticate", "response_mode": "full"}
+    # MCP advertises the agent read. The HTTP fixture scopes it to this
+    # collection, just as it scopes the equivalent CLI and API probes.
+    def find(until):
+        return exchange("tools/call", {"name": "find_code", "arguments": arguments}, clients.remaining(until, 60))
+    mcp, _ = clients.read_envelope(find, time.monotonic() + 60)
+    operator = api_read("airk_find_code", arguments)
+    assert operator.get("isError") is not True, operator
+    actual = clients.tool_value(mcp)
+    assert actual["schema"] == "airk.agent.find/1", actual
+    assert actual["read_scope"] == {"source": "named", "index_ids": scope["selection"]["index_ids"]}, actual
+    assert any(row["path"] == "auth.py" for row in actual["results"]) is (scope["collection"] == "project-a"), actual
+    assert parity_value(actual) == parity_value(clients.tool_value(operator)) == \
+        parity_value(cli_tool("airk_find_code", arguments)), "CLI/MCP/API Find differs"
+    retired = exchange("tools/call", {"name": "search_passages", "arguments": {"query": "authenticate"}})
+    assert retired.get("isError") is True and clients.tool_value(retired)["error"]["code"] == "UNKNOWN_TOOL", retired
 
 
 def check_http(name, control, connection, scope, cli_tool, catalog, records):
@@ -578,6 +660,9 @@ finally:
     try:
         notify({"connection": connection, "control": control,
                 "scope": {"index_ids": scope["selection"]["index_ids"]} if scope.get("open_read") else None})
+        if scope.get("open_read"):
+            check_open_http(exchange, notify, raw, scope, cli_tool, catalog)
+            return
         check_mcp(exchange, notify, scope, cli_tool, catalog, records)
         api_catalog = raw({"fixture_api": "catalog"})
         assert api_catalog["schema"] == "airk.local-api/1" and api_catalog["contract_version"] == 1
@@ -825,7 +910,8 @@ def main():
                             assert not relative.is_absolute() and ".." not in relative.parts
                             original = fixtures / collection / relative
                             assert citation["content_hash"] == hashlib.sha256(original.read_bytes()).hexdigest(), citation
-            catalog = json.loads(command(collection, "tools", "list", "--json").stdout)["tools"]
+            catalog_args = ("tools", "list", "--output", "json") if split else ("tools", "list", "--json")
+            catalog = json.loads(command(collection, *catalog_args).stdout)["tools"]
             cli_read = lambda name, args: tool(collection, name, args, allow_error=name == "airk_read_file")
             if modern:
                 if split:
@@ -879,7 +965,12 @@ def main():
         assertions("project-a"); assertions("project-b")
         assert published_status("project-a")["files"] == 2
         # Retired direct-store deletion cannot remove either service-owned collection.
-        assert command("project-a", "collections", "remove", "project-b", check=False).returncode != 0
+        retired_command = ("collections", "remove", "project-b")
+        if split:
+            refused = command("project-a", *retired_command, "--output", "json", check=False)
+            assert refused.returncode == 5 and json.loads(refused.stderr)["code"] == "not_yet_served"
+        else:
+            assert command("project-a", *retired_command, check=False).returncode != 0
         assert (fixtures / "project-b/README.md").is_file()
         assert published_status("project-b")["files"] > 0
         assert published_status("project-a")["files"] == 2
