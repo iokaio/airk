@@ -48,7 +48,8 @@ def main():
     prefix, suffix = "Document evidence:\n", "\nEnd of evidence."
     results = []
     with tempfile.TemporaryDirectory(prefix="airk-tokenizer-qualification-") as temporary:
-        base = Path(temporary)
+        # Native readers refuse a temporary parent behind a link (Darwin /var).
+        base = Path(temporary).resolve(strict=True)
         source = base/"source"
         source.mkdir()
         shutil.copyfile(args.tokenizer,base/"tokenizer.json")

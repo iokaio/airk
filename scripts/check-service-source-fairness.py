@@ -1106,6 +1106,8 @@ def main():
         if not fixture_base.is_dir():
             parser.error("AIRK_PRIVATE_CENSUS_BASE must name an existing owned fixture directory")
     with tempfile.TemporaryDirectory(prefix="airk-source-fairness-", dir=fixture_base) as temporary:
+        # Native readers refuse a temporary parent behind a link (Darwin /var).
+        temporary = str(Path(temporary).resolve(strict=True))
         fixture = Fixture(binary, Path(temporary), environment)
         source = Path(temporary) / "source"
         try:

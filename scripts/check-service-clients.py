@@ -224,7 +224,11 @@ MCP_TOOLS = {tool_names.public(name) for name in TOOLS} | {"projects"}
 # U110: the HTTPS local agent session lists scopes instead of a bound project.
 HTTPS_MCP_TOOLS = (MCP_TOOLS - {"projects"}) | {"list_scopes"}
 HTTPS_API_READ_NAMES = {tool_names.public(name) for name in TOOLS} | {"list_scopes"}
-AGENT_TOOLS = {"find_code", "related_code", "airk_help"}
+# Workbench v2 decisions 8 and 64: an agent sees six tools. This roster is
+# written out here so the expectation stays independent of the product catalog.
+AGENT_TOOLS = {"find_code", "related_code", "airk_help", "trail_query", "read_work", "read_document"}
+# The operator JSON API has no equivalent for the Workbench trail and record tools.
+AGENT_ONLY_TOOLS = {"trail_query", "read_work"}
 SPLIT_API_READ_NAMES = HTTPS_API_READ_NAMES | {"covering_tests", "find_code", "related_code", "session_map"}
 RETIRED_AGENT_TOOLS = ("search_passages", "find_definition", "find_identifier_occurrences",
                        "read_indexed_range", "read_around", "outline_file", "list_indexed_files",
@@ -247,6 +251,12 @@ def assert_agent_projection(api_tools, agent_tools):
     assert sorted(row["name"] for row in agent_tools) == sorted(AGENT_TOOLS)
     for agent in agent_tools:
         name = agent["name"]
+        if name in AGENT_ONLY_TOOLS:
+            # No operator definition exists to project. The agent view must
+            # still expose none of the connection-scope fields.
+            assert name not in operator, f"Operator API unexpectedly lists the agent-only tool {name}"
+            assert not hidden & set(agent["inputSchema"].get("properties", {})), f"Agent tool {name} exposes a connection field"
+            continue
         projected = json.loads(json.dumps(operator["help" if name == "airk_help" else name]))
         projected["name"] = name
         schema = projected["inputSchema"]
@@ -1637,9 +1647,15 @@ class Fixture:
         catalog = receive(2)["result"]["tools"]
         expected = AGENT_TOOLS if api_read is not None else HTTPS_MCP_TOOLS if self.single_image else MCP_TOOLS
         assert len(catalog) == len(expected) and {item["name"] for item in catalog} == expected, [item["name"] for item in catalog]
-        assert all(not any(key in item["inputSchema"] for key in
-                           ("oneOf", "anyOf", "allOf", "not", "if", "then", "else"))
-                   for item in catalog), "Assistant-facing tool schemas must use plain object roots"
+        combinators = ("oneOf", "anyOf", "allOf", "not", "if", "then", "else")
+        rooted = {item["name"]: sorted(key for key in combinators if key in item["inputSchema"])
+                  for item in catalog if any(key in item["inputSchema"] for key in combinators)}
+        # read_work alone offers argument variants at its root: the owner project
+        # list and the single-index forms (crates/airk-cli/tests/tools.rs checks
+        # the same shape). Every other assistant-facing schema has a plain root.
+        allowed = {"read_work": ["anyOf"]} if api_read is not None else {}
+        assert rooted == allowed, f"Assistant-facing tool schemas must use plain object roots: {rooted}"
+        assert all(item["inputSchema"].get("type") == "object" for item in catalog), "Assistant-facing tool schema root is not an object"
         assert all(item["annotations"]["readOnlyHint"] is True for item in catalog)
         def mcp_call(tool, arguments, identifier, until=None):
             send({"jsonrpc": "2.0", "id": identifier, "method": "tools/call",
@@ -2016,16 +2032,31 @@ def cold_first_status(fixture, admission, *, case_deadline=None):
             network.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                           "params": {"name": "index_status", "arguments": {"index_ids": [selected["index_id"]]}}})
             return network.receive(2)["result"]
-        envelope, retries = read_envelope(read, deadline)
-        value = tool_value(envelope)
-        # U110: the read named exactly the fixture index, and nothing wider.
-        assert result_scope(envelope) == {"source": "named", "index_ids": [selected["index_id"]]}, value
+        starting = 0
+        while True:
+            envelope, retries = read_envelope(read, deadline)
+            value = tool_value(envelope)
+            # U110: the read named exactly the fixture index, and nothing wider.
+            assert result_scope(envelope) == {"source": "named", "index_ids": [selected["index_id"]]}, value
+            error = value.get("index_error")
+            if not (isinstance(error, dict) and error.get("code") == "service_starting"):
+                break
+            # A just-started service may answer with the documented starting
+            # status (crates/airk-frontend/src/project_client/CONTRACT.md). It
+            # carries no index observation. Read again before the same deadline;
+            # remaining() refuses a probe that would start without time left.
+            assert (value["index_state"] == "unknown" and value.get("health") == "unknown"
+                    and error.get("stage") == "observation" and error.get("retryable") is True
+                    and all(key in value and value[key] is None for key in ("publication", "files", "chunks"))
+                    and "scope_observation" not in value), value
+            starting += 1
+            time.sleep(min(0.5, remaining(deadline, 60)))
         assert value["index_state"] in ("available", "unavailable"), value
         if value["index_state"] == "available":
             assert type(value["files"]) is int and value["files"] == 0 and value["publication"], value
         else:
             assert value["files"] is None and value["publication"] is None, value
-        return {"index_state": value["index_state"], "typed_replays": retries}
+        return {"index_state": value["index_state"], "typed_replays": retries, "starting_observations": starting}
 
     try:
         if admission == "concurrent":

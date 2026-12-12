@@ -15,6 +15,7 @@ import time
 
 MAX_SCANNED = 16384
 MAX_MATCHES = 64
+WINDOWS_KERNEL_PIDS = (0, 4)
 HEX = re.compile(r"[a-f0-9]{64}\Z")
 
 
@@ -219,7 +220,12 @@ class _Windows:
         count = used.value // ctypes.sizeof(self.w.DWORD)
         if count > MAX_SCANNED:
             raise RuntimeError("Process census exceeds scan bound")
-        return sorted(pid for pid in entries[:count] if pid)
+        # The System Idle Process (0) and the kernel System process (4) have
+        # fixed IDs and never run a user image. An elevated token can open PID
+        # 4, but its image query fails with Win32 error 31, which is not one of
+        # the unobservable-process errors below. The product audit skips the
+        # same two (crates/airk-installer/src/legacy_processes.rs).
+        return sorted(pid for pid in entries[:count] if pid not in WINDOWS_KERNEL_PIDS)
 
     def open(self, pid):
         # No PROCESS_TERMINATE or write permission is ever requested.

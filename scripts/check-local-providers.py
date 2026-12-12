@@ -70,7 +70,8 @@ def main():
     qualified = []
     environment = {**os.environ, "AIRK_USAGE_MODE": "disabled"}
     with tempfile.TemporaryDirectory(prefix="airk-provider-cli-") as temporary:
-        base = Path(temporary)
+        # Native readers refuse a temporary parent behind a link (Darwin /var).
+        base = Path(temporary).resolve(strict=True)
         root = base / "sources"
         (root / "src").mkdir(parents=True)
         source = root / "src/lib.rs"

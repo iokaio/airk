@@ -52,7 +52,8 @@ def main():
 
         def run(*command):
             if command == ("collections", "extraction", "show"):
-                return json.loads(fixture.run(*fixture.arguments("tables"), "settings", "extraction_policy").stdout)
+                # A current pair reads project settings through its registration.
+                return fixture.project_setting("tables", "extraction_policy")
             if command[:3] == ("collections", "extraction", "detail"):
                 return fixture.configure("tables", {"operation": "detail", "level": command[3]})
             if command == ("index",):

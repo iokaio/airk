@@ -199,26 +199,21 @@ fn job_pid(text: &str) -> Result<Option<u32>> {
 #[cfg(target_os = "macos")]
 fn observe_job(main: &Path, channel: RuntimeChannel, entry: &str) -> Result<Option<String>> {
     let domain = format!("gui/{}", crate::local_ipc::current_user()?);
-    let (domain_available, _) = airk_host::native_command::execute_native_observation(
-        Path::new("/bin/launchctl"),
-        &["print", &domain],
-    )?;
-    ensure!(
-        domain_available,
-        "Mac GUI user domain is unavailable; use the explicit direct foreground workflow"
-    );
     let label = format!("io.iokaio.airk.service.{}", channel_name(channel));
     let target = format!("{domain}/{label}");
+    // One label query answers both questions. The whole GUI domain listing
+    // exceeds the native command output bound on an ordinary Mac.
     let (present, text) = airk_host::native_command::execute_native_observation(
         Path::new("/bin/launchctl"),
         &["print", &target],
     )?;
-    if !present {
-        ensure!(
-            text.contains(&format!("Could not find service \"{label}\"")),
-            "Mac job absence could not be proven"
-        );
-        return Ok(None);
+    match crate::service_manager::mac_label(&label, present, &text) {
+        crate::service_manager::MacLabel::Present => {}
+        crate::service_manager::MacLabel::Absent => return Ok(None),
+        crate::service_manager::MacLabel::DomainMissing => {
+            bail!("Mac GUI user domain is unavailable; use the explicit direct foreground workflow")
+        }
+        crate::service_manager::MacLabel::Unknown => bail!("Mac job absence could not be proven"),
     }
     let plist = bundle(main)?
         .join("Contents/Library/LaunchAgents")
@@ -250,13 +245,27 @@ pub(crate) fn observed_job(
         .transpose()
 }
 pub(crate) fn bundle(main: &Path) -> Result<PathBuf> {
+    Ok(login_bundle(main)?.0)
+}
+/// The approved app bundle of a login image, and whether that image is the
+/// split pair's service. A single-image bundle runs the legacy main name. A
+/// split bundle runs its service image; the legacy name beside it is the CLI
+/// and never qualifies.
+fn login_bundle(main: &Path) -> Result<(PathBuf, bool)> {
     let payload = runtime_pair::payload_root(main)?;
-    let expected = payload.join(main_name());
+    let actual = main.canonicalize()?;
+    let service = payload.join(InstallManifest::split_service_path());
+    let split = service.try_exists()?;
+    let expected = if split {
+        service
+    } else {
+        payload.join(main_name())
+    };
     ensure!(
-        main.canonicalize()? == expected.canonicalize()?,
+        actual == expected.canonicalize()?,
         "Mac login must run inside the approved app bundle"
     );
-    Ok(payload.join("AIRK.app"))
+    Ok((payload.join("AIRK.app"), split))
 }
 fn approved_main(root: &Path, identity: &str, full: bool) -> Result<PathBuf> {
     digest(identity)?;
@@ -366,7 +375,8 @@ pub fn native(
             "existing launchd label is preserved; inspect ownership before registration"
         );
     }
-    let bundle = bundle(&main)?.canonicalize()?;
+    let (bundle, split) = login_bundle(&main)?;
+    let bundle = bundle.canonicalize()?;
     let plist = CString::new(format!(
         "io.iokaio.airk.service.{}.plist",
         channel_name(expected_channel)
@@ -379,7 +389,8 @@ pub fn native(
     let result = unsafe {
         airk_macos_login(
             operation,
-            0,
+            // The bridge checks the bundle executable for this image kind.
+            std::ffi::c_int::from(split),
             plist.as_ptr(),
             bundle.as_ptr(),
             &mut observed,
@@ -493,6 +504,30 @@ pub(crate) fn quiet(root: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interim_login_uses_the_split_service_image_and_refuses_the_cli_beside_it() -> Result<()> {
+        let owner = airk_host::test_support::tempdir()?;
+        let write = |payload: &Path, relative: &str| -> Result<PathBuf> {
+            let path = payload.join(relative);
+            fs::create_dir_all(path.parent().context("image parent")?)?;
+            fs::write(&path, relative)?;
+            Ok(path)
+        };
+        // A split pair: the service image qualifies and reports itself as split.
+        let split = owner.path().join("split");
+        let service = write(&split, InstallManifest::split_service_path())?;
+        let cli = write(&split, main_name())?;
+        assert_eq!(login_bundle(&service)?, (split.join("AIRK.app"), true));
+        assert_eq!(bundle(&service)?, split.join("AIRK.app"));
+        // The legacy main name inside a split pair is the CLI.
+        assert!(login_bundle(&cli).is_err());
+        // A single-image payload still qualifies by its legacy main name.
+        let single = owner.path().join("single");
+        let main = write(&single, main_name())?;
+        assert_eq!(login_bundle(&main)?, (single.join("AIRK.app"), false));
+        Ok(())
+    }
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn non_macos_job_observation_refuses_without_native_commands() {

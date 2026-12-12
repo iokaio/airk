@@ -1614,13 +1614,16 @@ class TokenlessHttpsTests(unittest.TestCase):
             self.assertEqual(len(list(owner.glob("agent-parity-*.json"))), 4)
 
     def test_split_mcp_schema_projection_preserves_tool_details(self):
-        self.assertEqual(CLIENTS.AGENT_TOOLS, {"find_code", "related_code", "airk_help"})
+        # Workbench v2 decisions 8 and 64: six advertised agent tools.
+        self.assertEqual(CLIENTS.AGENT_TOOLS, {"find_code", "related_code", "airk_help",
+                                               "trail_query", "read_work", "read_document"})
+        self.assertEqual(CLIENTS.AGENT_ONLY_TOOLS, {"trail_query", "read_work"})
         for name in ("index_status", "parse", "list_scopes", "session_map"):
             self.assertIn(name, CLIENTS.SPLIT_API_READ_NAMES)
             self.assertNotIn(name, CLIENTS.AGENT_TOOLS)
         self.assertNotIn("gather_context", CLIENTS.SPLIT_API_READ_NAMES)
         operator, agent = [], []
-        for name in ("find_code", "related_code", "help"):
+        for name in ("find_code", "related_code", "help", "read_document"):
             base = {"name": name, "inputSchema": {"type": "object", "properties": {"needle": {"type": "string"}}},
                     "annotations": {"readOnlyHint": True}, "outputSchema": {"type": "object"}}
             view = copy.deepcopy(base)
@@ -1628,7 +1631,15 @@ class TokenlessHttpsTests(unittest.TestCase):
             agent.append(view)
             base["inputSchema"]["properties"]["workspace"] = {"type": "string"}
             operator.append(base)
+        # The Workbench trail and record tools have no operator API definition.
+        for name in ("trail_query", "read_work"):
+            agent.append({"name": name, "inputSchema": {"type": "object", "properties": {"needle": {"type": "string"}}},
+                          "annotations": {"readOnlyHint": True}})
         CLIENTS.assert_agent_projection(operator, agent)
+        exposed = copy.deepcopy(agent)
+        exposed[-1]["inputSchema"]["properties"]["workspace"] = {"type": "string"}
+        with self.assertRaises(AssertionError):
+            CLIENTS.assert_agent_projection(operator, exposed)
         for mutate in ("schema", "extra", "lost"):
             bad = copy.deepcopy(agent)
             if mutate == "schema":

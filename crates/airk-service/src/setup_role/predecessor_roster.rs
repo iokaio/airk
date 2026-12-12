@@ -663,17 +663,25 @@ fn native_os(roster: &mut Roster) {
                 ));
             }
         }
-        match airk_host::native_command::execute(&airk_host::native_command::Invocation::new(
-            "/bin/launchctl",
-            &["print", &domain],
-        )) {
-            Ok(output) if output.success => mac_observations(roster, &output.text, &current),
-            _ => roster.failed(
-                "launchd AIRK registrations",
-                "native GUI-domain observation unavailable",
-                true,
-            ),
-        }
+        let mut labels = mac_candidate_labels(&roster.items);
+        // Try the whole listing once. When it fits the native command bound it
+        // adds labels that nothing in the roster names. When it is oversized
+        // or fails, the label queries below still answer for every named label.
+        let listing = airk_host::native_command::execute(
+            &airk_host::native_command::Invocation::new("/bin/launchctl", &["print", &domain]),
+        )
+        .ok()
+        .filter(|output| output.success)
+        .map(|output| output.text);
+        mac_listed_labels(&mut labels, listing.as_deref());
+        mac_label_observations(roster, &domain, &labels, &current, |target| {
+            airk_host::native_command::execute(&airk_host::native_command::Invocation::new(
+                "/bin/launchctl",
+                &["print", target],
+            ))
+            .ok()
+            .map(|output| (output.success, output.text))
+        });
     }
 }
 
@@ -718,19 +726,81 @@ fn process_path(roster: &mut Roster) {
     }
 }
 
+/// The AIRK launchd labels worth one query each: both fixed channel labels and
+/// every old identifier named anywhere in the roster so far, whether or not a
+/// LaunchAgent definition still exists for it. These are the two forms the
+/// former whole-domain scan matched.
 #[cfg(any(target_os = "macos", test))]
-fn mac_observations(roster: &mut Roster, output: &str, current: &BTreeSet<String>) {
-    let mut names = BTreeSet::new();
-    for token in output.split_whitespace() {
-        let token = token.trim_matches(['"', '\'', ',', ';', '{', '}', '=']);
-        if (old_id(token) || token.starts_with("io.iokaio.airk.service."))
-            && !current.contains(token)
+fn mac_candidate_labels(items: &[Leftover]) -> BTreeSet<String> {
+    let mut labels = BTreeSet::from([
+        "io.iokaio.airk.service.stable".to_owned(),
+        "io.iokaio.airk.service.preview".to_owned(),
+    ]);
+    for item in items {
+        for token in item
+            .item
+            .split(|character: char| character.is_whitespace() || matches!(character, '/' | '\\'))
         {
-            names.insert(token);
+            let token = token.trim_matches(['"', '\'', ',', ';', '{', '}', '=']);
+            let label = token.strip_suffix(".plist").unwrap_or(token);
+            if label.starts_with("io.iokaio.airk.service.") {
+                labels.insert(label.to_owned());
+            }
+            // An old identifier can sit inside a longer file name.
+            for prefix in ["airksvc-", "airk-"] {
+                for (start, _) in token.match_indices(prefix) {
+                    let end = start + prefix.len() + 32;
+                    if token.get(start..end).is_some_and(old_id)
+                        && !token[end..].starts_with(|next: char| next.is_ascii_alphanumeric())
+                        && !token[..start]
+                            .ends_with(|previous: char| previous.is_ascii_alphanumeric())
+                    {
+                        labels.insert(token[start..end].to_owned());
+                    }
+                }
+            }
         }
     }
-    for name in names {
-        roster.add(name,"unproven_preserved","GUI-domain launchd candidate; retain original login receipt; U72 permits only its verified native unregister owner",true);
+    labels
+}
+
+/// Labels from a whole GUI domain listing that fitted the native command bound,
+/// matched as the former whole-domain scan matched them. No listing adds none.
+#[cfg(any(target_os = "macos", test))]
+fn mac_listed_labels(labels: &mut BTreeSet<String>, listing: Option<&str>) {
+    for token in listing.unwrap_or_default().split_whitespace() {
+        let token = token.trim_matches(['"', '\'', ',', ';', '{', '}', '=']);
+        if old_id(token) || token.starts_with("io.iokaio.airk.service.") {
+            labels.insert(token.to_owned());
+        }
+    }
+}
+
+/// One bounded query per AIRK label. A whole GUI domain listing can exceed the
+/// native command output bound on an ordinary Mac, so no result depends on it.
+/// launchd names a missing service only inside a domain it found.
+#[cfg(any(target_os = "macos", test))]
+fn mac_label_observations(
+    roster: &mut Roster,
+    domain: &str,
+    labels: &BTreeSet<String>,
+    current: &BTreeSet<String>,
+    observe: impl Fn(&str) -> Option<(bool, String)>,
+) {
+    for label in labels.iter().filter(|label| !current.contains(*label)) {
+        match observe(&format!("{domain}/{label}")) {
+            Some((true, _)) => roster.add(label,"unproven_preserved","GUI-domain launchd candidate; retain original login receipt; U72 permits only its verified native unregister owner",true),
+            Some((false, text))
+                if text.contains(&format!("Could not find service \"{label}\"")) => {}
+            _ => {
+                roster.failed(
+                    "launchd AIRK registrations",
+                    "native GUI-domain observation unavailable",
+                    true,
+                );
+                return;
+            }
+        }
     }
 }
 

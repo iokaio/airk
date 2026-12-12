@@ -33,15 +33,17 @@ fn scale(duration: Duration, value: Option<&str>) -> Duration {
         .expect("scaled fixture wait exceeds Duration")
 }
 
-/// Resolve the Darwin temporary parent before the test creates any children.
-/// Native readers can then refuse links inside the fixture as usual.
+/// Resolve the Unix temporary parent before the test creates any children.
+/// Darwin always returns a `/var` alias, and a Linux `TMPDIR` or home can sit
+/// behind a link. Native readers can then refuse links inside the fixture as
+/// usual. Windows keeps its spelling: canonical Windows paths are verbatim.
 pub fn temp_base() -> io::Result<PathBuf> {
     let base = tempfile::env::temp_dir();
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     {
         base.canonicalize()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     {
         Ok(base)
     }

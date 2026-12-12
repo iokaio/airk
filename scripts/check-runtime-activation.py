@@ -60,7 +60,8 @@ def main():
     environment = dict(os.environ, HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1",
                        ALL_PROXY="http://127.0.0.1:1")
     def exercise(temporary):
-        fixture = Path(temporary)
+        # The repository target can be a link to another volume.
+        fixture = Path(temporary).resolve(strict=True)
         root = fixture / "install"
         state = fixture / "state"
         control = state / "control"
