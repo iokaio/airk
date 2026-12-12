@@ -663,7 +663,17 @@ fn native_os(roster: &mut Roster) {
                 ));
             }
         }
-        let labels = mac_candidate_labels(&roster.items);
+        let mut labels = mac_candidate_labels(&roster.items);
+        // Try the whole listing once. When it fits the native command bound it
+        // adds labels that nothing in the roster names. When it is oversized
+        // or fails, the label queries below still answer for every named label.
+        let listing = airk_host::native_command::execute(
+            &airk_host::native_command::Invocation::new("/bin/launchctl", &["print", &domain]),
+        )
+        .ok()
+        .filter(|output| output.success)
+        .map(|output| output.text);
+        mac_listed_labels(&mut labels, listing.as_deref());
         mac_label_observations(roster, &domain, &labels, &current, |target| {
             airk_host::native_command::execute(&airk_host::native_command::Invocation::new(
                 "/bin/launchctl",
@@ -754,8 +764,20 @@ fn mac_candidate_labels(items: &[Leftover]) -> BTreeSet<String> {
     labels
 }
 
-/// One bounded query per AIRK label. A whole GUI domain listing exceeds the
-/// native command output bound on an ordinary Mac, so it is never requested.
+/// Labels from a whole GUI domain listing that fitted the native command bound,
+/// matched as the former whole-domain scan matched them. No listing adds none.
+#[cfg(any(target_os = "macos", test))]
+fn mac_listed_labels(labels: &mut BTreeSet<String>, listing: Option<&str>) {
+    for token in listing.unwrap_or_default().split_whitespace() {
+        let token = token.trim_matches(['"', '\'', ',', ';', '{', '}', '=']);
+        if old_id(token) || token.starts_with("io.iokaio.airk.service.") {
+            labels.insert(token.to_owned());
+        }
+    }
+}
+
+/// One bounded query per AIRK label. A whole GUI domain listing can exceed the
+/// native command output bound on an ordinary Mac, so no result depends on it.
 /// launchd names a missing service only inside a domain it found.
 #[cfg(any(target_os = "macos", test))]
 fn mac_label_observations(

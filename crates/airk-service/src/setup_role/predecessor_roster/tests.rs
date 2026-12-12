@@ -182,6 +182,71 @@ fn predecessor_orphan_mac_loaded_label_without_a_definition_is_discovered() {
 }
 
 #[test]
+fn predecessor_orphan_mac_listing_that_fits_adds_a_label_nothing_else_names() {
+    let mut report = roster(Path::new("receipt"));
+    let mut labels = mac_candidate_labels(&report.items);
+    assert!(!labels.contains("airk-33333333333333333333333333333333"));
+    mac_listed_labels(
+        &mut labels,
+        Some(
+            "services = {\n com.example.other = {\n }\n airk-33333333333333333333333333333333 = {\n }\n}",
+        ),
+    );
+    assert_eq!(labels.len(), 3, "only AIRK labels join the channel labels");
+    mac_label_observations(
+        &mut report,
+        "gui/501",
+        &labels,
+        &BTreeSet::new(),
+        |target| {
+            Some(
+                if target.ends_with("airk-33333333333333333333333333333333") {
+                    (true, format!("{target} = {{\n}}\n"))
+                } else {
+                    let label = target.rsplit('/').next().unwrap();
+                    (
+                        false,
+                        format!("Could not find service \"{label}\" in domain for user gui: 501\n"),
+                    )
+                },
+            )
+        },
+    );
+    assert_eq!(report.items.len(), 1);
+    assert_eq!(
+        report.items[0].item,
+        "airk-33333333333333333333333333333333"
+    );
+}
+
+#[test]
+fn predecessor_orphan_mac_oversized_listing_falls_back_to_label_queries_without_an_unknown() {
+    let mut report = roster(Path::new("receipt"));
+    let mut labels = mac_candidate_labels(&report.items);
+    let named = labels.clone();
+    // The bounded command refused the oversized listing, so there is no text.
+    mac_listed_labels(&mut labels, None);
+    assert_eq!(labels, named);
+    mac_label_observations(
+        &mut report,
+        "gui/501",
+        &labels,
+        &BTreeSet::new(),
+        |target| {
+            let label = target.rsplit('/').next().unwrap();
+            Some((
+                false,
+                format!("Could not find service \"{label}\" in domain for user gui: 501\n"),
+            ))
+        },
+    );
+    assert!(
+        report.items.is_empty(),
+        "an unavailable listing alone is not an unknown discovery"
+    );
+}
+
+#[test]
 fn predecessor_orphan_unknown_native_observations_never_become_absence() {
     let mut report = roster(Path::new("receipt"));
     windows_observations(&mut report, &json!({"tasks":[],"complete":false}));
