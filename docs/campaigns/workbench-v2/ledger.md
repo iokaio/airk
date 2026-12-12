@@ -13093,3 +13093,107 @@ With Node 24.21.0, both Admin tests, the Admin asset check and the focused
 VS Code test passed. The Windows repository and whitespace checks passed.
 The effective account and default owner were TYAI\tdotn,
 SID S-1-5-21-3678370870-3858642417-826968105-1002.
+
+## 11 December 2026 — Fresh setup after a kept uninstall
+
+The 1.8.232 disposable seed requested separate program, data, state, cache
+and logs locations after an earlier Keep uninstall. The native setup role
+verified the unrelated uninstall and tried to adopt its retained roots,
+then exited with `kept_data_locations_mismatch`. The late outer uninstall
+failure is tracked separately.
+
+Fresh setup with separate roots archives the canonical settled removal at
+`install-pointer/setup-history/<operation_id>.json`. Its receipt lists the
+four kept paths. Setup checks the private authority and refuses overlapping
+destinations. It uses the original receipt, root, state format and program
+cleanup checks when adopting the same four locations. Successful adoption
+archives the removal and leaves the new placing owner settled. The I4
+record and state schemas have the same shape and version.
+[Setup contract](../../../crates/airk-service/src/setup_role/CONTRACT.md)
+
+- **Native install and Plan.** An unrelated settled removal bypasses both
+  the retired Inno program probe and the generic settled receipt check.
+  The Plan's pending-removal probe runs when the selected setup still
+  depends on the original owner. Reusing the retired Inno program after a
+  purge retains its original receipt check.
+  [Install routing](../../../crates/airk-service/src/setup_role/mod.rs#L331) ·
+  [Plan](../../../crates/airk-service/src/setup_role/mod.rs#L2522) ·
+  [Settled owner load](../../../crates/airk-service/src/setup_role/transaction.rs#L668)
+- **Wrapper recovery.** Read-only pre-admission recovery accepts an
+  unrelated settled removal. Prepare still archives it under the setup lock.
+  [Native recovery](../../../crates/airk-service/src/setup_role/recovery.rs#L89)
+- **Portable setup and recovery.** Selection requests startup only for
+  matching retained paths. Explicitly changing a kept location uses
+  ordinary defaults for unspecified paths. The original-request resume
+  path recognizes an unrelated settled removal with an empty pointer slot.
+  [Portable selection](../../../crates/airkctl/src/portable.rs#L131) ·
+  [Portable resume](../../../crates/airkctl/src/portable.rs#L717)
+- **Upgrade and older installations.** Live upgrades and repairs use the
+  verified current pair and held roots. The current pair's placement history
+  is looked up by its own operation ID. The settled schema-1 clean-break
+  reset is a separate compatibility path. The Inno wrapper still requires
+  its original Windows registration to clear before fresh placement.
+  [Current pair history](../../../crates/airk-ipc/src/install_reader/history.rs#L33) ·
+  [Schema-1 clean break](../../../crates/airk-service/src/setup_role/predecessor_reset.rs#L37) ·
+  [Inno registration](../../../installers/windows/airk-service.iss#L489)
+
+The same-user shell, token default owner and Explorer session matched
+TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002. AIRK MCP was
+unavailable. Base was `a645dc7db` on `onnx/integrate`. Validation used
+Rust 1.100.1, Nextest 0.9.148, locked offline inputs, 16 Cargo jobs,
+`CARGO_INCREMENTAL=1` and the worktree's `temp/stale-keep-cargo` target.
+All native setup fixtures ran under `temp/stale-keep-tests`. The owner's
+AIRK installation was outside the fixture scope.
+
+On the base setup code with the regression fixtures, `cargo nextest run
+--profile ci -p airk-service --lib --offline --locked --timings -E
+'test(at_different_locations_preserves_the_kept_roots) |
+test(fresh_inno_install_does_not_require_a_retired_purge_receipt)'` ran
+3 cases with 1,163 filtered. Both Keep cases failed with the location
+mismatch. The Purge case failed because fresh Prepare required the unrelated
+removal's missing receipt. The command ran in 24.709 seconds.
+
+The installer/script selection ran 96 Python cases in 38.949 seconds with
+two compiler-dependent skips. Both compiled cases then passed in 6.539
+seconds with the verified Inno 6.7.1 compiler
+(`eb6f4410c8db367a5f74127e8025ad2ccacc0afabbe783959d237df3050f97fb`).
+`Test-KeepDataSuite.ps1` passed 35 checks. `Test-SuiteBinding.ps1` passed
+the disposable binding, smoke and cleanup controls. Python selected
+`test_service_installer_source`, `test_standalone_windows`, `test_inno_setup`,
+`test_service_install`, `test_installer_cli_alias`, `test_installer_shortcuts`,
+`test_installer_shell_json` and `test_package_portable` with
+`python -B -m unittest -v`. The installed signed 1.9 suite remains with
+the coordinator.
+
+The first combined run passed all 117 setup-role cases and five portable
+cases. Its portable resume fixture reused the uninstall's operation ID, so
+resume correctly refused it. The regression now checks that refusal and
+uses a distinct ID for the independent install. The final command passed
+117 setup-role cases with 1,049 filtered and six portable cases with 481
+filtered. It ran in 36.515 seconds, including 11.402 seconds of test execution.
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy -p airk-service -p airkctl --all-targets --no-default-features --offline --locked --timings -- -D warnings
+cargo nextest run --target-dir "$env:CARGO_TARGET_DIR" --profile ci -p airk-service -p airkctl --lib --offline --locked --timings -E '(package(airk-service) & test(setup_role::)) | (package(airkctl) & test(portable::tests::))'
+pwsh -NoProfile -File scripts/check-repo.ps1
+git diff --check
+```
+
+Final Clippy passed in 9.170 seconds. The repository check receipt is
+`temp/stale-keep-repo-check.log`. Windows logs, timing reports and JUnit
+are under `temp/stale-keep-*`. The final JUnit SHA-256 is
+`11274f2634d0c62185ab0ad2701d94bc5a08ccfd1c151fb1d612847af7eb66e0`.
+The private setup tests checked full kept file bytes and directory
+identities, same-location adoption and owner archival, missing and forged
+receipts, incompatible state, copied roots and incomplete program cleanup.
+The worker checked the combined diff locally. The coordinator owns the independent review and signed installed 1.9 suite.
+
+C: had 531,652,218,880 free bytes at admission with a 25 GiB build
+reservation and 100 GiB floor. D: had 1,941,033,562,112 bytes free against
+its 200 GiB floor. The post-run ownership audit found 19,238 entries and
+11,762,835,902 logical file bytes in the owned target and fixture paths.
+No Cargo or fixture writers remained. Automatic approval review rejected
+recursive cleanup of the exact isolated Cargo target as `blocked by policy`.
+The target remains at `temp/stale-keep-cargo`. C: then had 520,182,140,928
+free bytes and D: still had 1,941,033,562,112.

@@ -54,6 +54,77 @@ fn portable_operation_has_explicit_ownership_and_no_os_integration() {
 }
 
 #[test]
+fn portable_location_changes_select_a_fresh_setup() {
+    #[cfg(windows)]
+    let base = r"C:\portable";
+    #[cfg(unix)]
+    let base = "/portable";
+    let kept = Locations {
+        program: format!("{base}/old-program"),
+        data: format!("{base}/old-data"),
+        state: format!("{base}/old-state"),
+        cache: format!("{base}/old-cache"),
+        logs: format!("{base}/old-logs"),
+    };
+    let mut options = Options {
+        program: Some(PathBuf::from(format!("{base}/new-program"))),
+        resume: None,
+        data: None,
+        state: None,
+        cache: None,
+        logs: None,
+        skip_path_alias_check: false,
+    };
+    let (adopted, adopting) = setup_locations(&options, None, Some(&kept)).unwrap();
+    assert!(adopting);
+    assert_eq!(adopted.data, kept.data);
+    assert_eq!(adopted.state, kept.state);
+    assert_eq!(adopted.cache, kept.cache);
+    assert_eq!(adopted.logs, kept.logs);
+    assert_ne!(adopted.program, kept.program);
+
+    options.data = Some(PathBuf::from(&kept.data));
+    assert!(setup_locations(&options, None, Some(&kept)).unwrap().1);
+
+    options.data = Some(PathBuf::from(format!("{base}/new-data")));
+    let (fresh, adopting) = setup_locations(&options, None, Some(&kept)).unwrap();
+    assert!(!adopting);
+    assert_eq!(fresh.data, format!("{base}/new-data"));
+    assert_ne!(fresh.state, kept.state);
+    assert_ne!(fresh.cache, kept.cache);
+    assert_ne!(fresh.logs, kept.logs);
+}
+
+#[test]
+fn portable_resume_can_start_behind_a_settled_removal() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/split/i4/setup_active_2.json"
+    ))
+    .unwrap();
+    let case = |name| {
+        fixture["decode_cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap()
+    };
+    let temporary = tempfile::tempdir().unwrap();
+    let pointer = temporary.path().join("current.json");
+    let mut request: SetupOperation =
+        serde_json::from_str(case("fresh_absent")["operation"].as_str().unwrap()).unwrap();
+    let settled = case("remove_settled")["text"].as_str().unwrap().as_bytes();
+    assert!(resume_owner(settled, &request, &pointer).is_err());
+    request.operation_id = Incarnation::from_bytes([42; 16]);
+    assert!(resume_owner(settled, &request, &pointer).unwrap().is_none());
+
+    let pending = case("remove_prepared")["text"].as_str().unwrap().as_bytes();
+    assert!(resume_owner(pending, &request, &pointer).is_err());
+    std::fs::write(&pointer, b"present").unwrap();
+    assert!(resume_owner(settled, &request, &pointer).is_err());
+}
+
+#[test]
 fn runtime_tree_observation_retains_foreign_files_for_refusal() {
     let root = airk_ipc::test_support::PrivateTempDir::new().unwrap();
     std::fs::create_dir(root.path().join("nested")).unwrap();

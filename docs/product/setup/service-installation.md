@@ -786,8 +786,15 @@ Run Windows Setup or set up a portable archive under the same user account to
 reuse the kept indexes. Use the same data, state, cache and logs locations.
 For portable setup, extract the archive to a new program folder. Setup checks the kept formats and starts the service with the existing
 catalog and indexes. If a format is unreadable, Setup names it and preserves
-the files. Uninstall a current installer-managed or portable installation
-before switching to the other kind.
+the files.
+
+Choose separate data, state, cache and logs folders to start fresh. Setup
+leaves the kept folders in place and records their original paths in the
+owner-private uninstall record under the install pointer's `setup-history`
+folder. On Windows, this is
+`%LOCALAPPDATA%\AIRK\install-pointer\setup-history`.
+Uninstall a current installer-managed or portable installation before
+switching to the other kind.
 
 ## Replacing an installation through 1.9.0
 

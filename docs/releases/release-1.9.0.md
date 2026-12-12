@@ -135,7 +135,7 @@ The licence and attribution to Alibaba-NLP (gte), Answer.AI and LightOn (ModernB
 
 Windows uninstall asks whether to **Keep my indexes and settings (recommended)** or **Remove everything** (decision 77). Silent uninstall keeps data by default. Deleting data needs both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. Keep-data removes the program, the login registration and the PATH entry.
 
-A later installer setup or copy-only (portable) setup under the same account adopts the kept data, in either direction, after its format checks pass. If an index contains vectors from the previous engine, open Management and choose **Reindex** to search it again. Data in a format this build cannot read is refused with a clear message, and is never reset without your consent. [Keep indexes when uninstalling](../product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
+A later installer setup or copy-only (portable) setup under the same account can adopt kept data at its original locations after its format checks pass. Choose separate locations to start fresh and leave the kept data in place. If an index contains vectors from the previous engine, open Management and choose **Reindex** to search it again. Data in a format this build cannot read is refused with a clear message, and is never reset without your consent. [Keep indexes when uninstalling](../product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
 
 Copy-only setup runs AIRK from an extracted archive. Point setup at the archive root. The programs live under `runtime/`, and the service contains both models on every platform. [Portable package contract](../../installers/CONTRACT.md#portable-packages)
 
