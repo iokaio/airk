@@ -6,7 +6,7 @@ use super::{
     recognizers::normalized,
     stable_version,
     store::{Error, Id, Ref, Store},
-    verified::{Markdown, load_evidence, push_commit, witnessed},
+    verified::{Markdown, push_commit, witnessed},
 };
 use crate::service_runtime::agent_hooks::{
     Context, HookReason, HookReply, Wording, admit_after_read,
@@ -38,6 +38,23 @@ const SCAN_LIMITS: ScanLimits = ScanLimits {
     matches: 32 * 1024,
     bytes: 2 * DOCUMENT_BYTES as usize + 8 * 1024,
 };
+
+#[cfg(test)]
+type Refusal = Option<(&'static str, String)>;
+
+// Production discards the error and keeps the existing fail-open result.
+macro_rules! record_refusal {
+    ($observer:ident, $step:literal, $result:expr) => {{
+        let result = $result;
+        #[cfg(test)]
+        if let Err(error) = &result
+            && let Some(refusal) = $observer.as_deref_mut()
+        {
+            *refusal = Some(($step, format!("{error:?}")));
+        }
+        result.ok()
+    }};
+}
 
 fn request_for<'a>(
     enabled: bool,
@@ -92,7 +109,16 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let wording = cx.wording;
     let Ok(Some(fact)) = resolution
         .blocking(SCAN_LIMITS, move |scan| {
-            prepare(&root_path, &request, &anchor, scan, cutoff, wording)
+            prepare(
+                &root_path,
+                &request,
+                &anchor,
+                scan,
+                cutoff,
+                wording,
+                #[cfg(test)]
+                None,
+            )
         })
         .await
     else {
@@ -217,16 +243,14 @@ fn previous_tag(
     request: &ReleaseNotesRequest,
     release: &Ref,
     tags: &BTreeMap<String, Id>,
-) -> Option<Ref> {
+) -> Result<Ref, Error> {
     if let Some(tag) = &request.previous {
-        return store.release_tag(tag, tags).ok();
+        return store.release_tag(tag, tags);
     }
-    let version = stable_version(release.tag_name())?;
-    store
-        .previous_tag_matching(release, tags, |tag| {
-            stable_version(tag).is_some_and(|candidate| candidate < version)
-        })
-        .ok()
+    let version = stable_version(release.tag_name()).ok_or(Error::Unsupported)?;
+    store.previous_tag_matching(release, tags, |tag| {
+        stable_version(tag).is_some_and(|candidate| candidate < version)
+    })
 }
 
 struct Fact {
@@ -261,21 +285,38 @@ fn document_status(
     path: &str,
     live: &str,
     scan: &ScanBudget<'_>,
+    #[cfg(test)] mut refusal: Option<&mut Refusal>,
 ) -> Option<&'static str> {
-    match store.handoff_blob(release.commit, path) {
-        Ok(Some(blob)) => {
-            scan.charge_bytes(blob.len()).ok()?;
-            let tagged = normalized(&blob)?;
+    match record_refusal!(
+        refusal,
+        "tagged tree lookup",
+        store.handoff_blob(release.commit, path)
+    )? {
+        Some(blob) => {
+            record_refusal!(
+                refusal,
+                "charge tagged document bytes",
+                scan.charge_bytes(blob.len())
+            )?;
+            let tagged = record_refusal!(
+                refusal,
+                "normalize tagged document",
+                normalized(&blob).ok_or("invalid UTF-8")
+            )?;
             if tagged == live.replace("\r\n", "\n") {
                 Some("matches tag (same_normalized_text)")
             } else {
                 // A different document must still identify the same release.
-                section_line(&tagged, release.tag_name(), scan)?;
+                record_refusal!(
+                    refusal,
+                    "find tagged release heading",
+                    section_line(&tagged, release.tag_name(), scan)
+                        .ok_or("heading could not be verified")
+                )?;
                 Some("differs from tag (blob_mismatch)")
             }
         }
-        Ok(None) => Some("absent at tag (missing_path)"),
-        Err(_) => None,
+        None => Some("absent at tag (missing_path)"),
     }
 }
 
@@ -338,99 +379,175 @@ fn prepare(
     scan: &ScanBudget<'_>,
     deadline: Instant,
     wording: Wording,
+    #[cfg(test)] mut refusal: Option<&mut Refusal>,
 ) -> Option<Fact> {
-    if !release_document(&anchor.path) {
-        return None;
-    }
+    record_refusal!(
+        refusal,
+        "classify release document",
+        release_document(&anchor.path)
+            .then_some(())
+            .ok_or("unrecognized release document")
+    )?;
     let token = scan.token();
-    let mut evidence = Evidence::open(
-        root,
-        token,
-        ReadLimits {
-            files: 1,
-            file_bytes: DOCUMENT_BYTES,
-            total_bytes: DOCUMENT_BYTES,
-        },
-    )
-    .ok()?;
-    let live = load_evidence(&mut evidence, scan, &anchor.path)?;
-    witnessed(&live, anchor, scan)?;
+    let mut evidence = record_refusal!(
+        refusal,
+        "Evidence::open",
+        Evidence::open(
+            root,
+            token,
+            ReadLimits {
+                files: 1,
+                file_bytes: DOCUMENT_BYTES,
+                total_bytes: DOCUMENT_BYTES,
+            },
+        )
+    )?;
+    let live = record_refusal!(refusal, "Evidence::load", evidence.load(&anchor.path))?;
+    let live = record_refusal!(
+        refusal,
+        "find live release document",
+        live.ok_or("document missing")
+    )?;
+    record_refusal!(
+        refusal,
+        "charge live document bytes",
+        scan.charge_bytes(live.len())
+    )?;
+    record_refusal!(
+        refusal,
+        "verify live document witness",
+        witnessed(&live, anchor, scan).ok_or("witness refused")
+    )?;
 
-    let mut store = Store::open_verified(root, token.flag(), deadline).ok()?;
-    let tags = store.tags().ok()?;
+    let mut store = record_refusal!(
+        refusal,
+        "Store::open_verified",
+        Store::open_verified(root, token.flag(), deadline)
+    )?;
+    let tags = record_refusal!(refusal, "Store::tags", store.tags())?;
     let mut folded = BTreeSet::new();
     for tag in scan.iter(tags.keys()) {
-        if !folded.insert(tag.ok()?.to_ascii_lowercase()) {
-            return None;
+        let tag = record_refusal!(refusal, "scan tag names", tag)?;
+        if !folded.insert(tag.to_ascii_lowercase()) {
+            return record_refusal!(refusal, "fold tag names", Err("duplicate case-folded tag"));
         }
     }
-    let release = store.release_tag(&request.release, &tags).ok()?;
-    let previous = previous_tag(&mut store, request, &release, &tags)?;
-    let line = section_line(&live, release.tag_name(), scan)?;
+    let release = record_refusal!(
+        refusal,
+        "Store::release_tag",
+        store.release_tag(&request.release, &tags)
+    )?;
+    let previous = record_refusal!(
+        refusal,
+        "select previous tag",
+        previous_tag(&mut store, request, &release, &tags)
+    )?;
+    let line = record_refusal!(
+        refusal,
+        "find live release heading",
+        section_line(&live, release.tag_name(), scan).ok_or("heading could not be verified")
+    )?;
     let mut text = FactText::new(wording.max_bytes);
     let mut head = None;
     let status = match store.range(&previous, &release) {
         Err(Error::NonAncestor) => {
-            text.literal("Release range: non_ancestor.")?;
+            record_refusal!(
+                refusal,
+                "render non-ancestor result",
+                text.literal("Release range: non_ancestor.")
+                    .ok_or("wording limit")
+            )?;
             "non_ancestor"
         }
-        Err(_) => return None,
+        Err(error) => return record_refusal!(refusal, "Store::range", Err(error)),
         Ok(range) => {
-            let date = store.release_date(&release).ok()?.to_string();
-            let selected_head = store.resolve("HEAD").ok()?;
-            let status = document_status(&mut store, &release, &anchor.path, &live, scan)?;
-            text.literal("Release ")?;
-            push_value(&mut text, release.tag_name())?;
-            text.literal(" at ")?;
-            push_commit(&mut text, &store, release.commit)?;
-            text.literal(if release.is_annotated() {
-                " (tagger date "
-            } else {
-                " (commit date "
-            })?;
-            push_value(&mut text, &date)?;
-            text.literal(" UTC).\nPrevious tag ")?;
-            push_value(&mut text, previous.tag_name())?;
-            text.literal(" at ")?;
-            push_commit(&mut text, &store, previous.commit)?;
-            if request.previous.is_none() {
-                text.literal(" (inferred)")?;
-            }
-            text.literal(" is an ancestor.\nTagged range: ")?;
-            push_count(&mut text, range.commits.len())?;
-            text.literal(".\n")?;
-            head_relation(&mut text, &mut store, &release, &selected_head)?;
-            text.literal("\n")?;
-            let style = if wording.wiki {
-                CitationStyle::Wiki
-            } else {
-                CitationStyle::Plain
-            };
-            text.push(&render_citation(
+            let date =
+                record_refusal!(refusal, "Store::release_date", store.release_date(&release))?
+                    .to_string();
+            let selected_head =
+                record_refusal!(refusal, "Store::resolve HEAD", store.resolve("HEAD"))?;
+            let status = document_status(
+                &mut store,
+                &release,
                 &anchor.path,
-                Some(LineAnchor {
-                    first: line,
-                    through: None,
-                    outside: false,
-                }),
-                style,
-            )?)?;
-            text.literal(" ")?;
-            text.literal(status)?;
-            text.literal(".\nCommit IDs identify the changes for review. Verify feature state and artifact availability before claiming shipment.")?;
-            append_commits(&mut text, &store, &range.commits, scan)?;
+                &live,
+                scan,
+                #[cfg(test)]
+                refusal.as_deref_mut(),
+            )?;
+            let rendered = (|| {
+                text.literal("Release ")?;
+                push_value(&mut text, release.tag_name())?;
+                text.literal(" at ")?;
+                push_commit(&mut text, &store, release.commit)?;
+                text.literal(if release.is_annotated() {
+                    " (tagger date "
+                } else {
+                    " (commit date "
+                })?;
+                push_value(&mut text, &date)?;
+                text.literal(" UTC).\nPrevious tag ")?;
+                push_value(&mut text, previous.tag_name())?;
+                text.literal(" at ")?;
+                push_commit(&mut text, &store, previous.commit)?;
+                if request.previous.is_none() {
+                    text.literal(" (inferred)")?;
+                }
+                text.literal(" is an ancestor.\nTagged range: ")?;
+                push_count(&mut text, range.commits.len())?;
+                text.literal(".\n")?;
+                head_relation(&mut text, &mut store, &release, &selected_head)?;
+                text.literal("\n")?;
+                let style = if wording.wiki {
+                    CitationStyle::Wiki
+                } else {
+                    CitationStyle::Plain
+                };
+                text.push(&render_citation(
+                    &anchor.path,
+                    Some(LineAnchor {
+                        first: line,
+                        through: None,
+                        outside: false,
+                    }),
+                    style,
+                )?)?;
+                text.literal(" ")?;
+                text.literal(status)?;
+                text.literal(".\nCommit IDs identify the changes for review. Verify feature state and artifact availability before claiming shipment.")?;
+                append_commits(&mut text, &store, &range.commits, scan)
+            })();
+            record_refusal!(
+                refusal,
+                "render release fact",
+                rendered.ok_or("wording, citation, or commit rendering refused")
+            )?;
             head = Some(selected_head);
             status
         }
     };
 
-    if !store.same_root(root).ok()? || tags != store.tags().ok()? {
-        return None;
+    let same_root = record_refusal!(refusal, "Store::same_root", store.same_root(root))?;
+    if !same_root {
+        return record_refusal!(
+            refusal,
+            "Store::same_root",
+            Err("root identity check returned false")
+        );
     }
-    if let Some(head) = &head
-        && store.resolve("HEAD").ok()?.ne(head)
-    {
-        return None;
+    let current_tags = record_refusal!(refusal, "Store::tags recheck", store.tags())?;
+    if tags != current_tags {
+        return record_refusal!(refusal, "Store::tags recheck", Err("tag catalog changed"));
+    }
+    if let Some(head) = &head {
+        let current_head = record_refusal!(
+            refusal,
+            "Store::resolve HEAD recheck",
+            store.resolve("HEAD")
+        )?;
+        if current_head.ne(head) {
+            return record_refusal!(refusal, "Store::resolve HEAD recheck", Err("HEAD changed"));
+        }
     }
     let key = framed_digest(
         b"airk.bearing.n12.evidence/1",
@@ -446,8 +563,24 @@ fn prepare(
             &[u8::from(request.previous.is_none())],
         ],
     );
-    let text = text.finish(evidence.verify_cited(root)?)?;
-    scan.charge_bytes(text.text().len()).ok()?;
+    let verified = record_refusal!(
+        refusal,
+        "verify cited evidence",
+        evidence
+            .verify_cited(root)
+            .ok_or("root or cited file verification refused")
+    )?;
+    let text = record_refusal!(
+        refusal,
+        "finish release fact",
+        text.finish(verified)
+            .ok_or("wording or citation verification refused")
+    )?;
+    record_refusal!(
+        refusal,
+        "charge rendered fact bytes",
+        scan.charge_bytes(text.text().len())
+    )?;
     Some(Fact { key, text })
 }
 

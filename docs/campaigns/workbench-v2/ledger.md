@@ -14439,3 +14439,129 @@ passed 23 smoke checks, 13 runtime-build checks with one Windows symlink
 privilege skip, 14 container-input checks, and 19 raw HTTP checks. The
 hosted run remains the native confirmation of semantic settlement, exact
 publication identity across restart, and teardown.
+
+## 12 December 2026 — Intel release-note hook investigation
+
+Run 48963330998 built `447931502dbfb67bbdb960e999b599854bf5defe`.
+Its Intel native component step passed 2,245 of 2,246 tests. The one failure
+was the 3,000-byte fact request at
+`release_notes/tests.rs:221` after 2.45 s in libtest. The log identifies
+the unwrap, and the branch that returned `None` remains unknown. Windows
+and Apple silicon passed that test in the same run. Linux stopped before
+the component step. The defect classification is unresolved.
+[Hosted Intel job](https://github.com/iokaio/airk/actions/runs/48963330998/job/150599754071)
+
+The earlier tag is selected by its stable version and parent-edge distance
+in `release_notes.rs:215–230` and `store.rs:759–801`. The lightweight
+release date is read separately from the release commit, and the test
+starts its own 30-second deadline after constructing the fixture. The
+fixture's 34 commits, two tag names and short documents fit the stated range
+and scan limits. A Git 2.55 control on Mac Neo used one timestamp for every
+commit and still produced a 34-commit range. Git 2.55.0 on Mac and
+2.55.0.windows.1 both wrote the tagged empty tree as a loose object with
+default settings. After deliberately removing that object in the Mac
+control, `git cat-file -t` still reported a tree and `git fsck --full`
+reported it missing.
+
+A diagnostic on the hosted Intel runner should capture the first refusal
+as the test prepares the fact. Start with the `Store` open, tag and commit
+reads at `release_notes.rs:359–379`, then the tagged document and empty
+tree lookup at `release_notes.rs:381` and `store.rs:449–455`. Preserve
+the store error or failed comparison for the final root, tag, HEAD and
+document checks at `release_notes.rs:427–450`. Collecting those details
+during preparation would distinguish a transient read from an invalid
+fixture without weakening the test assertions.
+
+Windows ran as `TYAI\tdotn` with effective, default-owner and interactive
+SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Its worktree
+`target` used incremental compilation and at most 16 jobs. C: had
+425,591,685,120 free bytes before Clippy and D: had 1,939,220,234,240,
+with a 60 GiB write reservation on C: and 100/200 GiB floors observed.
+After the final Windows Cargo batch, ownership was audited for 20,549 target
+entries. C: had 410,276,995,072 free bytes and D: was unchanged.
+Mac Neo SSH user `tylerjensen` and the logged-in user both had UID 501
+in each batch. The isolated target used incremental compilation off, at
+most 6 jobs, a 30 GiB write reservation and 30 GiB floor. AIRK MCP was
+unavailable in the session, so this investigation used local tools.
+
+- Windows `python scripts/dev-check.py -p airk-service --offline`
+  passed formatting and Clippy in 143.9 s. The Clippy timing file is
+  `target/cargo-timings/cargo-timing-20261212T113530275Z-658221c0923fd909.html`.
+- Windows `cargo nextest run --profile ci -p airk-service --lib --locked
+  --offline --timings -E
+  'test(service_runtime::agent_hooks::revision_history::release_notes::tests::)'`
+  passed 7 with 1,161 filtered in 170.9 s (run
+  `69b1acd8-ccc0-4156-8f7a-240ab3ec5f65`, timing timestamp
+  `20261212T113823059Z`). The same selection with
+  `--test-threads 2 --no-default-features --features local-inference`
+  passed 7 with 1,175 filtered in 172.6 s (run
+  `746254df-0783-4a68-8dcc-d3714b137b6a`, timing timestamp
+  `20261212T114714437Z`). The original built executable
+  (`0441f98a0a00a0ac99b1e618cce3055408780468d49aae78f2186d87069646a` SHA-256)
+  also passed 15 focused repeats each with Git 2.43.0.windows.1 and
+  2.55.0.windows.1 in 117.9 s total.
+- Mac Neo used `~/Code/airk-intel-release-notes-447931502/target` and
+  Rust 1.100.1. `cargo +1.100.1 test --locked --timings --jobs 6 -p
+  airk-service --lib --target x86_64-apple-darwin <exact test> -- --exact`
+  passed one with 1,115 filtered in 126.1 s under Rosetta with Git 2.54.0.
+  An offline build of that configuration with `--no-run` (111.9 s)
+  followed by direct `arch -x86_64` execution passed all 7 release-note
+  tests and 40 focused repeats with a source-built x86_64 Git 2.55.0
+  (`e9019fcafe0040228b8631c30f97ae1adb61bcdc`).
+- Matching the hosted feature and Nextest version, Mac Neo ran
+  `arch -x86_64 cargo-nextest nextest run --profile ci --test-threads 2
+  -p airk-service --no-default-features --features local-inference --lib
+  --locked --timings --target x86_64-apple-darwin -E
+  'test(service_runtime::agent_hooks::revision_history::)'`.
+  It passed 67 with 1,063 filtered in 217.6 s (run
+  `991c430b-f0b9-4179-849e-ae9ce1260fec`). The same x86_64 test binary
+  (`225dde6ad29752f07a9a6682838769773518a8951e8be16b91909acab4671647` SHA-256)
+  passed another 20 focused Rosetta runs with 1,129 filtered in each.
+  Both hosts used the nine retained bundled assets verified against their
+  pinned catalogs. Each Mac target was cleaned after its batch, including
+  the offline preflight that lacked a cache entry. Three Cargo timing files
+  remain outside the target in `rosetta-*-timings`. Source, tools and the
+  verified model duplicate were reclaimed, leaving 102,552,720 KiB free.
+  The Windows shell's execution policy rejected removal of the verified
+  132,838,305-byte disposable Git probe in `temp/intel-hook-git255`.
+- Windows `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 6,610 public files in 35.5 s.
+
+### 12 December 2026 — Release-note refusal diagnostics
+
+The oversized fixture now records the first refused preparation step and
+its available error. On failure, the test repeats the same preparation
+with a fresh budget and reports the replay separately. The report includes
+the Git version, commit author and committer dates, and tag creation and
+tagger dates. A fixture with a missing release tag exercises both a replay
+that repeats `MissingRef` and a replay that succeeds after the tag appears.
+The production hook keeps its fail-open result, verification order and
+limits. The oversized fixture's original assertions are intact.
+
+Windows used verified human `TYAI\tdotn` with effective, default-owner and
+interactive SID `S-1-5-21-3678370870-3858642417-826968105-1002`, the
+worktree `target`, incremental compilation and a 16-job ceiling. The
+Windows build started with 409,926,836,224 bytes free on C: and
+1,939,218,743,296 bytes on D:, with a 30 GiB write reservation on C: and
+100/200 GiB floors. The pinned bundled assets came from the previously
+verified `wb-final-local/target/local-vector-model` cache.
+
+- `python scripts/dev-check.py -p airk-service --features local-inference
+  --offline` passed formatting and Clippy in 22.2 s. The timing file is
+  `target/cargo-timings/cargo-timing-20261212T120642022Z-658221c0923fd909.html`.
+- `cargo nextest run --profile ci --test-threads 2 -p airk-service
+  --no-default-features --features local-inference --lib --locked --offline
+  --timings -E
+  'test(service_runtime::agent_hooks::revision_history::release_notes::tests::)'`
+  passed 8 with 1,175 filtered in 20.5 s. Nextest run
+  `fe200762-2655-40d2-a350-2ffbe5375693` used the test executable with
+  SHA-256 `99c6c148f2d7e33f4217a8c3b6951a59defa71ff5b5b656ced6516a7d6d60382`.
+  The timing file is
+  `target/cargo-timings/cargo-timing-20261212T120651149Z-658221c0923fd909.html`.
+- `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 6,610 public
+  files in 22.7 s. The final batch's 73 new target entries and Cargo
+  database passed ownership checks. C: finished with 407,450,570,752 bytes
+  free and D: remained at its starting observation.
+
+Self-review confirmed the oversized fixture assertions match the prior
+source exactly. The hosted Intel recurrence remains the next opportunity
+to identify the original refusal.
