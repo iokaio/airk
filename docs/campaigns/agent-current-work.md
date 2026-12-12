@@ -267,7 +267,7 @@ main, publication and deployment still need their own authorization.
     cargo, rustc or link process uses it.
   - Before this rule, C: fell to 169 GB free. The lander's warm target alone
     held 961 GB, of which 508 GB was `debug/incremental`.
-- Mac Neo: existing SSH setup, POSIX sh batches, checkout ~/code/airk;
+- Mac Neo: SSH host **192.168.68.60**, port 22 (the only current address; the old `.50` and `.61` addresses are retired and must never be used), POSIX sh batches, checkout ~/code/airk;
   connection details in ignored artifacts/v190/neo-connection.local.json.
   Verify the host's logged-in user before any batch. Preserve evidence outside
   its target and clean that target after each batch, including failures.

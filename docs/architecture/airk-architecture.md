@@ -525,7 +525,7 @@ Contract paths in the table are relative to their named crate. Dependency direct
 - **Fence order**: The owning contract's order of locks and revision/authority checks that prevents stale or unauthorized publication or delivery.
 - **Arbiter**: The former optional local evidence-gathering/answer capability, removed by Workbench decision 72 (4 December 2026).
 - **P10**: The Arbiter package in the advanced-split plan. Historical build receipts also used this name for a Cargo target; call that directory the **isolated target** in new records.
-- **Mac Neo**: The existing macOS arm64 SSH qualification/signing host; location and ignored connection configuration are in the current campaign instructions.
+- **Mac Neo**: The existing macOS arm64 SSH qualification/signing host at 192.168.68.60; its connection details are in the current campaign instructions.
 - **I1**: Same-user local IPC control request/frame contract owned by airk-ipc.
 - **I2**: airk caller contract: commands, exit/error/version documents and session protocol.
 - **I3**: Browser Admin HTTP envelope, authentication/admission and operation contract.
