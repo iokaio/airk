@@ -104,12 +104,25 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                 result = builder.verify_static_imports(Path("airksvc"), os_name)
                 self.assertEqual(result["command"][0], tool)
                 self.assertEqual(result["stdout"], "target import evidence")
+                if os_name == "windows":
+                    self.assertEqual(probe.call_args.kwargs["cwd"], builder.ROOT)
+                    self.assertEqual(probe.call_args.kwargs["env"]["VSCMD_SKIP_SENDTELEMETRY"], "1")
+                    self.assertTrue(Path(result["command"][-1]).is_absolute())
                 probe.return_value.stdout = ""
                 with self.assertRaisesRegex(RuntimeError, "empty"):
                     builder.verify_static_imports(Path("airksvc"), os_name)
                 probe.side_effect = subprocess.CalledProcessError(7, tool)
                 with self.assertRaises(subprocess.CalledProcessError):
                     builder.verify_static_imports(Path("airksvc"), os_name)
+
+    def test_windows_staged_probe_keeps_its_image_path_and_runs_from_the_repository(self):
+        builder = load_builder("windows_probe_cwd")
+        image = Path("relative-stage") / "airksvc.exe"
+        with mock.patch.object(builder.subprocess, "check_output") as run:
+            builder.staged_output([str(image), "--verify-model-smoke"], "windows", timeout=120)
+        self.assertEqual(run.call_args.args[0], [str(image.absolute()), "--verify-model-smoke"])
+        self.assertEqual(run.call_args.kwargs["cwd"], builder.ROOT)
+        self.assertEqual(run.call_args.kwargs["timeout"], 120)
 
     def test_modern_mac_bundle_contains_only_the_main_and_never_copies_it(self):
         script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
@@ -643,7 +656,11 @@ class PairedCargoTests(unittest.TestCase):
                 self.assertIn("--locked", build_args)
                 self.assertIn("--timings", build_args)
                 self.assertEqual(cargo.call_count, 1)
-                self.assertIsNone(cargo.call_args.kwargs.get("env"))
+                self.assertEqual(cargo.call_args.kwargs["cwd"], builder.ROOT)
+                if os.name == "nt":
+                    self.assertEqual(cargo.call_args.kwargs["env"], {**os.environ, "VSCMD_SKIP_SENDTELEMETRY": "1"})
+                else:
+                    self.assertIsNone(cargo.call_args.kwargs.get("env"))
                 self.assertIsNone(tree.call_args.kwargs.get("env"))
 
 

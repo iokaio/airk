@@ -27,6 +27,8 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
 - [Bearing study tools](bearing-study/README.md): retained actor and replay tools,
   opportunity counting, pilot checks and route fixtures.
 
+On Windows, `python scripts/build-service-runtime.py --diagnose-publish --profile release --destination <fresh-directory>` records a snapshot if the staging rename exhausts its five-second retry. The Windows CI release build enables this flag. The exception includes open-file PIDs by staged path, process details for visible staging images, file users, live build descendants and MSVC telemetry processes, and any paths the query could not inspect. The snapshot runs before staging cleanup. A process that has already released its handle can be absent.
+
 Each workflow README states prerequisites, commands, output locations and limits.
 A source migration or passing lightweight test is not model or release qualification.
 

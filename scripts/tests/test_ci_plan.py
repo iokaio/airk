@@ -425,7 +425,8 @@ class PlanTests(unittest.TestCase):
                 pair = f"--binary {runtime}/{service} --airkctl {runtime}/{cli}"
                 self.assertEqual(selected["Build pinned native candidate"],
                                  "python scripts/ci-metrics.py run --name release-runtime -- "
-                                 f"python scripts/build-service-runtime.py --profile release --destination {runtime}")
+                                 f"python scripts/build-service-runtime.py --profile release --destination {runtime} "
+                                 "${{ runner.os == 'Windows' && '--diagnose-publish' || '' }}")
                 self.assertEqual(list(selected.values())[-5:-1], [
                     f"python scripts/check-service-install.py --runtime {runtime} --preserve-pair-metadata",
                     f"python scripts/check-transformer-model.py {pair} --preserve-pair-metadata",
