@@ -429,14 +429,19 @@ impl ServiceManager {
         for digest in [&captured.runtime_sha256, &captured.executable_sha256] {
             let _: airk_core::identity::Sha256Digest = digest.parse()?;
         }
-        let expected = Path::new(&self.data)
+        let payload = Path::new(&self.data)
             .join("runtimes")
-            .join(&captured.runtime_sha256)
-            .join(airk_host::install_files::main_name());
+            .join(&captured.runtime_sha256);
+        let legacy_image = payload.join(airk_host::install_files::main_name());
+        let split_image =
+            payload.join(crate::runtime_install::InstallManifest::split_service_path());
+        let interim = captured.arguments == self.runtime_arguments();
+        // Retained receipts must still be inspectable after their payload is
+        // removed. New execution separately verifies the selected inventory.
         ensure!(
-            captured.executable == expected
-                && (captured.arguments == self.runtime_arguments()
-                    || captured.arguments == self.pre_split_runtime_arguments()),
+            (captured.executable == legacy_image
+                && (interim || captured.arguments == self.pre_split_runtime_arguments()))
+                || (captured.executable == split_image && interim),
             "captured runtime manager command differs from its installation"
         );
         Ok(())

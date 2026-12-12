@@ -17,7 +17,10 @@ Core `runtime_metadata`; managed catalog origin formats stay owned by Store.
   are checked by Host engine identity verification, alongside the service.
   Modified or missing images are refused. The approved install manifest selects
   the service path for the managed origin and the container host's own image
-  check. Managed configuration then verifies the provider inventory and bytes
+  check. On Windows and Linux, the optional interim login plan also takes its
+  service image from the approved install manifest. Retained manager receipts
+  still require an exact image path and command under their captured install
+  identity. Managed configuration verifies the provider inventory and bytes
   before service startup.
 - Catalog predecessor qualification remains version-independent from the
   current installer image, but validates the native metadata target and hashes

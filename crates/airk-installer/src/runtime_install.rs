@@ -733,15 +733,19 @@ pub struct InstallManifest {
 impl InstallManifest {
     fn service_path(&self) -> &'static str {
         if self.schema == airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA {
-            return if cfg!(windows) {
-                "airksvc.exe"
-            } else if cfg!(target_os = "macos") {
-                "AIRK.app/Contents/MacOS/airksvc"
-            } else {
-                "airksvc"
-            };
+            return Self::split_service_path();
         }
         main_name()
+    }
+
+    pub(crate) fn split_service_path() -> &'static str {
+        if cfg!(windows) {
+            "airksvc.exe"
+        } else if cfg!(target_os = "macos") {
+            "AIRK.app/Contents/MacOS/airksvc"
+        } else {
+            "airksvc"
+        }
     }
 
     #[cfg(unix)]

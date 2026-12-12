@@ -724,6 +724,58 @@ async fn unlisted_installed_payload_files_block_execution_but_preserve_resumable
     Ok(())
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn split_login_plan_names_the_staged_service_in_its_approved_payload() -> Result<()> {
+    let owner = airk_host::test_support::tempdir()?;
+    let directory = owner.path().canonicalize()?;
+    let root = directory.join("install");
+    let source = directory.join("source");
+    local_ipc::prepare_root(&root)?;
+    local_ipc::prepare_root(&source)?;
+    let identity = split_pair_fixture(&source)?;
+    let _lock = install_lock(&root)?;
+    staging::stage_locked_with_verifier(
+        &source,
+        &root,
+        &identity,
+        VerificationBasis::OrganizationDigest,
+        Some(&root),
+        RuntimeChannel::Stable,
+        (false, |_| Ok(())),
+    )?;
+    replace_json(
+        &root,
+        "selected.json",
+        &Selection {
+            schema: 1,
+            active: identity.clone(),
+            previous: None,
+        },
+    )?;
+
+    let manager = crate::service_manager::ServiceManager::for_runtime(&root)?;
+    let plan = manager.plan()?;
+    let installed = root.join("runtimes").join(identity);
+    assert_eq!(
+        plan.executable,
+        installed.join(split_fixture_service_name())
+    );
+    assert_eq!(
+        plan.arguments,
+        [
+            "__airk_role",
+            "setup-interim",
+            "runtime",
+            "managed-serve",
+            "--install-dir",
+            root.to_str().expect("fixture root is UTF-8"),
+        ]
+    );
+    assert!(!root.join("startup-owner.json").exists());
+    Ok(())
+}
+
 #[tokio::test]
 async fn uninstall_retires_a_staged_split_install_manifest() -> Result<()> {
     let owner = airk_host::test_support::tempdir()?;
