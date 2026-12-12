@@ -13643,3 +13643,81 @@ The boundary check reported existing stale exceptions. Tests that modify
 fixture ACLs were outside this selection. This is Windows validation under
 the workstation user. Copilot security review and the hosted Administrator
 rerun remain pending.
+## 11 December 2026 — Adopt archived Keep uninstall records
+
+The signed 1.8.233 reinstall at the owner's original locations exited 7
+during Plan. A separate disposable install had archived the owner's Keep
+removal, and the disposable uninstall had taken the active slot. The earlier
+check of the active slot alone classified the owner's retained roots as
+unowned.
+
+A fresh Keep install selects an archive by the exact data, state, cache and
+logs paths when there is no matching active Keep removal. The latest matching
+admission time wins and a tie refuses. Setup checks the archive's private
+authority, exact bytes, original receipt, program cleanup and live root and
+state proofs. It retains the unrelated active removal before publishing the
+new placing owner. The lookup uses the existing setup records and receipts.
+Portable selection sets the startup option for matching paths. Portably
+resumed requests retain their original options and use the native admission
+path. Wrapper recovery checks the same adoption proof before projecting
+fields for an unadmitted request.
+[Setup role contract](../../../crates/airk-service/src/setup_role/CONTRACT.md)
+
+Windows validation used `fix/adopt-archived-keep` from `8dcbc4acb` on
+`onnx/integrate`, Rust 1.100.1 and Nextest 0.9.148. The token, default
+owner and logged-in Explorer session matched `TYAI\tdotn` and SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable.
+Cargo used the worktree's `temp/adopt-archived-keep/target` with 16 jobs,
+`CARGO_INCREMENTAL=1` and locked offline inputs. Install fixtures used
+`temp/adopt-archived-keep/fixtures`.
+
+The regression `inno_reinstall_adopts_archived_keep_after_disposable_uninstall`
+failed on the unchanged setup code with one selected and 1,166 filtered.
+After Keep uninstall A, fresh install B elsewhere and Keep uninstall B,
+Plan reported all four original locations as unowned. The run took
+22.725 seconds. With the fix, the same sequence adopted A's searchable
+index, retained A's archive bytes and archived B's settled removal. The
+test also refused equal newest admission times and a missing receipt for
+the newest match. The portable CLI test selects archived Keep roots
+despite a differing active Keep hint.
+
+| Check | Result |
+| --- | --- |
+| Setup role | 118 passed, 1,049 filtered |
+| Portable CLI | 7 passed, 481 filtered |
+| Shared I4 history | 1 passed, 47 filtered |
+| Scoped Clippy | Passed with warnings denied in 122.121 s |
+| Keep harness | 35 checks passed in 0.831 s |
+| Formatting and version agreement | Passed, version 1.9.0 |
+
+Nextest ran all 126 selected cases in 62.873 seconds elapsed and 13.495
+seconds of test execution. Test enumeration verified the filtered counts.
+The logs and timing reports are under `temp/adopt-archived-keep`.
+The JUnit receipt was audited in the worktree's default Nextest report
+directory and copied to that evidence folder. Its SHA-256 is
+`299cc768054c9a70129804ecc7bee93b77197995d733b66a00e2f09a2f412237`.
+The repository check receipt is `temp/adopt-archived-keep/repo-check.log`.
+
+```powershell
+cargo nextest run --profile ci -p airk-service --lib --offline --locked --timings -E 'test(inno_reinstall_adopts_archived_keep_after_disposable_uninstall)'
+cargo nextest run --profile ci -p airk-service -p airkctl -p airk-ipc --lib --offline --locked --timings -E '(package(airk-service) & test(setup_role::)) | (package(airkctl) & test(portable::tests::)) | (package(airk-ipc) & test(install_reader::history::tests::))'
+cargo clippy -p airk-service -p airkctl -p airk-ipc --all-targets --no-default-features --offline --locked --timings -- -D warnings
+pwsh -NoProfile -File scripts/integrated-suite/Test-KeepDataSuite.ps1
+cargo fmt --all -- --check
+python -B scripts/release-version.py check --expected 1.9.0
+pwsh -NoProfile -File scripts/check-repo.ps1
+git diff --check
+```
+
+At build admission C: had 497,312,145,408 free bytes with a 30 GiB
+reservation and a 100 GiB floor. D: had 1,939,935,072,256 free bytes
+against its 200 GiB floor. The owner audit checked 19,539 outputs and
+11,989,310,681 logical file bytes. C: then had 458,573,193,216 free bytes
+and D: had 1,939,924,529,152. The Cargo and fixture writers had exited.
+Automatic approval review rejected recursive removal of the verified
+isolated Cargo target as `blocked by policy`. It remains in the
+worktree alongside the retained receipts.
+
+This source validation used isolated fixtures and a schedule-only harness.
+The worker self-reviewed the diff. The coordinator owns independent
+review and signed installed confirmation.

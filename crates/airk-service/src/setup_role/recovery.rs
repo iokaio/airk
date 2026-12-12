@@ -165,6 +165,9 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
         own.1,
         owner.is_some(),
     )?;
+    if owner.is_none() {
+        transaction::Owner::kept_removal(&pointer, &operation)?;
+    }
     let receipt = receipt.unwrap_or_else(|| SetupReceipt {
         schema: SETUP_RECEIPT_SCHEMA.into(),
         operation_id: operation.operation_id,

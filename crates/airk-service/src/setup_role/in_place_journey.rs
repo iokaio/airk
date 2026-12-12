@@ -7,7 +7,10 @@ use airk_core::install_record::{
     IndexDeletion, OperationKind,
     inno_handoff::{HANDOFF_FILE, HANDOFF_SCHEMA, InnoHandoff, ORIGINAL_OPERATION},
     payload_inventory::INVENTORY_SCHEMA,
-    setup_recovery::{InstallationImage, active::Stage},
+    setup_recovery::{
+        InstallationImage,
+        active::{ActiveSetup, Stage},
+    },
 };
 use airk_process::signature::{Refusal, Verdict};
 use std::{
@@ -1409,6 +1412,110 @@ async fn inno_keep_archive_interruption_preserves_kept_roots_and_overlap_guards(
 #[tokio::test]
 async fn inno_keep_then_portable_at_different_locations_preserves_the_kept_roots() -> Result<()> {
     fresh_install_after_removal(Installer::Portable, true).await
+}
+
+#[tokio::test]
+async fn inno_reinstall_adopts_archived_keep_after_disposable_uninstall() -> Result<()> {
+    let mut journey = ReinstallJourney::new()?;
+    let original = journey
+        .install(&journey.operation(80, OperationKind::Install))
+        .await?;
+    let retained = seed_retained(&journey.fixture)?;
+    let keep = journey.operation(81, OperationKind::Uninstall);
+    journey.run(&keep, SetupMode::Complete).await?;
+    journey.run(&keep, SetupMode::FinishInnoRemoval).await?;
+    journey.remove_tracked_files()?;
+
+    let pointer = &journey.fixture.pointer;
+    let active = pointer.with_file_name(transaction::ACTIVE_FILE);
+    let history = pointer.with_file_name("setup-history");
+    let original_removal = fs::read(&active)?;
+
+    let original_request = journey.request.clone();
+    let disposable_wrapper = original_request.with_file_name("disposable-wrapper");
+    airk_ipc::endpoint::prepare_root(&disposable_wrapper)?;
+    write(&disposable_wrapper.join(INVENTORY_FILE), &journey.payload)?;
+    journey.request = disposable_wrapper.join("operation-request.json");
+    let mut disposable = journey.operation(82, OperationKind::Install);
+    for (role, path) in [
+        ("program", &mut disposable.locations.program),
+        ("data", &mut disposable.locations.data),
+        ("state", &mut disposable.locations.state),
+        ("cache", &mut disposable.locations.cache),
+        ("logs", &mut disposable.locations.logs),
+    ] {
+        *path = Path::new(path)
+            .with_file_name(format!("disposable-{role}"))
+            .into_os_string()
+            .into_string()
+            .unwrap();
+    }
+    journey.install(&disposable).await?;
+    let archive = history.join(format!("{}.json", keep.operation_id));
+    assert_eq!(fs::read(&archive)?, original_removal);
+    retained.assert_preserved()?;
+
+    let mut removal = journey.operation(83, OperationKind::Uninstall);
+    removal.locations = disposable.locations;
+    journey.run(&removal, SetupMode::Complete).await?;
+    journey.run(&removal, SetupMode::FinishInnoRemoval).await?;
+    for name in ["unins000.exe", "unins000.dat"] {
+        fs::remove_file(Path::new(&removal.locations.program).join(name))?;
+    }
+    assert!(!pointer.try_exists()?);
+    let disposable_removal = fs::read(&active)?;
+    assert_ne!(disposable_removal, original_removal);
+
+    journey.request = original_request;
+    let reinstall = journey.operation(84, OperationKind::Install);
+    journey.run(&reinstall, SetupMode::Plan).await?;
+    let plan: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    assert_eq!(plan["location_problems"], json!([]));
+    assert_eq!(plan["blockers"], json!([]));
+
+    let mut older: ActiveSetup = serde_json::from_slice(&original_removal)?;
+    older.operation.operation_id = Incarnation::from_bytes([79; 16]);
+    older.operation_sha256 = files::digest_bytes(&canonical(&older.operation));
+    let other_archive = history.join(format!("{}.json", older.operation.operation_id));
+    write(&other_archive, &canonical(&older))?;
+    let error = journey.run(&reinstall, SetupMode::Plan).await.unwrap_err();
+    assert!(format!("{error:#}").contains("kept_data_ambiguous"));
+    assert_eq!(fs::read(&active)?, disposable_removal);
+    assert!(!pointer.try_exists()?);
+
+    // An older matching archive needs no receipt when the newest proves custody.
+    older.admitted_unix_ms -= 1;
+    write(&other_archive, &canonical(&older))?;
+    let recovery = SetupMode::RecoveryField(recovery::RecoveryField::PlacementRequired);
+    let receipt = PathBuf::from(files_receipt_path(
+        Path::new(&keep.locations.state),
+        keep.operation_id,
+    ));
+    let receipt_bytes = fs::read(&receipt)?;
+    fs::remove_file(&receipt)?;
+    let error = journey.run(&reinstall, recovery).await.unwrap_err();
+    assert!(format!("{error:#}").contains("settled setup receipt is missing"));
+    write(&receipt, &receipt_bytes)?;
+    journey.run(&reinstall, recovery).await?;
+    assert_eq!(
+        fs::read_to_string(
+            journey
+                .request
+                .with_file_name("recovery-placement-required.txt")
+        )?,
+        "true"
+    );
+
+    let adopted = journey.install(&reinstall).await?;
+    assert_eq!(adopted.record.locations, original.record.locations);
+    assert_ne!(adopted.record.install_id, original.record.install_id);
+    assert_eq!(fs::read(&archive)?, original_removal);
+    assert_eq!(
+        fs::read(history.join(format!("{}.json", removal.operation_id)))?,
+        disposable_removal
+    );
+    retained.assert_preserved()
 }
 
 #[tokio::test]
