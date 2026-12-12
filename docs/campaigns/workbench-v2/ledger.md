@@ -13461,3 +13461,18 @@ Evidence limits: the local checks validate the planner, the workflow syntax and 
 Disk: no large write. Free space at the start was 467.7 GiB on C: and 1,806.7 GiB on D:, above the 100 GiB and 200 GiB floors.
 
 Next action: the coordinator reviews the commit and authorizes the push of `feat/workbench2`; the worker then watches CI and records job durations and paid minutes here.
+
+
+### 11 December 2026 — Container smoke read refusal diagnostics
+
+The [hosted container job](https://github.com/iokaio/airk/actions/runs/48935009874/job/150506466370) failed on `airk-linux-8` at `d86e18cefd0b562bc5a9a3afb7d560ab2827081f`. The service became healthy, both collection jobs finished, and both publication checks passed before a CLI tool call in the evidence loop exited 1. The traceback and empty container log tail did not identify the tool, collection or envelope. The run was still active when `gh run view 48935009874 --log-failed` was requested. The completed job log was available via `gh api --allow-escape-sequences repos/iokaio/airk/actions/jobs/150506466370/logs`. The run had no smoke receipt artifact.
+
+On `fix/container-read` from `8dcbc4acbc1053c22fdb1a35ec72ccc21f70c6e6`, the refusal assertion now includes the fixture collection, tool, exit code and complete JSON envelope. Its acceptance predicate, attempt policy and deadlines are preserved. The focused regression injects an untyped exit-1 refusal, checks that the exact envelope appears in the failure, and checks that the fixture volume is removed. The injection provides no evidence about the hosted failure's cause.
+
+The checked Windows shell and Docker Desktop processes ran as `TYAI\tdotn` (user and shell default owner SID `S-1-5-21-3678370870-3858642417-826968105-1002`), matching active Explorer. AIRK MCP tools were unavailable. Docker Desktop's Linux engine could not start because this profile requires the stopped `com.docker.service` helper, which runs as `LocalSystem`. The dispatch authorizes root and UID 10001 only inside the Docker build and disposable smoke container. No helper, Docker build, smoke container, volume, image or build cache was started or created. Docker Desktop did not exit through its CLI while at the startup prompt. Its verified same-user processes were stopped, WSL reported no running distributions, and both pre-existing Docker VHDs retained their original sizes.
+
+The proposed single build had a 90 GiB reservation on C: covering the Docker VHDs and 16 GiB WSL swap. C: had 499,608,858,624 bytes and D: had 1,939,936,874,496 bytes before startup. The verified host sample after settlement had 498,332,618,752 bytes on C: (464.11 GiB) and 1,939,935,072,256 bytes on D: (1,806.71 GiB). The build reservation was released without use.
+
+`python -B -m unittest scripts.tests.test_container_check scripts.tests.test_u110_harnesses scripts.tests.test_check_repo` passed all 23 tests in 1.895 seconds. `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 6,606 public files in 52.32 seconds. `git diff --check` passed.
+
+The envelope, classification and local container smoke remain pending. Resume with the next authorized hosted run of this diagnostic or on a same-human Docker Desktop Linux engine. The matching local build uses the repository Dockerfile, an isolated BuildKit builder, `--build-arg AIRK_QUALIFICATION=false --target smoke --load --tag airk:dev`, and `python scripts/check-container.py --image airk:dev`. Use the observed envelope to locate the owner before changing product behavior or the smoke's accepted outcomes.

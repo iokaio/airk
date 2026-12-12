@@ -281,7 +281,11 @@ class ContainerCheckTests(unittest.TestCase):
     def test_current_split_smoke_names_indexes_without_enrollment_or_credential_files(self):
         self.whole_smoke(True, split=True)
 
-    def whole_smoke(self, modern, split=False):
+    def test_current_split_smoke_reports_and_rejects_untyped_read_failure(self):
+        rejected = {**envelope({"message": "untyped read refusal"}), "isError": True}
+        self.whole_smoke(True, split=True, rejected=rejected)
+
+    def whole_smoke(self, modern, split=False, *, rejected=None):
         native = NativeCatalog()
         running = False
         volume_removed = False
@@ -366,6 +370,8 @@ class ContainerCheckTests(unittest.TestCase):
                         record = next(scope for scope in native.scopes.values() if scope["index"] == index)
                         arguments = json.loads(tail[tail.index("--args")+1])
                         collection = record["registration"]["collection"]
+                        if rejected is not None and tail[2] == "airk_symbols":
+                            return subprocess.CompletedProcess(args, 1, json.dumps(rejected), "")
                         value = {"collection":collection, "read_scope":{"source":"named", "index_ids":[index]},
                             "publication":{"token":"airk-r1:"+"a"*32+":1:"+"b"*64, "collection":collection}}
                         if tail[2] == "airk_query_scope":
@@ -435,15 +441,30 @@ class ContainerCheckTests(unittest.TestCase):
             report = Path(folder)/"report.json"
             with patch.object(smoke,"docker",side_effect=docker), patch.object(smoke.subprocess,"run",side_effect=metadata), \
                  patch.object(smoke,"check_stdio",side_effect=mcp) as stdio, patch.object(smoke,"check_http",side_effect=http_reads) as http, patch("sys.argv",["check-container.py","--report",str(report)]), \
-                 contextlib.redirect_stdout(io.StringIO()):
-                smoke.main()
-                if modern:
-                    stdio.assert_not_called(); self.assertEqual(http.call_count, 4)
+                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                if rejected is not None:
+                    with self.assertRaisesRegex(AssertionError, "Container read failed without typed rejection") as error:
+                        smoke.main()
+                    self.assertIn("project-a/airk_symbols (exit 1)", str(error.exception))
+                    self.assertIn(json.dumps(rejected), str(error.exception))
+                    stdio.assert_not_called()
+                    http.assert_not_called()
                 else:
-                    http.assert_not_called(); self.assertEqual(stdio.call_count, 4)
+                    smoke.main()
+                    if modern:
+                        stdio.assert_not_called(); self.assertEqual(http.call_count, 4)
+                    else:
+                        http.assert_not_called(); self.assertEqual(stdio.call_count, 4)
             result = json.loads(report.read_text())
-        self.assertEqual(result["status"],"passed")
         self.assertEqual(result["source_hashes_before"],result["source_hashes_after"])
+        if rejected is not None:
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual([item["exit_code"] for item in result["records"] if item.get("exit_code") == 1], [1])
+            self.assertEqual(starts, 1)
+            self.assertTrue(volume_removed)
+            self.assertFalse(running)
+            return
+        self.assertEqual(result["status"],"passed")
         self.assertEqual(starts,2); self.assertTrue(volume_removed); self.assertFalse(running)
         self.assertEqual(observed_mcp[:2],observed_mcp[2:])
         self.assertEqual(sum(isinstance(m,dict) and "catalog_index_setup_apply" in m for m in native.calls),2)

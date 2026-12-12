@@ -676,7 +676,11 @@ def main():
             result = command(collection, *exact, check=False, timeout=clients.remaining(until, 60))
             assert result.returncode in (0, 1), f"Container read process failed: exit {result.returncode}"
             envelope = json.loads(result.stdout)
-            assert result.returncode == 0 or allow_error and envelope.get("isError") is True or clients.read_retry_delay(envelope) is not None, "Container read failed without typed rejection"
+            assert (
+                result.returncode == 0
+                or (allow_error and envelope.get("isError") is True)
+                or clients.read_retry_delay(envelope) is not None
+            ), f"Container read failed without typed rejection for {collection}/{name} (exit {result.returncode}): {json.dumps(envelope)}"
             return envelope
         if allow_error:
             envelope = read(deadline)  # Deliberate negative probe executes exactly once.
