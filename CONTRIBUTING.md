@@ -150,7 +150,7 @@ The workspace, Admin and extension manifests and lockfiles are synchronized at 1
 
 ## Before a release PR
 
-The owner decided on 11 December 2026 that no release PR is created until the release candidate has passed every step below on the maintainer's Windows workstation, in Windows and in WSL. Hosted CI then runs once, as confirmation rather than discovery. Record each step, with its commands, commit, counts and receipts, in the campaign ledger. Report any step that was unavailable instead of skipping it silently.
+The owner decided on 11 December 2026 that no release PR is created (the separate WSL installed-archive check was dropped the same day as too rare a scenario; hosted CI's container smoke covers the Linux install path) until the release candidate has passed every step below on the maintainer's Windows workstation, in Windows and in WSL. Hosted CI then runs once, as confirmation rather than discovery. Record each step, with its commands, commit, counts and receipts, in the campaign ledger. Report any step that was unavailable instead of skipping it silently.
 
 1. **Windows source qualification.** Run every quick-job gate on the candidate commit:
    - `python scripts/release-version.py check`;
@@ -172,10 +172,9 @@ The owner decided on 11 December 2026 that no release PR is created until the re
    - Tear the disposable install down, and confirm that the install slot, startup task and PATH are clean.
    - Reinstall the candidate for the maintainer, and reindex the evaluation project.
    - Record the search scoring timings on the installed service, compared with the previous candidate.
-4. **WSL installed check.** Install the Linux portable archive of the same commit in the WSL environment. Run the service start-up, health, index and search smoke from `scripts/check-container.py` or the native client checks against it, then remove it.
-5. **The maintainer's manual checks.** The maintainer works through the release's manual checklist on the installed candidate, for example `docs/campaigns/workbench-v2/ui-manual-verification-1.9.md`. Any failed item blocks the PR, unless the maintainer explicitly defers it as a known issue.
+4. **The maintainer's manual checks.** The maintainer works through the release's manual checklist on the installed candidate, for example `docs/campaigns/workbench-v2/ui-manual-verification-1.9.md`. Any failed item blocks the PR, unless the maintainer explicitly defers it as a known issue.
 
-Only after all five steps pass on unchanged inputs: push the candidate once for hosted CI. Then, when it passes, create the release PR.
+Only after all four steps pass on unchanged inputs: push the candidate once for hosted CI. Then, when it passes, create the release PR.
 
 ## Submitting
 
