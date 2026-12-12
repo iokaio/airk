@@ -17,6 +17,10 @@ smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
 
 
+# The real shared helper supplies the settle wait; the lifecycle test still fakes the transport.
+REAL_CLIENTS = smoke.load_fixture("install_test_real_clients", "check-service-clients.py")
+
+
 class ServiceInstallCheckTests(unittest.TestCase):
     def test_native_invocation_keeps_lifecycle_outer_allowance_and_exact_single_submission(self):
         for arguments, override, expected in (
@@ -265,6 +269,18 @@ class ServiceInstallCheckTests(unittest.TestCase):
                             return {"observation":{**health,"instance":"e" * 32 if fault == "instance" else health["instance"]}}
                         if method == "request_epoch": return {"namespace":"a" * 32,"epoch":2}
                         if "job" in method: return {"job":{"id":"job-owned","state":"succeeded"}}
+                        # The settle wait before Stop: one registered project, nothing pending.
+                        if "projects" in method:
+                            return {"status":"projects","page":{"projects":[{"registration":project,"paused":False}],"after":None,"revision":1}}
+                        if "progress" in method:
+                            self.assertEqual(method["progress"]["project"], project["binding"])
+                            self.assertFalse(any(arguments[:2] == ("runtime","lifecycle") for arguments,_ in calls[:-1]),
+                                             "Stop was issued before accepted work was observed")
+                            return {"status":"progress","project":project["binding"],"pending_job":None,"queued_jobs":[],
+                                    "queue_truncated":False,"project_paused":False,"observation":None}
+                        if "watch" in method:
+                            return {"status":"watch","project":project["binding"],
+                                    "observation":{"enabled":False,"requested_revision":0,"completed_revision":0}}
                         raise AssertionError("Unexpected console metadata request: " + str(method))
                     if arguments[:2] == ("runtime", "http-connection"):
                         self.assertIsNotNone(timeout); self.assertGreater(timeout,0); self.assertLessEqual(timeout,60)
@@ -305,7 +321,8 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 transport = SimpleNamespace(McpClient=Client, read_endpoint=lambda _:endpoint,
                     enroll_native=mock.Mock(side_effect=AssertionError("No credential enrollment")),
                     validate_native_identity=validate_endpoint, parity_value=lambda value:value)
-                reads = SimpleNamespace(metadata_rpc=lambda invoke,method:invoke(json.dumps(method),None), read_retry_delay=lambda _:None)
+                reads = SimpleNamespace(metadata_rpc=lambda invoke,method:invoke(json.dumps(method),None), read_retry_delay=lambda _:None,
+                                        wait_native_work_settled=REAL_CLIENTS.wait_native_work_settled)
                 def load(_name,file):
                     return {"check-runtime-upgrade.py":reviewed,"http_fixture.py":transport,"check-service-clients.py":reads}[file]
                 with mock.patch.object(smoke,"load_fixture",side_effect=load):

@@ -1684,6 +1684,49 @@ class TokenlessHttpsTests(unittest.TestCase):
             with self.subTest(mutate=mutate), self.assertRaises(AssertionError):
                 check(value, "related_code", "tools.related.enabled")
 
+    def test_settle_wait_observes_every_project_until_no_accepted_work_remains(self):
+        binding = "b" * 64
+        states = [{"pending_job": {"kind": "index", "state": "pending", "project": binding}, "sample": None, "watch": (2, 1)},
+                  {"pending_job": None, "sample": {"kind": "index", "state": "running", "project": binding}, "watch": (2, 1)},
+                  {"pending_job": None, "sample": {"kind": "index", "state": "succeeded", "project": binding}, "watch": (2, 1)},
+                  {"pending_job": None, "sample": None, "watch": (2, 2)}]
+        asked = []
+        def rpc(method):
+            (operation, _), = method.items()
+            asked.append(operation)
+            state = states[min(asked.count("projects") - 1, len(states) - 1)]
+            if operation == "projects":
+                return {"status": "projects", "page": {"projects": [{"registration": {"binding": binding}, "paused": False}],
+                                                       "after": None, "revision": 1}}
+            if operation == "progress":
+                sample = state["sample"]
+                return {"status": "progress", "project": binding, "pending_job": state["pending_job"], "queued_jobs": [],
+                        "queue_truncated": False, "project_paused": False,
+                        "observation": None if sample is None else {"job": sample, "worker": {"project": binding}}}
+            self.assertEqual(operation, "watch")
+            requested, completed = state["watch"]
+            return {"status": "watch", "project": binding,
+                    "observation": {"enabled": True, "requested_revision": requested, "completed_revision": completed}}
+        with patch.object(CLIENTS.time, "sleep"):
+            report = CLIENTS.wait_native_work_settled(rpc, "the upgrade activation")
+        self.assertEqual(asked.count("projects"), 4)
+        self.assertEqual(set(asked), {"projects", "progress", "watch"}, "the wait only observes")
+        self.assertEqual(report["before"], "the upgrade activation")
+        self.assertEqual(report["waited_on"], [
+            [{"kind": "index", "state": "pending"}, {"kind": "watch", "state": "requested"}],
+            [{"kind": "index", "state": "running"}, {"kind": "watch", "state": "requested"}],
+            [{"kind": "watch", "state": "requested"}]])
+        # Work that never settles fails with kinds and states only, after the scaled deadline.
+        clock = iter(range(0, 10_000, 100))
+        stuck = lambda method: rpc({"projects": None}) if "projects" in method else {
+            "status": "progress", "project": binding, "pending_job": {"kind": "index", "state": "pending", "project": binding},
+            "queued_jobs": [], "queue_truncated": False, "project_paused": False, "observation": None} if "progress" in method else {
+            "status": "watch", "project": binding, "observation": {"enabled": False, "requested_revision": 0, "completed_revision": 0}}
+        with patch.object(CLIENTS.time, "sleep"), patch.object(CLIENTS.time, "monotonic", side_effect=lambda: next(clock)), \
+                patch.dict(CLIENTS.os.environ, {"AIRK_TEST_TIME_SCALE": "2"}):
+            with self.assertRaisesRegex(AssertionError, r"did not settle before the rollback: \[\{'kind': 'index', 'state': 'pending'\}\]"):
+                CLIENTS.wait_native_work_settled(stuck, "the rollback")
+
     def test_https_catalogs_list_scopes_instead_of_a_bound_project(self):
         self.assertIn("list_scopes", CLIENTS.HTTPS_MCP_TOOLS)
         self.assertNotIn("projects", CLIENTS.HTTPS_MCP_TOOLS)
