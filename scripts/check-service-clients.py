@@ -229,7 +229,13 @@ HTTPS_API_READ_NAMES = {tool_names.public(name) for name in TOOLS} | {"list_scop
 AGENT_TOOLS = {"find_code", "related_code", "airk_help", "trail_query", "read_work", "read_document"}
 # The operator JSON API has no equivalent for the Workbench trail and record tools.
 AGENT_ONLY_TOOLS = {"trail_query", "read_work"}
-SPLIT_API_READ_NAMES = HTTPS_API_READ_NAMES | {"covering_tests", "find_code", "related_code", "session_map"}
+# Advertised tools that 1.9 keeps off until their agent setting is on
+# (`airk settings tool related on`). This check runs with default settings.
+DEFAULT_OFF_AGENT_TOOLS = {"related_code": "tools.related.enabled"}
+# The 1.9 operator API: `changes` retired with the old journal store, and
+# `read_document` joined it (decision 64).
+SPLIT_API_READ_NAMES = (HTTPS_API_READ_NAMES - {"changes"}) | {
+    "covering_tests", "find_code", "read_document", "related_code", "session_map"}
 RETIRED_AGENT_TOOLS = ("search_passages", "find_definition", "find_identifier_occurrences",
                        "read_indexed_range", "read_around", "outline_file", "list_indexed_files",
                        "gather_context", "index_status", "parse", "list_scopes")
@@ -269,6 +275,18 @@ def assert_agent_projection(api_tools, agent_tools):
             if not schema["dependentRequired"]:
                 del schema["dependentRequired"]
         assert projected == agent, f"Complete MCP/API tool definition differs for {name}"
+
+
+def assert_tool_disabled(envelope, tool, setting):
+    """The typed refusal of an advertised tool whose agent setting is off."""
+    assert isinstance(envelope, dict) and envelope.get("isError") is True, envelope
+    body = tool_value(envelope)
+    if "structuredContent" in envelope:
+        assert envelope["structuredContent"] == body, "Disabled tool refusal text and structured result differ"
+    error = body.get("error")
+    assert (set(body) == {"error"} and isinstance(error, dict) and error.get("code") == "tool_disabled"
+            and error.get("retryable") is False and isinstance(error.get("message"), str)
+            and tool in error["message"] and setting in error["message"]), envelope
 
 
 def read_agent_pair(mcp_read, api_read, tool, arguments):
@@ -311,7 +329,9 @@ def scope_refusal(envelope, *, configured=True):
     assert "read_scope" not in body and "hits" not in body, envelope
     message = error.get("message")
     assert isinstance(message, str), envelope
-    recovery = ("airk agents connect --scope", "--index", "--set") if configured else ("list_scopes",)
+    # The 1.9 recovery text names the client in the connect command.
+    recovery = (("airk agents connect --client <client> --scope", "--index", "--set") if configured
+                else ("list_scopes",))
     assert all(action in message for action in recovery), envelope
     return error
 
@@ -518,11 +538,13 @@ def read_envelope(read, deadline, attempts=41, admission_only=False, *, accept_r
         if delay is None or attempt + 1 == attempts or time.monotonic() + delay >= deadline:
             if envelope.get("isError") is True:
                 # Contract codes only; arbitrary error text can contain source paths.
+                # A plain identifier is a code and can hold no path, so the log
+                # names the refusal (for example tool_disabled) instead of hiding it.
                 code = "unknown"
                 try:
                     value = tool_value(envelope)
                     candidate = value.get("code") if value.get("status") == "retry" else value.get("error", {}).get("code")
-                    if candidate in ("publication_busy", "selection_busy", "direct_query_admission", "direct_query_setup"):
+                    if isinstance(candidate, str) and re.fullmatch(r"[A-Za-z_]{1,64}", candidate):
                         code = candidate
                 except (AssertionError, AttributeError, KeyError, TypeError, ValueError):
                     pass
@@ -1582,7 +1604,8 @@ class Fixture:
                 return {row["name"].removeprefix("airk_"): {key: value for key, value in row.items() if key != "name"}
                         for row in rows if row["name"].removeprefix("airk_") in read_names}
             assert len(api_catalog["tools"]) == len(read_names), "JSON API read catalog is incomplete or duplicated"
-            assert {row["name"] for row in api_catalog["tools"]} == read_names, "Unexpected JSON API catalog"
+            listed = {row["name"] for row in api_catalog["tools"]}
+            assert listed == read_names, f"Unexpected JSON API catalog: missing {sorted(read_names - listed)}, extra {sorted(listed - read_names)}"
             if self.cli is not None:
                 assert_agent_projection(api_catalog["tools"], mcp_catalog)
             else:
@@ -1670,6 +1693,19 @@ class Fixture:
                         ("find_code", {"query": "polar_fixture_0"}),
                         ("related_code", {"target": "polar_fixture_0"}),
                         ("airk_help", {"question": "How do I install the hooks for Claude Code?"})), 20):
+                    if tool in DEFAULT_OFF_AGENT_TOOLS:
+                        # The catalog lists this tool and default settings keep it
+                        # off. Each surface is asked once, never replayed, and must
+                        # give the same typed refusal that names the setting.
+                        setting = DEFAULT_OFF_AGENT_TOOLS[tool]
+                        refused, api_refused = mcp_call(tool, arguments, identifier), api_read(tool, arguments)
+                        assert_tool_disabled(refused, tool, setting)
+                        assert_tool_disabled(api_refused, tool, setting)
+                        # The two transports wrap the refusal differently, so the
+                        # complete refusal bodies are compared.
+                        assert tool_value(refused) == tool_value(api_refused), \
+                            f"{tool} disabled refusal differs between MCP and the JSON API"
+                        continue
                     def read_agent(until):
                         return mcp_call(tool, arguments, identifier, until)
                     envelope, api_reply = read_agent_pair(read_agent, api_read, tool, arguments)
@@ -1678,8 +1714,6 @@ class Fixture:
                     if tool == "find_code":
                         assert body["schema"] == "airk.agent.find/1" and any(
                             row["path"] == "fixture_0.py" and row["line"] == 1 for row in body["results"]), body
-                    elif tool == "related_code":
-                        assert body["schema"] == "airk.agent.related/1" and body["target"]["path"] == "fixture_0.py", body
                     else:
                         assert body["question"] == arguments["question"] and any(
                             doc["id"] == "hooks-install" for doc in body["documents"]), body
@@ -1909,8 +1943,12 @@ def retained_job_failure(fixture, project):
                 assert matching[0]["project"] == fixture.projects[project]["binding"]
                 raw = fixture.run("service", "logs", "--runtime-dir", fixture.control, "--raw").stdout
                 failures = [json.loads(line) for line in raw.splitlines()]
-                detailed = [value for value in failures if value["summary"]["job"] == failed["id"]]
-                assert len(detailed) == 1 and detailed[0]["failure"]["code"] == code
+                # The 1.9 raw log also carries records without a job summary.
+                detailed = [value for value in failures
+                            if isinstance(value.get("summary"), dict) and value["summary"].get("job") == failed["id"]]
+                # On failure, report the record shapes only: field names, no content.
+                shapes = sorted({tuple(sorted(value)) for value in failures})
+                assert len(detailed) == 1 and detailed[0]["failure"]["code"] == code, shapes
                 assert "EOF" in detailed[0]["failure"]["detail"]["chain"]
                 assert "detail" not in matching[0], "Raw causes leaked into the summary API"
                 break

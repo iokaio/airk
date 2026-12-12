@@ -14908,3 +14908,29 @@ Cleanup: after the compilers and fixture services had exited and the owners were
 ### Left open
 
 The follow-ups are in [ui-known-issues.md](../../roadmap/ui-known-issues.md#follow-ups-from-the-cross-platform-sweep-12-december-2026): the 48 Rust tests on macOS that still use unresolved temporary folders, the `related_code` step of the full client qualification, three qualification-only harnesses, the local scripts and product documents that predate the pair, the unscaled fixture waits, whole-listing manager output on Windows and Linux, and the remaining interim Mac login checks.
+
+### 12 December 2026 — Full client qualification matches the 1.9 catalog
+
+The sweep left one release blocker open: `scripts/check-service-clients.py --files 16 --model`, which the full-mode Native job runs on main pushes and in the release workflow, stopped at the default-off `related_code` tool. The repair is on `fix/client-check-catalog` from `onnx/integrate` at `fd8d1d957`. Each stale expectation below was found by running the script against a 1.9 release pair in WSL, one failure at a time.
+
+| Expectation in the script | 1.9 behavior | Change |
+| --- | --- | --- |
+| `related_code` returns a result on MCP and the JSON API. | The tool is advertised, and `tools.related.enabled` is off by default, so both surfaces return the typed `tool_disabled` refusal that names the setting. | The check keeps default settings, asks each surface once and requires that refusal with equal bodies. It does not turn the tool on. |
+| The JSON API lists `changes`. | `changes` retired with the old journal store, and `read_document` is listed (decision 64). The roster still has 24 names. | The expected roster is updated. |
+| A `scope_required` refusal contains `airk agents connect --scope`. | The recovery text reads `airk agents connect --client <client> --scope <index set or index>`. | The expected command text is updated. |
+| Every line of `airk service logs --raw` has a job summary. | The raw log also carries records without one. | The check selects the records that have a job summary and still requires exactly one for the failed job. |
+
+Two diagnostics changed with them. A refused read now reports any refusal code that is a plain identifier, so a log names `tool_disabled` where it printed `code=unknown`. The API roster assertion names the missing and extra tools.
+
+Validation. The Windows shell and token default owner matched `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`, and Ubuntu WSL ran as `tyler`, UID 1000. AIRK MCP was unavailable. C: had 391,604,883,456 bytes free; this task reserved 40 GiB for the Ubuntu disk image.
+
+| Host | Check | Result |
+| --- | --- | --- |
+| WSL | Release runtime at `fd8d1d957`, six Cargo jobs, incremental off, private target `/home/tyler/airk-builds/client-check-fd8d1d957/target` | Passed in 547 s. Rust 1.100.1, GCC 13.3.0 sysroot, Node 24.15.0, Python 3.12.3. |
+| WSL | `python scripts/check-service-clients.py --runtime-dir artifacts/runtime/x86_64-unknown-linux-gnu --files 16 --model --report <file>` with `AIRK_TEST_TIME_SCALE=4` and a fresh private `TMPDIR`, with this change applied to a checkout of `fd8d1d957` | Passed in 67.35 s. Six agent tools on every connection, runtime hashes unchanged, no fixture left. Before the change the same command stopped after about 58 s. |
+| WSL | The same script with `--cold-clients-only` | Passed in 34.66 s. |
+| Windows | `python -B -m unittest discover -s scripts/tests -p 'test_service_*.py'` | 199 passed, 3 skipped, also with `AIRK_TEST_TIME_SCALE=4`. |
+| Windows | `test_raw_http_clients.py`, `test_scale_measurement.py`, `test_container_check.py`, `test_native_script_authority.py`, `test_local_build.py` | 19, 12, 23, 9 and 4 passed. |
+| Windows | `scripts/check-repo.ps1`, the d6 docs check, `git diff --check` | Passed. |
+
+The script was not run on Windows or macOS against a release pair for this change. Receipts are in `/home/tyler/airk-builds/client-check-fd8d1d957/receipts`. The private source, target, Cargo cache, model copy and fixtures were removed afterwards.

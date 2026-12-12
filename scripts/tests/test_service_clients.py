@@ -1622,6 +1622,10 @@ class TokenlessHttpsTests(unittest.TestCase):
             self.assertIn(name, CLIENTS.SPLIT_API_READ_NAMES)
             self.assertNotIn(name, CLIENTS.AGENT_TOOLS)
         self.assertNotIn("gather_context", CLIENTS.SPLIT_API_READ_NAMES)
+        # 1.9: read_document is listed, the retired changes tool is not.
+        self.assertIn("read_document", CLIENTS.SPLIT_API_READ_NAMES)
+        self.assertNotIn("changes", CLIENTS.SPLIT_API_READ_NAMES)
+        self.assertEqual(len(CLIENTS.SPLIT_API_READ_NAMES), 24)
         operator, agent = [], []
         for name in ("find_code", "related_code", "help", "read_document"):
             base = {"name": name, "inputSchema": {"type": "object", "properties": {"needle": {"type": "string"}}},
@@ -1650,6 +1654,35 @@ class TokenlessHttpsTests(unittest.TestCase):
                 bad.pop()
             with self.assertRaises(AssertionError):
                 CLIENTS.assert_agent_projection(operator, bad)
+
+    def test_default_off_agent_tool_requires_the_typed_refusal_that_names_its_setting(self):
+        self.assertEqual(CLIENTS.DEFAULT_OFF_AGENT_TOOLS, {"related_code": "tools.related.enabled"})
+        self.assertLessEqual(set(CLIENTS.DEFAULT_OFF_AGENT_TOOLS), CLIENTS.AGENT_TOOLS)
+        body = {"error": {"code": "tool_disabled", "retryable": False,
+                          "message": "related_code requires tools.related.enabled to be enabled in agent settings."}}
+        def envelope(value, **extra):
+            return {"content": [{"type": "text", "text": json.dumps(value)}], "isError": True, **extra}
+        check = CLIENTS.assert_tool_disabled
+        check(envelope(body), "related_code", "tools.related.enabled")
+        check(envelope(body, structuredContent=body), "related_code", "tools.related.enabled")
+        refused = copy.deepcopy(body)
+        for mutate in ("success", "code", "retryable", "setting", "extra", "structured"):
+            changed, extra = copy.deepcopy(refused), {}
+            if mutate == "code":
+                changed["error"]["code"] = "UNKNOWN_TOOL"
+            elif mutate == "retryable":
+                changed["error"]["retryable"] = True
+            elif mutate == "setting":
+                changed["error"]["message"] = "related_code is unavailable."
+            elif mutate == "extra":
+                changed["results"] = []
+            elif mutate == "structured":
+                extra = {"structuredContent": {"error": {"code": "other"}}}
+            value = envelope(changed, **extra)
+            if mutate == "success":
+                value["isError"] = False
+            with self.subTest(mutate=mutate), self.assertRaises(AssertionError):
+                check(value, "related_code", "tools.related.enabled")
 
     def test_https_catalogs_list_scopes_instead_of_a_bound_project(self):
         self.assertIn("list_scopes", CLIENTS.HTTPS_MCP_TOOLS)
@@ -1778,14 +1811,14 @@ class TokenlessHttpsTests(unittest.TestCase):
             body = {"error": {"code": code, "message": message}, **fields}
             return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body, "isError": True}
 
-        guidance = "Use airk agents connect --scope for the connection. The CLI accepts --index or --set."
+        guidance = "Use airk agents connect --client <client> --scope for the connection. The CLI accepts --index or --set."
         refused = refusal(guidance)
         self.assertEqual(CLIENTS.scope_refusal(refused)["code"], "scope_required")
         legacy = refusal("Call list_scopes to see the available indexes.")
         self.assertEqual(CLIENTS.scope_refusal(legacy, configured=False)["code"], "scope_required")
         for wrong in (legacy, {**refused, "isError": False}, refusal(guidance, code="other"),
                       refusal(guidance, read_scope=named), refusal(guidance, hits=[]),
-                      refusal("Run airk agents connect --scope."),
+                      refusal("Run airk agents connect --client <client> --scope."),
                       {**refused, "structuredContent": {"error": {"code": "scope_required"}}}):
             with self.subTest(wrong=wrong), self.assertRaises(AssertionError):
                 CLIENTS.scope_refusal(wrong)
