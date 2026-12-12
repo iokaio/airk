@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, mock_open, patch
 
 spec = importlib.util.spec_from_file_location("ci_plan", Path(__file__).parents[1] / "ci-plan.py")
 plan = importlib.util.module_from_spec(spec)
@@ -124,16 +124,94 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(all(plan.classify(["packages/vscode/src/view.ts", "packages/admin/src/view.tsx"],
                                           "pull_request").values()))
 
-    def test_main_and_manual_build_full_candidates(self):
+    def test_non_pr_events_select_all_check_families(self):
         for event in ("push", "workflow_dispatch", "workflow_call"):
             self.assertTrue(all(plan.classify(["docs/a.md"], event).values()))
 
     def test_typescript_requires_real_adapter(self):
         self.assertTrue(plan.classify(["packages/vscode/src/native.ts"], "pull_request")["native"])
 
+    def test_emitted_canary_and_full_plans_match_required_job_results(self):
+        canary_targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
+        full_targets = [*canary_targets, "x86_64-apple-darwin"]
+        canary_checks = {"native-build": True, "native": False, "container": True, "extension": True, "contracts": True}
+        full_checks = {**canary_checks, "native": True}
+        canary_results = {"plan": "success", "quick": "success", "native-build": "success", "native": "skipped",
+                          "container": "success", "extension": "success", "contracts": "success"}
+        full_results = {**canary_results, "native": "success"}
+        for event, qualification, file, full, targets, checks, results in (
+                ("pull_request", "false", "ci.yml", "false", canary_targets, canary_checks, canary_results),
+                ("workflow_dispatch", "false", "ci.yml", "false", canary_targets, canary_checks, canary_results),
+                ("workflow_dispatch", "true", "ci.yml", "true", full_targets, full_checks, full_results),
+                ("push", "false", "ci.yml", "true", full_targets, full_checks, full_results),
+                ("workflow_call", "false", "github-release.yml", "true", full_targets, full_checks, full_results),
+                ("workflow_dispatch", "false", "github-release.yml", "true", full_targets, full_checks, full_results)):
+            with self.subTest(event=event, qualification=qualification, caller=file):
+                environ = {"GITHUB_EVENT_NAME": event, "AIRK_QUALIFICATION": qualification,
+                           "GITHUB_REPOSITORY": "iokaio/airk",
+                           "GITHUB_WORKFLOW_REF": f"iokaio/airk/.github/workflows/{file}@refs/heads/main",
+                           "GITHUB_EVENT_PATH": "event.json", "GITHUB_OUTPUT": "output"}
+                payload = {"pull_request": {"base": {"sha": "a" * 40}, "head": {"sha": "b" * 40}}}
+                with patch.dict(plan.os.environ, environ, clear=True), patch("sys.argv", ["ci-plan.py", "plan"]), \
+                        patch.object(plan.Path, "read_text", return_value=json.dumps(payload)), \
+                        patch.object(plan.subprocess, "check_output", return_value=b"Cargo.lock\0"), \
+                        patch.object(plan, "open", mock_open(), create=True) as output, \
+                        patch.object(plan, "try_promotion") as promotion:
+                    plan.main()
+                promotion.assert_not_called()
+                writes = "".join(call.args[0] for call in output().write.call_args_list)
+                emitted = dict(line.split("=", 1) for line in writes.splitlines())
+                self.assertEqual(emitted["full"], full)
+                self.assertEqual(emitted["promoted"], "false")
+                self.assertEqual([row["target"] for row in json.loads(emitted["native_matrix"])["include"]], targets)
+                self.assertEqual(json.loads(emitted["plan"]), checks)
+                self.assertEqual(emitted["native-build"], "true")
+                self.assertEqual(emitted["native"], full)
+                plan.require_results(json.loads(emitted["plan"]), results)
+                for wrong in ("failure", "cancelled", "skipped"):
+                    with self.assertRaises(ValueError):
+                        plan.require_results(checks, {**results, "native-build": wrong})
+                with self.assertRaises(ValueError):
+                    plan.require_results(checks, {**results, "native": "skipped" if full == "true" else "success"})
+
+    def test_canary_compiles_only_selected_packages_and_integration_targets(self):
+        packages = ["airk-catalog-control", "airk-cli", "airk-core", "airk-endpoint", "airk-frontend",
+                    "airk-host", "airk-https", "airk-inference", "airk-ingest", "airk-installer",
+                    "airk-ipc", "airk-kernel", "airk-mcp", "airk-process", "airk-retrieval",
+                    "airk-service", "airk-store", "airk-supervisor", "airkctl"]
+        metadata = {"packages": [
+            {"name": "airk-process", "targets": [{"kind": ["test"], "name": "child_group"}]},
+            {"name": "airkctl", "targets": [{"kind": ["test"], "name": "workbench_posix"}]},
+            {"name": "airk-cli", "targets": [{"kind": ["test"], "name": "unselected"}]},
+        ]}
+        for target, expected in (
+                ("x86_64-unknown-linux-gnu", ["bundled_model", "child_group", "combined_reads", "native_read_retry", "workbench_posix"]),
+                ("x86_64-pc-windows-msvc", ["bundled_model", "child_group", "combined_reads", "workbench_posix"])):
+            with self.subTest(target=target), patch.dict(plan.os.environ, {}, clear=True), \
+                    patch.object(plan.subprocess, "check_output", return_value=json.dumps(metadata)), \
+                    patch.object(plan.subprocess, "call", return_value=0) as run:
+                self.assertEqual(plan.run_canary(target), 0)
+                command = run.call_args.args[0]
+                self.assertNotIn("--workspace", command)
+                self.assertNotIn("--all-features", command)
+                self.assertEqual([command[i + 1] for i, value in enumerate(command) if value == "-p"], packages)
+                self.assertEqual([command[i + 1] for i, value in enumerate(command) if value == "--test"], expected)
+                self.assertIn("--no-tests", command)
+                expression = command[command.index("-E") + 1]
+                for case in ("package(=airk-process)", "package(=airkctl)", "private_storage::",
+                             "setup_role::in_place_journey::", "setup_role::shortcuts::", "legacy_processes::tests::",
+                             "service::registry::catalog::genesis::", "test_support::",
+                             "a_disappearing_control_child_wakes_startup_without_moving_the_deadline",
+                             "model_smoke_reports_both_embedded_cpu_models"):
+                    self.assertIn(case, expression)
+                for case in ("actual_native_cli_and_mcp_preserve_shared_index_scope_and_complete_results",
+                             "publication_retries_keep_exact_cursor_revision_and_retained_bytes"):
+                    self.assertEqual(case in expression, target == "x86_64-unknown-linux-gnu")
+
     def test_gate_accepts_only_the_exact_planned_results(self):
-        selected = plan.classify(["docs/a.md"], "pull_request")
-        results = {"plan": "success", "quick": "success", **dict.fromkeys(selected, "skipped")}
+        selected = {"native-build": False, "native": False, "contracts": False, "extension": False, "container": False}
+        results = {"plan": "success", "quick": "success", "native-build": "skipped", "native": "skipped",
+                   "contracts": "skipped", "extension": "skipped", "container": "skipped"}
         plan.require_results(selected, results)
         for name in results:
             for wrong in ("failure", "cancelled", "unexpected"):
@@ -151,12 +229,12 @@ class PlanTests(unittest.TestCase):
         # original always() behavior for PRs, even when their work is canceled.
         self.assertEqual(condition,
                          "if: ${{ always() && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main' || !cancelled()) }}")
-        self.assertIn("needs: [plan, quick, contracts, extension, native, container]", required)
+        self.assertIn("needs: [plan, quick, contracts, extension, native-build, native, container]", required)
         self.assertIn("run: python scripts/ci-plan.py gate", required)
         self.assertNotIn("continue-on-error", required)
         protected_event = condition.split("github.event_name == '", 1)[1].split("'", 1)[0]
         cancellation_ref = condition.split("github.ref != '", 1)[1].split("'", 1)[0]
-        results = {"plan": "success", "quick": "success", "native": "success",
+        results = {"plan": "success", "quick": "success", "native-build": "success", "native": "success",
                    "container": "skipped", "extension": "skipped", "contracts": "skipped"}
         for event, ref, cancelled, native, runs, accepts in (
                 ("pull_request", "refs/pull/54/merge", True, "cancelled", True, False),
@@ -177,19 +255,19 @@ class PlanTests(unittest.TestCase):
                 if should_run:
                     observed = {**results, "native": native}
                     if accepts:
-                        gate(plan.promoted_plan(), observed)
+                        gate(plan.job_plan(plan.promoted_plan(), True), observed)
                     else:
                         with self.assertRaises(ValueError):
-                            gate(plan.promoted_plan(), observed)
+                            gate(plan.job_plan(plan.promoted_plan(), True), observed)
                     gate.assert_called_once()
                 else:
                     gate.assert_not_called()
 
     def test_promoted_gate_still_rejects_interrupted_missing_and_failed_work(self):
-        selected = plan.promoted_plan()
-        results = {"plan": "success", "quick": "success", "native": "success",
+        selected = plan.job_plan(plan.promoted_plan(), True)
+        results = {"plan": "success", "quick": "success", "native-build": "success", "native": "success",
                    "container": "skipped", "extension": "skipped", "contracts": "skipped"}
-        for name in ("plan", "quick", "native"):
+        for name in ("plan", "quick", "native-build", "native"):
             for wrong in ("failure", "cancelled", "skipped", "", None):
                 with self.subTest(name=name, wrong=wrong), self.assertRaises(ValueError):
                     plan.require_results(selected, {**results, name: wrong})
@@ -201,9 +279,9 @@ class PlanTests(unittest.TestCase):
             plan.require_results(selected, {**results, "unexpected_job": "success"})
 
     def test_manually_invoked_gate_never_accepts_cancelled_native_as_success(self):
-        selected = plan.promoted_plan()
-        results = {"plan": "success", "quick": "success", "native": "cancelled",
-                   "container": "skipped", "extension": "skipped", "contracts": "skipped"}
+        selected = {"native-build": True, "native": True, "container": True, "extension": True, "contracts": True}
+        results = {"plan": "success", "quick": "success", "native-build": "success", "native": "cancelled",
+                   "container": "success", "extension": "success", "contracts": "success"}
         needs = {name: {"result": result} for name, result in results.items()}
         needs["plan"]["outputs"] = {"plan": json.dumps(selected)}
         with patch.dict(plan.os.environ, {"AIRK_NEEDS": json.dumps(needs)}, clear=True), \
@@ -213,12 +291,12 @@ class PlanTests(unittest.TestCase):
 
     def test_native_matrix_gates_three_hosts_on_prs_and_intel_only_after_promotion(self):
         targets = lambda *args: [row["target"] for row in plan.native_matrix(plan.native_targets(*args))["include"]]
-        every = [row["target"] for row in plan.NATIVE_ROWS]
+        every = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin"]
         self.assertEqual(targets("pull_request", False), ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"])
         self.assertEqual(targets("push", True), ["x86_64-apple-darwin"])
         self.assertEqual(targets("push", False), every)
         self.assertEqual(targets("workflow_dispatch", False), ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"],
-                         "manual runs skip the costly Intel runner unless qualification is set")
+                         "manual canaries omit Intel")
         self.assertEqual(targets("workflow_dispatch", False, True), every)
         self.assertEqual(targets("workflow_call", False), every)
         self.assertEqual(targets("pull_request", False, True), every, "qualification always covers all hosts")
@@ -247,9 +325,7 @@ class PlanTests(unittest.TestCase):
             self.assertEqual((named["airk"], named["airkctl"]), images)
 
     def test_native_rows_use_the_approved_runners_and_keep_qualified_test_limits(self):
-        # Reviewed literals (decision 101), written here rather than read from the planner:
-        # target -> (runs-on label, cargo jobs, test threads). Linux and Windows use the
-        # AIRK-only 8-core runners, Apple Silicon GitHub's xlarge runner, Intel GitHub's large one.
+        # Reviewed runner labels and compiler/test limits (decisions 101 and 103).
         expected = {
             "x86_64-unknown-linux-gnu": ("airk-linux-8", 4, 4),
             "x86_64-pc-windows-msvc": ("airk-windows-8", 4, 4),
@@ -274,9 +350,7 @@ class PlanTests(unittest.TestCase):
         return runners
 
     def test_billed_runners_serve_only_the_native_container_and_signing_jobs(self):
-        # Larger runners are charged even for a public repository. Decision 101 places only
-        # the native matrix, the container job and release signing on them; every other job
-        # stays on a free standard label. Each expectation below is a reviewed literal.
+        # Decisions 101 and 103 cover native CI, the container and release signing.
         workflows = Path(__file__).parents[2] / ".github/workflows"
         standard, matrix = "ubuntu-24.04", "${{ matrix.os }}"
         ci = (workflows / "ci.yml").read_text(encoding="utf-8")
@@ -315,15 +389,13 @@ class PlanTests(unittest.TestCase):
             with self.subTest(workflow=path.name):
                 self.assertTrue(named, "a workflow without a runner is unexpected")
                 self.assertLessEqual(named - {matrix}, free)
-        # The quick job's actionlint accepts exactly the two organization runner names.
+        # actionlint accepts the two custom organization runner names.
         config = (workflows.parent / "actionlint.yaml").read_text(encoding="utf-8")
         labels = config.split("\nself-hosted-runner:\n  labels:\n", 1)[1].splitlines()
         self.assertEqual(labels, ["    - airk-linux-8", "    - airk-windows-8"])
 
     def test_native_build_steps_select_the_platform_by_runner_os_not_by_label(self):
-        # A runs-on label names a runner, not a platform. The Linux host runs the complete
-        # workspace selection and the other hosts the focused regressions; that split must
-        # survive any label change, so no step compares matrix.os.
+        # This workflow must select platform behavior by runner.os.
         workflow = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         for comparison in ("matrix.os ==", "matrix.os !=", "(matrix.os", "matrix.os,"):
             self.assertNotIn(comparison, workflow)
@@ -335,18 +407,38 @@ class PlanTests(unittest.TestCase):
                 step = text[len("- name: "):] if text.startswith("- name: ") else None
             elif text.startswith("if: ") and step is not None:
                 conditions[step] = text[len("if: "):]
-        workspace = "${{ steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}"
-        focused = "${{ steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}"
+        full = "${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}"
+        canary = "${{ needs.plan.outputs.full == 'false' && steps.resume.outputs.restored != 'true' }}"
+        focused = ("${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' "
+                   "&& runner.os != 'Linux' && !inputs.qualification }}")
+        workspace = ("${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' "
+                     "&& (runner.os == 'Linux' || inputs.qualification) }}")
+        validate = workflow.split("\n  native:\n", 1)[1].split("\n  container:\n", 1)[0]
+        self.assertIn("needs.plan.outputs.native-build == 'true'", build)
+        self.assertIn("needs.plan.outputs.native == 'true' && needs.native-build.result == 'success'", validate)
+        self.assertIn("--name canary-tests -- python scripts/ci-plan.py canary --target ${{ matrix.target }}", build)
         for name, condition in {
                 "Prepare private Windows native test paths": "${{ runner.os == 'Windows' && steps.resume.outputs.restored != 'true' }}",
                 "Prepare private Linux native test paths": "${{ runner.os == 'Linux' && steps.resume.outputs.restored != 'true' }}",
-                "Clippy for the airk CLI on hosts without workspace Clippy": focused,
+                "Clippy for the airk CLI on hosts without workspace Clippy":
+                    "${{ steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}",
                 "Native platform ownership and retrieval regressions": focused,
                 "Extracted native component regressions": focused,
-                "Clippy for this native platform": workspace,
+                "Clippy for this native platform":
+                    "${{ steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}",
+                "Run native canary": canary,
+                "Verify native child ownership before workspace qualification": full,
+                "Compile the separate lightweight CLI component configuration": "steps.resume.outputs.restored != 'true'",
+                "Prove the airkctl CLI carries no inference dependency": "steps.resume.outputs.restored != 'true'",
+                "airkctl unit and contract tests": full,
                 "Compile workspace tests": workspace,
                 "Run isolated workspace tests": workspace,
-                "Run documentation tests": workspace}.items():
+                "Run documentation tests": workspace,
+                "Kernel real-model cache and incremental-work regressions":
+                    "${{ steps.resume.outputs.restored != 'true' && inputs.qualification }}",
+                "Build pinned native candidate": "steps.resume.outputs.restored != 'true'",
+                "Seal the exact runtime handoff": "steps.resume.outputs.restored != 'true'",
+                "Retain build output for validation and same-run reruns": "steps.resume.outputs.restored != 'true'"}.items():
             with self.subTest(step=name):
                 self.assertEqual(conditions.get(name), condition)
 
@@ -425,11 +517,11 @@ class PlanTests(unittest.TestCase):
                 self.assertFalse(plan.requires_full_main(paths))
 
     def test_promoted_main_requires_only_the_intel_native_job(self):
-        promoted = plan.promoted_plan()
-        plan.require_results(promoted, {"plan": "success", "quick": "success", "native": "success",
+        promoted = plan.job_plan(plan.promoted_plan(), True)
+        plan.require_results(promoted, {"plan": "success", "quick": "success", "native-build": "success", "native": "success",
                                         "container": "skipped", "extension": "skipped", "contracts": "skipped"})
         with self.assertRaises(ValueError):
-            plan.require_results(promoted, {"plan": "success", "quick": "success", "native": "skipped",
+            plan.require_results(promoted, {"plan": "success", "quick": "success", "native-build": "success", "native": "skipped",
                                             "container": "skipped", "extension": "skipped", "contracts": "skipped"})
 
     def run_push_plan(self, diff, promote=True):
@@ -454,7 +546,7 @@ class PlanTests(unittest.TestCase):
     def test_push_plans_promote_code_changes_and_rebuild_everything_otherwise(self):
         outputs, attempted = self.run_push_plan(["crates/airk-core/src/lib.rs"])
         attempted.assert_called_once()
-        self.assertEqual((outputs["promoted"], json.loads(outputs["plan"])), ("true", plan.promoted_plan()))
+        self.assertEqual((outputs["promoted"], json.loads(outputs["plan"])), ("true", plan.job_plan(plan.promoted_plan(), True)))
         self.assertEqual([row["target"] for row in json.loads(outputs["native_matrix"])["include"]], list(plan.MAIN_TARGETS))
         for diff in (["Cargo.lock"], plan.subprocess.CalledProcessError(128, ["git", "diff"])):
             with self.subTest(diff=diff):

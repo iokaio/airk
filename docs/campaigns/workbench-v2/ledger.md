@@ -14565,3 +14565,25 @@ verified `wb-final-local/target/local-vector-model` cache.
 Self-review confirmed the oversized fixture assertions match the prior
 source exactly. The hosted Intel recurrence remains the next opportunity
 to identify the original refusal.
+
+### 12 December 2026 — Hosted CI canary (decision 104)
+
+On `ci/canary` from `fd1a3558b`, PRs and ordinary manual dispatches keep
+the native build and replace separate regression suites with one Nextest
+selection. They skip native validation and packaging. The planner requires
+successful native builds when selected and admits a skipped validation job
+only when the plan calls for it. The full paths and runner placement follow
+the existing workflow.
+
+The effective Windows account, token default owner and interactive Explorer
+owner matched `TYAI\tdotn` and SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable.
+`python -B -m unittest discover -s scripts/tests -p 'test_ci_*.py'` passed
+87 tests, including 28 planner tests. PyYAML parsed all nine workflows,
+pinned actionlint 1.7.12 passed, `pwsh -NoProfile -File scripts/check-repo.ps1`
+checked 6,610 public files, and `python -B scripts/dev/d6_archive_docs.py
+--check` reported zero problems. Nextest 0.9.148 parsed the three canary
+filtersets against the locked Cargo metadata. The selectors cover 19
+packages with 11 Windows and 12 Unix integration targets. No native tests
+ran locally. The first hosted run will measure the selected Rust case counts
+and test time against the roughly ten-minute target.
