@@ -13559,3 +13559,29 @@ Windows receipts were copied outside the target after verifying writer
 exit. Automatic approval review blocked the scoped Windows scratch cleanup,
 so the isolated target and staging inputs remain. Final observed free
 space was 445,340,848,128 bytes on C and 1,939,907,559,424 on D.
+
+### 11 December 2026 — Intel combined-reads startup observer
+
+The Intel job in run 48935009874 aborted
+`partial_corpus_refusals_match_after_the_session_window_is_replaced`
+during startup observation. The control root already had the physical
+`/private/var/folders` spelling. The fixture watcher reported ENOENT for
+an enumerated temporary child that disappeared during the polling scan.
+`FixtureChanges::startup_step` treated that event as a watcher failure
+while the normal native readiness probe was still waiting for the separately
+located short Unix socket. [Hosted Intel job](https://github.com/iokaio/airk/actions/runs/48935009874/job/150508352587)
+
+A missing immediate child of the watched control directory now wakes the
+fixture to observe readiness again. A missing watched directory, a pathless
+error or another error still fails the fixture. The injected-event test
+observes the transient wake, reaches the original deadline without a
+socket and checks terminal error handling. Startup readiness still requires
+the same native response and uses the original deadlines and polling cadence.
+
+On Windows, warnings-denied Clippy passed for the `combined_reads` binary
+with `local-inference` in 80.225 seconds. Nextest
+`9ebcddab-6a08-439b-9bf3-88dd658a0a61` passed both selected observer
+tests with 90 filtered and a 0.132-second test run. The command took
+165.839 seconds with compilation. Commands, timing reports and JUnit are
+under `%TEMP%/airk-mx-e5c75c/evidence`. The original native Intel case
+awaits the next hosted Intel run.

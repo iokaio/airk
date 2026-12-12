@@ -3,7 +3,11 @@
 //! job, or the Store removal record still has to confirm the requested state.
 use anyhow::{Context, Result};
 use notify::{Config, EventKind, RecursiveMode, Watcher};
-use std::{path::Path, time::Instant};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 // FSEvents may coalesce startup events and omit a Unix socket creation. Poll
 // the fixture directory entries on Darwin so the first wake denotes a change.
@@ -22,29 +26,13 @@ impl FixtureChanges {
     pub(crate) fn watch(directory: &Path) -> Result<Self> {
         let (wake, changes) = tokio::sync::mpsc::channel(1);
         let (failure, errors) = tokio::sync::oneshot::channel();
-        let mut failure = Some(failure);
         let config = Config::default();
         #[cfg(target_os = "macos")]
         let config = config
             .with_poll_interval(std::time::Duration::from_millis(100))
             .with_compare_contents(true);
-        let mut watcher = FixtureWatcher::new(
-            move |event: notify::Result<notify::Event>| {
-                match event {
-                    // Observing the registry must not wake itself on a file read.
-                    Ok(event) if !matches!(event.kind, EventKind::Access(_)) => {
-                        let _ = wake.try_send(());
-                    }
-                    Err(error) => {
-                        if let Some(sender) = failure.take() {
-                            let _ = sender.send(error);
-                        }
-                    }
-                    _ => {}
-                }
-            },
-            config,
-        )?;
+        let mut watcher =
+            FixtureWatcher::new(event_handler(directory.to_owned(), wake, failure), config)?;
         watcher.watch(directory, RecursiveMode::NonRecursive)?;
         Ok(Self {
             _watcher: watcher,
@@ -83,6 +71,83 @@ impl FixtureChanges {
             value = self.changes.recv() => value.context("fixture observer closed"),
         }
     }
+}
+
+fn event_handler(
+    directory: PathBuf,
+    wake: tokio::sync::mpsc::Sender<()>,
+    failure: tokio::sync::oneshot::Sender<notify::Error>,
+) -> impl FnMut(notify::Result<notify::Event>) {
+    let mut failure = Some(failure);
+    move |event| {
+        let changed = match event {
+            // Reading the registry must not wake its own observer.
+            Ok(event) => !matches!(event.kind, EventKind::Access(_)),
+            Err(error) if child_disappeared(&directory, &error) => true,
+            Err(error) => {
+                if let Some(sender) = failure.take() {
+                    let _ = sender.send(error);
+                }
+                false
+            }
+        };
+        if changed {
+            let _ = wake.try_send(());
+        }
+    }
+}
+
+fn child_disappeared(directory: &Path, error: &notify::Error) -> bool {
+    // PollWatcher can enumerate a temporary child just before it is renamed.
+    let missing = match &error.kind {
+        notify::ErrorKind::Io(error) => error.kind() == io::ErrorKind::NotFound,
+        notify::ErrorKind::PathNotFound => true,
+        _ => false,
+    };
+    missing
+        && !error.paths.is_empty()
+        && error
+            .paths
+            .iter()
+            .all(|path| path.parent() == Some(directory))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_disappearing_control_child_wakes_startup_without_moving_the_deadline() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let control = owner.path().join("control");
+    std::fs::create_dir(&control)?;
+    let (wake, changes) = tokio::sync::mpsc::channel(1);
+    let (failure, errors) = tokio::sync::oneshot::channel();
+    let mut handle = event_handler(control.clone(), wake, failure);
+    let mut observer = FixtureChanges {
+        _watcher: FixtureWatcher::new(|_| {}, Config::default())?,
+        changes,
+        errors,
+    };
+
+    handle(Err(
+        notify::Error::io(io::ErrorKind::NotFound.into()).add_path(control.join(".tmp-observer"))
+    ));
+    let deadline = Instant::now() + std::time::Duration::from_millis(100);
+    assert!(observer.startup_step(deadline).await?);
+    let error = observer.startup_step(deadline).await.unwrap_err();
+    assert_eq!(error.to_string(), "fixture observation deadline reached");
+    assert!(!control.join("control.sock").exists());
+
+    assert!(!child_disappeared(
+        &control,
+        &notify::Error::path_not_found()
+    ));
+    assert!(!child_disappeared(
+        &control,
+        &notify::Error::io(io::ErrorKind::PermissionDenied.into())
+            .add_path(control.join(".tmp-observer")),
+    ));
+    handle(Err(notify::Error::path_not_found().add_path(control)));
+    let error = observer.startup_step(deadline).await.unwrap_err();
+    assert!(error.downcast_ref::<notify::Error>().is_some());
+    Ok(())
 }
 
 #[tokio::test]
