@@ -882,9 +882,14 @@ def split_fixture_source(pair, destination, *, preserve_pair_metadata=False):
     if preserve_pair_metadata:
         return original_split_pair_payload(pair)
     metadata = original_pair_json(original_pair_metadata(pair / "airk-runtime.json", 4096))
-    # In a current Mac bundle the legacy single-image path names the CLI.
-    # Retain the complete pair so native staging resolves the service and CLI separately.
-    if metadata["os"] == "macos":
+    builder = runtime_builder()
+    # In a current pair the legacy single-image path names the CLI on every
+    # platform (airk.exe, airk, AIRK.app/Contents/MacOS/airk). The schema-2
+    # adapter would bind the service digest to that CLI file, and native staging
+    # refuses the pair. Retain the complete pair so native staging resolves the
+    # service and CLI separately.
+    legacy_main = builder.runtime_names(metadata["os"])[0]
+    if legacy_main == builder.split_receipts().IMAGES[metadata["os"]]["airkctl"]:
         return original_split_pair_payload(pair)
     return split_fixture_payload(pair, destination)
 

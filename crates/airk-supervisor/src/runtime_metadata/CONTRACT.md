@@ -45,7 +45,11 @@ this SAME typed reader plus its existing complete payload hash pass; its old
 schema1 path and refusal of previous split receipts stay unchanged.
 
 Private fixtures gain only explicit preserve_pair_metadata=False by default.
-The existing historical U93schema2 adapter remains byte-for-byte default. The
+The existing historical U93schema2 adapter remains byte-for-byte. It serves a
+pair only while that pair's legacy single-image name is not its CLI image. In
+every current pair that name is the CLI (`airk.exe`, `airk`,
+`AIRK.app/Contents/MacOS/airk`), so the fixture stages the original pair on
+Windows, Linux and macOS without the opt-in (12 December 2026). The
 opt-in first bounds raw pair metadata4096/manifest512KiB/build16384 bytes before
 its initial classifier, parsing or hashing. The schema3 fixture verifies the complete original pair and genuine C7build
 receipt through the C7 owner and stages that ORIGINAL source directory. Its
