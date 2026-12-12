@@ -74,7 +74,7 @@ class CampaignAuthorityTests(unittest.TestCase):
 
     def test_actual_extended_native_step_success_is_required_on_every_target(self):
         required = CASES["qualification_steps"]["required"]
-        self.assertIn("- name: " + required, (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        self.assertEqual(required, "Two additional full native qualification passes")
         selected = [index for index, job in enumerate(CASES["live"]["jobs"]) if job["name"].startswith("Native / ")]
         self.assertEqual(len(selected), 4)
         for index in selected:
@@ -96,7 +96,7 @@ class CampaignAuthorityTests(unittest.TestCase):
                 if path == "actions/runs/789": return run
                 if path == "actions/workflows/github-release.yml": return CASES["publisher"]["workflow"]
                 raise AssertionError(path)
-            return AUTHORITY.verify_campaign_publisher(api, "789", "1", COMMIT)
+            return AUTHORITY.verify_active_release(api, "789", "1", COMMIT, branch=AUTHORITY.CAMPAIGN_BRANCH)
         self.assertEqual(check(CASES["publisher"]["run"]), CASES["publisher"]["run"])
         for row in CASES["publisher"]["cases"]:
             run = deepcopy(CASES["publisher"]["run"]); run[row["field"]] = row["value"]

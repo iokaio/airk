@@ -234,7 +234,7 @@ class PromotionContracts(unittest.TestCase):
         self.assertNotIn("  push:", marketplace)
         self.assertIn("default: false", marketplace)
         for command in ("run: cargo fetch", "run: rustup show", "run: npm ci", "run: npm run compile"):
-            self.assertNotIn(command, workflow)
+            self.assertNotIn(command, workflow.split("\n  sign:\n", 1)[1])
         self.assertIn("--pinned-producer --source-records", workflow)
         self.assertIn("--source-manifest artifacts/tested-native/manifest.json", workflow)
         self.assertIn("signed_run_id:", marketplace)
@@ -264,7 +264,9 @@ class PromotionContracts(unittest.TestCase):
         self.assertLess(workflow.index("ci-candidates.py release-inputs --output artifacts/candidates"),
                         workflow.index("Authenticate and download the producer's tested universal VSIX"))
         uploads = [text for text in steps if "airk-vsix-universal-" in text and "upload-artifact" in text]
-        self.assertEqual(len(uploads), 1)
+        self.assertEqual(len(uploads), 2)
+        self.assertIn("github.run_attempt", uploads[0])
+        self.assertIn("needs.preflight.outputs.source_commit", uploads[1])
         for name in ("airk-signed-vsix-", "airk-vsix-x86_64-unknown-linux-gnu-"):
             self.assertNotIn(name, workflow)
         # The release-assembly TODOs are resolved; scoped ones (signing §9.4, harness row) remain.

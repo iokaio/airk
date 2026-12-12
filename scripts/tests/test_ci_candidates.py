@@ -250,11 +250,6 @@ class CandidateTests(unittest.TestCase):
 TREE, MERGE, HEAD = "c" * 40, "d" * 40, "e" * 40
 
 
-def pull_fixture():
-    return dict(number=5, merged_at="2026-10-30T01:25:30Z", merge_commit_sha=COMMIT, base=dict(ref="main"),
-                head=dict(sha=HEAD, ref="feature", repo=dict(full_name="iokaio/airk")))
-
-
 def pr_run_fixture():
     return {**run_fixture(), "id": 777, "head_sha": HEAD, "head_branch": "feature", "event": "pull_request"}
 
@@ -279,13 +274,8 @@ def main_artifacts_fixture():
              workflow_run=dict(id=123, head_sha=COMMIT, head_branch="main"))]
 
 
-def promotion_api(pulls=None, pr_run=None, pr_jobs=None, pr_artifacts=None, main_jobs=None, main_artifacts=None, main_run=None):
+def promotion_api(pr_run=None, pr_jobs=None, pr_artifacts=None, main_jobs=None, main_artifacts=None, main_run=None):
     def respond(path, paginate=False):
-        if path == f"commits/{COMMIT}/pulls":
-            return pull_fixture_list if pulls is None else pulls
-        if path.startswith("actions/workflows/ci.yml/runs?"):
-            assert f"head_sha={HEAD}" in path and "event=pull_request" in path
-            return [dict(workflow_runs=[pr_run or pr_run_fixture()])]
         if path == "actions/workflows/ci.yml":
             return dict(id=42)
         if path == "actions/runs/777":
@@ -302,64 +292,21 @@ def promotion_api(pulls=None, pr_run=None, pr_jobs=None, pr_artifacts=None, main
         if path == "actions/runs/123/artifacts?per_page=100":
             return [dict(artifacts=main_artifacts_fixture() if main_artifacts is None else main_artifacts)]
         raise AssertionError(f"Unexpected API call: {path}")
-    pull_fixture_list = [pull_fixture()]
     return respond
 
 
-def receipt_download(tree=TREE, commit=MERGE, dirty=False):
-    def write(artifact, destination):
-        destination.mkdir(parents=True)
-        name = next(a["name"] for a in pr_artifacts_fixture() if a["id"] == artifact["id"])
-        target = "universal" if "universal" in name else next(t for t in candidates.PR_TARGETS if f"-{t}-" in name)
-        schema = "airk-extension-candidate/2" if target == "universal" else "airk-native-candidate/4"
-        receipt = dict(schema=schema, commit=commit, tree=tree, dirty_checkout=dirty, target=target, version=SPLIT)
-        (destination / "manifest.json").write_text(json.dumps(receipt), encoding="utf-8")
-    return write
+def historical_promotion():
+    """A retained /1 promotion as written before CI stopped building on PRs."""
+    return dict(schema="airk-ci-promotion/1", repository="iokaio/airk", commit=COMMIT, tree=TREE, pull_request=5,
+                producer=dict(run_id="777", attempt="1", workflow_id=42, event="pull_request",
+                              head_sha=HEAD, head_ref="feature", source_commit=MERGE,
+                              artifacts={a["name"]: {"id": a["id"], "digest": a["digest"]}
+                                         for a in pr_artifacts_fixture()}))
 
 
-class PromotionTests(unittest.TestCase):
-    def promote(self, api=None, download=None):
-        with tempfile.TemporaryDirectory() as temporary, \
-                patch.object(candidates, "api", side_effect=api or promotion_api()), \
-                patch.object(candidates, "download", side_effect=download or receipt_download()):
-            return candidates.promote(COMMIT, TREE, Path(temporary))
-
-    def test_merged_same_repository_pr_with_identical_tree_is_promoted(self):
-        record = self.promote()
-        self.assertEqual(record["schema"], "airk-ci-promotion/1")
-        self.assertEqual((record["commit"], record["tree"], record["pull_request"]), (COMMIT, TREE, 5))
-        producer = record["producer"]
-        self.assertEqual((producer["run_id"], producer["attempt"], producer["source_commit"]), ("777", "1", MERGE))
-        self.assertEqual(sorted(producer["artifacts"]), sorted(a["name"] for a in pr_artifacts_fixture()))
-
-    def test_promotion_refuses_unmerged_forked_or_ambiguous_pull_requests(self):
-        merged = pull_fixture()
-        for pulls in ([], [merged, merged], [{**merged, "merged_at": None}], [{**merged, "merge_commit_sha": "b" * 40}],
-                      [{**merged, "base": dict(ref="release")}],
-                      [{**merged, "head": {**merged["head"], "repo": dict(full_name="fork/airk")}}]):
-            with self.subTest(pulls=pulls), self.assertRaises(ValueError):
-                self.promote(promotion_api(pulls=pulls))
-
-    def test_promotion_refuses_incomplete_or_mismatched_pr_producers(self):
-        jobs_without_windows = [job for job in pr_jobs_fixture() if "windows-msvc" not in job["name"]]
-        failed_container = [{**job, "conclusion": "failure"} if job["name"] == "container" else job for job in pr_jobs_fixture()]
-        two_sources = pr_artifacts_fixture() + [{**pr_artifacts_fixture()[0], "id": 999, "name": f"airk-native-{candidates.PR_TARGETS[0]}-{'b' * 40}-777-1"}]
-        for name, api in (("skipped native", promotion_api(pr_jobs=jobs_without_windows)),
-                          ("failed container", promotion_api(pr_jobs=failed_container)),
-                          ("missing artifact", promotion_api(pr_artifacts=pr_artifacts_fixture()[:-1])),
-                          ("expired artifact", promotion_api(pr_artifacts=[{**a, "expired": True} for a in pr_artifacts_fixture()])),
-                          ("ambiguous merge ref", promotion_api(pr_artifacts=two_sources)),
-                          ("fork run", promotion_api(pr_run={**pr_run_fixture(), "head_repository": dict(full_name="fork/airk")})),
-                          ("stale head", promotion_api(pr_run={**pr_run_fixture(), "head_sha": "b" * 40}))):
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                self.promote(api)
-        for name, download in (("tree", receipt_download(tree="b" * 40)), ("commit", receipt_download(commit="b" * 40)),
-                               ("dirty", receipt_download(dirty=True))):
-            with self.subTest(receipt=name), self.assertRaisesRegex(ValueError, "No eligible PR candidate"):
-                self.promote(download=download)
-
+class HistoricalPromotionTests(unittest.TestCase):
     def attest_promoted(self, api=None, promotion=None):
-        record = promotion or self.promote()
+        record = promotion or historical_promotion()
         def fetch(artifact, destination):
             self.assertEqual(artifact, dict(id=300, digest="sha256:" + "9" * 64))
             destination.mkdir(parents=True)
@@ -384,7 +331,7 @@ class PromotionTests(unittest.TestCase):
     def test_promoted_main_run_rejects_changed_producers_and_missing_intel(self):
         intel_failed = [dict(name=name, conclusion="failure" if "apple" in name else "success")
                         for name in ("Required checks", "quick", "plan", f"Native / {candidates.MAIN_TARGETS[0]}")]
-        promotion = self.promote()
+        promotion = historical_promotion()
         for name, api, record in (
                 ("intel failed", promotion_api(main_jobs=intel_failed), None),
                 ("intel artifact missing", promotion_api(main_artifacts=main_artifacts_fixture()[1:]), None),
@@ -467,18 +414,64 @@ def split_ci_api(artifacts):
     return respond
 
 
-def split_receipt_download(tree=TREE, vsix_tree=TREE):
-    def write(artifact, destination):
-        destination.mkdir(parents=True)
-        name = next(a["name"] for a in split_artifacts(SPLIT_PROMOTED - {f"airk-native-{INTEL}-{COMMIT}-123-1"},
-                                                       777, HEAD, "feature", 100) if a["id"] == artifact["id"])
-        if "universal" in name:
-            receipt = dict(schema="airk-extension-candidate/2", commit=MERGE, tree=vsix_tree, target="universal", version=SPLIT)
-        else:
-            target = next(t for t in (LINUX, WINDOWS, ARM) if f"-{t}-" in name)
-            receipt = dict(schema="airk-native-candidate/4", commit=MERGE, tree=tree, dirty_checkout=False, target=target, version=SPLIT)
-        (destination / "manifest.json").write_text(json.dumps(receipt), encoding="utf-8")
-    return write
+class ReleaseCandidateTests(unittest.TestCase):
+    jobs = ("nominate", "container", "extension", "Candidate / x86_64-unknown-linux-gnu",
+            "Candidate / x86_64-pc-windows-msvc", "Candidate / aarch64-apple-darwin",
+            "Candidate / x86_64-apple-darwin")
+
+    def setUp(self):
+        self.run = {**run_fixture(), "event": "workflow_dispatch", "path": ".github/workflows/github-release.yml"}
+        self.artifacts = split_artifacts(SPLIT_PRODUCER)
+        self.outcomes = [dict(name=name, conclusion="success") for name in self.jobs]
+
+    def api(self, path, paginate=False):
+        return {
+            "actions/runs/123": self.run,
+            "actions/workflows/github-release.yml": {"id": 42},
+            "actions/runs/123/artifacts?per_page=100": [{"artifacts": self.artifacts}],
+            "actions/runs/123/attempts/1/jobs?per_page=100": [{"jobs": self.outcomes}],
+        }[path]
+
+    def test_successful_same_run_candidate_is_reverified_for_publication(self):
+        with patch.object(candidates, "api", side_effect=self.api):
+            record = candidates.release_candidate("123", COMMIT)
+            self.assertEqual(set(record["artifacts"]), SPLIT_PRODUCER)
+            self.assertEqual((record["run_id"], record["attempt"], record["event"]), ("123", "1", "workflow_dispatch"))
+            candidates.verify_record(record, COMMIT, version=SPLIT)
+            self.artifacts[0]["digest"] = "sha256:" + "9" * 64
+            with self.assertRaisesRegex(ValueError, "identities changed"):
+                candidates.verify_record(record, COMMIT, version=SPLIT)
+
+    def test_only_its_own_current_dispatch_can_use_unfinished_run(self):
+        self.run.update(status="in_progress", conclusion=None)
+        env = dict(GITHUB_SHA=COMMIT, GITHUB_REPOSITORY="iokaio/airk", GITHUB_RUN_ID="123",
+                   GITHUB_RUN_ATTEMPT="1", GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="workflow_dispatch",
+                   GITHUB_WORKFLOW_REF="iokaio/airk/.github/workflows/github-release.yml@refs/heads/main")
+        with patch.object(candidates, "api", side_effect=self.api), patch.dict("os.environ", env, clear=True):
+            self.assertEqual(candidates.release_candidate(123, COMMIT)["attempt"], "1")
+            for name, wrong in (("GITHUB_RUN_ID", "124"), ("GITHUB_RUN_ATTEMPT", "2"),
+                                ("GITHUB_SHA", HEAD), ("GITHUB_REF", "refs/heads/feature")):
+                with self.subTest(name=name), patch.dict("os.environ", {name: wrong}), self.assertRaises(ValueError):
+                    candidates.release_candidate(123, COMMIT)
+
+    def test_failed_or_wrong_run_and_each_missing_product_gate_are_rejected(self):
+        with patch.object(candidates, "api", side_effect=self.api):
+            for field, value in (("conclusion", "failure"), ("id", 456), ("head_sha", HEAD),
+                                 ("event", "push"), ("workflow_id", 1), ("head_branch", "other"),
+                                 ("head_repository", {"full_name": "other/airk"})):
+                with self.subTest(field=field), patch.dict(self.run, {field: value}), self.assertRaises(ValueError):
+                    candidates.release_candidate(123, COMMIT)
+            for job in self.outcomes:
+                with self.subTest(job=job["name"]), patch.dict(job, conclusion="skipped"), self.assertRaises(ValueError):
+                    candidates.release_candidate(123, COMMIT)
+
+    def test_signing_retry_keeps_the_complete_build_attempt(self):
+        self.run["run_attempt"] = 2
+        with patch.object(candidates, "api", side_effect=self.api):
+            self.assertEqual(candidates.release_candidate(123, COMMIT)["attempt"], "1")
+            self.artifacts.pop()
+            with self.assertRaisesRegex(ValueError, "complete artifact"):
+                candidates.release_candidate(123, COMMIT)
 
 
 class SplitCatalogTests(unittest.TestCase):
@@ -532,34 +525,6 @@ class SplitCatalogTests(unittest.TestCase):
                 candidates.validate_record(bad, COMMIT, version=SPLIT)
         with self.assertRaisesRegex(ValueError, "exactly one universal"):
             candidates.universal_artifact({"artifacts": {f"airk-native-{LINUX}-{COMMIT}-123-1": {}}})
-
-    def test_split_promotion_reuses_the_pr_universal_vsix_with_the_identical_tree(self):
-        pr_artifacts = split_artifacts(SPLIT_PROMOTED - {f"airk-native-{INTEL}-{COMMIT}-123-1"}, 777, HEAD, "feature", 100)
-        main_artifacts = [a for a in main_artifacts_fixture() if "-vsix-" not in a["name"]]
-        api = promotion_api(pr_artifacts=pr_artifacts, main_artifacts=main_artifacts)
-        with tempfile.TemporaryDirectory() as temporary, patch.object(candidates, "api", side_effect=api), \
-                patch.object(candidates, "download", side_effect=split_receipt_download()):
-            promotion = candidates.promote(COMMIT, TREE, Path(temporary), version=SPLIT)
-        self.assertEqual(set(promotion["producer"]["artifacts"]), SPLIT_PROMOTED - {f"airk-native-{INTEL}-{COMMIT}-123-1"})
-        def fetch(artifact, destination):
-            destination.mkdir(parents=True)
-            (destination / "promotion.json").write_text(json.dumps(promotion), encoding="utf-8")
-        with patch.object(candidates, "api", side_effect=api), patch.object(candidates, "download", side_effect=fetch):
-            record = candidates.attest(123, COMMIT, version=SPLIT)
-        self.assertEqual(record["schema"], "airk-ci-producer/2")
-        self.assertEqual(set(record["artifacts"]), SPLIT_PROMOTED)
-        self.assertEqual(candidates.universal_artifact(record), f"airk-vsix-universal-{MERGE}-777-1")
-        candidates.validate_record(record, COMMIT, version=SPLIT)
-        # A universal VSIX from another tree, or a PR run without one, leaves main to build everything.
-        for name, download, artifacts in (
-                ("vsix tree", split_receipt_download(vsix_tree="b" * 40), pr_artifacts),
-                ("native tree", split_receipt_download(tree="b" * 40), pr_artifacts),
-                ("no universal", split_receipt_download(), [a for a in pr_artifacts if "universal" not in a["name"]])):
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary, \
-                    patch.object(candidates, "api", side_effect=promotion_api(pr_artifacts=artifacts)), \
-                    patch.object(candidates, "download", side_effect=download), \
-                    self.assertRaisesRegex(ValueError, "No eligible PR candidate"):
-                candidates.promote(COMMIT, TREE, Path(temporary), version=SPLIT)
 
     def test_split_release_inputs_are_one_universal_vsix_and_two_per_target(self):
         self.assertEqual(candidates.release_input_names(COMMIT, 456, version=SPLIT), SPLIT_RELEASE_INPUTS)

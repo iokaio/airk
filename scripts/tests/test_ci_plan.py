@@ -62,6 +62,40 @@ class PlanTests(unittest.TestCase):
                         "airk-linux-8", "airk-windows-8", "macos-15-xlarge", "macos-15-large"):
             self.assertNotIn(retired, workflow)
 
+    def test_candidate_builds_on_four_standard_native_hosts_and_checks_before_upload(self):
+        workflow = (ROOT / ".github/workflows/github-release.yml").read_text()
+        header, jobs = workflow.split("\njobs:\n", 1)
+        self.assertEqual(re.findall(r"^  ([\w-]+):$", header, re.M), ["workflow_dispatch"])
+        self.assertRegex(header, r"publish:\n(?:        [^\n]+\n){2}        default: false")
+        self.assertIn('test "$GITHUB_REF_PROTECTED" = true', jobs)
+        self.assertIn('test "$NOMINATED_SHA" = "$GITHUB_SHA"', jobs)
+        self.assertEqual(set(re.findall(r"^  ([\w-]+):$", jobs, re.M)), {
+            "nominate", "native", "extension", "container", "preflight", "sign",
+            "package-linux", "assemble", "publish_qualified", "downloads"})
+        native = jobs.split("\n  native:\n")[1].split("\n  extension:\n")[0]
+        self.assertEqual(re.findall(r"- os: ([\w.-]+)\n            target: ([\w-]+)", native), [
+            ("ubuntu-24.04", "x86_64-unknown-linux-gnu"), ("windows-2025", "x86_64-pc-windows-msvc"),
+            ("macos-15", "aarch64-apple-darwin"), ("macos-15-intel", "x86_64-apple-darwin")])
+        commands = ("build-service-runtime.py --profile release", "check-service-install.py --runtime",
+                    "check-transformer-model.py --binary", "check-publication-faults.py --binary",
+                    "package-native.py --target", "name: airk-native-", "windows-staging-diagnostics.py")
+        self.assertEqual([native.count(command) for command in commands], [1] * len(commands))
+        positions = [native.index(command) for command in commands]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("--preserve-pair-metadata --attempts 1", native)
+        self.assertIn("fail-fast: false", native)
+        self.assertIn("!inputs.publish", native)
+        self.assertNotIn("secrets.", native)
+        self.assertEqual(workflow.count("build-service-runtime.py --profile release"), 1)
+        self.assertEqual(workflow.count("uses: docker/build-push-action"), 1)
+        self.assertIn("scripts/check-container.py --image airk:candidate", workflow)
+        signing = jobs.split("\n  sign:\n")[1].split("\n  package-linux:\n")[0]
+        self.assertIn("environment: native-signing", signing)
+        self.assertIn("environment: macos-signing", signing)
+        self.assertGreater(signing.index("windows-staging-diagnostics.py"), signing.rindex("uses: actions/upload-artifact"))
+        for paid in ("airk-linux-8", "airk-windows-8", "macos-15-xlarge", "macos-15-large"):
+            self.assertNotIn(paid, workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

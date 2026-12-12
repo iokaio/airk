@@ -234,11 +234,15 @@ def stage_signing(directory, target, commit, version, *, tree=None):
     output.mkdir(parents=True, exist_ok=False)
     with zipfile.ZipFile(archive) as zipped:
         for name in receipt["payload"]:
+            if name == "airk-install.json":
+                continue
             destination = output / name
             destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(zipped.read(name))
-    for name in executables:
-        (output / name).chmod(0o755)
+            with zipped.open(name) as source, destination.open("xb") as restored:
+                shutil.copyfileobj(source, restored, length=1_048_576)
+        for name in executables:
+            (output / name).chmod(0o755)
+        builder.publish_install_manifest(output, zipped.read("airk-install.json"))
 
 
 def screenshot_file(path):
@@ -781,12 +785,13 @@ def stage_universal(directory, output, record, commit, version, channel, run_id,
 
 def qualified_signed_preflight(run_id):
     commit, version, tag = context()
-    if os.environ.get("GITHUB_REF") != "refs/heads/" + authority.CAMPAIGN_BRANCH or not publication.current(version, "stable"):
-        raise ValueError("Retained signed publication is only the current campaign path")
-    authority.verify_campaign_publisher(producers.api, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], commit)
+    branch = producers.nominated_branch()
+    if not publication.current(version, "stable"):
+        raise ValueError("Retained signed publication requires the current release catalog")
+    authority.verify_active_release(producers.api, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], commit, branch=branch)
     if producers.positive(run_id) == producers.positive(os.environ["GITHUB_RUN_ID"]):
         raise ValueError("Retained signed publication needs an earlier successful run")
-    origin = {"branch": authority.CAMPAIGN_BRANCH}
+    origin = {"branch": branch}
     record = producers.attest_signed_release(run_id, commit, **origin)
     return commit, version, tag, record
 
@@ -802,6 +807,10 @@ def publish_qualified(signed_producer, expected_producer, channel, resume=False)
         raise ValueError("Qualified signed assembly identity changed")
     producers.validate_record(expected_producer, commit, version=version)
     require_campaign_producer(expected_producer)
+    branch = producers.nominated_branch()
+    if branch == "main" and (expected_producer.get("run_id") != signed_producer["run_id"]
+                             or expected_producer.get("workflow_id") != signed_producer["workflow_id"]):
+        raise ValueError("Signed rehearsal must use its own tested candidate")
     tree = extension.package.source_tree(commit)
     with tempfile.TemporaryDirectory(prefix="airk-qualified-publish-") as temporary:
         snapshot = Path(temporary) / "bundle"
@@ -814,8 +823,8 @@ def publish_qualified(signed_producer, expected_producer, channel, resume=False)
             raise ValueError("Qualified bundle does not contain the pinned complete CI producer")
         require_campaign_producer(record["producer"])
         producers.verify_record(record["producer"], commit, **producers.catalog_args(version))
-        authority.verify_campaign_publisher(producers.api, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], commit)
-        origin = {"branch": authority.CAMPAIGN_BRANCH}
+        authority.verify_active_release(producers.api, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], commit, branch=branch)
+        origin = {"branch": branch}
         final_signed = producers.attest_signed_release(signed_producer["run_id"], commit, **origin)
         if authority.canonical(final_signed) != authority.canonical(signed_producer):
             raise ValueError("Qualified signed assembly changed before publication")

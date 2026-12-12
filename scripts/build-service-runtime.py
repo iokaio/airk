@@ -405,11 +405,13 @@ def runtime_output(destination, private_parent=None, *, diagnose=False):
         raise
 
 
-def publish_install_manifest(directory, text):
-    """Commit the complete inventory with one metadata-only rename."""
+def publish_install_manifest(directory, contents):
+    """Commit a new inventory or restore its exact archived bytes, metadata last."""
+    if isinstance(contents, str):
+        contents = contents.replace("\n", os.linesep).encode("utf-8")
     pending = directory / ".airk-install.pending"
-    with pending.open("x", encoding="utf-8") as stream:
-        stream.write(text)
+    with pending.open("xb") as stream:
+        stream.write(contents)
     pending.replace(directory / "airk-install.json")
 
 
@@ -691,7 +693,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--diagnose-publish", action="store_true",
-                        help="On a Windows publish failure, report staged file users before cleanup")
+                        help="On a Windows publish failure, report file holders at the final runtime path")
     parser.add_argument("--staging-parent", type=Path,
                         help="Dedicated, access-checked private directory under the destination parent")
     parser.add_argument("--profile", choices=["debug", "release", "release-local"], default="debug")

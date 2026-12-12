@@ -113,18 +113,61 @@ class RetainedPublication(unittest.TestCase):
     def test_cancelled_actual_publisher_or_changed_signed_artifact_refuses_after_download(self):
         for fault in ('cancel','artifact_changed'):
             with self.subTest(fault=fault):self.exercise(fault)
-    def test_workflow_reuses_signed_artifact_and_keeps_main_fresh_route(self):
+    def test_main_publishes_original_rehearsal_bytes_and_refuses_a_different_producer(self):
+        from scripts.tests import test_ci_candidates as cases
+        candidate = cases.ReleaseCandidateTests()
+        candidate.setUp()
+        commit = cases.COMMIT
+        current = {**candidate.run, "id": 789, "status": "in_progress", "conclusion": None}
+        candidate.artifacts.append(dict(id=500, name=f"airk-release-{commit}-123-1", expired=False,
+            digest="sha256:" + "4" * 64, created_at="2026-12-12T12:01:00Z",
+            workflow_run=dict(id=123, head_sha=commit, head_branch="main")))
+        candidate.outcomes.append(dict(name="assemble", conclusion="success", started_at="2026-12-12T12:00:00Z",
+                                       completed_at="2026-12-12T12:02:00Z"))
+        def api(path, paginate=False):
+            return current if path == "actions/runs/789" else candidate.api(path, paginate)
+
+        environment = dict(GITHUB_REPOSITORY="iokaio/airk", GITHUB_REF="refs/heads/main", GITHUB_SHA=commit,
+            GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_RUN_ID="789", GITHUB_RUN_ATTEMPT="1",
+            GITHUB_WORKFLOW_REF="iokaio/airk/.github/workflows/github-release.yml@refs/heads/main")
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, environment, clear=True))
+            stack.enter_context(patch.object(release, "context", return_value=(commit, "1.9.0", "v1.9.0")))
+            stack.enter_context(patch.object(release.producers, "api", side_effect=api))
+            stack.enter_context(patch.object(release.extension.package, "source_tree", return_value=TREE))
+            producer = release.producers.release_candidate("123", commit)
+            signed = release.producers.attest_signed_release("123", commit)
+            expected = b"original signed installer from rehearsal"
+            def restore(record, sha, dest, version, channel, *, tree, full_bundle):
+                self.assertEqual((record, sha, version, channel, tree, full_bundle),
+                                 (signed, commit, "1.9.0", "stable", TREE, True))
+                dest.mkdir()
+                (dest / "installer.exe").write_bytes(expected)
+            download = stack.enter_context(patch.object(release.producers, "download_signed_release", side_effect=restore))
+            stack.enter_context(patch.object(release, "verify_bundle", return_value={"producer": producer}))
+            def publish(path, record, tag, sha, resume):
+                self.assertEqual((tag, sha, resume), ("v1.9.0", commit, True))
+                self.assertEqual((path / "installer.exe").read_bytes(), expected)
+            effects = stack.enter_context(patch.object(release, "_publish_assets", side_effect=publish))
+            with self.assertRaisesRegex(ValueError, "its own tested candidate"):
+                release.publish_qualified(signed, {**producer, "workflow_id": 45}, "stable", resume=True)
+            download.assert_not_called()
+            effects.assert_not_called()
+            release.publish_qualified(signed, producer, "stable", resume=True)
+            effects.assert_called_once()
+
+    def test_only_publication_of_the_rehearsed_artifact_can_write_the_release(self):
         source=(fixtures.ROOT/'.github/workflows/github-release.yml').read_text(encoding='utf-8')
         self.assertIn('signed_run_id:',source)
         for job in ('sign','package-linux','assemble'):
             block=source.split('\n  '+job+':\n',1)[1].split('runs-on:',1)[0]
-            self.assertIn("inputs.signed_run_id == ''",block)
+            self.assertIn("!inputs.publish",block)
         qualified=source.split('\n  publish_qualified:\n',1)[1].split('\n  downloads:',1)[0]
         self.assertIn('--signed-producer artifacts/signed-producer.json',qualified)
         self.assertNotIn('package-native.py',qualified);self.assertNotIn('sign-native.py',qualified)
         self.assertNotIn('--directory',qualified)
         downloads=source.split('\n  downloads:\n',1)[1]
-        self.assertIn('needs: [preflight, publish, publish_qualified]',downloads)
+        self.assertIn('needs: [preflight, publish_qualified]',downloads)
         self.assertIn('published_tag: ${{ needs.preflight.outputs.tag }}',downloads)
 
 if __name__=='__main__':unittest.main()
