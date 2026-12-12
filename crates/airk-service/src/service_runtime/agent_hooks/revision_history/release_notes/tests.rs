@@ -10,6 +10,7 @@ use std::{fs, sync::atomic::AtomicBool, time::Duration};
 
 const PATH: &str = "CHANGELOG.md";
 const HEADING: &str = "## [3.1.0] — unreleased";
+const OVERSIZED_FACT_BYTES: usize = 3000;
 
 fn open(path: &str, line: &str) -> Observation {
     Observation {
@@ -34,6 +35,17 @@ fn fact(
     max_bytes: usize,
     wiki: bool,
 ) -> Option<Fact> {
+    observed_fact(repo, request, anchor, max_bytes, wiki, None)
+}
+
+fn observed_fact(
+    repo: &Repo,
+    request: &ReleaseNotesRequest,
+    anchor: &Observation,
+    max_bytes: usize,
+    wiki: bool,
+    refusal: Option<&mut Refusal>,
+) -> Option<Fact> {
     let stop = AtomicBool::new(false);
     let deadline = Instant::now() + Duration::from_secs(30);
     let scan = ScanBudget::new(StopToken::new(&stop, Some(deadline)), SCAN_LIMITS);
@@ -48,6 +60,67 @@ fn fact(
             wiki,
             ..Wording::default()
         },
+        refusal,
+    )
+}
+
+fn git_diagnostic(repo: &Repo, args: &[&str]) -> String {
+    match repo.command().args(args).output() {
+        Ok(output) if output.status.success() => {
+            String::from_utf8_lossy(&output.stdout).trim().to_owned()
+        }
+        Ok(output) => format!(
+            "git {args:?} exited {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+        Err(error) => format!("git {args:?} could not start: {error}"),
+    }
+}
+
+fn failed_fact_report(
+    repo: &Repo,
+    request: &ReleaseNotesRequest,
+    anchor: &Observation,
+    original: &Refusal,
+) -> String {
+    let describe = |refusal: &Refusal| match refusal {
+        Some((step, error)) => format!("{step}: {error}"),
+        None => "no refusal recorded".into(),
+    };
+    let mut replay = None;
+    let replay = if observed_fact(
+        repo,
+        request,
+        anchor,
+        OVERSIZED_FACT_BYTES,
+        false,
+        Some(&mut replay),
+    )
+    .is_some()
+    {
+        "succeeded".to_owned()
+    } else {
+        describe(&replay)
+    };
+
+    // Use explicit formats so the failure report never prints commit subjects.
+    let git = git_diagnostic(repo, &["--version"]);
+    let commits = git_diagnostic(
+        repo,
+        &["log", "--all", "--format=%H author=%aI committer=%cI"],
+    );
+    let tags = git_diagnostic(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objecttype) %(objectname) tagger=%(taggerdate:iso-strict) created=%(creatordate:iso-strict)",
+            "refs/tags",
+        ],
+    );
+    format!(
+        "First refusal: {}\nReplay: {replay}\nGit: {git}\nCommit timestamps:\n{commits}\nTag timestamps:\n{tags}",
+        describe(original)
     )
 }
 
@@ -218,7 +291,21 @@ fn oversized_details_omit_commit_ids_and_never_quote_commit_subjects() {
     write(repo.root(), PATH, &format!("{HEADING}\n"));
     let anchor = open(PATH, HEADING);
     let request = tags(None);
-    let result = fact(&repo, &request, &anchor, 3000, false).unwrap();
+    let mut first_refusal = None;
+    let result = observed_fact(
+        &repo,
+        &request,
+        &anchor,
+        OVERSIZED_FACT_BYTES,
+        false,
+        Some(&mut first_refusal),
+    )
+    .unwrap_or_else(|| {
+        panic!(
+            "{}",
+            failed_fact_report(&repo, &request, &anchor, &first_refusal)
+        )
+    });
     let text = result.text.text();
     assert!(text.contains("Tagged range: 34 commits."));
     assert!(text.contains("absent at tag (missing_path)"));
@@ -233,6 +320,45 @@ fn oversized_details_omit_commit_ids_and_never_quote_commit_subjects() {
         32
     );
     assert!(fact(&repo, &request, &anchor, 80, false).is_none());
+}
+
+#[test]
+fn failed_fact_reports_the_original_refusal_and_git_metadata() {
+    let repo = Repo::new();
+    let base = repo.commit("DIAGNOSTIC_SUBJECT_CANARY");
+    repo.git(&["tag", "v3.0.0"]);
+    write(repo.root(), PATH, &format!("{HEADING}\n"));
+    let anchor = open(PATH, HEADING);
+    let request = tags(None);
+
+    let mut refusal = None;
+    assert!(
+        observed_fact(
+            &repo,
+            &request,
+            &anchor,
+            OVERSIZED_FACT_BYTES,
+            false,
+            Some(&mut refusal)
+        )
+        .is_none()
+    );
+    let report = failed_fact_report(&repo, &request, &anchor, &refusal);
+    assert!(report.contains("First refusal: Store::release_tag: MissingRef"));
+    assert!(report.contains("Replay: Store::release_tag: MissingRef"));
+    assert!(report.contains(&repo.git(&["--version"])));
+    assert!(report.contains(&repo.git(&["log", "-1", "--format=%H author=%aI committer=%cI"])));
+    let committed_at = repo.git(&["log", "-1", "--format=%cI"]);
+    assert!(report.contains(&format!(
+        "refs/tags/v3.0.0 commit {base} tagger= created={committed_at}"
+    )));
+    assert!(!report.contains("DIAGNOSTIC_SUBJECT_CANARY"));
+
+    repo.commit("release");
+    repo.git(&["tag", "v3.1.0"]);
+    let report = failed_fact_report(&repo, &request, &anchor, &refusal);
+    assert!(report.contains("First refusal: Store::release_tag: MissingRef"));
+    assert!(report.contains("Replay: succeeded"));
 }
 
 #[test]
@@ -257,7 +383,8 @@ fn release_tag_case_collisions_and_expired_workers_are_silent() {
             &anchor,
             &scan,
             cutoff,
-            Wording::default()
+            Wording::default(),
+            None,
         )
         .is_none()
     );

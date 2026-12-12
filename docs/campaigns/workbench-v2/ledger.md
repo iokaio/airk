@@ -14525,3 +14525,43 @@ unavailable in the session, so this investigation used local tools.
   The Windows shell's execution policy rejected removal of the verified
   132,838,305-byte disposable Git probe in `temp/intel-hook-git255`.
 - Windows `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 6,610 public files in 35.5 s.
+
+### 12 December 2026 — Release-note refusal diagnostics
+
+The oversized fixture now records the first refused preparation step and
+its available error. On failure, the test repeats the same preparation
+with a fresh budget and reports the replay separately. The report includes
+the Git version, commit author and committer dates, and tag creation and
+tagger dates. A fixture with a missing release tag exercises both a replay
+that repeats `MissingRef` and a replay that succeeds after the tag appears.
+The production hook keeps its fail-open result, verification order and
+limits. The oversized fixture's original assertions are intact.
+
+Windows used verified human `TYAI\tdotn` with effective, default-owner and
+interactive SID `S-1-5-21-3678370870-3858642417-826968105-1002`, the
+worktree `target`, incremental compilation and a 16-job ceiling. The
+Windows build started with 409,926,836,224 bytes free on C: and
+1,939,218,743,296 bytes on D:, with a 30 GiB write reservation on C: and
+100/200 GiB floors. The pinned bundled assets came from the previously
+verified `wb-final-local/target/local-vector-model` cache.
+
+- `python scripts/dev-check.py -p airk-service --features local-inference
+  --offline` passed formatting and Clippy in 22.2 s. The timing file is
+  `target/cargo-timings/cargo-timing-20261212T120642022Z-658221c0923fd909.html`.
+- `cargo nextest run --profile ci --test-threads 2 -p airk-service
+  --no-default-features --features local-inference --lib --locked --offline
+  --timings -E
+  'test(service_runtime::agent_hooks::revision_history::release_notes::tests::)'`
+  passed 8 with 1,175 filtered in 20.5 s. Nextest run
+  `fe200762-2655-40d2-a350-2ffbe5375693` used the test executable with
+  SHA-256 `99c6c148f2d7e33f4217a8c3b6951a59defa71ff5b5b656ced6516a7d6d60382`.
+  The timing file is
+  `target/cargo-timings/cargo-timing-20261212T120651149Z-658221c0923fd909.html`.
+- `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 6,610 public
+  files in 22.7 s. The final batch's 73 new target entries and Cargo
+  database passed ownership checks. C: finished with 407,450,570,752 bytes
+  free and D: remained at its starting observation.
+
+Self-review confirmed the oversized fixture assertions match the prior
+source exactly. The hosted Intel recurrence remains the next opportunity
+to identify the original refusal.
