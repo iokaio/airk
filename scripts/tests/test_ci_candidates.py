@@ -432,6 +432,32 @@ class ReleaseCandidateTests(unittest.TestCase):
             "actions/runs/123/attempts/1/jobs?per_page=100": [{"jobs": self.outcomes}],
         }[path]
 
+    def test_signed_19_archive_accepts_exact_catalog_and_refuses_substitution(self):
+        targets = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin")
+        names = {"SHA256SUMS", "release.json", "release-notes.md", "airk-1.9.0.vsix", "airk-1.9.0.vsix-manifest.json",
+                 "airk-admin-web.png", "airk-workbench-console.png", "airk-workbench-vscode.png", "airk-workbench-web.png"}
+        for target, installer, portable in zip(targets, (".tar.gz", ".exe", ".dmg", ".dmg"), (".tar.gz", ".zip", ".zip", ".zip")):
+            base = "airk-1.9.0-" + target
+            names.update(base + end for end in (".zip", ".native-manifest.json", "-installer" + installer,
+                         "-installer.manifest.json", "-portable" + portable, "-portable.manifest.json"))
+        self.assertEqual(len(names), 33)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "release.zip"
+            with zipfile.ZipFile(archive, "x") as zipped:
+                for name in sorted(names):
+                    zipped.writestr(name, b"checked")
+            with self.assertRaisesRegex(ValueError, "bounds"):
+                candidates.unpack_artifact(archive, root / "ordinary-candidate")
+            with self.assertRaisesRegex(ValueError, "catalog"):
+                candidates.unpack_artifact(archive, root / "substitute", expected_names=names - {"release.json"} | {"unexpected.json"})
+            candidates.unpack_artifact(archive, root / "exact", expected_names=names)
+            self.assertEqual({p.name for p in (root / "exact").iterdir()}, names)
+            with zipfile.ZipFile(root / "expanded.zip", "x", compression=zipfile.ZIP_DEFLATED) as zipped:
+                zipped.writestr("release.json", b"x" * 65_536)
+            with self.assertRaisesRegex(ValueError, "size budget"):
+                candidates.unpack_artifact(root / "expanded.zip", root / "expanded", expected_names={"release.json"})
+
     def test_successful_same_run_candidate_is_reverified_for_publication(self):
         with patch.object(candidates, "api", side_effect=self.api):
             record = candidates.release_candidate("123", COMMIT)

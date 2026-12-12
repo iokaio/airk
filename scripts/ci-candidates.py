@@ -442,9 +442,16 @@ def download_signed_release(record, commit, destination, version, channel, *, tr
         raise ValueError("Signed release destination must be fresh")
     if attest_signed_release(record["run_id"], commit, **origin) != record:
         raise ValueError("Signed release attempt or artifact changed after preflight")
-    with tempfile.TemporaryDirectory(prefix="airk-signed-release-") as temporary:
+    # A full bundle uses a same-volume handoff after all checks. The owner
+    # supplies a fresh path, so the publisher need not store a second copy.
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="airk-signed-release-", dir=destination.parent) as temporary:
         bundle = Path(temporary) / "bundle"
-        download(record["artifact"], bundle)
+        if publication.current(version, channel):
+            names = publication.catalog_names(version, channel, commit, record, record)[2] | publication.record_files(version)
+            download(record["artifact"], bundle, expected_names=names)
+        else:
+            download(record["artifact"], bundle)
         if attest_signed_release(record["run_id"], commit, **origin) != record:
             raise ValueError("Signed release changed during download")
         spec = importlib.util.spec_from_file_location("signed_release", Path(__file__).with_name("github-release.py"))
@@ -457,25 +464,36 @@ def download_signed_release(record, commit, destination, version, channel, *, tr
             if branch != "main" and authority.record_branch(document["producer"]) != branch:
                 raise ValueError("Signed campaign bundle substitutes another producer branch")
             verify_record(document["producer"], commit, **catalog_args(version))
-            shutil.copytree(bundle, destination)
-            release.verify_bundle(destination, commit, version, release.identity(version), record["run_id"], record["attempt"])
             if attest_signed_release(record["run_id"], commit, **origin) != record:
                 raise ValueError("Signed release changed before completed bundle handoff")
+            # This handoff carries signed archives/installers on the Linux
+            # publisher. It never moves a freshly built Windows runtime.
+            bundle.rename(destination)
         else:
             release.stage_marketplace_bundle(bundle, destination, commit, version, channel,
                                              record["run_id"], record["attempt"], tree=tree,
                                              published_only=published_only)
 
 
-def unpack_artifact(archive, destination):
+def unpack_artifact(archive, destination, *, expected_names=None):
     if destination.exists():
         raise ValueError("Artifact destination must be fresh")
     with zipfile.ZipFile(archive) as zipped:
         entries = zipped.infolist()
         names = [entry.filename for entry in entries]
-        if (len(names) != len(set(names)) or not names or len(names) > 30
-                or sum(entry.file_size for entry in entries) > 2_147_483_648):
-            raise ValueError("Artifact archive exceeds verification bounds or contains duplicates")
+        total_bytes = sum(entry.file_size for entry in entries)
+        if len(names) != len(set(names)) or not names:
+            raise ValueError("Artifact archive is empty or contains duplicates")
+        if expected_names is None:
+            if len(names) > 30 or total_bytes > 2_147_483_648:
+                raise ValueError("Candidate archive exceeds verification bounds")
+        else:
+            # The signed bundle is uploaded at compression level zero. Its
+            # exact catalog can exceed the small per-candidate envelope, but
+            # extraction must not expand beyond the authenticated ZIP size.
+            if (set(names) != expected_names or total_bytes > archive.stat().st_size
+                    or any(entry.file_size > 2_147_483_648 for entry in entries)):
+                raise ValueError("Signed bundle differs from its catalog or stored size budget")
         for entry in entries:
             if (entry.is_dir() or stat.S_ISLNK(entry.external_attr >> 16)
                     or not re.fullmatch(r"[A-Za-z0-9_.-]+", entry.filename)
@@ -487,15 +505,19 @@ def unpack_artifact(archive, destination):
                 shutil.copyfileobj(source, output)
 
 
-def download(artifact, destination):
+def download(artifact, destination, *, expected_names=None):
     with tempfile.TemporaryDirectory(prefix="airk-artifact-") as temporary:
         archive = Path(temporary) / "artifact.zip"
-        reads.get(f"repos/{REPOSITORY}/actions/artifacts/{positive(artifact['id'])}/zip", output=archive)
+        path = f"repos/{REPOSITORY}/actions/artifacts/{positive(artifact['id'])}/zip"
+        if expected_names is None:
+            reads.get(path, output=archive)
+        else:
+            reads.get(path, output=archive, signed_bundle=True)
         with archive.open("rb") as stream:
             actual = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
         if actual != artifact["digest"]:
             raise ValueError("Downloaded GitHub artifact digest differs from authenticated metadata")
-        unpack_artifact(archive, destination)
+        unpack_artifact(archive, destination, expected_names=expected_names)
 
 
 def release_input_names(commit, run_id, *, version=None):

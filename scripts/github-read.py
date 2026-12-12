@@ -8,12 +8,18 @@ import sys
 import time
 
 
-def get(path, *, paginate=False, missing=False, output=None):
+def get(path, *, paginate=False, missing=False, output=None, signed_bundle=False):
     command = ["gh", "api", path, "--method", "GET"]
     if paginate:
         command += ["--paginate", "--slurp"]
-    deadline = time.monotonic() + 90
-    for attempt in range(4):
+    # A model-bearing four-platform assembly is a single multi-GiB transfer.
+    # Leave its retry to the operator. Metadata reads keep their short policy.
+    if signed_bundle and output is None:
+        raise ValueError("Signed bundle transfer requires an output file")
+    attempts = 1 if signed_bundle else 4
+    timeout = 600 if signed_bundle else 30
+    deadline = time.monotonic() + (600 if signed_bundle else 90)
+    for attempt in range(attempts):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("GitHub read deadline expired")
@@ -21,7 +27,7 @@ def get(path, *, paginate=False, missing=False, output=None):
             # Discard any partial download before retrying; authenticate bytes later.
             with output.open("wb") if output is not None else nullcontext(subprocess.PIPE) as destination:
                 result = subprocess.run(command, stdout=destination, stderr=subprocess.PIPE,
-                                        timeout=min(30, remaining), check=False)
+                                        timeout=min(timeout, remaining), check=False)
             error = result.stderr.decode("utf-8", errors="replace") if isinstance(result.stderr, bytes) else result.stderr
             if result.returncode == 0:
                 return None if output is not None else json.loads(result.stdout)
@@ -33,7 +39,7 @@ def get(path, *, paginate=False, missing=False, output=None):
         except subprocess.TimeoutExpired as error:
             transient, failure = True, error
         delay = 2 ** attempt
-        if not transient or attempt == 3 or time.monotonic() + delay >= deadline:
+        if not transient or attempt + 1 == attempts or time.monotonic() + delay >= deadline:
             raise failure
         print(f"Transient GitHub read failure; retry {attempt + 2}/4 in {delay}s", file=sys.stderr)
         time.sleep(delay)

@@ -17,7 +17,7 @@ VERSION='1.8.35'
 TREE='b'*40
 
 class RetainedPublication(unittest.TestCase):
-    def test_full_bundle_handoff_verifies_both_copies_and_live_origin(self):
+    def test_full_bundle_handoff_verifies_catalog_and_live_origin_before_transfer(self):
         candidates = release.producers
         origin = fixtures.Origin()
         with tempfile.TemporaryDirectory() as temporary, patch.object(candidates, 'api', side_effect=origin.api):
@@ -26,7 +26,8 @@ class RetainedPublication(unittest.TestCase):
             expected = {'release.json': b'original release document', 'native.zip': b'original signed native bytes',
                         'portable.zip': b'original portable bytes', 'release-notes.md': b'original notes'}
             observations = []
-            def downloaded(artifact, directory):
+            def downloaded(artifact, directory, *, expected_names):
+                self.assertIn("airk-1.8.35-x86_64-pc-windows-msvc-portable.zip", expected_names)
                 self.assertEqual(artifact, signed['artifact'])
                 directory.mkdir()
                 for name, data in expected.items(): (directory / name).write_bytes(data)
@@ -45,7 +46,7 @@ class RetainedPublication(unittest.TestCase):
             destination = Path(temporary) / 'complete'
             with patch.object(candidates, 'download', side_effect=downloaded), patch.object(candidates.importlib.util, 'spec_from_file_location', side_effect=specification), patch.object(candidates.importlib.util, 'module_from_spec', side_effect=module):
                 candidates.download_signed_release(signed, COMMIT, destination, VERSION, 'stable', tree=TREE, full_bundle=True)
-            self.assertEqual(observations, [expected, expected])
+            self.assertEqual(observations, [expected])
             self.assertEqual({p.name: p.read_bytes() for p in destination.iterdir()}, expected)
             with patch.object(candidates, 'download') as refused:
                 with self.assertRaisesRegex(ValueError, 'distinct'):
