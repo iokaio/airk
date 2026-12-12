@@ -204,7 +204,10 @@ def owned_client_fixture():
     # Only a new random child is created. Existing base permissions/ACL stay intact.
     temporary = tempfile.TemporaryDirectory(prefix="airk-service-clients-",dir=parent)
     try:
-        yield temporary.name
+        # The default temporary parent can sit behind a link (Darwin /var, a
+        # Windows short name, a linked Linux home). Native readers refuse links
+        # in every ancestor, so every caller receives the physical spelling.
+        yield str(Path(temporary.name).resolve(strict=True))
     except BaseException:
         # Uncertain native lifecycle outcomes retain their exact owned state.
         temporary._finalizer.detach()
@@ -973,7 +976,9 @@ class Fixture:
     def __init__(self, runtime, owner, command_timeout=120, job_timeout=180, cli=None,
                  *, preserve_pair_metadata=False):
         self.runtime = runtime_root(runtime)
-        self.owner = owner.resolve(strict=True)
+        # Every native path below derives from the resolved owner, never from
+        # the caller's spelling, which may pass through a link.
+        self.owner = owner = owner.resolve(strict=True)
         self.binary = self.runtime / ("airk.exe" if os.name == "nt" else "airk")
         if not self.binary.is_file():
             self.binary = self.runtime / "AIRK.app/Contents/MacOS/airk"
