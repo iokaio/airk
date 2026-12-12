@@ -44,3 +44,11 @@ Hosted CI had not passed since 3 November 2026 (1.8.7). On 11 December, run `488
 - **Scorer waiting behind heavy indexing.** Indexing can no longer starve the scorer of memory, and the reverse is fixed for the scorer-first order. But heavy indexing that already fills the ordinary budget can still make a later scorer reservation wait (`airk-kernel` `service_resources.rs`, around lines 504–540). That would show as slower scored searches while a large index builds. Add an indexing-first test, and decide on a fair policy. (Copilot review of `20bc478d2`, non-blocker B.)
 - **Resident limit after reconfiguration.** `reconfigure()` derives the resident limit from the raised background limit, where `new()` uses the ordinary limit. This predates 1.9. (Non-blocker A.)
 - **Linux PDF launch limits.** Add direct unit tests for `launch_limits` and `limit_parser_address_space`. (Non-blocker C.)
+
+## Linux file cache and memory admission
+
+During the 1.9 Linux release qualification in a container limited to 2 CPUs and 7 GB, more than 5 GB of reclaimable file cache built up. Admin readiness then timed out and the scorer failed to start, until the container's memory accounting was reset. After the reset, the same tests passed 5 of 5. The owner shipped 1.9 with this as a known risk (see [known issues](../campaigns/workbench-v2/known-issues.md)). After 1.9:
+
+- Confirm whether `airk-kernel` `service_resources.rs` counts reclaimable page cache (cgroup `memory.current` or used memory) as unavailable.
+- If it does, measure available memory the way the kernel does: cgroup `memory.stat` inactive file and `MemAvailable`.
+- Add a Linux test that fills the file cache and still admits the scorer and a second worker.
