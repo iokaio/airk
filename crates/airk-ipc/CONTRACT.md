@@ -31,11 +31,13 @@ The same-user local transport between `airk` and its clients:
 - `endpoint`: owner-only control roots and endpoints (Windows named pipes,
   Unix sockets), peer identity checks before any message is read, bounded
   message reads and writes, and `require_owner_private` for a file this user
-  wrote (Windows: owner and ACL; Unix: regular single-link file owned by the
-  effective user without group or other bits; U84), and on Windows
-  `require_not_writable_by_others` for a location's parent folder (owner the
-  user, SYSTEM or Administrators; no write-type allowed entry for another
-  account, by the pure `foreign_write_grant` rule; U96). Platform code lives in
+  wrote. On Windows, the owner must match the token user or default owner SID,
+  and allowed ACL entries still have their own principal checks. On Unix the file
+  must be regular, single-link and owned by the effective user without group or
+  other bits (U84). On Windows, `require_not_writable_by_others` accepts that
+  token ownership or a trusted SYSTEM or Administrators owner for a location's
+  parent folder. The `foreign_write_grant` rule rejects write-type entries for
+  other accounts (U96). Platform code lives in
   `endpoint/windows.rs` and `endpoint/unix.rs`, selected by `cfg`.
 - `private_record` (split U90): owner-private bounded record files under an
   owner-only root, `read_private`/`write_private` (atomic replace or
@@ -54,9 +56,10 @@ The same-user local transport between `airk` and its clients:
   metadata); protected parents permit root/user ownership and reject foreign
   write bits, with the existing root-owned sticky-directory exception.
   Windows queries owner/DACL through `GetSecurityInfo` on READ_CONTROL
-  handles. Private objects require the current user SID or the built-in
-  Administrators SID when the elevated process token names it as its default
-  owner. Allowed principals remain this user, SYSTEM and Administrators.
+  handles. A private object's owner must match `TokenUser` or `TokenOwner`
+  from the same process token. This also applies to the immediate test fixture
+  parent, which still refuses SYSTEM. The allowed ACL principals for ordinary
+  private objects are the token user, SYSTEM and Administrators.
   The browser secret still requires its protected single-user DACL.
   Protected parents use the
   existing `foreign_write_grant` rule and trusted-owner set. Unknown/null ACLs,

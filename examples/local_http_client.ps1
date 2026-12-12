@@ -81,8 +81,15 @@ public static class AirkLocalHttpExample {
             $cursor = $cursor.Parent
         }
         $acl = Get-Acl -LiteralPath $Filename
-        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid) { throw 'Foreign protected file owner' }
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        try {
+            $sid = $identity.User.Value
+            $defaultOwner = $identity.Owner.Value
+        } finally {
+            $identity.Dispose()
+        }
+        $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+        if (!$owner -or ($owner -ne $sid -and $owner -ne $defaultOwner)) { throw 'Foreign protected file owner' }
         foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
             if ($rule.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and $rule.IdentityReference.Value -notin @($sid, 'S-1-5-18', 'S-1-5-32-544')) { throw 'Foreign protected file access' }
         }

@@ -76,7 +76,7 @@ function fakeHost(platform: 'win32' | 'linux', fake: Fake, developmentMode = fal
         realpath: async file => file,
         read: async file => { const item = get(file); if (!item?.bytes) { throw new Error('ENOENT'); } return item.bytes; },
         sha256: async file => { fake.hashes++; return get(file)?.sha256 ?? ''; },
-        windows: async paths => fake.observation ?? { user: USER, acl: paths.map(item => ({ path: item, owner: USER, allowed: [USER, 'S-1-5-18', 'S-1-5-32-544'] })),
+        windows: async paths => fake.observation ?? { user: USER, defaultOwner: USER, acl: paths.map(item => ({ path: item, owner: USER, allowed: [USER, 'S-1-5-18', 'S-1-5-32-544'] })),
             signature: { status: 'Valid', subject: SIGNING_IDENTITY.windows.publisher, ekus: ['1.3.6.1.5.5.7.3.3', SIGNING_IDENTITY.windows.identity_eku] } },
     };
 }
@@ -156,11 +156,11 @@ test('verification refuses before any execution: digest, ACL, link, signature', 
     const size = windowsInstall(); size.files.get('c:\\users\\fixture\\appdata\\local\\programs\\airk\\bin\\airk.exe')!.size = 5;
     assert.deepEqual(await stateOf(size), ['unverified', 'installation_digest_mismatch']);
     const shared = windowsInstall();
-    shared.observation = { user: USER, acl: [], signature: { status: 'Valid', subject: SIGNING_IDENTITY.windows.publisher, ekus: [SIGNING_IDENTITY.windows.identity_eku] } };
+    shared.observation = { user: USER, defaultOwner: USER, acl: [], signature: { status: 'Valid', subject: SIGNING_IDENTITY.windows.publisher, ekus: [SIGNING_IDENTITY.windows.identity_eku] } };
     assert.deepEqual(await stateOf(shared), ['unverified', 'installation_not_owner_private']);
     const linked = windowsInstall(); linked.files.set('c:\\users\\fixture\\appdata\\local\\airk', { kind: 'link' });
     assert.deepEqual(await stateOf(linked), ['unverified', 'installation_link']);
-    const notSigned = async (owned: readonly string[]): Promise<WindowsObservation> => ({ user: USER, acl: owned.map(file => ({ path: file, owner: USER, allowed: [USER] })), signature: { status: 'NotSigned', subject: '', ekus: [] } });
+    const notSigned = async (owned: readonly string[]): Promise<WindowsObservation> => ({ user: USER, defaultOwner: USER, acl: owned.map(file => ({ path: file, owner: USER, allowed: [USER] })), signature: { status: 'NotSigned', subject: '', ekus: [] } });
     const paths = await new AirkctlVerifier({ ...fakeHost('win32', windowsInstall()), windows: notSigned }).verify();
     assert.equal(paths.state === 'unverified' && paths.code, 'installation_signature', 'an unsigned airk is refused in production');
     const development = await new AirkctlVerifier({ ...fakeHost('win32', windowsInstall(), true), windows: notSigned }).verify();
@@ -169,10 +169,14 @@ test('verification refuses before any execution: digest, ACL, link, signature', 
 });
 
 test('the Windows ACL and Authenticode rules match the reviewed policy', () => {
-    assert.equal(windowsOwnerPrivate({ path: 'x', owner: USER, allowed: [USER, 'S-1-5-18', 'S-1-5-32-544'] }, USER), undefined);
-    assert.equal(windowsOwnerPrivate({ path: 'x', owner: 'S-1-5-32-544', allowed: [USER] }, USER), undefined);
-    assert.match(windowsOwnerPrivate({ path: 'x', owner: 'S-1-5-21-9', allowed: [USER] }, USER)!, /another account/);
-    assert.match(windowsOwnerPrivate({ path: 'x', owner: USER, allowed: [USER, 'S-1-1-0'] }, USER)!, /S-1-1-0/);
+    const administrators = 'S-1-5-32-544';
+    const token = { user: USER, defaultOwner: USER };
+    const administratorsOwnedFile = { path: 'x', owner: administrators, allowed: [USER] };
+    assert.equal(windowsOwnerPrivate({ path: 'x', owner: USER, allowed: [USER, 'S-1-5-18', administrators] }, token), undefined);
+    assert.equal(windowsOwnerPrivate(administratorsOwnedFile, { ...token, defaultOwner: administrators }), undefined);
+    assert.match(windowsOwnerPrivate(administratorsOwnedFile, token)!, /another account/);
+    assert.match(windowsOwnerPrivate({ path: 'x', owner: 'S-1-5-21-9', allowed: [USER] }, token)!, /another account/);
+    assert.match(windowsOwnerPrivate({ path: 'x', owner: USER, allowed: [USER, 'S-1-1-0'] }, token)!, /S-1-1-0/);
     assert.equal(authenticodeAccepted({ status: 'Valid', subject: SIGNING_IDENTITY.windows.publisher, ekus: [SIGNING_IDENTITY.windows.identity_eku] }), undefined);
     assert.match(authenticodeAccepted({ status: 'HashMismatch', subject: SIGNING_IDENTITY.windows.publisher, ekus: [SIGNING_IDENTITY.windows.identity_eku] })!, /HashMismatch/);
     assert.match(authenticodeAccepted({ status: 'Valid', subject: 'CN=Someone Else', ekus: [SIGNING_IDENTITY.windows.identity_eku] })!, /publisher/);

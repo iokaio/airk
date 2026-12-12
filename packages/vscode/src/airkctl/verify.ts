@@ -26,7 +26,7 @@ export interface FileFacts {
 /** One Windows ACL observation: owner SID and every SID an allow ACE names. */
 export interface AclObservation { readonly path: string; readonly owner: string; readonly allowed: readonly string[] }
 export interface WindowsObservation {
-    readonly user: string; readonly acl: readonly AclObservation[];
+    readonly user: string; readonly defaultOwner: string; readonly acl: readonly AclObservation[];
     readonly signature?: { readonly status: string; readonly subject: string; readonly ekus: readonly string[] };
 }
 /** The filesystem and platform facts verification reads. Tests inject fixtures. */
@@ -75,11 +75,12 @@ function ancestors(file: string, platform: HostPlatform): string[] {
     }
 }
 
-/** Pure Windows ACL rule (airk-ipc `require_owner_private`): owner is the user
- * or Administrators; allow ACEs name only the user, SYSTEM or Administrators. */
-export function windowsOwnerPrivate(observation: AclObservation, user: string): string | undefined {
-    if (observation.owner !== user && observation.owner !== ADMINISTRATORS) { return 'owned by another account'; }
-    const other = observation.allowed.find(sid => sid !== user && sid !== SYSTEM && sid !== ADMINISTRATORS);
+/** Match the process token's user or default owner, then check each allowed SID. */
+export function windowsOwnerPrivate(
+    observation: AclObservation, token: Pick<WindowsObservation, 'user' | 'defaultOwner'>,
+): string | undefined {
+    if (observation.owner !== token.user && observation.owner !== token.defaultOwner) { return 'owned by another account'; }
+    const other = observation.allowed.find(sid => sid !== token.user && sid !== SYSTEM && sid !== ADMINISTRATORS);
     return other ? `access granted to ${other}` : undefined;
 }
 /** Pure Authenticode rule: a valid signature whose signer is the C10 publisher
@@ -185,7 +186,7 @@ export class AirkctlVerifier {
                 const observation = await this.host.windows(owned, airkctl);
                 for (const file of owned) {
                     const acl = observation.acl.find(entry => samePath(entry.path, file, 'win32'));
-                    const failure = acl ? windowsOwnerPrivate(acl, observation.user) : 'no ACL observation';
+                    const failure = acl ? windowsOwnerPrivate(acl, observation) : 'no ACL observation';
                     if (failure) { throw new Unverified('installation_not_owner_private', `${file}: ${failure}`); }
                 }
                 if (record.signing.platform !== 'windows' || record.signing.publisher !== SIGNING_IDENTITY.windows.publisher
@@ -218,7 +219,12 @@ const WINDOWS_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 $request = $env:AIRK_VERIFY_REQUEST | ConvertFrom-Json
 $sid = [System.Security.Principal.SecurityIdentifier]
-$result = @{ user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; acl = @() }
+$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+try {
+  $result = @{ user = $identity.User.Value; defaultOwner = $identity.Owner.Value; acl = @() }
+} finally {
+  $identity.Dispose()
+}
 foreach ($item in $request.paths) {
   $acl = Get-Acl -LiteralPath $item
   $allowed = @($acl.GetAccessRules($true, $true, $sid) | Where-Object { $_.AccessControlType -eq 'Allow' } | ForEach-Object { $_.IdentityReference.Value })
@@ -253,8 +259,12 @@ function windowsAdapter(spawner: Spawner): VerifyHost['windows'] {
         const value = JSON.parse(result.stdout.toString('utf8')) as Record<string, unknown>;
         const list = (input: unknown) => (Array.isArray(input) ? input : input === undefined || input === null ? [] : [input]).map(String);
         const signature = value.signature as Record<string, unknown> | undefined;
+        const { user, defaultOwner } = value;
+        if (typeof user !== 'string' || typeof defaultOwner !== 'string') {
+            throw new Unverified('installation_not_owner_private', 'no Windows token owner observation');
+        }
         return {
-            user: String(value.user),
+            user, defaultOwner,
             acl: (Array.isArray(value.acl) ? value.acl : value.acl ? [value.acl] : []).map(entry => {
                 const item = entry as Record<string, unknown>;
                 return { path: String(item.path), owner: String(item.owner), allowed: list(item.allowed) };

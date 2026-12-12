@@ -125,9 +125,8 @@ fn require(file: &File, policy: Policy) -> Result<()> {
 #[cfg(windows)]
 mod windows {
     use super::*;
-    use crate::endpoint::platform::{
-        current_process_token, sid_string, token_elevation_and_owner, token_user,
-    };
+    use crate::endpoint::platform::sid_string;
+    use airk_process::windows_owner::CurrentTokenOwner;
     use std::{ffi::c_void, io, mem, os::windows::io::AsRawHandle};
     use windows_sys::Win32::{
         Foundation::LocalFree,
@@ -152,24 +151,9 @@ mod windows {
     const SYSTEM: &str = "S-1-5-18";
     const ADMINISTRATORS: &str = "S-1-5-32-544";
 
-    pub(super) fn owns_private_object(
-        owner: &str,
-        user: &str,
-        read_default: impl FnOnce() -> Result<(bool, String)>,
-    ) -> Result<bool> {
-        if owner == user {
-            return Ok(true);
-        }
-        if owner != ADMINISTRATORS {
-            return Ok(false);
-        }
-        let (elevated, default_owner) = read_default()?;
-        Ok(elevated && default_owner == ADMINISTRATORS)
-    }
-
     pub(super) fn require(file: &File, policy: Policy) -> Result<()> {
-        let token = current_process_token()?;
-        let user = token_user(&token)?;
+        let token = CurrentTokenOwner::read()?;
+        let user = sid_string(token.user_sid())?;
         let (mut descriptor, mut owner, mut dacl) = (
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -197,6 +181,8 @@ mod windows {
             !owner.is_null() && !dacl.is_null(),
             "private object has unrestricted security"
         );
+        // SAFETY: owner points into the live security descriptor.
+        let owned_by_token = unsafe { token.owns(owner) };
         let owner = sid_string(owner)?;
         #[cfg(any(test, feature = "test-support"))]
         let fixture_ancestor = matches!(policy, Policy::FixtureAncestor);
@@ -214,9 +200,7 @@ mod windows {
         let trusted_ancestor = !fixture_parent && parent && privileged_owner
             || fixture_ancestor && owner == TRUSTED_INSTALLER;
         ensure!(
-            trusted_ancestor
-                || (!(fixture_parent && owner == SYSTEM)
-                    && owns_private_object(&owner, &user, || token_elevation_and_owner(&token))?),
+            trusted_ancestor || (owned_by_token && !(fixture_parent && owner == SYSTEM)),
             "private object has a foreign owner"
         );
         // SAFETY: GetSecurityInfo returned a nonnull ACL in the live descriptor.

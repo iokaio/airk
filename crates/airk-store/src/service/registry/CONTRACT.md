@@ -65,8 +65,10 @@ registry once before starting other writers. A ready WAL registry has its
 database, WAL and shared index in the same private directory. Every normal
 open preserves the mode. Older AIRK cannot read this file set.
 
-Saved opens require the existing owned WAL and shared index. They can pin
-committed pages while another connection holds the write lock or commits.
+Saved opens require the existing owned WAL and shared index. On Windows, the
+file owner SID must match the user or default owner SID from the same process
+token. Saved opens can pin committed pages while another connection holds the
+write lock or commits.
 They do not create sidecars, change journal mode or checkpoint on close.
 Windows file sharing failures report the underlying OS code privately and
 return registry_wal_sharing_violation with guidance to release the file.

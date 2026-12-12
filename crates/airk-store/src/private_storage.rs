@@ -158,7 +158,7 @@ pub(crate) fn require_file_owner(file: &File) -> Result<()> {
     }
     #[cfg(windows)]
     anyhow::ensure!(
-        windows::file_owned_by_current_user(file)?,
+        airk_process::windows_owner::file_owned_by_current_token(file)?,
         "managed file has a foreign owner"
     );
     Ok(())

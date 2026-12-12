@@ -2,6 +2,7 @@
 //! Explicit user-only pipe/file ACLs and native token checks on both connection ends.
 mod job;
 mod peer;
+use airk_process::windows_owner::CurrentTokenOwner;
 use anyhow::{Context, Result, ensure};
 pub use job::require_job_user;
 pub use job::with_current_user_job_security;
@@ -30,8 +31,7 @@ use windows_sys::Win32::{
             GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
         },
         DACL_SECURITY_INFORMATION, GetAce, GetTokenInformation, OWNER_SECURITY_INFORMATION,
-        PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_OWNER, TOKEN_QUERY,
-        TOKEN_USER, TokenElevation, TokenOwner, TokenUser,
+        PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
     },
     Storage::FileSystem::CreateDirectoryW,
     System::{
@@ -131,50 +131,6 @@ pub(super) fn token_user(token: &OwnedHandle) -> Result<String> {
     sid_string(sid)
 }
 
-pub(super) fn token_elevation_and_owner(token: &OwnedHandle) -> Result<(bool, String)> {
-    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
-    let mut returned = 0;
-    // SAFETY: the token is live and the fixed output matches TokenElevation.
-    if unsafe {
-        GetTokenInformation(
-            token.as_raw_handle(),
-            TokenElevation,
-            std::ptr::addr_of_mut!(elevation).cast(),
-            mem::size_of::<TOKEN_ELEVATION>() as u32,
-            &mut returned,
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error().into());
-    }
-    ensure!(
-        returned as usize == mem::size_of::<TOKEN_ELEVATION>(),
-        "truncated native token elevation"
-    );
-
-    let mut storage = [0usize; 64];
-    // SAFETY: aligned writable storage exceeds TOKEN_OWNER plus the maximum native SID.
-    if unsafe {
-        GetTokenInformation(
-            token.as_raw_handle(),
-            TokenOwner,
-            storage.as_mut_ptr().cast(),
-            mem::size_of_val(&storage) as u32,
-            &mut returned,
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error().into());
-    }
-    ensure!(
-        returned as usize >= mem::size_of::<TOKEN_OWNER>(),
-        "truncated native token owner"
-    );
-    // SAFETY: successful output supplies a SID within the live aligned buffer.
-    let sid = unsafe { (*(storage.as_ptr().cast::<TOKEN_OWNER>())).Owner };
-    Ok((elevation.TokenIsElevated != 0, sid_string(sid)?))
-}
-
 pub fn current_user() -> Result<String> {
     token_user(&current_process_token()?)
 }
@@ -256,22 +212,23 @@ pub fn create_root(root: &Path) -> Result<()> {
 }
 
 pub fn prepare_root(root: &Path) -> Result<()> {
-    let user = current_user()?;
+    let token = CurrentTokenOwner::read()?;
+    let user = sid_string(token.user_sid())?;
     if !root.try_exists()? {
         let parent = root.parent().context("native runtime parent missing")?;
         std::fs::create_dir_all(parent)?;
         create_directory(root, &user, true)?;
     }
-    validate_existing_root(root, &user)
+    validate_existing_root(root, &token, &user)
 }
 
 /// Validate existing owned runtime state without creating missing directories.
 pub fn require_existing_root(root: &Path) -> Result<()> {
-    let user = current_user()?;
-    validate_existing_root(root, &user)
+    let token = CurrentTokenOwner::read()?;
+    validate_existing_root(root, &token, &sid_string(token.user_sid())?)
 }
 
-fn validate_existing_root(root: &Path, user: &str) -> Result<()> {
+fn validate_existing_root(root: &Path, token: &CurrentTokenOwner, user: &str) -> Result<()> {
     for ancestor in root.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         use std::os::windows::fs::MetadataExt;
         let metadata = std::fs::symlink_metadata(ancestor)?;
@@ -305,8 +262,9 @@ fn validate_existing_root(root: &Path, user: &str) -> Result<()> {
         !owner.is_null() && !dacl.is_null(),
         "unrestricted native runtime directory"
     );
+    // SAFETY: owner points into the live security descriptor.
     ensure!(
-        sid_string(owner)? == user,
+        unsafe { token.owns(owner) },
         "foreign native runtime directory owner"
     );
     // SAFETY: nonnull ACL points inside the successful OS-returned live security descriptor.
@@ -343,7 +301,8 @@ fn validate_existing_root(root: &Path, user: &str) -> Result<()> {
 pub fn require_owner_private(path: &Path) -> Result<()> {
     const SYSTEM: &str = "S-1-5-18";
     const ADMINISTRATORS: &str = "S-1-5-32-544";
-    let user = current_user()?;
+    let token = CurrentTokenOwner::read()?;
+    let user = sid_string(token.user_sid())?;
     let wide = filesystem_path(path)?;
     let (mut security, mut owner, mut dacl) = (
         std::ptr::null_mut(),
@@ -371,9 +330,9 @@ pub fn require_owner_private(path: &Path) -> Result<()> {
         !owner.is_null() && !dacl.is_null(),
         "unrestricted descriptor ACL"
     );
-    let owner = sid_string(owner)?;
+    // SAFETY: owner points into the live security descriptor.
     ensure!(
-        owner == user || owner == ADMINISTRATORS,
+        unsafe { token.owns(owner) },
         "descriptor is owned by another account"
     );
     // SAFETY: nonnull ACL points inside the successful OS-returned live security descriptor.
@@ -417,7 +376,8 @@ pub fn require_owner_private(path: &Path) -> Result<()> {
 pub fn require_not_writable_by_others(path: &Path) -> Result<()> {
     const SYSTEM: &str = "S-1-5-18";
     const ADMINISTRATORS: &str = "S-1-5-32-544";
-    let user = current_user()?;
+    let token = CurrentTokenOwner::read()?;
+    let user = sid_string(token.user_sid())?;
     let wide = filesystem_path(path)?;
     let (mut security, mut owner, mut dacl) = (
         std::ptr::null_mut(),
@@ -445,9 +405,11 @@ pub fn require_not_writable_by_others(path: &Path) -> Result<()> {
         !owner.is_null() && !dacl.is_null(),
         "unrestricted descriptor ACL"
     );
+    // SAFETY: owner points into the live security descriptor.
+    let owned_by_token = unsafe { token.owns(owner) };
     let owner = sid_string(owner)?;
     ensure!(
-        owner == user || owner == SYSTEM || owner == ADMINISTRATORS,
+        owned_by_token || matches!(owner.as_str(), SYSTEM | ADMINISTRATORS),
         "folder is owned by another account ({owner})"
     );
     // SAFETY: nonnull ACL points inside the successful OS-returned live security descriptor.

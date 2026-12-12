@@ -385,8 +385,8 @@ pub(crate) fn no_links(path: &Path) -> Result<()> {
 }
 
 /// An existing location folder, which the I4 readers check as private
-/// (Windows: owner and every allowed ACE limited to this user, SYSTEM and
-/// Administrators, as `require_owner_private`; Unix: uid and no group/other
+/// (Windows: owner matches the token user or default owner, with allowed ACEs
+/// limited to the user, SYSTEM and Administrators; Unix: uid and no group/other
 /// write). Machine-wide folders fail this check (U39).
 pub(crate) fn owned_folder(path: &Path) -> Result<()> {
     no_links(path)?;

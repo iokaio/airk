@@ -15,6 +15,8 @@ pub mod private_stdio;
 pub mod signature;
 pub mod user_folders;
 mod windows_launch;
+#[cfg(windows)]
+pub mod windows_owner;
 pub use child_job::ChildJob;
 #[cfg(windows)]
 pub use child_job::{AtomicJobChild, NamedJobOpen};
