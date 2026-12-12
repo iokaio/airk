@@ -91,21 +91,29 @@ class NativeScriptAuthorityTests(unittest.TestCase):
             usage.usage_arguments(fixture, 'p', ('runtime', 'uninstall'))
         self.assertEqual(registration['binding'], 'exact-binding')
 
-    def test_storage_quota_views_require_owner_but_allowed_metadata_keeps_exact_grant(self):
-        fixture = SimpleNamespace(management_arguments=Mock(return_value=['exact-owner']),
-                                  arguments=Mock(return_value=['--catalog-session', 'original-grant']))
-        for view in ('quota_policy', 'quota_status'):
-            self.assertEqual(storage.settings_arguments(fixture, 'registered', view), ['exact-owner'])
-        self.assertEqual(fixture.management_arguments.call_count, 2)
-        fixture.arguments.assert_not_called()
-        for view in ('extraction_policy', 'vector_selection', 'vector_status', 'roots', 'scan_limits'):
-            self.assertEqual(storage.settings_arguments(fixture, 'registered', view), ['--catalog-session', 'original-grant'])
+    def test_project_settings_use_current_owner_or_retained_legacy_scope(self):
+        fixture = storage.clients.Fixture.__new__(storage.clients.Fixture)
+        fixture.management_arguments = Mock(return_value=["exact-owner"])
+        fixture.arguments = Mock(return_value=["--catalog-session", "original-grant"])
+        fixture.run = Mock(return_value=SimpleNamespace(stdout='{"native":true}'))
+        for topology in ("split_pair", "single_image"):
+            fixture.compatibility = {"topology": topology}
+            for view in ("quota_policy", "quota_status", "extraction_policy", "vector_selection",
+                         "vector_status", "roots", "scan_limits"):
+                with self.subTest(topology=topology, view=view):
+                    self.assertEqual(fixture.project_setting("registered", view), {"native": True})
+                    if topology == "split_pair":
+                        expected = ("exact-owner", "settings", "project", view)
+                    elif view in ("quota_policy", "quota_status"):
+                        expected = ("exact-owner", "settings", view)
+                    else:
+                        expected = ("--catalog-session", "original-grant", "settings", view)
+                    self.assertEqual(fixture.run.call_args.args, expected)
         self.assertEqual(fixture.arguments.call_count, 5)
-        self.assertEqual(fixture.management_arguments.call_count, 2)
-        with self.assertRaisesRegex(AssertionError, 'Unsupported'):
-            storage.settings_arguments(fixture, 'registered', 'unknown_future_view')
-        self.assertEqual(fixture.arguments.call_count, 5)
-        self.assertEqual(fixture.management_arguments.call_count, 2)
+        self.assertEqual(fixture.management_arguments.call_count, 9)
+        with self.assertRaisesRegex(AssertionError, "Unsupported"):
+            fixture.project_setting("registered", "unknown_future_view")
+        self.assertEqual(fixture.run.call_count, 14)
 
     def test_replacement_requires_new_owned_storage_and_native_index_grant(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -115,7 +123,8 @@ class NativeScriptAuthorityTests(unittest.TestCase):
             original = source / 'source.txt'; original.write_bytes(b'Preserve original source')
             previous = {'binding': 'removed-binding', 'root': str(source), 'data_root': str(owner/'removed'), 'collection': 'fixture'}
             selected = {'namespace': 'exact-namespace', 'index_id': 'old-index', 'grant_id': 'old-grant', 'project_ids': ['old-project']}
-            fixture = SimpleNamespace(owner=owner, single_image=False, catalog_authority=True, projects={'p': copy.deepcopy(previous)}, scopes={'p': copy.deepcopy(selected)})
+            fixture = SimpleNamespace(owner=owner, single_image=False, catalog_authority=True, named_index_scope=False,
+                                      projects={'p': copy.deepcopy(previous)}, scopes={'p': copy.deepcopy(selected)})
             def native_setup(name, root, parent):
                 target = parent / 'fixture'; target.mkdir()
                 fixture.projects[name] = {**previous, 'binding': 'native-new-binding', 'data_root': str(target)}
@@ -151,6 +160,21 @@ class NativeScriptAuthorityTests(unittest.TestCase):
             changed = copy.deepcopy(body); mutate(changed)
             with self.assertRaises(AssertionError):
                 storage.assert_removed_selection(response(changed), selected)
+
+    def test_retired_named_index_requires_tombstone_and_native_unknown_scope(self):
+        index = "idx_" + "1" * 32
+        retirement = {"index_id": index, "evidence": {"index": {"tombstone": True}}}
+        error = {"code": "scope_name_unknown", "retryable": False,
+                 "native": {"status": "failure", "code": "scope_name_unknown"}}
+        result = SimpleNamespace(returncode=1, stdout="", stderr=json.dumps(error))
+        storage.assert_removed_named_index(result, index, retirement)
+        for code in ("registry_busy", "invalid_input", "tool_failed"):
+            with self.subTest(code=code), self.assertRaises(AssertionError):
+                storage.assert_removed_named_index(
+                    SimpleNamespace(returncode=1, stdout="", stderr=json.dumps({**error, "code": code})),
+                    index, retirement)
+        with self.assertRaises(AssertionError):
+            storage.assert_removed_named_index(result, "idx_" + "2" * 32, retirement)
 
     def test_actual_cli_tombstone_preflight_refusal_requires_exact_native_retirement(self):
         selected = {'namespace':'native-namespace','index_id':'original-index'}

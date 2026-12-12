@@ -1260,6 +1260,19 @@ class Fixture:
         return ["--service-runtime-dir", str(self.control), "--service-project", project["binding"],
                 "--root", project["root"], "--data-dir", project["data_root"], "--collection", project["collection"]]
 
+    def project_setting(self, project, view):
+        quota = view in ("quota_policy", "quota_status")
+        assert quota or view in ("extraction_policy", "vector_selection", "vector_status", "roots", "scan_limits"), \
+            "Unsupported fixture settings view"
+        if self.named_index_scope:
+            # The current project settings command uses the registration returned
+            # by native setup. Named tool calls still use the Index ID instead.
+            command = (*self.management_arguments(project), "settings", "project", view)
+        else:
+            scope = self.management_arguments(project) if quota else self.arguments(project)
+            command = (*scope, "settings", view)
+        return json.loads(self.run(*command).stdout)
+
     def tool(self, project, tool, arguments=None):
         return self.query(project, "tools", "call", tool, "--args",
                           json.dumps(arguments or {"response_mode": "full"}))

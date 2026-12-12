@@ -43,16 +43,6 @@ def removal_complete(fixture, binding, collection, inactive, worker):
     return row == (0, None, 1)
 
 
-def settings_arguments(fixture, name, view):
-    # Quota covers owned accounting outside a selected source subtree. Never
-    # infer this owner path from an unknown view or widen an evidence grant.
-    if view in ("quota_policy", "quota_status"):
-        return fixture.management_arguments(name)
-    assert view in ("extraction_policy", "vector_selection", "vector_status", "roots", "scan_limits"), \
-        "Unsupported storage fixture settings view"
-    return fixture.arguments(name)
-
-
 def replacement_registration(fixture, name, root, parent):
     """A removed library identity is retained history, never fresh authority.
 
@@ -73,9 +63,11 @@ def replacement_registration(fixture, name, root, parent):
     assert actual.is_relative_to(parent) and actual.samefile(Path(current["data_root"])), "Replacement registration changed its exact owned storage leaf"
     if selected is not None:
         replacement = fixture.scopes[name]
-        assert replacement["namespace"] == selected["namespace"]
-        assert replacement["index_id"] != selected["index_id"] and replacement["grant_id"] != selected["grant_id"], "Replacement reused retired Index/grant authority"
-        assert replacement["project_ids"] != selected["project_ids"], "Replacement reused the original Project"
+        assert replacement["index_id"] != selected["index_id"], "Replacement reused the retired Index"
+        if not fixture.named_index_scope:
+            assert replacement["namespace"] == selected["namespace"]
+            assert replacement["grant_id"] != selected["grant_id"], "Replacement reused the original grant"
+            assert replacement["project_ids"] != selected["project_ids"], "Replacement reused the original Project"
     return previous, selected
 
 
@@ -109,6 +101,14 @@ def assert_removed_selection(result, selected, retirement=None):
     expected = dict(selected)
     assert observed.pop("expected_catalog_revision") >= expected.pop("expected_catalog_revision")
     assert observed == expected, "Removed-scope denial changed the reviewed authority"
+
+
+def assert_removed_named_index(result, index_id, retirement):
+    assert retirement["index_id"] == index_id and retirement["evidence"]["index"]["tombstone"] is True
+    assert result.returncode != 0 and not result.stdout.strip(), "Retired Index returned evidence"
+    error = json.loads(result.stderr.splitlines()[-1])
+    assert error["code"] == "scope_name_unknown" and error["retryable"] is False, error
+    assert error["native"] == {"status": "failure", "code": "scope_name_unknown"}, error
 
 
 def main():
@@ -147,7 +147,13 @@ def main():
         fixture.configure(name, {"operation": "usage", "mode": "disabled"})
 
         def settings(view):
-            return json.loads(fixture.run(*settings_arguments(fixture, name, view), "settings", view).stdout)
+            return fixture.project_setting(name, view)
+
+        def search(query, **filters):
+            return fixture.tool(name, "airk_search", {"query": query, "mode": "lexical", "response_mode": "full", **filters})
+
+        def read(path):
+            return fixture.tool(name, "airk_read_file", {"path": path, "start_line": 1, "end_line": 1, "response_mode": "full"})
 
         def status():
             return fixture.published_status(name)
@@ -166,9 +172,16 @@ def main():
             fixture.rpc({"pause": {"project": binding, "paused": value}})
 
         def retired(*command):
-            result = fixture.run(*fixture.arguments(name), *command, check=False)
-            assert result.returncode != 0, (command, result.stdout)
-            assert "unrecognized subcommand" in result.stderr.lower(), result.stderr
+            if fixture.named_index_scope:
+                result = fixture.run(*fixture.open_service(), "--output", "json", *command, check=False)
+                assert result.returncode == 5 and not result.stdout.strip(), (command, result)
+                refusal = json.loads(result.stderr.splitlines()[-1])
+                assert refusal["class"] == "unsupported_capability" and refusal["code"] == "not_yet_served", refusal
+                assert refusal["retryable"] is False and "native" not in refusal, refusal
+            else:
+                result = fixture.run(*fixture.arguments(name), *command, check=False)
+                assert result.returncode != 0, (command, result.stdout)
+                assert "unrecognized subcommand" in result.stderr.lower(), result.stderr
 
         retired("collections", "retention", "set", "--json", "{}")
         index()
@@ -176,10 +189,10 @@ def main():
         configure({"operation": "add_root", "alias": "requirements", "path": str(specs)})
         index()
         indexed_path = "@requirements/requirements.md"
-        hit = fixture.query(name, "search", "--mode", "lexical", "REQ-81", "--path-prefix", "@requirements/")["hits"][0]
+        hit = search("REQ-81", path_prefix="@requirements/")["hits"][0]
         assert hit["citation"]["path"] == indexed_path
         assert hit["citation"]["content_hash"] == hashlib.sha256(original_text.encode()).hexdigest()
-        original_read = fixture.query(name, "read", indexed_path, "--start-line", "1", "--end-line", "1")
+        original_read = read(indexed_path)
         assert original_read["hits"][0]["text"].strip() == original_text.strip()
         roots = settings("roots")
         assert "requirements" in roots["configured"], roots
@@ -188,8 +201,8 @@ def main():
         configure({"operation": "remove_root", "alias": "requirements"})
         configure({"operation": "add_root", "alias": "requirements", "path": str(replacement)})
         index()
-        assert not fixture.query(name, "search", "--mode", "lexical", "REQ-81")["hits"]
-        assert fixture.query(name, "search", "--mode", "lexical", "Replacement")["hits"]
+        assert not search("REQ-81")["hits"]
+        assert search("Replacement")["hits"]
         # The previously captured evidence keeps its original citation/hash.
         assert original_read["hits"][0]["citation"]["content_hash"] == hashlib.sha256(original_text.encode()).hexdigest()
 
@@ -205,7 +218,12 @@ def main():
         policy_file.write_text(json.dumps(constrained), encoding="utf-8")
         configure({"operation": "quota_policy", "path": str(policy_file)})
         before = status()["publication"]["token"]
-        changed_text = "Additional fictional storage payload.\n" * 100_000
+        # Unique deterministic lines consume capacity after object compression.
+        # Repeating one short line can fit beneath the one-MiB growth allowance.
+        changed_text = "Additional fictional storage payload.\n" + "".join(
+            hashlib.sha256(f"storage fixture line {line}".encode("ascii")).hexdigest() + "\n"
+            for line in range(65_536)
+        )
         (root / "main.md").write_text(changed_text, encoding="utf-8")
         waiting_index = json.loads(fixture.run(*owner_arguments(fixture, name), "index").stdout)
         waiting_id = waiting_index["job"]["id"]
@@ -217,10 +235,12 @@ def main():
             if any(item["state"] == "waiting" and item["reason"] in
                    ("storage_quota_root", "storage_quota_collection", "storage_quota_reservation") for item in recovery):
                 break
+            observed = fixture.rpc({"job": {"id": waiting_id}}, deadline=deadline)["job"]
+            assert observed["state"] in ("pending", "running"), ("Index settled before a quota wait", observed)
             assert time.monotonic() < deadline, "Quota pressure did not produce a durable storage wait"
             time.sleep(0.05)
         print("Quota pressure retained the accepted index job in a durable wait.", flush=True)
-        retained = fixture.query(name, "read", "main.md", "--start-line", "1", "--end-line", "1")
+        retained = read("main.md")
         assert retained["hits"][0]["text"].strip() == primary_text.strip()
         assert retained["hits"][0]["citation"]["content_hash"] == hashlib.sha256(primary_text.encode()).hexdigest()
         assert retained["publication"]["token"] == status()["publication"]["token"]
@@ -244,7 +264,7 @@ def main():
         assert not destination.exists()
         assert status()["publication"]["token"] == published
 
-        old_arguments = fixture.arguments(name)
+        old_arguments = None if fixture.named_index_scope else fixture.arguments(name)
         registered_data = (data / name).resolve(strict=True) if fixture.catalog_authority else data.resolve(strict=True)
         assert registered_data.is_relative_to(base) and registered_data.samefile(Path(fixture.projects[name]["data_root"])), "Registered storage escaped exact fixture layout"
         retirement = None
@@ -283,8 +303,15 @@ def main():
             fresh.mkdir()
             previous, selected = replacement_registration(fixture, name, root, fresh)
             assert previous["binding"] == binding and selected is not None
-            stale = fixture.run(*old_arguments, "tools", "call", "airk_search", "--args", '{"query":"Additional","mode":"lexical"}', check=False)
-            assert_removed_selection(stale, selected, retirement)
+            if fixture.named_index_scope:
+                index_id = selected["index_id"]
+                stale = fixture.run(*fixture.open_service(), "--output", "json", "tools", "call", "airk_search",
+                                    "--index", index_id, "--args", '{"query":"Additional","mode":"lexical"}', check=False)
+                assert_removed_named_index(stale, index_id, retirement)
+            else:
+                stale = fixture.run(*old_arguments, "tools", "call", "airk_search", "--args",
+                                    '{"query":"Additional","mode":"lexical"}', check=False)
+                assert_removed_selection(stale, selected, retirement)
             assert fixture.rpc(receipt_query)["evidence"]["retirement"] == retirement["evidence"]["retirement"], "Original canonical retirement receipt changed during replacement"
         else:
             fixture.rpc({"register": {"project": fixture.projects[name]}})
@@ -292,8 +319,8 @@ def main():
         fixture.configure(name, {"operation": "usage", "mode": "disabled"})
         index()
         assert settings("roots")["configured"] == initial_roots
-        assert not fixture.query(name, "search", "--mode", "lexical", "Replacement")["hits"]
-        assert fixture.query(name, "search", "--mode", "lexical", "Additional")["hits"]
+        assert not search("Replacement")["hits"]
+        assert search("Additional")["hits"]
         assert (root / "main.md").read_text(encoding="utf-8") == changed_text
         assert (specs / "requirements.md").read_text(encoding="utf-8") == original_text
         assert (replacement / "requirements.md").read_text(encoding="utf-8") == replacement_text

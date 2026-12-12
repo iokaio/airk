@@ -121,17 +121,33 @@ class SourceReview:
         health = self.rpc('health')['observation']
         expected = self.fixture.managed_health
         assert all(health[field] == expected[field] for field in ('instance','runtime_sha256','executable_sha256'))
-        assert health['catalog_clock']['namespace'] == self.selected['namespace'] and health['policy']['accepting'] is True
+        namespace = health['catalog_clock']['namespace']
+        assert health['policy']['accepting'] is True
         self.idle()
-        descriptor = self.rpc({'catalog_host_context': {'key': self.selected['context_key'], 'expected_catalog_revision': None}})['descriptor']
-        assert descriptor['namespace'] == self.selected['namespace']
+        if self.fixture.named_index_scope:
+            # Health's cached clock may lag a completed source mutation. Get
+            # the revision and backing identity from the authoritative Index.
+            response = self.rpc({'catalog_detail': {'entity': {
+                'kind': 'index', 'id': self.selected['index_id']}, 'expected_catalog_revision': None}})
+            assert response['status'] == 'catalog_detail', response
+            detail = response['detail']
+            assert detail['namespace'] == namespace and detail['item']['kind'] == 'index', detail
+            index = detail['item']['value']
+            assert index['id'] == self.selected['index_id'] and index['backing'] == self.registration
+            assert index['tombstone'] is False
+            revision = detail['revision']
+        else:
+            descriptor = self.rpc({'catalog_host_context': {
+                'key': self.selected['context_key'], 'expected_catalog_revision': None}})['descriptor']
+            assert descriptor['namespace'] == self.selected['namespace'] == namespace
+            revision = descriptor['catalog_revision']
         epoch = self.rpc('request_epoch')
-        assert epoch['namespace'] == self.selected['namespace']
-        key = {'namespace': epoch['namespace'], 'epoch': epoch['epoch'], 'nonce': uuid.uuid4().hex}
-        draft = self.source_draft({'key': key, 'expected_catalog_revision': descriptor['catalog_revision'],
+        assert epoch['namespace'] == namespace
+        key = {'namespace': namespace, 'epoch': epoch['epoch'], 'nonce': uuid.uuid4().hex}
+        draft = self.source_draft({'key': key, 'expected_catalog_revision': revision,
             'index_id': self.selected['index_id'], 'change': change})
         request, preview = draft['request'], draft['preview']
-        assert request['key'] == key and request['expected_catalog_revision'] == descriptor['catalog_revision']
+        assert request['key'] == key and request['expected_catalog_revision'] == revision
         assert request['operation']['id'] == self.selected['index_id']
         assert preview['operation'] == request['operation'] and preview['catalog_revision'] == request['expected_catalog_revision']
         assert preview['next_revision'] == request['expected_catalog_revision']+1 and preview['authority_fence_required'] is True
@@ -244,9 +260,12 @@ class SourceReview:
             completion = observation['completion']
             if completion is not None:
                 assert job is not None and job['state'] == 'succeeded'
-                assert completion['caller'] == draft['request']['caller'] and completion['key']['namespace'] == self.selected['namespace']
+                assert completion['caller'] == draft['request']['caller'] and completion['key']['namespace'] == draft['request']['key']['namespace']
                 assert completion['authority_fence_required'] is False and completion['catalog_revision'] > begin['metadata']['catalog_revision']
-                self.grant_sources()
+                # A named read already uses the current source roster of the
+                # exact Index. Only a retained grant needs explicit re-review.
+                if not self.fixture.named_index_scope:
+                    self.grant_sources()
                 return observation
             self.pause()
 
@@ -258,5 +277,6 @@ class SourceReview:
         index = evidence['index']; operation = draft['request']['operation']
         assert index['id'] == self.selected['index_id'] and index['backing'] == self.registration and index['tombstone'] is True
         assert index['definition_revision'] == operation['expected_definition_revision']+1 and index['source_revision'] == operation['expected_source_revision']+1
-        assert evidence['catalog_clock']['namespace'] == self.selected['namespace'] and evidence['catalog_clock']['revision'] >= applied['metadata']['catalog_revision']
+        assert evidence['catalog_clock']['namespace'] == draft['request']['key']['namespace']
+        assert evidence['catalog_clock']['revision'] >= applied['metadata']['catalog_revision']
         return response

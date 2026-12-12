@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 SPEC = importlib.util.spec_from_file_location("transformer_qualification", Path(__file__).parents[1] / "check-transformer-model.py")
 CHECK = importlib.util.module_from_spec(SPEC)
@@ -48,6 +48,30 @@ class TransformerQualificationTests(unittest.TestCase):
             (directory / "default-profile.json").write_text("{}")
             with self.assertRaisesRegex(AssertionError, "extracted a model reference"):
                 CHECK.assert_embedded_default_not_extracted(control)
+
+    def test_model_copy_verifies_the_pinned_manifest_order_not_reply_order(self):
+        spec = importlib.util.spec_from_file_location(
+            "transformer_test_provision", Path(__file__).parents[1] / "provision-local-model.py")
+        provision = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(provision)
+        pinned = {"name": "fixture", "dimensions": 2}
+        fixture = Mock(cli=Path("pair/airk"), control=Path("owned/control"))
+        fixture.run.return_value.stdout = '{"bundled_model":{"manifest":{"dimensions":2,"name":"fixture"}}}'
+        provision.inventory = Mock(return_value=[("minilm", "profile", {}, pinned)])
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cache = root / "cache"
+            source = cache / "profile"
+            source.mkdir(parents=True)
+            original = b'{"name":"fixture","dimensions":2}'
+            (source / "model.json").write_bytes(original)
+            with patch.dict(CHECK.os.environ, {"AIRK_BUNDLED_MODEL_DIR": str(cache)}), \
+                    patch.object(CHECK.importlib.util, "spec_from_file_location", return_value=Mock()), \
+                    patch.object(CHECK.importlib.util, "module_from_spec", return_value=provision):
+                copied = CHECK.embedded_custom_input(fixture, root)
+            self.assertEqual((copied / "model.json").read_bytes(), original)
+            self.assertEqual((source / "model.json").read_bytes(), original)
 
     def test_unknown_embedded_manifest_never_selects_an_arbitrary_model(self):
         for cli in (None, Path("pair/airk")):

@@ -23,16 +23,18 @@ def embedded_custom_input(fixture, base):
     spec = importlib.util.spec_from_file_location("transformer_model_inputs", Path(__file__).with_name("provision-local-model.py"))
     provision = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(provision)
-    profiles = [(profile, rows) for model, profile, rows, pinned in provision.inventory()
+    profiles = [(profile, rows, pinned) for model, profile, rows, pinned in provision.inventory()
                 if model == "minilm" and pinned == manifest]
     assert len(profiles) == 1, "Embedded selected model differs from the pinned input catalog"
-    identifier, rows = profiles[0]
+    identifier, rows, pinned_manifest = profiles[0]
     cache = Path(os.environ.get("AIRK_BUNDLED_MODEL_DIR", Path(__file__).resolve().parents[1] / "target/local-vector-model"))
     source = cache / identifier
-    provision.verify(source, rows, manifest)
+    # The service reply proves the manifest value. The pinned catalog supplies
+    # the byte order used to provision the original model.json.
+    provision.verify(source, rows, pinned_manifest)
     destination = base / "custom-input"
     shutil.copytree(source, destination)
-    provision.verify(destination, rows, manifest)
+    provision.verify(destination, rows, pinned_manifest)
     return destination
 
 
@@ -97,7 +99,7 @@ def main():
         try:
             fixture.start()
             fixture.register("transformer", root, data)
-            policy = json.loads(fixture.run(*fixture.arguments("transformer"), "settings", "vector_status").stdout)
+            policy = fixture.project_setting("transformer", "vector_status")
             assert policy["enabled"] and policy["default_search_mode"] == "hybrid"
             if args.model_dir:
                 model_input = args.model_dir.resolve(strict=True)
@@ -141,10 +143,11 @@ def main():
                     smoke = json.loads((fixture.runtime / "airk-build.json").read_bytes())["embedded_model_smoke"]
                     expected_pipeline = clients.verify_model_smoke(smoke)["pipeline_digest"]
                     assert clients.semantic_readiness(initial)["pipeline_digest"] == expected_pipeline
+            publication = initial["publication"]["token"]
             for mode in (None, "vector", "hybrid"):
                 found = tool("airk_search", {"query": "Recover account access after forgetting a login secret", "limit": 1, **({"mode": mode} if mode else {})})
                 assert found["hits"][0]["citation"]["path"] == "auth.txt"
-                assert found["generation"] == initial["generation"]
+                assert found["publication"]["token"] == publication
                 if expected_pipeline:
                     assert clients.semantic_readiness(found)["pipeline_digest"] == expected_pipeline
                 if mode == "vector":
@@ -152,7 +155,7 @@ def main():
             original_tokenizer = (model_input / "tokenizer.json").read_bytes()
             (model_input / "tokenizer.json").write_bytes(b"{}")
             fixture.configure("transformer", {"operation": "install_model", "directory": str(model_input)}, expected="failed")
-            assert tool("airk_status")["generation"] == initial["generation"]
+            assert tool("airk_status")["publication"]["token"] == publication
             assert tool("airk_search", {"query": "forgotten password recovery", "mode": "vector", "limit": 1})["hits"][0]["citation"]["path"] == "auth.txt"
             assert (model_input / "tokenizer.json").read_bytes() == b"{}"
             (model_input / "tokenizer.json").write_bytes(original_tokenizer)
@@ -163,15 +166,20 @@ def main():
             # Refuse edited preprocessing before changing policy or publication;
             # never report success and silently substitute the default later.
             fixture.configure("transformer", {"operation": "install_model", "directory": str(model_input)}, expected="failed")
-            assert tool("airk_status")["generation"] == initial["generation"]
+            assert tool("airk_status")["publication"]["token"] == publication
             assert tool("airk_search", {"query": "forgotten password recovery", "mode": "vector", "limit": 1})["hits"][0]["citation"]["path"] == "auth.txt"
             fixture.configure("transformer", {"operation": "vectors", "enabled": False})
             fixture.job("transformer", "index")
             assert tool("airk_status")["indexed_vectors"] == 0
             assert tool("airk_search", {"query": "forgotten", "limit": 1})["hits"][0]["citation"]["path"] == "auth.txt"
-            rejected = fixture.run(*fixture.arguments("transformer"), "tools", "call", "airk_search", "--args",
-                                   json.dumps({"query": "forgotten", "mode": "vector"}), check=False)
-            assert rejected.returncode != 0 and json.loads(rejected.stdout)["isError"]
+            arguments = {"query": "forgotten", "mode": "vector", "response_mode": "full"}
+            if fixture.named_index_scope:
+                code, envelope = fixture.open_call("transformer", "airk_search", arguments)
+            else:
+                rejected = fixture.run(*fixture.arguments("transformer"), "tools", "call", "airk_search",
+                                       "--args", json.dumps(arguments), check=False)
+                code, envelope = rejected.returncode, json.loads(rejected.stdout)
+            assert code != 0 and envelope["isError"] is True
             fixture.configure("transformer", {"operation": "vectors", "enabled": True})
             fixture.job("transformer", "index")
             ready()

@@ -128,6 +128,34 @@ class ReviewedSourceFixtureTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError,'budget exhausted'): client.rpc('health')
             fixture.rpc.assert_not_called()
 
+    def test_named_source_draft_pins_catalog_detail_instead_of_cached_health(self):
+        index_id = 'idx_' + '4'*32
+        namespace = '2'*32
+        backing = {'binding': 'b'*64}
+        health = {'instance':'service', 'runtime_sha256':'runtime', 'executable_sha256':'image',
+                  'catalog_clock':{'namespace':namespace, 'revision':7}, 'policy':{'accepting':True}}
+        client = driver.SourceReview.__new__(driver.SourceReview)
+        client.fixture = SimpleNamespace(named_index_scope=True, managed_health=health)
+        client.registration, client.selected = backing, {'index_id':index_id}
+        client.idle = Mock()
+        client.rpc = Mock(side_effect=[
+            {'observation':health},
+            {'status':'catalog_detail', 'detail':{'namespace':namespace, 'revision':8,
+                'item':{'kind':'index', 'value':{'id':index_id, 'backing':backing, 'tombstone':False}}}},
+            {'namespace':namespace, 'epoch':0},
+        ])
+        def draft(selection):
+            operation = {'operation':'retire_index', 'id':index_id, 'reason':{'reason':'explicit'}}
+            request = {'key':selection['key'], 'expected_catalog_revision':8, 'operation':operation}
+            preview = {'operation':operation, 'catalog_revision':8, 'next_revision':9,
+                       'authority_fence_required':True, 'request_digest':'1'*64}
+            return {'request':request, 'preview':preview, 'preview_digest':'2'*64}
+        client.source_draft = Mock(side_effect=draft)
+        client.prepare({'operation':'retire_index'})
+        self.assertEqual(client.rpc.call_args_list[1].args, ({'catalog_detail': {
+            'entity':{'kind':'index', 'id':index_id}, 'expected_catalog_revision':None}},))
+        self.assertEqual(client.source_draft.call_args.args[0]['expected_catalog_revision'], 8)
+
     def test_new_grant_uses_only_complete_current_native_source_roster(self):
         selected = {'schema':1,'context_key':'1'*64,'namespace':'2'*32,'expected_catalog_revision':4,
                     'grant_id':'grt_'+'3'*32,'expected_grant_revision':1,'index_id':'idx_'+'4'*32,'project_ids':['prj_'+'5'*32]}
