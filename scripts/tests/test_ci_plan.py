@@ -217,8 +217,10 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(targets("pull_request", False), ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"])
         self.assertEqual(targets("push", True), ["x86_64-apple-darwin"])
         self.assertEqual(targets("push", False), every)
-        for event in ("workflow_dispatch", "workflow_call"):
-            self.assertEqual(targets(event, False), every)
+        self.assertEqual(targets("workflow_dispatch", False), ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"],
+                         "manual runs skip the costly Intel runner unless qualification is set")
+        self.assertEqual(targets("workflow_dispatch", False, True), every)
+        self.assertEqual(targets("workflow_call", False), every)
         self.assertEqual(targets("pull_request", False, True), every, "qualification always covers all hosts")
         self.assertEqual(plan.NATIVE_ROWS[3]["timeout_minutes"], 120)
         with self.assertRaises(ValueError):
@@ -256,7 +258,7 @@ class PlanTests(unittest.TestCase):
         }
         self.assertEqual({row["target"]: (row["os"], row["cargo_jobs"], row["test_threads"])
                           for row in plan.NATIVE_ROWS}, expected)
-        emitted = plan.native_matrix(plan.native_targets("workflow_dispatch", False))["include"]
+        emitted = plan.native_matrix(plan.native_targets("workflow_dispatch", False, True))["include"]
         self.assertEqual({row["target"]: row["os"] for row in emitted},
                          {target: values[0] for target, values in expected.items()})
 

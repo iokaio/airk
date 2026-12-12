@@ -198,8 +198,8 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 4
-      # PRs: Linux, Windows and Apple Silicon. Promoted main: macOS Intel only.
-      # Other main, manual and qualification builds: all four (scripts/ci-plan.py).
+      # PRs and manual runs: Linux, Windows and Apple Silicon. Promoted main: macOS Intel only.
+      # Other main and qualification builds: all four (scripts/ci-plan.py, decision 103).
       matrix: ${{ fromJSON(needs.plan.outputs.native_matrix) }}
     # matrix.os is the planner's runs-on label: the AIRK-only larger runners
     # airk-linux-8 and airk-windows-8 (runner group airk-ci), macos-15-xlarge and

@@ -110,10 +110,12 @@ def classify(paths, event):
 
 
 def native_targets(event, promoted, qualification=False):
-    """PR gates exclude only macOS Intel; main builds it alone only after promotion."""
-    if qualification or event not in ("pull_request", "push"):
+    """PR gates and manual runs exclude only macOS Intel, whose larger runner is the most
+    expensive (decision 103); a qualification run covers every host, and main builds
+    Intel alone only after promotion."""
+    if qualification or event not in ("pull_request", "push", "workflow_dispatch"):
         return tuple(row["target"] for row in NATIVE_ROWS)
-    if event == "pull_request":
+    if event in ("pull_request", "workflow_dispatch"):
         return PR_TARGETS
     return MAIN_TARGETS if promoted else tuple(row["target"] for row in NATIVE_ROWS)
 
