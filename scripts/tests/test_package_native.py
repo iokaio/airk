@@ -297,7 +297,7 @@ def split_runtime(root, target, source, version=SPLIT_VERSION, admin=ADMIN_BLOCK
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"fictional split fixture " + name.encode())
     (root / "notices/inventory.json").write_text("[]", encoding="utf-8")
-    if tuple(map(int, version.split("."))) >= (1, 9, 0):
+    if version == "1.8.234" or tuple(map(int, version.split("."))) >= (1, 9, 0):
         for name, source_name in MODEL_NOTICES.items():
             path = root / "notices" / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -331,11 +331,13 @@ class SplitPairContracts(unittest.TestCase):
     source = {"sha256": "1" * 64, "files": 4}
 
     def test_current_model_notices_require_the_exact_five_files_even_after_reseal(self):
-        for target in SPLIT_IMAGES:
-            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+        versions = [("1.9.0", target) for target in SPLIT_IMAGES]
+        versions.append(("1.8.234", "x86_64-pc-windows-msvc"))
+        for version, target in versions:
+            with self.subTest(version=version, target=target), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                pair, build = split_runtime(root, target, self.source, version="1.9.0")
-                files, _ = package.validate_runtime(root, "1.9.0", target, self.source)
+                pair, build = split_runtime(root, target, self.source, version=version)
+                files, _ = package.validate_runtime(root, version, target, self.source)
                 self.assertTrue(all("notices/" + name in files for name in MODEL_NOTICES))
                 for name in MODEL_NOTICES:
                     path = root / "notices" / name
@@ -347,12 +349,12 @@ class SplitPairContracts(unittest.TestCase):
                             path.write_bytes(replacement)
                         seal_split(root, pair, build)
                         with self.assertRaisesRegex(ValueError, "Pinned model notice"):
-                            package.validate_runtime(root, "1.9.0", target, self.source)
+                            package.validate_runtime(root, version, target, self.source)
                         path.write_bytes(original)
                 (root / "notices/unreviewed.txt").write_bytes(b"extra")
                 seal_split(root, pair, build)
                 with self.assertRaisesRegex(ValueError, "outside native/legal allowlist"):
-                    package.validate_runtime(root, "1.9.0", target, self.source)
+                    package.validate_runtime(root, version, target, self.source)
 
     def test_split_pair_validates_both_images_by_name_on_every_platform(self):
         for target, images in SPLIT_IMAGES.items():

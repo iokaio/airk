@@ -183,7 +183,8 @@ def validate_runtime(runtime, version, target, source):
         raise ValueError("Runtime standalone launcher image is missing")
     allowed = {*executables, launcher, "airk-install.json", "airk-runtime.json", "airk-build.json", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"}
     required = allowed | {"notices/inventory.json", "notices/bom.cdx.json", "notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json"}
-    if tuple(map(int, version.split("."))) >= (1, 9, 0):
+    # The Windows 1.8.230 candidate is the first Candle pair with both embedded models.
+    if tuple(map(int, version.split("."))) >= (1, 8, 230):
         for relative, (_, expected_digest) in builder.load_script("license-notices").model_notice_sources(ROOT).items():
             name = "notices/" + relative
             required.add(name)
