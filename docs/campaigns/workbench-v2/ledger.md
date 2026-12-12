@@ -14934,3 +14934,36 @@ Validation. The Windows shell and token default owner matched `TYAI\tdotn`, SID 
 | Windows | `scripts/check-repo.ps1`, the d6 docs check, `git diff --check` | Passed. |
 
 The script was not run on Windows or macOS against a release pair for this change. Receipts are in `/home/tyler/airk-builds/client-check-fd8d1d957/receipts`. The private source, target, Cargo cache, model copy and fixtures were removed afterwards.
+
+### 12 December 2026 — Wait for accepted work before lifecycle operations in the canaries
+
+PR #85 canary run 49019684589 at `5b198696a` passed on Linux. On Apple Silicon, `check-service-install.py` failed at the upgrade activation with `native_checkpoint_pending`: `blocked_code` `accepted_native_work_pending`, one pending operation. The step started at 20:26:52 UTC and the refusal came at 20:30:16, after the activation's own 180-second checkpoint wait. The same check had passed on Apple Silicon in run 49009534207 and on the Mac Neo. The refusal is correct product behavior: `crates/airk-service/src/service_runtime/checkpoint.rs` blocks a checkpoint while the registry holds an unfinished job. The harness issued the operation without first observing that accepted work had finished.
+
+The fix is on `fix/install-check-settle` from `onnx/integrate` at `ed82cf8ad`. The shared helper `wait_native_work_settled` in `scripts/check-service-clients.py` lists every registered project and reads its documented owner observations, `progress` and `watch`. It returns when no project has a pending, queued or running job and no enabled watcher has an incomplete requested revision. It waits under one deadline of 180 seconds scaled by `AIRK_TEST_TIME_SCALE` (decision 102). On expiry it fails and names the job kinds and states. It never repeats a refused operation and never takes the refusal as success.
+
+| Location | Operation | Change |
+| --- | --- | --- |
+| `scripts/check-service-install.py`, `modern_client_lifecycle` | Managed Stop after the index job and the HTTP reads | Waits first; the observation is kept in the evidence file. |
+| `scripts/check-service-install.py`, `main` | Upgrade activation, rollback, previous runtime retirement, uninstall | Waits first and prints how long it waited and on what. |
+| `scripts/check-service-clients.py`, `Fixture.close` | Managed Stop of a current pair, used by the model, publication and every other fixture check | Waits first, unless an error is already propagating, so the original failure stays first. |
+| `scripts/local-build.py` | Support file list | Adds `test_time.py`, which the shared helper now loads. |
+| `check-macos-direct-runtime.py`, `check-macos-login.py`, `check-runtime-activation.py`, `check-managed-runtime.py` | First activation of a fresh install, then login and uninstall | Safe: they accept no index work before these operations. |
+| `check-publication-faults.py`, `inject_death` | Kills its own service with work pending | Safe: that is the case under test. |
+| `check-container.py` | `docker stop` | Safe: an operating-system stop, followed by startup recovery; no checkpoint is requested. |
+| `check-runtime-upgrade.py` `stop_owned_runtime`; Rust `tests/common/reviewed.rs` teardown Stop | Managed Stop after work | Not changed; listed in the known-issues file. |
+
+Which job was unfinished on the hosted runner is not known: the log carries only the refusal. If the same work stays unfinished past the scaled deadline, the next run fails at the wait and names the job kind and state.
+
+Validation. Windows identity `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`; Ubuntu WSL `tyler`, UID 1000; Mac Neo SSH UID 501 equal to the console UID. AIRK MCP was unavailable. C: had 391,780,331,520 bytes free; this task reserved 40 GiB for the Ubuntu disk image and 30 GiB on the Neo above its 35 GiB floor.
+
+| Host | Check | Result |
+| --- | --- | --- |
+| WSL | Release runtime at `ed82cf8ad`, six Cargo jobs, incremental off | Passed in 550 s. |
+| WSL | Three `ci.yml` canary commands with the change, `AIRK_TEST_TIME_SCALE=4` | Install 146.41 s, model 31.90 s, publication 30.46 s. All passed, and each of the four waits in the install check returned in under 0.02 s. |
+| WSL | A private fixture with one just-accepted index job | The wait reported `index` pending, returned after 0.13 s, and the job succeeded. |
+| Mac Neo | Release runtime at `ed82cf8ad`, four Cargo jobs | Passed in 860 s. |
+| Mac Neo | Three `ci.yml` canary commands with the change, default `/var/folders` `TMPDIR` | Install 334 s, model 64 s, publication 66 s. All passed, and each wait returned in under 0.05 s. |
+| Windows | `python -B -m unittest discover -s scripts/tests -p 'test_service_*.py'` | 200 passed, 3 skipped, also with `AIRK_TEST_TIME_SCALE=4`. `test_local_build.py` passed 4. |
+| Windows | `scripts/check-repo.ps1`, the d6 docs check, `git diff --check` | Passed. |
+
+Neither local host reproduced the hosted refusal before the change, so these runs show that the wait does not disturb a passing check; the hosted Apple Silicon rerun is the confirmation. Receipts are in `/home/tyler/airk-builds/install-settle-ed82cf8ad/receipts` and `~/airk-builds/install-settle-ed82cf8ad/receipts`. The Neo Cargo target was removed after the batch, and both private checkouts, caches and model copies afterwards. The Neo finished with 99,217,336 KiB free and 948 KiB of receipts, and C: with 391,881,564,160 bytes free.

@@ -46,6 +46,10 @@ _TOOL_NAMES_SPEC = importlib.util.spec_from_file_location(
     "airk_tool_names", Path(__file__).resolve().parent / "arbiter-answer-eval" / "tool_names.py")
 tool_names = importlib.util.module_from_spec(_TOOL_NAMES_SPEC)
 _TOOL_NAMES_SPEC.loader.exec_module(tool_names)
+# Fixture waits scale with AIRK_TEST_TIME_SCALE (decision 102); product deadlines do not.
+_TEST_TIME_SPEC = importlib.util.spec_from_file_location("airk_fixture_test_time", Path(__file__).with_name("test_time.py"))
+test_time = importlib.util.module_from_spec(_TEST_TIME_SPEC)
+_TEST_TIME_SPEC.loader.exec_module(test_time)
 
 
 WINDOWS_CLIENT_FIXTURE_CHECK = r"""
@@ -629,6 +633,63 @@ def observe_publication(read, collection, project, deadline):
     raise ObservationTimeout(f"Publication observation deadline exhausted; cause remains unknown: {last}")
 
 
+def unsettled_native_work(rpc):
+    """Accepted work that has not settled, for every registered project.
+
+    Owner management observations only: each project's pending, queued and
+    running jobs, and a watcher whose requested revision is not complete yet.
+    The summary holds job kinds and states, never paths or source text.
+    """
+    unsettled, after, revision = [], None, None
+    while True:
+        page = rpc({"projects": {"after": after, "revision": revision, "limit": 32}})["page"]
+        for entry in page["projects"]:
+            binding = entry["registration"]["binding"]
+            progress = rpc({"progress": {"project": binding}})
+            assert progress["status"] == "progress" and progress["project"] == binding, progress
+            jobs = [job for job in (progress["pending_job"], *progress["queued_jobs"]) if job is not None]
+            sample = progress["observation"]
+            if sample is not None and sample["job"]["state"] in ("pending", "running"):
+                jobs.append(sample["job"])
+            # The pending job is also the head of the queue: count each job once.
+            distinct = {job.get("id", number): job for number, job in enumerate(jobs)}
+            unsettled += [{"kind": job.get("kind"), "state": job.get("state")} for job in distinct.values()]
+            if progress["queue_truncated"] is not False:
+                unsettled.append({"kind": "queue_truncated", "state": None})
+            watch = rpc({"watch": {"project": binding}})
+            assert watch["status"] == "watch" and watch["project"] == binding, watch
+            observed = watch["observation"]
+            if observed["enabled"] is True and observed["completed_revision"] != observed["requested_revision"]:
+                unsettled.append({"kind": "watch", "state": "requested"})
+        after, revision = page["after"], page["revision"]
+        if after is None:
+            return unsettled
+
+
+def wait_native_work_settled(rpc, reason, budget=180):
+    """Wait until no accepted native work is pending, then let the caller act.
+
+    Activation, rollback, retirement, uninstall and Stop take a native
+    checkpoint, and the service refuses it with native_checkpoint_pending
+    while a job it accepted is unfinished. The refusal is correct, so a
+    fixture never issues the operation early, never repeats a refused one and
+    never takes the refusal as success. It observes the documented progress
+    and watch state first, under one scaled fixture deadline.
+    """
+    started = time.monotonic()
+    deadline = started + test_time.scaled_wait(budget)
+    seen = []
+    while True:
+        unsettled = unsettled_native_work(rpc)
+        if not unsettled:
+            return {"before": reason, "waited_seconds": round(time.monotonic() - started, 3), "waited_on": seen}
+        if unsettled not in seen and len(seen) < 16:
+            seen.append(unsettled)
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Accepted native work did not settle before {reason}: {unsettled}")
+        time.sleep(0.1)
+
+
 def runtime_root(directory):
     root = directory.resolve(strict=True)
     if root.parts[-3:] == ("AIRK.app", "Contents", "MacOS"):
@@ -1170,6 +1231,10 @@ class Fixture:
                 actual = self.rpc("health")["observation"]
                 if self.managed_health is not None:
                     self.assert_alive()
+                # A current pair refuses Stop while accepted work is pending.
+                # After a failure the original error stays first: no extra wait.
+                if self.cli is not None and sys.exc_info()[1] is None:
+                    self.settled_before_stop = wait_native_work_settled(self.rpc, "the managed stop")
                 inspection = json.loads(self.service_run("runtime","inspect","--install-dir",self.install).stdout)
                 assert inspection["selection"]["active"] == actual["runtime_sha256"]
                 assert actual["executable_sha256"] == hashlib.sha256(self.binary.read_bytes()).hexdigest()

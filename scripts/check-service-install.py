@@ -353,6 +353,9 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
         if second is not None: second.close()
     if rpc("health")["observation"]["instance"] != health["instance"]:
         raise RuntimeError("HTTP session shutdown disturbed the shared service")
+    # Stop takes a native checkpoint. A current pair waits for the accepted index and watch work first.
+    if cli is not None:
+        proof["settled_before_stop"] = reads.wait_native_work_settled(rpc, "the managed stop"); retain()
     prepared = service("runtime","prepare-client","--install-dir",install)
     if (prepared.get("launcher") is not None or prepared.get("service_lifecycle_changed") is not False
             or not Path(prepared["executable"]).samefile(installed_main)):
@@ -442,6 +445,20 @@ def main():
 
         def run(*arguments, **kwargs):
             return invoke(binary, *selector, "runtime", *arguments, **kwargs)
+
+        def settle(reason):
+            """Wait for accepted native work before an operation that takes a native checkpoint."""
+            if cli is None:
+                return  # A pre-split payload has no accepted-work checkpoint in this fixture.
+            def rpc(method):
+                response = clients.metadata_rpc(
+                    lambda exact, _deadline: user("service", "rpc", "--runtime-dir", control, "--stdin", input=exact), method)
+                if response.get("status") in ("failure", "incompatible"):
+                    raise RuntimeError("Owned installation metadata request refused: " + json.dumps(response))
+                return response
+            report = clients.wait_native_work_settled(rpc, reason)
+            print(f"Accepted native work settled before {reason} after {report['waited_seconds']} s"
+                  + (f"; waited on {report['waited_on']}" if report["waited_on"] else ""), flush=True)
 
         def stage(source, approved):
             return run("stage", "--source", source, "--install-dir", install,
@@ -602,12 +619,14 @@ def main():
             next_identity = sha256(manifest_path)
             stage(next_payload, next_identity)
             print("Checking exact-payload upgrade and rollback...", flush=True)
+            settle("the upgrade activation")
             second = run("activate", "--install-dir", install, "--runtime-sha256", next_identity)
             if second != {"schema": 1, "active": next_identity, "previous": identity}:
                 raise RuntimeError("Upgrade did not preserve a verified rollback selection")
             next_health = run("ensure", "--install-dir", install)
             if next_health["runtime_sha256"] != next_identity or next_health["instance"] == health["instance"]:
                 raise RuntimeError("Upgrade reused the preceding service instead of draining it")
+            settle("the rollback")
             restored = run("rollback", "--install-dir", install)
             if restored["active"] != identity or restored["previous"] != next_identity:
                 raise RuntimeError("Rollback did not restore the preceding verified payload")
@@ -630,6 +649,7 @@ def main():
                 raise RuntimeError("Deferred retirement did not restore selected service health")
             run("activate", "--install-dir", install, "--runtime-sha256", next_identity, rejected=True)
             unknown_previous.unlink()
+            settle("the previous runtime retirement")
             retired = run("retire-previous", "--install-dir", install, "--expected-active", identity)
             if retired.get("active") != identity or retired.get("retired_previous") != next_identity:
                 raise RuntimeError("Retirement receipt lost the exact selected/previous identities")
@@ -645,6 +665,7 @@ def main():
             foreign = install / "runtimes" / next_identity / "unrecognized.md"
             foreign.write_text("Original unknown file fixture.\n", encoding="utf-8")
             print("Checking resumable owned uninstall...", flush=True)
+            settle("the uninstall")
             removal = run("uninstall", "--install-dir", install)
             if removal.get("uninstalled") or next_identity not in removal.get("deferred_runtimes", []):
                 raise RuntimeError("Uninstall failed to preserve an unknown payload file")

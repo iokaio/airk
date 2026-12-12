@@ -43,6 +43,7 @@ SUPPORT_FILES = {
     "scripts/model-policy.py": "tools/model-policy.py",
     "fixtures/models/model-policy.json": "fixtures/models/model-policy.json",
     "scripts/http_fixture.py": "tools/http_fixture.py",
+    "scripts/test_time.py": "tools/test_time.py",
     "scripts/owned-runtime-processes.py": "tools/owned-runtime-processes.py",
     "crates/airk-retrieval/src/model_catalog.json": "crates/airk-retrieval/src/model_catalog.json",
     "examples/local_http_client.py": "examples/local_http_client.py",
