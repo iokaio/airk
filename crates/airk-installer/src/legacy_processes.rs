@@ -231,7 +231,7 @@ fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
     }
     pids.truncate(bytes as usize / 4);
     let user = crate::local_ipc::current_user()?;
-    for pid in pids.into_iter().filter(|pid| *pid != 0) {
+    for pid in pids.into_iter().filter(|pid| !windows_kernel_pid(*pid)) {
         result.scanned += 1;
         // SAFETY: read-only query rights; no terminate/suspend/write capability.
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
@@ -290,6 +290,14 @@ fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
         }
     }
     Ok(result)
+}
+
+/// The System Idle Process (PID 0) and the kernel System process (PID 4) have
+/// fixed IDs on every supported Windows version and never run a user image. An
+/// elevated token can open PID 4, but its image query fails (Win32 error 31).
+#[cfg(any(windows, test))]
+fn windows_kernel_pid(pid: u32) -> bool {
+    matches!(pid, 0 | 4)
 }
 
 /// An open process with an unreadable image stays a candidate unless its
@@ -528,6 +536,14 @@ mod tests {
         assert!(!still_running(Some(1)));
         assert!(still_running(Some(259)), "STILL_ACTIVE");
         assert!(still_running(None), "unknown exit state stays a miss");
+    }
+    #[test]
+    fn only_the_idle_and_kernel_system_pids_are_skipped() {
+        assert!(windows_kernel_pid(0), "System Idle Process");
+        assert!(windows_kernel_pid(4), "kernel System process");
+        for pid in [1, 2, 3, 5, 8, 400, 4004] {
+            assert!(!windows_kernel_pid(pid), "pid {pid} stays audited");
+        }
     }
     #[test]
     fn unreadable_windows_image_requires_exit_or_a_different_primary_token_user() {

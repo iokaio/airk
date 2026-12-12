@@ -59,3 +59,5 @@ query. The original CLI same-build replacement identity and all preservation,
 cleanup and reactivation assertions must run unchanged on Mac after source
 review and scoped Clippy. Its historical unobserved PID/errno was not captured,
 so that failure's exact cause remains unknown even if the new controls pass.
+
+- On Windows the audit skips only the System Idle Process (PID 0) and the kernel System process (PID 4). Both have fixed IDs and never run a user image. An elevated token can open PID 4, but its image query fails with Win32 error 31, which would otherwise count as an unobserved candidate (hosted CI run 48960041219, 12 December 2026).
