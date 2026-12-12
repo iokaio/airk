@@ -796,6 +796,10 @@ fn body(reply: Value) -> Result<Value> {
 }
 
 #[test]
+#[cfg_attr(
+    all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))),
+    ignore = "Windows needs the debug test-i4-fixture build; Linux and macOS CI run this"
+)]
 fn publication_retries_keep_exact_cursor_revision_and_retained_bytes() -> Result<()> {
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;

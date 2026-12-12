@@ -13415,7 +13415,9 @@ Identity: the checked Windows shell verified TYAI\tdotn, with user SID and defau
 Repository id `1418150478` is `iokaio/airk` (public). The images came from `GET /orgs/iokaio/actions/hosted-runners/images/github-owned`:
 
 - `2295` is "Ubuntu 24.04", the image behind the `ubuntu-24.04` label. The API also offers "Ubuntu Latest (24.04)" (`2306`), which would later move to a newer release.
-- `2307` is "Windows Latest (2025)", the Windows Server 2025 image with Visual Studio 2022 behind the `windows-2025` label. The API offers no fixed "Windows Server 2025" entry. The only other 2025 image is "Windows Server 2025 with VS2026" (`4021`), which would change the compiler. When GitHub moves "Latest" past 2025, this runner's image needs a decision.
+- `2307` is "Windows Latest (2025)". The API offers no fixed "Windows Server 2025" entry; the only other 2025 image is "Windows Server 2025 with VS2026" (`4021`). When GitHub moves "Latest" past 2025, this runner's image needs a decision.
+
+Correction after the first hosted run: the standard `windows-2025` label and `airk-windows-8` both reported runner image `windows-2025-vs2026`, version `20261207.335.1` (standard job in run 48932593624, new runner in run 48935009874). Image `2307` therefore matches the current `windows-2025` label exactly, and that label already carries Visual Studio 2026. As committed in `d86e18cef`, this entry called `2307` a Visual Studio 2022 image and said `4021` would change the compiler; that was an assumption and it was wrong.
 
 **Verification** (read-only calls after creation):
 
@@ -13490,3 +13492,66 @@ The 1.8.233 inventory has 66 passes, 22 failures or unresolved cases, 33 not rea
 Default owner reinstall exited 7 in 31.560 seconds before placement. The planner classified the kept data, state and logs as nonempty and unowned. The matching owner Keep operation `24c365feba1ec8d87bfc5ddd833df2ce` remained in setup history. The current settled authority was the final disposable removal `b8cc3f762249d00ec708f0c20bc27115`. Candidate `Owner::kept_removal` checked only the active record. The default service slot, kept roots and setup history remain in this reproduction state for the archive-adoption fix. All 57 owner files matched again after the refusal, totalling 231,859,759 bytes. The authorized VS Code install succeeded and the owner inventory records `iokaio.airk@1.8.233`. Munarium stayed at `9306838d3c6b50b84d5a0ff15576e4148b140ff0` with its pre-existing untracked `matrix/`.
 
 Windows checks ran as interactive `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`, with the same default token owner. AIRK MCP tools were unavailable in the worker. Disk observations stayed above the 100 GiB C: and 200 GiB D: floors. The report preserves the exact exit-7 refusal, setup-history filenames and active authority identity. Self-review checked the receipts, per-case inventory and retained-file evidence.
+### 12 December 2026 (UTC) — First hosted run on the AIRK runners
+
+The coordinator approved `d86e18cef`, pushed it to `feat/workbench2` and closed PR #84, so CI on this branch now starts only by manual dispatch. Run [48935009874](https://github.com/iokaio/airk/actions/runs/48935009874) is a `workflow_dispatch` run on `d86e18cef`; a manual plan includes all four native rows. This entry records the run up to 05:48 UTC, while the Linux and Intel native builds were still running.
+
+**Runner placement, observed from the job records.**
+
+| Job | Runner | Runner group |
+| --- | --- | --- |
+| `container` | `airk-linux-8` | `airk-ci` |
+| Native build, Linux | `airk-linux-8` | `airk-ci` |
+| Native build, Windows | `airk-windows-8` | `airk-ci` |
+| Native build, Apple Silicon | `macos-15-xlarge` | GitHub Actions |
+| Native build, macOS Intel | `macos-15-intel` | GitHub Actions |
+| plan, quick, extension, four contracts jobs | `ubuntu-24.04`, `windows-2025`, `macos-15`, `macos-15-intel` | GitHub Actions |
+
+The `runner.os` conditions selected as intended: Linux ran its private-path step and the workspace Clippy, test compile and release build, and skipped the focused steps; Windows and macOS ran the focused steps.
+
+**Passed:** plan (23 s), quick (67 s, including actionlint with the new label list and the planner tests), extension (49 s), and the contracts jobs on Linux (1 min 54 s), Apple Silicon (2 min 53 s), Windows (4 min 36 s) and Intel (6 min 14 s).
+
+**Failed.** None of the failures below is caused by the new runners. The evidence is given after the table.
+
+| Job, runner, duration | Step | Result | Class and owner |
+| --- | --- | --- | --- |
+| Native build, Windows, `airk-windows-8`, 12 min 10 s | Native platform ownership and retrieval regressions | 157 run, 88 passed, 69 failed, 4 skipped | Three classes below |
+| `container`, `airk-linux-8`, 20 min 31 s (image build 19 min 33 s) | One-container collection smoke test | `AssertionError: Container read failed without typed rejection` at `check-container.py:679`, after both collections were indexed | Product or test; routed by the coordinator to a Codex seat |
+| Native build, Apple Silicon, `macos-15-xlarge`, 17 min 42 s | Extracted native component regressions | 2,242 run, 1,872 passed, 370 failed, 26 skipped | Product or test; routed to a Codex seat on `fix/macos-extracted-regressions` |
+
+Windows failure classes:
+
+- **64 `combined_reads` tests:** "fixture temporary area must be in native Windows Temp or the checkout's -source-scratch sibling". The fixture requires the temporary directory under `%LOCALAPPDATA%\Temp` or the checkout's `-source-scratch` sibling; `scripts/ci-windows-test-paths.ps1` sets it to `%LOCALAPPDATA%\airk-test`. Past that rule, the same tests start an owned service, which on Windows needs the debug `test-i4-fixture` build (`combined_reads.rs`, `launch_root`). The 25 `combined_reads` tests that passed start no service.
+- **3 tests that need the I4 fixture:** `legacy_native` `explicit_old_derived_cleanup_uses_actual_cli_and_keeps_originals_and_settings` and `legacy_review_never_executes_the_selected_old_binary_or_creates_project_state`, and `native_read_retry` `publication_retries_keep_exact_cursor_revision_and_retained_bytes`. Each panicked with "owned service fixture refused: owned HTTP service requires a debug test-i4-fixture build".
+- **2 tests with "managed file has a foreign owner":** `airk-cli` `runtime_commands::connection_observation_tests::source_scope_preserves_pending_stop_and_activation_without_election` and `native_worker_storage` `native_worker_untouched_storage_drains_accepted_verify_and_reopens`. The hosted account is the built-in Administrator. The worker's inference, not an observation: files it creates are owned by the Administrators group, which `file_owned_by_current_user` refuses. Routed by the coordinator to a Codex seat.
+
+The Apple Silicon failures are mostly `Option::unwrap()` on `None` in `airk-service` agent-hook tests (248), "Not a directory (os error 20)" (70) and "redirected legacy ancestor" or "redirected runtime directory" (18). The step before it, the focused platform regressions, passed there: 178 passed, 5 skipped.
+
+**Why the runners are not the cause.** The standard `windows-2025` job for `0e0daca1d` (run 48932593624, cancelled early) and the `airk-windows-8` job report the same image (`windows-2025-vs2026`, version `20261207.335.1`), the same account SID and the same temporary directory. Only the workspace drive differs, `D:\a\airk\airk` against `C:\a\airk\airk`, and none of the Windows errors involves it. The Apple Silicon job and the standard `macos-15` job at `6e4fc9567` report the same image (`macos-15-arm64`, version `20261207.0585.1`). The container smoke step also failed on the standard runner at `6e4fc9567`. Limit of this evidence: no standard-runner job has reached the failing Windows or macOS step on recent source, so the comparison rests on identical images and on what the errors depend on, not on a paired run.
+
+**Decision for the Windows I4 tests (coordinator, option B).** Hosted Windows CI runs only the tests whose fixture its build provides.
+
+- `ci.yml` leaves `combined_reads` out on Windows, next to `pdf_worker`, for the same stated reason.
+- The three tests above carry `cfg_attr(all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))), ignore = "…")`. The predicate is the exact complement of the fixture's own gate in `crates/airk-cli/tests/common/mod.rs`. The tests still compile everywhere, and a Windows build with the fixture runs them.
+- The Windows scratch directory stays at `%LOCALAPPDATA%\airk-test`. With `combined_reads` left out, no hosted Windows test consumes the native-Temp rule, and moving the scratch would add an unobserved ancestor to every other fixture's ancestry check.
+- Where each test still runs in CI: on macOS in the focused step, where this run passed all three tests and `combined_reads` 92 of 92 on Apple Silicon, and on Linux in the workspace run. Windows coverage is the full local suite with the I4 companions.
+- A new planner test pins the selection, the Linux workspace command and the three attributes. The workflow comment, the CI guide and [the known-issues list](../../roadmap/ui-known-issues.md) record it.
+
+**Deferred after 1.9 (option A):** build the I4 fixture on the hosted Windows runner. It needs debug `airk.exe` and `i4_console.exe` companions, the fixture environment and a Python with pywin32, and it has never run under the hosted Administrator account. The worker could not bound the number of CI rounds, so it does not hold the 1.9 run.
+
+**Local checks for this change.** No Rust was built; the attributes change no compiled code, and the hosted jobs compile them.
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all --check` | Passed |
+| `python scripts/release-version.py check` | Passed, 1.9.0 |
+| `pwsh -NoProfile -File scripts/check-repo.ps1` | Passed for 6,605 public files |
+| `python scripts/dev/boundary_check.py` | Passed |
+| `python scripts/dev/d6_archive_docs.py --check` | 0 problems |
+| `git diff --check` | Clean |
+| actionlint 1.7.12, as the quick job runs it | 9 workflow files, 0 errors |
+| `test_ci_plan.py` | 25 passed (one new test) |
+| `test_skip_inventory.py` | 3 passed |
+| The 16 other script test files that read a workflow or the planner | 230 run, 225 passed, 5 skipped, 0 failed |
+
+Evidence limit: the conditional `ignore` has not been compiled or run on Windows. The next hosted Windows job shows whether the three tests are reported as skipped and whether the focused step passes without `combined_reads`; the two ownership failures in that step are a separate fix.

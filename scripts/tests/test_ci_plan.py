@@ -347,7 +347,46 @@ class PlanTests(unittest.TestCase):
                 "Run documentation tests": workspace}.items():
             with self.subTest(step=name):
                 self.assertEqual(conditions.get(name), condition)
-        self.assertIn("${{ runner.os != 'Windows' && '--test pdf_worker' || '' }}", build)
+
+    def test_windows_ci_runs_only_tests_whose_fixture_its_build_provides(self):
+        # On Windows an owned service needs the private I4 installed pair, a debug
+        # test-i4-fixture build that hosted CI does not produce. Windows therefore leaves out
+        # the pdf_worker and combined_reads binaries, and three named tests are ignored in a
+        # Windows build without the fixture. Every one still runs in CI: on macOS in this
+        # focused step and on Linux in the workspace run. Reviewed literals throughout.
+        root = Path(__file__).parents[2]
+        workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        build = workflow.split("\n  native-build:\n", 1)[1].split("\n  native:\n", 1)[0]
+        regression = next(line for line in build.splitlines() if "--name platform-regressions --" in line)
+        self.assertIn(" --lib --test native_read_retry --test legacy_native "
+                      "${{ runner.os != 'Windows' && '--test pdf_worker --test combined_reads' || '' }} "
+                      "--test unix_guardian --test native_worker_storage --locked ", regression)
+        for binary in ("pdf_worker", "combined_reads", "native_read_retry", "legacy_native",
+                       "unix_guardian", "native_worker_storage"):
+            self.assertEqual(regression.count(f"--test {binary}"), 1, binary)
+        self.assertEqual(regression.count("runner.os"), 1, "one Windows-only omission, nothing else")
+        # Linux covers the same binaries through the complete workspace selection.
+        self.assertIn("cargo nextest run --profile ci --workspace --all-features --locked --target ${{ matrix.target }} "
+                      "${{ inputs.qualification && '--ignore-default-filter' || '' }}", build)
+        # The fixture's own gate, and its exact complement on each test that needs it.
+        common = (root / "crates/airk-cli/tests/common/mod.rs").read_text(encoding="utf-8")
+        self.assertIn('    #[cfg(not(all(debug_assertions, feature = "test-i4-fixture")))]\n    {\n'
+                      '        let _ = owner;\n'
+                      '        anyhow::bail!("owned HTTP service requires a debug test-i4-fixture build")\n', common)
+        attribute = ('#[test]\n#[cfg_attr(\n'
+                     '    all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))),\n'
+                     '    ignore = "Windows needs the debug test-i4-fixture build; Linux and macOS CI run this"\n'
+                     ')]\nfn ')
+        expected = {
+            "legacy_native.rs": ["explicit_old_derived_cleanup_uses_actual_cli_and_keeps_originals_and_settings",
+                                 "legacy_review_never_executes_the_selected_old_binary_or_creates_project_state"],
+            "native_read_retry.rs": ["publication_retries_keep_exact_cursor_revision_and_retained_bytes"],
+        }
+        for name, tests in expected.items():
+            source = (root / "crates/airk-cli/tests" / name).read_text(encoding="utf-8")
+            with self.subTest(source=name):
+                self.assertEqual([part.split("(", 1)[0] for part in source.split(attribute)[1:]], tests)
+                self.assertEqual(source.count("cfg_attr("), len(tests), "no other conditional ignore")
 
     def test_dependency_toolchain_and_ci_changes_rebuild_every_target_on_main(self):
         for paths in ([], ["Cargo.lock"], ["crates/airk-core/Cargo.toml"], ["rust-toolchain.toml"], [".cargo/config.toml"],
