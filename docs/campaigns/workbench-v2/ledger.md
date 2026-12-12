@@ -13323,7 +13323,7 @@ The fetcher verified six publisher files at MiniLM revision `10dbd2f06a8baf40ad2
 
 The split runtime builder used Rust 1.100.1, 16 offline Cargo jobs, incremental compilation disabled and `artifacts/windows-1.8.233/cargo-target`. Elapsed time through runtime staging was 1,508.20 seconds. The native input seal covered 2656 files at SHA-256 `b752b138839820be10ea0264e9c487ea1f289fec777b4dca024250be12768699`. The receipt retains both Cargo timing reports and exact commands. The clean extension build passed 113 tests with one skipped. Admin passed 39 tests, including the browser check for a single appearance switch in the title bar. Six native package controls, 57 execution guard controls, the generated contract check, repository and whitespace checks passed. The publisher fetch tests passed 11 checks with one Windows symlink control skipped.
 
-The built service's `airksvc --verify-model-smoke` returned `candle-cpu`, Candle 0.11.1, 384 dimensions, `repeat_equal: true` and a finite gte logit of `3.26459670066833`. Both signed pairs bind the same smoke and the same sealed Admin inventory. All three manifest-listed Admin assets matched byte for byte inside both signed service images. The Admin manifest SHA-256 is `6393281e92053be029ee1aa80af071899fe5961cd425c7da728c3c243927354e`, inventory `a9d3e092009a622b9bad3518f0eac214a569652d1ed997607d75433952aeca32` and bundle `e891752bf7d706a7e8a290fd8c6bfb93aea2aad4e9f05d6adc0646021325c1d6`.
+The built service's `airksvc --verify-model-smoke` returned `candle-cpu`, Candle 0.11.1, 384 dimensions, `repeat_equal: true` and a finite gte logit of `3.264596700668335`. Both signed pairs bind the same smoke and the same sealed Admin inventory. All three manifest-listed Admin assets matched byte for byte inside both signed service images. The Admin manifest SHA-256 is `6393281e92053be029ee1aa80af071899fe5961cd425c7da728c3c243927354e`, inventory `a9d3e092009a622b9bad3518f0eac214a569652d1ed997607d75433952aeca32` and bundle `e891752bf7d706a7e8a290fd8c6bfb93aea2aad4e9f05d6adc0646021325c1d6`.
 
 Inno 6.7.1 compiled and signed the installer in 206.19 seconds including package checks. SignTool and Windows Authenticode verified seven timestamped C10 signatures. All seven product versions read 1.8.233 after trimming Inno padding, and the five native images also expose file version 1.8.233 and numeric file and product versions 1.8.233.0. Both schema-4 pair records bind the signed images to the Admin inventory.
 
@@ -13356,3 +13356,44 @@ The effective account, token default owner and interactive Explorer owner were `
 The Cargo writers exited and the candidate incremental cache was cleared.
 
 Installed suite execution remains pending.
+
+### 11 December 2026 — Windows 1.8.233 Cargo profile comparison
+
+Both Windows x64 packages identify commit `511743008969c8cbb8bd86859329e0ef781d7663`, source seal `b752b138839820be10ea0264e9c487ea1f289fec777b4dca024250be12768699` and the same model files, Admin assets and VSIX. Each used Rust 1.100.1, 16 offline Cargo jobs, incremental compilation disabled and a fresh target. The release profile uses one codegen unit and release-local uses 16. This build is a profile experiment. The release candidate is the entry above.
+
+| Measurement | release | release-local |
+| --- | ---: | ---: |
+| airksvc Cargo wall time (s) | 1,038.4 | 443.6 |
+| airk Cargo wall time (s) | 444.9 | 155.5 |
+| Total Cargo wall time (s) | 1,483.3 | 599.1 |
+| airksvc.exe before signing (bytes) | 612,072,960 | 617,359,872 |
+| airk.exe before signing (bytes) | 26,379,776 | 25,418,752 |
+| C10-signed installer (bytes) | 348,947,688 | 347,715,360 |
+| Portable ZIP (bytes) | 382,275,495 | 382,277,354 |
+| Model smoke wall times (s) | 1.061, 1.030, 1.054 | 0.976, 0.964, 0.971 |
+| Smoke engine | `candle-cpu` | `candle-cpu` |
+| Smoke dimensions | 384 | 384 |
+| Smoke repeat_equal | `true` | `true` |
+| Smoke gte logit | 3.264596700668335 | 3.264596700668335 |
+
+| Cargo invocation | Five longest units in order, seconds |
+| --- | --- |
+| `release` `airksvc` | `airk-cli airksvc "bin"` 508.53, `airk-service` 374.63, `airk-store` 192.41, `airk-core` 143.10, `airk-frontend` 136.46 |
+| `release` `airk` | `airkctl` 246.77, `airkctl airk "bin"` 152.19, `airk-core` 130.14, `airk-ipc` 16.22, `windows-sys` 6.67 |
+| `release-local` `airksvc` | `airk-cli airksvc "bin"` 233.26, `airk-service` 71.02, `airk-core` 55.15, `airk-store` 54.51, `airk-cli` 46.74 |
+| `release-local` `airk` | `airkctl` 58.24, `airkctl airk "bin"` 50.92, `airk-core` 46.20, `airk-ipc` 24.41, `windows-sys` 6.63 |
+
+All six smoke invocations emitted the same gte float32 logit bits `0x4050EF27`. MiniLM was repeatable within each process. Cross-profile MiniLM equality is unobserved because the frozen smoke exports no vector values.
+
+| Experiment artifact | Workspace path | SHA-256 |
+| --- | --- | --- |
+| C10-signed Inno installer | `artifacts/local-service-installer/20261211-205102/airk-service-1.8.233-x86_64-pc-windows-msvc-installer.exe` | `5309bc17262bd768ff4970a917d705e0d9e97410613f8a8807be0b56021db046` |
+| Portable Windows ZIP | `artifacts/windows-1.8.233-release-local/portable/publish/airk-1.8.233-x86_64-pc-windows-msvc-portable.zip` | `97e95db6092d1083d2d12fc99e275abee65dc2f8f9e0ba5d944814f7ab43be4c` |
+
+The installer copy at `D:\airkinstallers\experiments\1.8.233-release-local\airk-service-1.8.233-x86_64-pc-windows-msvc-installer.exe` matched the verified installer size and SHA-256.
+
+The comparison receipt `artifacts/windows-1.8.233-release-local/comparison-receipt.json` has SHA-256 `e243abd1ae37bb3bb45ce91b99ca7ed191bf4eb380aa9bc15321b6ed1c34beb1`. It binds the commands, Cargo timings and target paths, all six smoke samples, signature and package checks, and the copy readback.
+
+The experiment Cargo writers exited and the target was removed, reclaiming 6,590,410,668 logical bytes. Both timing reports remain in the experiment receipt directory.
+
+Minimum sampled free bytes were 501,128,040,448 on C: and 1,939,942,678,528 on D:. Both stayed above their 100 GiB and 200 GiB floors.
