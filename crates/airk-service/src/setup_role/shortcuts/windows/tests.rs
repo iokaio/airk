@@ -15,7 +15,7 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let temporary = tempfile::tempdir().unwrap();
+        let temporary = airk_host::test_support::tempdir().unwrap();
         let home = temporary.path().to_owned();
         let path = home.join("program");
         endpoint::prepare_root(&path).unwrap();
@@ -205,7 +205,7 @@ fn windows_alias_checks_selection_names_and_installation_boundaries() {
 
 #[test]
 fn windows_alias_probe_allows_absent_bin_without_creating_it() {
-    let temporary = tempfile::tempdir().unwrap();
+    let temporary = airk_host::test_support::tempdir().unwrap();
     let home = temporary.path();
     let path = home.join("program");
     endpoint::prepare_root(&path).unwrap();
@@ -279,7 +279,7 @@ fn windows_alias_cmd_forwards_quoted_arguments_stdio_exit_and_literal_target_pat
         prefix.join("Lib/encodings/__init__.py").is_file(),
         "Python fixture stdlib missing"
     );
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let home = temporary.path();
     let path = home.join("program %NAME% ! & 雪 space");
     endpoint::prepare_root(&path)?;

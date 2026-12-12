@@ -51,7 +51,7 @@ fn count(text: &str) -> u32 {
 }
 
 fn run_with(text: &str, observed: &[Observation], cancel: &AtomicBool) -> Option<Option<String>> {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), DOC, text);
     let budget = ScanBudget::new(StopToken::new(cancel, None), SCAN_LIMITS);
     prepare(root.path(), DOC, observed, STYLE, &budget)
@@ -280,7 +280,7 @@ fn unusable_evidence_falls_through_to_the_ordinary_path() {
     };
     assert!(run_with(SYNC, &[stale], &cancel).is_none());
     assert!(run_with(SYNC, &[lines(SYNC, 1, 10)], &AtomicBool::new(true)).is_none());
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     let budget = ScanBudget::new(StopToken::new(&cancel, None), SCAN_LIMITS);
     assert!(prepare(root.path(), DOC, &[lines(SYNC, 1, 10)], STYLE, &budget).is_none());
 }

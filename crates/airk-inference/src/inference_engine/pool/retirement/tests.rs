@@ -69,7 +69,7 @@ fn request(
 
 #[test]
 fn native_compute_context_is_exact_and_cleared_after_failed_and_successful_calls() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (grant, location, model) = fixture(root.path(), "compute-context", "shared")?;
     let session = Incarnation::from_bytes([5; 16]);
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -122,7 +122,7 @@ fn native_compute_context_is_exact_and_cleared_after_failed_and_successful_calls
 
 #[test]
 fn revocation_during_model_selection_never_starts_native_inference() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (grant, location, model) = fixture(root.path(), "selection-race", "shared")?;
     let session = Incarnation::from_bytes([8; 16]);
     let mut engine = Engine::new(root.path())?;
@@ -160,7 +160,7 @@ fn revocation_during_model_selection_never_starts_native_inference() -> Result<(
 #[test]
 fn actual_engine_barrier_waits_for_inflight_compute_and_cancels_expired_auth_waiters() -> Result<()>
 {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (first, location, model) = fixture(root.path(), "drain-first", "shared")?;
     let (mut sibling, other, other_model) = fixture(root.path(), "drain-sibling", "shared")?;
     sibling.token = Sha256Digest::from_bytes([4; 32]);
@@ -277,7 +277,7 @@ fn actual_engine_barrier_waits_for_inflight_compute_and_cancels_expired_auth_wai
 #[test]
 fn full_engine_queue_keeps_pending_ticket_and_old_waiters_stay_revoked_after_forget() -> Result<()>
 {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (first, _, _) = fixture(root.path(), "full-queue", "unused")?;
     let authority = (first.service, first.pool);
     let mut grants = BTreeMap::new();
@@ -358,7 +358,7 @@ fn full_engine_queue_keeps_pending_ticket_and_old_waiters_stay_revoked_after_for
 
 #[test]
 fn drain_membership_bounds_and_foreign_full_identity_or_generation_refuse() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (template, _, _) = fixture(root.path(), "bounds", "unused")?;
     let authority = (template.service, template.pool);
     let mut grants = BTreeMap::new();

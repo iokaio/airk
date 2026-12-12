@@ -253,7 +253,7 @@ mod tests {
     use super::*;
     #[test]
     fn source_bearing_drafts_cannot_bypass_the_native_preparation_owner() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::test_support::tempdir()?;
         let sample = directory.path().join("never-open.json");
         for draft in [
             Draft::Calibrate {
@@ -295,7 +295,7 @@ mod tests {
     }
     #[test]
     fn usage_import_preparation_rejects_bytes_changed_after_the_reviewed_preview() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::test_support::tempdir()?;
         let sample = directory.path().join("measurement.json");
         std::fs::write(&sample, b"{\"original\":true}")?;
         let expected = input(&sample, 65_536)?.sha256;

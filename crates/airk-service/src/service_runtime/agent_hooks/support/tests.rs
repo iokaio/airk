@@ -36,7 +36,7 @@ fn put(root: &Path, path: &str, text: &str) {
 }
 
 fn worktree() -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     for (path, text) in [
         (GUIDE, GUIDE_SOURCE),
         (README, README_SOURCE),

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 #[test]
 fn predecessor_exclusion_is_exact_and_cannot_be_used_as_helper_reap() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("control");
     crate::local_ipc::prepare_root(&root)?;
     let current = Incarnation::from_bytes([1; 16]);

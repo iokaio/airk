@@ -114,7 +114,7 @@ fn put(root: &Path, path: &str, text: &str) {
 }
 
 fn worktree() -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), SETTINGS, SETTINGS_SOURCE);
     put(root.path(), LIMITS, LIMITS_SOURCE);
     put(root.path(), OS, OS_SOURCE);
@@ -330,7 +330,7 @@ fn retry(root: &Path, source: &str) -> Option<String> {
 // Item 2: only a standard Duration constructor is judged, after the argument's conversion.
 #[test]
 fn duration_constructors_need_the_standard_type() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let wrong = retry_source(
         "use std::process::Command;",
         "std::time::Duration::from_secs(child.delay_ms)",
@@ -379,7 +379,7 @@ fn duration_constructors_need_the_standard_type() {
 // Item 2: an accessor on an unresolved receiver is not a standard Duration conversion.
 #[test]
 fn duration_accessors_need_a_resolved_standard_field() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let source = retry_source(
         "use std::process::Command;",
         "std::time::Duration::from_millis(child.delay_ms)",
@@ -933,7 +933,7 @@ impl ChildArgs {
 "##;
 
 fn sweep_limits(source: &str, first: u32, last: u32) -> Option<String> {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     put(tree.path(), SETTINGS, SWEEP_SETTINGS);
     put(tree.path(), LIMITS, source);
     run(
@@ -1010,7 +1010,7 @@ fn sweep_destructure_local_is_silent() {
 
 #[test]
 fn sweep_duration_aliases_and_shadowing_do_not_supply_standard_units() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     for (header, expression) in [
         (
             "use std::time::{Duration as StdDuration};",

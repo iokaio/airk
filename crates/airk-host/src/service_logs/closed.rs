@@ -130,7 +130,7 @@ mod tests {
             Some(base) => tempfile::Builder::new()
                 .prefix("airk-closed-logs-")
                 .tempdir_in(base)?,
-            None => tempfile::tempdir()?,
+            None => crate::test_support::tempdir()?,
         };
         let root = owner.path().join("private-control");
         crate::local_ipc::prepare_root(&root)?;

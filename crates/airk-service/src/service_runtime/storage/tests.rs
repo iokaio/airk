@@ -9,7 +9,7 @@ fn fixture() -> Result<(tempfile::TempDir, Locations)> {
         Some(base) => tempfile::Builder::new()
             .prefix("airk-storage-")
             .tempdir_in(base)?,
-        None => tempfile::tempdir()?,
+        None => airk_host::test_support::tempdir()?,
     };
     let at = |name: &str| base.path().join(name).to_str().unwrap().to_owned();
     let locations = Locations {

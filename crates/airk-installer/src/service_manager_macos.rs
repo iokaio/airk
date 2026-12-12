@@ -373,7 +373,7 @@ mod tests {
     use super::*;
     #[test]
     fn mac_login_receipt_rejects_cross_root_channel_target_and_changed_metadata() -> Result<()> {
-        let fixture = tempfile::tempdir()?;
+        let fixture = airk_host::test_support::tempdir()?;
         let root = fixture.path().canonicalize()?;
         let owner = Owner {
             version: 1,

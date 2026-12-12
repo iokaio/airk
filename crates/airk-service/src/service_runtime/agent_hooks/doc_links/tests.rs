@@ -19,7 +19,7 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn tree() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = airk_host::test_support::tempdir().unwrap();
     write(dir.path(), SOURCE, LANDING);
     write(dir.path(), TARGET, CLIENT);
     dir

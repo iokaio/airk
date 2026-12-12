@@ -281,7 +281,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn native_open_locator_is_captured_only_in_private_failure_detail() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = crate::test_support::tempdir()?;
         let missing = owner
             .path()
             .canonicalize()?
@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn client_errors_share_retention_with_a_live_job_error_writer_and_require_no_job() -> Result<()>
     {
-        let owner = tempfile::tempdir()?;
+        let owner = crate::test_support::tempdir()?;
         let root = owner.path().join("control");
         crate::local_ipc::prepare_root(&root)?;
         let mut job_writer = Sink::named(&root, DIRECTORY, OWNER, RECORD_BYTES)?;
@@ -333,7 +333,7 @@ mod tests {
     }
     #[test]
     fn a_coded_read_failure_keeps_its_full_chain_in_the_raw_log() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = crate::test_support::tempdir()?;
         let root = owner.path().join("control");
         crate::local_ipc::prepare_root(&root)?;
         let error = anyhow::anyhow!("member returned evidence outside its selected source scope")
@@ -356,7 +356,7 @@ mod tests {
     }
     #[test]
     fn raw_failure_survives_while_summary_stays_content_free() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = crate::test_support::tempdir()?;
         let root = owner.path().join("private-control");
         crate::local_ipc::prepare_root(&root)?;
         let instance = Incarnation::from_bytes([1; 16]);
@@ -400,7 +400,7 @@ mod tests {
         let detail = FailureDetail::capture(&anyhow::anyhow!("é".repeat(DETAIL_BYTES)));
         assert!(detail.truncated);
         assert!(detail.chain.len() <= DETAIL_BYTES);
-        let root = tempfile::tempdir()?;
+        let root = crate::test_support::tempdir()?;
         assert!(export(root.path())?.is_empty());
         assert!(!root.path().join(DIRECTORY).exists());
         Ok(())

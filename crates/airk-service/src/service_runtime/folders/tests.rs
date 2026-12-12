@@ -12,7 +12,7 @@ fn found(name: &str, hidden: bool) -> Found {
 
 #[test]
 fn retained_edit_folders_refuse_direct_listing_without_exposing_breadcrumbs() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = PathBuf::from(shown(&owner.path().canonicalize()?));
     let archive = base.join(".AiRk/agent-edits/v1/private-transaction");
     std::fs::create_dir_all(&archive)?;
@@ -36,7 +36,7 @@ fn retained_edit_folders_refuse_direct_listing_without_exposing_breadcrumbs() ->
 
 #[test]
 fn retained_edit_children_do_not_enter_folder_pages_or_continuations() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = PathBuf::from(shown(&owner.path().canonicalize()?)).join(".airk");
     std::fs::create_dir_all(base.join("agent-edits/v1/private-transaction"))?;
     std::fs::create_dir(base.join("cache"))?;
@@ -229,7 +229,7 @@ fn the_starting_list_offers_drives_home_and_the_data_location() {
 
 #[test]
 fn a_folder_lists_folders_only_and_reports_its_place() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let base = root.path().canonicalize()?;
     let base = PathBuf::from(shown(&base));
     for name in ["alpha", "Beta", ".hidden"] {
@@ -254,7 +254,7 @@ fn a_folder_lists_folders_only_and_reports_its_place() -> Result<()> {
 
 #[test]
 fn missing_files_and_relative_paths_answer_their_codes() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let base = root.path().canonicalize()?;
     std::fs::write(base.join("file.txt"), "x")?;
     let marks = Marks::default();
@@ -288,7 +288,7 @@ fn breadcrumbs_and_parents_stop_at_the_root() {
 
 #[test]
 fn a_folder_without_subfolders_lists_as_empty() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let base = PathBuf::from(shown(&root.path().canonicalize()?));
     std::fs::write(base.join("only-a-file.txt"), "x")?;
     let listing = folder(&base, &Marks::default(), false, None)?;

@@ -1142,7 +1142,7 @@ mod ownership_tests {
     async fn source_and_pinned_cached_status_report_actual_reuse_and_original_age() -> Result<()> {
         use airk_core::service::ProjectRegistration;
         use airk_store::service::registry::ServiceRegistry;
-        let temporary = tempfile::tempdir()?;
+        let temporary = airk_host::test_support::tempdir()?;
         let namespace = airk_core::identity::Incarnation::from_bytes([95; 16]);
         let mut registry = ServiceRegistry::open(temporary.path(), namespace)?;
         let project = ProjectRegistration::new(
@@ -1214,7 +1214,7 @@ mod ownership_tests {
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn coalesced_ipc_status_survives_all_waiters_then_eof_drain() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let root = directory.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let endpoint = local_ipc::endpoint(&root, "owned-status-test")?;

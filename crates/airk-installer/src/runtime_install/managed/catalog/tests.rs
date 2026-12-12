@@ -57,7 +57,7 @@ fn settled_format_fixture(
 }
 
 fn fixture(lifecycle: ManagedLifecycle) -> Result<(tempfile::TempDir, PathBuf, PathBuf, Managed)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let root = base.join("install");
     let state = base.join("state");
@@ -616,7 +616,7 @@ async fn actual_managed_first_pin_settles_before_connection_and_external_health(
         "approved input differs"
     );
     for lifecycle in [ManagedLifecycle::UserOnDemand, ManagedLifecycle::External] {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let base = directory.path().canonicalize()?;
         let root = base.join("install");
         let state = base.join("state");

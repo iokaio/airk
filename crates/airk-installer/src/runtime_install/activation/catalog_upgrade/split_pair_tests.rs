@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn split_schema3_catalog_engine_identity_verifies_the_paired_cli() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     crate::runtime_install::tests::split_pair_fixture(&root)?;
     let main = root.join(crate::runtime_install::tests::split_fixture_service_name());

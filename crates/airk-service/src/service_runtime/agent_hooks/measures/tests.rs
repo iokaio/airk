@@ -87,7 +87,7 @@ fn scope(prompt: &str) -> MeasureScope {
 }
 
 fn tree() -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), DOC, PERF);
     put(
         root.path(),

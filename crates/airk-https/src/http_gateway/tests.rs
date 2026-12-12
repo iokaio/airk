@@ -193,7 +193,7 @@ fn fixture(port: u16) -> anyhow::Result<Fixture> {
 }
 
 fn fixture_with_instance(port: u16, instance: Incarnation) -> anyhow::Result<Fixture> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let path = root.path().join("http");
     crate::local_ipc::prepare_root(&path)?;
     let binding = InstallationBinding {

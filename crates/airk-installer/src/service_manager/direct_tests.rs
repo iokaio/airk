@@ -49,7 +49,7 @@ fn save(manager: &ServiceManager, runtime: Option<RuntimeExecution>) -> Result<(
 #[test]
 fn task_and_unit_capture_direct_main_without_wrapper_or_idle_exit() -> Result<()> {
     for platform in [Platform::Windows, Platform::Linux] {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let manager = shared(platform, root.path());
         let captured = captured(&manager);
         manager.validate_runtime_execution(&captured)?;
@@ -73,7 +73,7 @@ fn task_and_unit_capture_direct_main_without_wrapper_or_idle_exit() -> Result<()
 
 #[test]
 fn captured_command_remains_inspectable_when_payload_and_selection_are_missing() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let manager = shared(Platform::Linux, root.path());
     let captured = captured(&manager);
     assert!(!captured.executable.exists());
@@ -91,7 +91,7 @@ fn captured_command_remains_inspectable_when_payload_and_selection_are_missing()
 
 #[test]
 fn predecessor_receipt_keeps_exact_legacy_command_for_removal_only() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let manager = shared(Platform::Windows, root.path());
     save(&manager, None)?;
     assert!(manager.check_owned()?);
@@ -105,7 +105,7 @@ fn predecessor_receipt_keeps_exact_legacy_command_for_removal_only() -> Result<(
 
 #[test]
 fn captured_runtime_rejects_crossed_paths_arguments_and_schema() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let manager = shared(Platform::Linux, root.path());
     let valid = captured(&manager);
     let mut crossed = valid.clone();
@@ -132,7 +132,7 @@ fn captured_runtime_rejects_crossed_paths_arguments_and_schema() -> Result<()> {
 #[cfg(windows)]
 #[test]
 fn a_pre_split_windows_registration_is_owned_for_removal_but_never_launched() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let mut manager = shared(Platform::Windows, root.path());
     manager.principal = "S-1-5-21-1-2-3-1002".into();
     let data = manager.data.clone();

@@ -7,7 +7,7 @@ use std::sync::Arc;
 #[cfg(feature = "local-inference")]
 #[test]
 fn zero_provider_factory_is_sealed_and_failed_start_cannot_be_zero_proof() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("control");
     crate::local_ipc::prepare_root(&root)?;
     let lease = Arc::new(airk_store::service::ServiceLease::acquire(&root)?);
@@ -41,7 +41,7 @@ fn zero_provider_factory_is_sealed_and_failed_start_cannot_be_zero_proof() -> Re
         airk_kernel::inference_owner::run_service_inference(lease, || ()).is_err(),
         "zero-owner proof left another safe compute scope open"
     );
-    let other_owner = tempfile::tempdir()?;
+    let other_owner = airk_host::test_support::tempdir()?;
     let other = other_owner.path().join("control");
     crate::local_ipc::prepare_root(&other)?;
     let other_lease = Arc::new(airk_store::service::ServiceLease::acquire(&other)?);
@@ -57,7 +57,7 @@ fn zero_provider_factory_is_sealed_and_failed_start_cannot_be_zero_proof() -> Re
 #[cfg(feature = "local-inference")]
 #[test]
 fn stop_continues_exact_checkpoint_operation_and_full_worker_capture() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("control");
     crate::local_ipc::prepare_root(&root)?;
     let service = Incarnation::from_bytes([11; 16]);
@@ -109,7 +109,7 @@ fn stop_continues_exact_checkpoint_operation_and_full_worker_capture() -> Result
 #[cfg(feature = "local-inference")]
 #[test]
 fn factory_completion_refuses_compute_admission_outside_its_retained_roster() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("control");
     crate::local_ipc::prepare_root(&root)?;
     let service = Incarnation::from_bytes([41; 16]);
@@ -149,7 +149,7 @@ fn factory_completion_refuses_compute_admission_outside_its_retained_roster() ->
 #[cfg(feature = "local-inference")]
 #[test]
 fn failed_completion_persistence_retains_owner_and_tamper_refuses_checkpoint() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("control");
     crate::local_ipc::prepare_root(&root)?;
     let service = Incarnation::from_bytes([71; 16]);

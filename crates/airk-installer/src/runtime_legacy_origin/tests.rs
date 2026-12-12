@@ -206,7 +206,7 @@ struct Fixture {
 }
 impl Fixture {
     fn new(version: &str) -> Self {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = airk_host::test_support::tempdir().unwrap();
         let global = temp.path().join("Code/User/globalStorage");
         let platform = if cfg!(windows) {
             "win32-x64"

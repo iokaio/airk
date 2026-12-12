@@ -4,7 +4,7 @@ use serde_json::json;
 
 #[test]
 fn scoped_setup_failure_is_written_to_the_service_log_without_identifiers() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("private-control");
     airk_host::local_ipc::prepare_root(&root)?;
     let (log, guard) = airk_host::service_logs::Log::start(
@@ -49,7 +49,10 @@ fn failure_messages_keep_the_chain_and_the_cli_bound() {
 
 #[tokio::test]
 async fn a_selection_that_cannot_resolve_is_a_typed_failure() {
-    let missing = tempfile::tempdir().unwrap().path().join("missing-control");
+    let missing = airk_host::test_support::tempdir()
+        .unwrap()
+        .path()
+        .join("missing-control");
     let response = response(
         &missing,
         "airk_status".into(),
@@ -70,7 +73,10 @@ async fn a_selection_that_cannot_resolve_is_a_typed_failure() {
 
 #[tokio::test]
 async fn without_a_project_only_the_in_process_help_answers() {
-    let nowhere = tempfile::tempdir().unwrap().path().join("no-control");
+    let nowhere = airk_host::test_support::tempdir()
+        .unwrap()
+        .path()
+        .join("no-control");
     let arguments = object(json!({"topic": "workbench"}));
     for tool in ["help", "airk_help"] {
         match response(

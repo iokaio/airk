@@ -68,7 +68,7 @@ fn ledger_refusals_keep_their_code_and_others_are_unavailable() {
 /// unknown id is refused.
 #[test]
 fn abandon_marks_a_stuck_record_and_refuses_this_instances_drain() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let root = directory.path().canonicalize()?;
     let mut registry = ServiceRegistry::open(&root, Incarnation::from_bytes([9; 16]))?;
     let mut request = |nonce: u8, instance: u8| -> Result<LifecycleRecord> {
@@ -117,7 +117,7 @@ fn abandon_marks_a_stuck_record_and_refuses_this_instances_drain() -> Result<()>
 
 #[test]
 fn startup_honors_saved_stop_without_taking_the_registry_initialization_lock() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let root = directory.path();
     let lease = airk_store::service::ServiceLease::acquire(root)?;
     let namespace = Incarnation::from_bytes([19; 16]);

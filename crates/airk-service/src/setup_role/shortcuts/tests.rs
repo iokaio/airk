@@ -3,7 +3,7 @@ use super::*;
 use airk_process::directory::OpenedDirectory;
 
 fn fixture() -> (tempfile::TempDir, AliasContext) {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = airk_host::test_support::tempdir().unwrap();
     let home = temp.path().join("private");
     airk_ipc::endpoint::prepare_root(&home).unwrap();
     let program = home.join("program");

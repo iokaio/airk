@@ -1546,7 +1546,7 @@ mod tests {
 
     #[test]
     fn a_stuck_watcher_is_quarantined_with_its_lease_and_reaped_after_its_own_exit() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().canonicalize()?.join("control");
         crate::local_ipc::prepare_root(&root)?;
         let (acquired, held) = mpsc::channel();
@@ -1626,7 +1626,7 @@ mod tests {
     #[test]
     fn policy_fence_requires_native_lease_absence_and_exact_release_without_scanning() -> Result<()>
     {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().canonicalize()?.join("control");
         crate::local_ipc::prepare_root(&root)?;
         let (sender, receiver) = mpsc::sync_channel(1);
@@ -1688,7 +1688,7 @@ mod tests {
     #[test]
     fn native_missing_event_requires_current_enabled_epochs_and_actual_missing_root() -> Result<()>
     {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let source = base.join("source");
         std::fs::create_dir(&source)?;
@@ -1770,7 +1770,7 @@ mod tests {
     #[test]
     fn source_coordination_waits_for_metadata_bootstrap_and_can_drop_before_release() -> Result<()>
     {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().canonicalize()?.join("control");
         crate::local_ipc::prepare_root(&root)?;
         let service = new_instance_id()?;

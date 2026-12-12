@@ -206,7 +206,7 @@ async fn superseded_combined_window_reports_native_scope_refusal_before_read() -
         service::RequestKey,
     };
 
-    let custody = tempfile::tempdir()?;
+    let custody = airk_host::test_support::tempdir()?;
     let mut backend = selection_fixture();
     backend.control = custody.path().join("control");
     let mut registry = airk_host::catalog_test_fixture::authority_one(
@@ -299,7 +299,7 @@ async fn combined_status_observation_has_one_two_second_window_and_unknown_evide
         selection: fixture().combined_scope().expect("a combined session"),
         calls: std::sync::atomic::AtomicUsize::new(0),
     });
-    let logs = tempfile::tempdir()?;
+    let logs = airk_host::test_support::tempdir()?;
     let control = logs.path().canonicalize()?.join("control");
     airk_host::service_logs::record_service_error(
         &control,
@@ -839,7 +839,7 @@ fn scoped_watch_reads_the_live_registration_and_refuses_a_changed_catalog() -> R
     use airk_core::service_watch::WatchFailure;
     use airk_store::service::ProjectLease;
 
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let control = base.join("control");
     let namespace = Incarnation::from_bytes([44; 16]);
@@ -1043,7 +1043,7 @@ async fn unflagged_index_page_matches_the_base_bytes() -> Result<()> {
 /// never resumes under a project selection of the same indexes (or back).
 #[test]
 fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()> {
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let base = temporary.path().canonicalize()?;
     let control = base.join("control");
     let namespace = Incarnation::from_bytes([0x44; 16]);

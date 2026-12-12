@@ -68,7 +68,7 @@ fn held_inference_keeps_native_status_responsive_and_checkpoint_charged() -> Res
         Ok((response, delivery))
     }
 
-    let fixture = tempfile::tempdir()?;
+    let fixture = airk_host::test_support::tempdir()?;
     let root = fixture.path().join("control");
     local_ipc::prepare_root(&root)?;
     let service = airk_kernel::service_broker::new_instance_id()?;

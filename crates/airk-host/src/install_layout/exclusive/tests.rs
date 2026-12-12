@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 
 #[test]
 fn rooted_publication_never_replaces_an_existing_file_or_directory() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = crate::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     let parent = OpenedDirectory::open(&root)?;
     std::fs::write(root.join("source"), b"new bytes")?;
@@ -39,7 +39,7 @@ fn rooted_publication_never_replaces_an_existing_file_or_directory() -> Result<(
 
 #[test]
 fn rooted_publication_moves_only_the_named_child_and_preserves_native_identity() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = crate::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     let parent = OpenedDirectory::open(&root)?;
     std::fs::create_dir(root.join("staged"))?;
@@ -61,7 +61,7 @@ fn rooted_publication_moves_only_the_named_child_and_preserves_native_identity()
 
 #[test]
 fn rooted_publication_refuses_traversal_and_multiple_components() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = crate::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     let parent = OpenedDirectory::open(&root)?;
     std::fs::write(root.join("source"), b"preserved")?;
@@ -84,7 +84,7 @@ fn rooted_publication_refuses_traversal_and_multiple_components() -> Result<()> 
 #[cfg(windows)]
 #[test]
 fn windows_rooted_publication_refuses_a_different_named_parent() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = crate::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     std::fs::create_dir(root.join("first"))?;
     std::fs::create_dir(root.join("other"))?;
@@ -106,7 +106,7 @@ fn windows_rooted_publication_refuses_a_different_named_parent() -> Result<()> {
 #[cfg(unix)]
 #[test]
 fn unix_rooted_publication_uses_the_original_object_after_path_rebinding() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = crate::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     std::fs::create_dir(root.join("parent"))?;
     let parent = OpenedDirectory::open(&root.join("parent"))?;

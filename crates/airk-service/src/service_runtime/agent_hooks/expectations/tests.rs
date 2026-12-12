@@ -32,7 +32,7 @@ fn put(root: &Path, path: &str, text: &str) {
 }
 
 fn worktree(test: &str) -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), TEST, test);
     put(root.path(), LIB, LIB_FILE);
     put(root.path(), "src/transport.rs", TRANSPORT);

@@ -660,7 +660,7 @@ mod tests {
     #[test]
     fn build_metadata_requires_bounded_receipt_and_inventory_bound_to_this_executable() -> Result<()>
     {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let main = root.path().join("airk.exe");
         fs::write(&main, b"original fictional executable")?;
         let executable = airk_host::runtime_pair::digest_file(&main)?;

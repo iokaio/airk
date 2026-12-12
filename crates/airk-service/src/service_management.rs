@@ -1723,7 +1723,7 @@ mod tests {
     #[test]
     fn frozen_metadata_receive_retains_unexecuted_refusal_after_recovery_fence_release()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().canonicalize()?.join("control");
         crate::local_ipc::prepare_root(&root)?;
         let operation = Incarnation::from_bytes([146; 16]);
@@ -1776,7 +1776,7 @@ mod tests {
     #[test]
     fn catalog_reads_do_not_activate_legacy_registry() -> Result<()> {
         use airk_core::catalog_management::{CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES};
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let mut registry = ServiceRegistry::open(root.path(), Incarnation::from_bytes([18; 16]))?;
         let response = execute_request(
             &mut registry,
@@ -1811,7 +1811,7 @@ mod tests {
         }
         // The source-review adapter can contend with the collection writer
         // before reaching SQL. Retry remains limited to an established read.
-        let locks = tempfile::tempdir()?;
+        let locks = airk_host::test_support::tempdir()?;
         let file = std::fs::File::create(locks.path().join("native-writer"))?;
         file.try_lock()?;
         let second = std::fs::File::open(locks.path().join("native-writer"))?;
@@ -1826,7 +1826,7 @@ mod tests {
         assert!(
             matches!(failure_response(&std::io::Error::from(std::io::ErrorKind::PermissionDenied).into(),true),ControlResponse::Failure{code} if code=="invalid_registry_request")
         );
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         crate::local_ipc::prepare_root(&root)?;
         let caller = Incarnation::from_bytes([92; 16]);
@@ -1900,7 +1900,7 @@ mod tests {
             Some("admin_request_expired"),
             Some("admin_session_invalid"),
         ] {
-            let owner = tempfile::tempdir()?;
+            let owner = airk_host::test_support::tempdir()?;
             let root = owner.path().join("runtime");
             crate::local_ipc::prepare_root(&root)?;
             let caller = Incarnation::from_bytes([89; 16]);
@@ -2029,7 +2029,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn held_registry_maintenance_serves_the_committed_job_and_discloses_a_real_store_lock()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         crate::local_ipc::prepare_root(&root)?;
         let instance = Incarnation::from_bytes([94; 16]);
@@ -2240,7 +2240,7 @@ mod tests {
     fn timed_out_metadata_keeps_ownership_and_exact_key_before_and_after_commit() -> Result<()> {
         use airk_core::service::{JobKind, RequestKey};
         for commit_before_timeout in [false, true] {
-            let owner = tempfile::tempdir()?;
+            let owner = airk_host::test_support::tempdir()?;
             let root = owner.path().join("runtime");
             crate::local_ipc::prepare_root(&root)?;
             let caller = Incarnation::from_bytes([91; 16]);
@@ -2355,7 +2355,7 @@ mod tests {
             service::{JobKind, RequestKey},
             service_configuration::{ConfigurationRequest, ProjectConfiguration},
         };
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         crate::local_ipc::prepare_root(&root)?;
         let caller = Incarnation::from_bytes([92; 16]);
@@ -2494,7 +2494,7 @@ mod tests {
 
     #[test]
     fn console_explains_paused_maintenance_owner_without_pausing_the_project() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         crate::local_ipc::prepare_root(&root)?;
         let service = Incarnation::from_bytes([76; 16]);
@@ -2539,7 +2539,7 @@ mod tests {
     }
     #[test]
     fn console_observes_paused_queue_without_admitting_or_opening_project_state() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         crate::local_ipc::prepare_root(&root)?;
         let service = Incarnation::from_bytes([77; 16]);
@@ -2569,7 +2569,7 @@ mod tests {
     }
     #[test]
     fn console_pages_bound_complete_rows_and_isolate_damaged_cached_observations() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         crate::local_ipc::prepare_root(&root)?;
         let service = Incarnation::from_bytes([77; 16]);

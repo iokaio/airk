@@ -550,7 +550,7 @@ mod tests {
 
     const SOURCE: &str = "fn Alpha\n    Widget.make()\nfn Beta\n    Widget.make()\n";
     fn fixture() -> (tempfile::TempDir, Value) {
-        let root = tempfile::tempdir().unwrap();
+        let root = airk_host::test_support::tempdir().unwrap();
         std::fs::write(root.path().join("Spec.cs"), SOURCE).unwrap();
         let reply = json!({
             "links":[
@@ -752,7 +752,7 @@ mod tests {
 
     #[test]
     fn covering_repeat_keeps_the_same_four_files_until_candidates_change() {
-        let root = tempfile::tempdir().unwrap();
+        let root = airk_host::test_support::tempdir().unwrap();
         let mut reply = json!({"links":[]});
         for path in [
             "First.cs",

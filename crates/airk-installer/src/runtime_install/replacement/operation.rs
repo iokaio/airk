@@ -799,7 +799,7 @@ mod tests {
 
     #[test]
     fn consumed_operation_budget_refuses_new_admission_without_pruning_or_mutation() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let install = base.join("install");
         let source = base.join("source.txt");
@@ -862,7 +862,7 @@ mod tests {
 
     #[test]
     fn a_forged_unprotected_journal_cannot_authorize_original_source_deletion() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let install = base.join("install");
         let source = base.join("original-source");
@@ -966,7 +966,7 @@ mod tests {
 
     #[test]
     fn recovery_authority_cannot_live_inside_any_planned_removal_scope() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let install = base.join("install");
         fs::create_dir(&install)?;

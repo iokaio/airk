@@ -560,8 +560,8 @@ mod tests {
     #[test]
     fn delivery_requires_both_the_captured_settings_revision_and_enabled_search() {
         let search = search();
-        let path =
-            std::env::temp_dir().join(format!("airk-scoring-settings-{}.conf", std::process::id()));
+        let owner = airk_host::test_support::tempdir().unwrap();
+        let path = owner.path().join("airk-scoring-settings.conf");
         let mut document = airk_core::agent_assist::settings::Store::new(path).document("");
         document.revision = search.revision.clone();
         let setting = document

@@ -519,7 +519,7 @@ mod tests {
     #[test]
     fn retirement_discovery_refuses_partial_or_changed_publication_and_preserves_foreign_owner()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let install = owner.path().canonicalize()?.join("install");
         let other = owner.path().canonicalize()?.join("other");
         let directory = owner.path().canonicalize()?.join("launcher");
@@ -560,7 +560,7 @@ mod tests {
 
     #[test]
     fn unrelated_uninstall_never_creates_or_claims_a_universal_publication_lock() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let install = owner.path().canonicalize()?.join("install");
         let other = owner.path().canonicalize()?.join("other-install");
         crate::local_ipc::prepare_root(&install)?;
@@ -597,7 +597,7 @@ mod tests {
 
     #[test]
     fn uninstall_removes_only_the_owned_entry_point_and_resumes_partial_removal() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let install = owner.path().canonicalize()?.join("install");
         let directory = owner.path().canonicalize()?.join("launcher");
         crate::local_ipc::prepare_root(&install)?;
@@ -648,7 +648,7 @@ mod tests {
     #[test]
     fn publishers_from_different_installations_share_one_lease_and_recover_owned_output()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let directory = owner.path().join("launcher");
         let first = owner.path().join("first-install");
         let second = owner.path().join("second-install");
@@ -715,7 +715,7 @@ mod tests {
 
     #[test]
     fn unrecognized_publication_lock_is_preserved_without_touching_launchers() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let directory = owner.path().join("launcher");
         crate::local_ipc::prepare_root(&directory)?;
         let source = owner.path().join("source");
@@ -736,7 +736,7 @@ mod tests {
 
     #[test]
     fn the_pointer_is_read_on_every_call_and_must_match_the_binary() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let universal = directory.path().join("launcher");
         let (first, second) = (
             directory.path().join("service-1.4"),
@@ -825,7 +825,7 @@ mod tests {
 
     #[test]
     fn publishing_preserves_known_identity_and_refreshes_mac_copies_only() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let universal = directory.path().join("launcher");
         let (old, new) = (
             directory.path().join("service-1.4"),
@@ -864,7 +864,7 @@ mod tests {
     #[test]
     fn mac_pointer_mismatch_after_image_refresh_fails_closed_and_resumes_exact_source() -> Result<()>
     {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let directory = owner.path().join("launcher");
         let install = owner.path().join("install");
         fs::create_dir(&install)?;
@@ -884,7 +884,7 @@ mod tests {
 
     #[test]
     fn a_binary_without_a_pointer_is_not_universal() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let executable = directory.path().join(launcher_name());
         fs::write(&executable, b"x")?;
         assert!(!is_universal(&executable));

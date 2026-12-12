@@ -477,7 +477,7 @@ fn program_removal_deletes_the_running_airk_last_and_folders_deepest_first() {
 #[test]
 fn a_location_parent_may_be_readable_by_others_but_an_existing_location_may_not()
 -> anyhow::Result<()> {
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let parent = temporary.path().join("parent");
     airk_ipc::endpoint::prepare_root(&parent)?;
     let status = std::process::Command::new("icacls")
@@ -533,7 +533,7 @@ fn a_leftover_is_reported_to_the_installer_and_nothing_else_is() {
 fn receipts_share_one_safe_folder_summary_and_keep_all_report_rows() -> anyhow::Result<()> {
     use super::{Leftover, leftovers};
 
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let directory = temporary
         .path()
         .join("launcher")
@@ -584,7 +584,7 @@ fn receipts_share_one_safe_folder_summary_and_keep_all_report_rows() -> anyhow::
 fn unavailable_leftover_outputs_point_to_the_surviving_record() -> anyhow::Result<()> {
     use super::{Leftover, leftovers};
 
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let folder = directory.path();
     let receipt = folder.join("receipt.json");
     let report = folder.join("leftovers.txt");
@@ -711,7 +711,7 @@ fn only_a_pre_split_extensions_native_airk_blocks_setup() {
 /// needs the data folder. Repeating it is harmless.
 #[test]
 fn the_record_step_creates_missing_data_and_cache_locations() -> anyhow::Result<()> {
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     // Create a fresh native-private fixture parent. Recreated children must
     // inherit this policy, never the host's unrelated temporary-directory ACL.
     let owner = temporary.path().join("owner");
@@ -842,7 +842,7 @@ fn only_recognizable_unowned_airk_folders_are_set_aside_and_nothing_is_deleted()
         &[]
     ));
 
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let logs = temporary.path().join("logs");
     std::fs::create_dir_all(logs.join("logs-1.4"))?;
     std::fs::write(logs.join("logs-1.4.owner.json"), b"{}")?;
@@ -926,7 +926,7 @@ mod rk_filesystem {
     #[test]
     fn rk_recovers_receipt_staged_and_published_failures_without_replacing_foreign_files() {
         for fail_at in ["receipt", "staged", "published"] {
-            let temporary = tempfile::tempdir().unwrap();
+            let temporary = airk_host::test_support::tempdir().unwrap();
             let home = temporary.path();
             let program_path = home.join("program");
             fs::create_dir(&program_path).unwrap();
@@ -962,7 +962,7 @@ mod rk_filesystem {
                 Incarnation::from_bytes([5; 16])
             ),
         ] {
-            let temporary = tempfile::tempdir().unwrap();
+            let temporary = airk_host::test_support::tempdir().unwrap();
             let home = temporary.path();
             let program_path = home.join("program");
             fs::create_dir(&program_path).unwrap();
@@ -990,7 +990,7 @@ mod rk_filesystem {
 
     #[test]
     fn rk_preserves_modified_wrapper_receipt_and_symlink_parent() {
-        let temporary = tempfile::tempdir().unwrap();
+        let temporary = airk_host::test_support::tempdir().unwrap();
         let home = temporary.path();
         let program_path = home.join("program");
         fs::create_dir(&program_path).unwrap();
@@ -1009,7 +1009,7 @@ mod rk_filesystem {
         fs::write(program_path.join(super::super::shortcuts::RECEIPT), b"{}").unwrap();
         assert!(super::super::shortcuts::remove(&program, home, &target, id).is_err());
         assert!(shortcut.exists());
-        let other = tempfile::tempdir().unwrap();
+        let other = airk_host::test_support::tempdir().unwrap();
         fs::create_dir(other.path().join("elsewhere")).unwrap();
         std::os::unix::fs::symlink(other.path().join("elsewhere"), other.path().join(".local"))
             .unwrap();
@@ -1024,7 +1024,7 @@ mod rk_filesystem {
     fn rk_exec_forwards_empty_unicode_arguments_stdin_exit_and_pid() {
         use std::io::Write;
         use std::process::{Command, Stdio};
-        let temporary = tempfile::tempdir().unwrap();
+        let temporary = airk_host::test_support::tempdir().unwrap();
         let home = temporary.path();
         let program_path = home.join("program's space");
         fs::create_dir(&program_path).unwrap();
@@ -1083,7 +1083,7 @@ fn windows_inno_native_shortcut_cleanup_is_independent_of_static_payload_removal
 fn owned_alias_repairs_modified_bytes_but_refuses_changed_stage() {
     use airk_process::directory::OpenedDirectory;
     use std::{fs, os::unix::fs::PermissionsExt};
-    let temp = tempfile::tempdir().unwrap();
+    let temp = airk_host::test_support::tempdir().unwrap();
     let program_path = temp.path().join("program");
     fs::create_dir(&program_path).unwrap();
     let program = OpenedDirectory::open(&program_path).unwrap();
@@ -1143,7 +1143,7 @@ async fn live_linux_setup_plan_observes_desktop_processes() -> anyhow::Result<()
         !pointer.try_exists()?,
         "live setup plan requires an unused install pointer"
     );
-    let workspace = tempfile::tempdir()?;
+    let workspace = airk_host::test_support::tempdir()?;
     let root = workspace.path().canonicalize()?;
     let (image, digest) = own_image()?;
     let bytes = image.metadata()?.len();

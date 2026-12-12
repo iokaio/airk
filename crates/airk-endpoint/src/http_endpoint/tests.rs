@@ -20,7 +20,7 @@ impl PrivateRoot {
     }
 }
 fn private_root() -> PrivateRoot {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = airk_host::test_support::tempdir().unwrap();
     let path = directory.path().join("http");
     crate::local_ipc::prepare_root(&path).unwrap();
     PrivateRoot {

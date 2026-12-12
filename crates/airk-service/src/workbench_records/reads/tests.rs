@@ -15,7 +15,7 @@ fn project_list_cursor_conceals_omitted_keys_and_rechecks_current_revision() -> 
         workbench_records::{Authority, RecordBody, RecordDraft},
     };
 
-    let temp = tempfile::tempdir()?;
+    let temp = airk_host::test_support::tempdir()?;
     let control = temp.path().join("control");
     airk_ipc::endpoint::prepare_root(&control)?;
     let owner = Owner::new()?;
@@ -177,7 +177,7 @@ fn workbench_partial_trail_reopens_only_its_exact_mcp_witness() -> Result<()> {
         workbench_records::{MCP_TRAIL_SCHEMA, Observation},
     };
 
-    let temp = tempfile::tempdir()?;
+    let temp = airk_host::test_support::tempdir()?;
     let control = temp.path().join("control");
     airk_ipc::endpoint::prepare_root(&control)?;
     let repo = bind(&control)?;
@@ -289,7 +289,7 @@ fn workbench_partial_trail_reopens_only_its_exact_mcp_witness() -> Result<()> {
 
 #[test]
 fn workbench_trail_pages_keep_the_first_fence_and_fail_changed_scope() -> Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = airk_host::test_support::tempdir()?;
     let control = temp.path().join("control");
     airk_ipc::endpoint::prepare_root(&control)?;
     let owner = Owner::new()?;
@@ -370,7 +370,7 @@ fn workbench_trail_pages_keep_the_first_fence_and_fail_changed_scope() -> Result
 
 #[test]
 fn workbench_trail_distinguishes_empty_current_off_and_unsupported() -> Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = airk_host::test_support::tempdir()?;
     let control = temp.path().join("control");
     airk_ipc::endpoint::prepare_root(&control)?;
     let owner = Owner::new()?;
@@ -413,7 +413,7 @@ fn workbench_trail_distinguishes_empty_current_off_and_unsupported() -> Result<(
 
 #[test]
 fn workbench_trail_roster_matches_owner_and_browser_scope() -> Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = airk_host::test_support::tempdir()?;
     let control = temp.path().join("control");
     airk_ipc::endpoint::prepare_root(&control)?;
     let owner = Owner::new()?;
@@ -482,7 +482,7 @@ fn workbench_project_list_titles_filters_and_cursor_fence() -> Result<()> {
         "../../../../airk-core/tests/fixtures/workbench_reads/list-v1.json"
     ))?;
     let mut request: WorkList = serde_json::from_value(fixture["request"].clone())?;
-    let temp = tempfile::tempdir()?;
+    let temp = airk_host::test_support::tempdir()?;
     let control = temp.path().join("control");
     airk_ipc::endpoint::prepare_root(&control)?;
     let owner = Owner::new()?;

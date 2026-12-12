@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn tail_bounds_noisy_worker_output_and_records_its_exit() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::test_support::tempdir()?;
         let mut child = std::process::Command::new(std::env::current_exe()?)
             .args([
                 "--exact",

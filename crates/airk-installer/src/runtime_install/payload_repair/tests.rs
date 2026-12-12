@@ -8,7 +8,7 @@ use airk_core::{
 use airk_store::service::{ServiceLease, registry::ServiceRegistry};
 
 fn fixture() -> Result<(tempfile::TempDir, PathBuf, PathBuf, String)> {
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let base = temporary.path().canonicalize()?;
     let root = base.join("installation");
     local_ipc::prepare_root(&root)?;

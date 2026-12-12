@@ -477,7 +477,7 @@ mod tests {
 
     #[test]
     fn selection_redemption_requires_exact_payload_and_one_time_bearer() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let (identity, authority) = fixture(root.path().to_str().unwrap());
         let mut scopes = Scopes::new(identity, true);
         assert!(scopes.redeem_authority(&grant(identity)).is_err());
@@ -501,7 +501,7 @@ mod tests {
     #[tokio::test]
     async fn installed_session_fence_revokes_actual_localtools_and_retained_kernel_reader()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("source");
         std::fs::create_dir(&root)?;
         std::fs::write(root.join("visible.rs"), "pub struct Visible;\n")?;
@@ -621,7 +621,7 @@ mod tests {
 
     #[test]
     fn selection_scope_is_ledgered_apart_and_pruned_by_its_revocation() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let (identity, authority) = selection_fixture(root.path().to_str().unwrap(), 0x5c);
         let mut scopes = Scopes::new(identity, true);
         let scope = scopes.install_selection_lease(authority.clone(), 1, lifetime(), None)?;
@@ -676,7 +676,7 @@ mod tests {
     /// counted apart from W4/A2 selections.
     #[test]
     fn open_scope_is_a_selection_entry_with_its_own_capacity() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let path = root.path().to_str().unwrap();
         let (identity, authority) = open_fixture(path, 0x6a);
         let mut scopes = Scopes::new(identity, true);
@@ -723,7 +723,7 @@ mod tests {
 
     #[test]
     fn selection_capacity_is_bounded() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let (identity, _) = fixture(root.path().to_str().unwrap());
         let mut scopes = Scopes::new(identity, true);
         for n in 0..160u8 {

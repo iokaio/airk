@@ -33,4 +33,6 @@ pub mod service_registration;
 pub mod service_resource_policy;
 pub mod session_protocol;
 pub mod source_protocol;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod user_paths;

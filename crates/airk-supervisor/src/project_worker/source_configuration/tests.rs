@@ -9,7 +9,7 @@ use airk_core::{
 use std::{collections::BTreeMap, fs};
 
 fn fixture() -> Result<(tempfile::TempDir, Kernel, SourceChangePlan)> {
-    let temp = tempfile::tempdir()?;
+    let temp = airk_host::test_support::tempdir()?;
     let base = temp.path().canonicalize()?;
     for name in ["source", "extra", "other", "control"] {
         fs::create_dir(base.join(name))?;

@@ -8,7 +8,7 @@ use airk_core::{
 use airk_store::service::registry::ServiceRegistry;
 
 async fn accepted_lifecycle_survives_failed_delivery(action: LifecycleAction) -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let root = directory.path().canonicalize()?;
     let instance = Incarnation::from_bytes([0x21; 16]);
     let caller = Incarnation::from_bytes([0x22; 16]);

@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn durable_recovery_fence_is_closed_in_memory_and_external_removal_does_not_reopen_it() -> Result<()>
 {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let control = owner.path().canonicalize()?;
     let operation = Incarnation::from_bytes([7; 16]);
     arm_recovery(&control, operation, Sha256Digest::from_bytes([3; 32]))?;
@@ -27,7 +27,7 @@ fn durable_recovery_fence_is_closed_in_memory_and_external_removal_does_not_reop
 
 #[test]
 fn memory_quiescence_retains_previously_accepted_request_charge() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let coordinator = Arc::new(Coordinator::new(owner.path())?);
     let accepted = coordinator.admit()?;
     coordinator.closed.store(true, Ordering::Release);
@@ -40,7 +40,7 @@ fn memory_quiescence_retains_previously_accepted_request_charge() -> Result<()> 
 
 #[test]
 fn immutable_packet_reconciliation_preserves_changed_bytes() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let control = owner.path().canonicalize()?;
     let name = packet_name(Incarnation::from_bytes([4; 16]));
     immutable(&control, &name, b"original complete captured packet")?;

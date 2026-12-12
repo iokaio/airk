@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn clean_break_cleanup_empty_saved_registry_can_enter_collections_phase() -> Result<()> {
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let control = temporary.path().join("control");
     local_ipc::prepare_root(&control)?;
     let namespace = Incarnation::from_bytes([246; 16]);
@@ -261,7 +261,7 @@ fn clean_break_private_descendant_policy_accepts_owned_readable_native_directori
 #[test]
 fn clean_break_private_turn_accepts_native_readable_children_below_private_root() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let private = owner.path().join("control");
     local_ipc::prepare_root(&private)?;
     let child = private.join("models/native-client");
@@ -304,7 +304,7 @@ fn cleanup_scope_fixture(root: &Path, old_control: PathBuf) -> Result<Plan> {
 
 #[test]
 fn clean_break_control_disposal_checkpoints_then_retires_the_owned_wal_set() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("install");
     let old = owner.path().join("predecessor/control");
     let successor = owner.path().join("successor");
@@ -363,7 +363,7 @@ fn clean_break_control_disposal_checkpoints_then_retires_the_owned_wal_set() -> 
 
 #[test]
 fn clean_break_cleanup_ordinary_root_cannot_hide_a_runtime_target() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("install");
     local_ipc::prepare_root(&root)?;
     layout::initialize(&root, Some(&root), RuntimeChannel::Stable)?;
@@ -382,7 +382,7 @@ fn clean_break_cleanup_ordinary_root_cannot_hide_a_runtime_target() -> Result<()
 
 #[test]
 fn clean_break_cleanup_state_equal_to_install_keeps_install_for_ordinary_caller() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("install");
     local_ipc::prepare_root(&root)?;
     let successor = owner.path().join("successor");
@@ -400,7 +400,7 @@ fn clean_break_cleanup_state_equal_to_install_keeps_install_for_ordinary_caller(
 
 #[test]
 fn clean_break_private_cleanup_is_bounded_resumable_and_keeps_proof() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("control");
     local_ipc::prepare_root(&root)?;
     let proof = root.join("service-1.4.owner.json");
@@ -423,7 +423,7 @@ fn clean_break_private_cleanup_is_bounded_resumable_and_keeps_proof() -> Result<
 
 #[test]
 fn clean_break_cleanup_checks_every_source_against_each_target() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -482,7 +482,7 @@ fn clean_break_cleanup_receipts_remain_bound_to_each_predecessor_control() {
 /// stays for review, and other predecessors' journals are untouched.
 #[test]
 fn clean_break_finished_cleanup_journal_is_retired_and_others_stay() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("install");
     local_ipc::prepare_root(&root)?;
     let successor = owner.path().join("successor");
@@ -525,7 +525,7 @@ fn clean_break_finished_cleanup_journal_is_retired_and_others_stay() -> Result<(
 #[cfg(unix)]
 #[test]
 fn clean_break_private_cleanup_never_follows_source_links() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let source = owner.path().join("source");
     let private = owner.path().join("private");
     fs::create_dir(&source)?;

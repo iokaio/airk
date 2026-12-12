@@ -2061,7 +2061,7 @@ mod connection_failure_tests {
 
     #[tokio::test]
     async fn web_forwarder_rejects_record_policy_before_opening_owner_pipe() -> Result<()> {
-        let temp = tempfile::tempdir()?;
+        let temp = airk_host::test_support::tempdir()?;
         let forward = admin_dispatch(
             temp.path().join("unavailable-owner-control"),
             Incarnation::from_bytes([15; 16]),

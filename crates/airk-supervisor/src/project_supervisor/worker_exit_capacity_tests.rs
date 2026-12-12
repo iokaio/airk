@@ -12,7 +12,7 @@ fn resource_exit_fixture_child() {
 
 #[test]
 fn exit_capacity_refusal_retains_child_and_closes_all_fresh_admission() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("runtime");
     local_ipc::prepare_root(&root)?;
     let instance = Incarnation::from_bytes([1; 16]);

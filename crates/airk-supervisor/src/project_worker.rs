@@ -2284,7 +2284,7 @@ mod admission_tests {
             fs::OpenOptions,
             time::{Duration, Instant},
         };
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let path = owner.path().join("owned-semantic-turn.lock");
         let held = OpenOptions::new()
             .read(true)

@@ -8,7 +8,7 @@ fn verified_fixture() -> (tempfile::TempDir, VerifiedEvidence) {
         evidence::{Evidence, ReadLimits},
     };
     use std::{fs, sync::atomic::AtomicBool};
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     fs::write(root.path().join("visible.md"), "sample").unwrap();
     let stop = AtomicBool::new(false);
     let mut evidence = Evidence::open(
@@ -49,7 +49,7 @@ fn invocation_directory_proof_cannot_finish_a_citation() {
     };
     use std::{fs, path::Path, sync::atomic::AtomicBool};
 
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     fs::write(tree.path().join("visible.md"), "sample").unwrap();
     let stop = AtomicBool::new(false);
     let evidence = Evidence::open(
@@ -258,7 +258,7 @@ fn restricted_claims_render_only_by_the_typed_path() {
 
 #[test]
 fn protected_requires_an_owner_private_file_handle() {
-    let temporary = tempfile::tempdir().unwrap();
+    let temporary = airk_host::test_support::tempdir().unwrap();
     let root = temporary.path().join("private");
     airk_ipc::endpoint::prepare_root(&root).unwrap();
     airk_ipc::private_record::write_private(&root, "sample", b"sample", 16, false).unwrap();

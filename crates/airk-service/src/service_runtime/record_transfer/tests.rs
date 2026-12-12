@@ -10,7 +10,7 @@ const FIXTURE: &[u8] = include_bytes!(
 
 #[test]
 fn transfer_native_admission_preserves_private_archive_and_review_scope() -> Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = airk_host::test_support::tempdir()?;
     let control = temp.path().join("control");
     airk_ipc::endpoint::prepare_root(&control)?;
     let peer = temp.path().join("peer");

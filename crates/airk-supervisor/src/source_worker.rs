@@ -519,7 +519,7 @@ mod missing_source_tests {
     use super::*;
     #[test]
     fn only_missing_leaf_with_accessible_parent_is_confirmed() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let parent = owner.path().canonicalize()?;
         let root = parent.join("source");
         assert!(confirmed_absent(&root));
@@ -536,7 +536,7 @@ mod missing_source_tests {
     #[cfg(unix)]
     #[test]
     fn redirected_parent_does_not_confirm_deletion() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let parent = owner.path().canonicalize()?;
         std::os::unix::fs::symlink(&parent, parent.join("alias"))?;
         assert!(!confirmed_absent(&parent.join("alias/missing")));

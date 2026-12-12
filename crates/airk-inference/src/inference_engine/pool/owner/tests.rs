@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn actual_owner_failure_remains_visible_after_native_join_and_is_not_reap() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("control");
     local_ipc::prepare_root(&root)?;
     let service = airk_kernel::service_broker::new_instance_id()?;
@@ -49,7 +49,7 @@ fn actual_owner_failure_remains_visible_after_native_join_and_is_not_reap() -> R
 }
 #[test]
 fn established_native_connection_cannot_admit_after_its_grant_expires() -> Result<()> {
-    let fixture = tempfile::tempdir()?;
+    let fixture = airk_host::test_support::tempdir()?;
     let runtime = fixture.path().join("runtime");
     let source = fixture.path().join("source");
     let data = fixture.path().join("data");

@@ -1983,7 +1983,7 @@ mod source_lookup_ownership_tests {
     #[tokio::test(flavor = "current_thread")]
     async fn four_cancelled_callers_cannot_release_blocked_lookup_or_accumulate_workers()
     -> Result<()> {
-        let temporary = tempfile::tempdir()?;
+        let temporary = airk_host::test_support::tempdir()?;
         let scope = crate::service_frontend::RootScope::new(temporary.path(), None)?;
         let control = temporary.path().join("control");
         std::fs::create_dir(&control)?;
@@ -2085,7 +2085,7 @@ mod source_selector_wait_tests {
     #[tokio::test]
     async fn scope_deadline_expired_while_selector_waited_is_unsubmitted_and_never_cached()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let source = owner.path().join("source");
         let control = owner.path().join("control");
         std::fs::create_dir(&source)?;

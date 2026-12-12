@@ -5,7 +5,7 @@ const CANDIDATE: &str = "1.8.19";
 
 #[test]
 fn missing_replacement_directory_reports_exact_path_and_preserves_not_found_source() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let missing = owner.path().join("missing-predecessor-directory");
     let expected_context = format!(
         "opening replacement directory identity at {}",
@@ -27,7 +27,7 @@ fn missing_replacement_directory_reports_exact_path_and_preserves_not_found_sour
 #[test]
 fn expected_predecessor_fences_absence_same_build_and_namespace_but_exempts_consumed_replay()
 -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let install = base.join("install");
     let candidate = "a".repeat(64);
@@ -132,7 +132,7 @@ fn native_logs(install: &Path) -> Result<PathBuf> {
 
 #[test]
 fn raw_only_native_logs_have_read_only_retirement_proof() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "install")?;
     let control = layout::control(&install)?;
@@ -333,7 +333,7 @@ fn resumed_replacement_preserves_managed_prefixes_in_retired_installation() -> R
 fn replacement_refuses_default_named_locations_owned_by_another_installation() -> Result<()> {
     use airk_core::service::ProjectRegistration;
     use airk_store::service::{ProjectLease, ServiceLease, data_scope, registry::ServiceRegistry};
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, own_state) = installation(&base.join("a-custom-scope"), "airk-install")?;
     let (foreign_install, foreign_state) = installation(&base.join("b"), "airk-install")?;
@@ -404,7 +404,7 @@ fn replacement_refuses_default_named_locations_owned_by_another_installation() -
 #[test]
 fn completed_installation_and_its_generation_cannot_uninstall_their_successor_again() -> Result<()>
 {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "airk-install")?;
     let candidate = "a".repeat(64);
@@ -489,7 +489,7 @@ fn completed_installation_and_its_generation_cannot_uninstall_their_successor_ag
 
 #[test]
 fn a_fresh_install_consumes_its_operation_before_the_successor_is_staged() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let install = owner.path().join("new-parent").join("install");
     let candidate = "a".repeat(64);
     let operation = "4".repeat(64);
@@ -507,7 +507,7 @@ fn a_fresh_install_consumes_its_operation_before_the_successor_is_staged() -> Re
 #[test]
 fn a_failed_directory_removal_stays_pending_and_exact_retry_finishes_the_retired_roster()
 -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "airk-install")?;
     let candidate = "a".repeat(64);
@@ -561,7 +561,7 @@ fn a_failed_directory_removal_stays_pending_and_exact_retry_finishes_the_retired
 /// temporary folder. Every later installer was refused forever.
 #[test]
 fn a_new_operation_takes_over_an_attempt_refused_before_its_freeze() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let (first_candidate, first) = ("a".repeat(64), "1".repeat(64));
@@ -593,7 +593,7 @@ fn a_new_operation_takes_over_an_attempt_refused_before_its_freeze() -> Result<(
 
 #[test]
 fn a_new_operation_cannot_take_over_an_unfrozen_attempt_whose_owner_changed() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let candidate = "a".repeat(64);
@@ -616,7 +616,7 @@ fn a_new_operation_cannot_take_over_an_unfrozen_attempt_whose_owner_changed() ->
 
 #[test]
 fn interrupted_cleanup_refuses_a_changed_successor_at_an_original_location() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "airk-install")?;
     let candidate = "a".repeat(64);
@@ -640,7 +640,7 @@ fn interrupted_cleanup_refuses_a_changed_successor_at_an_original_location() -> 
 
 #[test]
 fn a_completed_operation_refuses_another_selected_successor() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "airk-install")?;
     let candidate = "a".repeat(64);
@@ -664,7 +664,7 @@ fn a_completed_operation_refuses_another_selected_successor() -> Result<()> {
 
 #[test]
 fn pending_cleanup_refuses_a_fresh_namespace_in_the_original_directory() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let candidate = "a".repeat(64);
@@ -690,7 +690,7 @@ fn pending_cleanup_refuses_a_fresh_namespace_in_the_original_directory() -> Resu
 
 #[test]
 fn ordinary_same_runtime_reconnect_does_not_inspect_missing_custom_storage() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     fs::remove_dir_all(state)?;
@@ -702,7 +702,7 @@ fn ordinary_same_runtime_reconnect_does_not_inspect_missing_custom_storage() -> 
 
 #[test]
 fn a_selected_legacy_install_without_a_layout_cannot_claim_complete_index_cleanup() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let before = fs::read(state.join("control").join("service-1.4.sqlite3"))?;
@@ -727,7 +727,7 @@ fn a_selected_legacy_install_without_a_layout_cannot_claim_complete_index_cleanu
 fn an_unfrozen_pending_reset_refuses_sources_added_after_its_review() -> Result<()> {
     use airk_core::service::ProjectRegistration;
     use airk_store::service::{ProjectLease, data_scope, registry::ServiceRegistry};
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let candidate = "a".repeat(64);
@@ -777,7 +777,7 @@ fn an_unfrozen_pending_reset_refuses_sources_added_after_its_review() -> Result<
 
 #[test]
 fn a_new_operation_never_claims_an_existing_retired_folder() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let candidate = "a".repeat(64);
@@ -804,7 +804,7 @@ fn a_new_operation_never_claims_an_existing_retired_folder() -> Result<()> {
 fn original_control_is_reauthenticated_even_when_custom_storage_is_already_aside() -> Result<()> {
     use airk_core::service::ProjectRegistration;
     use airk_store::service::{ProjectLease, data_scope, registry::ServiceRegistry};
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let control = state.join("control");
@@ -895,7 +895,7 @@ fn fixture_executable(path: &Path) -> Result<()> {
 
 #[test]
 fn owned_image_names_are_removed_under_exclusion_before_parent_directory_moves() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let candidate = "a".repeat(64);
@@ -930,7 +930,7 @@ fn owned_image_names_are_removed_under_exclusion_before_parent_directory_moves()
 #[test]
 fn interrupted_image_unlink_resumes_only_the_recorded_unchanged_surviving_images() -> Result<()> {
     for change_survivor in [false, true] {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let (install, state) = installation(&base, "airk-install")?;
         let candidate = "a".repeat(64);
@@ -1003,7 +1003,7 @@ fn explicit_reinstall_cleans_existing_storage_when_another_registered_root_is_mi
 {
     use airk_core::service::ProjectRegistration;
     use airk_store::service::{ProjectLease, data_scope, registry::ServiceRegistry};
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let control = state.join("control");
@@ -1056,7 +1056,7 @@ fn explicit_reinstall_cleans_existing_storage_when_another_registered_root_is_mi
 
 #[test]
 fn a_new_version_still_replaces_an_existing_installation() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let (install, _) = installation(&owner.path().canonicalize()?, "airk-install")?;
     let inventory = install
         .join("runtimes")
@@ -1074,7 +1074,7 @@ fn a_new_version_still_replaces_an_existing_installation() -> Result<()> {
 
 #[test]
 fn a_process_stop_failure_blocks_every_move_and_cannot_be_reported_as_success() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let plan = plan_for(&install, &"b".repeat(64), CANDIDATE)?;
@@ -1099,7 +1099,7 @@ fn a_process_stop_failure_blocks_every_move_and_cannot_be_reported_as_success() 
 
 #[test]
 fn a_staged_candidate_folder_does_not_authorize_reusing_unselected_old_state() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "airk-install")?;
     fs::remove_file(install.join("selected.json"))?;
@@ -1111,7 +1111,7 @@ fn a_staged_candidate_folder_does_not_authorize_reusing_unselected_old_state() -
 
 #[test]
 fn replacement_captures_a_missing_receipt_owned_stable_launcher_reference() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "airk-install")?;
     let launcher = launcher_path(&install);
@@ -1134,7 +1134,7 @@ fn replacement_captures_a_missing_receipt_owned_stable_launcher_reference() -> R
 fn replacement_includes_registered_custom_storage_and_preserves_all_source_roots() -> Result<()> {
     use airk_core::{identity::Incarnation, service::ProjectRegistration};
     use airk_store::service::{ProjectLease, ServiceLease, data_scope, registry::ServiceRegistry};
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let install = base.join("install");
     fs::create_dir(&install)?;
@@ -1208,7 +1208,7 @@ fn replacement_decision_covers_every_installed_state() {
 
 #[tokio::test]
 async fn fresh_activation_refuses_an_existing_selection_without_mutating_it() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let leaf = "airk-install";
     local_ipc::prepare_root(&base.join(leaf))?;
@@ -1267,7 +1267,7 @@ fn installation(base: &Path, install_leaf: &str) -> Result<(PathBuf, PathBuf)> {
 
 #[test]
 fn replacement_removes_only_airk_locations_of_a_pre_1_9_installation() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let source = base.join("source");
@@ -1308,7 +1308,7 @@ fn replacement_removes_only_airk_locations_of_a_pre_1_9_installation() -> Result
 #[test]
 fn replacement_refuses_a_damaged_layout_naming_an_unrelated_folder_and_changes_nothing()
 -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let documents = base.join("documents");
@@ -1339,7 +1339,7 @@ fn replacement_refuses_a_damaged_layout_naming_an_unrelated_folder_and_changes_n
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn replacement_alters_no_startup_registration_without_an_ownership_receipt() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "airk-install")?;
     assert!(remove_owned_startup(&install)?.is_none());
@@ -1353,7 +1353,7 @@ fn replacement_alters_no_startup_registration_without_an_ownership_receipt() -> 
 
 #[test]
 fn replacement_keeps_ordinary_reconnect_but_not_unproven_staged_state() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "airk-install")?;
     let active = "a".repeat(64);
@@ -1375,7 +1375,7 @@ fn replacement_keeps_ordinary_reconnect_but_not_unproven_staged_state() -> Resul
 
 #[test]
 fn replacement_plan_names_every_client_reference_it_breaks() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "airk-install")?;
     let runtime = install
@@ -1424,7 +1424,7 @@ fn replacement_plan_names_every_client_reference_it_breaks() -> Result<()> {
 #[test]
 fn replacement_proves_ownership_and_blocks_folder_removal_until_trust_is_retired() -> Result<()> {
     use std::cell::RefCell;
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     // A damaged layout naming an unrelated folder: nothing at all changes.
     let (install, state) = installation(&base, "airk-install")?;
@@ -1501,7 +1501,7 @@ fn replacement_proves_ownership_and_blocks_folder_removal_until_trust_is_retired
 
 #[test]
 fn replacement_refuses_to_remove_the_image_it_runs_from() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "airk-install")?;
     let inside = install
@@ -1519,7 +1519,7 @@ fn replacement_refuses_to_remove_the_image_it_runs_from() -> Result<()> {
 
 #[test]
 fn replacement_refuses_unreadable_records_and_replaces_only_provably_absent_ones() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "airk-install")?;
     let inventory = install
@@ -1554,7 +1554,7 @@ fn replacement_refuses_unreadable_records_and_replaces_only_provably_absent_ones
 
 #[test]
 fn a_layout_folder_without_an_airk_ownership_record_is_refused_by_name() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, _) = installation(&base, "airk-install")?;
     let mut plan = plan_for(&install, &"b".repeat(64), CANDIDATE)?;
@@ -1598,7 +1598,7 @@ fn a_layout_folder_without_an_airk_ownership_record_is_refused_by_name() -> Resu
 
 #[test]
 fn a_partial_move_is_rolled_back_newest_first() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let retired_image = install
@@ -1648,7 +1648,7 @@ fn a_partial_move_is_rolled_back_newest_first() -> Result<()> {
 
 #[test]
 fn a_failed_rollback_names_every_folder_left_aside() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let blocked = airk_host::user_paths::canonical_location(&state)?;
@@ -1678,7 +1678,7 @@ fn a_failed_rollback_names_every_folder_left_aside() -> Result<()> {
 
 #[test]
 fn a_concurrent_replacement_is_refused_before_any_side_effect() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "airk-install")?;
     let _first = replacement_lock(&install)?.context("first replacement holds the lock")?;
@@ -1715,7 +1715,7 @@ fn interrupt_registry_transaction(control: &Path) -> Result<()> {
 
 #[test]
 fn replacement_recovers_stopped_hot_journal_before_roster_freeze_and_moves() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "hot-install")?;
     let source = base.join("original.txt");
@@ -1746,7 +1746,7 @@ fn replacement_recovers_stopped_hot_journal_before_roster_freeze_and_moves() -> 
 
 #[test]
 fn replacement_live_registry_owner_refuses_recovery_before_any_move_or_purge() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "held-install")?;
     let source = base.join("original.txt");
@@ -1790,7 +1790,7 @@ fn replacement_live_registry_owner_refuses_recovery_before_any_move_or_purge() -
 
 #[test]
 fn replacement_resume_recovers_unfrozen_hot_journal_and_preserves_source() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let (install, state) = installation(&base, "resume-hot-install")?;
     let source = base.join("original.txt");

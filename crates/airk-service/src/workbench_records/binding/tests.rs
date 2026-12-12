@@ -69,7 +69,8 @@ fn hook(cwd: &std::path::Path) -> HookEvent {
 
 #[test]
 fn workbench_binding_legacy_fences_require_exact_image_and_receipt_support() {
-    let event = hook(&std::env::temp_dir());
+    let owner = airk_host::test_support::tempdir().unwrap();
+    let event = hook(owner.path());
     let actual = "01".repeat(32);
     let image = Sha256Digest::from_bytes([1; 32]);
     assert!(

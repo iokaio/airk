@@ -88,7 +88,7 @@ fn verify_sample(
 
 #[test]
 fn verifies_all_sources_and_preserves_physical_lines() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     let text = "intro\r\nmatched line\r\n\r\n";
     fs::write(root.path().join("docs.md"), text).unwrap();
     let cancel = AtomicBool::new(false);
@@ -137,7 +137,7 @@ fn verifies_all_sources_and_preserves_physical_lines() {
 
 #[test]
 fn refuses_stale_lines_stale_indexed_bytes_unwitnessed_spans_and_absence() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     fs::write(root.path().join("docs.md"), "intro\nmatched line\n").unwrap();
     let cancel = AtomicBool::new(false);
     let (mut evidence, scan) = work(root.path(), StopToken::new(&cancel, None), 100, 1000);
@@ -160,7 +160,7 @@ fn refuses_stale_lines_stale_indexed_bytes_unwitnessed_spans_and_absence() {
 
 #[test]
 fn budget_and_cancellation_refuse_partial_results() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     fs::write(root.path().join("docs.md"), "intro\nmatched line\n").unwrap();
     let cancel = AtomicBool::new(false);
     let inputs = [candidate(EvidenceSource::PromptPath, "docs.md", None)];
@@ -181,7 +181,7 @@ fn budget_and_cancellation_refuse_partial_results() {
 
 #[test]
 fn reused_readers_charge_every_dependency_at_recheck() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     fs::write(root.path().join("prior.md"), "x".repeat(500)).unwrap();
     fs::write(root.path().join("docs.md"), "hi\n").unwrap();
     let cancel = AtomicBool::new(false);
@@ -209,7 +209,7 @@ fn reused_readers_charge_every_dependency_at_recheck() {
 
 #[test]
 fn one_line_grep_sources_remain_distinguishable() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     fs::write(root.path().join("docs.md"), "one line\n").unwrap();
     let cancel = AtomicBool::new(false);
     let (mut evidence, scan) = work(root.path(), StopToken::new(&cancel, None), 100, 1000);
@@ -238,7 +238,7 @@ fn one_line_grep_sources_remain_distinguishable() {
 
 #[test]
 fn an_unverified_publication_never_enters_the_verified_item() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     let text = "intro\nmatched line\n";
     fs::write(root.path().join("docs.md"), text).unwrap();
     let cancel = AtomicBool::new(false);
@@ -269,8 +269,8 @@ fn an_unverified_publication_never_enters_the_verified_item() {
 
 #[test]
 fn refuses_an_evidence_reader_for_another_worktree() {
-    let root = tempfile::tempdir().unwrap();
-    let foreign = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
+    let foreign = airk_host::test_support::tempdir().unwrap();
     for tree in [&root, &foreign] {
         fs::write(tree.path().join("docs.md"), "identical\n").unwrap();
     }

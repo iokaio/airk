@@ -65,7 +65,7 @@ fn trim_request(namespace: Incarnation, authority: &Base) -> Result<CatalogReque
 
 #[test]
 fn permanent_trim_requires_unscoped_worker_census_and_provider_drain_before_commit() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let (gate, worker, authority, namespace) = fixture(directory.path().to_str().unwrap());
     gate.register_worker(worker)?;
     let request = trim_request(namespace, &authority)?;
@@ -100,7 +100,7 @@ fn permanent_trim_requires_unscoped_worker_census_and_provider_drain_before_comm
 
 #[test]
 fn permanent_trim_closes_pre_persistence_combined_and_administrative_delivery() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let (gate, worker, authority, namespace) = fixture(directory.path().to_str().unwrap());
     gate.register_worker(worker)?;
     let issue = gate.begin_issue(namespace, CatalogRevision::INITIAL)?;
@@ -123,7 +123,7 @@ fn permanent_trim_closes_pre_persistence_combined_and_administrative_delivery() 
 
 #[test]
 fn combined_delivery_poll_refuses_the_pre_persistence_pending_fence() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let (gate, _, authority, namespace) = fixture(directory.path().to_str().unwrap());
     let issue = gate.begin_issue(namespace, CatalogRevision::INITIAL)?;
     let mut delivered = 0;
@@ -147,7 +147,7 @@ fn combined_delivery_poll_refuses_the_pre_persistence_pending_fence() -> Result<
 #[test]
 fn begin_side_transients_are_typed_and_delivery_still_refuses() -> Result<()> {
     use crate::catalog_coordinator::{CatalogClockPending, CatalogRevisionChanged};
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let (gate, _, authority, namespace) = fixture(directory.path().to_str().unwrap());
     let foreign = Incarnation::from_bytes([12; 16]);
     let next = CatalogRevision::INITIAL.next()?;
@@ -190,7 +190,7 @@ fn begin_side_transients_are_typed_and_delivery_still_refuses() -> Result<()> {
 /// flight is the retryable `CatalogAdmissionPending`, not a refusal.
 #[test]
 fn worker_start_during_a_census_fence_is_admission_pending() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let (gate, worker, authority, namespace) = fixture(directory.path().to_str().unwrap());
     gate.register_worker(worker)?;
     gate.require_worker_start(worker.project)?;
@@ -206,7 +206,7 @@ fn worker_start_during_a_census_fence_is_admission_pending() -> Result<()> {
 async fn native_delivery_stops_an_actual_partial_native_write_after_admission_close() -> Result<()>
 {
     use tokio::io::AsyncReadExt;
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let (gate, _, authority, namespace) = fixture(directory.path().to_str().unwrap());
     let issue = gate.begin_issue(namespace, CatalogRevision::INITIAL)?;
     let response = airk_core::service::ControlResponse::NativeRead {
@@ -244,7 +244,7 @@ async fn native_delivery_stops_an_actual_partial_native_write_after_admission_cl
 
 #[test]
 fn retirement_captures_unscoped_worker_and_reopens_only_after_exact_reap_proof() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (gate, worker, authority, namespace) = fixture(root.path().to_str().unwrap());
     gate.register_worker(worker)?;
     let mut request = request(namespace, &authority);
@@ -310,7 +310,7 @@ fn retirement_captures_unscoped_worker_and_reopens_only_after_exact_reap_proof()
 #[test]
 fn retirement_restart_keeps_exact_census_and_cannot_replace_old_worker_with_empty_capture()
 -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (gate, worker, authority, namespace) = fixture(root.path().to_str().unwrap());
     gate.register_worker(worker)?;
     let mut request = request(namespace, &authority);
@@ -519,7 +519,7 @@ fn selection_live(gate: &NativeCatalogAdmission, nonce: u8) -> bool {
 
 #[test]
 fn selection_admission_requires_a_live_nonce_of_this_service_and_prunes_after_ack() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
     let selection = selection_ref(worker.service, 0x5c);
     let authority = selection_authority(&catalog, selection);
@@ -560,7 +560,7 @@ fn selection_admission_requires_a_live_nonce_of_this_service_and_prunes_after_ac
 
 #[test]
 fn owner_revocation_races_install_in_either_order_and_never_admits() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
     gate.register_worker(worker)?;
     let issue = gate.begin_issue(namespace, CatalogRevision::INITIAL)?;
@@ -606,7 +606,7 @@ fn owner_revocation_races_install_in_either_order_and_never_admits() -> Result<(
 
 #[test]
 fn index_fence_revokes_selection_locally_and_persists_no_targets() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
     let selection = selection_ref(worker.service, 0x5c);
     gate.register_selection(&selection)?;
@@ -670,7 +670,7 @@ fn uncertain_selection_renewal(
 }
 
 fn selection_uncertain_renewal_fence(previous_first: bool) -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
     let (_, initial, renewal) = uncertain_selection_renewal(&gate, worker, &catalog, namespace)?;
     let plan = gate.close_admission(
@@ -722,7 +722,7 @@ fn selection_uncertain_renewal_fence(previous_first: bool) -> Result<()> {
 #[test]
 fn selection_uncertain_renewal_owner_revocation_retains_both_exact_acks() -> Result<()> {
     for previous_first in [false, true] {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
         let (authority, initial, renewal) =
             uncertain_selection_renewal(&gate, worker, &catalog, namespace)?;
@@ -755,7 +755,7 @@ fn selection_uncertain_renewal_owner_revocation_retains_both_exact_acks() -> Res
 
 #[test]
 fn worker_reap_settles_local_selection_revocations() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
     let selection = selection_ref(worker.service, 0x5c);
     gate.register_selection(&selection)?;
@@ -782,7 +782,7 @@ fn worker_reap_settles_local_selection_revocations() -> Result<()> {
 
 #[test]
 fn refused_close_revokes_no_selection_scope() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
     let selection = selection_ref(worker.service, 0x5c);
     gate.register_selection(&selection)?;
@@ -815,7 +815,7 @@ fn refused_close_revokes_no_selection_scope() -> Result<()> {
 
 #[test]
 fn restored_pending_fence_holds_no_targets_and_no_local_revocation() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
     let selection = selection_ref(worker.service, 0x5c);
     gate.register_selection(&selection)?;
@@ -879,7 +879,7 @@ fn open_authority(authority: &Base, selection: SelectionScopeRef) -> OpenReadAut
 /// window/admin registration open and the reverse.
 #[test]
 fn agent_nonces_have_their_own_budget() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (gate, worker, _, _) = fixture(root.path().to_str().unwrap());
     for nonce in 0..MAX_AGENT_SELECTIONS as u8 {
         gate.register_selection(&agent_ref(worker.service, nonce))?;
@@ -913,7 +913,7 @@ fn agent_nonces_have_their_own_budget() -> Result<()> {
 /// window or admin owner, and revokes like any selection.
 #[test]
 fn open_scope_requires_a_live_agent_nonce_and_revokes_like_a_selection() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
     gate.register_worker(worker)?;
     let issue = gate.begin_issue(namespace, CatalogRevision::INITIAL)?;
@@ -959,7 +959,7 @@ fn open_scope_requires_a_live_agent_nonce_and_revokes_like_a_selection() -> Resu
 /// U105: agent installations are counted apart from W4/A2 selections.
 #[test]
 fn agent_installations_do_not_consume_window_selection_capacity() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
     gate.register_worker(worker)?;
     let issue = gate.begin_issue(namespace, CatalogRevision::INITIAL)?;

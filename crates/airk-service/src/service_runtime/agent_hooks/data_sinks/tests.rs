@@ -169,7 +169,7 @@ fn review(root: &Path, field: &Field, read: (u32, u32), uses: &Uses) -> Option<S
 }
 
 fn tree(capture: &str) -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), TYPES, TYPES_TEXT);
     put(root.path(), CAPTURE, capture);
     root
@@ -767,7 +767,7 @@ pub async fn capture_request(state: &State, req: &UploadRequest, cap: usize) {
 "##;
 
 fn sweep_capture(capture: &str) -> Option<String> {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     let path = "src/capture.rs";
     let types = "src/types.rs";
     put(

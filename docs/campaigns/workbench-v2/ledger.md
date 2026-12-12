@@ -13461,3 +13461,101 @@ Evidence limits: the local checks validate the planner, the workflow syntax and 
 Disk: no large write. Free space at the start was 467.7 GiB on C: and 1,806.7 GiB on D:, above the 100 GiB and 200 GiB floors.
 
 Next action: the coordinator reviews the commit and authorizes the push of `feat/workbench2`; the worker then watches CI and records job durations and paid minutes here.
+
+### 11 December 2026 — macOS extracted component fixtures
+
+The Apple Silicon component step on source `d86e18cefd0b562bc5a9a3afb7d560ab2827081f`
+ran 2,242 tests with 1,872 passes, 370 failures and 26 skips at two threads.
+The completed job log was available through the GitHub job-log API while
+`gh run view 48935009874 --log-failed` still reported the overall run in
+progress. The private ANSI-stripped log has SHA-256
+`757b787a017912c1a03ade549139166a9b27c746ad76c86813babbd32610418f`.
+[Hosted job](https://github.com/iokaio/airk/actions/runs/48935009874/job/150508352722)
+
+| Failures | Fixture cause traced in source |
+| ---: | --- |
+| 329 service hook tests | Hook fixtures passed an unresolved Darwin temporary root to `Evidence::open`. The native directory walk refuses the `/var` symlink. Callers either propagated ENOTDIR (50) or failed to supply evidence, yielding 248 `None` unwraps, three probe assertions and 28 other assertions. |
+| 23 service setup, Records, transfer and recording tests | The same unresolved ancestor reached a native directory pin. The log shows 20 ENOTDIR errors, two setup leftover write failures and one stale recording scope. |
+| 12 installer legacy-origin and cache tests | The legacy capture path inspects and refuses redirected ancestors. |
+| 6 runtime receipt tests in Host and Supervisor | The receipt verifier requires ordinary directories throughout the payload ancestry. |
+
+The fixture sweep on `fix/macos-extracted-regressions`, based on
+`8dcbc4acbc1053c22fdb1a35ec72ccc21f70c6e6`, uses one helper in
+`airk-host`'s existing test-support feature. It resolves Darwin's temporary
+parent before allocating a scratch directory. The tests still exercise native
+link refusal below the scratch root. There is no unexplained failure family in
+the hosted log or evidence of a missing hosted prerequisite. The macOS rerun
+will test whether this source diagnosis covers every failure.
+
+Product follow-up for the coordinator. A macOS portable setup given an explicit
+`--program /tmp/<owner-private-directory>` can reach the same refusal because
+`airkctl::portable::setup` validates the spelling and passes it to a no-follow
+directory pin. The physical `/private/tmp/...` spelling avoids the system alias.
+If AIRK should accept the short spelling, normalize only approved system aliases
+at the setup entry point before binding the location to the operation. Cover
+both system spellings and refusal of redirects below the resolved system parent.
+This separate product behavior has source evidence only.
+
+The checked Windows shell matched `TYAI\tdotn`, its interactive desktop,
+and token default owner to SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was
+unavailable. The first SSH probes reached stale addresses and failed before
+authentication. At the corrected pinned route, SSH and the macOS console
+both reported UID 501 (`tylerjensen`). The Neo runs arm64 macOS 26.5.1
+with SDK 26.5. Its `/var` and `/tmp` aliases resolve into `/private`.
+
+The read-only installation check found no per-user AIRK install pointer,
+default AIRK app, package receipt or launch service. A retained 1.8.215
+rehearsal bundle has Intel-only `airksvc` and `airk` images. It is under
+`airk-builds/gte-mac-20261205/phase2/release-runtime-1.8.215-x86_64`.
+The check could not attribute the owner's compatibility notice to that bundle.
+
+The Mac Neo kept the aliased Darwin `TMPDIR` for both runs. Cargo used
+Rust 1.100.1, Nextest 0.9.148, two build jobs, two test threads, deployment
+target 13.3 and incremental compilation disabled. The first offline
+preflight found no Candle in the default cache and created no target.
+A same-user copy of the retained December 10 Cargo cache passed the locked
+metadata preflight. The checkout matched tree
+`635c01104717839b851d8b60636fd131067d0bbf`. The applied fixture patch
+SHA-256 was `54ac6191a88e5642c61ad30906b3173495ffb6f5d52fec0643b237c409466a60`.
+
+| Mac Neo selection | Result |
+| --- | --- |
+| Hosted failure roster only, baseline `b52b8ea7-aed2-40f6-ae26-517d09b8ac2f` | 0 passed, 370 failed, 1,898 skipped in 4.101 seconds. The command took 287 seconds with compilation. |
+| Full extracted component selection, patched `2a2707f4-1bf6-47ae-9e5c-9767c781bf36` | 2,242 passed, 26 skipped in 154.734 seconds. The command took 249 seconds with compilation. |
+
+The JUnit case identities confirm that all 370 baseline cases passed in
+the patched run. Exact commands, logs, timing reports and both JUnit files
+are in `~/airk-builds/macos-extracted-e5c75c/evidence/`. The 27 GiB
+reservation kept free space above the 35 GiB floor. After the writer and
+owner audit, Cargo removed 5.3 GiB from the dedicated target. The batch
+also removed the 1,398,104 KiB private cache and scratch. Available space
+after cleanup was 103,486,396 KiB. The patched hosted macOS 15 batch remains
+the runner confirmation.
+
+Windows Rust 1.100.1, eight Cargo jobs and incremental compilation enabled
+used the isolated `%TEMP%/airk-mx-e5c75c/target`. The locked, offline
+`local-inference` Clippy run passed for all nine crates and all targets with
+warnings denied in 128.881 seconds. Both Windows Nextest runs used the exact
+nine library selectors, CI profile and two threads.
+
+| Windows selection | Result |
+| --- | --- |
+| First native batch, `9231df27-3fe4-4dea-adad-8866ff09aa62` | 2,264 passed, 20 failed, 25 skipped in 262.113 seconds. The inherited Temp grants allowed foreign mutation. Eighteen cases refused the private fixture parent and two could not write the setup leftover summary. |
+| Same binaries under the owner-controlled `temp/mx-e5c75c` fixture base, `f9177387-18d9-42c5-8fc8-1211ad0a245f` | 2,284 passed, 25 skipped in 241.192 seconds. This run set both the process temporary directory and `AIRK_PRIVATE_CENSUS_BASE` to the verified base. |
+| CI planning, CI runtime and macOS installer script tests | 69 passed. |
+| Repository, Rust formatting, whitespace, boundaries and version consistency | Passed. Version 1.9.0 agrees across the native, Admin and extension sources and lockfiles. |
+
+The Windows build authenticated both model inputs against the pinned
+manifests. The weight hashes are `e0d20df3…bfb0` and `901033a8…ddd1`.
+The command logs and timing reports are under `%TEMP%/airk-mx-e5c75c/evidence`.
+Windows build admission observed 475,493,568,512 free bytes on C and
+1,939,929,432,064 on D. The C reservation was 40 GiB over the 100 GiB
+floor. D retained its 200 GiB floor.
+
+The worker's source self-review matched the fixture replacements against
+the original calls and inspected the separate direct temporary-path users.
+Windows receipts were copied outside the target after verifying writer
+exit. Automatic approval review blocked the scoped Windows scratch cleanup,
+so the isolated target and staging inputs remain. Final observed free
+space was 445,340,848,128 bytes on C and 1,939,907,559,424 on D.

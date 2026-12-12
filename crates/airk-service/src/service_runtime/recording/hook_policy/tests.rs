@@ -19,7 +19,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Result<Self> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let control = root.path().join("control");
         let private = root.path().join("Private");
         let sibling = root.path().join("Sibling");

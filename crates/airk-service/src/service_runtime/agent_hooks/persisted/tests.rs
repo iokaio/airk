@@ -132,7 +132,7 @@ fn source_candidate(
 
 #[test]
 fn public_shape_names_old_decoder_encoder_fixture_and_policy() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let clock = AtomicBool::new(false);
     let time = budget(&clock);
@@ -163,7 +163,7 @@ fn public_shape_names_old_decoder_encoder_fixture_and_policy() {
 
 #[test]
 fn old_decode_test_counts_and_current_code_does_not() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let clock = AtomicBool::new(false);
     let time = budget(&clock);
@@ -188,7 +188,7 @@ fn old_decode_test_counts_and_current_code_does_not() {
 
 #[test]
 fn retired_default_serializer_without_a_decoder_arm_is_silent() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let clock = AtomicBool::new(false);
     let source =
@@ -208,7 +208,7 @@ fn retired_default_serializer_without_a_decoder_arm_is_silent() {
 
 #[test]
 fn a_partial_policy_statement_cannot_waive_retired_format_requirements() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let clock = AtomicBool::new(false);
     let time = budget(&clock);
@@ -247,7 +247,7 @@ fn search_reply_rejects_excessive_wrapper_depth() {
 
 #[test]
 fn explicitly_retired_format_waives_the_requirement() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let clock = AtomicBool::new(false);
     let time = budget(&clock);
@@ -288,7 +288,7 @@ fn old_fixture() {
     assert_eq!(value, old_value());
 }
 ";
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     let clock = AtomicBool::new(false);
     let time = budget(&clock);
     store(root.path(), "src/codec.rs", RUST);
@@ -331,7 +331,7 @@ pub fn decode(tag: Code, reader: Reader) -> Value {
     }
 }
 "#;
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let path = "src/codec.rs";
     store(tree.path(), path, source);
     let cancel = AtomicBool::new(false);
@@ -348,7 +348,7 @@ pub fn decode(tag: Code, reader: Reader) -> Value {
 
 #[test]
 fn c5_liveness_csharp_if_decoder_is_silent() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let altered = CS.replace(
         "                case Codes.WallTime: return ReadWallTime(reader);",
@@ -370,7 +370,7 @@ fn c5_liveness_csharp_if_decoder_is_silent() {
 
 #[test]
 fn c5_liveness_csharp_deconstruction_cannot_prove_a_decode_fixture() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let cancel = AtomicBool::new(false);
     let time = budget(&cancel);
@@ -421,7 +421,7 @@ public class GoldenTests {
     }
 }
 ";
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let cancel = AtomicBool::new(false);
     let time = budget(&cancel);
@@ -456,7 +456,7 @@ fn old_fixture() {
     }
 }
 ";
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let cancel = AtomicBool::new(false);
     let time = budget(&cancel);
@@ -579,7 +579,7 @@ fn switch_is_off_and_only_source_reads_are_eligible() {
 
 #[test]
 fn rust_literal_and_module_byte_constant_tags_are_supported() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let time_flag = AtomicBool::new(false);
     let time = budget(&time_flag);
     let codec = "src/codec.rs";
@@ -599,7 +599,7 @@ fn rust_literal_and_module_byte_constant_tags_are_supported() {
 
 #[test]
 fn failed_evidence_and_stale_index_paths_decline() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let clock = AtomicBool::new(false);
     let time = budget(&clock);
@@ -637,7 +637,7 @@ fn failed_evidence_and_stale_index_paths_decline() {
 
 #[test]
 fn file_count_size_and_cancellation_are_bounded() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let clock = AtomicBool::new(false);
     let time = budget(&clock);
@@ -658,7 +658,7 @@ fn file_count_size_and_cancellation_are_bounded() {
 
 #[test]
 fn source_and_policy_canaries_never_appear() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let clock = AtomicBool::new(false);
     let time = budget(&clock);
@@ -741,7 +741,7 @@ fn nested_groups_stop_at_a_fixed_depth() {
 
 #[test]
 fn a_cut_search_or_file_set_refuses_conclusions_that_need_every_result() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let root = tree.path();
     let clock = AtomicBool::new(false);
     let time = budget(&clock);

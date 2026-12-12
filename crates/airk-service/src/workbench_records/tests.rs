@@ -8,7 +8,7 @@ use airk_core::workbench_records::{RecordBody, RecordDraft, WorkRecord};
 fn binds_the_native_private_workbench_store_only() {
     const RECORDS: &str =
         include_str!("../../../airk-core/tests/fixtures/workbench_records/record-v1.jsonl");
-    let temp = tempfile::tempdir().unwrap();
+    let temp = airk_host::test_support::tempdir().unwrap();
     let control = temp.path().join("control");
     airk_ipc::endpoint::prepare_root(&control).unwrap();
     let registry = control.join("service-1.4.sqlite3");

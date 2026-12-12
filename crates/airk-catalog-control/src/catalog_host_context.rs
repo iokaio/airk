@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn observing_legacy_context_does_not_initialize_catalog_or_permissions() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let mut registry = ServiceRegistry::open(root.path(), Incarnation::from_bytes([1; 16]))?;
         let namespace = registry.incarnation()?;
         assert!(registry.catalog_state()?.is_none());

@@ -72,7 +72,7 @@ fn read(files: &[(&str, &str)]) -> Observed {
 }
 
 fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     for (path, text) in files {
         put(root.path(), path, text);
     }

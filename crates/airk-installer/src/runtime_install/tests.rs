@@ -79,7 +79,7 @@ fn launcher_source_selection_binds_the_declared_mac_image_and_preserves_legacy_l
     for version in ["1.8", "1.8.8.1", "1.8.8-dev"] {
         assert!(standalone_launcher_name("macos", version).is_err());
     }
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let directory = owner.path().canonicalize()?;
     fs::create_dir_all(directory.join("AIRK.app/Contents/MacOS"))?;
     fs::write(directory.join(main_name()), b"bundled main fixture")?;
@@ -423,7 +423,7 @@ pub(super) fn split_pair_fixture(root: &Path) -> Result<String> {
 
 #[test]
 fn startup_circuit_retains_failed_attempts_across_reopen_and_backwards_clock() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?.join("install");
     local_ipc::prepare_root(&root)?;
     let identity = "a".repeat(64);
@@ -507,7 +507,7 @@ async fn planned_startup_admission_waits_for_existing_third_boundary_without_rep
 #[tokio::test(start_paused = true)]
 async fn ordinary_startup_admission_keeps_immediate_cooldown_refusal_without_receipt_effects()
 -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?.join("install");
     local_ipc::prepare_root(&root)?;
     let identity = "e".repeat(64);
@@ -591,7 +591,7 @@ async fn planned_startup_admission_does_not_reset_receipts_or_wait_past_hard_cir
 
 #[tokio::test(start_paused = true)]
 async fn startup_admission_healthy_observation_never_charges_or_interprets_circuit() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?.join("install");
     local_ipc::prepare_root(&root)?;
     let identity = "c".repeat(64);
@@ -626,7 +626,7 @@ pub(super) fn unselected_historical_fixture() -> Result<(tempfile::TempDir, Path
 fn unselected_fixture_with_layout(
     historical: bool,
 ) -> Result<(tempfile::TempDir, PathBuf, String)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?.join("install");
     local_ipc::prepare_root(&root)?;
     layout::initialize(&root, Some(&root), RuntimeChannel::Stable)?;
@@ -726,7 +726,7 @@ async fn unlisted_installed_payload_files_block_execution_but_preserve_resumable
 
 #[tokio::test]
 async fn uninstall_retires_a_staged_split_install_manifest() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let directory = owner.path().canonicalize()?;
     let root = directory.join("install");
     let source = directory.join("source");
@@ -863,7 +863,7 @@ async fn uninstall_before_first_activation_preserves_live_owners_then_removes_on
 #[tokio::test]
 async fn uninstall_empty_initialized_layout_without_a_runtime_directory_is_idempotent() -> Result<()>
 {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?.join("install");
     local_ipc::prepare_root(&root)?;
     layout::initialize(&root, Some(&root), RuntimeChannel::Stable)?;
@@ -896,7 +896,7 @@ fn native_self_test_binds_actual_version_capabilities_and_bounded_completion() -
 #[test]
 fn runtime_removal_preserves_unknown_or_changed_files_and_resumes_partial_owned_deletion()
 -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?.join("install");
     local_ipc::prepare_root(&root)?;
     local_ipc::prepare_root(&root.join("runtimes"))?;
@@ -953,7 +953,7 @@ fn runtime_removal_preserves_unknown_or_changed_files_and_resumes_partial_owned_
 #[test]
 fn approved_offline_inventory_rejects_wrong_identity_tampering_aliases_and_escaping_paths()
 -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     let approved = fixture(&root)?;
     assert!(manifest(&root, &approved).is_ok());
@@ -990,7 +990,7 @@ fn approved_offline_inventory_rejects_wrong_identity_tampering_aliases_and_escap
 
 #[test]
 fn failed_native_self_test_preserves_selection_and_never_publishes_staging() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let source = owner.path().canonicalize()?.join("source");
     fs::create_dir(&source)?;
     let approved = fixture(&source)?;
@@ -1760,7 +1760,7 @@ fn changed_selection_since_metadata_preflight_refuses_before_lifecycle_effects()
 async fn policy_appearing_while_connection_waits_refuses_before_connection_effects() -> Result<()> {
     use std::future::Future;
     let (_owner, root, identity) = selected_connection_fixture()?;
-    let provider = tempfile::tempdir()?;
+    let provider = airk_host::test_support::tempdir()?;
     let source = provider.path().canonicalize()?;
     let lock = install_lock(&root)?;
     let mut future = Box::pin(installed_control(&root));
@@ -1802,7 +1802,7 @@ async fn valid_control_rebind_while_connection_waits_refuses_before_connection_e
     let mut future = Box::pin(installed_control(&root));
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(future.as_mut().poll(&mut context).is_pending());
-    let state_owner = tempfile::tempdir()?;
+    let state_owner = airk_host::test_support::tempdir()?;
     let state = state_owner.path().canonicalize()?;
     let mut saved: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("runtime-layout.json"))?)?;
@@ -1836,7 +1836,7 @@ async fn valid_control_rebind_while_connection_waits_refuses_before_connection_e
 
 #[test]
 fn healthy_startup_reset_avoids_noops_without_tightening_damaged_receipts() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     let identity = "a".repeat(64);
     let path = root.join(format!("startup-{identity}.json"));
@@ -1890,7 +1890,7 @@ fn healthy_startup_reset_avoids_noops_without_tightening_damaged_receipts() -> R
     ignore = "requires Windows symbolic-link creation rights; run explicitly when provisioned"
 )]
 fn healthy_startup_reset_does_not_treat_a_dangling_link_as_absent() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     let identity = "b".repeat(64);
     let path = root.join(format!("startup-{identity}.json"));
@@ -2130,7 +2130,7 @@ fn managed_frontend_metadata_authenticates_both_modes_without_reading_payload() 
 
 #[tokio::test]
 async fn lifecycle_install_admission_timeout_preserves_unaccepted_state() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?.join("installation");
     local_ipc::prepare_root(&root)?;
     let selection = root.join("selected.json");
@@ -2200,7 +2200,7 @@ fn https_catalog_services_never_idle_exit_when_started_on_demand() {
     assert_eq!(on_demand_idle_exit(Some(2)), None);
     assert_eq!(on_demand_idle_exit(Some(0)), Some("180"));
     assert_eq!(on_demand_idle_exit(None), Some("180"));
-    let owner = tempfile::tempdir().unwrap();
+    let owner = airk_host::test_support::tempdir().unwrap();
     assert_eq!(
         saved_catalog_authority(owner.path()),
         None,
@@ -2210,7 +2210,7 @@ fn https_catalog_services_never_idle_exit_when_started_on_demand() {
 
 #[test]
 fn explicit_login_uninstall_opt_out_is_recorded_reported_and_cleared() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?.join("install");
     local_ipc::prepare_root(&root)?;
     // A fresh or replaced installation starts without the record.

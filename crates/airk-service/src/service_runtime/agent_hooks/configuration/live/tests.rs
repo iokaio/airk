@@ -40,7 +40,7 @@ fn put(root: &Path, path: &str, text: &str) {
 }
 
 fn worktree(overlay: &str) -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     for (path, text) in [
         (
             "Directory.Build.props",

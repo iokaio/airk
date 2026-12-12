@@ -3632,7 +3632,7 @@ mod tests {
 
     #[test]
     fn blocked_start_retains_the_worker_sqlite_cause() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let identity = owner_identity(89);
@@ -3767,7 +3767,7 @@ mod tests {
     #[test]
     fn a_stuck_in_process_owner_is_quarantined_with_its_lease_and_reaped_after_its_own_exit()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let identity = owner_identity(31);
@@ -3825,7 +3825,7 @@ mod tests {
     fn an_owner_that_reports_itself_stuck_is_quarantined_at_once_and_its_project_blocked()
     -> Result<()> {
         use airk_kernel::service_execution::StuckReason;
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let identity = owner_identity(41);
@@ -4023,7 +4023,7 @@ mod tests {
                 let _ = self.0.wait();
             }
         }
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         for code in [0, 7] {
             let marker = owner.path().join(format!("ready-{code}"));
             let mut child = Owned(

@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn approved_predecessor_engine_preserves_original_schema1_framing() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = crate::test_support::tempdir()?;
     let main = owner
         .path()
         .join(if cfg!(windows) { "airk.exe" } else { "airk" });
@@ -59,7 +59,7 @@ fn approved_predecessor_engine_preserves_original_schema1_framing() -> Result<()
 
 #[test]
 fn approved_single_image_version_is_explicit_and_digest_bound() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = crate::test_support::tempdir()?;
     let main = owner
         .path()
         .join(if cfg!(windows) { "airk.exe" } else { "airk" });

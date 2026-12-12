@@ -982,7 +982,7 @@ mod tests {
     #[test]
     fn open_builder_does_not_create_or_upgrade_a_legacy_catalog() -> Result<()> {
         let f = Fixture::new()?;
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let mut registry = ServiceRegistry::open(directory.path(), f.namespace)?;
         assert!(build_open_read_authority(&mut registry, &open_request(&f)).is_err());
         assert!(registry.catalog_state()?.is_none());

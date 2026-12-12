@@ -397,7 +397,8 @@ fn eof_cancels_read_only_work_and_exits() {
 fn control_relay_without_a_service_reports_it_unavailable() {
     let mut session = Harness::new();
     session.hello();
-    let missing = std::env::temp_dir().join(format!("airk-session-missing-{}", std::process::id()));
+    let owner = airk_host::test_support::tempdir().unwrap();
+    let missing = owner.path().join("airk-session-missing");
     session
         .send(json!({"id":id(2),"request":{"control":{"runtime_dir":missing,"method":"health"}}}));
     assert_eq!(

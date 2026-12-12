@@ -29,7 +29,7 @@ impl AuthorityV1ReadinessProducer for ComponentProducer {
 }
 
 fn fixture(paused: bool) -> Result<(tempfile::TempDir, PathBuf, Journal)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let root = base.join("install");
     local_ipc::prepare_root(&root)?;

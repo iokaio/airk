@@ -18,7 +18,7 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Result<Self> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let root = directory.path().join("runtime");
         crate::local_ipc::prepare_root(&root)?;
         let root = root.canonicalize()?;
@@ -38,7 +38,7 @@ impl Fixture {
 
 #[test]
 fn shared_recovery_requires_positive_coverage_and_exact_admission() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let root = directory.path().join("legacy-runtime");
     crate::local_ipc::prepare_root(&root)?;
     drop(ServiceRegistry::open(&root, OLD)?);
@@ -66,7 +66,7 @@ fn shared_recovery_requires_positive_coverage_and_exact_admission() -> Result<()
 
 #[test]
 fn maintenance_keeps_legacy_identity_and_refuses_inactive_shared_coverage() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let root = directory.path().join("legacy");
     crate::local_ipc::prepare_root(&root)?;
     drop(ServiceRegistry::open(&root, OLD)?);

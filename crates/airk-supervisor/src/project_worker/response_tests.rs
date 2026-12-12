@@ -35,7 +35,7 @@ fn body(reply: &Value) -> Value {
 
 #[test]
 fn scoped_worker_errors_and_admission_preserve_canonical_receipts() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let admin = Kernel::open(root.path(), None)?;
     let scoped = session(&admin)?;
     let expected = serde_json::to_value(scoped.scope_observation())?;

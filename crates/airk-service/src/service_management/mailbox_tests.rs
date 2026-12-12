@@ -71,7 +71,7 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
     use airk_host::catalog_test_fixture::{authority_one, reviewed_index};
     use std::sync::atomic::AtomicUsize;
 
-    let dir = tempfile::tempdir()?;
+    let dir = airk_host::test_support::tempdir()?;
     let base = dir.path().canonicalize()?;
     let root = base.join("control");
     let previous = Incarnation::from_bytes([11; 16]);
@@ -226,7 +226,7 @@ fn retirement_preflight_records_typed_and_generic_registry_refusals() -> anyhow:
         service::ControlResponse,
     };
 
-    let dir = tempfile::tempdir()?;
+    let dir = airk_host::test_support::tempdir()?;
     let root = dir.path().canonicalize()?.join("control");
     let namespace = Incarnation::from_bytes([37; 16]);
     drop(airk_host::catalog_test_fixture::authority_one(
@@ -358,7 +358,7 @@ async fn catalog_start_transfers_the_open_registry_without_reopening_it() -> any
     use airk_kernel::service_broker::{Broker, BrokerLimits};
     use std::sync::{Arc, Mutex};
 
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let root = directory.path().canonicalize()?.join("control");
     let instance = Incarnation::from_bytes([24; 16]);
     let mut registry = airk_host::catalog_test_fixture::authority_one(&root, instance)?;
@@ -449,7 +449,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         time::Duration,
     };
 
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?.join("control");
     let instance = Incarnation::from_bytes([71; 16]);
     drop(airk_host::catalog_test_fixture::authority_one(

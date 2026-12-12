@@ -259,7 +259,7 @@ fn receipt_reports_the_named_hook_failure_with_an_incomplete_roster() {
 
 #[test]
 fn receipt_scope_refuses_a_redirected_root_or_an_outside_execution_directory() {
-    let temporary = tempfile::tempdir().unwrap();
+    let temporary = airk_host::test_support::tempdir().unwrap();
     let root = temporary.path().join("root");
     let outside = temporary.path().join("outside");
     std::fs::create_dir(&root).unwrap();
@@ -413,7 +413,7 @@ fn receipt_guards_adapter_labels_and_refuses_truncated_rendering() {
 
 #[test]
 fn receipt_reopens_the_cached_execution_directory_before_admission() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = airk_host::test_support::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let command = root.join("command");
     let replacement = root.join("replacement");

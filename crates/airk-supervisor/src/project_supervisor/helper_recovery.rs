@@ -366,7 +366,7 @@ mod tests {
 
     #[test]
     fn cooldown_uses_one_monotonic_translation_and_does_not_reset_outage_anchor() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let mut registry = ServiceRegistry::open(root.path(), instance())?;
         for wall in [100, 200, 300] {
             registry.recovery_failed("helper", engine(), wall)?;
@@ -409,7 +409,7 @@ mod tests {
 
     #[test]
     fn healthy_reset_requires_same_instance_later_ack_and_exact_captured_outage() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let mut registry = ServiceRegistry::open(root.path(), instance())?;
         registry.recovery_failed("helper", engine(), 100)?;
         let now = Instant::now();

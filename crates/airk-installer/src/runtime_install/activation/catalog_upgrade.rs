@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn native_output_is_complete_bounded_and_deadline_drained() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let output = capture(
             root.path(),
             fixture_command("complete")?,
@@ -233,7 +233,7 @@ mod tests {
 
     #[tokio::test]
     async fn missing_installation_cannot_admit_catalog_work_or_create_state() -> Result<()> {
-        let temporary = tempfile::tempdir()?;
+        let temporary = airk_host::test_support::tempdir()?;
         let missing = temporary.path().join("must-not-be-created");
         for prior in [
             None,
@@ -292,7 +292,7 @@ mod copied_genesis_recovery_tests {
             "approved runtime differs"
         );
         for prefix in 0..4 {
-            let directory = tempfile::tempdir()?;
+            let directory = airk_host::test_support::tempdir()?;
             let base = directory.path().canonicalize()?;
             let root = base.join("install");
             staging::stage_with_layout(
