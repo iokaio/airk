@@ -1716,7 +1716,7 @@ mod tests {
     #[tokio::test]
     async fn status_without_a_service_returns_unknown_counts_and_never_creates_an_index()
     -> anyhow::Result<()> {
-        let control = tempfile::tempdir()?;
+        let control = airk_host::test_support::tempdir()?;
         let project = "ab".repeat(32).parse()?;
         let backend = super::tools(control.path().into(), project);
         let reply = backend
@@ -1920,7 +1920,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn canceled_direct_exchange_is_not_reused_and_known_deadlines_precede_submission()
     -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let root = directory.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let endpoint = local_ipc::endpoint(&root, "direct-client-lifetime-test")?;
@@ -1997,7 +1997,7 @@ mod selection_session_tests {
     #[tokio::test]
     async fn selection_setup_retries_a_draining_worker_with_a_fresh_grant() -> Result<()> {
         use airk_supervisor::project_supervisor::ConnectionSetupPending;
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let selection = serde_json::from_value(json!({
             "namespace": "0a".repeat(16), "expected_catalog_revision": 12,
             "index_ids": ["idx_01010101010101010101010101010101"],
@@ -2048,7 +2048,7 @@ mod selection_session_tests {
     async fn scoped_status_reports_memory_wait_without_retrying_admission() -> Result<()> {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let selection = json!({
             "namespace": "0a".repeat(16), "expected_catalog_revision": 12,
             "index_ids": ["idx_01010101010101010101010101010101"], "project_ids": [],
@@ -2134,7 +2134,7 @@ mod selection_session_tests {
         use airk_kernel::service_resources::Resources;
         use std::sync::Mutex;
 
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let identity = WorkerIdentity {
@@ -2294,7 +2294,7 @@ mod selection_session_tests {
     }
 
     async fn selection_unified_setup_case(tool: &str) -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let selection = serde_json::from_value(json!({
             "namespace": "0a".repeat(16), "expected_catalog_revision": 12,
             "index_ids": ["idx_01010101010101010101010101010101"],
@@ -2634,7 +2634,7 @@ mod source_observation_tests {
 
     #[tokio::test]
     async fn replaced_source_observation_is_unsubmitted_without_evidence_mutex() -> Result<()> {
-        let control = tempfile::tempdir()?;
+        let control = airk_host::test_support::tempdir()?;
         let old = fence(1, 9);
         let backend = source_tools(control.path().into(), old.project);
         backend.status.source_scope(fence(1, 10));
@@ -2652,7 +2652,7 @@ mod source_observation_tests {
 
     #[tokio::test]
     async fn observed_cache_hit_does_not_reopen_registry_and_retains_age() -> Result<()> {
-        let control = tempfile::tempdir()?;
+        let control = airk_host::test_support::tempdir()?;
         let scope = fence(1, 9);
         let backend = source_tools(control.path().into(), scope.project);
         let value = airk_mcp::unified::success(serde_json::json!({
@@ -2680,7 +2680,7 @@ mod source_observation_tests {
 
     #[tokio::test]
     async fn frontend_close_retires_bounded_evidence_waiters_without_submitting() -> Result<()> {
-        let control = tempfile::tempdir()?;
+        let control = airk_host::test_support::tempdir()?;
         let scope = fence(1, 9);
         let backend = source_tools(control.path().into(), scope.project);
         backend.status.source_scope(scope);
@@ -2727,7 +2727,7 @@ mod source_cache_return_age_tests {
     use super::*;
     #[tokio::test]
     async fn expired_source_observation_cannot_hit_fresh_status_after_backend_wait() -> Result<()> {
-        let control = tempfile::tempdir()?;
+        let control = airk_host::test_support::tempdir()?;
         let fence = SourceFence {
             namespace: airk_core::identity::Incarnation::from_bytes([81; 16]),
             revision: 1,
@@ -2993,7 +2993,7 @@ mod source_brokerage_ipc_tests {
     async fn superseded_during_actual_brokerage_never_submits_query_or_installs_receipt()
     -> Result<()> {
         for newer in [fence(1, 10), fence(2, 9)] {
-            let owner = tempfile::tempdir()?;
+            let owner = airk_host::test_support::tempdir()?;
             let root = owner.path().join("runtime");
             let old = fence(1, 9);
             let peer = peer(&root, old, 2, true, false)?;
@@ -3023,7 +3023,7 @@ mod source_brokerage_ipc_tests {
     #[tokio::test]
     async fn cold_newer_grant_submits_but_newer_observed_epoch_discards_retained_channel()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         let old = fence(0, 9);
         let peer = peer(&root, old, 2, false, false)?;
@@ -3067,7 +3067,7 @@ mod source_brokerage_ipc_tests {
     #[tokio::test]
     async fn submitted_old_reply_preserves_own_receipt_but_cannot_repopulate_source_status_cache()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         let old = fence(1, 9);
         let peer = peer(&root, old, 1, false, true)?;
@@ -3097,7 +3097,7 @@ mod source_brokerage_ipc_tests {
     }
     #[tokio::test]
     async fn submitted_obsolete_status_never_adopts_receipt_or_caches_or_replays() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         let old = fence(1, 9);
         let peer = peer(&root, old, 1, false, true)?;
@@ -3128,7 +3128,7 @@ mod source_brokerage_ipc_tests {
     #[tokio::test]
     async fn submitted_status_scalar_invalidation_returns_original_snapshot_without_replay()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         let observed = fence(1, 9);
         let peer = peer(&root, observed, 1, false, true)?;
@@ -3166,7 +3166,7 @@ mod source_brokerage_ipc_tests {
     -> Result<()> {
         use airk_core::service::ProjectRegistration;
         use airk_store::service::registry::ServiceRegistry;
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let project = ProjectRegistration::new(
@@ -3212,7 +3212,7 @@ mod source_brokerage_ipc_tests {
     #[tokio::test]
     async fn namespace_replaced_during_actual_status_brokerage_never_submits_or_carries_receipt()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         let old = fence(1, 9);
         let peer = peer(&root, old, 1, true, false)?;
@@ -3241,7 +3241,7 @@ mod source_brokerage_ipc_tests {
     #[tokio::test]
     async fn consecutive_status_misses_reuse_healthy_private_channel_after_scalar_invalidation()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         let observed = fence(0, 9);
         let peer = peer(&root, observed, 2, false, false)?;
@@ -3283,7 +3283,7 @@ mod source_brokerage_ipc_tests {
     async fn private_status_channel_refuses_known_newer_worker_and_expired_authorization()
     -> Result<()> {
         for expired in [false, true] {
-            let owner = tempfile::tempdir()?;
+            let owner = airk_host::test_support::tempdir()?;
             let root = owner.path().join("runtime");
             let old = fence(0, 9);
             let peer = peer(&root, old, 2, false, false)?;
@@ -3324,7 +3324,7 @@ mod source_brokerage_ipc_tests {
     #[tokio::test]
     async fn uncertain_private_status_exchange_is_discarded_without_replay_then_fresh_call_can_recover()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         let observed = fence(0, 9);
         let first = peer(&root, observed, 2, false, false)?;
@@ -3363,7 +3363,7 @@ mod source_brokerage_ipc_tests {
         use airk_core::service::ProjectRegistration;
         use airk_store::service::registry::ServiceRegistry;
         for pinned in [false, true] {
-            let owner = tempfile::tempdir()?;
+            let owner = airk_host::test_support::tempdir()?;
             let root = owner.path().join("runtime");
             local_ipc::prepare_root(&root)?;
             let mut observed = fence(0, 9);
@@ -3439,7 +3439,7 @@ mod source_brokerage_ipc_tests {
     #[tokio::test]
     async fn newly_observed_namespace_never_submits_on_fresh_old_evidence_channel() -> Result<()> {
         for pinned in [true, false] {
-            let owner = tempfile::tempdir()?;
+            let owner = airk_host::test_support::tempdir()?;
             let root = owner.path().join("runtime");
             let old = fence(1, 9);
             let peer = peer(&root, old, 1, false, false)?;

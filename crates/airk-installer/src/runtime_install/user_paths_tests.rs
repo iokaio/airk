@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 #[test]
 fn fresh_layout_separates_formats_and_ignores_historical_paths() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     for channel in [Channel::Stable, Channel::Preview] {
         let mut fresh = fixture_paths(owner.path(), channel);
         fresh.select_layout()?;
@@ -39,7 +39,7 @@ fn fresh_layout_separates_formats_and_ignores_historical_paths() -> Result<()> {
 }
 #[test]
 fn a_launcher_pointing_to_an_old_layout_does_not_select_live_paths() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let mut paths = fixture_paths(owner.path(), Channel::Stable);
     std::fs::create_dir(&paths.install)?;
     let new_install = owner.path().join("runtime");
@@ -66,7 +66,7 @@ fn a_launcher_pointing_to_an_old_layout_does_not_select_live_paths() -> Result<(
 
 #[test]
 fn xdg_absolute_policy_and_separate_channels_do_not_create_directories() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let fake_home = owner.path().join("fictional-user");
     assert_eq!(xdg(None, &fake_home, ".config")?, fake_home.join(".config"));
     assert_eq!(
@@ -114,7 +114,7 @@ fn native_user_home_child_fixture() -> Result<()> {
 
 #[test]
 fn native_home_ignores_inherited_workspace_home_overrides() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let fake = owner.path().join("workspace-selected-home");
     let mut command = std::process::Command::new(std::env::current_exe()?);
     command

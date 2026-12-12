@@ -107,7 +107,7 @@ fn staging_is_not_limited_by_retained_payloads_or_a_pending_activation() -> Resu
 
 #[test]
 fn private_stage_directory_creation_is_exclusive_and_owner_verified() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let directory = owner.path().join("stage");
     create_private_directory(&directory)?;
     local_ipc::prepare_root(&directory)?;
@@ -153,7 +153,7 @@ fn fixture(root: &Path) -> Result<(PathBuf, PathBuf, String, StageIntent, Instal
 
 #[test]
 fn owned_partial_stage_resumes_without_replacing_completed_files_or_source_bytes() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let (root, source, identity, intent, inventory) = fixture(owner.path())?;
     let directory = intent.directory(&root);
     local_ipc::prepare_root(&directory)?;
@@ -195,7 +195,7 @@ fn owned_partial_stage_resumes_without_replacing_completed_files_or_source_bytes
 #[test]
 fn abort_preserves_unknown_changed_and_aliased_files_then_resumes_owned_partial_removal()
 -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let (root, source, identity, intent, inventory) = fixture(owner.path())?;
     let directory = intent.directory(&root);
     local_ipc::prepare_root(&directory)?;
@@ -233,7 +233,7 @@ fn abort_preserves_unknown_changed_and_aliased_files_then_resumes_owned_partial_
 
 #[test]
 fn interrupted_intents_reserve_slots_before_creating_directories() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let (root, source, identity, mut intent, mut inventory) = fixture(owner.path())?;
     fs::remove_file(StageIntent::path(&root, &identity))?;
     for index in 0..4 {
@@ -287,7 +287,7 @@ fn stage_copy_child() -> Result<()> {
 
 #[test]
 fn portable_payload_topology_rejects_case_aliases_and_reserved_staging_names() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let (_root, source, identity, _intent, _inventory) = fixture(owner.path())?;
     let original = fs::read(source.join("airk-install.json"))?;
     for name in [
@@ -315,7 +315,7 @@ fn portable_payload_topology_rejects_case_aliases_and_reserved_staging_names() -
 
 #[test]
 fn native_self_test_cannot_promote_unlisted_or_modified_payload_output() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let (root, source, identity, intent, inventory) = fixture(owner.path())?;
     let unknown = intent.directory(&root).join("self-test-output.txt");
     assert!(
@@ -335,7 +335,7 @@ fn native_self_test_cannot_promote_unlisted_or_modified_payload_output() -> Resu
 
 #[test]
 fn process_death_before_promotion_retains_a_resumable_complete_owned_copy() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let (root, source, identity, intent, inventory) = fixture(owner.path())?;
     let mut child = Command::new(std::env::current_exe()?)
         .args([

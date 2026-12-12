@@ -9,7 +9,7 @@ fn registry_bytes(root: &Path) -> Result<Vec<u8>> {
 
 #[test]
 fn an_admitted_first_start_gives_a_fresh_root_an_activated_catalog_once() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let lease = ServiceLease::acquire(root.path())?;
     let control = lease.root().to_path_buf();
     let lease = ensure_catalog(lease)?;
@@ -33,7 +33,7 @@ fn an_admitted_first_start_gives_a_fresh_root_an_activated_catalog_once() -> Res
 
 #[test]
 fn a_used_root_without_a_catalog_is_refused_without_writing() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let lease = ServiceLease::acquire(root.path())?;
     let control = lease.root().to_path_buf();
     let instance = airk_kernel::service_broker::new_instance_id()?;
@@ -60,7 +60,7 @@ fn a_used_root_without_a_catalog_is_refused_without_writing() -> Result<()> {
 
 #[test]
 fn an_interrupted_first_start_genesis_completes_on_the_next_start() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let lease = ServiceLease::acquire(root.path())?;
     let control = lease.root().to_path_buf();
     // A first start that stopped after migrating (a crash, a killed process).

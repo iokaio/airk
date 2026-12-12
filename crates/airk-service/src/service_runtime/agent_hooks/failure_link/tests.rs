@@ -66,7 +66,7 @@ fn failure_link_checks_scope_annotations_on_the_canonical_coverage_reply() {
 }
 
 fn fixture() -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     fs::create_dir(root.path().join("src")).unwrap();
     for (path, text) in [
         (

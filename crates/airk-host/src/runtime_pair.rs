@@ -607,7 +607,7 @@ mod tests {
     #[test]
     fn engine_pair_receipt_binds_helper_for_bare_and_bundle_layouts() -> Result<()> {
         for bundle in [false, true] {
-            let owner = tempfile::tempdir()?;
+            let owner = crate::test_support::tempdir()?;
             let root = owner.path();
             let main = root.join(if bundle {
                 "AIRK.app/Contents/MacOS/airk"
@@ -644,7 +644,7 @@ mod tests {
 
     #[test]
     fn pair_rejects_modified_helper_main_and_platform_without_execution() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = crate::test_support::tempdir()?;
         let root = owner.path().canonicalize()?;
         let main = root.join(if cfg!(windows) { "airk.exe" } else { "airk" });
         let helper = root.join(if cfg!(windows) {

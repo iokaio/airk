@@ -9,7 +9,7 @@ use airk_core::{
 };
 
 fn fixture() -> Result<(tempfile::TempDir, PathBuf, IndexSetupRequest)> {
-    let temp = tempfile::tempdir()?;
+    let temp = airk_host::test_support::tempdir()?;
     let base = temp.path().canonicalize()?;
     for name in ["control", "source", "support"] {
         fs::create_dir(base.join(name))?;
@@ -233,7 +233,7 @@ fn redirected_parent_or_leaf_is_refused_before_any_foreign_write() -> Result<()>
 #[cfg(windows)]
 #[test]
 fn pinned_parent_cannot_be_renamed_until_preparation_releases_its_handle() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let base = directory.path().canonicalize()?;
     let parent = base.join("parent");
     fs::create_dir(&parent)?;
@@ -299,7 +299,7 @@ fn control_setup_draft(
 }
 
 fn control_setup_fixture() -> Result<(tempfile::TempDir, PathBuf, ServiceRegistry)> {
-    let temp = tempfile::tempdir()?;
+    let temp = airk_host::test_support::tempdir()?;
     let base = temp.path().canonicalize()?;
     let control = base.join("control");
     crate::local_ipc::prepare_root(&control)?;

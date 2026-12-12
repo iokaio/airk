@@ -18,7 +18,7 @@ fn read<'a>(root: &Path, flag: &'a AtomicBool) -> Evidence<'a> {
 
 #[test]
 fn same_bytes_in_a_replacement_file_invalidate_the_citation() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     let path = root.path().join("fact.md");
     fs::write(&path, "sample").unwrap();
     let flag = AtomicBool::new(false);
@@ -32,7 +32,7 @@ fn same_bytes_in_a_replacement_file_invalidate_the_citation() {
 
 #[test]
 fn a_hard_link_is_not_an_evidence_file() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     fs::write(root.path().join("one.md"), "same").unwrap();
     fs::hard_link(root.path().join("one.md"), root.path().join("alias.md")).unwrap();
     let flag = AtomicBool::new(false);
@@ -42,7 +42,7 @@ fn a_hard_link_is_not_an_evidence_file() {
 
 #[test]
 fn no_receipt_is_created_without_a_retained_dependency() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     let flag = AtomicBool::new(false);
     let evidence = read(root.path(), &flag);
     assert!(evidence.verify_cited(root.path()).is_none());
@@ -50,7 +50,7 @@ fn no_receipt_is_created_without_a_retained_dependency() {
 
 #[test]
 fn growth_and_newly_present_files_invalidate_evidence() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     let path = root.path().join("fact.md");
     fs::write(&path, "one").unwrap();
     let flag = AtomicBool::new(false);

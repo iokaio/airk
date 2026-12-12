@@ -7,7 +7,7 @@ fn digest(bytes: &[u8]) -> Sha256Digest {
 
 #[test]
 fn startup_refuses_before_finalized_inno_custody_and_sibling_receipt_but_accepts_exact_files() {
-    let temporary = tempfile::tempdir().unwrap();
+    let temporary = airk_host::test_support::tempdir().unwrap();
     let program = temporary.path().canonicalize().unwrap().join("program");
     let program = PathBuf::from(program.to_str().unwrap().trim_start_matches(r"\\?\"));
     airk_ipc::endpoint::prepare_root(&program).unwrap();
@@ -82,7 +82,7 @@ fn startup_refuses_before_finalized_inno_custody_and_sibling_receipt_but_accepts
 fn seal_accepts_the_split_layout_without_runtime_pair_metadata_and_refuses_changed_images() {
     // The Windows split payload ships bin\airk.exe and service\airk.exe with
     // no airk-runtime.json; the I4 record is the pair identity (1.8.202 failed here).
-    let temporary = tempfile::tempdir().unwrap();
+    let temporary = airk_host::test_support::tempdir().unwrap();
     let program = temporary.path().join("program");
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../../fixtures/split/i4/i4_records_2.json"

@@ -37,7 +37,7 @@ struct Fixture {
 }
 
 fn fixture(lifecycle: managed::ManagedLifecycle, historical: bool) -> Result<Fixture> {
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let base = temporary.path().canonicalize()?;
     let root = base.join("install");
     let provider = base.join("provider");

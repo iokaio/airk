@@ -190,7 +190,7 @@ mod tests {
             service::{JobOutcome, ProjectRegistration, RequestKey},
             service_configuration::{ConfigurationRequest, ProjectConfiguration},
         };
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let caller = Incarnation::from_bytes([1; 16]);
         let control = owner.path().join("control");
         local_ipc::prepare_root(&control)?;
@@ -254,7 +254,7 @@ mod tests {
     }
     #[test]
     fn saved_snapshot_survives_missing_payload_and_does_not_open_project_data() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let root = base.join("install");
         local_ipc::prepare_root(&root)?;

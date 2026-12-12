@@ -83,7 +83,7 @@ fn run(
 }
 
 fn tree(text: &str) -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), DOC, text);
     root
 }

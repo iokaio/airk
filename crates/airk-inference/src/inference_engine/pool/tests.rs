@@ -51,7 +51,7 @@ pub fn open(location: ModelLocation, identity: String) -> Request {
 
 #[test]
 fn registration_replaces_live_authority_at_capacity_without_revoking_siblings() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (template, _, _) = fixture(root.path(), "capacity", "unused fixture")?;
     let now = Instant::now();
     let mut grants = BTreeMap::new();
@@ -133,7 +133,7 @@ fn registration_replaces_live_authority_at_capacity_without_revoking_siblings() 
 
 #[test]
 fn invalid_or_colliding_registration_preserves_consumed_and_sibling_authority() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (first, _, _) = fixture(root.path(), "invalid", "unused fixture")?;
     let sibling = protocol::Grant {
         worker: Incarnation::from_bytes([41; 16]),
@@ -214,7 +214,7 @@ fn repaired_owner_survives_delayed_old_release_without_losing_sibling_inference(
     // latter is normally retired by Sweep; the former needs the distinct
     // owner check even when the old connection has not observed revocation.
     for old_still_alive in [true, false] {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let (first, location, identity) = fixture(root.path(), "first", "shared fixture")?;
         let (mut sibling, other, other_identity) =
             fixture(root.path(), "sibling", "shared fixture")?;
@@ -346,7 +346,7 @@ fn repaired_owner_survives_delayed_old_release_without_losing_sibling_inference(
 
 #[test]
 fn compatible_projects_share_verified_inference_and_foreign_assets_are_rejected() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (first, location, identity) = fixture(root.path(), "first", "original fixture")?;
     let (second, other, other_identity) = fixture(root.path(), "second", "original fixture")?;
     let session = Incarnation::from_bytes([4; 16]);
@@ -392,7 +392,7 @@ fn compatible_projects_share_verified_inference_and_foreign_assets_are_rejected(
 
 #[test]
 fn equal_legacy_weight_digest_does_not_alias_distinct_pipeline_descriptors() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (first, location, identity) = fixture(root.path(), "first", "original fixture")?;
     let (second, other, other_identity) = fixture(root.path(), "second", "different provenance")?;
     assert_eq!(identity, other_identity);
@@ -408,7 +408,7 @@ fn equal_legacy_weight_digest_does_not_alias_distinct_pipeline_descriptors() -> 
 
 #[test]
 fn interleaved_incompatible_models_return_only_their_scoped_vectors() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (first, location, identity) = fixture(root.path(), "first", "first fixture")?;
     let (second, other, _) = fixture(root.path(), "second", "second fixture")?;
     let ModelLocation::Directory { path } = &other else {
@@ -451,7 +451,7 @@ fn interleaved_incompatible_models_return_only_their_scoped_vectors() -> Result<
 }
 #[test]
 fn bundled_provision_is_global_persistent_and_does_not_unload_compatible_inference() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let _ownership = airk_store::service::ServiceLease::acquire(root.path())?;
     // SAFETY: this exact private model fixture retains its actual service lease
     // until the engine/session drops. No worker or external role is authorized.
@@ -537,7 +537,7 @@ fn bundled_provision_is_global_persistent_and_does_not_unload_compatible_inferen
 
 #[test]
 fn custom_provision_captures_once_and_shared_sessions_reject_other_runtime() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (first, location, identity) = fixture(root.path(), "custom-first", "custom fixture")?;
     let (second, _, _) = fixture(root.path(), "custom-second", "unused fixture")?;
     let ModelLocation::Directory { path } = location else {
@@ -586,7 +586,7 @@ fn custom_provision_captures_once_and_shared_sessions_reject_other_runtime() -> 
         ),
     )?;
     assert_eq!((engine.loads, engine.reuses), (1, 1));
-    let foreign = tempfile::tempdir()?;
+    let foreign = airk_host::test_support::tempdir()?;
     let mut other = Engine::new(foreign.path())?;
     assert!(
         other
@@ -609,7 +609,7 @@ fn custom_provision_captures_once_and_shared_sessions_reject_other_runtime() -> 
 #[test]
 fn calibration_sessions_use_global_inputs_and_preserve_exact_identity_across_projects() -> Result<()>
 {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let (first, _, _) = fixture(root.path(), "calibration-first", "unused")?;
     let (second, _, _) = fixture(root.path(), "calibration-second", "unused")?;
     let source = root.path().canonicalize()?.join("selected-tokenizer");

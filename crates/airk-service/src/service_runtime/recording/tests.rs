@@ -281,7 +281,7 @@ fn browser_recording_requires_the_exact_admitted_indexes_and_admin_project() {
 #[test]
 fn multi_index_recording_binds_write_turn_to_nearest_root_and_read_only_to_project_order()
 -> Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = airk_host::test_support::tempdir()?;
     let paths = ["documents", "workspace", "workspace/code"];
     for name in paths {
         std::fs::create_dir(temp.path().join(name))?;
@@ -340,7 +340,7 @@ fn recording_orders_project_defaults_before_remaining_selected_indexes() -> Resu
 fn unreadable_nested_root_refuses_a_readable_enclosing_recording_owner() -> Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
-    let folder = tempfile::tempdir()?;
+    let folder = airk_host::test_support::tempdir()?;
     let outer = folder.path().canonicalize()?;
     let nested = outer.join("nested");
     std::fs::create_dir(&nested)?;

@@ -95,7 +95,7 @@ struct Fixture {
 }
 
 fn fixture() -> Result<Fixture> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let control = base.join("control");
     let data = base.join("data");
@@ -408,7 +408,7 @@ fn clean_break_capture_enumerates_two_catalog_indexes_and_all_raw_roots_without_
             })
         }
     }
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let control = base.join("control");
     for name in ["control", "source", "first-extra", "second-extra"] {
@@ -571,7 +571,7 @@ fn clean_break_refuses_a_predecessor_with_an_unfinished_catalog_upgrade_without_
     use airk_store::service::{ServiceLease, registry::catalog::genesis::CatalogGenesis};
     // S2 decision Q3: a catalog that exists but was never activated (the
     // pending-upgrade state) is refused with a typed code and guidance.
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let control = base.join("control");
     crate::local_ipc::prepare_root(&control)?;

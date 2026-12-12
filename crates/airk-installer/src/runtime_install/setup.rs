@@ -626,7 +626,7 @@ mod tests {
     #[test]
     fn digest_checkpoint_cancels_between_real_file_chunks() -> Result<()> {
         use std::cell::Cell;
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let path = directory.path().join("original-image");
         fs::write(&path, vec![7; 256 * 1024])?;
         let checks = Cell::new(0);

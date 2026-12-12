@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn stored_policy_errors_distinguish_invalid_content_from_size_refusal() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::test_support::tempdir()?;
         let path = directory.path().join("resources-1.4.json");
         for bytes in [
             b"{invalid}".to_vec(),
@@ -142,7 +142,7 @@ mod tests {
     #[tokio::test]
     async fn http_capacity_is_live_isolated_and_inherited_without_reading_policy() -> Result<()> {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        let directory = tempfile::tempdir()?;
+        let directory = crate::test_support::tempdir()?;
         // A malformed persistent file must never reset the controller's value.
         std::fs::write(directory.path().join("resources-1.4.json"), b"invalid")?;
         let capacity = Arc::new(AtomicUsize::new(4));
@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn bounded_configuration_round_trips_and_rejects_invalid_values_without_replacement()
     -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::test_support::tempdir()?;
         let root = directory.path().join("runtime");
         crate::local_ipc::prepare_root(&root)?;
         assert!(load(&root)?.memory_bytes.is_none());

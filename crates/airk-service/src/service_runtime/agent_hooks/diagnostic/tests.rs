@@ -115,7 +115,7 @@ fn throw_lines(text: &str) -> Vec<u32> {
 
 #[test]
 fn diagnostic_positive_names_three_branches_and_hides_the_canary() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), CHANNEL, CHANNEL_TEXT);
     put(root.path(), OTHER, OTHER_TEXT);
     put(root.path(), DOC, DOC_TEXT);
@@ -152,7 +152,7 @@ fn diagnostic_positive_names_three_branches_and_hides_the_canary() {
 
 #[test]
 fn diagnostic_public_control_delivers_nothing() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), OTHER, OTHER_TEXT);
     put(root.path(), DOC, DOC_TEXT);
     let got = deliver(
@@ -166,7 +166,7 @@ fn diagnostic_public_control_delivers_nothing() {
 
 #[test]
 fn diagnostic_disabled_switch_and_closed_scope_deliver_nothing() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), CHANNEL, CHANNEL_TEXT);
     let observations = [observe(CHANNEL, CHANNEL_TEXT)];
     assert!(!armed(&AssistSettings::default(), true));
@@ -177,7 +177,7 @@ fn diagnostic_disabled_switch_and_closed_scope_deliver_nothing() {
 
 #[test]
 fn diagnostic_fail_open_on_a_stale_line_does_not_end_the_event() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), CHANNEL, CHANNEL_TEXT);
     let mut observation = observe(CHANNEL, CHANNEL_TEXT);
     observation.line_sha256[0] = "0".repeat(64);
@@ -188,7 +188,7 @@ fn diagnostic_fail_open_on_a_stale_line_does_not_end_the_event() {
 
 #[test]
 fn diagnostic_over_bound_path_count_delivers_nothing() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     let mut observations = Vec::new();
     for index in 0..9 {
         let path = format!("src/Extra{index}.cs");
@@ -232,7 +232,7 @@ fn diagnostic_two_reporting_methods_deliver_nothing() {
         }
     }
 }"#;
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), path, text);
     assert!(deliver(&enabled(), true, root.path(), &[observe(path, text)]).is_none());
 }

@@ -1237,7 +1237,7 @@ mod connection_lock_tests {
     /// the first instead of being refused as "another installer".
     #[test]
     fn concurrent_existing_install_observations_wait_for_each_other() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("installation");
         drop(install_lock(&root)?);
         let first = existing_install_lock(&root)?;
@@ -1267,7 +1267,7 @@ mod connection_lock_tests {
 
     #[test]
     fn an_existing_install_observation_refuses_after_its_wait_budget() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("installation");
         let held = install_lock(&root)?;
         let mut pauses = 0;
@@ -1286,7 +1286,7 @@ mod connection_lock_tests {
 
     #[tokio::test]
     async fn concurrent_connections_wait_without_stealing_mutation_ownership() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("installation");
         let held = install_lock(&root)?;
         let wait = connection_install_lock(&root, Duration::from_millis(100));

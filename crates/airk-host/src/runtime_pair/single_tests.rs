@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn retired_stdio_rejects_modern_missing_and_malformed_receipts_but_preserves_legacy() -> Result<()>
 {
-    let owner = tempfile::tempdir()?;
+    let owner = crate::test_support::tempdir()?;
     let main = owner.path().join(crate::install_files::main_name());
     fs::create_dir_all(main.parent().unwrap())?;
     fs::write(&main, b"entry guard fixture")?;
@@ -38,7 +38,7 @@ fn retired_stdio_rejects_modern_missing_and_malformed_receipts_but_preserves_leg
 
 #[test]
 fn single_executable_receipt_verifies_main_without_helper_or_role_copies() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = crate::test_support::tempdir()?;
     let root = owner.path().join("payload");
     let main = root.join(crate::install_files::main_name());
     fs::create_dir_all(main.parent().unwrap())?;

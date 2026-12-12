@@ -4,7 +4,7 @@ use anyhow::Result;
 
 #[test]
 fn regular_single_name_file_is_accepted() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::test_support::tempdir()?;
     let path = directory.path().join("payload.bin");
     std::fs::write(&path, b"original fixture")?;
     safe_file(&path)
@@ -12,7 +12,7 @@ fn regular_single_name_file_is_accepted() -> Result<()> {
 
 #[test]
 fn directories_missing_paths_and_hard_link_aliases_are_refused() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::test_support::tempdir()?;
     assert!(safe_file(directory.path()).is_err());
     assert!(safe_file(&directory.path().join("absent")).is_err());
     let original = directory.path().join("original.bin");
@@ -29,7 +29,7 @@ fn directories_missing_paths_and_hard_link_aliases_are_refused() -> Result<()> {
 #[cfg(unix)]
 #[test]
 fn symbolic_links_are_refused() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::test_support::tempdir()?;
     let target = directory.path().join("target.bin");
     std::fs::write(&target, b"original fixture")?;
     let link = directory.path().join("link.bin");

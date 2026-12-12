@@ -70,7 +70,7 @@ fn resolve(
 }
 
 fn tree() -> tempfile::TempDir {
-    let repo = tempfile::tempdir().unwrap();
+    let repo = airk_host::test_support::tempdir().unwrap();
     let root = repo.path();
     put(root, PATH, GUIDE);
     put(
@@ -154,7 +154,7 @@ fn onboarding_describes_a_pin_named_on_two_lines_as_a_same_line_gap() {
 
 #[test]
 fn onboarding_literal_manifests_and_setup_fields_keep_exact_locations() {
-    let repo = tempfile::tempdir().unwrap();
+    let repo = airk_host::test_support::tempdir().unwrap();
     let root = repo.path();
     let guide =
         "# Project\n\n## Development\n\nFrom the repository root, run \x60cargo test\x60.\n";

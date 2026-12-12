@@ -33,7 +33,7 @@ impl NativeFixture {
             Some(base) => tempfile::Builder::new()
                 .prefix("airk-native-install-")
                 .tempdir_in(base)?,
-            None => tempfile::tempdir()?,
+            None => airk_host::test_support::tempdir()?,
         };
         // Failed or interrupted native ownership must retain the full fixture.
         owner.disable_cleanup(true);
@@ -414,7 +414,7 @@ async fn actual_copied_first_install_qualifies_genesis_before_first_service() ->
         "approved runtime differs"
     );
     for separate_state in [false, true] {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let base = directory.path().canonicalize()?;
         let root = base.join("install");
         let state = base.join("state");

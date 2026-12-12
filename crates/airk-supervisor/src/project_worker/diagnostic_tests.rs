@@ -7,7 +7,7 @@ const ORIGINAL_SOURCE: &[u8] = b"unchanged native diagnostic fixture\n";
 const JSON_EOF: &str = "0: EOF while parsing an object at line 1 column 1\n";
 
 fn fixture() -> Result<(tempfile::TempDir, Kernel, airk_store::FileStore)> {
-    let fixture = tempfile::tempdir()?;
+    let fixture = airk_host::test_support::tempdir()?;
     let (kernel, store) = fixture_at(&fixture.path().canonicalize()?)?;
     Ok((fixture, kernel, store))
 }
@@ -163,7 +163,7 @@ fn previous_vector_engine_worker_only_builds_an_explicit_registered_job() -> Res
     use airk_core::{identity::Incarnation, service::RequestKey};
     use airk_store::service::{ProjectLease, registry::ServiceRegistry};
     use sha2::{Digest, Sha256};
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let data = base.join("data");
     let runtime = base.join("control");

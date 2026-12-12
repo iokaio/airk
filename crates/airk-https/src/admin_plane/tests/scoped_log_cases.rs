@@ -21,7 +21,7 @@ fn packet(request: Value) -> Value {
 
 #[tokio::test]
 async fn scoped_log_and_management_retry_semantic_cases() -> anyhow::Result<()> {
-    let private = tempfile::tempdir()?;
+    let private = airk_host::test_support::tempdir()?;
     let control = private.path().join("control");
     airk_host::local_ipc::prepare_root(&control)?;
     let instance = Incarnation::from_bytes([0x3e; 16]);

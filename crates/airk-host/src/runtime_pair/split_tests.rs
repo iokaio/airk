@@ -4,7 +4,7 @@ use super::*;
 use serde_json::json;
 
 fn split_fixture() -> Result<(tempfile::TempDir, PathBuf, PathBuf, String)> {
-    let owner = tempfile::tempdir()?;
+    let owner = crate::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     let old = std::path::Path::new(crate::install_files::main_name());
     let main = root.join(old.with_file_name(if cfg!(windows) {

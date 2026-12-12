@@ -10,7 +10,8 @@ fn installation(base: &Path) -> Installed {
 
 #[test]
 fn the_installed_state_folder_takes_the_record_log_location() {
-    let base = std::env::temp_dir().join("airk-u89-fixture");
+    let owner = crate::test_support::tempdir().unwrap();
+    let base = owner.path().join("airk-u89-fixture");
     let adopted = installation(&base);
     assert_eq!(
         logs_for(&base.join("state"), Some(&adopted)),
@@ -20,7 +21,8 @@ fn the_installed_state_folder_takes_the_record_log_location() {
 
 #[test]
 fn other_control_roots_keep_the_pre_split_selection() {
-    let base = std::env::temp_dir().join("airk-u89-fixture");
+    let owner = crate::test_support::tempdir().unwrap();
+    let base = owner.path().join("airk-u89-fixture");
     let adopted = installation(&base);
     // An explicit development or test control folder, a sibling, a child of
     // the state folder and no adoption at all (`service-foreground`).
@@ -37,7 +39,8 @@ fn other_control_roots_keep_the_pre_split_selection() {
 
 #[test]
 fn a_control_root_belongs_only_to_the_installation_with_that_state_folder() {
-    let base = std::env::temp_dir().join("airk-u89-fixture");
+    let owner = crate::test_support::tempdir().unwrap();
+    let base = owner.path().join("airk-u89-fixture");
     assert_eq!(
         belongs(&base.join("state"), installation(&base)),
         Some(installation(&base))
@@ -47,7 +50,7 @@ fn a_control_root_belongs_only_to_the_installation_with_that_state_folder() {
 
 #[test]
 fn record_locations_are_normalized_like_the_control_root() {
-    let owner = tempfile::tempdir().unwrap();
+    let owner = crate::test_support::tempdir().unwrap();
     let root = owner.path().canonicalize().unwrap();
     let text = |path: &Path| path.to_str().unwrap().to_owned();
     let locations = Locations {

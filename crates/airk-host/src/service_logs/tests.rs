@@ -11,7 +11,7 @@ impl PrivateRoot {
     }
 }
 fn private_root() -> Result<PrivateRoot> {
-    let owner = tempfile::tempdir()?;
+    let owner = crate::test_support::tempdir()?;
     let root = owner.path().join("private-control");
     crate::local_ipc::prepare_root(&root)?;
     Ok(PrivateRoot {

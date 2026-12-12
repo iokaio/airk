@@ -15,7 +15,7 @@ fn busy() -> ControlResponse {
 #[tokio::test]
 async fn registry_busy_retry_retains_full_mutation_and_instance_on_all_request_variants()
 -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     // The temporary directory is a cleanup owner, not an AIRK runtime root.
     // Create the actual root with AIRK's explicit owner-only ACL on Windows.
     let root = owner.path().join("runtime");

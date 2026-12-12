@@ -46,7 +46,10 @@ fn authority(worker: WorkerIdentity, seed: u8) -> SelectionReadAuthority {
         )],
         sources: vec![SourceDescriptor {
             source_root_id: source,
-            original_root: std::env::temp_dir().to_string_lossy().into_owned(),
+            original_root: airk_host::test_support::temp_base()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
         }],
         membership_revisions: vec![(project_id, CatalogRevision::INITIAL)],
         source_revision: CatalogRevision::INITIAL,
@@ -258,7 +261,7 @@ fn selection_uncertain_renewal_fence_settles_both_actual_private_acks() -> Resul
     use std::collections::BTreeMap;
 
     for previous_first in [false, true] {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let root = directory.path().to_string_lossy().into_owned();
         let registration = ProjectRegistration::new(
             root.clone(),

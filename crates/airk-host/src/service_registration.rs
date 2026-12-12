@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn preparation_is_read_only_and_reserved_creation_is_repeatable() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::test_support::tempdir()?;
         let root = directory.path().join("source");
         fs::create_dir(&root)?;
         let data = directory.path().join("new").join("data");
@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn existing_shared_storage_is_admitted_unchanged_and_reported() -> Result<()> {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let directory = tempfile::tempdir()?;
+        let directory = crate::test_support::tempdir()?;
         // macOS per-user temporary roots are already owner-only, which correctly
         // shields any child; the warning can only be observed under a shared parent.
         // SAFETY: geteuid takes no pointers and has no failure mode.
@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn preparation_refuses_source_storage_overlap_without_writes() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::test_support::tempdir()?;
         let source = directory.path().canonicalize()?;
         let child = source.join("data");
         assert!(prepare(&source, &child, "fixture").is_err());
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn another_projects_source_blocks_storage_reservation() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::test_support::tempdir()?;
         for name in ["control", "source-a", "source-b", "data"] {
             fs::create_dir(directory.path().join(name))?;
         }
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn missing_storage_reservation_blocks_later_overlapping_sources() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::test_support::tempdir()?;
         let base = directory.path().canonicalize()?;
         for name in ["control", "source", "other-data", "future"] {
             fs::create_dir(base.join(name))?;

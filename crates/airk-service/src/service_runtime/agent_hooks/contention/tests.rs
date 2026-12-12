@@ -134,7 +134,7 @@ fn resolve(root: &Path, text: &str, statement: &str, paths: &[&str]) -> Option<S
 
 #[test]
 fn contention_matches_the_scope_lock_and_witness_with_a_different_key_warning() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     put(tree.path(), OTHER, DIFFERENT);
     put(tree.path(), TEST, WITNESS);
     let text = format!("{TARGET}{SIBLING}");
@@ -160,7 +160,7 @@ fn contention_matches_the_scope_lock_and_witness_with_a_different_key_warning() 
 
 #[test]
 fn contention_different_table_key_owner_or_conflicting_seed_gives_no_advice() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     put(tree.path(), OTHER, DIFFERENT);
     put(tree.path(), TEST, WITNESS);
     let broad = SIBLING.replace("$1 || '/' || $2, 0", "$1, 0").replace(
@@ -199,7 +199,7 @@ fn contention_different_table_key_owner_or_conflicting_seed_gives_no_advice() {
 
 #[test]
 fn contention_a_writer_already_using_a_same_column_lock_is_silent() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     put(tree.path(), TEST, WITNESS);
     let locked = TARGET.replace(
         "let mut tx = self.db.begin().await?;",
@@ -221,7 +221,7 @@ fn contention_a_writer_already_using_a_same_column_lock_is_silent() {
 
 #[test]
 fn contention_checkout_movement_ambiguity_or_missing_witness_falls_open() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let text = format!("{TARGET}{SIBLING}");
     assert!(resolve(tree.path(), &text, "INSERT INTO credit_reservations", &[]).is_none());
     put(
@@ -310,7 +310,7 @@ fn contention_checkout_movement_ambiguity_or_missing_witness_falls_open() {
 
 #[test]
 fn contention_switch_and_file_bounds_refuse_ineligible_reads() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let obs = [observed(WRITER, TARGET, "INSERT INTO credit_reservations")];
     assert!(!eligible(&AssistSettings::default(), &obs));
     let enabled = AssistSettings {
@@ -350,7 +350,7 @@ fn contention_switch_and_file_bounds_refuse_ineligible_reads() {
 
 #[test]
 fn contention_finds_join_sets_and_join_all_with_asserted_results() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let writer = format!("{TARGET}{SIBLING}");
     for witness in [
         r#"#[tokio::test]
@@ -386,7 +386,7 @@ fn contention_finds_join_sets_and_join_all_with_asserted_results() {
 
 #[test]
 fn contention_matches_row_lock_fence_serializable_and_conflict_boundaries() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     put(tree.path(), TEST, WITNESS);
     let writer = r#"impl Counter {
         async fn allocate(&self, id: &str) -> Result<()> {
@@ -459,7 +459,7 @@ fn contention_matches_row_lock_fence_serializable_and_conflict_boundaries() {
 
 #[test]
 fn contention_uses_the_nearest_observed_cargo_package_not_the_nearest_src_directory() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let text = format!("{TARGET}{SIBLING}");
     put(tree.path(), TEST, WITNESS);
     let nested = "engine/src/modules/src/quota.rs";
@@ -493,7 +493,7 @@ fn contention_uses_the_nearest_observed_cargo_package_not_the_nearest_src_direct
 
 #[test]
 fn contention_refuses_inactive_and_different_impl_writers() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     put(tree.path(), TEST, WITNESS);
     assert!(
         resolve(
@@ -537,7 +537,7 @@ fn contention_refuses_inactive_and_different_impl_writers() {
 
 #[test]
 fn contention_all_rendered_names_and_paths_use_the_shared_guard() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let plain = format!("{TARGET}{SIBLING}");
     put(tree.path(), TEST, WITNESS);
     put(tree.path(), OTHER, DIFFERENT);
@@ -663,7 +663,7 @@ fn contention_all_rendered_names_and_paths_use_the_shared_guard() {
 
 #[test]
 fn contention_truncation_cancellation_and_file_growth_cannot_deliver_partial_evidence() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     put(tree.path(), TEST, WITNESS);
     let text = format!("{TARGET}{SIBLING}");
     assert!(
@@ -757,7 +757,7 @@ impl QuotaStore {
 "##;
 
 fn sweep_writer(source: &str, witness: &str) -> Option<String> {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     put(tree.path(), TEST, witness);
     resolve(
         tree.path(),

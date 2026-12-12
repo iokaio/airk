@@ -39,7 +39,7 @@ fn lifecycle_and_continuation_mutations_keep_saved_registry_reads_separate() {
 
 #[test]
 fn lifecycle_mutation_uses_existing_registry_while_native_service_owner_is_live() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("install");
     local_ipc::prepare_root(&root)?;
     layout::initialize(
@@ -94,7 +94,7 @@ fn lifecycle_mutation_uses_existing_registry_while_native_service_owner_is_live(
 
 #[test]
 fn lifecycle_observation_preserves_an_older_completed_registry_without_migration() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("install");
     local_ipc::prepare_root(&root)?;
     layout::initialize(

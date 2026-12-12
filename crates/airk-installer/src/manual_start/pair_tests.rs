@@ -17,7 +17,7 @@ fn layout(
     service: &str,
     cli: &str,
 ) -> anyhow::Result<(tempfile::TempDir, PathBuf, PathBuf, Discovery)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?.join("private-installation");
     #[cfg(windows)]
     let root = PathBuf::from(root.to_str().unwrap().trim_start_matches(r"\\?\"));

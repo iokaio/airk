@@ -41,7 +41,7 @@ fn put(root: &Path, path: &str, text: &str) {
 }
 
 fn worktree() -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), SVG, &svg_source(LABEL));
     put(root.path(), PAGE, &page_source(ALT));
     root

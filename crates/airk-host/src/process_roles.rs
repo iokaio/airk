@@ -193,7 +193,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn sealed_mac_payload_runs_in_bundle_without_copying_process_roles() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = crate::test_support::tempdir()?;
         let root = owner.path().join("payload");
         let main = root.join(crate::install_files::main_name());
         fs::create_dir_all(main.parent().unwrap())?;
@@ -218,7 +218,7 @@ mod tests {
     }
     #[test]
     fn roles_share_bytes_resolve_metadata_and_refuse_changed_aliases() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = crate::test_support::tempdir()?;
         let root = owner.path().join("payload");
         let main = root.join(crate::install_files::main_name());
         fs::create_dir_all(main.parent().unwrap())?;

@@ -353,7 +353,7 @@ fn fixture() -> Result<(
     Sha256Digest,
     NativeCatalogAdmission,
 )> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let control = owner.path().join("control");
     // The native creator owns this new fixture child. Existing permissive
     // directories must still fail the production runtime privacy check.
@@ -590,7 +590,7 @@ fn independent_pending_setup_does_not_wedge_unaffected_issuance_after_prepare_re
     };
     use airk_kernel::scoped_reads::SelectionReadAuthority;
     let (control, mut registry, mut request, _old_preview, gate) = fixture()?;
-    let sources = tempfile::tempdir()?;
+    let sources = airk_host::test_support::tempdir()?;
     let base = sources.path().canonicalize()?;
     let source = base.join("pending");
     let available = base.join("available");

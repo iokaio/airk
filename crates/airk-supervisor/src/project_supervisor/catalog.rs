@@ -1570,7 +1570,9 @@ mod tests {
             )],
             sources: vec![SourceDescriptor {
                 source_root_id: source,
-                original_root: std::env::temp_dir().to_string_lossy().into_owned(),
+                original_root: airk_host::test_support::temp_base()?
+                    .to_string_lossy()
+                    .into_owned(),
             }],
             membership_revisions: vec![(project_id, CatalogRevision::INITIAL)],
             source_revision: CatalogRevision::INITIAL,
@@ -1702,7 +1704,7 @@ mod tests {
     }
     #[test]
     fn catalog_disconnect_distinguishes_clean_exit_from_an_unknown_outcome() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let (gate, identity, scope, _) = fixture()?;
@@ -1748,7 +1750,7 @@ mod tests {
 
     #[test]
     fn missing_scoped_grant_after_clean_exit_is_setup_draining() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         for scoped_setup in [true, false] {

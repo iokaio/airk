@@ -4,7 +4,7 @@ use airk_host::install_layout::{record_control, record_registry};
 
 #[test]
 fn clean_break_private_union_refuses_seventeenth_path_before_transition() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let state = owner.path().join("successor");
     let mut paths: Vec<_> = (0..14)
         .map(|i| owner.path().join(format!("old-{i}")))
@@ -71,7 +71,7 @@ fn clean_break_preflight_refuses_dangling_retained_symlink() -> Result<()> {
 }
 
 fn fixture() -> Result<(tempfile::TempDir, PathBuf, PathBuf, Incarnation)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("install");
     local_ipc::prepare_root(&root)?;
     let root = root.canonicalize()?;

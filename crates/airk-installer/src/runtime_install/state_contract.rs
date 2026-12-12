@@ -387,7 +387,7 @@ mod tests {
         assert!(requires_reset_for_version("1.8.16", false)?);
         assert!(!requires_reset_for_version("1.8.16", true)?);
         assert!(!requires_reset_for_version("1.9.0", true)?);
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("install");
         local_ipc::prepare_root(&root)?;
         let control = owner.path().join("control");
@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn clean_break_registration_census_includes_inactive_without_mutation() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let control = owner.path().join("control");
         local_ipc::prepare_root(&control)?;
         let namespace = airk_core::identity::Incarnation::from_bytes([87; 16]);

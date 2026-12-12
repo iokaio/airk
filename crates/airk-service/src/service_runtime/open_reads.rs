@@ -769,8 +769,8 @@ mod retained_source_tests {
     fn clean_break_rejects_predecessor_defaults_and_usage_policy() -> anyhow::Result<()> {
         use anyhow::Context;
 
-        let original = tempfile::tempdir()?;
-        let successor = tempfile::tempdir()?;
+        let original = airk_host::test_support::tempdir()?;
+        let successor = airk_host::test_support::tempdir()?;
         let first = super::super::first_start::ensure_catalog(
             airk_store::service::ServiceLease::acquire(original.path())?,
         )?;
@@ -903,7 +903,7 @@ mod retained_source_tests {
     #[test]
     fn historical_retained_sources_refuse_the_real_open_catalog_listing() -> anyhow::Result<()> {
         for variant in ["ordinary", "source", "root"] {
-            let owner = tempfile::tempdir()?;
+            let owner = airk_host::test_support::tempdir()?;
             let lease = airk_store::service::ServiceLease::acquire(owner.path())?;
             let lease = super::super::first_start::ensure_catalog(lease)?;
             let control = lease.root();

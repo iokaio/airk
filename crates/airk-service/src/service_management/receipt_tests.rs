@@ -79,7 +79,7 @@ fn reconcile_registry(gate: &NativeCatalogAdmission, registry: &ServiceRegistry)
 
 #[test]
 fn catalog_maintenance_settles_a_saved_terminal_receipt_without_another_request() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("control");
     crate::local_ipc::prepare_root(&root)?;
     let instance = Incarnation::from_bytes([1; 16]);
@@ -142,7 +142,7 @@ fn catalog_maintenance_settles_a_saved_terminal_receipt_without_another_request(
 #[test]
 fn actor_preserves_full_terminal_receipt_while_unrelated_cleanup_keeps_admission_closed()
 -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("control");
     crate::local_ipc::prepare_root(&root)?;
     let mut registry =

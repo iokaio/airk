@@ -6,7 +6,7 @@ use airk_host::install_layout::{
 };
 
 fn fixture() -> Result<(tempfile::TempDir, PathBuf, PathBuf)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("install");
     local_ipc::prepare_root(&root)?;
     let state = airk_host::user_paths::canonical_location(&owner.path().join("state"))?;
@@ -791,7 +791,7 @@ fn redirected_control_cannot_escape_the_state_receipt_into_raw_mode() -> Result<
     drop(lease);
     let original = state.join("original-control");
     fs::rename(&path, &original)?;
-    let other = tempfile::tempdir()?;
+    let other = airk_host::test_support::tempdir()?;
     std::os::unix::fs::symlink(other.path(), &path)?;
     assert!(validate_control(&path).is_err());
     assert!(control(&root).is_err());

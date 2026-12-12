@@ -127,7 +127,7 @@ fn explain(
 
 #[test]
 fn behavior_unnamed_mode_retains_both_branch_conditions() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let reply = explain(
         tree.path(),
         MATCH,
@@ -155,7 +155,7 @@ fn behavior_unnamed_mode_retains_both_branch_conditions() {
 
 #[test]
 fn behavior_two_selectors_require_the_read_or_name_to_disambiguate() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let text = format!("{MATCH}{SECOND}");
     let unknown = scope("How does the process run?");
     assert!(
@@ -199,7 +199,7 @@ fn behavior_two_selectors_require_the_read_or_name_to_disambiguate() {
 
 #[test]
 fn behavior_named_profile_binds_to_source_value_and_verified_definition() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     put(
         tree.path(),
         "src/presentation.rs",
@@ -236,7 +236,7 @@ fn behavior_named_profile_binds_to_source_value_and_verified_definition() {
 
 #[test]
 fn behavior_mode_without_default_keeps_the_source_conditional() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let reply = explain(
         tree.path(),
         NO_DEFAULT,
@@ -253,7 +253,7 @@ fn behavior_mode_without_default_keeps_the_source_conditional() {
 
 #[test]
 fn behavior_observed_compose_setting_does_not_authorize_an_unbound_service() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     put(tree.path(), COMPOSE, YAML);
     let compose = [(
         COMPOSE.to_owned(),
@@ -313,7 +313,7 @@ fn behavior_observed_compose_setting_does_not_authorize_an_unbound_service() {
 
 #[test]
 fn behavior_requested_revision_cannot_use_a_different_indexed_revision() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let mut evidence = IndexEvidence::empty();
     evidence.revision = Some(REVISION.to_owned());
     let reply = explain(
@@ -335,7 +335,7 @@ fn behavior_requested_revision_cannot_use_a_different_indexed_revision() {
 
 #[test]
 fn behavior_lookalike_match_macros_and_stale_reads_fall_open() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let req = scope("How does the process run?");
     assert!(
         explain(
@@ -386,7 +386,7 @@ fn behavior_lookalike_match_macros_and_stale_reads_fall_open() {
 
 #[test]
 fn behavior_disabled_hook_and_over_bound_file_add_nothing() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let mut settings = AssistSettings::default();
     let returned = [observation(MATCH, 3, 3)];
     assert!(!eligible(&settings, &returned));
@@ -422,7 +422,7 @@ fn behavior_module_has_no_evaluation_repository_literals() {
 
 #[test]
 fn behavior_only_proven_environment_lookups_count() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let request = scope("How does the display process run?");
     let injected = MATCH
         .replace(
@@ -472,7 +472,7 @@ fn behavior_only_proven_environment_lookups_count() {
 
 #[test]
 fn behavior_cfg_and_test_only_selectors_cannot_supply_a_fact() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let request = scope("How does the display process run?");
     assert!(
         explain(
@@ -508,7 +508,7 @@ fn behavior_cfg_and_test_only_selectors_cannot_supply_a_fact() {
 
 #[test]
 fn behavior_cfg_macro_branch_has_no_active_selector() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let fixture = r#"fn display() -> Result<Display, Error> {
     if cfg!(any()) {
         match std::env::var("DISPLAY_MODE").as_deref().unwrap_or("compact") {
@@ -536,7 +536,7 @@ fn behavior_cfg_macro_branch_has_no_active_selector() {
 
 #[test]
 fn behavior_nested_std_import_is_an_ambiguous_selector() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let fixture = r#"use crate::shim::{std};
 
 fn display() -> Result<Display, Error> {
@@ -562,7 +562,7 @@ fn display() -> Result<Display, Error> {
 
 #[test]
 fn behavior_raw_identifier_can_shadow_std() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let fixture = r#"mod r#std {
     pub mod env {
         pub fn var(_: &str) -> Result<String, ()> { Ok("compact".into()) }
@@ -592,7 +592,7 @@ fn display() -> Result<Display, Error> {
 
 #[test]
 fn behavior_rebound_error_constructor_has_no_verified_error_branch() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let request = scope("What happens with DISPLAY_MODE=wide?");
     let rebound = format!("use crate::shim::{{success as r#Err}};\n{MATCH}");
     assert!(
@@ -620,7 +620,7 @@ fn behavior_rebound_error_constructor_has_no_verified_error_branch() {
 
 #[test]
 fn behavior_review_probes_cannot_claim_a_live_selector_or_error() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let request = scope("What happens with DISPLAY_MODE=wide?");
     let source = r#"fn display() -> Result<Display, Error> {
     match std::env::var("DISPLAY_MODE").as_deref().unwrap_or("compact") {
@@ -668,7 +668,7 @@ fn behavior_review_probes_cannot_claim_a_live_selector_or_error() {
 
 #[test]
 fn behavior_cannot_claim_an_error_when_a_match_arm_binds_err() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let source = r#"fn display() -> Result<Display, Error> {
     let fake = |_: String| Ok(Display::Compact);
     match Some(fake) {
@@ -696,7 +696,7 @@ fn behavior_cannot_claim_an_error_when_a_match_arm_binds_err() {
 
 #[test]
 fn behavior_requires_an_unshadowed_error_macro() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let request = scope("What happens with DISPLAY_MODE=wide?");
     let source = r#"fn display() -> Result<Display, Error> {
     match std::env::var("DISPLAY_MODE").as_deref().unwrap_or("compact") {
@@ -739,7 +739,7 @@ fn behavior_requires_an_unshadowed_error_macro() {
 
 #[test]
 fn behavior_nominated_definition_must_be_current_unique_and_guarded() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let request = scope("How does the display work with the expanded profile?");
     let branch = MATCH.replace("Display::Expanded", "expanded_display()");
     let path = "src/presentation.rs";

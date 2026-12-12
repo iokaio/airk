@@ -391,7 +391,7 @@ mod tests {
 
     #[test]
     fn old_unresponsive_process_is_stopped_by_verified_handle_only() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let executable = directory.path().join(if cfg!(windows) {
             "old-airk.exe"
         } else {

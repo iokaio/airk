@@ -20,7 +20,7 @@ fn put(root: &Path, path: &str, text: &str) {
 }
 
 fn worktree(text: &str) -> tempfile::TempDir {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     put(tree.path(), DOC, text);
     tree
 }

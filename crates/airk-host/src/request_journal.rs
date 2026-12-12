@@ -348,14 +348,14 @@ mod tests {
 
     #[test]
     fn exact_requests_survive_reopen_and_capacity_refuses_before_more_work() -> Result<()> {
-        let fixture = tempfile::tempdir()?;
+        let fixture = crate::test_support::tempdir()?;
         let control = fixture.path().canonicalize()?;
         let mut registry = airk_store::service::registry::ServiceRegistry::open(
             &control,
             airk_kernel::service_broker::new_instance_id()?,
         )?;
         // The journal fixture uses sibling private/source directories, never a source containing control.
-        let outside = tempfile::tempdir()?;
+        let outside = crate::test_support::tempdir()?;
         let source = outside.path().join("source");
         let data = outside.path().join("data");
         fs::create_dir(&source)?;

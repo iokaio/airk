@@ -866,7 +866,7 @@ where
 #[test]
 fn fixture_model_preparation_preserves_native_request_and_pin() -> Result<()> {
     use airk_core::service_configuration::{InputFile, ProjectConfiguration};
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     // Neither spelling exists: the fixture must leave source access to native.
     let original = base.join("alias").join("..").join("model");
@@ -900,7 +900,7 @@ fn fixture_model_preparation_preserves_native_request_and_pin() -> Result<()> {
 
 #[test]
 fn fixture_model_preparation_retains_refusals_and_rejects_invalid_pins() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let model = directory.path().canonicalize()?.join("never-opened");
     let runtime = executor()?;
     let refusal = serde_json::json!({"isError": true, "error": {"code": "source_policy"},

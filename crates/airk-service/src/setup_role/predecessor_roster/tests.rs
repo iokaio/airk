@@ -10,7 +10,7 @@ fn roster(context: &Path) -> Roster {
 
 #[test]
 fn predecessor_orphan_os_registrations_are_reported_without_an_install_root_or_name_authority() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = airk_host::test_support::tempdir().unwrap();
     let context = directory.path().join("original-receipt");
     let mut report = roster(&context);
     windows_observations(
@@ -160,7 +160,7 @@ fn predecessor_orphan_bounded_disclosure_preserves_restart_risks_and_explicit_om
 
 #[test]
 fn predecessor_orphan_receipts_and_caches_are_preserved_and_enumeration_is_bounded() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = airk_host::test_support::tempdir().unwrap();
     let anchor = directory.path().join("private");
     airk_ipc::endpoint::prepare_root(&anchor).unwrap();
     #[cfg(windows)]
@@ -207,7 +207,7 @@ fn predecessor_orphan_receipts_and_caches_are_preserved_and_enumeration_is_bound
 #[cfg(unix)]
 #[test]
 fn predecessor_orphan_links_are_refused_without_reading_or_modifying_targets() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = airk_host::test_support::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     let target = root.join("source");
     std::fs::write(&target, b"source bytes").unwrap();

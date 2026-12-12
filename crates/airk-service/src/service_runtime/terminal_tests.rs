@@ -16,7 +16,7 @@ fn each_fatal_runtime_category_writes_a_terminal_record_and_preserves_the_error(
         (Some(Failure::Signal), "service_signal_wait"),
         (Some(Failure::Drain), "service_shutdown_failed"),
     ] {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("control");
         crate::local_ipc::prepare_root(&root)?;
         let instance = Incarnation::from_bytes([0xc1; 16]);
@@ -62,7 +62,7 @@ fn each_fatal_runtime_category_writes_a_terminal_record_and_preserves_the_error(
 
 #[test]
 fn clean_shutdown_then_start_does_not_report_a_previous_exit() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("control");
     crate::local_ipc::prepare_root(&root)?;
     let first = Incarnation::from_bytes([0xd1; 16]);
@@ -93,7 +93,7 @@ fn clean_shutdown_then_start_does_not_report_a_previous_exit() -> Result<()> {
 
 #[test]
 fn terminal_write_failure_does_not_replace_the_service_error() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("control");
     crate::local_ipc::prepare_root(&root)?;
     let (log, writer) =

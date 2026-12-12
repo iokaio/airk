@@ -14,7 +14,7 @@ fn pending(registration: airk_core::service::ProjectRegistration, epoch: u64) ->
 
 #[test]
 fn unavailable_policy_discards_binding_and_recovers_at_same_epoch() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let source = base.join("source");
     std::fs::create_dir(&source)?;
@@ -67,7 +67,7 @@ fn unavailable_policy_discards_binding_and_recovers_at_same_epoch() -> Result<()
 
 #[test]
 fn legacy_policy_absence_is_known_but_active_catalog_missing_index_refuses() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let legacy = base.join("legacy");
     crate::local_ipc::prepare_root(&legacy)?;
@@ -99,7 +99,7 @@ fn refused_project_cleanup_keeps_the_guard_and_allows_another_retirement_draft()
     };
     use airk_host::catalog_test_fixture::{authority_one, reviewed_index};
 
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let runtime = base.join("control");
     let service = airk_kernel::service_broker::new_instance_id()?;

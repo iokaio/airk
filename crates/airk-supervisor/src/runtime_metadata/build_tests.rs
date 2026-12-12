@@ -20,7 +20,7 @@ impl Fixture {
     }
 
     fn with_layout(directory: Option<&str>, inventory_schema: u32) -> Result<Self> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let runtime =
             directory.map_or_else(|| root.path().to_path_buf(), |dir| root.path().join(dir));
         let mut receipt: Value = serde_json::from_str(include_str!(concat!(

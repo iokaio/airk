@@ -6,7 +6,7 @@ fn fixture() -> Result<(tempfile::TempDir, PathBuf, Intent)> {
 }
 
 fn fixture_for(historical: bool) -> Result<(tempfile::TempDir, PathBuf, Intent)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?.join("install");
     local_ipc::prepare_root(&root)?;
     layout::initialize(&root, Some(&root), RuntimeChannel::Stable)?;

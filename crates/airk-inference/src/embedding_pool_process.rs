@@ -753,7 +753,7 @@ mod tests {
     fn native_helper_reap_witness_requires_descendant_exit_and_reply_reader_completion()
     -> Result<()> {
         use std::io::Read;
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let runtime = owner.path().join("runtime");
         crate::local_ipc::prepare_root(&runtime)?;
         let ready = owner.path().join("descendant-ready");
@@ -907,7 +907,7 @@ mod tests {
         tempfile::TempDir,
         PathBuf,
     )> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let runtime = owner.path().join("runtime");
         crate::local_ipc::prepare_root(&runtime)?;
         let frames = owner.path().join("frames.json");

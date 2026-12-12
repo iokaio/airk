@@ -1724,7 +1724,7 @@ mod tests {
     #[ignore = "requires explicit owned native Task Scheduler qualification"]
     fn reviewed_legacy_task_removal_preserves_sources_and_replays_receipt() -> Result<()> {
         use crate::legacy_startup::{Target, remove_target, review_target};
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().canonicalize()?;
         let source = root.join("source");
         let data = root.join("old-data");
@@ -1865,7 +1865,7 @@ mod tests {
     #[test]
     fn manager_command_completion_drains_descendants_with_closed_pipes() -> Result<()> {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let pid_path = directory.path().join("pid");
         let release = directory.path().join("release");
         let mut invocation = command_fixture("leave-descendant")?;
@@ -1941,7 +1941,7 @@ mod tests {
     #[test]
     fn startup_configuration_preserves_aliases_and_creates_only_private_missing_parents()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().canonicalize()?;
         let path = root.join("new/configuration/fixture.conf");
         write_new(&path, b"Owned configuration fixture.")?;
@@ -1985,7 +1985,7 @@ mod tests {
 
     #[test]
     fn shared_on_demand_ownership_is_read_from_the_private_installation() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let mut service = ServiceManager::for_runtime(root.path())?;
         assert_eq!(
             service.receipt,
@@ -2002,7 +2002,7 @@ mod tests {
     }
     #[test]
     fn legacy_mac_job_requires_exact_user_label_origin_program_and_all_arguments() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let mut service = fixture(Platform::Macos, root.path());
         service.legacy_review = true;
         service.args = vec![
@@ -2072,7 +2072,7 @@ mod tests {
     }
     #[test]
     fn unavailable_shared_launchagent_proof_refuses_registration_before_any_write() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let mut service = fixture(Platform::Macos, root.path());
         service.id = "airksvc-native-proof-fixture".into();
         assert!(!service.owns_restart()?);
@@ -2103,7 +2103,7 @@ mod tests {
     #[test]
     fn reviewed_legacy_role_refuses_launch_and_requires_exact_saved_and_os_configuration()
     -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let mut service = fixture(Platform::Linux, root.path());
         service.legacy_review = true;
         assert!(service.install().is_err());
@@ -2144,7 +2144,7 @@ mod tests {
     }
     #[test]
     fn service_rendering_escapes_all_platform_arguments_without_shells() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let linux = fixture(Platform::Linux, root.path()).plan()?;
         assert!(
             linux
@@ -2189,7 +2189,7 @@ mod tests {
     }
     #[test]
     fn service_receipt_refuses_modified_or_foreign_configuration() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let service = fixture(Platform::Linux, root.path());
         assert!(!service.check_owned()?);
         let definition = service.plan()?.definition;
@@ -2258,7 +2258,7 @@ mod tests {
 
     #[test]
     fn shared_service_mutation_requires_registered_definition_proof() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let mut service = fixture(Platform::Linux, root.path());
         service.id = "airksvc-fixture".into();
         let mut status = ServiceStatus {
@@ -2291,7 +2291,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn task_scheduler_schema_compares_actions_principals_and_generated_metadata() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let mut service = fixture(Platform::Windows, root.path());
         service.principal = crate::local_ipc::current_user()?;
         service.executable = root

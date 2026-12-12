@@ -38,7 +38,7 @@ fn old_install(root: &Path) -> Result<()> {
 
 #[test]
 fn an_old_ledger_and_its_token_files_are_removed_and_other_records_stay() -> Result<()> {
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let root = temporary.path().join("http-1");
     old_install(&root)?;
     std::fs::write(root.join("ca.pem"), b"public ca")?;
@@ -76,7 +76,7 @@ fn an_old_ledger_and_its_token_files_are_removed_and_other_records_stay() -> Res
 
 #[test]
 fn a_folder_holding_only_the_ledger_and_tokens_is_removed() -> Result<()> {
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let root = temporary.path().join("http-1");
     old_install(&root)?;
     let removed = remove(&root)?;
@@ -99,7 +99,7 @@ fn a_folder_holding_only_the_ledger_and_tokens_is_removed() -> Result<()> {
 
 #[test]
 fn nothing_outside_the_folder_is_touched_and_links_are_not_followed() -> Result<()> {
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let control = temporary.path().join("control");
     let root = control.join("http-1");
     old_install(&root)?;

@@ -393,7 +393,7 @@ mod tests {
 
     #[test]
     fn root_scope_survives_replaced_storage_and_refuses_ambiguous_indexes() -> Result<()> {
-        let fixture = tempfile::tempdir()?;
+        let fixture = airk_host::test_support::tempdir()?;
         let base = fixture.path().canonicalize()?;
         for name in ["source", "other", "data-a", "data-b", "control"] {
             std::fs::create_dir(base.join(name))?;
@@ -479,7 +479,7 @@ mod tests {
 
     #[test]
     fn opaque_binding_retains_offline_sources_but_other_roots_cannot_adopt_it() -> Result<()> {
-        let fixture = tempfile::tempdir()?;
+        let fixture = airk_host::test_support::tempdir()?;
         let base = fixture.path().canonicalize()?;
         for name in ["control", "source", "other", "data"] {
             std::fs::create_dir(base.join(name))?;
@@ -554,7 +554,7 @@ mod root_resolution_cache_tests {
         time::{Duration, Instant},
     };
     fn fixture() -> Result<(tempfile::TempDir, PathBuf, RootScope, ProjectRegistration)> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let source = base.join("source");
         let data = base.join("data");
@@ -751,7 +751,7 @@ mod actual_scope_work_tests {
     use super::*;
     #[test]
     fn cached_hit_still_authenticates_one_open_and_stamp_without_full_observation() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let source = base.join("source");
         let data = base.join("data");
@@ -823,7 +823,7 @@ mod exact_scope_metadata_tests {
     #[test]
     fn actual_registry_scope_metadata_tracks_removed_reregistered_ambiguity_and_namespace()
     -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let source = base.join("source");
         let control = base.join("control");

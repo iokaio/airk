@@ -52,7 +52,7 @@ impl Backend for Fake {
     }
 }
 fn fixture() -> Result<(tempfile::TempDir, PathBuf, Fake)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let control = owner.path().join("control");
     fs::create_dir(&control)?;
     let source = owner.path().join("source");

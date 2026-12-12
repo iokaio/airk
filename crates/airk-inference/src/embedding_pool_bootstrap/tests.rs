@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn genuinely_absent_native_markers_keep_legacy_mode_without_creating_state() -> Result<()> {
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let root = temporary.path().join("uncreated-runtime");
     assert!(!shared_mode(&root)?);
     assert!(
@@ -20,7 +20,7 @@ fn genuinely_absent_native_markers_keep_legacy_mode_without_creating_state() -> 
 #[test]
 fn nonregular_or_corrupt_native_markers_never_select_legacy_mode() -> Result<()> {
     for marker in ["service-1.4.sqlite3", "service-1.4.owner.json"] {
-        let temporary = tempfile::tempdir()?;
+        let temporary = airk_host::test_support::tempdir()?;
         let root = temporary.path();
         let directory = root.join(marker);
         std::fs::create_dir(&directory)?;
@@ -35,7 +35,7 @@ fn nonregular_or_corrupt_native_markers_never_select_legacy_mode() -> Result<()>
         );
         assert_eq!(std::fs::read_dir(root)?.count(), 1);
     }
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let root = temporary.path();
     let database = root.join("service-1.4.sqlite3");
     let owner = root.join("service-1.4.owner.json");
@@ -56,7 +56,7 @@ fn nonregular_or_corrupt_native_markers_never_select_legacy_mode() -> Result<()>
 fn dangling_native_registry_or_owner_marker_never_selects_legacy_mode() -> Result<()> {
     use std::os::unix::fs::symlink;
     for marker in ["service-1.4.sqlite3", "service-1.4.owner.json"] {
-        let temporary = tempfile::tempdir()?;
+        let temporary = airk_host::test_support::tempdir()?;
         let root = temporary.path();
         let target = root.join("missing-native-metadata");
         let alias = root.join(marker);

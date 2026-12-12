@@ -4,7 +4,7 @@ use airk_process::directory::OpenedDirectory;
 
 #[test]
 fn purge_preserves_all_selected_root_objects_and_the_state_setup_receipt() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     for role in ["data", "state", "cache", "logs"] {
         let path = root.join(role);
@@ -36,7 +36,7 @@ fn purge_preserves_all_selected_root_objects_and_the_state_setup_receipt() -> Re
 
 #[test]
 fn purge_refuses_an_ancestor_of_a_protected_root_without_deleting_contents() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     std::fs::write(root.join("preserved"), b"owned contents")?;
     assert!(effects::purge(&root, &[root.join("program")], &[]).is_err());
@@ -50,7 +50,7 @@ fn pinned_purge_removes_a_replaced_descendant_junction_and_preserves_its_target(
     use std::os::windows::{fs::MetadataExt, process::CommandExt};
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     let selected = root.join("data");
     let nested = selected.join("index");
@@ -101,7 +101,7 @@ fn pinned_purge_removes_a_replaced_descendant_junction_and_preserves_its_target(
 #[cfg(unix)]
 #[test]
 fn pinned_purge_does_not_follow_root_rebinding_or_descendant_symlinks() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     let selected = root.join("data");
     std::fs::create_dir(&selected)?;

@@ -372,7 +372,9 @@ fn admin_contract_schema_matches_the_checked_in_copy() {
         .unwrap_or_default()
         .replace("\r\n", "\n");
     if expected != observed {
-        let note = std::env::temp_dir().join("airk-admin-i3.schema.observed.json");
+        let note = airk_host::test_support::temp_base()
+            .unwrap()
+            .join("airk-admin-i3.schema.observed.json");
         std::fs::write(&note, &observed).unwrap();
         panic!(
             "I3 schema differs from {}; observation written to {}",

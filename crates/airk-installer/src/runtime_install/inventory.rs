@@ -297,7 +297,7 @@ mod tests {
 
     #[test]
     fn purge_contents_keeps_the_root_and_never_follows_links() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let root = directory.path().join("logs");
         fs::create_dir_all(root.join("nested"))?;
         fs::write(root.join("service.log"), "fixture")?;
@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn measurement_is_bounded_and_reports_missing_locations() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         for index in 0..5 {
             fs::write(directory.path().join(format!("{index}.log")), "12345")?;
         }

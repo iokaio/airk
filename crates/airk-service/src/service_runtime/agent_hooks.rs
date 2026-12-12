@@ -2393,7 +2393,7 @@ mod tests {
 
     #[test]
     fn probe_and_hook_use_the_private_silent_folder_record() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = airk_host::test_support::tempdir().unwrap();
         let control = temp.path().join("control");
         airk_ipc::endpoint::prepare_root(&control).unwrap();
         airk_ipc::private_record::write_private(

@@ -461,7 +461,7 @@ mod tests {
     #[test]
     fn deleted_owned_executable_remains_a_read_only_process_candidate() -> Result<()> {
         use std::process::{Command, Stdio};
-        let owner = tempfile::tempdir()?;
+        let owner = airk_host::test_support::tempdir()?;
         let executable = owner.path().canonicalize()?.join("airk");
         std::fs::copy(std::env::current_exe()?, &executable)?;
         let child = Command::new(&executable)
@@ -516,7 +516,9 @@ mod tests {
             result.matching_executable_pids.len() <= MAX_MATCHES
                 && result.scanned as usize <= MAX_SCANNED
         );
-        let other = tempfile::tempdir()?.path().join("not-an-airk-executable");
+        let other = airk_host::test_support::tempdir()?
+            .path()
+            .join("not-an-airk-executable");
         assert!(!matches(&executable, &other));
         Ok(())
     }

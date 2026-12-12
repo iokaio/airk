@@ -573,7 +573,7 @@ mod tests {
     #[test]
     fn gte_memory_refusal_logs_byte_counts_and_preserves_the_public_reason() -> anyhow::Result<()> {
         use airk_core::workbench_scoring::ContextScoring;
-        let dir = tempfile::tempdir()?;
+        let dir = airk_host::test_support::tempdir()?;
         let control = dir.path().join("private-control");
         airk_host::local_ipc::prepare_root(&control)?;
         let (log, writer) = airk_host::service_logs::Log::start(

@@ -247,7 +247,7 @@ impl OwnedIpc {
 }
 
 fn fixture(pinned: bool) -> Result<(tempfile::TempDir, PathBuf, SourceFence, Arc<Backend>)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("runtime");
     local_ipc::prepare_root(&root)?;
     let project = ProjectRegistration::new(

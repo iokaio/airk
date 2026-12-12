@@ -74,7 +74,7 @@ fn ordinary_live_scope_none_remains_refused_and_no_wire_role_can_authorize_it() 
 
 #[tokio::test]
 async fn administrative_native_reads_retain_actual_complete_handler_pages() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_host::test_support::tempdir()?;
     let base = root.path().canonicalize()?;
     let source = base.join("source");
     std::fs::create_dir(&source)?;

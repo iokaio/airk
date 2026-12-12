@@ -24,7 +24,7 @@ fn fixture_with_origin(
     historical: bool,
     reserved: bool,
 ) -> Result<(tempfile::TempDir, PathBuf, Managed)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("metadata");
     local_ipc::prepare_root(&root)?;
     if !reserved {
@@ -79,7 +79,7 @@ fn fixture_with_origin(
 
 #[test]
 fn container_entrypoint_requires_the_pinned_service_image() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let split = owner.path().join("split");
     fs::create_dir(&split)?;
     let approved = super::super::tests::split_pair_fixture(&split)?;

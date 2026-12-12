@@ -50,7 +50,7 @@ fn fact(root: &Path, lines: &Observed, stop: &AtomicBool, limits: ScanLimits) ->
 }
 
 fn synthesize(a: &str, b: &str, table: Option<&str>) -> Option<String> {
-    let folder = tempfile::tempdir().unwrap();
+    let folder = airk_host::test_support::tempdir().unwrap();
     let files = [(A, a), (B, b)];
     for (path, text) in files {
         put(folder.path(), path, text);
@@ -87,7 +87,7 @@ fn reports_unverified_fragments_and_publication_or_bare_ids_cannot_group() {
             "{reference}"
         );
     }
-    let folder = tempfile::tempdir().unwrap();
+    let folder = airk_host::test_support::tempdir().unwrap();
     let report = "[background](../runs/performance.md)\n";
     put(folder.path(), A, report);
     put(folder.path(), B, report);
@@ -206,7 +206,7 @@ fn measurements_are_finite_decimals_read_by_the_checked_parsers() {
 
 #[test]
 fn a_new_turn_retains_only_its_disjoint_returned_read_ranges() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     let path = root.path().to_str().unwrap();
     let key = SessionKey {
         client: HookClient::ClaudeCode,
@@ -280,7 +280,7 @@ fn a_truncated_research_read_refuses_the_snapshot() {
 
 #[test]
 fn stale_cancelled_and_over_bound_reads_deliver_nothing() {
-    let folder = tempfile::tempdir().unwrap();
+    let folder = airk_host::test_support::tempdir().unwrap();
     put(folder.path(), A, LINK);
     put(folder.path(), B, LINK);
     put(folder.path(), RESULT, TABLE);

@@ -526,7 +526,9 @@ mod tests {
             pointer,
             deadline: Instant::now() + Duration::from_secs(5),
         };
-        let absent = tempfile::tempdir()?.path().join("absent-user-bus");
+        let absent = airk_host::test_support::tempdir()?
+            .path()
+            .join("absent-user-bus");
         let address = CString::new(format!("unix:path={}", absent.display()))?;
         // SAFETY: private disconnected bus, valid address and SDK scalar ABI.
         unsafe {
@@ -552,7 +554,7 @@ mod tests {
 
     #[test]
     fn systemctl_and_sdk_select_the_same_native_user_namespace() -> Result<()> {
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let service = super::super::tests::fixture(Platform::Linux, root.path());
         let invocation = service.systemctl(&["show"]);
         // SAFETY: geteuid takes no pointers and observes this process's OS identity.

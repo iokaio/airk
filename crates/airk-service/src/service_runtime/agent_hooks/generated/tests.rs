@@ -88,7 +88,7 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn fixture() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = airk_host::test_support::tempdir().unwrap();
     let root = dir.path();
     write(root, "tools/gen_api.py", GENERATOR);
     write(root, "spec/api.json", SPEC);
@@ -404,7 +404,7 @@ fn missing_too_many_or_unverifiable_inputs_are_silent() {
 
 #[test]
 fn an_intermediate_generated_input_is_followed_to_its_maintained_input() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = airk_host::test_support::tempdir().unwrap();
     let root = dir.path();
     write(root, "spec/base.yaml", "operations: []\n");
     write(
@@ -493,9 +493,9 @@ fn linked_worktrees_never_share_a_fact() {
 
 #[test]
 fn a_parent_junction_or_symlink_cannot_lead_outside_the_working_folder() {
-    let outside = tempfile::tempdir().unwrap();
+    let outside = airk_host::test_support::tempdir().unwrap();
     write(outside.path(), "api.json", SPEC);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = airk_host::test_support::tempdir().unwrap();
     let root = dir.path();
     write(root, "tools/gen_api.py", GENERATOR);
     write(root, GENERATED, CLIENT);

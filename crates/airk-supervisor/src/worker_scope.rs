@@ -136,7 +136,10 @@ mod tests {
     #[test]
     fn two_in_process_workers_observe_only_their_own_execution_owner() -> anyhow::Result<()> {
         use airk_kernel::service_execution as execution;
-        let roots = [tempfile::tempdir()?, tempfile::tempdir()?];
+        let roots = [
+            airk_host::test_support::tempdir()?,
+            airk_host::test_support::tempdir()?,
+        ];
         let scopes = [WorkerScope::new(), WorkerScope::new()];
         let identities = [identity(1), identity(7)];
         for ((scope, root), identity) in scopes.iter().zip(&roots).zip(identities) {
@@ -194,7 +197,7 @@ mod tests {
     #[test]
     fn a_drained_owner_stops_its_work_at_the_next_safe_point() -> anyhow::Result<()> {
         use airk_kernel::service_execution as execution;
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let scope = WorkerScope::new();
         let identity = identity(3);
         scope.execution.install(root.path(), identity)?;
@@ -231,7 +234,7 @@ mod tests {
     #[test]
     fn a_drain_requested_before_install_stops_startup_activation_and_reads() -> anyhow::Result<()> {
         use airk_kernel::service_execution as execution;
-        let root = tempfile::tempdir()?;
+        let root = airk_host::test_support::tempdir()?;
         let scope = WorkerScope::new();
         let other = WorkerScope::new();
         let bound = scope.bind_thread();
@@ -284,7 +287,7 @@ mod tests {
 
     #[test]
     fn a_scope_holds_its_owner_lease_until_the_owner_releases_it() -> anyhow::Result<()> {
-        let runtime = tempfile::tempdir()?;
+        let runtime = airk_host::test_support::tempdir()?;
         let project = ProjectBinding::from_bytes([8; 32]);
         let scope = WorkerScope::new();
         let supervisor_view = scope.clone();
@@ -308,7 +311,7 @@ mod tests {
 
     #[test]
     fn two_in_process_owners_of_one_project_exclude_each_other() -> anyhow::Result<()> {
-        let runtime = tempfile::tempdir()?;
+        let runtime = airk_host::test_support::tempdir()?;
         let project = ProjectBinding::from_bytes([5; 32]);
         let held = airk_store::service::ProjectLease::acquire(runtime.path(), project)?;
         // Another owner thread of the same service process is refused while

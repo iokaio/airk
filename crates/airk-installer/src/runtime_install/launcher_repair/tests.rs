@@ -2,7 +2,7 @@
 use super::*;
 
 fn fixture() -> Result<(tempfile::TempDir, PathBuf, String)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?.join("installation");
     local_ipc::prepare_root(&root)?;
     local_ipc::prepare_root(&root.join("runtimes"))?;

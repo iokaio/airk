@@ -11,7 +11,7 @@ fn owner_marker_enables_shared_recovery_but_attach_still_requires_real_project_e
     use airk_kernel::service_broker::BrokerLimits;
     use rusqlite::{Connection, params};
     use std::sync::atomic::{AtomicBool, AtomicU32};
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("runtime");
     local_ipc::prepare_root(&root)?;
     let root = root.canonicalize()?;

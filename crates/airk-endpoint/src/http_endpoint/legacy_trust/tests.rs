@@ -18,7 +18,7 @@ fn names(root: &Path) -> Vec<String> {
 /// the CA, the TLS bundle, a retired key, a rotation journal and lock, and a
 /// trust receipt in `phase` for `user`, naming `store`.
 fn old_install(phase: &str, user: &str, store: &str) -> Result<(tempfile::TempDir, PathBuf)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let control = owner.path().join("control");
     crate::local_ipc::prepare_root(&control)?;
     let root = control.join("http-1");
@@ -146,7 +146,7 @@ fn without_user_trust_only_files_are_deleted() -> Result<()> {
         ["endpoint.json", "issuer-rotations", "tls-identity.json"]
     );
     // No folder: nothing to do.
-    let empty = tempfile::tempdir()?;
+    let empty = airk_host::test_support::tempdir()?;
     assert_eq!(
         retire_with(empty.path(), Host::Windows, &mut |_, _| panic!("none"))?,
         LegacyTrust::default()

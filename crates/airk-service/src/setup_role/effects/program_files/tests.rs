@@ -11,7 +11,7 @@ fn write(folder: &std::path::Path, name: &str, bytes: &[u8]) {
 
 #[test]
 fn owned_payload_removal_preserves_changed_files_and_is_idempotent() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let path = owner.path().canonicalize()?.join("program");
     airk_ipc::endpoint::prepare_root(&path)?;
     let root = OpenedDirectory::open(&path)?;
@@ -36,7 +36,7 @@ fn owned_payload_removal_preserves_changed_files_and_is_idempotent() -> Result<(
 
 #[test]
 fn owned_payload_removal_refuses_hardlink_aliases_and_traversal() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let path = owner.path().canonicalize()?.join("program");
     airk_ipc::endpoint::prepare_root(&path)?;
     write(&path, "payload", b"original");
@@ -56,7 +56,7 @@ fn owned_payload_removal_refuses_hardlink_aliases_and_traversal() -> Result<()> 
 #[cfg(unix)]
 #[test]
 fn unix_payload_removal_stays_in_original_root_and_refuses_symlinked_ancestors() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let path = owner.path().canonicalize()?;
     let program = path.join("program");
     airk_ipc::endpoint::prepare_root(&program)?;
@@ -85,7 +85,7 @@ fn unix_payload_removal_stays_in_original_root_and_refuses_symlinked_ancestors()
 #[cfg(windows)]
 #[test]
 fn owned_payload_with_foreign_alternate_stream_is_preserved() -> Result<()> {
-    let temporary = tempfile::tempdir()?;
+    let temporary = airk_host::test_support::tempdir()?;
     let path = temporary.path().join("program");
     airk_ipc::endpoint::prepare_root(&path)?;
     write(&path, "payload", b"original");

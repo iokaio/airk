@@ -43,7 +43,7 @@ fn whole(path: &str, source: &str) -> Observation {
 }
 
 fn run(source: &str) -> Option<String> {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     fs::write(tree.path().join(DOC), source).unwrap();
     let options = names();
     let returned = [whole(DOC, source)];
@@ -215,7 +215,7 @@ Granite took 20 ms.
 
 #[test]
 fn options_reopen_anchors_and_refuse_missing_nominated_documents() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let source = "## Linux\nGranite took 18 ms.\n";
     fs::write(tree.path().join(DOC), source).unwrap();
     let options = names();
@@ -270,7 +270,7 @@ fn options_reopen_anchors_and_refuse_missing_nominated_documents() {
 
 #[test]
 fn options_decline_credential_paths_names_and_disabled_reads() {
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let source = "Granite took 18 ms.\n";
     let path = "ghp_SYNTHETIC123.md";
     fs::write(tree.path().join(path), source).unwrap();
@@ -308,7 +308,7 @@ fn options_refuse_before_overcollecting_and_respect_scan_cancellation() {
     assert!(run(&"Granite took 10 ms.\n".repeat(MAX_MENTIONS + 1)).is_none());
     assert!(run(&"Granite took 10 ms.\n".repeat(4000)).is_none());
     assert!(run("This is a comparison with no supported evidence.\n").is_none());
-    let tree = tempfile::tempdir().unwrap();
+    let tree = airk_host::test_support::tempdir().unwrap();
     let source = "Granite took 18 ms.\n";
     fs::write(tree.path().join(DOC), source).unwrap();
     let cancel = AtomicBool::new(true);

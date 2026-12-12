@@ -293,7 +293,7 @@ fn modern_candidate_receipts_match_pinned_build_without_starting_process() -> Re
 
 #[test]
 fn modern_checkpoint_fixture_accepts_independent_install_runtime_and_build_schemas() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let runtime = owner.path().canonicalize()?;
     let main = runtime.join(airk_host::install_files::main_name());
     std::fs::create_dir_all(main.parent().unwrap())?;
@@ -470,7 +470,7 @@ fn modern_checkpoint_fixture_accepts_independent_install_runtime_and_build_schem
 #[test]
 fn modern_checkpoint_fixture_verifies_single_main_and_legacy_requires_helper() -> Result<()> {
     use sha2::{Digest, Sha256};
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let main = owner.path().join(airk_host::install_files::main_name());
     std::fs::create_dir_all(main.parent().context("fixture main has no parent")?)?;
     let helper = main.parent().unwrap().join(if cfg!(windows) {
@@ -519,8 +519,8 @@ fn checkpoint_fixture_requires_several_distinct_embedding_batches() -> Result<()
     // Citation chunks alone do not prove several inference batches: the native
     // semantic planner may merge or split them. Exercise that actual planner
     // with the same fixed model used by the worker/provider preflight.
-    let source = tempfile::tempdir()?;
-    let data = tempfile::tempdir()?;
+    let source = airk_host::test_support::tempdir()?;
+    let data = airk_host::test_support::tempdir()?;
     std::fs::write(source.path().join("many.txt"), &text)?;
     let mut payload = None;
     airk_ingest::scan_payloads_with_budgets(
@@ -901,7 +901,7 @@ fn accepted_vectors_checkpoint_phase(mut fixture: NativeFixture) -> Result<()> {
 
 #[test]
 fn modern_checkpoint_fixture_accepts_only_complete_original_c7_build_and_pair() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let runtime = owner.path().canonicalize()?;
     let mut document: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

@@ -143,7 +143,7 @@ fn resolve(root: &Path, request: &Request<'_>, path: &str, records: &[Hit]) -> O
 
 #[test]
 fn inherited_alias_and_exact_lock_edge_bind_the_consuming_target() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = airk_host::test_support::tempdir().unwrap();
     tree(dir.path());
     let fact = resolve(
         dir.path(),
@@ -176,7 +176,7 @@ fn inherited_alias_and_exact_lock_edge_bind_the_consuming_target() {
 
 #[test]
 fn another_members_locked_version_is_reported_without_its_rust_uses() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = airk_host::test_support::tempdir().unwrap();
     tree(dir.path());
     let alternate = OTHER.replace(
         "workspace = true, features = [\"blocking\"]",
@@ -215,7 +215,7 @@ fn another_members_locked_version_is_reported_without_its_rust_uses() {
 
 #[test]
 fn a_different_target_read_does_not_supply_its_api_to_the_consumer() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = airk_host::test_support::tempdir().unwrap();
     tree(dir.path());
     assert!(resolve(dir.path(), &request(), CONTROL, &[]).is_none());
 
@@ -227,7 +227,7 @@ fn a_different_target_read_does_not_supply_its_api_to_the_consumer() {
 
 #[test]
 fn stale_or_ambiguous_edges_leave_the_ordinary_hook_available() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = airk_host::test_support::tempdir().unwrap();
     tree(dir.path());
     let mut stale = observed(TARGET, SOURCE, 3);
     stale.line_sha256[0] = line_sha256("mutated read");
@@ -261,7 +261,7 @@ fn stale_or_ambiguous_edges_leave_the_ordinary_hook_available() {
 
 #[test]
 fn disabled_and_over_bound_inputs_are_silent() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = airk_host::test_support::tempdir().unwrap();
     tree(dir.path());
     let obs = [observed(TARGET, SOURCE, 3)];
     assert!(!eligible(
@@ -286,7 +286,7 @@ fn disabled_and_over_bound_inputs_are_silent() {
 
 #[test]
 fn typed_receivers_can_bind_an_unqualified_method_and_unrelated_calls_cannot() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = airk_host::test_support::tempdir().unwrap();
     tree(dir.path());
     let request = Request {
         selector: "changed",
@@ -325,7 +325,7 @@ fn typed_receivers_can_bind_an_unqualified_method_and_unrelated_calls_cannot() {
 
 #[test]
 fn local_imports_can_shadow_the_dependency_in_both_request_modes() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = airk_host::test_support::tempdir().unwrap();
     tree(dir.path());
     for import in [
         "use crate::wire;",
@@ -448,7 +448,7 @@ fn c4_liveness_live_use_still_supplies_the_consumer() {
 }
 
 fn c4_liveness_fact(source: &str, at: u32, selector: &str) -> Option<String> {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = airk_host::test_support::tempdir().unwrap();
     tree(dir.path());
     put(dir.path(), TARGET, source);
     let request = Request {

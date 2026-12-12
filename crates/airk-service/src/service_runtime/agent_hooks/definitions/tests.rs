@@ -18,7 +18,7 @@ fn put(root: &Path, path: &str, text: &str) {
 }
 
 fn worktree(doc: &str) -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_host::test_support::tempdir().unwrap();
     put(root.path(), ".git/HEAD", &format!("{COMMIT}\n"));
     put(root.path(), DOC, doc);
     root

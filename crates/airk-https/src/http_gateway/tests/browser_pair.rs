@@ -219,8 +219,8 @@ async fn browser_bundle_cookieless_record_and_helper_on_real_loopback() -> anyho
     let port = held.port()?;
     let fixture = fixture(port)?;
     let gateway = fixture.gateway.clone();
-    let source = tempfile::tempdir()?;
-    let data = tempfile::tempdir()?;
+    let source = airk_host::test_support::tempdir()?;
+    let data = airk_host::test_support::tempdir()?;
     let listing = listing(
         source.path().display().to_string(),
         data.path().display().to_string(),

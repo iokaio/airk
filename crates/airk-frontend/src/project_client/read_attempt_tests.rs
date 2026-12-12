@@ -4,7 +4,7 @@ use super::*;
 #[tokio::test]
 async fn dropping_actual_connection_wait_keeps_native_capacity_until_complete_reply() -> Result<()>
 {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let root = directory.path().join("runtime");
     local_ipc::prepare_root(&root)?;
     let endpoint = local_ipc::endpoint(&root, "owned-read-lifetime")?;
@@ -86,7 +86,7 @@ async fn dropping_actual_connection_wait_keeps_native_capacity_until_complete_re
 }
 
 async fn exchange_fixture(proof: &str, supported: bool, twice_busy: bool) -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let root = directory.path().join("runtime");
     local_ipc::prepare_root(&root)?;
     let endpoint = local_ipc::endpoint(&root, "read-attempt-proof-test")?;
@@ -310,7 +310,7 @@ fn admitted_original_parent_survives_admission_expiry_but_never_renews_or_reuses
 async fn actual_connection_keeps_captured_120_and_125_second_wire_parents_past_55_second_reuse_cut()
 -> Result<()> {
     for seconds in [120, 125] {
-        let owned = tempfile::tempdir()?;
+        let owned = airk_host::test_support::tempdir()?;
         let root = owned.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let endpoint = local_ipc::endpoint(&root, "original-read-admission-clock")?;

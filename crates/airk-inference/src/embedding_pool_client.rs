@@ -619,7 +619,7 @@ mod tests {
     }
     #[test]
     fn authority_updates_are_lazy_and_reject_foreign_capabilities() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let access = fixture_access(directory.path())?;
         let hub = fixture_hub(&access)?;
         hub.update(Some(access.clone()))?; // No endpoint exists: control performs no connection.
@@ -651,7 +651,7 @@ mod tests {
     }
     #[test]
     fn authority_deadline_does_not_spend_connection_retry_budget() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let access = fixture_access(directory.path())?;
         let hub = fixture_hub(&access)?;
         hub.update_pending(None, true)?;
@@ -668,7 +668,7 @@ mod tests {
     }
     #[test]
     fn pending_authority_wait_expires_at_its_original_deadline_without_connecting() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let access = fixture_access(directory.path())?;
         let hub = fixture_hub(&access)?;
         hub.update_pending(None, true)?;
@@ -692,7 +692,7 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn held_ready_uses_original_admission_deadline_and_sends_no_operation() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let root = directory.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let access = fixture_access(&root)?;
@@ -737,7 +737,7 @@ mod tests {
     #[test]
     fn pending_wait_wakes_on_suppression_and_close_without_submission() -> Result<()> {
         for close in [false, true] {
-            let directory = tempfile::tempdir()?;
+            let directory = airk_host::test_support::tempdir()?;
             let access = fixture_access(directory.path())?;
             let hub = fixture_hub(&access)?;
             hub.update_pending(None, true)?;
@@ -771,7 +771,7 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn delayed_authority_coalesces_four_first_connections_without_inference() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let root = directory.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let access = fixture_access(&root)?;
@@ -817,7 +817,7 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn replacement_during_handshake_cannot_publish_or_submit_old_authority() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let root = directory.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let old = fixture_access(&root)?;
@@ -949,7 +949,7 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn retained_model_session_rebinds_without_replacing_project_worker() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let root = directory.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let first = fixture_access(&root)?;
@@ -998,7 +998,7 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn full_client_queue_preserves_close_and_cannot_reopen_a_retired_session() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_host::test_support::tempdir()?;
         let root = directory.path().join("runtime");
         local_ipc::prepare_root(&root)?;
         let instance = airk_kernel::service_broker::new_instance_id()?;

@@ -37,7 +37,7 @@ fn checkpoint_wait_failure_retains_complete_validated_pending_observation() -> R
 
 #[test]
 fn checkpoint_stage_diagnostics_are_bounded_exclusive_and_preserve_native_identity() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = airk_host::test_support::tempdir()?;
     let observation = pending_diagnostic_observation();
     checkpoint_diagnostic(directory.path(), 0, &observation)?;
     let path = directory.path().join(format!(
@@ -315,7 +315,7 @@ fn target_contract_preflight_allows_fresh_control_but_preserves_lost_owner() -> 
 }
 
 fn fixture() -> Result<(tempfile::TempDir, PathBuf, Intent)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().canonicalize()?;
     let intent = Intent {
         schema: 1,

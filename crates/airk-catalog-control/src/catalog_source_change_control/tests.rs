@@ -636,7 +636,7 @@ fn native_retirement_draft_remains_available_after_accepted_source_change() -> R
 }
 
 fn fixture() -> Result<(tempfile::TempDir, PathBuf, IndexReview)> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     for name in ["source", "support", "extra", "data"] {
         std::fs::create_dir(base.join(name))?;
@@ -858,7 +858,7 @@ fn desired_sources_preserve_existing_and_disabled_physical_identities() -> Resul
 
 #[test]
 fn missing_event_review_requires_not_found_and_a_real_canonical_parent() -> Result<()> {
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let base = owner.path().canonicalize()?;
     let missing = base.join("missing");
     require_missing_with_plain_parent(&missing)?;

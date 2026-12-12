@@ -15,7 +15,7 @@ fn more_than_128_native_restarts_preserve_worker_authorizations_and_bounded_chec
         catalog_fences::WorkerProviderHistory, inference_provider::CompletionBasis,
         service::WorkerIdentity,
     };
-    let owner = tempfile::tempdir()?;
+    let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("control");
     crate::local_ipc::prepare_root(&root)?;
     let service = Incarnation::from_bytes([31; 16]);

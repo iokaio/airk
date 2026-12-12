@@ -289,7 +289,7 @@ pub mod tests {
     #[test]
     fn replacement_locations_preserve_other_channels_and_independent_default_layouts() -> Result<()>
     {
-        let owner = tempfile::tempdir()?;
+        let owner = crate::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let stable = fixture_paths(&base, Channel::Stable);
         let preview = fixture_paths(&base, Channel::Preview);
@@ -329,7 +329,7 @@ pub mod tests {
 
     #[test]
     fn mac_defaults_keep_collection_data_outside_installer_and_control_ownership() -> Result<()> {
-        let owner = tempfile::tempdir()?;
+        let owner = crate::test_support::tempdir()?;
         let (install, configuration, data, state, cache, logs) =
             mac_directories(owner.path(), "service-1.4");
         for left in [&install, &configuration, &data, &state, &cache, &logs] {
