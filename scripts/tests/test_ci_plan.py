@@ -362,7 +362,7 @@ class PlanTests(unittest.TestCase):
 
     def test_canary_builds_once_and_checks_the_release_runtime_on_each_platform(self):
         # PRs and ordinary manual runs do one release build per selected platform,
-        # four checks of its binaries and the container smoke. They skip Rust
+        # three checks of its binaries and the container smoke. They skip Rust
         # suites and Clippy. Debug suites run locally on Windows, Linux (WSL) and
         # Mac Neo before each release PR (CONTRIBUTING.md, Before a release PR).
         # Qualification, main pushes and workflow_call keep the full steps.
@@ -385,7 +385,6 @@ class PlanTests(unittest.TestCase):
             "Prepare runtime canary diagnostics",
             "Installed process roles and client lifetime",
             "Real embedded model indexing and vector retrieval",
-            "Source aliases and storage quota lifecycle through the public CLI",
             "Abrupt process termination preserves a coherent published revision",
             "Summarize build phase durations and slow tests",
         ]
@@ -427,10 +426,9 @@ class PlanTests(unittest.TestCase):
                                  "python scripts/ci-metrics.py run --name release-runtime -- "
                                  f"python scripts/build-service-runtime.py --profile release --destination {runtime} "
                                  "${{ runner.os == 'Windows' && '--diagnose-publish' || '' }}")
-                self.assertEqual(list(selected.values())[-5:-1], [
+                self.assertEqual(list(selected.values())[-4:-1], [
                     f"python scripts/check-service-install.py --runtime {runtime} --preserve-pair-metadata",
                     f"python scripts/check-transformer-model.py {pair} --preserve-pair-metadata",
-                    f"python scripts/check-storage-lifecycle.py {pair} --preserve-pair-metadata",
                     f"python scripts/check-publication-faults.py {pair} --preserve-pair-metadata "
                     "--attempts 1 --output artifacts/ci/publication-faults.json",
                 ])

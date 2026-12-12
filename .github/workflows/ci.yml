@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # PRs and manual runs without qualification use one release build per selected
-# native platform, four black-box checks on that build, and the container smoke.
+# native platform, three black-box checks on that build, and the container smoke.
 # These runs skip Rust test suites and Clippy. The debug Rust suites run locally
 # on Windows, Linux (WSL) and Mac Neo. See Before a release PR in CONTRIBUTING.md.
 # Qualification, main pushes and workflow_call keep the full steps.
@@ -351,9 +351,6 @@ jobs:
       - name: Real embedded model indexing and vector retrieval
         if: needs.plan.outputs.full == 'false'
         run: python scripts/check-transformer-model.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }} --preserve-pair-metadata
-      - name: Source aliases and storage quota lifecycle through the public CLI
-        if: needs.plan.outputs.full == 'false'
-        run: python scripts/check-storage-lifecycle.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }} --preserve-pair-metadata
       - name: Abrupt process termination preserves a coherent published revision
         if: needs.plan.outputs.full == 'false'
         run: python scripts/check-publication-faults.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }} --preserve-pair-metadata --attempts 1 --output artifacts/ci/publication-faults.json

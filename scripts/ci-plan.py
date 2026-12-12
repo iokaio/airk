@@ -2,7 +2,7 @@
 """Select the hosted CI jobs and native targets.
 
 PRs and manual runs without qualification use one release build per selected
-native platform, four black-box checks on that build, and the container smoke.
+native platform, three black-box checks on that build, and the container smoke.
 Canary CI skips Rust suites and Clippy. Before each release PR, the debug suites
 run locally on Windows, Linux (WSL) and Mac Neo. See CONTRIBUTING.md, Before a
 release PR. Qualification, main pushes and workflow_call keep the full steps.
@@ -111,7 +111,7 @@ def full_run(event, qualification=False, workflow_ref="", repository=""):
     """Keep full steps for qualification, main pushes and workflow_call.
 
     PRs and ordinary manual runs get one release build per selected platform,
-    four black-box checks on it and the container smoke. They skip Rust suites
+    three black-box checks on it and the container smoke. They skip Rust suites
     and Clippy. The debug suites run locally on Windows, Linux (WSL) and Mac Neo
     before each release PR per CONTRIBUTING.md.
     """
