@@ -381,6 +381,28 @@ class ContainerCheckTests(unittest.TestCase):
     def test_current_split_smoke_names_indexes_without_enrollment_or_credential_files(self):
         self.whole_smoke(True, split=True)
 
+    def test_split_image_health_refuses_wrong_manifest_binary_or_build(self):
+        pair = {"version": "1.9.0", "i1_protocol": 1, "airk_sha256": "55" * 32}
+        build = {"profile": "release", "rustc": "rustc test",
+                 "source_sha256": "aa" * 32, "source_files": 42}
+        original = {"version": "1.9.0", "protocol": 1, "executable_sha256": "55" * 32,
+                    "runtime_sha256": "bb" * 32, "build": build, "build_error": None,
+                    "instance": "44" * 16}
+        smoke.verify_image_health(original, pair, "bb" * 32, build)
+        for key, wrong in (("runtime_sha256", "cc" * 32), ("executable_sha256", "dd" * 32),
+                           ("build", {**build, "source_files": 43}), ("build_error", "unverified")):
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                smoke.verify_image_health({**original, key: wrong}, pair, "bb" * 32, build)
+
+    def test_container_shutdown_requires_clean_docker_exit(self):
+        def docker(*args, **kwargs):
+            if args == ("kill", "--signal", "SIGINT", "verified-id"):
+                return subprocess.CompletedProcess(args, 0, "verified-id\n", "")
+            self.assertEqual(args, ("wait", "verified-id"))
+            return subprocess.CompletedProcess(args, 0, "137\n", "")
+        with patch.object(smoke, "docker", side_effect=docker), self.assertRaisesRegex(AssertionError, "exited 137"):
+            smoke.shutdown_container("verified-id")
+
     def test_current_split_smoke_reports_and_rejects_untyped_read_failure(self):
         rejected = {**envelope({"message": "untyped read refusal"}), "isError": True}
         self.whole_smoke(True, split=True, rejected=rejected)
@@ -435,16 +457,35 @@ class ContainerCheckTests(unittest.TestCase):
     def whole_smoke(self, modern, split=False, *, rejected=None, reject_tool="airk_symbols"):
         native = NativeCatalog()
         running = False
+        stopping = False
         volume_removed = False
         starts = 0
+        identity = None
+        shutdowns = []
         token = None
         job_inputs = {}
         observed_mcp = []
         selection_inputs = {}
         readiness_seen = set()
         native_diagnostics = []
+        pair = {"schema": 4, "version": "1.9.0", "os": "linux", "arch": "x86_64",
+                "airk_sha256": "55" * 32, "airkctl_sha256": "77" * 32,
+                "i1_protocol": 1, "i2_contract": 1, "admin_inventory_sha256": "88" * 32}
+        receipt = {"schema": 3, "runtime": pair, "profile": "release", "rustc": "rustc test",
+                   "source": {"sha256": "aa" * 32, "files": 42}}
+        manifest = {"schema": 2, "version": "1.9.0", "os": "linux", "arch": "x86_64",
+                    "files": {"airksvc": "55" * 32, "airk": "77" * 32, "notices/inventory.json": "99" * 32}}
+        manifest_digest = hashlib.sha256(json.dumps(manifest).encode()).hexdigest()
+        managed = {"schema": 1, "source": "/usr/lib/airk", "install": "/data/.local/lib/airk/runtime",
+                   "lifecycle": "external", "executable_sha256": "55" * 32,
+                   "approval": {"schema": 1, "manifest_sha256": manifest_digest, "version": "1.9.0",
+                                "verification_basis": "trusted_distribution"}}
+
+        def instance():
+            return f"{starts:02x}" * 16 if split else "44" * 16
+
         def docker(*args, check=True, timeout=60, input=None):
-            nonlocal running, volume_removed, starts, token
+            nonlocal running, stopping, volume_removed, starts, token, identity
             self.assertGreater(timeout, 0); self.assertLessEqual(timeout, 60)
             output = ""
             if args[:2] == ("volume", "create"):
@@ -455,17 +496,33 @@ class ContainerCheckTests(unittest.TestCase):
                 self.assertFalse(running, "Container must release the volume first"); volume_removed = True
             elif args[0] == "run":
                 self.assertFalse(running); running = True; starts += 1
+                identity = f"owned-{starts}"
                 readiness_seen.clear()
                 self.assertIn("--read-only", args); self.assertIn("none", args); self.assertIn("ALL", args)
             elif args[0] == "stop":
-                self.assertEqual(args[1], "owned-id")
+                self.assertFalse(split)
+                self.assertEqual(args[1], identity)
+                running = False
+            elif args == ("kill", "--signal", "SIGINT", identity):
+                self.assertTrue(split and running and not stopping)
+                stopping = True
+                output = identity + "\n"
+            elif args[0] == "wait":
+                self.assertTrue(split and stopping)
+                self.assertEqual(args[1], identity)
+                running = stopping = False
+                shutdowns.append(identity)
+                output = "0\n"
             elif args[0] == "rm":
-                self.assertEqual(args[-1], "owned-id"); running = False
+                self.assertEqual(args[-1], identity)
+                if split and rejected is None:
+                    self.assertFalse(running, "Successful fixture must observe service exit before removing container")
+                running = False
             elif args[:2] == ("inspect", "--format"):
                 output = "true 0"
             elif args[0] == "logs":
                 output = "container output"
-            elif args[:5] == ("exec", "-i", "owned-id", "airk", "service"):
+            elif args[:5] == ("exec", "-i", identity, "airk", "service"):
                 self.assertEqual(timeout, 5)
                 request = json.loads(input)
                 if request == "resources":
@@ -478,18 +535,31 @@ class ContainerCheckTests(unittest.TestCase):
                     native_diagnostics.append("workers")
                     output = '{"status":"workers","observations":[]}'
             elif args[0] == "inspect":
-                output = json.dumps([{"Id":"owned-id","Config":{"Labels":{"io.airk.fixture":token},"User":"10001:10001"},
+                output = json.dumps([{"Id":identity,"Config":{"Labels":{"io.airk.fixture":token},"User":"10001:10001"},
                     "HostConfig":{"NetworkMode":"none","ReadonlyRootfs":True,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"]},
                     "Mounts":[{"Destination":"/workspaces","RW":False}]}])
             elif args[0] == "exec" and args[2] in ("mkdir", "test"):
                 pass
+            elif args[0] == "exec" and args[2:] == ("sha256sum", "/usr/lib/airk/airk-install.json", "/usr/lib/airk/notices/inventory.json"):
+                self.assertTrue(split)
+                output = (manifest_digest + "  /usr/lib/airk/airk-install.json\n"
+                          + "99" * 32 + "  /usr/lib/airk/notices/inventory.json\n")
             elif args[0] == "exec" and args[2:] == ("cat", "/usr/lib/airk/airk-runtime.json"):
-                output = json.dumps({"schema": 4 if split else 2 if modern else 1})
+                output = json.dumps(pair if split else {"schema": 2 if modern else 1})
+            elif args[0] == "exec" and args[2:] == ("cat", "/usr/lib/airk/airk-install.json"):
+                self.assertTrue(split)
+                output = json.dumps(manifest)
+            elif args[0] == "exec" and args[2:] == ("cat", "/usr/lib/airk/airk-build.json"):
+                self.assertTrue(split)
+                output = json.dumps(receipt)
+            elif args[0] == "exec" and args[2:] == ("cat", "/data/.local/lib/airk/runtime/managed-runtime.json"):
+                self.assertTrue(split)
+                output = json.dumps(managed)
             elif args[0] == "exec" and args[2:] == ("cat", "/data/state/control/http-1/endpoint.json"):
                 self.assertTrue(split)
                 output = json.dumps({"schema":1, "url":"http://127.0.0.1:57421/mcp",
-                    "service_instance":"44"*16, "user":"10001", "executable_sha256":"55"*32,
-                    "namespace":native.namespace, "state":"ready", "generation":1,
+                    "service_instance":instance(), "user":"10001", "executable_sha256":"55"*32,
+                    "namespace":native.namespace, "state":"ready", "generation":starts,
                     "installation":"66"*32, "predecessor_digest":None})
             elif args[0] == "exec" and args[2] == "/data/install/airk-launcher":
                 output = "airk 1.8.12\n"
@@ -504,7 +574,8 @@ class ContainerCheckTests(unittest.TestCase):
                     self.assertEqual(args[2], "/usr/lib/airk/airksvc")
                     command = command[2:]
                 if command == ("runtime", "location"):
-                    output = json.dumps({"install_dir":"/data/install","user_paths":{"state":"/data/state"}})
+                    output = json.dumps({"install_dir": "/data/.local/lib/airk/runtime" if split else "/data/install",
+                                         "user_paths": {"state": "/data/state"}})
                 elif command[:2] == ("runtime", "http-connection"):
                     self.assertTrue(modern)
                     path = command[command.index("--selection-file")+1]
@@ -520,16 +591,24 @@ class ContainerCheckTests(unittest.TestCase):
                     ("service", "logs", "--runtime-dir", "/data/state/control", "--limit", "24", "--format", "text"),
                     ("service", "status", "--runtime-dir", "/data/state/control", "--output", "json"),
                 ):
-                    self.assertEqual(args[1], "owned-id")
+                    self.assertEqual(args[1], identity)
                     self.assertEqual(timeout, 5)
                     native_diagnostics.append(command[1])
                     output = "native " + command[1]
                 elif command == ("runtime", "prepare-client", "--install-dir", "/data/install"):
                     self.assertFalse(modern)
                     output = json.dumps({"launcher":"/data/install/airk-launcher","service_lifecycle_changed":False})
+                elif command == ("version", "--output", "json"):
+                    self.assertTrue(split)
+                    self.assertEqual(args[2], "airk")
+                    output = json.dumps({"schema": "airkctl-version/1", "version": "1.9.0",
+                                         "i1_protocol": 1, "i2_contract": 1, "executable_sha256": "77" * 32,
+                                         "installation": {"state": "not_found"}})
                 elif command == ("runtime", "inspect", "--install-dir", "/data/install"):
+                    self.assertFalse(split)
                     output = json.dumps({"launcher":"/data/install/airk-launcher","managed_policy":{"lifecycle":"external"},"approval":{"version":"1.8.12"}})
                 elif command == ("--version",) and modern:
+                    self.assertFalse(split)
                     output = Path(args[2]).name + " 1.8.12\n"
                 elif "--service-project" in command:
                     binding = command[command.index("--service-project")+1]
@@ -608,9 +687,13 @@ class ContainerCheckTests(unittest.TestCase):
             self.assertFalse(isinstance(method,dict) and "http_enroll" in method)
             if method == "health":
                 self.assertTrue(modern)
-                return subprocess.CompletedProcess(args, 0, json.dumps({"status": "health", "observation": {
-                    "instance": "44" * 16, "user": "10001", "executable_sha256": "55" * 32,
-                    "catalog_clock": {"namespace": native.namespace}}}), "")
+                health = {"instance": instance(), "user": "10001", "executable_sha256": "55" * 32,
+                          "catalog_clock": {"namespace": native.namespace}}
+                if split:
+                    health.update(version="1.9.0", protocol=1, runtime_sha256=manifest_digest,
+                                  build_error=None, build={"profile":"release", "rustc":"rustc test",
+                                                            "source_sha256":"aa"*32, "source_files":42})
+                return subprocess.CompletedProcess(args, 0, json.dumps({"status": "health", "observation": health}), "")
             if isinstance(method,dict) and "job" in method:
                 job = method["job"]["id"]
                 inputs = job_inputs.setdefault(job,[]); inputs.append(kwargs["input"])
@@ -670,6 +753,14 @@ class ContainerCheckTests(unittest.TestCase):
         if split:
             self.assertEqual(selection_inputs, {})
             self.assertFalse(any(record.get("transport") == "native_http_setup_input" for record in result["records"]))
+            self.assertEqual(result["image_identity"]["manifest_sha256"], manifest_digest)
+            self.assertEqual(result["image_identity"]["cli"]["installation"], {"state": "not_found"})
+            self.assertEqual(result["image_identity"]["health"]["instance"], "01" * 16)
+            self.assertEqual(result["reopened_health"]["instance"], "02" * 16)
+            self.assertEqual(result["reopened_health"]["runtime_sha256"], manifest_digest)
+            self.assertEqual(shutdowns, ["owned-1", "owned-2"])
+            self.assertEqual(result["restart_shutdown"], {"container": "owned-1", "signal": "SIGINT", "exit_code": 0})
+            self.assertEqual(result["final_shutdown"], {"container": "owned-2", "signal": "SIGINT", "exit_code": 0})
 
     def test_startup_failure_reports_bounded_logs_and_exit_before_cleanup(self):
         token = None

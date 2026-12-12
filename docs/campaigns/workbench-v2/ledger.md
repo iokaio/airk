@@ -14151,3 +14151,48 @@ scripts/tests -p <pattern>` for `test_container_check.py`,
 `test_raw_http_clients.py`, with `AIRK_TEST_TIME_SCALE=4`.
 `pwsh -NoProfile -File scripts/check-repo.ps1` and `git diff --check`
 passed.
+
+## 12 December 2026 — Container image pin and persistent restart
+
+Hosted run 48948780022 on `708eb2dea` completed both collections' read and
+HTTP checks. Its next command, the interim `runtime inspect --install-dir`,
+failed with OS error 2. The captured service status showed a running
+1.9.0 service in PID 1 with valid build provenance and a missing I4
+installation record. The logged service image SHA-256 was
+`f7ae052440acdfcdbcc64471925239044d04d51edd2a65d789c0af34e093d178`
+and the runtime manifest SHA-256 was
+`8c76a4bc4a7830187bbe0ddd7f53829667e42b57e9bd3cfa9337264e2f4e12cf`.
+
+The image contract calls for a sealed external payload. `Dockerfile:513`
+copies it to `/usr/lib/airk` and the builder emits the entrypoint with the
+fixed approval digest. `crates/airk-cli/src/runtime_commands.rs:167`
+creates the external managed policy in the writable volume and runs the
+approved image directly. The user runtime root may therefore contain
+managed metadata even while I4 reports `not_found`. The old inspection
+starts with the legacy `selected.json` path in
+`crates/airk-installer/src/runtime_install.rs:1738`. The external owner
+publishes that selection only after a successful managed health
+observation, while this entrypoint first starts the service itself.
+The installed selection check was inapplicable to this image.
+
+| Smoke path | Audit and correction |
+| --- | --- |
+| `scripts/check-container.py:365`, image identity and notices | Compare the exact manifest digest with the external policy approval and the live service Health runtime digest. Check the schema-4 pair's service and CLI digests against the manifest. Check the live service build observation against `airk-build.json`, the live CLI's own digest, version and protocol fields against the pair, and the notices inventory's digest against the manifest. `crates/airk-supervisor/src/runtime_metadata.rs:111` and `crates/airkctl/src/cli.rs:884` own these observations. The current path does not reference the legacy inspection result. The predecessor alone retains its installation and launcher probes. |
+| `scripts/check-container.py:500` and line 1021, shutdown and reopen | The current resident service drains on Ctrl-C at `crates/airk-service/src/service_runtime.rs:1970`. Send SIGINT through Docker to the label-verified container and require Docker to observe exit 0 before removing it. The former default SIGTERM could end with a forced kill. The explicit external signal also avoids an exec session racing the exit of PID 1. Reopening the same volume must produce a new service instance with the same image identity, catalog rows and publication observations. |
+| `scripts/check-container.py:1005` through line 1067, inventory and final cleanup | The obsolete helper paths, read-only mount, non-root user, denied direct-store command and collection/publication checks remain applicable. The split path verifies notices as part of the sealed payload and checks a clean exit after the final reads. Cleanup still removes only the label-verified container and volume, and it runs even when the immutable-source audit finds a mismatch. |
+
+The fixture retains the image identity, both successful drain receipts and
+reopened Health in its existing report. Local validation used the verified
+human `TYAI\tdotn`, effective, default-owner and interactive SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable for
+source navigation. The next hosted smoke must verify the changed pin and
+native restart and teardown against the image on the new commit.
+
+The focused Python suites passed 20 smoke-driver tests, 13 runtime-build
+tests with one Windows symlink privilege skip, 14 container-input tests and
+19 raw HTTP tests. Commands used `python -B -m unittest discover -s
+scripts/tests -p <pattern>` for `test_container_check.py`,
+`test_container_runtime_build.py`, `test_container_inputs.py` and
+`test_raw_http_clients.py`, with `AIRK_TEST_TIME_SCALE=4`.
+`pwsh -NoProfile -File scripts/check-repo.ps1` and `git diff --check`
+passed.
