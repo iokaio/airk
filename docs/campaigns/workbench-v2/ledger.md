@@ -13397,3 +13397,67 @@ The comparison receipt `artifacts/windows-1.8.233-release-local/comparison-recei
 The experiment Cargo writers exited and the target was removed, reclaiming 6,590,410,668 logical bytes. Both timing reports remain in the experiment receipt directory.
 
 Minimum sampled free bytes were 501,128,040,448 on C: and 1,939,942,678,528 on D:. Both stayed above their 100 GiB and 200 GiB floors.
+
+### 11 December 2026 — Dedicated AIRK CI runners (decision 101)
+
+The owner approved dedicated, AIRK-only GitHub-hosted larger runners for CI and release builds ([decision 101](decisions.md)). A Claude Fable 5.2 worker created them and moved the approved jobs, on branch `ci/airk-runners` from `0e0daca1d`.
+
+Identity: the checked Windows shell verified TYAI\tdotn, with user SID and default owner S-1-5-21-3678370870-3858642417-826968105-1002. The direct edit tool was checked separately with a probe file in the worker's scratch directory; its owner was the same SID. The `gh` login is the account `tylerje` with the `admin:org` scope. No token was printed or logged.
+
+**Organization changes.** All calls ran against `iokaio` on 12 December 2026 at 05:01–05:02 UTC, with the request bodies below.
+
+| Call | Body | Result |
+| --- | --- | --- |
+| `POST /orgs/iokaio/actions/runner-groups` | `{"name":"airk-ci","visibility":"selected","selected_repository_ids":[1418150478],"allows_public_repositories":true,"restricted_to_workflows":false}` | Runner group id `5`, `airk-ci` |
+| `POST /orgs/iokaio/actions/hosted-runners` | `{"name":"airk-linux-8","image":{"id":"2295","source":"github"},"size":"8-core","runner_group_id":5,"maximum_runners":4,"enable_static_ip":false}` | Hosted runner id `5`, `airk-linux-8` |
+| `POST /orgs/iokaio/actions/hosted-runners` | `{"name":"airk-windows-8","image":{"id":"2307","source":"github"},"size":"8-core","runner_group_id":5,"maximum_runners":4,"enable_static_ip":false}` | Hosted runner id `6`, `airk-windows-8` |
+
+Repository id `1418150478` is `iokaio/airk` (public). The images came from `GET /orgs/iokaio/actions/hosted-runners/images/github-owned`:
+
+- `2295` is "Ubuntu 24.04", the image behind the `ubuntu-24.04` label. The API also offers "Ubuntu Latest (24.04)" (`2306`), which would later move to a newer release.
+- `2307` is "Windows Latest (2025)", the Windows Server 2025 image with Visual Studio 2022 behind the `windows-2025` label. The API offers no fixed "Windows Server 2025" entry. The only other 2025 image is "Windows Server 2025 with VS2026" (`4021`), which would change the compiler. When GitHub moves "Latest" past 2025, this runner's image needs a decision.
+
+**Verification** (read-only calls after creation):
+
+- `GET /orgs/iokaio/actions/runner-groups/5`: visibility `selected`, public repositories allowed, not the default group, no workflow restriction.
+- `GET /orgs/iokaio/actions/runner-groups/5/repositories`: one repository, `iokaio/airk`.
+- `GET /orgs/iokaio/actions/runner-groups/5/hosted-runners`: two runners, both `Ready`, size `8-core` (8 cores, 32 GB memory, 300 GB storage), maximum 4, `public_ip_enabled` false. `airk-linux-8` is `linux-x64` on image `2295`; `airk-windows-8` is `win-x64` on image `2307`.
+- The organization has no self-hosted runners, and no other runner carries either name.
+
+The existing organization runners `ubuntu-8core`, `linuxarm64` and `vcpwin` and their groups were read to check for name collisions and were not changed.
+
+**Source change.**
+
+- `scripts/ci-plan.py`: the native rows name `airk-linux-8`, `airk-windows-8`, `macos-15-xlarge` and `macos-15-intel`. Apple Silicon `cargo_jobs` rose from 2 to 4. Every `test_threads` value and the Intel timeout are unchanged.
+- `.github/workflows/ci.yml`: the `container` job runs on `airk-linux-8`. Eight step conditions in `native-build` compared `matrix.os` with `ubuntu-24.04`; with the new label the Linux host would have lost its workspace Clippy, tests and doctests and gained the focused regressions meant for the other hosts. They now use `runner.os`.
+- `.github/workflows/github-release.yml`: the `sign` matrix uses `airk-windows-8` and `macos-15-xlarge`; Intel is unchanged. Its steps already select with `runner.os`.
+- `.github/actionlint.yaml` (new): lists the two runner names. Without it the quick job's actionlint 1.7.12 rejects both as unknown labels; that failure was reproduced locally before the file was added.
+- `scripts/tests/test_ci_plan.py`: three new tests state the placement as reviewed literals. They cover the native rows and their job and thread counts, each job's `runs-on` value in `ci.yml` and `github-release.yml`, the free-label restriction on the other seven workflows, the actionlint list, and the `runner.os` conditions of the nine platform-selected build steps.
+- `CONTRIBUTING.md`, `docs/development/ci-and-builds.md` and decision 101 describe the runners, placement and cost guards.
+
+The plan, quick, contracts, extension and required jobs, `package-linux`, `assemble`, both publish jobs, `downloads` and the other workflows keep their free standard labels.
+
+**Local checks** on the working tree, Python 3.13.7. No Rust was built.
+
+| Check | Result |
+| --- | --- |
+| `python scripts/release-version.py check` | Passed: native, Admin, extension and lockfiles agree on 1.9.0 |
+| `pwsh -NoProfile -File scripts/check-repo.ps1` | Passed for 6,605 public files, 22.9 s |
+| `python scripts/dev/boundary_check.py` | Passed |
+| `python scripts/dev/d6_archive_docs.py --check` | 0 problems |
+| `git diff --check` | Clean |
+| actionlint 1.7.12, `-shellcheck= -pyflakes=`, as the quick job runs it | 9 workflow files, 0 errors |
+| `python -m unittest discover -s scripts/tests -p test_ci_plan.py` | 24 passed (21 existing, 3 new) |
+| The 16 other script test files that read a workflow or the planner | 230 run, 225 passed, 5 skipped, 0 failed |
+
+The 16 other files are `test_ci_candidates`, `test_campaign_release`, `test_ci_macos_signing`, `test_ci_windows_signing`, `test_ci_runtime`, `test_dependency_audit`, `test_github_release`, `test_license_declarations`, `test_native_signing`, `test_package_standalone_linux`, `test_publication_adapters`, `test_release_authority`, `test_release_promotion`, `test_release_version`, `test_retained_publication` and `test_standalone_windows`. Four skips need a Linux or POSIX host, and one needs the reviewed Inno compiler fixture, which this worktree does not have.
+
+The local actionlint was the Windows build of the release CI pins. Its archive matched the release checksum list (`6e7241b5…22f6e9`), and that list's Linux entry equals the digest pinned in `ci.yml`.
+
+Unavailable here: `test_package_extension.py` ran 36 tests with 3 errors, all "Compiled extension is stale or missing". This worktree has no restored `packages/vscode` dependencies or compiled output, and the file reads no workflow. Full discovery under `scripts/tests` was therefore not run.
+
+Evidence limits: the local checks validate the planner, the workflow syntax and the placement. They do not show that the new runners start jobs, that the larger images carry every tool the jobs use, or how long the jobs take. Hosted CI on the pushed commit establishes those.
+
+Disk: no large write. Free space at the start was 467.7 GiB on C: and 1,806.7 GiB on D:, above the 100 GiB and 200 GiB floors.
+
+Next action: the coordinator reviews the commit and authorizes the push of `feat/workbench2`; the worker then watches CI and records job durations and paid minutes here.

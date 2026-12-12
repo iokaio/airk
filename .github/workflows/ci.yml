@@ -197,6 +197,9 @@ jobs:
       # PRs: Linux, Windows and Apple Silicon. Promoted main: macOS Intel only.
       # Other main, manual and qualification builds: all four (scripts/ci-plan.py).
       matrix: ${{ fromJSON(needs.plan.outputs.native_matrix) }}
+    # matrix.os is the planner's runs-on label: the AIRK-only larger runners
+    # airk-linux-8 and airk-windows-8 (runner group airk-ci), macos-15-xlarge and
+    # the standard macos-15-intel. Steps select platform behavior with runner.os.
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout_minutes || 90 }}
     steps:
@@ -219,7 +222,7 @@ jobs:
         shell: pwsh
         run: ./scripts/ci-windows-test-paths.ps1
       - name: Prepare private Linux native test paths
-        if: ${{ matrix.os == 'ubuntu-24.04' && steps.resume.outputs.restored != 'true' }}
+        if: ${{ runner.os == 'Linux' && steps.resume.outputs.restored != 'true' }}
         shell: bash
         run: |
           # Source fixtures reject shared, sticky parents such as /tmp.
@@ -283,41 +286,41 @@ jobs:
         if: steps.resume.outputs.restored != 'true'
         run: python scripts/ci-metrics.py run --name airkctl-tests -- cargo nextest run --profile ci -p airkctl --locked --target ${{ matrix.target }}
       - name: Clippy for the airk CLI on hosts without workspace Clippy
-        if: ${{ steps.resume.outputs.restored != 'true' && matrix.os != 'ubuntu-24.04' && !inputs.qualification }}
+        if: ${{ steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}
         run: python scripts/ci-metrics.py run --name airkctl-clippy -- cargo clippy -p airkctl --all-targets --locked --target ${{ matrix.target }} -- -D warnings
       # The PDF worker test runs here on Linux and macOS only. On Windows it needs the
       # private I4 installed pair (test-i4-fixture and a companion client), so Windows
       # PDF coverage comes from the full local suite, which passes before every CI run.
       - name: Native platform ownership and retrieval regressions
-        if: ${{ steps.resume.outputs.restored != 'true' && matrix.os != 'ubuntu-24.04' && !inputs.qualification }}
+        if: ${{ steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}
         env:
           AIRK_PROCESS_DIAGNOSTICS: '1'
         run: python scripts/ci-metrics.py run --name platform-regressions -- cargo nextest run --profile ci --test-threads 2 -p airk-cli --no-default-features --features local-inference --lib --test native_read_retry --test legacy_native ${{ runner.os != 'Windows' && '--test pdf_worker' || '' }} --test unix_guardian --test native_worker_storage --test combined_reads --locked --target ${{ matrix.target }}
       # Extraction keeps public compatibility paths in airk-cli, but each private
       # library test belongs to its new crate and must run on its native host.
       - name: Extracted native component regressions
-        if: ${{ steps.resume.outputs.restored != 'true' && matrix.os != 'ubuntu-24.04' && !inputs.qualification }}
+        if: ${{ steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}
         env:
           AIRK_PROCESS_DIAGNOSTICS: '1'
         run: python scripts/ci-metrics.py run --name platform-component-regressions -- cargo nextest run --profile ci --test-threads 2 -p airk-host -p airk-endpoint -p airk-inference -p airk-catalog-control -p airk-installer -p airk-supervisor -p airk-frontend -p airk-https -p airk-service --no-default-features --features local-inference --lib --locked --target ${{ matrix.target }}
       - name: Clippy for this native platform
-        if: ${{ steps.resume.outputs.restored != 'true' && (matrix.os == 'ubuntu-24.04' || inputs.qualification) }}
+        if: ${{ steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
         run: python scripts/ci-metrics.py run --name clippy -- cargo clippy --workspace --all-targets --all-features --locked --target ${{ matrix.target }} -- -D warnings
       - name: Compile workspace tests
-        if: ${{ steps.resume.outputs.restored != 'true' && (matrix.os == 'ubuntu-24.04' || inputs.qualification) }}
+        if: ${{ steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
         run: python scripts/ci-metrics.py run --name test-compile -- cargo nextest run --profile ci --workspace --all-features --locked --target ${{ matrix.target }} --no-run
       - name: Build pinned native candidate
         if: steps.resume.outputs.restored != 'true'
         run: python scripts/ci-metrics.py run --name release-runtime -- python scripts/build-service-runtime.py --profile release --destination artifacts/runtime/${{ matrix.target }}
       - name: Run isolated workspace tests
-        if: ${{ steps.resume.outputs.restored != 'true' && (matrix.os == 'ubuntu-24.04' || inputs.qualification) }}
+        if: ${{ steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
         env:
           # All features activate the real scoring tests. Use the exact sealed-model input
           # already staged in the release runtime, including both license/notice files.
           AIRK_TEST_GTE_PAYLOAD: ${{ github.workspace }}/target/local-vector-model/gte-reranker-modernbert-base
         run: python scripts/ci-metrics.py run --name test-execution -- cargo nextest run --profile ci --workspace --all-features --locked --target ${{ matrix.target }} ${{ inputs.qualification && '--ignore-default-filter' || '' }}
       - name: Run documentation tests
-        if: ${{ steps.resume.outputs.restored != 'true' && (matrix.os == 'ubuntu-24.04' || inputs.qualification) }}
+        if: ${{ steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
         run: python scripts/ci-metrics.py run --name doctests -- cargo test --doc --workspace --locked --target ${{ matrix.target }}
       - name: Kernel real-model cache and incremental-work regressions
         if: ${{ steps.resume.outputs.restored != 'true' && inputs.qualification }}
@@ -489,7 +492,8 @@ jobs:
   container:
     needs: [plan, quick]
     if: needs.plan.outputs.container == 'true'
-    runs-on: ubuntu-24.04
+    # AIRK-only 8-core larger runner (runner group airk-ci, Ubuntu 24.04 image).
+    runs-on: airk-linux-8
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

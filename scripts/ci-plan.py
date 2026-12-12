@@ -13,13 +13,21 @@ import tempfile
 # tree is identical. Every other main/manual build covers all four. Within the
 # runtime directory, `executable` is the airksvc service image and `airkctl` the
 # CLI image of the split pair (split_receipts.IMAGES).
+#
+# `os` is the job's `runs-on` label (decision 101). Linux and Windows use the
+# AIRK-only 8-core larger runners of the `airk-ci` runner group, addressed by
+# runner name; Apple Silicon uses GitHub's `macos-15-xlarge`; macOS Intel stays
+# on the standard runner. Workflow steps choose platform behavior with
+# `runner.os`, never with this label. The larger runners are billed, so only the
+# native matrix, the container job and release signing may name them. Test
+# threads keep the values the suites were qualified under.
 NATIVE_ROWS = (
-    dict(os="ubuntu-24.04", target="x86_64-unknown-linux-gnu", executable="airksvc", airkctl="airk",
+    dict(os="airk-linux-8", target="x86_64-unknown-linux-gnu", executable="airksvc", airkctl="airk",
          cargo_jobs=4, test_threads=4),
-    dict(os="windows-2025", target="x86_64-pc-windows-msvc", executable="airksvc.exe", airkctl="airk.exe",
+    dict(os="airk-windows-8", target="x86_64-pc-windows-msvc", executable="airksvc.exe", airkctl="airk.exe",
          cargo_jobs=4, test_threads=4),
-    dict(os="macos-15", target="aarch64-apple-darwin", executable="AIRK.app/Contents/MacOS/airksvc",
-         airkctl="AIRK.app/Contents/MacOS/airk", cargo_jobs=2, test_threads=2),
+    dict(os="macos-15-xlarge", target="aarch64-apple-darwin", executable="AIRK.app/Contents/MacOS/airksvc",
+         airkctl="AIRK.app/Contents/MacOS/airk", cargo_jobs=4, test_threads=2),
     dict(os="macos-15-intel", target="x86_64-apple-darwin", executable="AIRK.app/Contents/MacOS/airksvc",
          airkctl="AIRK.app/Contents/MacOS/airk", cargo_jobs=4, test_threads=4, timeout_minutes=120),
 )

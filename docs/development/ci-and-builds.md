@@ -46,7 +46,7 @@ AIRK embeds both publisher checkpoints as verified FP16 safetensors in the servi
 
 On macOS the modern main stays inside `AIRK.app`. Signing seals and verifies that exact bundle, then reseals the runtime/build/installer metadata outside it. The 1.8.8–1.8.13 standalone copied-launcher checks remain historical format checks. Modern signing must preserve the exact channel plists and the complete native/VSIX/promotion/Marketplace inventory graph; it never copies the sealed main out of its app or drops final signed payload verification.
 
-The [CI workflow](../../.github/workflows/ci.yml) uses standard GitHub-hosted runners. No self-hosted machine, Docker account, Azure account, Apple account, custom repository secret or repository variable is needed for the current builds. GitHub supplies the job token and artifact-upload authorization automatically. Repository Actions must be enabled and permitted to use the SHA-pinned actions, including rust-cache, install-action and the Docker cache-mount adapter.
+The [CI workflow](../../.github/workflows/ci.yml) uses GitHub-hosted runners only. Its plan, quick, contract, extension and gate jobs and the macOS Intel native jobs run on free standard labels. The Linux, Windows and Apple Silicon native jobs and the container job run on billed runners; see the [build matrix](#build-matrix). No self-hosted machine, Docker account, Azure account, Apple account, custom repository secret or repository variable is needed for the current builds. GitHub supplies the job token and artifact-upload authorization automatically. Repository Actions must be enabled and permitted to use the SHA-pinned actions, including rust-cache, install-action and the Docker cache-mount adapter.
 
 Main requires PRs and the stable `Required checks` / `signed-off` gates. Use **Actions → CI** for manual builds. **GitHub release** signs and assembles the authenticated main candidates; **Extension release** consumes that exact signed assembly for Marketplace through `signed_run_id`. Final Marketplace publication requires matching published GitHub assets first. The [release workflow guide](release-workflow.md) describes artifact verification and external Entra identity/publisher membership prerequisites. Publishing jobs are separate from read-only builds.
 
@@ -108,16 +108,23 @@ work; their implementation is not a passing result.
 
 ## Build matrix
 
-| Product | GitHub runner | Rust target |
-|---|---|---|
-| Linux x64 | ubuntu-24.04 | x86_64-unknown-linux-gnu |
-| Windows x64 | windows-2025 | x86_64-pc-windows-msvc |
-| macOS Apple Silicon | macos-15 | aarch64-apple-darwin |
-| macOS Intel | macos-15-intel | x86_64-apple-darwin |
+| Product | GitHub runner (`runs-on`) | Runner | Rust target |
+|---|---|---|---|
+| Linux x64 | `airk-linux-8` | AIRK larger runner, Ubuntu 24.04 image, 8 cores, 32 GB | x86_64-unknown-linux-gnu |
+| Windows x64 | `airk-windows-8` | AIRK larger runner, Windows Server 2025 image, 8 cores, 32 GB | x86_64-pc-windows-msvc |
+| macOS Apple Silicon | `macos-15-xlarge` | GitHub's M2 xlarge runner | aarch64-apple-darwin |
+| macOS Intel | `macos-15-intel` | GitHub's standard Intel runner | x86_64-apple-darwin |
 
-These are standard labels from [GitHub's runner documentation](https://docs.github.com/en/actions/reference/runners/github-hosted-runners). Each job compiles and runs tests on its native architecture; it does not rely on cross-compilation from Windows. Windows/Linux ARM64 packages are future coverage. Runner OS versions do not establish the oldest OS that AIRK supports.
+The owner approved these runners on 11 December 2026 ([decision 101](../campaigns/workbench-v2/decisions.md)) to shorten CI and release builds.
 
-Jobs install the repository-pinned Rust compiler/components, Python 3.11 and Node.js 24.15.0. They restore the checked-in npm lock with dependency scripts disabled and build with the locked Cargo graph. Routine checks are deliberately small on standard hosted runners:
+- **AIRK runners.** `airk-linux-8` and `airk-windows-8` are GitHub-hosted larger runners in the organization's `airk-ci` runner group. The group admits only `iokaio/airk`. Each runner starts at most four machines at once and has no static public IP. Workflows address them by runner name, and [`.github/actionlint.yaml`](../../.github/actionlint.yaml) lists the two names for the workflow check.
+- **GitHub labels.** `macos-15-xlarge` and `macos-15-intel` come from [GitHub's runner documentation](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+- **Placement.** Larger runners and the xlarge macOS runner are billed by the minute, even for a public repository. Only three places use them: the `Native build` and `Native` matrix, the `container` job, and the Windows and Apple Silicon rows of the GitHub release `sign` matrix. Every other job, and every other workflow, stays on the free standard labels `ubuntu-24.04`, `windows-2025`, `macos-15` and `macos-15-intel`. `scripts/tests/test_ci_plan.py` checks this placement against reviewed literals.
+- **Platform selection.** Steps choose platform behavior with `runner.os`. A `runs-on` label names a runner, so no step compares it.
+
+Each job compiles and runs tests on its native architecture; it does not rely on cross-compilation from Windows. Windows/Linux ARM64 packages are future coverage. Runner OS versions do not establish the oldest OS that AIRK supports.
+
+Jobs install the repository-pinned Rust compiler/components, Python 3.11 and Node.js 24.15.0. They restore the checked-in npm lock with dependency scripts disabled and build with the locked Cargo graph. The move to larger runners changed no test selection, deadline or retry setting, and routine checks stay deliberately small:
 
 - Linux runs workspace Clippy, all-feature workspace tests with the `ci` default filter, and doctests once. Native fixtures get a private temporary root under the runner's home, outside the checkout. The separate extension job runs its mocked contracts; Python packaging/protocol contracts run on each host.
 - Every native host runs the short `airk-process` ownership regressions and a separate `cargo check -p airk-cli --no-default-features --all-targets` lightweight component gate. Routine Windows and both Mac CLI regressions select the actual shipping features with `--no-default-features --features local-inference`, at most two test processes, and the library plus `native_read_retry`, `legacy_native`, `pdf_worker`, `unix_guardian`, `native_worker_storage` and `combined_reads` integration binaries. They cover installer behavior, inference-owner receipts, typed contention, source preservation and native process regressions without compiling the entire workspace test matrix. The earlier 157-test lightweight Windows inventory is historical evidence; it does not identify the current shipping-feature test set.
@@ -343,7 +350,7 @@ The 1.7.3 GitHub-release candidate promotes CI native and compiled VSIX artifact
 
 - Branch pushes outside main use PR validation; newer commits cancel superseded runs for that PR. There is no schedule.
 - Each native target is built and tested once per merged change: Linux, Windows and Apple Silicon in PR CI, macOS Intel on main. Main records the identical-tree PR producer and its own Intel build as one candidate (`airk-ci-producer/2`), or builds all four itself when promotion does not apply (`airk-ci-producer/1`). GitHub and Marketplace release workflows authenticate and promote those exact artifacts instead of invoking the Rust matrix again. A separate tag workflow verifies published release provenance; unverified tags fail with an instruction to validate a main candidate.
-- The native matrix runs together. Compiler concurrency is four on x64 and remains two on Apple Silicon for memory headroom. Test scheduling is independently bounded. Routine Clippy remains on Linux; Windows/macOS workspace Clippy is opt-in qualification. Formatting runs once. Intel's existing 120-minute job ceiling remains until hosted measurements justify reducing it; other full jobs retain 90 minutes.
+- The native matrix runs together. Compiler concurrency is four on every native host; Apple Silicon rose from two to four with its move to the larger `macos-15-xlarge` runner. Test scheduling is independently bounded and did not change: four test processes on x64 and two on Apple Silicon, the limits the suites were qualified under. Routine Clippy remains on Linux; Windows/macOS workspace Clippy is opt-in qualification. Formatting runs once. Intel's existing 120-minute job ceiling remains until hosted measurements justify reducing it; other full jobs retain 90 minutes.
 - SHA-pinned `rust-cache` keeps dependency outputs, excludes workspace crates and writes only from main push CI. PRs may restore main caches but cannot update them. Incremental compilation remains disabled; runtime/release optimization settings are unchanged.
 - Docker tests precede optimized compilation. BuildKit layer caching is supplemented by explicit registry/git/target cache-mount injection and extraction. Workspace outputs are pruned before exporting dependency caches. PR builds do not write shared Docker caches. A cache miss performs the same required checks.
 - The native compiler cache, Docker dependency mounts and BuildKit layer cache include a digest of both model catalogs, the publisher fetcher, the provisioner and the FP16 converter. Docker dependency cache keys also separate the Linux x64/toolchain/Dockerfile/pruning configuration from Cargo manifests and the lockfile. If a version or dependency change misses the exact key, a fallback restores the newest cache with the same configuration prefix. Cargo still checks fingerprints and the locked graph, rebuilding changed dependencies; main saves the updated cache under the new exact key. There is no fallback across toolchain or Dockerfile changes. The first run in the `v3` namespace is cold, and `fresh_build` still disables restores and saves.
@@ -355,9 +362,18 @@ Concurrency and timeouts bound each run; they do not enforce monthly spending. M
 
 ## Repository-owner spending setup
 
-GitHub says standard hosted runner use is free for public repositories; larger runners are charged even for public repositories. Storage has its own billing rules. Keep this repository public and retain the standard runner labels above. See [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
+GitHub says standard hosted runner use is free for public repositories; larger runners are charged even for public repositories. Storage has its own billing rules. Keep this repository public. See [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
 
-In the owning account or organization's **Billing and licensing → Budgets and alerts**, configure a GitHub Actions budget with **stop usage when the budget is reached**, using a zero paid-spend limit if available and desired. Include the applicable Actions storage scope, keep included-usage alerts enabled, and check whether existing account/organization budgets already apply. Alerts alone do not stop builds. These are owner billing settings, not repository secrets, and this checkout has not changed them. GitHub describes the enforcement and first-cycle limitations in [Budgets and alerts](https://docs.github.com/en/billing/concepts/budgets-and-alerts).
+Since 11 December 2026 the jobs in the [build matrix](#build-matrix) use billed runners. Four guards bound that cost:
+
+- the `airk-ci` runner group admits only this repository;
+- each AIRK runner starts at most four machines at once;
+- neither runner has a static public IP;
+- the placement test keeps every other job on a free standard label.
+
+Adding a billed label to another job is a spending decision for the repository owner.
+
+In the owning account or organization's **Billing and licensing → Budgets and alerts**, configure a GitHub Actions budget with **stop usage when the budget is reached**. The budget must cover the billed runners: a zero paid-spend limit stops their jobs from starting. Include the applicable Actions storage scope, keep included-usage alerts enabled, and check whether existing account/organization budgets already apply. Alerts alone do not stop builds. These are owner billing settings, not repository secrets, and this checkout has not changed them. GitHub describes the enforcement and first-cycle limitations in [Budgets and alerts](https://docs.github.com/en/billing/concepts/budgets-and-alerts).
 
 Under repository **Settings → Actions → General**, require approval for workflows from outside collaborators according to the project's contribution policy. Repository workflow edits and runner-label changes should receive review. Neither approval rules nor YAML timeouts replace the billing budget.
 

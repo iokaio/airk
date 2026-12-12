@@ -208,11 +208,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Windows signs on the AIRK-only larger runner (runner group airk-ci) and Apple
+        # Silicon on GitHub's macos-15-xlarge; macOS Intel stays on the standard runner.
+        # Steps select platform behavior with runner.os.
         include:
-          - os: windows-2025
+          - os: airk-windows-8
             target: x86_64-pc-windows-msvc
             environment: native-signing
-          - os: macos-15
+          - os: macos-15-xlarge
             target: aarch64-apple-darwin
             environment: macos-signing
           - os: macos-15-intel

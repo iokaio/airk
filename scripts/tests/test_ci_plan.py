@@ -244,6 +244,111 @@ class PlanTests(unittest.TestCase):
             named = receipts.IMAGES[receipts.platform_of(target)[0]]
             self.assertEqual((named["airk"], named["airkctl"]), images)
 
+    def test_native_rows_use_the_approved_runners_and_keep_qualified_test_limits(self):
+        # Reviewed literals (decision 101), written here rather than read from the planner:
+        # target -> (runs-on label, cargo jobs, test threads). Linux and Windows use the
+        # AIRK-only 8-core runners, Apple Silicon GitHub's xlarge runner, Intel the standard one.
+        expected = {
+            "x86_64-unknown-linux-gnu": ("airk-linux-8", 4, 4),
+            "x86_64-pc-windows-msvc": ("airk-windows-8", 4, 4),
+            "aarch64-apple-darwin": ("macos-15-xlarge", 4, 2),
+            "x86_64-apple-darwin": ("macos-15-intel", 4, 4),
+        }
+        self.assertEqual({row["target"]: (row["os"], row["cargo_jobs"], row["test_threads"])
+                          for row in plan.NATIVE_ROWS}, expected)
+        emitted = plan.native_matrix(plan.native_targets("workflow_dispatch", False))["include"]
+        self.assertEqual({row["target"]: row["os"] for row in emitted},
+                         {target: values[0] for target, values in expected.items()})
+
+    @staticmethod
+    def job_runners(workflow):
+        """Each job's literal `runs-on` value; reusable-workflow jobs have none."""
+        runners, job = {}, None
+        for line in workflow.split("\njobs:\n", 1)[1].splitlines():
+            if line.startswith("  ") and not line.startswith("   ") and line.endswith(":"):
+                job = line.strip()[:-1]
+            elif line.startswith("    runs-on: "):
+                runners[job] = line[len("    runs-on: "):]
+        return runners
+
+    def test_billed_runners_serve_only_the_native_container_and_signing_jobs(self):
+        # Larger runners are charged even for a public repository. Decision 101 places only
+        # the native matrix, the container job and release signing on them; every other job
+        # stays on a free standard label. Each expectation below is a reviewed literal.
+        workflows = Path(__file__).parents[2] / ".github/workflows"
+        standard, matrix = "ubuntu-24.04", "${{ matrix.os }}"
+        ci = (workflows / "ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(self.job_runners(ci), {
+            "plan": standard, "quick": standard, "contracts": matrix, "extension": standard,
+            "native-build": matrix, "native": matrix, "container": "airk-linux-8", "required": standard})
+        contracts = ci.split("\n  contracts:\n", 1)[1].split("\n  extension:\n", 1)[0]
+        self.assertIn("        os: [ubuntu-24.04, windows-2025, macos-15, macos-15-intel]\n", contracts)
+        for job in ("native-build", "native"):
+            block = ci.split(f"\n  {job}:\n", 1)[1].split("\n    steps:\n", 1)[0]
+            self.assertIn("      matrix: ${{ fromJSON(needs.plan.outputs.native_matrix) }}\n", block, job)
+        release = (workflows / "github-release.yml").read_text(encoding="utf-8")
+        self.assertEqual(self.job_runners(release), {
+            "validate": standard, "preflight": standard, "version-pr": standard, "sign": matrix,
+            "package-linux": standard, "assemble": standard, "publish": standard, "publish_qualified": standard})
+        sign = release.split("\n  sign:\n", 1)[1].split("\n    runs-on:", 1)[0]
+        rows = [tuple(part.split(": ", 1)[1] for part in entry.splitlines()[:3])
+                for entry in sign.split("          - ")[1:]]
+        self.assertEqual(rows, [("airk-windows-8", "x86_64-pc-windows-msvc", "native-signing"),
+                                ("macos-15-xlarge", "aarch64-apple-darwin", "macos-signing"),
+                                ("macos-15-intel", "x86_64-apple-darwin", "macos-signing")])
+        # No other workflow names a runner outside the four free standard labels.
+        free = {"ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"}
+        others = sorted(path for path in workflows.glob("*.yml") if path.name not in ("ci.yml", "github-release.yml"))
+        self.assertEqual([path.name for path in others],
+                         ["dco.yml", "dependency-audit.yml", "downloads.yml", "extension-release.yml",
+                          "macos-signing.yml", "qualification.yml", "release-tag.yml"])
+        for path in others:
+            named = set()
+            for line in path.read_text(encoding="utf-8").splitlines():
+                text = line.split(" #", 1)[0].strip()
+                if text.startswith("runs-on: "):
+                    named.add(text[len("runs-on: "):])
+                elif text.startswith("- os: "):
+                    named.add(text[len("- os: "):])
+            with self.subTest(workflow=path.name):
+                self.assertTrue(named, "a workflow without a runner is unexpected")
+                self.assertLessEqual(named - {matrix}, free)
+        # The quick job's actionlint accepts exactly the two organization runner names.
+        config = (workflows.parent / "actionlint.yaml").read_text(encoding="utf-8")
+        labels = config.split("\nself-hosted-runner:\n  labels:\n", 1)[1].splitlines()
+        self.assertEqual(labels, ["    - airk-linux-8", "    - airk-windows-8"])
+
+    def test_native_build_steps_select_the_platform_by_runner_os_not_by_label(self):
+        # A runs-on label names a runner, not a platform. The Linux host runs the complete
+        # workspace selection and the other hosts the focused regressions; that split must
+        # survive any label change, so no step compares matrix.os.
+        workflow = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        for comparison in ("matrix.os ==", "matrix.os !=", "(matrix.os", "matrix.os,"):
+            self.assertNotIn(comparison, workflow)
+        build = workflow.split("\n  native-build:\n", 1)[1].split("\n  native:\n", 1)[0]
+        conditions, step = {}, None
+        for line in build.split("\n    steps:\n", 1)[1].splitlines():
+            text = line.strip()
+            if line.startswith("      - "):
+                step = text[len("- name: "):] if text.startswith("- name: ") else None
+            elif text.startswith("if: ") and step is not None:
+                conditions[step] = text[len("if: "):]
+        workspace = "${{ steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}"
+        focused = "${{ steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}"
+        for name, condition in {
+                "Prepare private Windows native test paths": "${{ runner.os == 'Windows' && steps.resume.outputs.restored != 'true' }}",
+                "Prepare private Linux native test paths": "${{ runner.os == 'Linux' && steps.resume.outputs.restored != 'true' }}",
+                "Clippy for the airk CLI on hosts without workspace Clippy": focused,
+                "Native platform ownership and retrieval regressions": focused,
+                "Extracted native component regressions": focused,
+                "Clippy for this native platform": workspace,
+                "Compile workspace tests": workspace,
+                "Run isolated workspace tests": workspace,
+                "Run documentation tests": workspace}.items():
+            with self.subTest(step=name):
+                self.assertEqual(conditions.get(name), condition)
+        self.assertIn("${{ runner.os != 'Windows' && '--test pdf_worker' || '' }}", build)
+
     def test_dependency_toolchain_and_ci_changes_rebuild_every_target_on_main(self):
         for paths in ([], ["Cargo.lock"], ["crates/airk-core/Cargo.toml"], ["rust-toolchain.toml"], [".cargo/config.toml"],
                       ["Dockerfile"], ["scripts/ci-prune-target.py"], [".github/workflows/ci.yml"], [".config/nextest.toml"],
