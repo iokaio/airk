@@ -13721,3 +13721,30 @@ worktree alongside the retained receipts.
 This source validation used isolated fixtures and a schedule-only harness.
 The worker self-reviewed the diff. The coordinator owns independent
 review and signed installed confirmation.
+
+### 12 December 2026 (UTC) — Run 48935009874 cancelled; partial Linux and Intel results
+
+The coordinator cancelled run 48935009874 at about 06:04 UTC and relayed an owner cost rule: as soon as any job in a CI run fails, capture its failed-step log and cancel the whole run. Other jobs are not left running for information. The worker had let the Linux and Intel jobs continue after three jobs failed; from the next run it cancels on the first failure. The next run starts when the batch of fixes can plausibly pass.
+
+The results below are what the two unfinished jobs had observed at the cancel. They are partial observations, not passes.
+
+| Job | Runner | State at the cancel |
+| --- | --- | --- |
+| Native build, Linux | `airk-linux-8` | Cancelled at 06:04:12 in "Run isolated workspace tests", 23 min 16 s into the step. 5,580 of 5,885 tests had passed; none had failed, timed out or been marked slow; 305 had not finished. Earlier steps passed: workspace Clippy 1 min 21 s, test compile 4 min 2 s, release build 11 min 9 s. |
+| Native build, macOS Intel | `macos-15-intel` (standard) | Cancelled at 06:05:15 in the focused platform regressions. 111 of 178 tests had finished: 110 passed, 1 failed. It never reached the component step that failed on Apple Silicon. |
+
+The Intel failure is `airk-cli::combined_reads` `partial_corpus_refusals_match_after_the_session_window_is_replaced`: "service startup failed after 140 ms … control.sock after initial: No such file or directory (os error 2)", caused by a missing temporary file in the fixture's control directory. The same test passed on Apple Silicon in this run. It was reported to the coordinator as a product or test failure, seen once and not reproduced.
+
+Timing observation on Linux, with no change proposed: the first 5,159 workspace tests finished in about 4 min 40 s. The remaining 726 are `airk-cli` integration tests in the one-slot `native-service` Nextest group; 421 of them took 18 min 23 s. That serial group is the long part of the Linux job, and a larger runner does not shorten it. The group's limit is a qualified contention setting and stays as it is.
+
+Runner sizes from the jobs' own capacity records: `airk-windows-8` reported 8 logical CPUs, 32.0 GiB of memory and a 299.9 GiB disk; `macos-15-xlarge` reported 5 logical CPUs.
+
+Billed job time in this run, from job start and end times (GitHub bills each job rounded up to a whole minute):
+
+| Runner | Jobs | Elapsed |
+| --- | --- | --- |
+| `airk-linux-8` | `container` 20 min 31 s; Linux native build 43 min 31 s (cancelled) | 64 min 2 s |
+| `airk-windows-8` | Windows native build 12 min 10 s | 12 min 10 s |
+| `macos-15-xlarge` | Apple Silicon native build 17 min 42 s | 17 min 42 s |
+
+The coordinator merged `816b17f9b` into `onnx/integrate` (`7c1848742`) for the next batch push. Next action: when the coordinator dispatches the next run, the worker watches it under the cost rule.
