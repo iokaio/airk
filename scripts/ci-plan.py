@@ -11,7 +11,11 @@ import sys
 def docs_only(paths):
     # A rename supplies both paths. Unknown inputs, including empty diffs,
     # receive the code checks. The extension README ships in a VSIX.
-    return bool(paths) and all(re.fullmatch(r"(?:docs/[^\x00]+|[^/]+)\.md", path) for path in paths)
+    return bool(paths) and all(
+        path in {"README.md", "CONTRIBUTING.md", "AGENTS.md"}
+        or path.endswith(".md") and path.startswith(("docs/roadmap/", "docs/development/"))
+        for path in paths
+    )
 
 
 def code_required(event, payload):

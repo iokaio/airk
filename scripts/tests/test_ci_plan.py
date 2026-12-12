@@ -16,7 +16,8 @@ class PlanTests(unittest.TestCase):
     def test_only_complete_prose_diffs_skip_code(self):
         self.assertTrue(plan.docs_only(["docs/roadmap/cleanup.md", "CONTRIBUTING.md"]))
         for changes in ([], ["docs/guide.md", "src/old.rs"], ["crates/airk-core/README.md"],
-                        ["packages/vscode/README.md"], ["docs/screenshots/airk.png"]):
+                        ["packages/vscode/README.md"], ["docs/screenshots/airk.png"], ["THIRD_PARTY_NOTICES.md"],
+                        ["NEW-PACKAGE.md"], ["docs/releases/release-1.9.0.md"]):
             with self.subTest(changes=changes):
                 self.assertFalse(plan.docs_only(changes))
 
