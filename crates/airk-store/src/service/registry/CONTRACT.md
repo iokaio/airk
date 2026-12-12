@@ -90,7 +90,11 @@ the complete recovered schema, ownership, integrity and foreign keys on a
 private copy before SQLite may checkpoint the originals. A partial physical
 last frame can be an interrupted write. A complete damaged frame preserves
 the originals and refuses recovery. The SQLite WAL inspector used for legacy
-predecessor adoption still requires complete frames.
+predecessor adoption still requires complete frames. Settled managed genesis
+checks the committed catalog identity under the native lease using the same
+private WAL preview. This admission read leaves the original file set intact.
+The service still owns startup recovery and checkpointing. Stopped DELETE-mode
+genesis and fenced activation still refuse unexplained overlays.
 
 Project purge deletes at most 64 long-table rows per metadata turn after
 physical cleanup. The durable cleanup guard remains held across pages. The
