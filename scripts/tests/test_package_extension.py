@@ -519,12 +519,23 @@ class VsixContracts(unittest.TestCase):
         self.assertEqual(icon[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual([int.from_bytes(icon[offset:offset + 4], "big") for offset in (16, 20)], [256, 256])
 
-    def test_listing_shows_the_four_190_release_asset_screenshots(self):
+    def test_listing_shows_the_approved_190_screens_stored_on_main(self):
+        # Owner decision, 12 December 2026: the listing points at the owner-approved
+        # screens archived in docs/design/screens on main, including Management.
         listing = (package.EXTENSION / "README.md").read_text(encoding="utf-8")
-        package.verify_listing_images(listing)
-        for name in ("airk-workbench-vscode.png", "airk-workbench-web.png", "airk-workbench-console.png", "airk-admin-web.png"):
-            self.assertEqual(listing.count(f"(https://github.com/iokaio/airk/releases/download/v1.9.0/{name})"), 1)
-        self.assertNotIn("raw.githubusercontent.com", listing)
+        images = package.verify_listing_images(listing)
+        base = "https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/"
+        expected = [
+            "host/w08-outgoing-evidence-human-readable-covering-tests-and-exact-attachment-disclosure/dark-wide.png",
+            "workbench/005-search-scored-matches-and-inspected-passage/dark-wide.png",
+            "host/c07-search-indexed-passages-and-pagination/dark-120-columns.png",
+            "management/008-indexes-and-sources-index-list/dark-wide.png",
+            "admin/001-overview-service-running-and-named-index-observations/dark-wide.png",
+        ]
+        self.assertEqual([image for image in images if image.startswith(base)], [base + path for path in expected])
+        for path in expected:
+            self.assertTrue((package.ROOT / "docs/design/screens" / path).is_file(), path)
+        self.assertFalse([image for image in images if "/releases/download/" in image], "screenshots come from main, not release assets")
         for older in ("1.7.", "1.8.", "Explorer"):
             self.assertNotIn(older, listing)
 

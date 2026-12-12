@@ -754,8 +754,10 @@ class SplitReleaseContracts(MainReleaseFixture):
                     self.assertIn(f"{release.digest(bundle / name)}  {name}\n", sums)
                 notes = (bundle / "release-notes.md").read_text(encoding="utf-8")
                 self.assertIn("SHA256SUMS covers packages and build records and product screenshots.", notes)
+                # The screenshot files are still published as release assets, but the
+                # notes show the approved screens on main (owner decision, 12 December 2026).
                 for name in SCREENSHOT_NAMES:
-                    self.assertIn(f"(https://github.com/iokaio/airk/releases/download/v1.8.24/{name})", notes)
+                    self.assertNotIn(f"/releases/download/v1.8.24/{name})", notes)
                 self.assertEqual(release.verify_bundle(bundle, COMMIT, SPLIT, "v" + SPLIT, "456", "1"), record)
                 (bundle / "airk-admin-web.png").write_bytes(b"GIF89a fictional")
                 reseal(bundle)
@@ -809,7 +811,15 @@ class GithubReleaseContracts(MainReleaseFixture):
             self.assertEqual(timeout, 15)
             return io.BytesIO(images[address.removeprefix(url)])
 
-        listing = "\n".join(f"![{name}]({url}{name})" for name in SCREENSHOT_NAMES)
+        main = "https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/"
+        screens = [
+            "host/w08-outgoing-evidence-human-readable-covering-tests-and-exact-attachment-disclosure/dark-wide.png",
+            "workbench/005-search-scored-matches-and-inspected-passage/dark-wide.png",
+            "host/c07-search-indexed-passages-and-pagination/dark-120-columns.png",
+            "management/008-indexes-and-sources-index-list/dark-wide.png",
+            "admin/001-overview-service-running-and-named-index-observations/dark-wide.png",
+        ]
+        listing = "\n".join(f"![screen]({main}{path})" for path in screens)
         with tempfile.TemporaryDirectory() as temporary:
             archive = Path(temporary) / "airk-1.9.0.vsix"
 
@@ -828,17 +838,23 @@ class GithubReleaseContracts(MainReleaseFixture):
                 opener.return_value.open.side_effect = OSError("404")
                 with self.assertRaisesRegex(ValueError, "cannot download the public screenshot"):
                     release.verify_marketplace_screenshots(archive, version, assets)
-            write_listing(listing.replace(f"download/{tag}", "download/v1.9.1", 1))
-            with self.assertRaisesRegex(ValueError, "matching GitHub release screenshot"):
+            write_listing(listing.replace("/main/", "/v1.9.1/", 1))
+            with self.assertRaisesRegex(ValueError, "approved main-branch screen"):
+                release.verify_marketplace_screenshots(archive, version, assets)
+            write_listing("\n".join(f"![{name}]({url}{name})" for name in SCREENSHOT_NAMES))
+            with self.assertRaisesRegex(ValueError, "approved main-branch screen"):
                 release.verify_marketplace_screenshots(archive, version, assets)
 
-    def test_190_release_notes_link_the_screenshot_release_assets(self):
+    def test_190_release_notes_show_the_approved_screens_on_main(self):
         notes = release.interface_previews("1.9.0", COMMIT, "v1.9.0")
-        for name in SCREENSHOT_NAMES:
-            self.assertIn(f"(https://github.com/iokaio/airk/releases/download/v1.9.0/{name})", notes)
-        self.assertNotIn("raw.githubusercontent.com", notes)
-        self.assertIn("/releases/download/v1.9.0-build.2/airk-admin-web.png",
-                      release.interface_previews("1.9.0", COMMIT, "v1.9.0-build.2"))
+        main = "https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/"
+        for path in ("host/w08-outgoing-evidence-human-readable-covering-tests-and-exact-attachment-disclosure/dark-wide.png",
+                     "workbench/005-search-scored-matches-and-inspected-passage/dark-wide.png",
+                     "host/c07-search-indexed-passages-and-pagination/dark-120-columns.png",
+                     "management/008-indexes-and-sources-index-list/dark-wide.png",
+                     "admin/001-overview-service-running-and-named-index-observations/dark-wide.png"):
+            self.assertEqual(notes.count(f"({main}{path})"), 1, path)
+        self.assertNotIn("/releases/download/", notes)
 
     def test_product_screenshot_links_are_bound_to_release_source_and_preserve_old_release_notes(self):
         notes = release.interface_previews("1.7.1", COMMIT)

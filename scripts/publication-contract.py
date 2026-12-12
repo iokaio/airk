@@ -30,6 +30,23 @@ POSITIVE=re.compile(r'[1-9][0-9]*')
 SCREENSHOTS=('airk-admin-web.png','airk-workbench-web.png','airk-workbench-vscode.png','airk-workbench-console.png')
 SCREENSHOT_VERSION=(1,9,0)
 RECORD_FILES=('release.json','release-notes.md','SHA256SUMS')
+# From 1.9.0 the Marketplace README and the GitHub release notes show the
+# owner-approved screens archived in docs/design/screens, served from main
+# (owner decision, 12 December 2026). Workbench in VS Code, Workbench in the
+# browser, the Workbench console, Management in VS Code and Admin.
+LISTING_BASE='https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/'
+LISTING_SCREENS=(
+    'host/w08-outgoing-evidence-human-readable-covering-tests-and-exact-attachment-disclosure/dark-wide.png',
+    'workbench/005-search-scored-matches-and-inspected-passage/dark-wide.png',
+    'host/c07-search-indexed-passages-and-pagination/dark-120-columns.png',
+    'management/008-indexes-and-sources-index-list/dark-wide.png',
+    'admin/001-overview-service-running-and-named-index-observations/dark-wide.png',
+)
+
+
+def listing_screen_urls(version):
+    standalone.required(version,'stable')  # Validate the version grammar.
+    return [LISTING_BASE+path for path in LISTING_SCREENS] if tuple(map(int,version.split('.')))>=SCREENSHOT_VERSION else []
 
 
 def current(version,channel):
