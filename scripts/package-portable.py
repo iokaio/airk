@@ -151,6 +151,23 @@ extraction path is on an executable mount.
     program_help = ("PROGRAM is the archive root containing the runtime folder and inventory."
                     if contract.portable_bundles_extension(version)
                     else "PROGRAM is the extracted runtime folder. The inventory is beside that folder.")
+    mac_locations = ""
+    if mac and tuple(map(int, version.split("."))) >= (1, 9, 0):
+        mac_locations = f"""Choosing locations on macOS
+
+Use the default data, state, cache and log locations, or give a physical
+path under your home folder or elsewhere. Use a physical path for the
+extracted archive as well.
+
+On macOS, /tmp, /var and /etc are system links. Write /private/tmp,
+/private/var or /private/etc in the path you give AIRK. Setup refuses
+locations that pass through a link.
+
+For an archive extracted to /private/tmp/AIRK, run this command.
+
+"/private/tmp/AIRK/{cli}" service setup --portable --program "/private/tmp/AIRK"
+
+"""
     return f"""AIRK {version} portable ({target})
 
 Extract the complete {archive_kind} into a private folder owned by your account. Keep every
@@ -158,7 +175,7 @@ file together. You do not need VS Code, a developer toolchain or an installer.
 Use an absolute path for PROGRAM and quote paths containing spaces or Unicode.
 {program_help}
 
-{prefix}"{cli}" service setup --portable --program "{program_location}"
+{mac_locations}{prefix}"{cli}" service setup --portable --program "{program_location}"
 {prefix}"{cli}" service start
 {prefix}"{cli}" service status
 {prefix}"{cli}" --help
