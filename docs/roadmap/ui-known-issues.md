@@ -49,6 +49,7 @@ Hosted CI had not passed since 3 November 2026 (1.8.7). On 11 December, run `488
 
 During the 1.9 Linux release qualification in a container limited to 2 CPUs and 7 GB, more than 5 GB of reclaimable file cache built up. Admin readiness then timed out and the scorer failed to start, until the container's memory accounting was reset. After the reset, the same tests passed 5 of 5. The owner shipped 1.9 with this as a known risk (see [known issues](../campaigns/workbench-v2/known-issues.md)). After 1.9:
 
-- Confirm whether `airk-kernel` `service_resources.rs` counts reclaimable page cache (cgroup `memory.current` or used memory) as unavailable.
+- **Confirmed by Copilot's review:** `service_resource_observations.rs` `constrained_available()` (around lines 172–212) takes `max - memory.current` for each cgroup level. `memory.current` (v2) and `memory.usage_in_bytes` (v1) include the file cache, so heavy file reading under a container memory limit pushes available memory below the low mark (`service_resources.rs` around lines 576–585). That closes resident and work admission and blocks the optional scorer. A host without a cgroup limit is unaffected.
+- **Proposed fix:** compute the working set as kubelet does: `memory.current` minus `inactive_file` from `memory.stat` (v1: `total_inactive_file`), saturating. Keep the existing honest None when `memory.stat` is unreadable.
 - If it does, measure available memory the way the kernel does: cgroup `memory.stat` inactive file and `MemAvailable`.
 - Add a Linux test that fills the file cache and still admits the scorer and a second worker.
