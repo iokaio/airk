@@ -266,9 +266,11 @@ class ArchiveContracts(unittest.TestCase):
 
 SPLIT_VERSION = "1.8.24"
 # Reviewed literal expectations (split_receipts.IMAGES is the code under test's roster).
+MACOS_SPLIT_IMAGES = ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk")
 SPLIT_IMAGES = {"x86_64-unknown-linux-gnu": ("airksvc", "airk"),
                 "x86_64-pc-windows-msvc": ("airksvc.exe", "airk.exe"),
-                "aarch64-apple-darwin": ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk")}
+                "aarch64-apple-darwin": MACOS_SPLIT_IMAGES,
+                "x86_64-apple-darwin": MACOS_SPLIT_IMAGES}
 ADMIN_BLOCK = {"bundle_sha256": "4" * 64, "inventory_sha256": "3" * 64, "node": "v24.15.0", "npm": "11.6.2",
                "locks": {"packages/admin/package-lock.json": "9" * 64}}
 

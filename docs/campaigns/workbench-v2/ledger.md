@@ -14000,3 +14000,30 @@ tests with 90 filtered and a 0.132-second test run. The command took
 165.839 seconds with compilation. Commands, timing reports and JUnit are
 under `%TEMP%/airk-mx-e5c75c/evidence`. The original native Intel case
 awaits the next hosted Intel run.
+
+### 12 December 2026 — macOS portable setup path instructions
+
+The owner chose to document the setup path restriction in the 1.9
+portable package. The archive already has `README.txt` and `manual.html`
+at its root. Both now explain the default locations, the physical
+`/private/tmp`, `/private/var` and `/private/etc` spellings, and the
+setup refusal for paths through a link. The example uses an extracted
+archive at `/private/tmp/AIRK`. The known-issues row points to both
+manuals. [Portable packager](../../../scripts/package-portable.py)
+
+The packaging test built and opened both 1.9.0 macOS ZIP variants from
+inert native and VSIX fixtures. It checked the instructions and example in
+the README, the same text in the HTML manual, and the byte counts and
+SHA-256 digests in the payload inventory. The normal archive verifier
+also checked the complete roster and manifest. The test gives package
+evidence for Apple silicon and Intel. The release still uses its verified
+signed runtime and matching universal VSIX inputs.
+
+The verified Windows shell matched the interactive user and default owner
+to `TYAI\tdotn` (SID `S-1-5-21-3678370870-3858642417-826968105-1002`).
+Python 3.13.7 ran 92 packaging, publication and macOS census tests in
+10.833 seconds, with 86 passed and six Linux or POSIX cases skipped on
+Windows. Exact command and results are in
+`temp/macos-portable-docs/packaging-tests-final.log` (SHA-256 `13e9112653761db2a2941fa8190320095ab512de197e0b99469839173614ab9f`).
+The worker self-reviewed the package and documentation diff. Repository,
+whitespace and version checks passed.
