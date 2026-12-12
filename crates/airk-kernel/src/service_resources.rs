@@ -22,21 +22,38 @@ const RESIDENT_BYTES: u64 = 512 << 20;
 fn model_bytes(inference_threads: u16) -> u64 {
     airk_retrieval::embedding_batch::pooled_model_bytes(usize::from(inference_threads))
 }
-fn resident_limit(limit: u64, model_threads: u16, service_bytes: u64) -> usize {
+fn query_reserve_slots(limit: u64, model_threads: u16, service_bytes: u64) -> usize {
     ((limit.saturating_sub(model_bytes(model_threads) + service_bytes + WORK_BYTES))
         / RESIDENT_BYTES)
         .clamp(1, 32) as usize
 }
-/// The user's resident-project caps (decided 6 December 2026). Each lowers
-/// the computed resident limit and never raises it. Balanced and Responsive
-/// keep 1, 2, 4 or 8 residents for 8, 16, 32 or 64 GiB-class machines;
-/// Throughput doubles them. Each class starts 1 GiB per 16 GiB below its
-/// nominal size, because firmware reserves memory before the OS reports its
-/// total (Windows reports a 16 GiB machine as slightly less). Unknown memory
-/// is the smallest class. A memory override is authoritative and uncapped.
-fn resident_cap(configuration: &ResourceConfiguration, memory: Option<u64>) -> usize {
+mod resident_counts {
+    /// Decision 98 guarantees two slots. Each worker still needs memory admission.
+    #[derive(Clone, Copy)]
+    pub(super) struct ResidentSlots(usize);
+
+    impl ResidentSlots {
+        pub(super) fn new(count: usize) -> Self {
+            Self(count.max(2))
+        }
+
+        pub(super) fn get(self) -> usize {
+            self.0
+        }
+    }
+}
+
+use resident_counts::ResidentSlots;
+
+/// Preset caps apply to resident slots above the minimum. An explicit memory
+/// override keeps the budget-derived count, subject to the same minimum.
+fn resident_slots(
+    configuration: &ResourceConfiguration,
+    memory: Option<u64>,
+    query_reserve_slots: usize,
+) -> ResidentSlots {
     if configuration.memory_bytes.is_some() {
-        return 32;
+        return ResidentSlots::new(query_reserve_slots);
     }
     let gib = 1u64 << 30;
     let memory = memory.unwrap_or(0);
@@ -47,12 +64,13 @@ fn resident_cap(configuration: &ResourceConfiguration, memory: Option<u64>) -> u
     } else if memory >= 15 * gib {
         2
     } else {
-        1
+        return ResidentSlots::new(2);
     };
-    match configuration.preset {
+    let cap = match configuration.preset {
         ResourcePreset::Responsive | ResourcePreset::Balanced => base,
         ResourcePreset::Throughput => base * 2,
-    }
+    };
+    ResidentSlots::new(query_reserve_slots.min(cap))
 }
 /// Embedding sessions in the shared inference owner. The default is a share of
 /// the processors that grows with the preset; an override is used as given.
@@ -107,10 +125,9 @@ pub struct Resources {
     /// The most inference threads granted since start; the model is charged
     /// for this many sessions.
     model_threads: u16,
-    /// The computed resident limit. Query headroom and job admission use it.
-    resident_limit: usize,
-    /// The user's resident-project cap; it limits only new residents.
-    resident_cap: usize,
+    /// The ordinary budget's query reserve. It does not grant resident slots.
+    query_reserve_slots: usize,
+    resident_slots: ResidentSlots,
     residents: BTreeMap<ProjectBinding, WorkerIdentity>,
     running: BTreeMap<ProjectBinding, WorkAllowance>,
     waiting: BTreeMap<ProjectBinding, Waiting>,
@@ -311,10 +328,11 @@ impl Resources {
         let service_bytes = (32 << 20) + airk_core::service_watch::watcher_memory_bytes(memory);
         let inference_threads =
             inference_threads(&configuration, cpus, ordinary_limit, service_bytes);
-        let resident_limit = resident_limit(ordinary_limit, inference_threads, service_bytes);
+        let query_reserve_slots =
+            query_reserve_slots(ordinary_limit, inference_threads, service_bytes);
         let first_lane = service_bytes
             + model_bytes(inference_threads)
-            + resident_limit.min(4) as u64 * RESIDENT_BYTES
+            + query_reserve_slots.min(4) as u64 * RESIDENT_BYTES
             + GTE_FIRST_LANE_BYTES;
         let scorer_floor = first_lane
             + WORK_BYTES
@@ -339,7 +357,7 @@ impl Resources {
         } else {
             limit
         };
-        let cap = resident_cap(&configuration, memory);
+        let resident_slots = resident_slots(&configuration, memory, query_reserve_slots);
         Ok(Self {
             configuration,
             cpus,
@@ -350,8 +368,8 @@ impl Resources {
             source_threads,
             inference_threads,
             model_threads: inference_threads,
-            resident_limit,
-            resident_cap: cap,
+            query_reserve_slots,
+            resident_slots,
             residents: BTreeMap::new(),
             running: BTreeMap::new(),
             waiting: BTreeMap::new(),
@@ -381,12 +399,13 @@ impl Resources {
         // Sessions already created stay charged: the shared owner releases idle
         // sessions only at its next batch, which this policy cannot observe.
         self.model_threads = self.model_threads.max(proposed.inference_threads);
-        self.resident_limit = resident_limit(
+        self.query_reserve_slots = query_reserve_slots(
             self.background_limit_without_optional,
             self.model_threads,
             self.service_bytes,
         );
-        self.resident_cap = resident_cap(&self.configuration, self.memory);
+        self.resident_slots =
+            resident_slots(&self.configuration, self.memory, self.query_reserve_slots);
         Ok(())
     }
     fn optional_reserved(&self) -> u64 {
@@ -518,7 +537,7 @@ impl Resources {
     // Background extraction must leave room for four query workers where the
     // configured budget can support them plus one minimum background grant.
     fn query_headroom(&self) -> u64 {
-        let target = self.resident_limit.min(4);
+        let target = self.query_reserve_slots.min(4);
         target.saturating_sub(self.residents.len()) as u64 * RESIDENT_BYTES
     }
     fn work_headroom(&self, additional: u64) -> bool {
@@ -567,20 +586,15 @@ impl Resources {
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         }
     }
-    /// The capped count of resident projects; used only to admit a new resident
-    /// and to report the limit. Query headroom and jobs use the computed limit.
-    fn admitted_residents(&self) -> usize {
-        self.resident_limit.min(self.resident_cap)
-    }
     pub fn may_start_resident(&self) -> bool {
-        self.residents.len() < self.admitted_residents() && self.headroom(RESIDENT_BYTES)
+        self.residents.len() < self.resident_slots.get() && self.headroom(RESIDENT_BYTES)
     }
     pub fn resident_wait_reason(&self) -> Option<WaitReason> {
         if self.blocked {
             Some(WaitReason::ResourcePolicy)
         } else if self.pressure() {
             Some(WaitReason::MemoryPressure)
-        } else if self.residents.len() >= self.admitted_residents() {
+        } else if self.residents.len() >= self.resident_slots.get() {
             Some(WaitReason::ResidentCapacity)
         } else if !self.headroom(RESIDENT_BYTES) {
             Some(WaitReason::MemoryBudget)
@@ -774,7 +788,7 @@ impl Resources {
             configuration: self.configuration.clone(),
             logical_cpus: self.cpus,
             detected_memory_bytes: self.memory,
-            resident_limit: self.admitted_residents(),
+            resident_limit: self.resident_slots.get(),
             resident_workers: self.residents.len(),
             extraction_threads_limit: self.source_threads,
             inference_threads_limit: self.inference_threads,
@@ -1041,6 +1055,119 @@ mod tests {
         )
     }
     #[test]
+    fn resident_slots_constructor_enforces_the_minimum() {
+        for input in 0..=32 {
+            assert_eq!(
+                ResidentSlots::new(input).get(),
+                if input < 2 { 2 } else { input }
+            );
+        }
+        assert_eq!(ResidentSlots::new(usize::MAX).get(), usize::MAX);
+    }
+
+    #[test]
+    fn low_cpu_and_memory_defaults_allow_a_second_resident() -> Result<()> {
+        for cpus in [1, 2] {
+            for preset in [
+                ResourcePreset::Responsive,
+                ResourcePreset::Balanced,
+                ResourcePreset::Throughput,
+            ] {
+                let configuration = ResourceConfiguration {
+                    preset,
+                    ..Default::default()
+                };
+                for memory in [None, Some(7 << 30), Some(8 << 30)] {
+                    let mut policy = Resources::new(configuration.clone(), cpus, memory)?;
+                    assert_eq!(policy.snapshot().resident_limit, 2);
+                    policy.resident_started(identity(2))?;
+                    policy.resident_started(identity(3))?;
+                    assert_eq!(policy.snapshot().resident_workers, 2);
+                    assert_eq!(
+                        policy.resident_wait_reason(),
+                        Some(WaitReason::ResidentCapacity)
+                    );
+                }
+                let policy = Resources::new(configuration, cpus, Some(1 << 30))?;
+                assert_eq!(policy.snapshot().resident_limit, 2);
+                assert_eq!(
+                    policy.resident_wait_reason(),
+                    Some(WaitReason::MemoryBudget)
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn memory_override_raises_the_slot_count_without_raising_the_byte_limit() -> Result<()> {
+        let mut policy = Resources::new(
+            ResourceConfiguration {
+                memory_bytes: Some(1536 << 20),
+                ..Default::default()
+            },
+            2,
+            Some(8 << 30),
+        )?;
+        assert_eq!(policy.snapshot().resident_limit, 2);
+        assert_eq!(policy.snapshot().memory_limit_bytes, 1536 << 20);
+        let first = identity(2);
+        let second = identity(3);
+        policy.resident_started(first)?;
+        let now = Instant::now();
+        policy.pending(second.project, second.project, JobKind::Index, now)?;
+        assert_eq!(policy.snapshot().waiting_projects, 1);
+        assert_eq!(
+            policy.work_wait_reason(second.project),
+            Some(WaitReason::MemoryBudget)
+        );
+        assert!(policy.resident_started(second).is_err());
+        assert!(policy.next(now)?.is_none());
+
+        policy.reconfigure(ResourceConfiguration {
+            memory_bytes: Some(2 << 30),
+            ..Default::default()
+        })?;
+        assert_eq!(policy.snapshot().resident_limit, 2);
+        policy.resident_started(second)?;
+        assert_eq!(policy.snapshot().resident_workers, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn reconfigure_keeps_the_minimum_when_a_budget_shrinks() -> Result<()> {
+        let mut policy = Resources::new(
+            ResourceConfiguration {
+                preset: ResourcePreset::Throughput,
+                ..Default::default()
+            },
+            2,
+            Some(16 << 30),
+        )?;
+        assert_eq!(policy.snapshot().resident_limit, 4);
+        let first = identity(2);
+        policy.resident_started(first)?;
+        let reserved = policy.snapshot().memory_reserved_bytes;
+        policy.reconfigure(ResourceConfiguration {
+            memory_bytes: Some(1 << 30),
+            ..Default::default()
+        })?;
+        assert_eq!(policy.snapshot().resident_limit, 2);
+        assert_eq!(policy.snapshot().resident_workers, 1);
+        assert_eq!(policy.snapshot().memory_reserved_bytes, reserved);
+        assert_eq!(
+            policy.resident_wait_reason(),
+            Some(WaitReason::MemoryPressure)
+        );
+        policy.process_exited(first)?;
+        assert_eq!(
+            policy.resident_wait_reason(),
+            Some(WaitReason::MemoryBudget)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn balanced_scales_to_four_concurrent_projects_and_preserves_query_headroom() -> Result<()> {
         let mut policy = Resources::new(ResourceConfiguration::default(), 64, Some(128 << 30))?;
         assert_eq!(policy.snapshot().memory_limit_bytes, 32 << 30);
@@ -1076,7 +1203,7 @@ mod tests {
         small.resident_started(worker)?;
         small.pending(worker.project, worker.project, JobKind::Index, now)?;
         small.next(now)?.unwrap();
-        for n in 3..=small.resident_limit.min(4) as u8 + 1 {
+        for n in 3..=small.query_reserve_slots.min(4) as u8 + 1 {
             small.resident_started(identity(n))?;
         }
         Ok(())
@@ -1090,7 +1217,7 @@ mod tests {
         let snapshot = default.snapshot();
         assert_eq!(snapshot.memory_limit_bytes, 3104 << 20);
         assert_eq!(snapshot.memory_reserved_bytes, 544 << 20);
-        assert_eq!(snapshot.resident_limit, 1);
+        assert_eq!(snapshot.resident_limit, 2);
         assert_eq!(snapshot.query_headroom_bytes, 512 << 20);
         assert!(default.reserve_optional(id, 1280 << 20, None).is_err());
         assert!(
@@ -1441,16 +1568,14 @@ mod warm_phase_tests {
         );
         Ok(())
     }
-    /// The user's caps by detected memory, eight processors. Every expected
-    /// value is worked by hand from the documented formulas, not from
-    /// `resident_cap`: limit = memory / 4 (2-32 GiB) Balanced, / 8 (2-8 GiB)
-    /// Responsive, / 2 (2-64 GiB) Throughput, or the override; service =
-    /// 32 MiB + memory / 64 (128-768 MiB); threads 2 Balanced, 1 Responsive,
-    /// 4 Throughput, lowered until model + service + 768 + 512 MiB fit;
-    /// model = 384 MiB + 96 MiB per further thread; computed residents =
-    /// (limit - model - service - 768) / 512, clamped to 1-32. The reported
-    /// limit is min(computed, cap). Query headroom with no residents stays
-    /// min(computed, 4) x 512 MiB, from the uncapped computed limit.
+    /// Hand-worked cases for eight processors: limit = memory / 4 (2–32 GiB)
+    /// Balanced, / 8 (2–8 GiB) Responsive, / 2 (2–64 GiB) Throughput, or the
+    /// override. Service reserves 32 MiB plus memory / 64 (128–768 MiB).
+    /// The model reserves 384 MiB plus 96 MiB per additional thread. After
+    /// accounting for a 768 MiB job, each 512 MiB fits one query reserve, with
+    /// a range of 1–32 reserves. The reported resident limit applies the
+    /// preset cap and the two-slot minimum. Query headroom uses up to four
+    /// reserves, without either resident-slot adjustment.
     #[test]
     fn resident_caps_matrix_lowers_only_new_residents() -> Result<()> {
         let gib = 1u64 << 30;
@@ -1470,13 +1595,13 @@ mod warm_phase_tests {
         };
         // (configuration, memory GiB, computed residents, reported limit)
         let cases: [(ResourceConfiguration, u64, u64, usize); 20] = [
-            (balanced(), 8, 1, 1),
+            (balanced(), 8, 1, 2),
             (balanced(), 16, 5, 2),
             (balanced(), 32, 12, 4),
             (balanced(), 64, 28, 8),
             (balanced(), 128, 32, 8),
-            (responsive(), 8, 1, 1),
-            (responsive(), 16, 1, 1),
+            (responsive(), 8, 1, 2),
+            (responsive(), 16, 1, 2),
             (responsive(), 32, 4, 4),
             (responsive(), 64, 12, 8),
             (responsive(), 128, 12, 8),
@@ -1504,9 +1629,8 @@ mod warm_phase_tests {
         }
         Ok(())
     }
-    /// One byte below, at and one byte above each class threshold (15, 30
-    /// and 60 GiB detected), worked by hand as above. Responsive at 15 GiB
-    /// computes one resident, so its cap of two does not raise it.
+    /// Each memory-class threshold applies at the first byte of that class.
+    /// Responsive at 15 GiB budgets one query reserve and exposes two slots.
     #[test]
     fn resident_cap_threshold_edges() -> Result<()> {
         let gib = 1u64 << 30;
@@ -1517,10 +1641,10 @@ mod warm_phase_tests {
         use ResourcePreset::{Balanced, Responsive, Throughput};
         // (preset, threshold GiB, reported below, reported at and above)
         let cases = [
-            (Balanced, 15, 1, 2),
+            (Balanced, 15, 2, 2),
             (Balanced, 30, 2, 4),
             (Balanced, 60, 4, 8),
-            (Responsive, 15, 1, 1),
+            (Responsive, 15, 2, 2),
             (Responsive, 30, 2, 4),
             (Responsive, 60, 4, 8),
             (Throughput, 15, 2, 4),

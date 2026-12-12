@@ -11,7 +11,7 @@ import { vectorEngineRefusal } from '../../ui/src/workbench/search';
 import { presentError } from '../../ui/src/errorCatalog';
 import { semanticExplanation, statusSummary } from '../../vscode/src/explorerStatus';
 
-export type IndexReadiness = 'ready' | 'indexing' | 'attention' | 'failed' | 'starting' | 'unavailable';
+export type IndexReadiness = 'ready' | 'indexing' | 'attention' | 'failed' | 'starting' | 'waiting_memory' | 'unavailable';
 
 export const READINESS_LABEL: Readonly<Record<IndexReadiness, string>> = {
   ready: 'Ready',
@@ -19,6 +19,7 @@ export const READINESS_LABEL: Readonly<Record<IndexReadiness, string>> = {
   attention: 'Needs attention',
   failed: 'Failed',
   starting: 'Service starting',
+  waiting_memory: presentError({ code: 'memory_budget' }, { dispatch: 'read' }).title,
   unavailable: 'Status unavailable',
 };
 
@@ -100,6 +101,10 @@ export function indexStatusView(reply: CallResult): IndexStatusView {
     if (status.indexError === 'service_starting') {
       return { readiness: 'starting', files: null, semanticState: null, semantic: null, retryable: true,
         reason: 'AIRK Service is starting. Check index status again shortly.' };
+    }
+    if (status.indexError === 'memory_budget') {
+      return { readiness: 'waiting_memory', files: null, semanticState: null, semantic: null,
+        retryable: indexError?.retryable === true, reason: null };
     }
     return unavailable(status.indexError !== undefined
       ? statusFailure(status.indexError, indexError?.retryable === true)

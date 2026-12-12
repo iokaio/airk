@@ -251,15 +251,17 @@ function useIndexStatuses(ids: readonly string[], session: unknown, reload: numb
       enqueue(id);
     }
   }, [key, session, reload]);
-  // A starting service reports no index yet (decision 84): ask again shortly,
-  // keeping the "service starting" row until the next reply arrives.
+  // Startup and memory admission can resolve without user action. Keep the
+  // current progress label while a fresh status request checks for readiness.
   useEffect(() => {
     if (!pageVisible) return;
-    const starting = [...entries]
-      .filter(([id, entry]) => ids.includes(id) && entry.phase === 'done' && indexStatusView(entry.result).readiness === 'starting')
-      .map(([id]) => id);
-    if (starting.length === 0) return;
-    const timer = window.setTimeout(() => starting.forEach(enqueue), STARTING_RECHECK_MS);
+    const waiting = [...entries].flatMap(([id, entry]) => {
+      if (!ids.includes(id) || entry.phase !== 'done') return [];
+      const view = indexStatusView(entry.result);
+      return view.retryable && (view.readiness === 'starting' || view.readiness === 'waiting_memory') ? [id] : [];
+    });
+    if (waiting.length === 0) return;
+    const timer = window.setTimeout(() => waiting.forEach(enqueue), STARTING_RECHECK_MS);
     return () => window.clearTimeout(timer);
   }, [entries, pageVisible, key]);
   const check = (id: string): void => {

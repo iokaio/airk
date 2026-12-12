@@ -100,6 +100,20 @@ scope is still a failure. Test:
 `usage_client::pagination_tests::a_newer_publication_during_pagination_is_the_typed_restart`
 (the header comparison; the restart loop itself is not exercised).
 
+## Scoped status while a worker waits for memory (decision 99)
+
+The supervisor distinguishes an open slot without sufficient worker memory
+(`memory_budget`) from a full resident cap, memory pressure, or policy.
+Single-index scoped status returns that admission reason before a retry or
+a worker query. It uses the existing successful status envelope with
+`health` and `index_state` set to `unknown` and null publication and counts.
+The requested selector stays unconfirmed because no index was observed.
+The existing `index_error` carries `code: memory_budget`, `stage: setup`,
+`retryable: true` and the message “Waiting for memory”. The browser and
+CLI present this state directly. A later status request can observe
+readiness once memory admission succeeds. Evidence and combined reads
+retain their existing retry and observation rules.
+
 ## Service-starting status (6 December 2026, coordinator contract decision)
 
 The 1.9 gate found that a scoped `index status` read during the first
@@ -113,7 +127,7 @@ record, a task-local scoped around that request's native call only. When
 `Backend` dispatches an `airk_status` request on a connection, it records
 that connection's service incarnation (`WorkerIdentity.service`) in the
 current request's record. No backend-wide or latest-wins record exists.
-When the request's two-second observation deadline expires, the scoped
+When the request's three-second observation deadline expires, the scoped
 handler (`airk_mcp::unified::service_starting`) passes the instance from
 that request's own record to `RemoteTools::service_startup`, and wrappers
 forward it. A request that reached no connection of its own records
@@ -137,9 +151,9 @@ five-minute startup window, the read returns a successful status:
 
 An unknown uptime, an uptime at or above the window, every typed native
 refusal and every non-deadline failure keep their existing refusals.
-The deadlines are unchanged. The window is an uptime bound, not proof
-that model warm-up is still running. The status never claims an index
-observation.
+On 11 December 2026, the owner raised the scoped observation deadline to
+three seconds. Cold setup allows ten seconds. The window measures service
+uptime. The status leaves index readiness and model warm-up unobserved.
 
 CLI text and JSON, MCP and the Admin native call all return this one
 body. The VS Code headline shows `starting…`. It takes precedence over retained or separately sampled work, job, route and freshness presentation; only the connection states and an empty project list come first. Combined (multi-index)

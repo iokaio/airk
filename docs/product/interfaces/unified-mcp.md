@@ -180,7 +180,7 @@ The native frontend owns stdio and direct evidence reads. For root-based launche
 
 
 
-`index_status` keeps compact publication/readiness fields and adds the configured `project` scope. In the 1.8.0 F06a candidate, it has a ten-second cold-setup allowance followed by a two-second observation allowance. Setup keeps the original shared attempt start time. Expiration reports readiness as unknown, null evidence, and `index_error.stage` identifying setup or observation. Hidden `airk_status` follows the same dispatch, schema and deadline contract. Genuine preparation/verification failures remain errors for both names: the internal/native chain is preserved, while the MCP bridge returns its existing generic `isError` response. Only deadline expiry is reported as an unknown setup-timeout observation. `diagnostics` adds detailed native observations. Neither response mode nor include_status makes status run diagnostics. Each component retains its own availability and observation age. A successful status envelope can report unavailable evidence; callers must require `index_state: available`, the expected collection and a publication token before treating results as indexed evidence. Source publication and semantic coverage remain separate observations. Native usage accounting stays at the evidence boundary.
+`index_status` keeps compact publication/readiness fields and adds the configured `project` scope. Cold setup allows ten seconds. Established frontend observation allows two seconds, and the scoped status call allows three seconds for observation. Setup keeps the original shared attempt start time. Expiration reports readiness as unknown, null evidence, and `index_error.stage` identifying setup or observation. Hidden `airk_status` follows the same dispatch, schema and deadline contract. Genuine preparation/verification failures remain errors for both names: the internal/native chain is preserved, while the MCP bridge returns its existing generic `isError` response. Only deadline expiry is reported as an unknown setup-timeout observation. `diagnostics` adds detailed native observations. Neither response mode nor include_status makes status run diagnostics. Each component retains its own availability and observation age. A successful status envelope can report unavailable evidence; callers must require `index_state: available`, the expected collection and a publication token before treating results as indexed evidence. Source publication and semantic coverage remain separate observations. Native usage accounting stays at the evidence boundary.
 
 
 
@@ -246,7 +246,7 @@ F06a gives each frontend a dedicated owned status observer, separate from the ev
 
 
 
-The two-second observation allowance bounds the public waiter. An already accepted status exchange remains owned and drains under the existing transport limits (five seconds for write and 120 seconds for read); it does not imply a two-second shutdown or OS-I/O bound. No background index work or periodic status polling is added to agent connections. Cached responses are snapshots, not live-source verification.
+The observation allowance bounds the public waiter. It is two seconds for the established frontend observer and three seconds for the scoped status call. An already accepted status exchange remains owned and drains under the existing transport limits of five seconds for write and 120 seconds for read. No background index work or periodic status polling is added to agent connections. Cached responses are snapshots, not live-source verification.
 
 
 

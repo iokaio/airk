@@ -82,6 +82,7 @@ export interface StatusSummary {
     };
     readonly indexState: IndexState;
     readonly indexError?: string;
+    readonly indexErrorMessage?: string;
     readonly publication?: string;
     readonly files?: number;
     readonly chunks?: number;

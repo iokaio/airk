@@ -888,6 +888,17 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
     }
     let work = ReadWorkResponse::deserialize(body.as_ref()).ok();
     let project = ProjectWorkListResult::deserialize(body.as_ref()).ok();
+    if matches!(cx.output, Output::Text)
+        && result["isError"] == false
+        && body["index_state"] == "unknown"
+        && body["index_error"]["code"] == "memory_budget"
+    {
+        let _ = writeln!(
+            cx.io.stderr,
+            "{}",
+            airk_core::service_resources::MEMORY_BUDGET_WAIT_MESSAGE
+        );
+    }
     let printed = match cx.output {
         Output::Json => json_line(cx, &result),
         Output::Text => match (&work, &project) {

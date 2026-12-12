@@ -482,7 +482,7 @@ impl RemoteTools for Unified {
                         let dispatch = crate::remote::StatusDispatch::default();
                         return Ok(
                             match tokio::time::timeout(
-                                std::time::Duration::from_secs(2),
+                                std::time::Duration::from_secs(3),
                                 dispatch.scope(project.backend.call(native.name.to_string(), args)),
                             )
                             .await
