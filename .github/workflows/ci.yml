@@ -203,6 +203,10 @@ jobs:
     # the standard macos-15-intel. Steps select platform behavior with runner.os.
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout_minutes || 90 }}
+    env:
+      # The hosted Windows administrator creates a trusted junction. This
+      # fixture needs a non-elevated creator to exercise RedirectionGuard.
+      AIRK_HOSTED_WINDOWS_TEST_FILTER: 'not (package(airk-service) & test(=setup_role::shortcuts::tests::windows_alias_probe_skips_a_real_untrusted_junction_on_path))'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -307,7 +311,7 @@ jobs:
         if: ${{ steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}
         env:
           AIRK_PROCESS_DIAGNOSTICS: '1'
-        run: python scripts/ci-metrics.py run --name platform-component-regressions -- cargo nextest run --profile ci --test-threads 2 -p airk-host -p airk-endpoint -p airk-inference -p airk-catalog-control -p airk-installer -p airk-supervisor -p airk-frontend -p airk-https -p airk-service --no-default-features --features local-inference --lib --locked --target ${{ matrix.target }}
+        run: python scripts/ci-metrics.py run --name platform-component-regressions -- cargo nextest run --profile ci --test-threads 2 -p airk-host -p airk-endpoint -p airk-inference -p airk-catalog-control -p airk-installer -p airk-supervisor -p airk-frontend -p airk-https -p airk-service --no-default-features --features local-inference --lib --locked --target ${{ matrix.target }} -E '${{ runner.os == 'Windows' && runner.environment == 'github-hosted' && env.AIRK_HOSTED_WINDOWS_TEST_FILTER || 'all()' }}'
       - name: Clippy for this native platform
         if: ${{ steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
         run: python scripts/ci-metrics.py run --name clippy -- cargo clippy --workspace --all-targets --all-features --locked --target ${{ matrix.target }} -- -D warnings
@@ -323,7 +327,7 @@ jobs:
           # All features activate the real scoring tests. Use the exact sealed-model input
           # already staged in the release runtime, including both license/notice files.
           AIRK_TEST_GTE_PAYLOAD: ${{ github.workspace }}/target/local-vector-model/gte-reranker-modernbert-base
-        run: python scripts/ci-metrics.py run --name test-execution -- cargo nextest run --profile ci --workspace --all-features --locked --target ${{ matrix.target }} ${{ inputs.qualification && '--ignore-default-filter' || '' }}
+        run: python scripts/ci-metrics.py run --name test-execution -- cargo nextest run --profile ci --workspace --all-features --locked --target ${{ matrix.target }} ${{ inputs.qualification && '--ignore-default-filter' || '' }} -E '${{ runner.os == 'Windows' && runner.environment == 'github-hosted' && env.AIRK_HOSTED_WINDOWS_TEST_FILTER || 'all()' }}'
       - name: Run documentation tests
         if: ${{ steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
         run: python scripts/ci-metrics.py run --name doctests -- cargo test --doc --workspace --locked --target ${{ matrix.target }}

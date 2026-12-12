@@ -325,6 +325,15 @@ PRs and non-main refs retain unconditional aggregation, including manually dispa
 
 ## Test execution and measurements
 
+On GitHub-hosted Windows, the native component and workspace Nextest runs
+exclude only `airk-service`'s
+`setup_role::shortcuts::tests::windows_alias_probe_skips_a_real_untrusted_junction_on_path`.
+The runner's elevated administrator creates a trusted junction, so the
+RedirectionGuard fixture cannot produce the required error 448. The full local
+Windows suite runs the test under the verified non-elevated user. The native
+component step still runs the setup journeys and the platform-independent
+alias error classification tests.
+
 CI sets `AIRK_TEST_TIME_SCALE=4` for functional tests. The shared test helpers
 default to 1 locally and scale adopted fixture waits for service startup,
 indexing and readiness. The container smoke observes `airk_status` before

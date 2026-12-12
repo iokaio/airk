@@ -348,6 +348,30 @@ class PlanTests(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertEqual(conditions.get(name), condition)
 
+    def test_hosted_windows_excludes_only_the_untrusted_junction_fixture(self):
+        root = Path(__file__).parents[2]
+        workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        fixture = "setup_role::shortcuts::tests::windows_alias_probe_skips_a_real_untrusted_junction_on_path"
+        expected_filter = f"AIRK_HOSTED_WINDOWS_TEST_FILTER: 'not (package(airk-service) & test(={fixture}))'"
+        declared_filters = [
+            line.strip() for line in workflow.splitlines()
+            if line.strip().startswith("AIRK_HOSTED_WINDOWS_TEST_FILTER:")
+        ]
+        self.assertEqual(declared_filters, [expected_filter])
+        expected_condition = (
+            "-E '${{ runner.os == 'Windows' && runner.environment == 'github-hosted' "
+            "&& env.AIRK_HOSTED_WINDOWS_TEST_FILTER || 'all()' }}'"
+        )
+        selected_steps = [
+            line for line in workflow.splitlines() if "env.AIRK_HOSTED_WINDOWS_TEST_FILTER" in line
+        ]
+        self.assertEqual(len(selected_steps), 2)
+        for step, line in zip(("platform-component-regressions", "test-execution"), selected_steps):
+            self.assertIn(f"--name {step} -- cargo nextest run", line)
+            self.assertTrue(line.endswith(expected_condition), line)
+        local_profile = (root / ".config/nextest.toml").read_text(encoding="utf-8")
+        self.assertNotIn(fixture, local_profile)
+
     def test_windows_ci_runs_only_tests_whose_fixture_its_build_provides(self):
         # On Windows an owned service needs the private I4 installed pair, a debug
         # test-i4-fixture build that hosted CI does not produce. Windows therefore leaves out
