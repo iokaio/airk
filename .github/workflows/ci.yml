@@ -203,7 +203,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.native_matrix) }}
     # matrix.os is the planner's runs-on label: the AIRK-only larger runners
     # airk-linux-8 and airk-windows-8 (runner group airk-ci), macos-15-xlarge and
-    # the standard macos-15-intel. Steps select platform behavior with runner.os.
+    # GitHub's larger Intel macos-15-large. Steps select platform behavior with runner.os.
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout_minutes || 90 }}
     steps:

@@ -28,7 +28,7 @@ NATIVE_ROWS = (
          cargo_jobs=4, test_threads=4),
     dict(os="macos-15-xlarge", target="aarch64-apple-darwin", executable="AIRK.app/Contents/MacOS/airksvc",
          airkctl="AIRK.app/Contents/MacOS/airk", cargo_jobs=4, test_threads=2),
-    dict(os="macos-15-intel", target="x86_64-apple-darwin", executable="AIRK.app/Contents/MacOS/airksvc",
+    dict(os="macos-15-large", target="x86_64-apple-darwin", executable="AIRK.app/Contents/MacOS/airksvc",
          airkctl="AIRK.app/Contents/MacOS/airk", cargo_jobs=4, test_threads=4, timeout_minutes=120),
 )
 PR_TARGETS = tuple(row["target"] for row in NATIVE_ROWS[:3])

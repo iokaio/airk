@@ -121,12 +121,12 @@ work; their implementation is not a passing result.
 | Linux x64 | `airk-linux-8` | AIRK larger runner, Ubuntu 24.04 image, 8 cores, 32 GB | x86_64-unknown-linux-gnu |
 | Windows x64 | `airk-windows-8` | AIRK larger runner, Windows Server 2025 image, 8 cores, 32 GB | x86_64-pc-windows-msvc |
 | macOS Apple Silicon | `macos-15-xlarge` | GitHub's M2 xlarge runner | aarch64-apple-darwin |
-| macOS Intel | `macos-15-intel` | GitHub's standard Intel runner | x86_64-apple-darwin |
+| macOS Intel | `macos-15-large` | GitHub's larger Intel runner (12 cores), owner decision 12 December 2026 | x86_64-apple-darwin |
 
 The owner approved these runners on 11 December 2026 ([decision 101](../campaigns/workbench-v2/decisions.md)) to shorten CI and release builds.
 
 - **AIRK runners.** `airk-linux-8` and `airk-windows-8` are GitHub-hosted larger runners in the organization's `airk-ci` runner group. The group admits only `iokaio/airk`. Each runner starts at most four machines at once and has no static public IP. Workflows address them by runner name, and [`.github/actionlint.yaml`](../../.github/actionlint.yaml) lists the two names for the workflow check.
-- **GitHub labels.** `macos-15-xlarge` and `macos-15-intel` come from [GitHub's runner documentation](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+- **GitHub labels.** `macos-15-xlarge`, `macos-15-large` and `macos-15-intel` (contracts only) come from [GitHub's runner documentation](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 - **Placement.** Larger runners and the xlarge macOS runner are billed by the minute, even for a public repository. Only three places use them: the `Native build` and `Native` matrix, the `container` job, and the Windows and Apple Silicon rows of the GitHub release `sign` matrix. Every other job, and every other workflow, stays on the free standard labels `ubuntu-24.04`, `windows-2025`, `macos-15` and `macos-15-intel`. `scripts/tests/test_ci_plan.py` checks this placement against reviewed literals.
 - **Platform selection.** Steps choose platform behavior with `runner.os`. A `runs-on` label names a runner, so no step compares it.
 

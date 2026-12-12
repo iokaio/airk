@@ -247,12 +247,12 @@ class PlanTests(unittest.TestCase):
     def test_native_rows_use_the_approved_runners_and_keep_qualified_test_limits(self):
         # Reviewed literals (decision 101), written here rather than read from the planner:
         # target -> (runs-on label, cargo jobs, test threads). Linux and Windows use the
-        # AIRK-only 8-core runners, Apple Silicon GitHub's xlarge runner, Intel the standard one.
+        # AIRK-only 8-core runners, Apple Silicon GitHub's xlarge runner, Intel GitHub's large one.
         expected = {
             "x86_64-unknown-linux-gnu": ("airk-linux-8", 4, 4),
             "x86_64-pc-windows-msvc": ("airk-windows-8", 4, 4),
             "aarch64-apple-darwin": ("macos-15-xlarge", 4, 2),
-            "x86_64-apple-darwin": ("macos-15-intel", 4, 4),
+            "x86_64-apple-darwin": ("macos-15-large", 4, 4),
         }
         self.assertEqual({row["target"]: (row["os"], row["cargo_jobs"], row["test_threads"])
                           for row in plan.NATIVE_ROWS}, expected)
@@ -295,7 +295,7 @@ class PlanTests(unittest.TestCase):
                 for entry in sign.split("          - ")[1:]]
         self.assertEqual(rows, [("airk-windows-8", "x86_64-pc-windows-msvc", "native-signing"),
                                 ("macos-15-xlarge", "aarch64-apple-darwin", "macos-signing"),
-                                ("macos-15-intel", "x86_64-apple-darwin", "macos-signing")])
+                                ("macos-15-large", "x86_64-apple-darwin", "macos-signing")])
         # No other workflow names a runner outside the four free standard labels.
         free = {"ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"}
         others = sorted(path for path in workflows.glob("*.yml") if path.name not in ("ci.yml", "github-release.yml"))
