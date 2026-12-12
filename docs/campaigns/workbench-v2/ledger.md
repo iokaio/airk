@@ -13249,3 +13249,38 @@ totaling 12,541,926,434 logical file bytes in the isolated Cargo target.
 After the checks passed, PowerShell removed `temp/stale-keep-cargo`.
 Observed free space on C: rose from 519,383,826,432 to 531,456,843,776
 bytes. D: had 1,941,030,977,536 free bytes at both checks.
+### 11 December 2026 — Windows 1.8.232 release-qualification candidate
+
+Built and verified the Windows x64 candidate from `onnx/integrate` at `832a690d292cc4b700b21e335db39bae34fb590a`. The DCO-signed build commit on `prep/build-1.8.232` is `91d1fa0ac6c1212935f99ca4a640cff964415671`, tree `2b18dc7dd8883ab554d136d01a2bf809ea768091`. The source includes the owner-reviewed UI, hosted CI fixes, progressive outline reads, the `unins000.msg` cleanup fix, decisions 97–99 and the updated installed-suite scripts. The synchronized version check passed at 1.8.232. Version 1.9.0 remains reserved for release.
+
+The source self-review confirmed that the regenerated Help and semantic fixtures changed only by the version substitution. The Admin reseal changed the version text, derived JavaScript filename and integrity value. The prior reviewed packaging fix at `45dc908e61923560b16a52a7613f79c0a9e4e77a` applies the five pinned Candle notice requirements to the candidate. Six native package contract tests passed, including rejection of missing, changed and extra notices at 1.8.232.
+
+The Package A cache passed the current provisioner's complete catalog check in read-only use. The MiniLM FP16 SHA-256 is `e0d20df3bf952fe167a1d822e435f1d8d7a63f13e1f8c33cc3881ae1d707dfb0`. The gte FP16 SHA-256 is `901033a8ca704cbed3c715a6011d8b474380cd110534445d6d51cf11dd85ddd1`. Direct `airksvc --verify-model-smoke` reported `candle-cpu`, Candle 0.11.1, 384 dimensions, `repeat_equal: true` and a finite gte logit of `3.264596700668335`. The installer and portable build receipts reproduce that result.
+
+The matched pair built under Rust 1.100.1 in 1,508.87 seconds with 16 offline Cargo jobs, incremental compilation off and `artifacts/windows-1.8.232/cargo-target`. The native source seal covered 2,656 files with SHA-256 `74aadf1f2edf2307f23b49ae9168e46ddf8b06914a0bceb5fefaf28c96d59b29`. The receipt retains all Cargo timing reports. Native Help and semantic fixtures passed 5 selected tests with 844 filtered. The clean extension build passed 113 focused tests with one skipped. Admin passed 39 tests, including the browser fixture that checks one appearance switch in the title bar. The checkpoint-pin test, 57 execution guard controls, generated-contract checks, repository checks and whitespace checks passed.
+
+Inno Setup 6.7.1 took 202.07 seconds to build, sign and verify the installer. SignTool and Windows Authenticode verified seven timestamped C10 signatures covering the installer, signed uninstaller, bootstrap service and both native pairs. Their product versions read 1.8.232 after trimming Inno's padding. The five native images also expose file version 1.8.232 and numeric version 1.8.232.0. Both schema-4 pair records bind their own signed executable digests and the same Admin inventory.
+
+The sealed Admin manifest SHA-256 is `6cf6a2569f86eff62eed172506eb8817fa5b974eb594edad311790bf29fcbca9`, inventory `b48f8ae05215d90eb991066f78ce2bf324ae89ba455f2594d6d8e615958109f7` and bundle `c4748eb7db2c24c36ad59e3bd75bc7afbcf6b3e62c90ab7c3b7400159582a45c`. All three manifest-listed assets were found byte for byte in both signed service images.
+
+The census matched 777 installer program entries and two bootstrap entries, 776 native ZIP entries, 785 portable ZIP entries and 111 VSIX entries. The portable archive includes the verified VSIX byte for byte. The prohibited payload count was zero for ONNX files, ORT libraries, gte model sidecars, vendor DLLs, live registry files and registry WAL/SHM sidecars. The VSIX contains zero model payload bytes.
+
+| Artifact | Workspace path | Bytes | Delta from 1.8.231 | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| C10-signed Inno installer | `artifacts/local-service-installer/20261211-183133/airk-service-1.8.232-x86_64-pc-windows-msvc-installer.exe` | 348,927,912 | −9,376 | `59ae8b279c33a7f29c2f5a52afa774d0d1f23bd659eb317be61c7b8351b01422` |
+| Portable Windows ZIP | `artifacts/windows-1.8.232/portable/publish/airk-1.8.232-x86_64-pc-windows-msvc-portable.zip` | 382,272,286 | +11,970 | `140b514c9384a503c045e106244ab1cfe6fc871b20f0c64503cf49f6c1a97bcb` |
+| Universal VSIX | `artifacts/windows-1.8.232/extension/publish/airk-1.8.232.vsix` | 1,229,627 | +1,073 | `dd02a98f5863e11f0f76e11e0346b298b05622d4b149bf7d3c2a89e8cd1cc7f0` |
+| Signed native ZIP used for portable assembly | `artifacts/windows-1.8.232/native/publish/airk-1.8.232-x86_64-pc-windows-msvc.zip` | 380,982,824 | +10,888 | `329a059621f99eeec4c4188db893d62569edd8fa6195815f44c67728360cc179` |
+
+The table uses the measured 1.8.231 sizes recorded in `8ec6594fd4ac483e343e34b5c3386931f3b83171`, whose consolidated receipt SHA-256 is `16bfe5292e700b5fff81436fff5bee03e5ce9dd614ab7d107c6960b85d20073f`. The 1.8.231 signed installer measured 348,937,288 bytes. Against the 348,647,360-byte predecessor reference supplied in the dispatch, the 1.8.232 installer is 280,552 bytes larger.
+
+The installer, portable ZIP and VSIX were copied to `D:/airkinstallers/Windows/1.8.232`. All destination sizes and SHA-256 values match the table. The consolidated receipt `artifacts/windows-1.8.232/build-receipt.json` has SHA-256 `8c55c22ac73f9b1c2846af43ed87a3f0e43b5efd19752b1240038d1f8b8b955c`. It indexes 143 logs, manifests and receipts by SHA-256, including signed images, version resources, packaging provenance and copy readback.
+
+The effective user, token default owner and interactive Explorer owner were `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Minimum sampled free space was 534,633,611,264 bytes on C: and 1,941,041,274,880 bytes on D:, above the 100 GiB and 200 GiB floors. AIRK MCP tools were unavailable.
+
+Shell policy rejected incremental cleanup before execution. Both directories held zero bytes, and the candidate Cargo writers had exited.
+
+- `C:\Users\tdotn\orca\workspaces\airk\wb-build-1831\artifacts\windows-1.8.232\cargo-target\debug\incremental`
+- `C:\Users\tdotn\orca\workspaces\airk\wb-build-1831\artifacts\windows-1.8.232\cargo-target\release\incremental`
+
+The installed Windows suite, including the actual uninstall journey, remains pending on these exact artifacts.
