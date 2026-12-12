@@ -14349,3 +14349,56 @@ all-target Clippy with warnings denied in 23.904 seconds. Its timing
 report is `target/cargo-timings/cargo-timing-20261212T091345502Z-be87d92efa60b000.html`.
 The output audit confirmed the human owner. Repository and whitespace
 checks are the final local gate for the signed follow-up commit.
+
+
+## 12 December 2026 — Container publication identity across reopen
+
+Hosted run 48956798969 at `d994318a6` recorded `SignalExit` and
+`ServiceStopped` for the first owner. Its replacement started with catalog
+revision 10 and both workers at fencing generation 2. The smoke failed
+when it compared the two collections' publications. The traceback
+contained neither mapping, and the workflow did not upload the raw smoke
+report. The differing collection, fields and publishing operation remain
+unknown.
+
+The selected diagnostics read returns the committed `RevisionEnvelope`
+from `crates/airk-kernel/src/current/runtime.rs:317` and line 348. Its five
+fields are `collection`, `incarnation`, `generation`, `revision` and `token`
+in `crates/airk-core/src/evidence.rs:8`. The incarnation belongs to the
+retained index scope. The generation and revision identify its committed
+head. The catalog index ID is verified by the scoped read separately.
+Runtime identity, worker fencing, timestamps, freshness and readiness sit
+outside the publication envelope. See the [MCP status projection contract](../../../crates/airk-mcp/src/response/CONTRACT.md)
+and `crates/airk-store/src/current/plain_writer.rs:88`.
+
+Clean recovery in `crates/airk-kernel/src/current.rs:60` reads the already
+committed SQLite sequence. Startup integrity observation at
+`crates/airk-supervisor/src/project_worker.rs:1046` records audit state.
+The regular supervisor can resume durable background work after restart
+at `crates/airk-supervisor/src/project_supervisor.rs:2883`. In particular,
+successful source work persists pending or partial vector continuation
+at `crates/airk-supervisor/src/project_worker.rs:1751`. Its vector
+commit at `crates/airk-kernel/src/current/enrichment.rs:1412` can publish
+a new generation once execution resumes. The smoke waits for discovery
+readiness. A new background commit is therefore possible while the
+catalog revision remains unchanged. The hosted evidence does not
+establish that this occurred.
+
+The smoke stores both complete publication mappings and includes them in
+the failed assertion. The equality check still covers the full envelope.
+The remaining assertions use fresh endpoints and current Health, prove
+scope and citation parity, check file counts and source bytes, and check
+that the retired writer refuses. Shutdown and removal resolve the current
+label-owned container and volume. The teardown audit found no further
+cross-instance equality.
+
+Windows validation used `TYAI\tdotn` with matching effective, default-owner
+and interactive SID `S-1-5-21-3678370870-3858642417-826968105-1002`. With
+`AIRK_TEST_TIME_SCALE=4`, `python -B -m unittest discover -s scripts/tests -p <file>`
+ran 21 tests in `test_container_check.py`, 14 in
+`test_container_runtime_build.py`, 14 in `test_container_inputs.py` and 19
+in `test_raw_http_clients.py`. All passed except one Windows symlink
+privilege skip in the runtime-build suite. The new test keeps catalog
+identity stable, moves one collection's publication and verifies the two
+failure mappings and cleanup. The next hosted run must check the real image
+restart and teardown or supply the missing publication evidence.

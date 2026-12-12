@@ -1031,7 +1031,15 @@ def main():
         for collection in scopes:
             wait_index_ready(collection)
         assert {collection: catalog_snapshot(rpc, scope) for collection, scope in scopes.items()} == snapshots
-        assert {collection: published_status(collection)["publication"] for collection in scopes} == publications
+        reopened_publications = {collection: published_status(collection)["publication"] for collection in scopes}
+        evidence["publications_after_restart"] = reopened_publications
+        # RevisionEnvelope (crates/airk-core/src/evidence.rs) is the durable
+        # publication identity. member_result separately verifies the index ID.
+        assert reopened_publications == publications, (
+            "Published index identities changed across container restart\n"
+            f"Before restart {json.dumps(publications, sort_keys=True)}\n"
+            f"After restart {json.dumps(reopened_publications, sort_keys=True)}"
+        )
         assertions("project-a"); assertions("project-b")
         assert published_status("project-a")["files"] == 2
         # Retired direct-store deletion cannot remove either service-owned collection.

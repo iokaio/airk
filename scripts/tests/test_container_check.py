@@ -381,6 +381,9 @@ class ContainerCheckTests(unittest.TestCase):
     def test_current_split_smoke_names_indexes_without_enrollment_or_credential_files(self):
         self.whole_smoke(True, split=True)
 
+    def test_current_split_smoke_reports_and_rejects_a_changed_publication_after_restart(self):
+        self.whole_smoke(True, split=True, publication_moved=True)
+
     def test_split_image_health_refuses_wrong_manifest_binary_or_build(self):
         pair = {"version": "1.9.0", "i1_protocol": 1, "airk_sha256": "55" * 32}
         build = {"profile": "release", "rustc": "rustc test",
@@ -454,7 +457,7 @@ class ContainerCheckTests(unittest.TestCase):
                  self.assertRaises(ValueError):
                 smoke.test_time.scaled_wait(60)
 
-    def whole_smoke(self, modern, split=False, *, rejected=None, reject_tool="airk_symbols"):
+    def whole_smoke(self, modern, split=False, *, rejected=None, reject_tool="airk_symbols", publication_moved=False):
         native = NativeCatalog()
         running = False
         stopping = False
@@ -515,8 +518,8 @@ class ContainerCheckTests(unittest.TestCase):
                 output = "0\n"
             elif args[0] == "rm":
                 self.assertEqual(args[-1], identity)
-                if split and rejected is None:
-                    self.assertFalse(running, "Successful fixture must observe service exit before removing container")
+                if split and rejected is None and not (publication_moved and starts == 2):
+                    self.assertFalse(running, "The fixture must observe service exit before removing a healthy container")
                 running = False
             elif args[:2] == ("inspect", "--format"):
                 output = "true 0"
@@ -640,8 +643,14 @@ class ContainerCheckTests(unittest.TestCase):
                             self.assertIn(collection, readiness_seen)
                         if rejected is not None and tail[2] == reject_tool and arguments.get("view") != "projects":
                             return subprocess.CompletedProcess(args, 1, json.dumps(rejected), "")
+                        moved = publication_moved and starts == 2 and collection == "project-b"
+                        incarnation = ("a" if collection == "project-a" else "c") * 32
+                        generation = 2 if moved else 1
+                        revision = ("d" if moved else "b") * 64
                         value = {"collection":collection, "read_scope":{"source":"named", "index_ids":[index]},
-                            "publication":{"token":"airk-r1:"+"a"*32+":1:"+"b"*64, "collection":collection}}
+                            "publication":{"collection":collection, "incarnation":incarnation,
+                                           "generation":generation, "revision":revision,
+                                           "token":f"airk-r1:{incarnation}:{generation}:{revision}"}}
                         if tail[2] == "airk_query_scope":
                             value.update(schema="airk.query-scope/1", mode="frozen_single_index",
                                          observed_selection={"project_ids": [project], "index_ids": [index]})
@@ -728,6 +737,12 @@ class ContainerCheckTests(unittest.TestCase):
                     self.assertEqual(native_diagnostics, ["logs", "status", "resources", "workers"])
                     for expected in ("native logs", "native status", '"resident_workers":2', '"status":"workers"'):
                         self.assertIn(expected, diagnostics.getvalue())
+                elif publication_moved:
+                    with self.assertRaisesRegex(AssertionError, "Published index identities changed across container restart"):
+                        smoke.main()
+                    stdio.assert_not_called()
+                    self.assertEqual(http.call_count, 2)
+                    self.assertEqual(native_diagnostics, ["logs", "status", "resources", "workers"])
                 else:
                     smoke.main()
                     if modern:
@@ -743,8 +758,20 @@ class ContainerCheckTests(unittest.TestCase):
             self.assertTrue(volume_removed)
             self.assertFalse(running)
             return
-        self.assertEqual(result["status"],"passed")
         self.assertEqual(starts,2); self.assertTrue(volume_removed); self.assertFalse(running)
+        before = result["publications_before_restart"]
+        after = result["publications_after_restart"]
+        if publication_moved:
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(before["project-b"]["token"], f"airk-r1:{'c' * 32}:1:{'b' * 64}")
+            self.assertEqual(after["project-b"]["token"], f"airk-r1:{'c' * 32}:2:{'d' * 64}")
+            self.assertEqual(after["project-a"], before["project-a"])
+            self.assertIn("Before restart " + json.dumps(before, sort_keys=True), result["failure"]["message"])
+            self.assertIn("After restart " + json.dumps(after, sort_keys=True), result["failure"]["message"])
+            self.assertEqual(shutdowns, ["owned-1"])
+            return
+        self.assertEqual(result["status"],"passed")
+        self.assertEqual(after, before)
         self.assertEqual(observed_mcp[:2],observed_mcp[2:])
         self.assertEqual(sum(isinstance(m,dict) and "catalog_index_setup_apply" in m for m in native.calls),2)
         self.assertTrue(job_inputs)
