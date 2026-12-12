@@ -14402,3 +14402,40 @@ privilege skip in the runtime-build suite. The new test keeps catalog
 identity stable, moves one collection's publication and verifies the two
 failure mappings and cleanup. The next hosted run must check the real image
 restart and teardown or supply the missing publication evidence.
+
+### 12 December 2026 — Wait for semantic settlement before capture
+
+The smoke now takes its baseline immediately before shutdown and captures
+the comparison publication after reopen. Both captures poll the documented
+`airk_status` read under one scaled Decision 102 deadline per collection.
+`airk_diagnostics` supplies the full envelope and must confirm discovery and
+semantic settlement on that same observed publication. The product's
+`semantic_readiness.state` distinguishes pending, partial, ready, disabled
+and failed work. Ready means the published semantic work has no pending
+inputs. A disabled publication qualifies only when `vectors_enabled` is
+explicitly false. The smoke reports failed or invalid observations and
+retains the last valid readiness state if the deadline expires.
+
+Named reads intentionally report source freshness as unavailable in
+`crates/airk-kernel/src/changes.rs:7`. The fixture waits for its accepted
+source index job and disables source watching. This gate verifies the
+documented semantic settlement signal, while general scheduler idle is
+outside the scoped read contract. See [MCP status semantics](../../../docs/product/interfaces/mcp.md)
+and [Index management](../../../docs/product/indexing/index-management.md).
+The comparison still requires the full durable envelope and reports both
+mappings on failure. The harness keeps the existing wait scale and native
+request budget.
+
+The mocked smoke now stages pending and partial observations on both
+container instances and checks the settled generation in the saved
+report. Focused cases verify that the full diagnostic can still report
+pending work, that an enabled policy with a disabled publication keeps
+waiting, and that failed or missing semantic readiness refuses.
+
+Verified Windows human `TYAI\tdotn`, effective, default-owner and
+interactive SID `S-1-5-21-3678370870-3858642417-826968105-1002`. With
+`AIRK_TEST_TIME_SCALE=4`, `python -B -m unittest discover -s scripts/tests -p <file>`
+passed 23 smoke checks, 13 runtime-build checks with one Windows symlink
+privilege skip, 14 container-input checks, and 19 raw HTTP checks. The
+hosted run remains the native confirmation of semantic settlement, exact
+publication identity across restart, and teardown.

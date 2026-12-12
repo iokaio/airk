@@ -781,9 +781,45 @@ def wait_project_ready(read, scope, deadline):
             assert status["index_state"] == "available", status
             discovery = status["discovery_readiness"]["state"]
             if discovery == "ready":
-                return
+                return status
             assert discovery in ("pending", "partial"), status
         time.sleep(min(0.2, remaining))
+
+
+def wait_settled_publication(read_status, read_published, scope, deadline):
+    # See docs/product/interfaces/mcp.md and docs/product/indexing/index-management.md.
+    # Scoped status reports discovery and semantic readiness. Source freshness
+    # is intentionally unavailable on scoped reads. The full diagnostic adds
+    # the vector policy and the complete publication envelope.
+    def can_capture(status, *, full=False):
+        discovery = status["discovery_readiness"]["state"]
+        semantic = clients.semantic_readiness(status)["state"]
+        assert discovery in ("ready", "pending", "partial"), status
+        assert semantic != "failed", status
+        if semantic == "disabled" and full:
+            enabled = status.get("vectors_enabled")
+            assert type(enabled) is bool, status
+            if enabled:
+                return False
+        return discovery == "ready" and semantic in ("ready", "disabled")
+
+    last = {}
+    try:
+        while True:
+            last = wait_project_ready(read_status, scope, deadline)
+            if can_capture(last):
+                last = read_published(deadline)
+                clients.remaining(deadline, 60)
+                if can_capture(last, full=True):
+                    return last["publication"]
+            time.sleep(min(0.2, clients.remaining(deadline, 60)))
+    except clients.ObservationTimeout as error:
+        observed = {field: last.get(field, {}).get("state")
+                    for field in ("discovery_readiness", "semantic_readiness")}
+        observed["vectors_enabled"] = last.get("vectors_enabled")
+        raise clients.ObservationTimeout(
+            f"Publication did not settle for {scope['collection']} within the observation deadline {observed}"
+        ) from error
 
 
 def evidence_requests(scope):
@@ -901,10 +937,16 @@ def main():
         wait_project_ready(lambda until: tool(collection, "airk_status", deadline=until),
                            scopes[collection], time.monotonic() + test_time.scaled_wait(60))
 
-    def published_status(collection):
+    def published_status(collection, deadline=None):
+        if deadline is None:
+            deadline = time.monotonic() + test_time.scaled_wait(60)
         return clients.observe_publication(lambda until: member_result(tool(collection, "airk_diagnostics", deadline=until), scopes[collection], allow_unpublished=True),
-                                           collection, scopes[collection]["registration"]["binding"],
-                                           time.monotonic() + test_time.scaled_wait(60))
+                                           collection, scopes[collection]["registration"]["binding"], deadline)
+
+    def settled_publication(collection):
+        return wait_settled_publication(lambda until: tool(collection, "airk_status", deadline=until),
+                                        lambda until: published_status(collection, until),
+                                        scopes[collection], time.monotonic() + test_time.scaled_wait(60))
 
     def report_failure():
         projects = [scope["registration"]["binding"] for scope in scopes.values()]
@@ -934,10 +976,7 @@ def main():
             print(f"Indexed isolated collection {collection}.", flush=True)
             wait_index_ready(collection)
         snapshots = {collection: catalog_snapshot(rpc, scope) for collection, scope in scopes.items()}
-        statuses = {collection: published_status(collection) for collection in scopes}
-        publications = {collection: status["publication"] for collection, status in statuses.items()}
         evidence["catalog_before_restart"] = snapshots
-        evidence["publications_before_restart"] = publications
         def assertions(collection):
             scope = scopes[collection]
             for tool_name, arguments in evidence_requests(scope):
@@ -1014,6 +1053,8 @@ def main():
         assert "ALL" in observed["HostConfig"]["CapDrop"] and "no-new-privileges" in observed["HostConfig"]["SecurityOpt"]
         mount = next(item for item in observed["Mounts"] if item["Destination"] == "/workspaces")
         assert mount["RW"] is False
+        publications = {collection: settled_publication(collection) for collection in scopes}
+        evidence["publications_before_restart"] = publications
         identity = owned_container(name, token)
         assert identity is not None, "Owned container disappeared before restart"
         if split:
@@ -1028,11 +1069,9 @@ def main():
             verify_image_health(health, image_runtime, image_identity["manifest_sha256"], image_identity["build"])
             assert health["instance"] != image_identity["health"]["instance"], health
             evidence["reopened_health"] = health
-        for collection in scopes:
-            wait_index_ready(collection)
-        assert {collection: catalog_snapshot(rpc, scope) for collection, scope in scopes.items()} == snapshots
-        reopened_publications = {collection: published_status(collection)["publication"] for collection in scopes}
+        reopened_publications = {collection: settled_publication(collection) for collection in scopes}
         evidence["publications_after_restart"] = reopened_publications
+        assert {collection: catalog_snapshot(rpc, scope) for collection, scope in scopes.items()} == snapshots
         # RevisionEnvelope (crates/airk-core/src/evidence.rs) is the durable
         # publication identity. member_result separately verifies the index ID.
         assert reopened_publications == publications, (
