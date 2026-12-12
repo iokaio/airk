@@ -353,6 +353,57 @@ def enroll_container_http(name, install, control, selection, identifier, records
         docker("exec",name,"python3","-c",cleanup,path,hashlib.sha256(payload.encode()).hexdigest(),timeout=5)
 
 
+def verify_image_health(health, pair, manifest_sha256, build):
+    assert health["version"] == pair["version"], health
+    assert health["protocol"] == pair["i1_protocol"], health
+    assert health["executable_sha256"] == pair["airk_sha256"], health
+    assert health["runtime_sha256"] == manifest_sha256, health
+    assert health["build_error"] is None and health["build"] == build, health
+    identifier(health["instance"])
+
+
+def verify_split_image(name, install, pair, health):
+    """Check the managed image pin through its sealed payload and live binaries."""
+    manifest_path = "/usr/lib/airk/airk-install.json"
+    notices_path = "/usr/lib/airk/notices/inventory.json"
+    hashes = docker("exec", name, "sha256sum", manifest_path, notices_path).stdout.splitlines()
+    digests = {}
+    for path, line in zip((manifest_path, notices_path), hashes, strict=True):
+        digest, observed_path = line.split("  ", 1)
+        assert observed_path == path, line
+        digests[path] = identifier(digest, length=64)
+
+    manifest = json.loads(docker("exec", name, "cat", manifest_path).stdout)
+    assert manifest["schema"] == 2 and pair["os"] == "linux", manifest
+    assert all(manifest[key] == pair[key] for key in ("version", "os", "arch")), manifest
+    assert manifest["files"]["airksvc"] == pair["airk_sha256"], pair
+    assert manifest["files"]["airk"] == pair["airkctl_sha256"], pair
+    assert pair["airk_sha256"] != pair["airkctl_sha256"], pair
+    assert manifest["files"]["notices/inventory.json"] == digests[notices_path], manifest
+
+    receipt = json.loads(docker("exec", name, "cat", "/usr/lib/airk/airk-build.json").stdout)
+    assert receipt["schema"] == 3 and receipt["runtime"] == pair, receipt
+    build = {"profile": receipt["profile"], "rustc": receipt["rustc"],
+             "source_files": receipt["source"]["files"], "source_sha256": receipt["source"]["sha256"]}
+    manifest_sha256 = digests[manifest_path]
+    verify_image_health(health, pair, manifest_sha256, build)
+
+    policy_path = str(PurePosixPath(install) / "managed-runtime.json")
+    policy = json.loads(docker("exec", name, "cat", policy_path).stdout)
+    assert policy["schema"] == 1 and policy["source"] == "/usr/lib/airk", policy
+    assert policy["install"] == install and policy["lifecycle"] == "external", policy
+    assert policy["approval"] == {"schema": 1, "manifest_sha256": manifest_sha256,
+                                  "version": pair["version"], "verification_basis": "trusted_distribution"}, policy
+    assert policy["executable_sha256"] == pair["airk_sha256"], policy
+
+    cli = json.loads(docker("exec", name, "airk", "version", "--output", "json").stdout)
+    assert cli["schema"] == "airkctl-version/1" and cli["version"] == pair["version"], cli
+    assert cli["i1_protocol"] == pair["i1_protocol"] and cli["i2_contract"] == pair["i2_contract"], cli
+    assert cli["executable_sha256"] == pair["airkctl_sha256"], cli
+    return {"pair": pair, "manifest_sha256": manifest_sha256, "notices_sha256": digests[notices_path],
+            "build": build, "managed_policy": policy, "health": health, "cli": cli}
+
+
 def owned_container(name, token, *, timeout=60):
     observed = docker("inspect", name, check=False, timeout=timeout)
     if observed.returncode:
@@ -444,6 +495,14 @@ def remove_owned_container(name, token):
     result = docker("rm", "--force", identity, check=False)
     if result.returncode and not result.stderr.strip().endswith(f"No such container: {identity}"):
         result.check_returncode()
+
+
+def shutdown_container(identity):
+    # The image execs airksvc as PID 1, which drains on SIGINT.
+    docker("kill", "--signal", "SIGINT", identity)
+    code = int(docker("wait", identity).stdout.strip())
+    assert code == 0, f"Container {identity} exited {code} after SIGINT"
+    return {"container": identity, "signal": "SIGINT", "exit_code": code}
 
 
 def check_stdio(name, install, scope, cli_tool, catalog, records):
@@ -928,21 +987,24 @@ def main():
             else:
                 check_stdio(name, install, scope, cli_read, catalog, records)
         assertions("project-a"); assertions("project-b")
-        pin = json.loads(docker("exec", name, "/usr/lib/airk/airksvc" if split else "airk", *(["__airk_role", "setup-interim"] if split else []), "runtime", "inspect", "--install-dir", install).stdout)
-        assert pin["managed_policy"]["lifecycle"] == "external"
-        if modern:
-            assert docker("exec", name, "/usr/lib/airk/airksvc" if split else "airk", *(["__airk_role", "setup-interim"] if split else []), "--version").stdout.strip() == ("airksvc " if split else "airk ") + pin["approval"]["version"]
-            if split:
+        if split:
+            image_identity = verify_split_image(name, install, image_runtime, rpc("health")["observation"])
+            evidence["image_identity"] = image_identity
+        else:
+            pin = json.loads(docker("exec", name, "airk", "runtime", "inspect", "--install-dir", install).stdout)
+            assert pin["managed_policy"]["lifecycle"] == "external"
+            if modern:
                 assert docker("exec", name, "airk", "--version").stdout.strip() == "airk " + pin["approval"]["version"]
+            else:
+                client = json.loads(docker("exec", name, "airk", "runtime", "prepare-client", "--install-dir", install).stdout)
+                assert client["launcher"] == install + "/airk-launcher" and client["service_lifecycle_changed"] is False
+                assert pin["launcher"] == client["launcher"]
+                assert docker("exec", name, client["launcher"], "--version").stdout.strip() == "airk " + pin["approval"]["version"]
+            docker("exec", name, "test", "-f", "/usr/lib/airk/notices/inventory.json")
+        if modern:
             for obsolete in ("/usr/lib/airk/airk-embed", install + "/airk-launcher"):
                 assert docker("exec", name, "test", "!", "-e", obsolete, check=False).returncode == 0, "Modern container resurrected a retired executable"
-        else:
-            client = json.loads(docker("exec", name, "airk", "runtime", "prepare-client", "--install-dir", install).stdout)
-            assert client["launcher"] == install + "/airk-launcher" and client["service_lifecycle_changed"] is False
-            assert pin["launcher"] == client["launcher"]
-            assert docker("exec", name, client["launcher"], "--version").stdout.strip() == "airk " + pin["approval"]["version"]
         print("Read-only MCP and collection isolation passed.", flush=True)
-        docker("exec", name, "test", "-f", "/usr/lib/airk/notices/inventory.json")
         if not modern:
             docker("exec", name, "test", "-x", "/usr/lib/airk/airk-embed")
         observed = json.loads(docker("inspect", name).stdout)[0]
@@ -954,10 +1016,18 @@ def main():
         assert mount["RW"] is False
         identity = owned_container(name, token)
         assert identity is not None, "Owned container disappeared before restart"
-        docker("stop", identity)
+        if split:
+            evidence["restart_shutdown"] = shutdown_container(identity)
+        else:
+            docker("stop", identity)
         remove_owned_container(name, token)
         start()
         assert ready() == control
+        if split:
+            health = rpc("health")["observation"]
+            verify_image_health(health, image_runtime, image_identity["manifest_sha256"], image_identity["build"])
+            assert health["instance"] != image_identity["health"]["instance"], health
+            evidence["reopened_health"] = health
         for collection in scopes:
             wait_index_ready(collection)
         assert {collection: catalog_snapshot(rpc, scope) for collection, scope in scopes.items()} == snapshots
@@ -974,20 +1044,26 @@ def main():
         assert (fixtures / "project-b/README.md").is_file()
         assert published_status("project-b")["files"] > 0
         assert published_status("project-a")["files"] == 2
+        if split:
+            identity = owned_container(name, token)
+            assert identity is not None, "Owned container disappeared before final shutdown"
+            evidence["final_shutdown"] = shutdown_container(identity)
     except BaseException as error:
         evidence["failure"] = {"type": type(error).__name__, "message": str(error)}
         report_failure()
         raise
     finally:
         try:
-            evidence["source_hashes_after"] = {str(file.relative_to(fixtures)): hashlib.sha256(file.read_bytes()).hexdigest()
-                                               for file in fixtures.rglob("*") if file.is_file()}
-            assert evidence["source_hashes_after"] == original_hashes, "Container fixture sources changed"
-            if volume_created:
-                # Remove only label-verified identities and wait for their mounts.
-                remove_owned_container(name, token)
-                assert json.loads(docker("volume", "inspect", volume).stdout)[0]["Labels"].get("io.airk.fixture") == token
-                docker("volume", "rm", volume)
+            try:
+                evidence["source_hashes_after"] = {str(file.relative_to(fixtures)): hashlib.sha256(file.read_bytes()).hexdigest()
+                                                   for file in fixtures.rglob("*") if file.is_file()}
+                assert evidence["source_hashes_after"] == original_hashes, "Container fixture sources changed"
+            finally:
+                if volume_created:
+                    # Remove only label-verified identities and wait for their mounts.
+                    remove_owned_container(name, token)
+                    assert json.loads(docker("volume", "inspect", volume).stdout)[0]["Labels"].get("io.airk.fixture") == token
+                    docker("volume", "rm", volume)
         except BaseException as error:
             evidence["cleanup_failure"] = {"type": type(error).__name__, "message": str(error)}
             if not evidence.get("failure"):

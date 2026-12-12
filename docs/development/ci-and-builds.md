@@ -75,6 +75,14 @@ Only the test/smoke target installs Python for its HTTP checks under
 private state, credentials or build caches belong in exported artifacts. See the
 [container builder](../../scripts/build-service-container.py).
 
+The split container runs the managed service from `/usr/lib/airk` under
+Docker's external supervision. Its entrypoint supplies the sealed manifest
+digest. The smoke checks that approval against live service Health, the
+paired CLI version document and the sealed provenance and notices. It
+observes a clean service exit before reopening the same volume and checks
+the new service against the same image identity. The desktop installer is
+outside this path.
+
 The [public input manifest](../../scripts/container-inputs.json) retains the existing
 crate, model and license trees and admits external inputs file by file. Cheap
 inventory tests compare the manifest with Docker COPY/context rules and resolve
@@ -267,7 +275,7 @@ This section describes implemented source adapters on the split branch (split pl
 
 ## Downloadable candidates
 
-Ordinary CI and local extension packaging default to the stable channel for the checked-in version. A stable candidate is still an unpublished build artifact; release workflows verify and publish it separately. The [1.9.0 candidate record](../releases/release-1.9.0.md) describes current qualification limits, while the [October 17 release summary](../releases/releases-2026-10-17.md) records earlier published versions. The container smoke verifies the exact unified 30-tool MCP catalog; the unsupported history endpoint remains absent. Future previews require an explicit channel and a distinct version.
+Ordinary CI and local extension packaging default to the stable channel for the checked-in version. A stable candidate is still an unpublished build artifact; release workflows verify and publish it separately. The [1.9.0 candidate record](../releases/release-1.9.0.md) describes current qualification limits, while the [October 17 release summary](../releases/releases-2026-10-17.md) records earlier published versions. The container smoke verifies the public agent MCP catalog and the operator JSON API catalog. Future previews require an explicit channel and a distinct version.
 
 Successful native jobs upload an artifact named `airk-native-<target>-<commit>-<run-id>-<attempt>` to the workflow run's Artifacts section. It contains:
 
