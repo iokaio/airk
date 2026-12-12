@@ -102,15 +102,16 @@ opt-level = 3
 [profile.test.package.sha2]
 opt-level = 3
 
+# Decision 100: parallel code generation in published builds too. The 1.8.233
+# comparison measured 2.5x faster compiles, sizes within 1% and bit-identical
+# model output.
 [profile.release]
 lto = "thin"
 strip = "symbols"
-codegen-units = 1
+codegen-units = 16
 
-# Local installer builds on a developer machine only
-# (`scripts/build-local-service-installer.py`). Published releases are built
-# in CI with `[profile.release]` above; this profile trades a little runtime
-# optimization for parallel code generation in the long serial crate chain.
+# Kept as a recorded profile name for local installer builds and build
+# receipts. Since decision 100 it builds the same code as `[profile.release]`.
 [profile.release-local]
 inherits = "release"
 codegen-units = 16
