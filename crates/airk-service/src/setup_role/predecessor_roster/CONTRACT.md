@@ -27,8 +27,11 @@ Shell reads are bounded by the existing 128-KiB native configuration limit and
 report only marker presence and location, never profile contents. Native command
 input/output/deadline bounds remain those of `airk-process::bounded_command`.
 On macOS the roster asks launchd about each candidate label: both channel
-labels and every old identifier that has a LaunchAgent definition in the
-roster. It never lists the whole GUI domain, whose output exceeds that bound on
+labels and every old identifier named anywhere in the roster so far, whether
+or not a LaunchAgent definition still exists for it. These are the forms the
+former whole-domain scan matched. A loaded old registration that no retained
+receipt, definition or location names is not discovered. The roster never
+lists the whole GUI domain, whose output exceeds that bound on
 an ordinary Mac (12 December 2026). A missing domain, an oversized reply or any
 other failed query stays `discovery_unknown`.
 

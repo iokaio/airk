@@ -618,13 +618,13 @@ fn native_os(roster: &mut Roster) {
     }
     #[cfg(target_os = "macos")]
     {
-        let agents = airk_host::user_paths::home()
-            .map(|home| home.join("Library/LaunchAgents"))
-            .unwrap_or_default();
-        if !agents.as_os_str().is_empty() {
-            roster.directory(&agents, "old LaunchAgent definition", true, |name| {
-                old_id(name) || name.starts_with("io.iokaio.airk.service.")
-            });
+        if let Ok(home) = airk_host::user_paths::home() {
+            roster.directory(
+                &home.join("Library/LaunchAgents"),
+                "old LaunchAgent definition",
+                true,
+                |name| old_id(name) || name.starts_with("io.iokaio.airk.service."),
+            );
         }
         let uid = match airk_ipc::endpoint::current_user() {
             Ok(uid) => uid,
@@ -663,7 +663,7 @@ fn native_os(roster: &mut Roster) {
                 ));
             }
         }
-        let labels = mac_candidate_labels(&roster.items, &agents);
+        let labels = mac_candidate_labels(&roster.items);
         mac_label_observations(roster, &domain, &labels, &current, |target| {
             airk_host::native_command::execute(&airk_host::native_command::Invocation::new(
                 "/bin/launchctl",
@@ -717,27 +717,38 @@ fn process_path(roster: &mut Roster) {
 }
 
 /// The AIRK launchd labels worth one query each: both fixed channel labels and
-/// every old identifier that still has a LaunchAgent definition in the roster.
+/// every old identifier named anywhere in the roster so far, whether or not a
+/// LaunchAgent definition still exists for it. These are the two forms the
+/// former whole-domain scan matched.
 #[cfg(any(target_os = "macos", test))]
-fn mac_candidate_labels(items: &[Leftover], agents: &Path) -> BTreeSet<String> {
+fn mac_candidate_labels(items: &[Leftover]) -> BTreeSet<String> {
     let mut labels = BTreeSet::from([
         "io.iokaio.airk.service.stable".to_owned(),
         "io.iokaio.airk.service.preview".to_owned(),
     ]);
-    if agents.as_os_str().is_empty() {
-        return labels;
-    }
     for item in items {
-        let Some(name) = Path::new(&item.item)
-            .strip_prefix(agents)
-            .ok()
-            .and_then(Path::to_str)
-        else {
-            continue;
-        };
-        let label = name.strip_suffix(".plist").unwrap_or(name);
-        if old_id(label) || label.starts_with("io.iokaio.airk.service.") {
-            labels.insert(label.to_owned());
+        for token in item
+            .item
+            .split(|character: char| character.is_whitespace() || matches!(character, '/' | '\\'))
+        {
+            let token = token.trim_matches(['"', '\'', ',', ';', '{', '}', '=']);
+            let label = token.strip_suffix(".plist").unwrap_or(token);
+            if label.starts_with("io.iokaio.airk.service.") {
+                labels.insert(label.to_owned());
+            }
+            // An old identifier can sit inside a longer file name.
+            for prefix in ["airksvc-", "airk-"] {
+                for (start, _) in token.match_indices(prefix) {
+                    let end = start + prefix.len() + 32;
+                    if token.get(start..end).is_some_and(old_id)
+                        && !token[end..].starts_with(|next: char| next.is_ascii_alphanumeric())
+                        && !token[..start]
+                            .ends_with(|previous: char| previous.is_ascii_alphanumeric())
+                    {
+                        labels.insert(token[start..end].to_owned());
+                    }
+                }
+            }
         }
     }
     labels

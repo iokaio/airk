@@ -78,7 +78,7 @@ fn predecessor_orphan_mac_gui_candidates_preserve_orphans_and_exclude_only_verif
         "old LaunchAgent definition",
         true,
     );
-    let labels = mac_candidate_labels(&report.items, agents);
+    let labels = mac_candidate_labels(&report.items);
     assert_eq!(
         labels.iter().map(String::as_str).collect::<Vec<_>>(),
         [
@@ -138,6 +138,47 @@ fn predecessor_orphan_mac_gui_candidates_preserve_orphans_and_exclude_only_verif
     let mut refused = roster(Path::new("receipt"));
     mac_label_observations(&mut refused, "gui/501", &labels, &current, |_| None);
     assert!(refused.items[0].reason.starts_with("discovery_unknown:"));
+}
+
+#[test]
+fn predecessor_orphan_mac_loaded_label_without_a_definition_is_discovered() {
+    // The old identifier is known only from a retained receipt. No LaunchAgent
+    // definition exists for it, and launchd still has the job loaded.
+    let mut report = roster(Path::new("receipt"));
+    report.add(
+        "/Users/fiction/Library/Application Support/AIRK/launcher/airksvc-22222222222222222222222222222222.json",
+        "unproven_preserved",
+        "saved service definition",
+        true,
+    );
+    let labels = mac_candidate_labels(&report.items);
+    assert!(labels.contains("airksvc-22222222222222222222222222222222"));
+    mac_label_observations(
+        &mut report,
+        "gui/501",
+        &labels,
+        &BTreeSet::new(),
+        |target| {
+            Some(
+                if target == "gui/501/airksvc-22222222222222222222222222222222" {
+                    (true, format!("{target} = {{\n}}\n"))
+                } else {
+                    let label = target.rsplit('/').next().unwrap();
+                    (
+                        false,
+                        format!(
+                            "Bad request.\nCould not find service \"{label}\" in domain for user gui: 501\n"
+                        ),
+                    )
+                },
+            )
+        },
+    );
+    assert!(report.items.iter().any(|item| {
+        item.item == "airksvc-22222222222222222222222222222222"
+            && item.restarts_old_service
+            && item.reason.contains("GUI-domain launchd candidate")
+    }));
 }
 
 #[test]
