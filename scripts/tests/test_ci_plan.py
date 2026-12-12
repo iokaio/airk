@@ -436,9 +436,9 @@ class PlanTests(unittest.TestCase):
                 "Run documentation tests": workspace,
                 "Kernel real-model cache and incremental-work regressions":
                     "${{ steps.resume.outputs.restored != 'true' && inputs.qualification }}",
-                "Build pinned native candidate": "steps.resume.outputs.restored != 'true'",
-                "Seal the exact runtime handoff": "steps.resume.outputs.restored != 'true'",
-                "Retain build output for validation and same-run reruns": "steps.resume.outputs.restored != 'true'"}.items():
+                "Build pinned native candidate": full,
+                "Seal the exact runtime handoff": full,
+                "Retain build output for validation and same-run reruns": full}.items():
             with self.subTest(step=name):
                 self.assertEqual(conditions.get(name), condition)
 
