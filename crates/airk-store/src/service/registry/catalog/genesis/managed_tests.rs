@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Actual Store metadata/lease tests; these do not qualify a native executable.
 use super::*;
+use crate::service::registry::{
+    ServiceRegistry,
+    live_wal::{LOG, SHARED},
+};
 
 fn origin(base: &Path) -> ManagedGenesisOrigin {
     let id = Incarnation::from_bytes([123; 16]);
@@ -140,47 +144,110 @@ fn managed_origin_uses_real_genesis_and_is_bound_in_native_candidate_observation
     Ok(())
 }
 
-#[test]
-fn settled_managed_genesis_restarts_after_clean_wal_shutdown() -> Result<()> {
-    use crate::service::registry::ServiceRegistry;
-
-    let temporary = tempfile::tempdir()?;
-    let origin = origin(&temporary.path().canonicalize()?);
-    existing_owned_control(&origin)?;
+fn open_settled_managed_wal(
+    origin: &ManagedGenesisOrigin,
+) -> Result<(ServiceLease, ServiceRegistry)> {
+    existing_owned_control(origin)?;
     let root = &origin.control;
-    let genesis = CatalogGenesis::begin_managed(ServiceLease::acquire(root)?, &origin)?;
+    let genesis = CatalogGenesis::begin_managed(ServiceLease::acquire(root)?, origin)?;
     let genesis = activation::tests::qualify_genesis(genesis)?;
     assert_eq!(genesis.settle_authority_v1()?.stage, GenesisStage::Settled);
 
     let lease = genesis.into_service_lease();
     let registry = ServiceRegistry::open_for_service(&lease, origin.namespace)?;
-    registry
-        .connection
-        .execute("UPDATE service_meta SET revision=revision+1", [])?;
+    Ok((lease, registry))
+}
+
+fn registry_file_set(root: &Path) -> Result<[Vec<u8>; 3]> {
+    Ok([
+        fs::read(root.join(DATABASE))?,
+        fs::read(root.join(LOG))?,
+        fs::read(root.join(SHARED))?,
+    ])
+}
+
+#[test]
+fn settled_managed_genesis_restarts_after_clean_wal_shutdown() -> Result<()> {
+    let temporary = tempfile::tempdir()?;
+    let origin = origin(&temporary.path().canonicalize()?);
+    let root = &origin.control;
+    let (lease, registry) = open_settled_managed_wal(&origin)?;
+    registry.connection.execute(
+        "UPDATE index_catalog_meta SET revision=revision+1 WHERE id=1",
+        [],
+    )?;
+    let committed = registry
+        .catalog_state()?
+        .context("missing committed catalog")?;
+    assert_eq!(committed.revision.get(), 3);
     require_managed_settled(root, &origin)?;
     drop(registry);
     drop(lease);
 
-    let database = root.join(DATABASE);
-    let wal = root.join(format!("{DATABASE}-wal"));
-    let shared = root.join(format!("{DATABASE}-shm"));
-    let original_database = fs::read(&database)?;
-    let original_wal = fs::read(&wal)?;
-    let original_shared = fs::read(&shared)?;
-    assert!(!original_wal.is_empty());
+    let before = registry_file_set(root)?;
+    assert!(
+        !before[1].is_empty(),
+        "the committed catalog must have a retained WAL"
+    );
     require_managed_settled(root, &origin)?;
-    assert_eq!(fs::read(&database)?, original_database);
-    assert_eq!(fs::read(&wal)?, original_wal);
-    assert_eq!(fs::read(&shared)?, original_shared);
 
     let lease = ServiceLease::acquire(root)?;
+    assert_eq!(
+        ServiceRegistry::stopped_wal_catalog_state(&lease)?,
+        Some(committed.clone())
+    );
+    assert_eq!(registry_file_set(root)?, before);
     ServiceRegistry::recover_wal_after_stop(&lease)?;
     let registry = ServiceRegistry::open_for_service(&lease, origin.namespace)?;
-    let revision: i64 =
-        registry
-            .connection
-            .query_row("SELECT revision FROM service_meta", [], |row| row.get(0))?;
-    assert_eq!(revision, 1);
+    assert_eq!(registry.catalog_state()?, Some(committed));
+    Ok(())
+}
+
+#[test]
+fn settled_managed_genesis_refuses_a_damaged_wal_frame_without_writing() -> Result<()> {
+    let temporary = tempfile::tempdir()?;
+    let origin = origin(&temporary.path().canonicalize()?);
+    let (lease, registry) = open_settled_managed_wal(&origin)?;
+    registry.connection.execute(
+        "UPDATE index_catalog_meta SET revision=revision+1 WHERE id=1",
+        [],
+    )?;
+    drop(registry);
+    drop(lease);
+
+    let wal = origin.control.join(LOG);
+    let mut damaged = fs::read(&wal)?;
+    // Flip a byte in the first complete frame's page, past both headers.
+    damaged[32 + 24] ^= 1;
+    fs::write(&wal, damaged)?;
+
+    let before = registry_file_set(&origin.control)?;
+    let error = require_managed_settled(&origin.control, &origin)
+        .expect_err("accepted a damaged WAL frame");
+    assert!(format!("{error:#}").contains("WAL frame checksum mismatch"));
+    assert_eq!(registry_file_set(&origin.control)?, before);
+    Ok(())
+}
+
+#[test]
+fn settled_managed_genesis_refuses_a_foreign_namespace_in_wal_without_writing() -> Result<()> {
+    let temporary = tempfile::tempdir()?;
+    let origin = origin(&temporary.path().canonicalize()?);
+    let (lease, registry) = open_settled_managed_wal(&origin)?;
+    let foreign = Incarnation::from_bytes([126; 16]);
+    registry.connection.execute(
+        "UPDATE service_meta SET incarnation=?1 WHERE id=1",
+        [foreign.to_string()],
+    )?;
+    assert_eq!(registry.incarnation()?, foreign);
+    drop(registry);
+    drop(lease);
+
+    let before = registry_file_set(&origin.control)?;
+    let error = require_managed_settled(&origin.control, &origin)
+        .expect_err("accepted a foreign registry namespace from the WAL");
+    assert!(format!("{error:#}").contains("service registry ownership mismatch"));
+    assert_eq!(registry_file_set(&origin.control)?, before);
     Ok(())
 }
 

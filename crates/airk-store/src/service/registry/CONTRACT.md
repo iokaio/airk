@@ -90,11 +90,21 @@ the complete recovered schema, ownership, integrity and foreign keys on a
 private copy before SQLite may checkpoint the originals. A partial physical
 last frame can be an interrupted write. A complete damaged frame preserves
 the originals and refuses recovery. The SQLite WAL inspector used for legacy
-predecessor adoption still requires complete frames. Settled managed genesis
-checks the committed catalog identity under the native lease using the same
-private WAL preview. This admission read leaves the original file set intact.
-The service still owns startup recovery and checkpointing. Stopped DELETE-mode
-genesis and fenced activation still refuse unexplained overlays.
+predecessor adoption still requires complete frames.
+
+Settled managed genesis checks the committed catalog identity under the
+native lease using the same private WAL preview. The admission read leaves
+the original database, WAL and shared index intact. It creates and removes a
+private `.registry-wal-preview-*` directory in the control root. The service
+still owns startup recovery and checkpointing. Stopped DELETE-mode genesis
+and fenced activation still refuse unexplained overlays.
+
+A cleanly stopped, retained WAL is intentionally accepted for the settled
+genesis check in the managed startup, saved STOP policy, lifecycle and
+detachment paths in [airk-installer managed/catalog.rs](../../../../airk-installer/src/runtime_install/managed/catalog.rs)
+and the installation and control readiness checks in [airk-host install_layout](../../../../airk-host/src/install_layout/mod.rs).
+These callers still verify the exact native settlement and enforce their
+separate policy and control binding checks.
 
 Project purge deletes at most 64 long-table rows per metadata turn after
 physical cleanup. The durable cleanup guard remains held across pages. The
