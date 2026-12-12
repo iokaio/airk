@@ -304,7 +304,7 @@ class WorkflowSplitTests(unittest.TestCase):
         self.assertLess(validation.index("ci-runtime.py restore"), validation.index("check-service-clients.py"))
         # Split: the removed nativeSmoke.test.ts MCP smoke is replaced by the airk
         # session smoke and HTTPS MCP clients inside check-service-clients.py, which
-        # still runs on every PR before packaging. The cold-client repetitions are a
+        # runs in the full validation job before packaging. The cold-client repetitions are a
         # recorded follow-up, never a step that runs a deleted test file.
         self.assertLess(validation.index("check-service-clients.py"), validation.index("package-native.py"))
         self.assertLess(validation.index("check-service-install.py"), validation.index("package-native.py"))
@@ -317,7 +317,7 @@ class WorkflowSplitTests(unittest.TestCase):
         self.assertIn("CARGO_PROFILE_DEV_DEBUG: '0'", build)
         self.assertIn("CARGO_PROFILE_TEST_DEBUG: '0'", build)
         self.assertNotIn("CARGO_PROFILE_RELEASE", workflow)
-        self.assertIn("if: ${{ !inputs.fresh_build }}", build)
+        self.assertIn("if: ${{ needs.plan.outputs.full == 'true' && !inputs.fresh_build }}", build)
         self.assertNotIn("continue-on-error", build + validation)
         for step in build.split("      - ")[1:]:
             if any(command in step for command in ("cargo nextest", "cargo clippy", "cargo test", "build-service-runtime.py")):

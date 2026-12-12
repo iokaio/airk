@@ -58,6 +58,8 @@ def main():
     parser.add_argument("--airkctl", type=Path, help="A split pair's own airkctl (verified; derived from the pair when omitted)")
     parser.add_argument("--model-dir", type=Path, help="Explicit custom offline assets; omitted selects the bundled model")
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--preserve-pair-metadata", action="store_true",
+                        help="Stage the original verified split pair, including its original manifest and build receipt")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     measurements = []
@@ -69,7 +71,8 @@ def main():
         (root / "auth.txt").write_text("Reset a forgotten password using a time-limited recovery link sent to the verified email address.\n", encoding="utf-8")
         (root / "bread.txt").write_text("Bread dough combines flour and yeast before baking in a hot oven.\n", encoding="utf-8")
         originals = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in root.iterdir()}
-        fixture = clients.Fixture(binary.parent, base, cli=args.airkctl)
+        fixture = clients.Fixture(binary.parent, base, cli=args.airkctl,
+                                  preserve_pair_metadata=args.preserve_pair_metadata)
         assert fixture.binary == binary
         def tool(name, arguments=None, deadline=None):
             if name == "airk_status":

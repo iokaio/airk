@@ -152,7 +152,7 @@ The workspace, Admin and extension manifests and lockfiles are synchronized at 1
 
 ## Before a release PR
 
-The owner decided on 11 December 2026 that no release PR is created (the separate WSL installed-archive check was dropped the same day as too rare a scenario; hosted CI's container smoke covers the Linux install path) until the release candidate has passed every step below on the maintainer's Windows workstation, in Windows and in WSL. Hosted CI then runs once, as confirmation rather than discovery. Record each step, with its commands, commit, counts and receipts, in the campaign ledger. Report any step that was unavailable instead of skipping it silently.
+Before creating a release PR, qualify the candidate in Windows and WSL on the maintainer's workstation and on Mac Neo. Run the debug Rust suites on all three. PR and ordinary manual CI run the release canary after local qualification. The container smoke covers the Linux install path. Record each step's commands, commit, counts and receipts in the campaign ledger, including any unavailable check.
 
 1. **Windows source qualification.** Run every quick-job gate on the candidate commit:
    - `python scripts/release-version.py check`;
@@ -162,21 +162,22 @@ The owner decided on 11 December 2026 that no release PR is created (the separat
    - `git diff --check`.
 
    Then run the [Required qualification](#required-qualification) above: workspace Clippy with `-D warnings`, the workspace Nextest default profile, the Admin and VS Code `npm test` suites, `python -m unittest discover -s scripts/tests` and the VSIX stage-only packaging check. Report failures that predate the change separately, with evidence from the base commit.
-2. **Linux qualification in WSL.** Run the hosted Linux CI selection: workspace Clippy, the workspace Nextest `ci` profile with all features, and the doctests. Use a WSL2 Linux environment on the same workstation, limited to 2 CPUs and 7 GB of memory. That is the small-runner size this step was defined for; hosted Linux CI now runs on the 8-core `airk-linux-8` runner, so the local limit is the stricter check. Either use a container on Docker Desktop's WSL2 backend with `--cpus 2 --memory 7g`, or use a dedicated WSL distribution. Never change the global `.wslconfig` that the maintainer's other distributions use.
+2. **Linux source qualification in WSL.** Run workspace Clippy, the debug workspace Nextest `ci` profile with all features, and the doctests. Use a WSL2 Linux environment on the same workstation, limited to 2 CPUs and 7 GB of memory. That is the small-runner size this step was defined for; hosted Linux CI now runs on the 8-core `airk-linux-8` runner, so the local limit is the stricter check. Either use a container on Docker Desktop's WSL2 backend with `--cpus 2 --memory 7g`, or use a dedicated WSL distribution. Never change the global `.wslconfig` that the maintainer's other distributions use.
    - Mount a fresh clone, not the maintainer's working checkout.
    - Before the first run, find the distribution's virtual disk and swap file and the physical volume they live on, and budget their growth against the disk floors in [AGENTS.md](AGENTS.md#disk-space-and-fixture-retention).
    - Remove the container images and volumes afterwards.
    - Do not relax deadlines, assertions or retries to pass. A failure that only the small runner shows is a finding to fix, not a reason to loosen the test.
-3. **Installer and installed suite on Windows.**
+3. **macOS source qualification on Mac Neo (`192.168.68.60`).** Before the SSH batch, verify that the SSH UID matches the logged-in human's UID. Use the pinned toolchain and provisioned model inputs to run `cargo nextest run --profile ci --workspace --all-features --locked --timings` on the candidate commit. Use a dedicated Cargo target and retain receipts outside it. Verify that the compiler processes have exited and clean that target after the batch, including on failure. [Execution and disk rules](AGENTS.md#working-procedure)
+4. **Installer and installed suite on Windows.**
    - Build the signed candidate installer, the portable zip and the VSIX ([Local product builds](#local-product-builds-split-windows)). Verify their signatures, contents and the model smoke test, and record their SHA-256 values.
    - On this workstation, uninstall the previous AIRK with its own uninstaller. The uninstall must succeed; a failure is a release blocker.
    - Run the guarded integrated suite (`scripts/integrated-suite`) from a disposable install of the candidate. It refuses the default installation by design.
    - Tear the disposable install down, and confirm that the install slot, startup task and PATH are clean.
    - Reinstall the candidate for the maintainer, and reindex the evaluation project.
    - Record the search scoring timings on the installed service, compared with the previous candidate.
-4. **The maintainer's manual checks.** The maintainer works through the release's manual checklist on the installed candidate, for example `docs/campaigns/workbench-v2/ui-manual-verification-1.9.md`. Any failed item blocks the PR, unless the maintainer explicitly defers it as a known issue.
+5. **The maintainer's manual checks.** The maintainer works through the release's manual checklist on the installed candidate, for example `docs/campaigns/workbench-v2/ui-manual-verification-1.9.md`. Any failed item blocks the PR, unless the maintainer explicitly defers it as a known issue.
 
-Only after all four steps pass on unchanged inputs: push the candidate once for hosted CI. Then, when it passes, create the release PR.
+After all five steps pass on unchanged inputs, run hosted CI once for confirmation before creating the release PR.
 
 ## Submitting
 

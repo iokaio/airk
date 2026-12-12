@@ -1,4 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
+# PRs and manual runs without qualification use one release build per selected
+# native platform, four black-box checks on that build, and the container smoke.
+# These runs skip Rust test suites and Clippy. The debug Rust suites run locally
+# on Windows, Linux (WSL) and Mac Neo. See Before a release PR in CONTRIBUTING.md.
+# Qualification, main pushes and workflow_call keep the full steps.
 name: CI
 on:
   push:
@@ -180,6 +185,11 @@ jobs:
           retention-days: 7
           compression-level: 0
   native-build:
+    # PRs and ordinary manual runs build once in release mode, then run four
+    # black-box checks here and the smoke in the container job. Rust suites and
+    # Clippy stay out of canary CI. Run the debug suites on Windows, Linux (WSL)
+    # and Mac Neo before each release PR (CONTRIBUTING.md, Before a release PR).
+    # Qualification, main and workflow_call keep the full build and validation steps.
     needs: [plan, quick, contracts, extension]
     if: ${{ !cancelled() && needs.plan.outputs.native-build == 'true' && needs.quick.result == 'success' && (needs.contracts.result == 'success' || needs.contracts.result == 'skipped') && (needs.extension.result == 'success' || needs.extension.result == 'skipped') }}
     env:
@@ -217,7 +227,7 @@ jobs:
           python-version: '3.13.7'
       - name: Reuse a successful build from this exact run when rerunning validation
         id: resume
-        if: ${{ !inputs.fresh_build }}
+        if: ${{ needs.plan.outputs.full == 'true' && !inputs.fresh_build }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/ci-runtime.py resume --target ${{ matrix.target }} --runtime-dir artifacts/runtime/${{ matrix.target }} --transfer artifacts/runtime-transfer/${{ matrix.target }}
@@ -247,7 +257,7 @@ jobs:
           cache-on-failure: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Install pinned process-isolated test runner
-        if: steps.resume.outputs.restored != 'true'
+        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2
         with:
           tool: cargo-nextest@0.9.148
@@ -275,10 +285,10 @@ jobs:
         if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
         run: cargo nextest run --profile ci -p airk-process --locked --target ${{ matrix.target }}
       - name: Compile the separate lightweight CLI component configuration
-        if: steps.resume.outputs.restored != 'true'
+        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
         run: python scripts/ci-metrics.py run --name lightweight-component-compile -- cargo check -p airk-cli --no-default-features --all-targets --locked --target ${{ matrix.target }}
       - name: Prove the airkctl CLI carries no inference dependency
-        if: steps.resume.outputs.restored != 'true'
+        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
         shell: bash
         # Write the tree first so a failing cargo tree cannot hide inside the grep condition.
         run: |
@@ -292,15 +302,14 @@ jobs:
         if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
         run: python scripts/ci-metrics.py run --name airkctl-tests -- cargo nextest run --profile ci -p airkctl --locked --target ${{ matrix.target }}
       - name: Clippy for the airk CLI on hosts without workspace Clippy
-        if: ${{ steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}
+        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}
         run: python scripts/ci-metrics.py run --name airkctl-clippy -- cargo clippy -p airkctl --all-targets --locked --target ${{ matrix.target }} -- -D warnings
       # The pdf_worker and combined_reads binaries run here on macOS only, and on Linux in
       # the workspace run. On Windows their owned services need the private I4 installed
       # pair (a debug test-i4-fixture build and companion clients), which hosted CI does
       # not build. For the same reason three tests in legacy_native and native_read_retry
       # carry a conditional ignore for Windows builds without that fixture. Windows
-      # coverage of all of them comes from the full local suite, which passes before
-      # every CI run.
+      # coverage comes from local release qualification with the I4 companions.
       - name: Native platform ownership and retrieval regressions
         if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}
         env:
@@ -314,19 +323,40 @@ jobs:
           AIRK_PROCESS_DIAGNOSTICS: '1'
         run: python scripts/ci-metrics.py run --name platform-component-regressions -- cargo nextest run --profile ci --test-threads 2 -p airk-host -p airk-endpoint -p airk-inference -p airk-catalog-control -p airk-installer -p airk-supervisor -p airk-frontend -p airk-https -p airk-service --no-default-features --features local-inference --lib --locked --target ${{ matrix.target }} -E '${{ runner.os == 'Windows' && runner.environment == 'github-hosted' && env.AIRK_HOSTED_WINDOWS_TEST_FILTER || 'all()' }}'
       - name: Clippy for this native platform
-        if: ${{ steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
+        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
         run: python scripts/ci-metrics.py run --name clippy -- cargo clippy --workspace --all-targets --all-features --locked --target ${{ matrix.target }} -- -D warnings
       - name: Compile workspace tests
         if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
         run: python scripts/ci-metrics.py run --name test-compile -- cargo nextest run --profile ci --workspace --all-features --locked --target ${{ matrix.target }} --no-run
       - name: Build pinned native candidate
-        if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}
+        if: steps.resume.outputs.restored != 'true'
         run: python scripts/ci-metrics.py run --name release-runtime -- python scripts/build-service-runtime.py --profile release --destination artifacts/runtime/${{ matrix.target }}
-      - name: Run native canary
-        if: ${{ needs.plan.outputs.full == 'false' && steps.resume.outputs.restored != 'true' }}
-        env:
-          AIRK_PROCESS_DIAGNOSTICS: '1'
-        run: python scripts/ci-metrics.py run --name canary-tests -- python scripts/ci-plan.py canary --target ${{ matrix.target }}
+      # Use the same Python as the full runtime validation job. The private paths,
+      # AIRK_BUNDLED_MODEL_DIR and AIRK_TEST_TIME_SCALE are already set above.
+      # Stage the original sealed pair for every check so the service and CLI
+      # stay bound to their own executable names and digests.
+      - name: Set up Python for the runtime canary
+        if: needs.plan.outputs.full == 'false'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.11'
+      - name: Prepare runtime canary diagnostics
+        if: needs.plan.outputs.full == 'false'
+        shell: bash
+        run: |
+          printf 'AIRK_PROCESS_DIAGNOSTICS=1\nAIRK_NATIVE_DIAGNOSTIC_DIR=%s\n' "$GITHUB_WORKSPACE/artifacts/ci/native-failures" >> "$GITHUB_ENV"
+      - name: Installed process roles and client lifetime
+        if: needs.plan.outputs.full == 'false'
+        run: python scripts/check-service-install.py --runtime artifacts/runtime/${{ matrix.target }} --preserve-pair-metadata
+      - name: Real embedded model indexing and vector retrieval
+        if: needs.plan.outputs.full == 'false'
+        run: python scripts/check-transformer-model.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }} --preserve-pair-metadata
+      - name: Source aliases and storage quota lifecycle through the public CLI
+        if: needs.plan.outputs.full == 'false'
+        run: python scripts/check-storage-lifecycle.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }} --preserve-pair-metadata
+      - name: Abrupt process termination preserves a coherent published revision
+        if: needs.plan.outputs.full == 'false'
+        run: python scripts/check-publication-faults.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.executable }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.airkctl }} --preserve-pair-metadata --attempts 1 --output artifacts/ci/publication-faults.json
       - name: Run isolated workspace tests
         if: ${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}
         env:
@@ -362,7 +392,7 @@ jobs:
         if: failure()
         run: python scripts/ci-diagnostics.py --output artifacts/ci/runner-failure.json
       - name: Retain build timing evidence even on failure
-        if: always()
+        if: ${{ always() && needs.plan.outputs.full == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: airk-ci-build-timings-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}

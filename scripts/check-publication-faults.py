@@ -147,13 +147,13 @@ class FaultFixture(clients.Fixture):
         return proof
 
 
-def run_campaign(binary, base, attempts, full_disk, cli=None):
+def run_campaign(binary, base, attempts, full_disk, cli=None, *, preserve_pair_metadata=False):
     source, data = base / "source", base / "index-data"
     source.mkdir()
     data.mkdir()
     source_file = source / "requirement.md"
     source_file.write_text("REQOLDMARKER: Original requirement shall remain readable.\n", encoding="utf-8")
-    with FaultFixture(binary.parent, base, cli=cli) as fixture:
+    with FaultFixture(binary.parent, base, cli=cli, preserve_pair_metadata=preserve_pair_metadata) as fixture:
         assert digest(fixture.binary) == digest(binary)
         fixture.assert_alive()
         fixture.register("faults", source, data)
@@ -272,6 +272,8 @@ def main():
     parser.add_argument("--attempts", type=int, default=6)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--isolated-tmpfs", type=Path)
+    parser.add_argument("--preserve-pair-metadata", action="store_true",
+                        help="Stage the original verified split pair, including its original manifest and build receipt")
     args = parser.parse_args()
     if not 1 <= args.attempts <= 24:
         parser.error("attempts must be 1..24")
@@ -281,7 +283,8 @@ def main():
     if parent and (parent == Path("/dev/shm") or parent == Path("/tmp") or any(parent.iterdir())):
         parser.error("isolated tmpfs must be a dedicated, initially empty mount")
     with owned_fault_fixture(parent) as temporary:
-        report = run_campaign(binary, Path(temporary), args.attempts, parent, args.airkctl)
+        report = run_campaign(binary, Path(temporary), args.attempts, parent, args.airkctl,
+                              preserve_pair_metadata=args.preserve_pair_metadata)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"Publication fault campaign passed; report: {args.output}")

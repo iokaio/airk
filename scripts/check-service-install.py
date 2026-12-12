@@ -384,6 +384,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", type=Path, required=True,
                         help="Runtime directory: a pre-split payload or a split pair (schema 4) with airksvc and airk")
+    parser.add_argument("--preserve-pair-metadata", action="store_true",
+                        help="Stage the original verified split pair, including its original manifest and build receipt")
     args = parser.parse_args()
     payload = args.runtime.resolve(strict=True)
     builder = runtime_builder()
@@ -394,6 +396,8 @@ def main():
     # The split pair uses airk for user commands and airksvc for interim runtime operations.
     cli = clients.split_cli(binary)
     source_pair = payload if cli is not None else None
+    if args.preserve_pair_metadata and source_pair is None:
+        parser.error("--preserve-pair-metadata requires a split runtime pair")
     selector = INTERIM_SELECTOR if cli is not None else ()
     environment = dict(os.environ, HTTP_PROXY="http://127.0.0.1:1",
                        HTTPS_PROXY="http://127.0.0.1:1", ALL_PROXY="http://127.0.0.1:1")
@@ -429,7 +433,8 @@ def main():
         (user_data / "sentinel").write_bytes(original)
         if source_pair is not None:
             source_identity = hashlib.sha256(source_manifest).hexdigest()
-            payload = clients.split_fixture_source(source_pair, fixture / "pair-fixture-payload")
+            payload = clients.split_fixture_source(source_pair, fixture / "pair-fixture-payload",
+                                                   preserve_pair_metadata=args.preserve_pair_metadata)
         identity = sha256(payload / "airk-install.json")
         inventory = json.loads((payload / "airk-install.json").read_text(encoding="utf-8"))
         version = inventory["version"]

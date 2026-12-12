@@ -660,12 +660,16 @@ class ServiceClientTests(unittest.TestCase):
                 spec.loader.exec_module(module)
                 binary = Path(temporary) / "airk"
                 binary.write_bytes(b"fixture only")
-                def at_boundary(runtime, owner, cli=None):
+                preserve_pair = script in ("check-publication-faults.py", "check-storage-lifecycle.py")
+                def at_boundary(runtime, owner, cli=None, *, preserve_pair_metadata=False):
                     self.assertIsNone(cli, "No --airkctl was given")
+                    self.assertEqual(preserve_pair_metadata, preserve_pair)
                     self.assertFalse((owner / "state").exists(), "Native state must be created privately by the installer")
                     self.assertTrue((owner / "index-data").is_dir())
                     raise RuntimeError("verified roots before native stage")
                 arguments = [script, "--binary", str(binary)]
+                if preserve_pair:
+                    arguments.append("--preserve-pair-metadata")
                 if script.startswith("benchmark-"):
                     arguments += ["--output", str(Path(temporary) / "report.json")]
                 with contextlib.ExitStack() as stack:
@@ -680,7 +684,7 @@ class ServiceClientTests(unittest.TestCase):
                         if script == "check-publication-faults.py":
                             base = Path(temporary) / "publication"
                             base.mkdir()
-                            module.run_campaign(binary, base, 1, None)
+                            module.run_campaign(binary, base, 1, None, preserve_pair_metadata=True)
                         else:
                             module.main()
                     constructor.assert_called_once()

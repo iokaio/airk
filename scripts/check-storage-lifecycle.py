@@ -115,6 +115,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True, help="The runtime's airk service image")
     parser.add_argument("--airkctl", type=Path, help="A split pair's own airkctl (verified; derived from the pair when omitted)")
+    parser.add_argument("--preserve-pair-metadata", action="store_true",
+                        help="Stage the original verified split pair, including its original manifest and build receipt")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     with clients.owned_client_fixture() as temporary, ExitStack() as stack:
@@ -128,7 +130,8 @@ def main():
         (root / "main.md").write_bytes(primary_text.encode("utf-8"))
         (specs / "requirements.md").write_bytes(original_text.encode("utf-8"))
         (replacement / "requirements.md").write_bytes(replacement_text.encode("utf-8"))
-        fixture = clients.Fixture(binary.parent, base, cli=args.airkctl)
+        fixture = clients.Fixture(binary.parent, base, cli=args.airkctl,
+                                  preserve_pair_metadata=args.preserve_pair_metadata)
         # Reviewed source mutation/retirement below uses the modern native
         # administrative owner. Historical catalog setup alone proves neither.
         if fixture.catalog_authority and not fixture.single_image:
