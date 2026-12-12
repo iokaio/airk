@@ -14249,3 +14249,74 @@ diagnosis before integration.
 - Corrected registry: `cargo nextest run --profile ci -p airk-store --lib --no-default-features --offline --locked --timings -E 'test(::genesis::) | test(::live_wal::) | test(::stopped_recovery_tests::)'`. The first fixed run passed 45 of 45 with 787 filtered out in 27.182 seconds including build, nextest ID `cd1b12e9-cebf-48ff-b39d-5ee1a3490b3e`.
 - `python -B scripts/dev-check.py -p airk-store --offline` passed format and all-target Clippy with warnings denied in 78.278 seconds. Cargo timings are in `target/cargo-timings`, including `cargo-timing-20261212T090120847Z-be87d92efa60b000.html` for the baseline, `cargo-timing-20261212T090426403Z-be87d92efa60b000.html` for the fixed test run and `cargo-timing-20261212T090549369Z-be87d92efa60b000.html` for Clippy.
 - `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 6,611 files in 22.901 seconds with the Rust and contract changes. The final local gate also checks the ledger diff before the signed commit.
+## 2026-12-12 — Hosted Windows setup observation and junction fixture
+
+GitHub Actions run 48952070364, Native build / x86_64-pc-windows-msvc,
+reported 2,261 passes, 27 failures and 25 skipped tests. The 26 setup
+journeys reached the unchanged drain deadline after the executable audit
+returned an incomplete scan. The Windows audit enumerates machine-wide
+PIDs with `K32EnumProcesses`. An elevated administrator can acquire
+limited-query handles that a standard token cannot open. A foreign
+process can then fail `QueryFullProcessImageNameW` and be counted before
+the existing SID check. The hosted receipt supplies neither the PID nor
+its Win32 error, so the particular unreadable process remains unknown.
+This is a product defect in the Windows audit and can affect manually
+elevated per-user setup. [Setup drain](../../../crates/airk-service/src/setup_role/effects.rs#L346) · [Windows audit](../../../crates/airk-installer/src/legacy_processes.rs#L195) · [Microsoft process access](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights)
+
+The audit now accepts an unreadable image only when the retained process
+handle establishes an exit or its primary token proves a different
+user SID. Same-user and unknown owners still block while the process
+could be live, regardless of session. The first unexplained miss
+records its PID, stage and Win32 error in the existing diagnostic
+field. The regression exercises a live or unknown exit state with a
+foreign, same-user or unknown SID and separately exercises a proven exit.
+
+The junction fixture panicked at `shortcuts/tests.rs:119` because the
+child received file metadata where it expected error 448. The parent
+then reported the failed child at line 180. RedirectionGuard blocks
+junctions created by non-administrators, and the hosted administrator's
+`mklink /J` produced a trusted junction. The failure is a hosted fixture
+mismatch. Following the option B precedent, both hosted Windows native
+test selections exclude that one fully qualified test. The local
+Nextest profile continues to select it. [Junction fixture](../../../crates/airk-service/src/setup_role/shortcuts/tests.rs#L91) · [Microsoft RedirectionGuard policy](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-process-mitigation-redirection-trust-policy) · [CI selections](../../development/ci-and-builds.md#test-execution-and-measurements)
+
+Local work used `TYAI\tdotn`, with effective, default-owner and active
+Explorer SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP
+was unavailable. The worktree is based on `d64cc0c7e`. Hosted execution
+and a live elevated reproduction remain unverified. No elevation was
+used for the local checks.
+
+Validation used the worktree `target/`, pinned Rust 1.100.1, 12 Cargo
+jobs, incremental on and the default local fixture time scale.
+`python -B scripts/dev-check.py -p airk-installer -p airk-service --offline`
+passed formatting and warnings-denied Clippy in 94.088 seconds with
+default features disabled.
+
+`cargo nextest list -p airk-installer -p airk-service --lib
+--no-default-features --locked --offline --timings --list-type
+binaries-only --message-format json` built the two test binaries in
+145.137 seconds. `cargo nextest run --profile ci --test-threads 2
+--no-tests fail --binaries-metadata temp/win-process-observation/binaries.json
+-E '(package(airk-service) & test(setup_role::)) | (package(airk-installer) & test(legacy_processes::tests::))'`
+passed 119 setup and 12 audit tests in 29.143 seconds with 1,487
+filtered and zero retries. An exact-name comparison found a local pass
+for each of the 27 hosted failures. Running `cargo nextest list --profile
+ci --binaries-metadata temp/win-process-observation/binaries.json
+--message-format json` with and without the hosted workflow expression
+selected 1,606 and 1,607 active tests respectively. The junction fixture
+was the only difference.
+
+`python -B -m unittest discover -s scripts/tests -p test_ci_plan.py -v`
+passed all 26 tests. `pwsh -NoProfile -File scripts/check-repo.ps1`
+passed for 6,610 public files. `python -B scripts/dev/boundary_check.py`
+and `git diff --check` passed. Self-review covered the retained-handle
+identity, the fail-closed unknown cases, and both hosted selectors.
+
+The logs, test listings and JUnit receipt are in
+`temp/win-process-observation/`. JUnit SHA-256 is
+`922B624DC3DB28AB3314737EB5D603CCEA0BCC7332543650DA38609302123811`.
+The installer and service test images have SHA-256
+`FDA8EAF980DCB0B709F927E54024EE9C4F42D6EE338DD518CA85DC0A3572D3B8`
+and `6CCBE34E7F50FCD25431570F4436DF32C854FE485895DCD15F7452DADA8D4A19`.
+C: had 423,924,998,144 free bytes before Clippy and 422,983,618,560
+after Nextest. D: had 1,939,231,866,880 free bytes after Nextest.

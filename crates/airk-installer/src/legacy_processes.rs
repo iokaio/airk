@@ -197,7 +197,7 @@ fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
         ffi::OsString,
         os::windows::{
             ffi::OsStringExt,
-            io::{AsRawHandle, FromRawHandle, OwnedHandle},
+            io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
         },
     };
     use windows_sys::Win32::System::{
@@ -239,8 +239,9 @@ fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
             // Limited query access is granted to a process's own user at any
             // integrity level, so a denial is another account's process and
             // an invalid parameter is one that exited after enumeration.
-            if !other_or_gone(std::io::Error::last_os_error().raw_os_error()) {
-                result.missed();
+            let error = std::io::Error::last_os_error().raw_os_error();
+            if !other_or_gone(error) {
+                record_windows_miss(&mut result, pid, "open", error);
             }
             continue;
         }
@@ -256,13 +257,19 @@ fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
         let mut path = vec![0u16; 32768];
         let mut length = path.len() as u32;
         // SAFETY: live read-only handle, writable path buffer and bounded length.
-        if unsafe {
+        let queried = unsafe {
             QueryFullProcessImageNameW(process.as_raw_handle(), 0, path.as_mut_ptr(), &mut length)
-        } == 0
-            || length as usize >= path.len()
-        {
-            if still_running(exit_code()) {
-                result.missed();
+        } != 0;
+        if !queried || length == 0 || length as usize >= path.len() {
+            let error = if queried {
+                None
+            } else {
+                std::io::Error::last_os_error().raw_os_error()
+            };
+            if windows_image_query_incomplete(exit_code(), &user, || {
+                crate::local_ipc::process_handle_user(process.as_handle()).ok()
+            }) {
+                record_windows_miss(&mut result, pid, "image", error);
             }
             continue;
         }
@@ -270,15 +277,43 @@ fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
         if !matcher(&path) {
             continue;
         }
-        match crate::local_ipc::process_user(pid) {
+        match crate::local_ipc::process_handle_user(process.as_handle()) {
             Ok(owner) if owner == user => result.matched(pid),
             Ok(_) => (),
-            Err(_) if still_running(exit_code()) => result.missed(),
+            Err(error) if still_running(exit_code()) => {
+                let code = error
+                    .downcast_ref::<std::io::Error>()
+                    .and_then(std::io::Error::raw_os_error);
+                record_windows_miss(&mut result, pid, "owner", code);
+            }
             Err(_) => (),
         }
     }
     Ok(result)
 }
+
+/// An open process with an unreadable image stays a candidate unless its
+/// retained handle establishes an exit or a different primary-token user.
+#[cfg(any(windows, test))]
+fn windows_image_query_incomplete(
+    exit_code: Option<u32>,
+    current_user: &str,
+    process_user: impl FnOnce() -> Option<String>,
+) -> bool {
+    still_running(exit_code)
+        && process_user()
+            .as_deref()
+            .is_none_or(|sid| sid == current_user)
+}
+
+#[cfg(windows)]
+fn record_windows_miss(audit: &mut Audit, pid: u32, stage: &str, error: Option<i32>) {
+    audit.missed();
+    audit
+        .failure
+        .get_or_insert_with(|| format!("process pid={pid} query={stage} win32_error={error:?}"));
+}
+
 /// Pure (Windows): an `OpenProcess` failure that does not hide a process of
 /// this user: access denied (5, another account) or invalid parameter (87,
 /// the process exited after enumeration).
@@ -494,6 +529,30 @@ mod tests {
         assert!(still_running(Some(259)), "STILL_ACTIVE");
         assert!(still_running(None), "unknown exit state stays a miss");
     }
+    #[test]
+    fn unreadable_windows_image_requires_exit_or_a_different_primary_token_user() {
+        const INSTALL_USER: &str = "S-1-5-21-123-456-789-500";
+        const SYSTEM_USER: &str = "S-1-5-18";
+        for status in [Some(259), None] {
+            assert!(!windows_image_query_incomplete(
+                status,
+                INSTALL_USER,
+                || { Some(SYSTEM_USER.into()) }
+            ));
+            assert!(windows_image_query_incomplete(status, INSTALL_USER, || {
+                Some(INSTALL_USER.into())
+            }));
+            assert!(windows_image_query_incomplete(status, INSTALL_USER, || {
+                None
+            }));
+        }
+        assert!(!windows_image_query_incomplete(
+            Some(0),
+            INSTALL_USER,
+            || { panic!("an observed exit already rules out the process") }
+        ));
+    }
+
     #[test]
     fn only_another_accounts_or_an_exited_process_is_not_a_miss() {
         assert!(other_or_gone(Some(5)));

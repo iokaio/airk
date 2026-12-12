@@ -25,6 +25,15 @@ failures remain unobserved. AIRK does not rename its main thread. If an LSM
 or namespace policy denies the executable-link read, the audit can miss an
 AIRK image launched through a differently named symlink or hardlink.
 
+On Windows, a process opened with limited query rights can still have an
+unavailable Win32 image path. For a failed image query, read the primary-token
+user SID from the retained process handle. A different SID or an observed exit
+rules out a same-user candidate. A same-user SID or an unavailable SID remains
+unobserved while the process could still be running, regardless of elevation
+or session. Preserve the first unexplained PID, query stage and Win32 error
+in the existing failure field. Reads use the retained handle to avoid mixing
+observations after PID reuse.
+
 On macOS, same-effective-user enumeration is followed by bounded native path
 queries. Clear/capture errno at the actual query boundary. A failed path query
 is not process exit proof: Darwin may report ESRCH for a still-live process's
@@ -42,8 +51,7 @@ PID/path count/errno and BSD query count/errno/PID/UID/state facts occupy the
 existing `Audit.failure` string. Diagnostics neither grant signal authority
 nor erase the original failed-run evidence. Successful path interpretation
 retains the original bounded-count/first-NUL behavior; no count/NUL equality
-or terminator convention is added. Other-platform decisions and all
-predecessor retirement/refusal predicates remain unchanged.
+or terminator convention is added.
 
 Cheap qualification selects the existing `legacy_processes::tests` group plus
 new Mac classification/refusal/ABI controls, then the native Mac current-self

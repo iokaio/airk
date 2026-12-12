@@ -441,7 +441,11 @@ at the same path is never adopted as the original root.
   process that could be this user's: on Windows an `OpenProcess` denial (5,
   another account) or invalid parameter (87, exited) is not a miss, nor is a
   failed image or owner query on a process whose open handle reports an exit
-  code other than `STILL_ACTIVE`. On Linux, `ENOENT` or `ESRCH` from process
+  code other than `STILL_ACTIVE`. If the image query fails, the primary-token
+  user SID on the retained process handle can also rule out a process that
+  belongs to another user. A same-user or unknown SID leaves the scan
+  incomplete while the process could still be running. On Linux, `ENOENT` or
+  `ESRCH` from process
   metadata, the executable link or a follow-up status or stat read indicates
   an exited process. For `EACCES` on a same-UID executable link, compare
   status credentials from that same pinned proc task. The target's real,
