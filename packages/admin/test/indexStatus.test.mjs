@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+// Index status on the Indexes page: what one `indexes.status` reply shows.
+// Each expected value is written out here; none is derived from the module.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const bundle = await build({
+  absWorkingDir: root,
+  entryPoints: ['src/indexStatus.ts'],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+});
+const { indexStatusView, READINESS_LABEL } = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`
+);
+
+const ok = status => ({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
+  result: { status: 'tool_result', result: { content: [{ type: 'text', text: 'status' }], structuredContent: status, isError: false } } } });
+const published = {
+  version: '1.9.0', health: 'ok', index_state: 'available', publication: { token: 'p-17' },
+  files: 1441, chunks: 20250, indexed_vectors: 20250,
+  semantic_readiness: { state: 'ready', completed_artifacts: 1441, selected_artifacts: 1441 },
+  freshness: { state: 'idle', live_source_verified: false },
+};
+
+test('the index states have the labels the page shows', () => {
+  assert.deepEqual({ ...READINESS_LABEL }, {
+    ready: 'Ready', indexing: 'Indexing', attention: 'Needs attention', failed: 'Failed',
+    starting: 'Service starting', waiting_memory: 'Waiting for memory', unavailable: 'Status unavailable',
+  });
+});
+
+test('a scoped memory wait keeps index facts unobserved and presents the native reason', () => {
+  const message = 'Waiting for memory';
+  const wait = ok({ index_state: 'unknown', files: null, publication: null,
+    index_error: { code: 'memory_budget', stage: 'setup', message, retryable: true } });
+  const view = indexStatusView(wait);
+  assert.deepEqual(view, {
+    readiness: 'waiting_memory', files: null, semanticState: null, semantic: null,
+    reason: null,
+    retryable: true,
+  });
+  assert.equal(READINESS_LABEL[view.readiness], message);
+  assert.equal(indexStatusView(ok(published)).readiness, 'ready');
+});
+
+test('Admin explains the worker startup refusal and offers no automatic retry', () => {
+  const error = { code: 'worker_start_exhausted',
+    message: 'Review the project worker startup log, then use Restart project to retry.',
+    retryable: false, query_submitted: false };
+  const reply = ok({ error });
+  reply.envelope.result.result.isError = true;
+  assert.deepEqual(indexStatusView(reply), {
+    readiness: 'unavailable', reason: 'AIRK stopped using this worker after it failed to respond. Open Service and recovery and check the affected folder.',
+    files: null, semanticState: null, semantic: null, retryable: false,
+  });
+});
+
+test('the previous vector publication exposes its native message and explicit reindex action', () => {
+  const message = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
+  const error = {code: 'vector_engine_reindex_required', collection: 'local', expected_engine: 'candle-cpu',
+    indexed_revision: 'airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476',
+    action: 'reindex', retryable: false, message};
+  const view = indexStatusView(ok({index_state: 'unavailable', index_error: error}));
+  assert.equal(view.reason, message);
+  assert.equal(view.reindexRequired, true);
+  for (const change of [
+    {collection: undefined}, {collection: '../private'}, {expected_engine: 'unknown'}, {action: 'open'},
+    {message: 'Other instruction'}, {retryable: true}, {indexed_revision: 'missing'},
+    {indexed_revision: error.indexed_revision.replace(':4:', ':18446744073709551616:')},
+    {recorded_engine: 'x'.repeat(65)}, {unexpected: true},
+  ]) {
+    assert.notEqual(indexStatusView(ok({index_state: 'unavailable', index_error: {...error, ...change}})).reindexRequired, true);
+  }
+  assert.equal(indexStatusView(ok({index_state: 'unavailable', index_error: {...error, recorded_engine: 'previous'}})).reindexRequired, true);
+  assert.equal(view.retryable, false);
+});
+
+test('a published, idle index with complete semantic coverage is ready', () => {
+  assert.deepEqual(indexStatusView(ok(published)), {
+    readiness: 'ready', reason: null, files: 1441, semanticState: 'ready',
+    semantic: 'Semantic coverage ready · 1,441 of 1,441 selected files · 20,250 vectors', retryable: false,
+  });
+});
+
+test('running source work is indexing and keeps the published counts', () => {
+  const view = indexStatusView(ok({ ...published, files: 1200, indexed_vectors: 900,
+    semantic_readiness: { state: 'partial', completed_artifacts: 900, selected_artifacts: 1200 },
+    freshness: { state: 'running' } }));
+  assert.deepEqual(view, {
+    readiness: 'indexing', files: 1200, semanticState: 'partial',
+    semantic: 'Semantic coverage is partial · 900 of 1,200 selected files · 900 vectors', retryable: true,
+    reason: 'Saved source changes are being indexed. Counts describe the published snapshot.',
+  });
+});
+
+test('a first build with no publication is indexing without a file count', () => {
+  const view = indexStatusView(ok({ version: '1.9.0', health: 'ok', index_state: 'unavailable', publication: null,
+    files: null, chunks: null, semantic_readiness: { state: 'pending' }, freshness: { state: 'pending' } }));
+  assert.equal(view.readiness, 'indexing');
+  assert.equal(view.files, null);
+  assert.equal(view.semanticState, 'pending');
+  assert.equal(view.reason, 'The first publication is not ready yet.');
+});
+
+test('an unreadable index shows a failed status and advice to check again', () => {
+  const view = indexStatusView(ok({ version: '1.9.0', health: 'degraded', index_state: 'unavailable', publication: null,
+    files: null, chunks: null, freshness: { state: 'failed' },
+    index_error: { code: 'index_open_failed', retryable: false, message: 'The published snapshot could not be opened.' } }));
+  assert.equal(view.readiness, 'failed');
+  assert.equal(view.files, null);
+  assert.equal(view.reason, 'AIRK could not open the published index. Check Service and recovery before trying again.');
+  assert.equal(view.retryable, false);
+});
+
+test('a readable index whose latest update failed needs attention', () => {
+  assert.deepEqual(
+    (({ readiness, files, reason }) => ({ readiness, files, reason }))(indexStatusView(ok({ ...published, freshness: { state: 'failed' } }))),
+    { readiness: 'attention', files: 1441, reason: 'The latest source update failed. The published snapshot is still readable.' },
+  );
+  assert.equal(indexStatusView(ok({ ...published, freshness: { state: 'blocked' } })).readiness, 'attention');
+  assert.equal(indexStatusView(ok({ ...published, semantic_readiness: { state: 'failed' } })).reason,
+    'Semantic indexing failed. Text search is still readable.');
+  assert.equal(indexStatusView(ok({ ...published, work: { project_paused: true } })).reason, 'Indexing is paused.');
+});
+
+test('a starting service shows its own message and no counts or semantic state (decision 84)', () => {
+  const starting = { version: '1.9.0', health: 'unknown', index_state: 'unknown', publication: null, files: null, chunks: null,
+    requested_scope: { confirmed: false, selection: {} },
+    index_error: { code: 'service_starting', stage: 'observation', retryable: true,
+      message: 'The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.',
+      warm_up: { uptime_ms: 41000, startup_window_ms: 300000 } } };
+  assert.deepEqual(indexStatusView(ok(starting)), {
+    readiness: 'starting', files: null, semanticState: null, semantic: null, retryable: true,
+    reason: 'AIRK Service is starting. Check index status again shortly.',
+  });
+  // Counts beside a starting status would not describe an observed index.
+  assert.equal(indexStatusView(ok({ ...starting, files: 1441 })).readiness, 'starting');
+});
+
+test('a status that observed no index shows a check-again message', () => {
+  const view = indexStatusView(ok({ version: '1.9.0', health: 'unknown', index_state: 'unknown', publication: null, files: null,
+    chunks: null, index_error: { code: 'status_timeout', stage: 'setup', retryable: true } }));
+  assert.deepEqual(view, { readiness: 'unavailable', files: null, semanticState: null, semantic: null, retryable: true,
+    reason: 'AIRK did not finish checking the index in time. Check index status again.' });
+});
+
+test('refused, lost and malformed replies are unavailable with a reason and never a number', () => {
+  const refused = { kind: 'failed', status: 409, envelope: { schema: 'airk-admin/1', ok: false, operation: 'indexes.status',
+    error: { class: 'refused', code: 'scoped_read_unavailable', retryable: false } } };
+  assert.deepEqual(indexStatusView(refused), { readiness: 'unavailable', files: null, semanticState: null, semantic: null,
+    retryable: false, reason: 'The selected action is unavailable for this folder or permission. Review which folders this connection can access.' });
+  assert.equal(indexStatusView({ kind: 'transport', status: null, message: 'unused' }).reason, 'AIRK Service did not return index status. Check the service, then try again.');
+  assert.equal(indexStatusView({ kind: 'no_session' }).reason, 'Reconnect to AIRK Service to check this index.');
+  const other = { kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
+    result: { status: 'projects', page: { projects: [{ files: 1441 }] } } } };
+  assert.deepEqual(indexStatusView(other), { readiness: 'unavailable', files: null, semanticState: null, semantic: null,
+    retryable: false, reason: 'AIRK Service did not report index status. Check the service, then try again.' });
+});
+
+test('registry busy tells users to wait for current work and then check again', () => {
+  const busy = { kind: 'failed', status: 503, envelope: { schema: 'airk-admin/1', ok: false, operation: 'indexes.status',
+    error: { class: 'unavailable', code: 'registry_busy', retryable: true, retry_after_ms: 100 } } };
+  assert.deepEqual(indexStatusView(busy), { readiness: 'unavailable', files: null, semanticState: null, semantic: null,
+    retryable: true, reason: 'AIRK is already handling other work. Wait for the current work to finish, then try again.' });
+});
+
+test('scoped status timeout points to the selected folders and reports no file count', () => {
+  const toolError = { kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
+    result: { status: 'tool_result', result: { content: [], isError: true,
+      structuredContent: { files: 1441, error: { code: 'scoped_status_timeout', retryable: true } } } } } };
+  assert.deepEqual(indexStatusView(toolError), { readiness: 'unavailable', files: null, semanticState: null, semantic: null,
+    retryable: true, reason: 'AIRK did not finish checking the selected folders in time. Check the folder selection, then try the status read again.' });
+});

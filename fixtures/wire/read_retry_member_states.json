@@ -1,0 +1,10 @@
+{
+  "unobserved": {
+    "index_id": "idx_01010101010101010101010101010101",
+    "state": "unobserved"
+  },
+  "unpublished": {
+    "index_id": "idx_01010101010101010101010101010101",
+    "state": "unpublished"
+  }
+}

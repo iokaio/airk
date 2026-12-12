@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+// build-explorer bundles the implementation in editorWebview/searchProjection.ts.
+import type { WorkbenchOwnerEvent, WorkbenchTurnSnapshot } from '../generated/i2';
+import type { ActivityProjection } from './contracts';
+export function nativeCodeLocation(body: Record<string, unknown>, position: number, pointer: string, lines: {start:number; end:number}):
+    { row: Record<string, unknown>; path: string; role: string } | undefined;
+export function publicationNotice(member: Record<string, unknown>): string | undefined;
+export function workerStartRefusal(error: unknown): string | undefined;
+export function searchCoverageReason(reason: string): string;
+export function searchMemberPacket(member: Record<string, unknown>): Record<string, unknown>;
+export function searchMemberCoverage(member: Record<string, unknown>, packet: Record<string, unknown>, fallback: import('../generated/i3').AgentCoverage): import('../generated/i3').AgentCoverage;
+export function searchMemberSummary(folder: string, member: Record<string, unknown>, packet: Record<string, unknown>,
+    publication: Record<string, unknown> | undefined, options: { state: import('../generated/i3').AgentCoverage; reasons?: readonly string[] }): string;
+export function workbenchName(kind: 'index' | 'project', id: string, name: unknown): string;
+export function codeCoverageReasons(member: unknown, reasons: readonly string[]): readonly string[];
+export interface OwnerTranscript {text:string;through:number;gap:boolean;turn?:WorkbenchTurnSnapshot;permissions:Extract<WorkbenchOwnerEvent,{kind:'permission_request'}>[]}
+export const emptyTranscript: OwnerTranscript;
+export function appendEvent(transcript:OwnerTranscript, event:WorkbenchOwnerEvent): OwnerTranscript;
+export function turnActivityPage(turn:WorkbenchTurnSnapshot, page:unknown):ActivityProjection;
+import type { ProjectDispositionOutcome, ProjectDispositionRequest } from '../generated/i2';
+export const dispositionLabels: Record<Extract<ProjectDispositionRequest['request'], { action: 'save' }>['disposition'], string>;
+export function confirmedDisposition(project: string, request: ProjectDispositionRequest, result: ProjectDispositionOutcome): ProjectDispositionOutcome;
+import type { IndexedRoot, SearchState } from './contracts';
+
+export interface PassageIndex extends IndexedRoot {
+    readonly collection: string;
+    readonly sources: readonly Record<string, unknown>[];
+    readonly open?: true;
+}
+type OutlineReceipt = import('./evidenceReads').EvidenceObservation;
+type ReadOutline = (index: string, projects: readonly string[], path: string, revision: string,
+    retain: (receipt: OutlineReceipt) => void) => Promise<Record<string, unknown>>;
+type OutlineProgress = Pick<SearchState, 'outlineEntries' | 'outlineNotes' | 'titleReads'> & { titles: string[] };
+export type EditorPassageProjection = Pick<SearchState, 'results' | 'coverage' | 'partial' | 'searchLimitNote'> & {
+    loadOutlines(read: ReadOutline, current: () => boolean, publish: (progress: OutlineProgress) => void): Promise<void>;
+};
+export function projectEditorPassages(payload: Record<string, unknown>, indexes: readonly PassageIndex[],
+    query: string, generation: number): EditorPassageProjection;

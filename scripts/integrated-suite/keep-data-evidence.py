@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Compare retained CLI reads and construct the disposable future-format registry."""
+
+import json
+from itertools import islice
+from pathlib import Path
+import sqlite3
+import sys
+
+from importlib import import_module
+
+reads = import_module("compare-reads")
+FUTURE_VERSION = 777077
+
+
+def compare_controls(path):
+    controls = reads.load(path)
+    for before, after in zip(controls["searches"][::2], controls["searches"][1::2], strict=True):
+        left, right = (reads.cli_comparison_copy(reads.body(reads.load(item))) for item in (before, after))
+        differences = list(islice(reads.difference_paths(left, right), 12))
+        if differences:
+            raise ValueError("Search result changed at " + ", ".join(differences))
+    before = reads.cli_comparison_copy(reads.body(controls["before_settings"]))
+    after = reads.cli_comparison_copy(reads.body(controls["after_settings"]))
+    if before != after:
+        raise ValueError("Settings changed across the keep-data transition.")
+
+
+def future_registry(path):
+    """Edit one stopped, harness-owned registry through SQLite's format API."""
+    if path.name != "service-1.4.sqlite3" or not path.is_file():
+        raise ValueError("Expected the disposable service registry.")
+    if any(path.with_name(path.name + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
+        raise ValueError("The disposable registry still has SQLite sidecars.")
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True) as db:
+        original = db.execute("PRAGMA user_version").fetchone()[0]
+        if not 2 <= original <= 13:
+            raise ValueError(f"Fixture did not begin with a supported registry version: {original}.")
+        db.execute(f"PRAGMA user_version = {FUTURE_VERSION}")
+        if db.execute("PRAGMA user_version").fetchone()[0] != FUTURE_VERSION:
+            raise ValueError("Could not set the fixture's future registry format.")
+    return {"original_user_version": original, "fixture_user_version": FUTURE_VERSION}
+
+
+def main():
+    mode, raw_path = sys.argv[1:]
+    path = Path(raw_path)
+    if mode == "compare":
+        compare_controls(path)
+        observation = {"equal": True}
+    elif mode == "future-registry":
+        observation = future_registry(path)
+    else:
+        raise ValueError(f"Unknown operation {mode!r}.")
+    print(json.dumps(observation))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, sqlite3.Error, ValueError) as error:
+        raise SystemExit(str(error)) from None

@@ -16,6 +16,73 @@ const CONTROL_WORKERS: u32 = 2;
 const MAX_QUEUED_REQUESTS: u64 = 16;
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(5);
 
+struct VerificationCancellation(Option<Arc<AtomicBool>>);
+impl Drop for VerificationCancellation {
+    fn drop(&mut self) {
+        if let Some(cancelled) = &self.0 {
+            cancelled.store(true, Ordering::Release);
+        }
+    }
+}
+
+/// Selection is the last pre-handler boundary. A refusal here has performed no
+/// handler, source verification, response rendering or logical usage accounting.
+pub(crate) async fn select_read_snapshot(
+    kernel: &airk_kernel::Kernel,
+    permit: Arc<OwnedSemaphorePermit>,
+    context: Option<&crate::read_attempt::ReadAttemptContext>,
+) -> anyhow::Result<airk_kernel::Kernel> {
+    loop {
+        if let Some(context) = context {
+            context.require_live()?;
+        }
+        let selected = kernel.clone();
+        let member = context
+            .and_then(|attempt| attempt.member_capture())
+            .cloned();
+        let hold = permit.clone();
+        let lifetime_guard = context.and_then(|context| context.lifetime_guard());
+        let result = tokio::task::spawn_blocking(move || {
+            let _hold = hold;
+            let _lifetime_guard = lifetime_guard;
+            selected.scoped_read_fingerprint()?;
+            let selected = selected.refresh_service_snapshot()?;
+            if let Some(member) = member {
+                member.bind(&selected)
+            } else {
+                Ok(selected)
+            }
+        })
+        .await?;
+        match result {
+            Err(error)
+                if error.is::<airk_kernel::retrieval_retry::SelectionReadAdmissionContention>() =>
+            {
+                let Some(context) = context else {
+                    return Err(error);
+                };
+                if context.uses_remote_admission() {
+                    context.mark_selection_refused();
+                    return Err(error);
+                }
+                if !context.wait_for_selection_admission().await {
+                    return Err(error);
+                }
+                // Revalidate the original authority, rather than obtaining a new
+                // grant or replacing the request's revision after waiting.
+                kernel.scoped_read_fingerprint()?;
+            }
+            Ok(selected) => {
+                if let Some(context) = context {
+                    context.require_live()?;
+                }
+                return Ok(selected);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Admission(Arc<State>);
 
@@ -46,6 +113,21 @@ impl Default for Admission {
 }
 
 impl Admission {
+    pub(crate) async fn admit_read(
+        &self,
+        control: bool,
+        context: Option<&crate::read_attempt::ReadAttemptContext>,
+    ) -> Result<OwnedSemaphorePermit, CallToolResult> {
+        let Some(context) = context else {
+            return self.admit(control).await;
+        };
+        tokio::select! {
+            biased;
+            _ = context.cancellation().cancelled() => Err(error("native read canceled before handler admission")),
+            _ = tokio::time::sleep_until(tokio::time::Instant::from_std(context.deadline())) => Err(error("native read allowance expired before handler admission")),
+            result = self.admit(control) => result,
+        }
+    }
     pub(crate) fn for_kernel(kernel: &airk_kernel::Kernel) -> Self {
         if !kernel.is_service_collection() {
             return Self::default();
@@ -84,12 +166,12 @@ impl Admission {
         }
         if self.0.closing.load(Ordering::Acquire) {
             self.0.rejected.fetch_add(1, Ordering::Relaxed);
-            return Err(error("AIRK server is closing"));
+            return Err(admission_error(false));
         }
         let queued = self
             .0
             .queued
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < MAX_QUEUED_REQUESTS).then_some(n + 1)
             });
         if queued.is_ok() {
@@ -104,9 +186,7 @@ impl Admission {
             }
         }
         self.0.rejected.fetch_add(1, Ordering::Relaxed);
-        Err(error(
-            "AIRK request queue is full or timed out; retry after outstanding requests complete",
-        ))
+        Err(admission_error(true))
     }
 
     pub(crate) fn status(&self) -> serde_json::Value {
@@ -123,8 +203,12 @@ impl Admission {
         })
     }
 
-    pub(crate) async fn shutdown(&self) {
+    pub(crate) fn close(&self) {
         self.0.closing.store(true, Ordering::Release);
+    }
+
+    pub(crate) async fn shutdown(&self) {
+        self.close();
         // Accepted work owns permits even if its transport future was cancelled.
         // No blocking request is detached from shutdown accounting.
         let _evidence = self
@@ -153,7 +237,23 @@ impl Drop for Queued<'_> {
 }
 
 fn error(message: &str) -> CallToolResult {
-    CallToolResult::error(vec![ContentBlock::text(message)])
+    CallToolResult::error(vec![ContentBlock::text(
+        serde_json::json!({"error":{
+            "code":"read_failed","message":message,"retryable":false
+        }})
+        .to_string(),
+    )])
+}
+fn admission_error(busy: bool) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(serde_json::json!({"error":{
+        "code":if busy {"direct_query_admission"} else {"request_draining"},
+        "reason":if busy {"busy"} else {"draining"},
+        "message":if busy {"AIRK request queue is full or timed out; retry after outstanding requests complete"}
+            else {"AIRK server is closing"},
+        "query_submitted":false,"retryable":busy,
+        "retry_after_ms":if busy {Some(25)} else {None},
+        "fresh_brokerage_required":!busy
+    }}).to_string())])
 }
 
 impl AirkServer {
@@ -192,31 +292,122 @@ impl AirkServer {
         T: Serialize + Send + 'static,
         F: FnOnce(airk_kernel::Kernel) -> anyhow::Result<T> + Send + 'static,
     {
+        self.execute_verified_policy(
+            operation,
+            options,
+            allow_diagnostics,
+            airk_core::verification::VerificationControls::off(),
+            false,
+            work,
+        )
+        .await
+    }
+
+    pub(crate) async fn execute_verified_response<T, F>(
+        &self,
+        operation: UsageOperation,
+        options: crate::response::ResponseArgs,
+        verification: airk_core::verification::VerificationControls,
+        work: F,
+    ) -> CallToolResult
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce(airk_kernel::Kernel) -> anyhow::Result<T> + Send + 'static,
+    {
+        self.execute_verified_policy(operation, options, true, verification, false, work)
+            .await
+    }
+
+    pub(crate) async fn execute_verification_aware<T, F>(
+        &self,
+        operation: UsageOperation,
+        options: crate::response::ResponseArgs,
+        track: bool,
+        work: F,
+    ) -> CallToolResult
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce(airk_kernel::Kernel) -> anyhow::Result<T> + Send + 'static,
+    {
+        self.execute_verified_policy(
+            operation,
+            options,
+            true,
+            airk_core::verification::VerificationControls::off(),
+            track,
+            work,
+        )
+        .await
+    }
+
+    async fn execute_verified_policy<T, F>(
+        &self,
+        operation: UsageOperation,
+        options: crate::response::ResponseArgs,
+        allow_diagnostics: bool,
+        verification: airk_core::verification::VerificationControls,
+        track_verification: bool,
+        work: F,
+    ) -> CallToolResult
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce(airk_kernel::Kernel) -> anyhow::Result<T> + Send + 'static,
+    {
+        let verification = match verification.resolve() {
+            Ok(budget) => budget,
+            Err(error) => return crate::response::scoped_error_result(&self.kernel, &error),
+        };
         if self.plan_read {
             // This runs on the outer parse's blocking worker, under its permit.
             // Reuse the exact handlers without recursive transport/admission or usage entries.
+            if let Some(context) = &self.read_attempt {
+                context.mark_handler_started();
+            }
             let span = self.kernel.usage_span(operation, self.client);
             return crate::render(
                 &self.kernel,
                 (span, false),
                 work(self.kernel.clone()),
                 &self.responses,
-                crate::response::ResponseMode::Full,
+                (
+                    crate::response::ResponseMode::Full,
+                    options.reply_detail,
+                    verification,
+                    self.read_attempt.as_ref().map(|context| context.deadline()),
+                ),
                 true,
                 operation,
             );
         }
+        let cancelled = (verification.is_some() || track_verification)
+            .then(|| Arc::new(AtomicBool::new(false)));
+        let _cancellation = VerificationCancellation(cancelled.clone());
+        let verification_cancel = self.read_attempt.as_ref().and_then(|context| {
+            cancelled
+                .as_ref()
+                .map(|flag| (context.cancellation().clone(), flag.clone()))
+        });
         let responses = self.responses.clone();
+        let read_deadline = self.read_attempt.as_ref().map(|context| context.deadline());
+        let lifetime_guard = self
+            .read_attempt
+            .as_ref()
+            .and_then(|context| context.lifetime_guard());
         let mode = options.response_mode.unwrap_or(self.response_mode);
         let control = matches!(
             operation,
             UsageOperation::Status | UsageOperation::Capabilities
         );
-        let permit = match self.admission.admit(control).await {
+        let permit = match self
+            .admission
+            .admit_read(control, self.read_attempt.as_ref())
+            .await
+        {
             Ok(permit) => permit,
-            Err(result) => return result,
+            Err(result) => return crate::response::with_scope(&self.kernel, result),
         };
         let kernel = self.kernel.clone();
+        let permit = Arc::new(permit);
         let client = self.client;
         let diagnostics = if allow_diagnostics && matches!(operation, UsageOperation::Status) {
             Some((
@@ -226,34 +417,82 @@ impl AirkServer {
         } else {
             None
         };
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            let kernel = match kernel.refresh_service_snapshot() {
-                Ok(kernel) => kernel,
-                Err(failure) => {
+        let mut kernel = match select_read_snapshot(
+            &kernel,
+            permit.clone(),
+            self.read_attempt.as_ref(),
+        )
+        .await
+        {
+            Ok(kernel) => kernel,
+            Err(failure) => {
+                return tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    let _lifetime_guard = lifetime_guard;
                     // Contention is a safe-to-repeat read refusal, including for
                     // diagnostics with runtime context; it is not readiness evidence.
-                    if airk_kernel::retrieval_retry::read_retry_hint(&failure).is_some() {
-                        return crate::response::error_result(&failure);
+                    if airk_kernel::retrieval_retry::read_retry_hint(&failure).is_some()
+                        || failure.is::<crate::read_attempt::ReadAttemptClosed>() {
+                        return crate::response::scoped_error_result(&kernel,&failure);
                     }
                     if let Some((runtime, work)) = diagnostics && (runtime.is_some() || work.is_some()) {
                         let status = crate::unavailable_status(&kernel, runtime, work, "AIRK collection selection is busy or unavailable; retry against the current revision");
                         let span = kernel.usage_span(operation, client);
-                        return crate::render(&kernel, (span, true), Ok(status), &responses, mode, true, operation);
+                        return crate::render(&kernel, (span, true), Ok(status), &responses, (mode,options.reply_detail,verification,read_deadline), true, operation);
                     }
                     // Other selection failures retain the path-free generic reply.
-                    return error("AIRK collection selection is busy or unavailable; retry against the current revision");
-                },
-            };
+                    crate::response::with_scope(&kernel,error("AIRK collection selection is busy or unavailable; retry against the current revision"))
+                    }).await.unwrap_or_else(|_| crate::response::with_scope(&self.kernel,error("retrieval worker failed")));
+            }
+        };
+        if let Some(context) = &self.read_attempt {
+            context.mark_handler_started();
+        }
+        let member_capture = self
+            .read_attempt
+            .as_ref()
+            .and_then(|attempt| attempt.member_capture().cloned());
+        let mut execution = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let _lifetime_guard = lifetime_guard;
+            if let Some(cancelled) = cancelled {
+                kernel = kernel.with_verification_cancellation(cancelled);
+            }
             let span = kernel.usage_span(operation, client);
             let result =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(kernel.clone())))
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("retrieval worker failed")));
             // Serialization and all optional usage I/O stay off the protocol executor.
-            crate::render(&kernel, (span, true), result, &responses, mode, options.include_status || control, operation)
+            let rendered = crate::render(
+                &kernel,
+                (span, true),
+                result,
+                &responses,
+                (mode, options.reply_detail, verification, read_deadline),
+                options.include_status || control,
+                operation,
+            );
+            if let Some(capture) = member_capture {
+                capture.observe(&kernel, &rendered);
+            }
+            rendered
+        });
+        let completed = match verification_cancel {
+            Some((cancel, flag)) => tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    flag.store(true, Ordering::Release);
+                    // Cancellation does not release accepted blocking work's
+                    // permit; retain it until the worker actually completes.
+                    execution.await
+                }
+                completed = &mut execution => completed,
+            },
+            None => execution.await,
+        };
+        completed.unwrap_or_else(|_| {
+            crate::response::with_scope(&self.kernel, error("retrieval worker failed"))
         })
-        .await
-        .unwrap_or_else(|_| error("retrieval worker failed"))
     }
 }
 
@@ -438,4 +677,27 @@ mod tests {
         assert_eq!(admission.status()["queued_requests"], 0);
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn admission_rejections_are_typed_and_generic_errors_never_authorize_replay() {
+    for busy in [false, true] {
+        let reply = admission_error(busy);
+        let body: serde_json::Value =
+            serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(body["error"]["query_submitted"], false);
+        assert_eq!(body["error"]["retryable"], busy);
+        assert_eq!(body["error"]["fresh_brokerage_required"], !busy);
+        if busy {
+            assert_eq!(body["error"]["retry_after_ms"], 25);
+        } else {
+            assert_eq!(body["error"]["code"], "request_draining");
+        }
+    }
+    let reply = error("selection_busy");
+    let body: serde_json::Value =
+        serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
+    assert_eq!(body["error"]["code"], "read_failed");
+    assert_eq!(body["error"]["retryable"], false);
 }

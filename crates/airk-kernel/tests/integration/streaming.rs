@@ -43,25 +43,29 @@ fn catalogs_are_compact_sources_deduplicate_and_file_reads_are_lazy() -> Result<
             .values()
             .all(|a| a.chunks.is_empty() && a.facts.is_empty() && a.retained.is_some())
     );
-    assert_eq!(fs::read_dir(directory.join("objects/sources"))?.count(), 2);
-    assert!(!serde_json::to_string(&catalog.snapshot)?.contains("retained_source_marker"));
-    assert!(
-        store
-            .load_retained_bounded(&catalog.snapshot.artifacts["a.rs"], 16)
-            .is_err()
-    );
+    assert!(!directory.join("objects/sources").exists());
+    let db = rusqlite::Connection::open_with_flags(
+        directory.join("index.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
     assert_eq!(
-        store.read_retained_source(&catalog.snapshot.artifacts["a.rs"])?,
-        text.as_bytes()
+        db.query_row("SELECT count(*) FROM payloads", [], |row| row
+            .get::<_, u32>(0))?,
+        2
     );
-    // Corruption of an unrelated object proves per-file reads do not deserialize
-    // the entire retained corpus. The requested object still fails closed.
-    let bad = &catalog.snapshot.artifacts["c.rs"]
-        .retained
-        .as_ref()
-        .unwrap()
-        .object;
-    fs::write(directory.join("objects/artifacts").join(bad), b"corrupt")?;
+    assert!(!serde_json::to_string(&catalog.snapshot)?.contains("retained_source_marker"));
+    assert_eq!(kernel.read_file("a.rs", 1, 1, 4096)?.hits[0].text, text);
+    let bounded = kernel.read_file("a.rs", 1, 1, 16)?;
+    assert_eq!(bounded.hits[0].text, &text[..16]);
+    assert!(bounded.truncated);
+    // Damage an unrelated payload while leaving its file record intact.
+    assert_eq!(
+        db.execute(
+            "UPDATE payloads SET body=x'00' WHERE digest=(SELECT payload FROM files WHERE path=?1)",
+            ["c.rs"],
+        )?,
+        1
+    );
     assert!(
         kernel.read_file("a.rs", 1, 1, 4096)?.hits[0]
             .text
@@ -89,15 +93,26 @@ fn quota_failure_preserves_published_evidence_and_orphans_are_reclaimed() -> Res
     kernel.index()?;
     let generation = kernel.status()?.generation;
     let quota = Quota::open(data.path())?;
+    let orphan = data
+        .path()
+        .join("collections-1.2/default/objects/models")
+        .join("f".repeat(64));
+    fs::create_dir_all(orphan.parent().unwrap())?;
+    fs::write(&orphan, b"abandoned model fixture")?;
     let before = quota.status()?;
     let mut policy = QuotaPolicy::default();
-    let collection_limit = before.collections["default"].used_bytes + 131_072;
+    let existing = &before.collections["default"];
+    let collection_limit = existing.used_bytes + existing.reserved_bytes;
     policy
         .collections
         .insert("default".into(), collection_limit);
     quota.configure(policy)?;
     fs::write(root.path().join("a.rs"), "fn unpublished_fact() {}\n")?;
-    assert!(kernel.index().is_err());
+    let error = kernel.index().unwrap_err();
+    assert_eq!(
+        airk_kernel::diagnostics::indexing_failure_code(&error).as_deref(),
+        Some("index_capture_reservation_failed")
+    );
     assert_eq!(kernel.status()?.generation, generation);
     assert!(
         kernel.read_file("a.rs", 1, 1, 4096)?.hits[0]
@@ -114,7 +129,8 @@ fn quota_failure_preserves_published_evidence_and_orphans_are_reclaimed() -> Res
     let after = quota.status()?;
     assert!(after.active_reservations >= before.active_reservations);
     assert!(after.collections["default"].used_bytes <= collection_limit);
-    kernel.maintain_current()?;
+    assert_eq!(kernel.maintain_current()?.removed_files, 1);
+    assert!(!orphan.exists());
     quota.configure(QuotaPolicy::default())?;
     kernel.index()?;
     assert!(kernel.status()?.generation > generation);
@@ -130,12 +146,14 @@ fn obsolete_unbound_json_snapshot_is_rejected_without_source_changes() -> Result
     let (legacy, _) = airk_ingest::scan(root.path(), data.path(), &previous)?;
     let directory = data.path().join("collections-1.2/default");
     fs::create_dir_all(&directory)?;
-    fs::write(
-        directory.join("snapshot.json"),
-        serde_json::to_vec(&legacy)?,
-    )?;
-    assert!(Kernel::open(root.path(), Some(data.path().into())).is_err());
-    assert!(directory.join("snapshot.json").exists());
+    assert!(legacy.artifacts.contains_key("a.rs"));
+    let legacy_bytes = serde_json::to_vec(&legacy)?;
+    let snapshot = directory.join("snapshot.json");
+    fs::write(&snapshot, &legacy_bytes)?;
+    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+    assert!(kernel.read_file("a.rs", 1, 1, 4096).is_err());
+    assert!(!directory.join("index.sqlite3").exists());
+    assert_eq!(fs::read(snapshot)?, legacy_bytes);
     assert_eq!(
         fs::read_to_string(root.path().join("a.rs"))?,
         "fn migrated_fact() {}\n"

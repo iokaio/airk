@@ -1,0 +1,741 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Static checks of installers/windows/airk-service.iss that ISCC would otherwise
+report only during a full local build."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+import uuid
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "installers/windows/airk-service.iss"
+
+
+def code_comment_problems(text):
+    """Brace comments in [Code] end at the first `}`; an inner `{` (such as a
+    `{tmp}` constant) ends the comment early and the rest parses as code."""
+    start = text.index("[Code]")
+    line = text.count("\n", 0, start) + 1
+    problems = []
+    index, quoted = start, False
+    while index < len(text):
+        char = text[index]
+        if char == "\n":
+            line += 1
+            quoted = False
+        elif char == "'":
+            quoted = not quoted
+        elif not quoted and text.startswith("//", index):
+            index = text.index("\n", index) - 1
+        elif not quoted and char == "{":
+            end = text.index("}", index)
+            if "{" in text[index + 1:end]:
+                problems.append(line)
+            line += text.count("\n", index, end)
+            index = end
+        index += 1
+    return problems
+
+
+class ServiceInstallerSource(unittest.TestCase):
+    def test_registry_roster_is_owned_by_native_setup_on_both_uninstall_choices(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        removal = text[text.index("procedure CurUninstallStepChanged"):]
+        self.assertIn("if Purge then Deletion := 'purge' else Deletion := 'keep';", removal)
+        self.assertLess(removal.index("WriteOperation('uninstall'"), removal.index("RunSetup(Image, Operation, '')"))
+        self.assertIn("RunSetup(Image, Backup, '--finish-inno-removal')", removal)
+        for name in ("service-1.4.sqlite3", "service-1.4.sqlite3-wal", "service-1.4.sqlite3-shm"):
+            self.assertNotIn(name, text)
+        self.assertNotIn("DelTree(", removal)
+
+    def test_alias_selection_is_native_owned_and_recovery_does_not_reselect(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("--probe-cli-alias ", text)
+        self.assertIn("\\cli-alias-probe.txt", text)
+        self.assertIn("AliasArguments := AliasFlags;", text)
+        self.assertIn("'--prepare' + AliasArguments", text)
+        recovery=text[text.index("if RecoveryOperation <> '' then begin",text.index("function PrepareToInstall")):]
+        recovery=recovery[:recovery.index("Exit;")]
+        self.assertIn("'--prepare'",recovery)
+        self.assertNotIn("AliasFlags",recovery)
+        for flag in ("/CLIALIAS", "/NOCLIALIAS", "/AUTOCLIALIAS", "/SKIPPATHALIASCHECK"):
+            self.assertIn("Pos('"+flag,text[text.index("procedure LoadRecovery"):text.index("function ShouldSkipPage")])
+        self.assertIn("AliasOriginalPath := GetEnv('PATH')",text)
+        self.assertNotIn("DestDir: \"{app}\\bin\"; DestName: \"rk.cmd",text)
+
+    def test_silent_path_alias_opt_out_flows_to_the_original_native_operation(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        parse = text[text.index("function SkipAliasPathRequested"):text.index("procedure InitializeWizard")]
+        self.assertIn("Uppercase(ParamStr(I))", parse)
+        self.assertIn("if Arg = '/SKIPPATHALIASCHECK' then Result := True", parse)
+        self.assertIn("Pos('/SKIPPATHALIASCHECK=', Arg)", parse)
+
+        wizard = text[text.index("procedure InitializeWizard"):text.index("procedure RegisterPreviousData")]
+        self.assertIn("SkipPathAliasCheck := SkipAliasPathRequested;", wizard)
+        self.assertIn("if not SkipPathAliasCheck then AliasOriginalPath", wizard)
+        self.assertIn("Use /SKIPPATHALIASCHECK by itself", wizard)
+
+        writer = text[text.index("function WriteOperation"):text.index("function ReadText")]
+        self.assertIn("if ((Kind = 'install') or (Kind = 'upgrade') or (Kind = 'repair')) and SkipPathAliasCheck then", writer)
+        self.assertIn('AliasPathOption := \',"skip_path_alias_check":true\';', writer)
+        self.assertRegex(writer, r'delete_indexes[^\n]+DeleteIndexes[^\n]+AliasPathOption')
+        self.assertIn("SaveStringToFile(Result, Utf8Encode(Text), False)", writer)
+        self.assertIn("operation-request.json', Utf8Encode(Text), False)", writer)
+
+        flags = text[text.index("function AliasFlags"):text.index("function ProbeAlias")]
+        self.assertLess(flags.index("if SkipPathAliasCheck then"), flags.index("if WizardSilent then"))
+        self.assertIn("Result := '';\n    Exit;", flags)
+        self.assertIn("(WizardSilent or SkipPathAliasCheck or (PlacementKind <> 'install')) and (PageID = AliasPage.ID)", text)
+        self.assertLess(text.index("if SkipPathAliasCheck or (Trim"),
+                        text.index("Text := ProbeAlias(AliasFlags);"))
+        prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        self.assertLess(prepare.index("if not LoadPlan"), prepare.index("AliasArguments := AliasFlags;"))
+        self.assertIn("AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);", prepare)
+        self.assertIn("SetupOperation, '--prepare' + AliasArguments", prepare)
+
+    def test_uninstall_removes_each_clients_hooks_and_logs_refusals(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        start = text.index("procedure MaintainClientHookEntries")
+        maintenance = text[start:text.index("\nend;", text.index("procedure MaintainHookEntries", start))]
+        self.assertIn("'agents hooks ' + Action + ' --client ' + Client", maintenance)
+        self.assertIn("Log('airk ' + Args + ' could not start')", maintenance)
+        self.assertIn("else if Code <> 0 then\n    Log('airk ' + Args", maintenance)
+        self.assertEqual(
+            re.findall(r"MaintainClientHookEntries\(Action, '([^']+)'\);", maintenance),
+            ["claude", "codex", "copilot"],
+        )
+        self.assertIn("MaintainHookEntries('remove');", text)
+        self.assertNotIn("MaintainHookEntries('repair');", text)
+
+    def test_uninstall_choice_defaults_to_keep_and_precedes_native_setup(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        chooser = text[text.index("function ChooseUninstallData"):text.index("procedure CurUninstallStepChanged")]
+        self.assertIn("Keep my indexes and settings (recommended)", chooser)
+        self.assertIn("Remove everything", chooser)
+        self.assertIn("KeepChoice.Checked := True;", chooser)
+        self.assertIn("CancelButton.ModalResult := mrCancel;", chooser)
+        self.assertIn("Purge := Result and PurgeChoice.Checked;", chooser)
+        uninstall = text[text.index("procedure CurUninstallStepChanged"):]
+        create = uninstall.index("Operation := WriteOperation('uninstall'")
+        for guard in ("Purge := UninstallFlag('/PURGE')",
+                      "if Purge <> UninstallFlag('/ACKNOWLEDGE-RESET')",
+                      "if not ChooseUninstallData(Purge) then Abort;"):
+            self.assertLess(uninstall.index(guard), create)
+        self.assertIn("if Purge then Deletion := 'purge' else Deletion := 'keep';", uninstall)
+        self.assertIn("'{#AirkInventorySHA}', Deletion, Purge, False, False);", uninstall)
+        flags = text[text.index("function UninstallFlag"):text.index("function ChooseUninstallData")]
+        self.assertIn("if Result or (CompareText(Arg, Name + '=1') <> 0) then", flags)
+
+    def test_fresh_setup_waits_for_windows_registration_cleanup(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("Result := RegKeyExists(HKCU, AppKey);", text)
+        plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
+        self.assertIn("if (PredecessorResetToken <> '') and (PlacementKind <> 'install') then", plan)
+        self.assertIn("if (PredecessorResetToken = '') and not PlacementRegistrationAllowed then begin", plan)
+        start = text.index("function PrepareToInstall")
+        prepare = text[start:text.index("\nend;", start)]
+        ordinary = prepare.index("if not (FreshInstall and (PredecessorResetToken <> '')) and not PlacementRegistrationAllowed")
+        reset = prepare.index("if (PredecessorResetToken <> '') and OriginalUninstallRegistrationPresent")
+        self.assertLess(ordinary, prepare.index("WriteOperation(PlacementKind"))
+        self.assertLess(prepare.index("'--retire-predecessor'"), reset)
+        self.assertLess(reset, prepare.index("'--prepare' + AliasArguments"))
+        start = text.index("function PlacementRegistrationAllowed")
+        registration = text[start:text.index("\nend;", start)]
+        self.assertIn("if PlacementKind = 'install' then begin", registration)
+        self.assertIn("Result := not OriginalUninstallRegistrationPresent;", registration)
+        self.assertIn("'Inno Setup: App Path', RegisteredProgram", registration)
+        self.assertIn("ExpandConstant('{app}')", registration)
+
+    def test_predecessor_reset_discloses_gui_choice_and_requires_exact_silent_consent(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
+        self.assertIn(r"PredecessorResetToken := ReadText(ExtractFileDir(Operation) + '\predecessor-reset.txt');", plan)
+        self.assertIn("NeedsAcknowledgement := (PredecessorResetToken <> '')", plan)
+        wizard = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
+        self.assertIn("Result := LoadPlan(Text);", wizard)
+        self.assertIn("AcknowledgeBox.Checked := False;", wizard)
+        self.assertIn("AcknowledgeBox.Visible := NeedsAcknowledgement;", wizard)
+        self.assertIn("WizardForm.NextButton.Enabled := (not NeedsAcknowledgement) or AcknowledgeBox.Checked;", text)
+        acknowledgement = text[text.index("function Acknowledged"):text.index("function PrepareToInstall")]
+        self.assertIn("ExpandConstant('{param:ACKNOWLEDGE-RESET|0}') = '1'", acknowledgement)
+        self.assertIn("Result := (not NeedsAcknowledgement) or AcknowledgeBox.Checked;", acknowledgement)
+        prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        consent = prepare.index("if NeedsAcknowledgement and not Acknowledged")
+        retirement = prepare.index("'--retire-predecessor'")
+        self.assertLess(prepare.index("if not LoadPlan(Text)"), consent)
+        self.assertLess(consent, retirement)
+        self.assertIn("predecessor_acknowledgement_required:", prepare)
+        self.assertIn("FreshInstall and Acknowledged, FreshInstall, True", prepare)
+        self.assertIn("if FreshInstall and (PredecessorResetToken <> '') then begin", prepare)
+        self.assertLess(retirement, prepare.index("AcquireWrapperLease", retirement))
+        self.assertLess(retirement, prepare.index("'--prepare' + AliasArguments"))
+        self.assertIn("SetupFailure(SetupOperation);\n        Exit;", prepare)
+
+    def test_live_predecessor_plan_refusal_reaches_gui_and_silent_setup(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
+        self.assertRegex(plan, r"'--plan'\) <> 0 then\s+RaiseException\(SetupFailure\(Operation\)\);")
+        gui = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
+        self.assertLess(gui.index("Result := LoadPlan(Text);"), gui.index("DisclosureMemo.Text := Text;"))
+        self.assertRegex(gui, r"except\s+MsgBox\(GetExceptionMessage, mbError, MB_OK\);\s+Result := False;")
+        silent = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        self.assertLess(silent.index("if not LoadPlan(Text)"), silent.index("if NeedsAcknowledgement and not Acknowledged"))
+        self.assertRegex(silent, r"except\s+Result := GetExceptionMessage;")
+
+    def test_both_modes_show_the_native_refusal_and_uninstall_requires_native_cleanup(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        plan = text[text.index("function LoadPlan"):text.index("{ ---------- User PATH")]
+        self.assertIn(r"Text := ReadText(ExtractFileDir(Operation) + '\plan.txt');", plan)
+        gui = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
+        self.assertRegex(gui, r"if not Result then begin\s+MsgBox\(Text")
+        silent = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        self.assertRegex(silent, r"if not LoadPlan\(Text\) then begin\s+Result := Text;")
+        uninstall = text[text.index("procedure CurUninstallStepChanged"):]
+        cleanup = uninstall.index("if RunSetup(Image, Backup, '--finish-inno-removal') <> 0 then")
+        failure = uninstall.index("RaiseException('AIRK Service program cleanup did not complete.", cleanup)
+        self.assertLess(failure, uninstall.index("native-complete-wrapper-removal-pending"))
+        self.assertLess(uninstall.index("Abort;", uninstall.index("except", failure)),
+                        uninstall.index("if CurUninstallStep = usDone"))
+        self.assertNotIn("usPostUninstall", uninstall)
+        self.assertIn('Name: "{app}"; Flags: uninsalwaysuninstall', text)
+
+    def test_silent_upgrade_and_repair_use_the_native_plan_with_keep(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        plan = text[text.index("function LoadPlan"):text.index("{ ---------- User PATH")]
+        for kind in ("upgrade", "repair"):
+            self.assertIn(f"""Pos('"kind":"{kind}"', Json) > 0 then PlacementKind := '{kind}'""", plan)
+        self.assertLess(plan.index("if not Result then Exit"), plan.index("PlacementKind := 'upgrade'"))
+        prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        self.assertLess(prepare.index("if not LoadPlan(Text)"), prepare.index("WriteOperation(PlacementKind"))
+        self.assertIn("if NeedsAcknowledgement and not Acknowledged then", prepare)
+        self.assertIn("SetupOperation := WriteOperation(PlacementKind, InstallLocations, '{#AirkInventorySHA}', 'keep',\n"
+                      "      FreshInstall and Acknowledged, FreshInstall, True);", prepare)
+        self.assertLess(prepare.index("AcquireWrapperLease", prepare.index("WriteOperation(PlacementKind")),
+                        prepare.index("SetupOperation, '--prepare' + AliasArguments"))
+
+    def test_silent_setup_leaves_interactive_plan_dialogs_to_interactive_runs(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        start = text.index("function NextButtonClick")
+        page = text[start:text.index("\nend;", start)]
+        self.assertLess(page.index("if WizardSilent then Exit;"), page.index("MsgBox("))
+        start = text.index("function PrepareToInstall")
+        prepare = text[start:text.index("\nend;", start)]
+        self.assertRegex(prepare, r"if WizardSilent then begin\s+if not LoadPlan\(Text\)")
+
+    def test_leftovers_use_a_scrollable_summary_and_reachable_ok(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        start = text.index("function ShowSetupNotice")
+        dialog = text[start:text.index("\nend;", start)]
+        self.assertIn("Form.BorderStyle := bsSizeable;", dialog)
+        self.assertIn("Form.CenterOnShow := False;", dialog)
+        self.assertIn("GetNoticeBounds(Info.Work, Form.Width, Form.Height", dialog)
+        self.assertIn("Form.SetBounds(Left, Top, Width, Height);", dialog)
+        self.assertIn("Memo.ReadOnly := True;", dialog)
+        self.assertIn("Memo.ScrollBars := ssVertical;", dialog)
+        self.assertIn("Memo.Text := Copy(Notice, 1, SetupNoticeTextLimit);", dialog)
+        self.assertIn("OKButton.Anchors := [akRight, akBottom];", dialog)
+        self.assertIn("OKButton.ModalResult := mrOk;", dialog)
+        self.assertIn("ReportButton.Anchors := [akLeft, akBottom];", dialog)
+        self.assertIn("ReportButton.OnClick := @OpenLeftoverReport;", dialog)
+        self.assertNotIn("MsgBox(", dialog)
+        start = text.index("procedure ShowSetupLeftovers")
+        caller = text[start:text.index("\nend;", start)]
+        self.assertIn(r"SummaryPath := Folder + '\leftovers-summary.txt';", caller)
+        self.assertIn(r"ReportPath := Folder + '\leftovers.txt';", caller)
+        self.assertIn("Summary := ReadSetupNotice(SummaryPath);", caller)
+        self.assertIn("The AIRK leftover summary is unavailable.", caller)
+        start = text.index("procedure CurStepChanged")
+        post_install = text[start:text.index("\nend;", start)]
+        self.assertRegex(post_install, r"if not WizardSilent then begin\s+try\s+ShowSetupLeftovers\(SetupOperation\);")
+        self.assertNotIn("MsgBox(FinalizationError", post_install)
+
+    def test_unix_wrappers_display_the_native_summary_on_completion(self):
+        for path in ("installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"):
+            with self.subTest(path=path):
+                text = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn('cat "$1/leftovers-summary.txt" >&2', text)
+                self.assertIn('if [ "$2" = true ] && [ ! -t 1 ]; then cat "$work/setup.out"; fi', text)
+                self.assertIn('show_completion "$folder" "$completion_required"', text)
+                self.assertIn('show_completion "${resume%/*}" "$completion_required"', text)
+
+    def test_no_line_starts_with_a_preprocessor_hash_except_directives(self):
+        # ISPP reads any line whose first non-blank character is `#` as a
+        # directive, so a Pascal character code (#13#10) cannot start a line.
+        text = SCRIPT.read_text(encoding="utf-8")
+        bad = [number for number, line in enumerate(text.splitlines(), 1)
+               if re.match(r"\s*#[0-9$]", line)]
+        self.assertEqual(bad, [])
+
+    def test_code_brace_comments_do_not_contain_braces(self):
+        self.assertEqual(code_comment_problems(SCRIPT.read_text(encoding="utf-8")), [])
+
+    def test_setup_operations_and_image_live_in_the_owner_private_folder(self):
+        # {tmp} inherits the user's Temp ACL, which can grant other accounts
+        # access (a sandbox group did); setup refuses such an operation file.
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("Folder := SetupPrivateFolder + '\\airk-setup-' + Id;", text)
+        self.assertIn("Result := SetupPrivateFolder + '\\airk-setup.exe';", text)
+        self.assertNotIn("ExpandConstant('{tmp}\\airk-setup-'", text)
+        restrict = re.search(r"icacls\.exe'\), '\"' \+ Folder \+\s+'\" /inheritance:r /grant:r ", text)
+        self.assertIsNotNone(restrict)
+        self.assertIn("or (Code <> 0) then", text)
+        self.assertIn("RestrictToUser(PrivateFolder);", text)
+
+    def test_default_locations_use_a_new_private_root(self):
+        # Separate from the pre-split %LOCALAPPDATA%\AIRK root and created
+        # private, so inherited grants to other accounts do not apply.
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("DefaultDirName={localappdata}\\AIRK Service\\program\n", text)
+        self.assertIn("DefaultRootName = 'AIRK Service';", text)
+        self.assertIn("GetPreviousData('DataRoot', DefaultRoot)", text)
+        self.assertIn("GetPreviousData('CacheRoot', DefaultRoot)", text)
+        self.assertNotIn("{localappdata}\\AIRK')", text)
+        start = text.index("procedure PrepareDefaultRoot;")
+        body = text[start:text.index("\nend;", start)]
+        self.assertIn("RestrictToUser(DefaultRoot);", body)
+
+    def test_an_old_extension_blocks_the_data_page_and_is_warned_about(self):
+        # Setup's plan reports a running pre-split extension as a blocker;
+        # the data page must not advance past it, and the page says to update
+        # the extension or close VS Code first: an up-to-date extension releases
+        # AIRK during setup (replacement notice, 1.8.30); an older one does not.
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("(Pos('\"location_problems\":[]', Json) > 0) and (Pos('\"blockers\":[]', Json) > 0)", text)
+        self.assertIn("update the AIRK extension to {#AirkVersion} or later first, or close ' +\n    'VS Code.", text)
+
+    def test_the_checks_catch_the_defects_they_name(self):
+        self.assertEqual(code_comment_problems("[Code]\n{ below {tmp} and }\nbegin end;\n"), [2])
+        self.assertEqual(code_comment_problems("[Code]\nx := '{'; { fine }\n// {a{b}\n"), [])
+
+
+
+VISIBLE_FIXTURE = r"""
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+class VisibleFixture {
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")]
+    static extern bool QueryInformationJobObject(IntPtr job, int informationClass, out uint flags,
+                                                  uint size, out uint returned);
+
+    static uint JobUiRestrictions() {
+        uint flags, returned;
+        if (!QueryInformationJobObject(IntPtr.Zero, 4, out flags, sizeof(uint), out returned))
+            throw new Exception("cannot observe fixture job UI restrictions");
+        return flags;
+    }
+    [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint id);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern bool GetUserObjectInformationW(IntPtr handle, int index, StringBuilder name,
+                                                 int capacity, out int needed);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern IntPtr CreateWindowExW(uint extra, string kind, string title, uint style,
+                                        int x, int y, int width, int height, IntPtr parent,
+                                        IntPtr menu, IntPtr instance, IntPtr parameter);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y,
+                                                               int width, int height, uint flags);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr window);
+
+    static string Desktop() {
+        var name = new StringBuilder(256);
+        int needed;
+        if (!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), 2, name, 512, out needed))
+            throw new Exception("cannot observe the fixture desktop");
+        return name.ToString();
+    }
+
+    static int Main(string[] args) {
+        try { return Dispatch(args); }
+        catch (Exception error) { Console.Error.WriteLine(error.Message); return 90; }
+    }
+
+    static int Dispatch(string[] args) {
+        if (args[0] == "--hold") {
+            using (var stop = EventWaitHandle.OpenExisting(args[1]))
+            using (var ready = EventWaitHandle.OpenExisting(args[1] + "-ready")) {
+                File.WriteAllText(args[2], Desktop());
+                ready.Set();
+                return stop.WaitOne(30000) ? 0 : 92;
+            }
+        }
+        if (args[0] == "--observe") {
+            try {
+                using (var process = Process.GetProcessById(Int32.Parse(args[1]))) {
+                    return process.StartTime.ToFileTimeUtc().ToString() != args[2] || process.WaitForExit(500)
+                        ? 0 : 93;
+                }
+            } catch (ArgumentException) { return 0; }
+        }
+        if (args[0] == "--release") {
+            try {
+                using (var stop = EventWaitHandle.OpenExisting(args[1])) { stop.Set(); }
+            } catch (WaitHandleCannotBeOpenedException) { }
+            return 0;
+        }
+
+        string report = Array.Find(args, value => value.StartsWith("/LOG=")).Substring(5);
+        string[] probes = Directory.GetFiles(Path.GetDirectoryName(report), "AirkInstallerFixture-*.txt");
+        string desktop = Desktop();
+        // A mistaken launch on the input desktop must never display the test window.
+        if (probes.Length != 1 || !desktop.StartsWith("AirkInstallerFixture-") ||
+            File.ReadAllText(probes[0]) != desktop)
+            return 94;
+        IntPtr window = CreateWindowExW(0, "Static", "AIRK isolation test", 0x10CF0000,
+                                       0, 0, 100, 80, IntPtr.Zero, IntPtr.Zero,
+                                       IntPtr.Zero, IntPtr.Zero);
+        if (window == IntPtr.Zero) return 95;
+        try {
+            // The launcher starts hidden. Explicitly show without activating,
+            // and only after the thread proves the private desktop above.
+            if (!SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, 0x57)) return 97;
+            string stopName = @"Local\" + Path.GetFileNameWithoutExtension(report);
+            string childDesktop = report + ".child";
+            var info = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,
+                       "--hold \"" + stopName + "\" \"" + childDesktop + "\"");
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            using (var stop = new EventWaitHandle(false, EventResetMode.ManualReset, stopName))
+            using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, stopName + "-ready"))
+            using (var child = Process.Start(info)) {
+                if (!ready.WaitOne(5000)) { stop.Set(); return 96; }
+                var evidence = new {
+                    desktop, childDesktop = File.ReadAllText(childDesktop),
+                    visible = IsWindowVisible(window), switches = args,
+                    uiRestrictions = JobUiRestrictions(),
+                    pid = child.Id, started = child.StartTime.ToFileTimeUtc().ToString(),
+                    stopName,
+                };
+                File.WriteAllText(report, new JavaScriptSerializer().Serialize(evidence));
+                return 0;
+            }
+        } finally {
+            DestroyWindow(window);
+        }
+    }
+}
+"""
+
+
+class WindowsInstallerFixtureIsolation(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location(
+            "scripts._windows_installer_fixture", ROOT / "scripts/check-windows-installer-wrapper.py"
+        )
+        cls.harness = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.harness)
+
+    @unittest.skipUnless(sys.platform == "win32" and os.environ.get("AIRK_TEST_ISCC"),
+                         "requires the pinned Windows fixture compiler")
+    def test_notice_geometry_and_text_limits_in_compiled_pascal(self):
+        iscc = Path(os.environ["AIRK_TEST_ISCC"]).resolve(strict=True)
+        self.harness.inno_setup.compiler_identity(iscc)
+        text = SCRIPT.read_text(encoding="utf-8")
+        limits = "\n".join(line for line in text.splitlines() if re.match(r"  SetupNotice\w+Limit =", line))
+        types = text[text.index("  TNoticeRect = record"):text.index("  TNoticeMonitorInfo = record")]
+        helpers = text[text.index("function ReadSetupNotice"):text.index("procedure OpenLeftoverReport")]
+        with tempfile.TemporaryDirectory() as directory, self.harness.private_desktop() as desktop:
+            root = Path(directory)
+            script = root / "notice-probe.iss"
+            report = root / "result.txt"
+            (root / "valid.txt").write_bytes("folder é\n".encode())
+            (root / "oversized.txt").write_bytes(b"x" * 16385)
+            (root / "wide.txt").write_bytes(b"x" * 8193)
+            (root / "wrap.txt").write_bytes(b"\n" * 4097)
+            script.write_text(f"""
+[Setup]
+AppName=AIRK inert notice probe
+AppVersion=1
+CreateAppDir=no
+Uninstallable=no
+CreateUninstallRegKey=no
+PrivilegesRequired=lowest
+OutputDir={root}
+OutputBaseFilename=notice-probe
+[Code]
+const
+{limits}
+type
+{types}
+{helpers}
+function InitializeSetup: Boolean;
+var
+  Work: TNoticeRect;
+  Dpi, Left, Top, Width, Height: Integer;
+begin
+  Result := False;
+  Work.Left := -1920;
+  Work.Top := 48;
+  Work.Right := -80;
+  Work.Bottom := 1040;
+  for Dpi := 4 to 7 do begin
+    GetNoticeBounds(Work, 480 * Dpi div 4 + 32, 300 * Dpi div 4 + 64,
+      Left, Top, Width, Height);
+    if (Left < Work.Left) or (Top < Work.Top) or (Left + Width > Work.Right) or
+      (Top + Height > Work.Bottom) or (Width < 300 * Dpi div 4 + 32) or
+      (Height < 140 * Dpi div 4 + 64) then Exit;
+  end;
+  GetNoticeBounds(Work, 5000, 5000, Left, Top, Width, Height);
+  if (Left <> -1920) or (Top <> 48) or (Width <> 1840) or (Height <> 992) then Exit;
+
+  if ReadSetupNotice('{root}\\valid.txt') <> 'folder é' + #13#10 then Exit;
+  if ReadSetupNotice('{root}\\oversized.txt') <> '' then Exit;
+  if ReadSetupNotice('{root}\\wide.txt') <> '' then Exit;
+  if ReadSetupNotice('{root}\\wrap.txt') <> '' then Exit;
+  if ReadSetupNotice('{root}\\missing.txt') <> '' then Exit;
+  SaveStringToFile('{report}', 'passed', False);
+end;
+""", encoding="utf-8-sig")
+            compiled = subprocess.run([iscc, "/Qp", script], capture_output=True, timeout=60)
+            self.assertEqual(compiled.returncode, 0, (compiled.stdout + compiled.stderr).decode(errors="replace"))
+            image = root / "notice-probe.exe"
+            environment = {**os.environ, "TEMP": str(root), "TMP": str(root)}
+            command = self.harness.fixture_command(root, image, [])
+            result = self.harness.run_on_desktop(command, desktop, root, 20, environment)
+            self.assertNotEqual(result.returncode, 0, "probe should stop before setup")
+            self.assertTrue(report.is_file(), "compiled geometry or text check failed")
+            self.assertEqual(report.read_text(encoding="utf-8"), "passed")
+
+    def test_fresh_and_recovery_launches_require_silent_flags_and_refuse_ambient_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            scenario = parent / "fixture"
+            scenario.mkdir()
+            image = scenario / "fixture.exe"
+            command = self.harness.fixture_command(scenario, image, [f"/DIR={scenario / 'program'}"])
+            self.assertEqual(command[1:4], ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+            outside = parent / "fixture-other" / "AIRK Service"
+            for option in self.harness.PATH_ARGUMENTS:
+                with self.subTest(option=option), mock.patch.object(Path, "lstat") as observe:
+                    with self.assertRaisesRegex(ValueError, "outside its own root"):
+                        self.harness.fixture_command(scenario, image, [f"/{option}={outside}"])
+                    observe.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "unexpected"):
+                self.harness.fixture_command(scenario, image, ["--silent"])
+            with self.assertRaisesRegex(ValueError, "outside its own root"):
+                self.harness.fixture_command(scenario, outside / "fixture.exe", [])
+
+    def test_compiled_source_has_no_ambient_registry_or_default_location(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scenario = Path(directory)
+            source = self.harness.isolate_source(SCRIPT.read_text(encoding="utf-8"), scenario, "uninstall-resume")
+            self.assertIn("CreateUninstallRegKey=no", source)
+            self.assertIn("UsePreviousAppDir=no", source)
+            self.assertIn("ChangesEnvironment=no", source)
+            self.assertIn("DefaultDirName=" + str(scenario / "private"), source)
+            program_path = scenario / "private/fixture-uninstall-app-path"
+            self.assertIn(f"RegisteredProgram := ReadText('{program_path}');", source)
+            self.assertIn("Result := (RegisteredProgram <> '') and", source)
+            self.assertIn("CompareText(RemoveBackslashUnlessRoot(RegisteredProgram)", source)
+            self.assertNotRegex(source, r"\b(?:HKCU|HKLM|GetPreviousData|SetPreviousData)\b")
+            self.assertNotIn("1A421FBD-1C33-47AD-9770-AE490F2737CF", source)
+            self.assertNotIn("{localappdata}", source.lower())
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop")
+    def test_noninstaller_child_inherits_the_private_desktop(self):
+        command = [sys.executable, "-B", "-c", self.harness.DESKTOP_PROBE]
+        options = {"creationflags": subprocess.CREATE_NO_WINDOW, "text": True, "timeout": 10}
+        before = subprocess.check_output(command, **options).strip()
+        with tempfile.TemporaryDirectory() as directory, self.harness.private_desktop() as private:
+            root = Path(directory)
+            observed = root / "desktop.txt"
+            self.assertNotEqual(before, private)
+            environment = {**os.environ, "TEMP": str(root), "TMP": str(root)}
+            child = self.harness.run_on_desktop([*command, observed], private, root, 10, environment)
+            self.assertEqual(child.returncode, 0)
+            self.assertEqual(observed.read_text(encoding="utf-8"), private)
+        self.assertEqual(subprocess.check_output(command, **options).strip(), before)
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows job")
+    def test_private_job_waits_for_child_cleanup_after_outer_exit(self):
+        grandchild = """
+import ctypes
+from ctypes import wintypes
+from pathlib import Path
+import sys
+
+api = ctypes.WinDLL("kernel32")
+api.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+api.OpenProcess.restype = wintypes.HANDLE
+api.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+api.WaitForSingleObject.restype = wintypes.DWORD
+parent = api.OpenProcess(0x00100000, False, int(sys.argv[1]))
+if not parent:
+    raise RuntimeError("cannot observe the exact parent exit")
+print("ready", flush=True)
+if api.WaitForSingleObject(parent, 5000) != 0:
+    raise RuntimeError("parent did not exit")
+Path(sys.argv[2]).write_text("finalized", encoding="utf-8")
+"""
+        parent = """
+import os
+import subprocess
+import sys
+
+child = subprocess.Popen(
+    [sys.executable, "-B", "-c", sys.argv[1], str(os.getpid()), sys.argv[2]], stdout=subprocess.PIPE
+)
+if child.stdout.readline().strip() != b"ready":
+    raise RuntimeError("cleanup child did not start")
+"""
+        with tempfile.TemporaryDirectory() as directory, self.harness.private_desktop() as desktop:
+            root = Path(directory)
+            result_file = root / "cleanup-complete"
+            result = self.harness.run_on_desktop(
+                [sys.executable, "-B", "-c", parent, grandchild, result_file], desktop, root, 10,
+            )
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result_file.read_text(encoding="utf-8"), "finalized")
+
+    def compile_visible_fixture(self, root):
+        source = root / "visible-stub.cs"
+        image = root / "visible-stub.exe"
+        source.write_text(VISIBLE_FIXTURE, encoding="utf-8")
+        result = subprocess.run(
+            [self.harness.CSC, "/nologo", "/r:System.Web.Extensions.dll",
+             "/target:exe", f"/out:{image}", source],
+            capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout.decode(errors="replace"))
+        return image
+
+    def assert_job_closes_visible_fixture(self, root, image):
+        report = root / ("AirkIsolation-" + uuid.uuid4().hex + ".json")
+        run_on_desktop = self.harness.run_on_desktop
+
+        def short_fixture_deadline(command, desktop, cwd, timeout, environment=None):
+            return run_on_desktop(command, desktop, cwd, 6 if command[0] == image else timeout, environment)
+
+        def control(*args):
+            # These two stub modes observe or signal the exact disposable
+            # child. They have no UI path and never launch another process.
+            return subprocess.run(
+                [image, *args], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=10,
+            )
+
+        evidence = None
+        try:
+            with mock.patch.object(self.harness, "run_on_desktop", side_effect=short_fixture_deadline):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    self.harness.run_installer(root, image, f"/LOG={report}")
+            evidence = json.loads(report.read_bytes())
+            desktop, = root.glob("AirkInstallerFixture-*.txt")
+            self.assertEqual(evidence["desktop"], desktop.read_text(encoding="utf-8"))
+            self.assertEqual(evidence["childDesktop"], evidence["desktop"])
+            self.assertTrue(evidence["visible"])
+            self.assertEqual(evidence["uiRestrictions"], 0xE9, "fixture job UI restrictions differ")
+            self.assertEqual(evidence["switches"][:3], ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+            self.assertEqual(
+                control("--observe", str(evidence["pid"]), evidence["started"]).returncode,
+                0, "fixture grandchild survived job close",
+            )
+        finally:
+            if evidence is not None:
+                self.assertEqual(control("--release", evidence["stopName"]).returncode, 0)
+                self.assertEqual(control("--observe", str(evidence["pid"]), evidence["started"]).returncode, 0)
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop and job")
+    def test_launcher_keeps_the_visible_stub_private_and_kills_the_grandchild(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assert_job_closes_visible_fixture(root, self.compile_visible_fixture(root))
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop and job")
+    def test_launcher_control_detects_missing_kill_on_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = self.compile_visible_fixture(root)
+            with mock.patch.object(self.harness, "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE", 0):
+                with self.assertRaisesRegex(AssertionError, "fixture grandchild survived job close"):
+                    self.assert_job_closes_visible_fixture(root, image)
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop and job")
+    def test_launcher_control_detects_missing_job_ui_restrictions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = self.compile_visible_fixture(root)
+            with mock.patch.object(self.harness, "JOB_OBJECT_UI_RESTRICTIONS", 0):
+                with self.assertRaisesRegex(AssertionError, "fixture job UI restrictions differ"):
+                    self.assert_job_closes_visible_fixture(root, image)
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop")
+    def test_launcher_control_refuses_when_private_desktop_is_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = self.compile_visible_fixture(root)
+            run_on_desktop = self.harness.run_on_desktop
+
+            def remove_private_desktop(command, desktop, cwd, timeout, environment=None):
+                # Only the harmless name probe may see the input desktop.
+                self.assertNotEqual(command[0], image, "launcher admitted the fixture on the input desktop")
+                return run_on_desktop(command, None, cwd, timeout, environment)
+
+            with mock.patch.object(self.harness, "run_on_desktop", side_effect=remove_private_desktop):
+                with self.assertRaisesRegex(RuntimeError, "did not enter the private fixture desktop"):
+                    self.harness.run_installer(root, image, f"/LOG={root / 'unexpected.json'}")
+            self.assertFalse((root / "unexpected.json").exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "requires the Windows fixture compiler")
+    def test_inert_probe_cannot_detect_a_predecessor_in_another_scenario(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            scenario = parent / "fixture"
+            private = scenario / "private"
+            outside = parent / "fixture-other"
+            data = scenario / "data"
+            for path in (private, outside, data):
+                path.mkdir(parents=True)
+            (outside / "old-index").write_text("predecessor index", encoding="utf-8")
+            source = private / "probe.cs"
+            image = private / "probe.exe"
+            stub = self.harness.STUB
+            for key, value in {
+                "SCENARIO_ROOT": json.dumps(str(scenario)), "FIXTURE_ROOT": json.dumps(str(private)),
+                "MARK_PLACED": "false", "FINAL_EXIT": "0", "SEAL_EXIT": "0", "MUTEX_NAME": "inert",
+            }.items():
+                stub = stub.replace(key, value)
+            source.write_text(stub, encoding="utf-8")
+            compiler = subprocess.run(
+                [self.harness.CSC, "/nologo", "/r:System.Web.Extensions.dll",
+                 "/target:exe", f"/out:{image}", source],
+                capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30,
+            )
+            self.assertEqual(compiler.returncode, 0, compiler.stdout.decode(errors="replace"))
+            request = private / "operation.json"
+            locations = {role: str(scenario / role) for role in ("program", "data", "state", "cache", "logs")}
+
+            def probe():
+                request.write_text(json.dumps({"operation_id": "fixture", "locations": locations}), encoding="utf-8")
+                return subprocess.run(
+                    [image, "__airk_role", "setup", "--operation", request, "--plan"],
+                    capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=10,
+                )
+
+            locations["data"] = str(outside)
+            self.assertNotEqual(probe().returncode, 0)
+            self.assertFalse((private / "plan.json").exists())
+            locations["data"] = str(data)
+            self.assertEqual(probe().returncode, 0)
+            self.assertEqual(json.loads((private / "plan.json").read_bytes())["blockers"], [])
+            (data / "old-index").write_text("predecessor index", encoding="utf-8")
+            self.assertEqual(probe().returncode, 0)
+            self.assertRegex(json.loads((private / "plan.json").read_bytes())["blockers"][0],
+                             "^clean_break_uninstall_required:")
+
+
+if __name__ == "__main__":
+    unittest.main()

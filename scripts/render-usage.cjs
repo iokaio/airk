@@ -9,7 +9,7 @@ const { renderSidebar, sidebarControlGroups } = require('../packages/vscode/out/
 process.env.TZ = 'UTC';
 
 const root = path.resolve(__dirname, '..');
-const output = path.join(root, 'docs/ui/images');
+const output = path.join(root, 'docs/history/campaigns/sidebar-1.1/images');
 const browserPath = process.env.AIRK_BROWSER || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const start = Date.parse('2026-09-19T00:00:00Z');
@@ -105,7 +105,7 @@ async function main() {
     await fs.mkdir(output, { recursive: true });
     await fs.mkdir(path.join(root, 'artifacts'), { recursive: true });
     const scratch = await fs.mkdtemp(path.join(root, 'artifacts/usage-render-'));
-    const browser = spawn(browserPath, ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    const browser = spawn(browserPath, ['--headless', '--no-first-run', '--no-default-browser-check',
         '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${path.join(scratch, 'profile')}`, 'about:blank'],
         { windowsHide: true, stdio: 'ignore' });
     let socket, startError;

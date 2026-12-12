@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Closed I3 event, page bootstrap and renewal contract shapes.
+use airk_core::{
+    identity::Incarnation,
+    service_events::workbench::{
+        WorkbenchEventScope, WorkbenchEventSnapshot, WorkbenchNativeEvent,
+    },
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::{AdminCode, EventStreamRequest, schema};
+
+/// The legacy shape and its stream contract stay separate.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum AdminEventStreamRequest {
+    Management(EventStreamRequest),
+    Workbench(WorkbenchEventStreamRequest),
+}
+
+pub fn decode_event_stream_request(body: &[u8]) -> Result<AdminEventStreamRequest, AdminCode> {
+    serde_json::from_slice(body).map_err(|_| AdminCode::AdminMalformedRequest)
+}
+
+/// This wrapper is mutually exclusive with the legacy top-level cursor request.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchEventStreamRequest {
+    pub workbench: WorkbenchEventSubscription,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum WorkbenchEventSubscription {
+    Resume(WorkbenchEventResume),
+    Start(WorkbenchEventStart),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchEventResume {
+    pub scope: WorkbenchEventScope,
+    #[schemars(schema_with = "schema::incarnation")]
+    pub cursor: Incarnation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchEventStart {
+    pub scope: WorkbenchEventScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_at: Option<WorkbenchReplayStart>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkbenchReplayStart {
+    Retained,
+    Current,
+}
+
+#[derive(Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WorkbenchStreamLine {
+    Event {
+        #[schemars(schema_with = "schema::incarnation")]
+        cursor: Incarnation,
+        event: WorkbenchNativeEvent,
+    },
+    Checkpoint {
+        #[schemars(schema_with = "schema::incarnation")]
+        cursor: Incarnation,
+        snapshot: WorkbenchEventSnapshot,
+    },
+    Resync {
+        reason: WorkbenchStreamResync,
+    },
+    Closing {},
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkbenchStreamResync {
+    Overflow,
+    CursorUnavailable,
+    NativeGap,
+    ScopeEnded,
+    OwnerEnded,
+    SessionExpired,
+    SessionEnded,
+    ServiceRestarted,
+}
+
+#[cfg(test)]
+mod cases;

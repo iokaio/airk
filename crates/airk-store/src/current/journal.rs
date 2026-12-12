@@ -29,7 +29,6 @@ use std::{
     path::Path,
 };
 
-#[path = "journal_lexical.rs"]
 mod fts;
 
 // Generic graph-journal primitives also accept opaque manifests in storage
@@ -226,18 +225,29 @@ impl CapturedInput {
             .as_ref()
             .context("captured extraction reference missing")?;
         retained.object.parse::<Sha256Digest>()?;
-        let profile = retained
-            .profile
-            .as_ref()
-            .context("captured extraction profile missing")?;
-        profile.identity()?;
-        ensure!(
-            profile.chunk_version == 3
-                && retained.raw_source
-                && retained.object_bytes <= airk_core::extraction::MAX_PAYLOAD_BYTES
-                && artifact.bytes <= airk_core::extraction::MAX_SOURCE_BYTES,
-            "captured input exceeds supported extraction bounds"
-        );
+        if let Some(origin) = &retained.legacy_origin {
+            origin.validate()?;
+            ensure!(
+                origin.original_path == artifact.path
+                    && origin.source_available == retained.raw_source
+                    && origin.profile_available == retained.profile.is_some()
+                    && retained.object_bytes <= airk_core::extraction::MAX_PAYLOAD_BYTES,
+                "captured saved legacy evidence binding differs"
+            );
+        } else {
+            let profile = retained
+                .profile
+                .as_ref()
+                .context("captured extraction profile missing")?;
+            profile.identity()?;
+            ensure!(
+                profile.chunk_version == 3
+                    && retained.raw_source
+                    && retained.object_bytes <= airk_core::extraction::MAX_PAYLOAD_BYTES
+                    && artifact.bytes <= airk_core::extraction::MAX_SOURCE_BYTES,
+                "captured input exceeds supported extraction bounds"
+            );
+        }
         let bytes = serde_json::to_vec(self)?;
         ensure!(
             bytes.len() <= MAX_INPUT_METADATA_BYTES,
@@ -250,6 +260,30 @@ impl CapturedInput {
     }
     fn verify_owned(&self, store: &FileStore) -> Result<(Artifact, usize)> {
         self.bytes()?;
+        if self
+            .artifact
+            .retained
+            .as_ref()
+            .is_some_and(|retained| retained.legacy_origin.is_some())
+        {
+            let mut artifact = store.load_legacy_saved_artifact(&self.artifact)?;
+            if self
+                .artifact
+                .retained
+                .as_ref()
+                .is_some_and(|retained| retained.raw_source)
+            {
+                store.verify_retained_source_deep(&self.artifact)?;
+            }
+            let lines = artifact
+                .chunks
+                .iter()
+                .map(|chunk| chunk.end_line)
+                .max()
+                .unwrap_or(0);
+            artifact.retained = self.artifact.retained.clone();
+            return Ok((artifact, lines));
+        }
         let artifact = store.load_projection_artifact(&self.artifact)?;
         let profile = artifact
             .retained
@@ -689,7 +723,144 @@ struct ComponentChanges<'a> {
     fts: Option<&'a fts::Updates>,
 }
 
+fn require_absent_current(directory: &crate::store_fs::SetupDirectory) -> Result<()> {
+    require_absent_current_payload(directory)?;
+    require_absent_native_entries(directory, &[database::OWNER_FILE])
+}
+fn require_absent_current_payload(directory: &crate::store_fs::SetupDirectory) -> Result<()> {
+    require_absent_legacy_payload(directory)?;
+    for name in directory.entries()? {
+        let name = name?;
+        ensure!(
+            !name.to_str().is_some_and(crate::index::is_index_file),
+            "plain index payload remains; dispose of it before funding settlement"
+        );
+    }
+    Ok(())
+}
+fn require_absent_legacy_payload(directory: &crate::store_fs::SetupDirectory) -> Result<()> {
+    require_absent_native_entries(
+        directory,
+        &[
+            "current.sqlite3",
+            "current.sqlite3-journal",
+            "current.sqlite3-wal",
+            "current.sqlite3-shm",
+            BOOTSTRAP_FILE,
+        ],
+    )
+}
+fn require_absent_native_entries(
+    directory: &crate::store_fs::SetupDirectory,
+    names: &[&str],
+) -> Result<()> {
+    for name in names {
+        match directory.open_entry(std::ffi::OsStr::new(name)) {
+            Ok(_) => anyhow::bail!(
+                "current state exists; recover its native journal before funding settlement"
+            ),
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => {}
+            Err(error) => return Err(error).context("cannot prove current state absent"),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn no_current_proof_refuses_every_partial_native_journal_entry() -> Result<()> {
+    use crate::store_fs::SetupDirectory;
+    let temporary = tempfile::tempdir()?;
+    let path = temporary.path().canonicalize()?;
+    let pinned = SetupDirectory::open_canonical(&path)?;
+    require_absent_current(&pinned)?;
+    for name in [
+        "current.sqlite3",
+        "current.sqlite3-journal",
+        "current.sqlite3-wal",
+        "current.sqlite3-shm",
+        crate::index::DATABASE_FILE,
+        "index.sqlite3-wal",
+        "vectors-1.f32",
+        database::OWNER_FILE,
+        BOOTSTRAP_FILE,
+    ] {
+        fs::write(path.join(name), b"partial initialization")?;
+        assert!(require_absent_current(&pinned).is_err());
+        fs::remove_file(path.join(name))?;
+    }
+    fs::create_dir(path.join("current.sqlite3"))?;
+    assert!(require_absent_current(&pinned).is_err());
+    Ok(())
+}
+
 impl FileStore {
+    pub(crate) fn prepare_extraction_contract(
+        &self,
+        context: &crate::service::collection::retention_barrier::RetentionOwnerContext<'_>,
+        pin: crate::store_fs::SetupDirectory,
+    ) -> Result<PreparedExtractionContract> {
+        let owning_store = context.owning_store;
+        let writer = context.writer;
+        let quota = context.quota;
+        let logical = context.logical;
+        let root = context.root;
+        let collection = context.collection;
+        let contract = context.contract;
+        crate::maintenance::check_writer(owning_store, writer, quota)?;
+        let gate = Gate::exclusive_pinned_slot(owning_store, writer, self, logical)?;
+        let expected = match pin.open_file(
+            std::ffi::OsStr::new(database::OWNER_FILE),
+            crate::store_fs::SetupFileMode::Read,
+        ) {
+            Ok(file) => Some(file),
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        let mut prepared = PreparedExtractionContract {
+            directory: self.directory().to_path_buf(),
+            pin,
+            _gate: gate,
+            expected,
+            temporary: None,
+            _reservation: None,
+            had_current: false,
+        };
+        if let Some(expected) = prepared.expected.as_mut() {
+            let bytes = database::extraction_contract_bytes(
+                self.directory(),
+                expected,
+                root,
+                collection,
+                contract,
+            )?;
+            let reservation = quota.reserve(collection, 2 * 65_536)?;
+            reservation.charge(bytes.len() as u64)?;
+            prepared.temporary = Some(
+                crate::service::collection::retention_barrier::PreparedMarker::new(
+                    &reservation,
+                    &bytes,
+                )?,
+            );
+            prepared._reservation = Some(reservation);
+            prepared.had_current = true;
+        } else {
+            require_absent_current(&prepared.pin)?;
+            require_absent_native_entries(&prepared.pin, &["current-runtime-bootstrap.json"])?;
+        }
+        writer.invalidate_census_before_mutation()?;
+        Ok(prepared)
+    }
+
     pub fn current_write<'a>(
         &self,
         writer: &'a WriterLock,
@@ -1205,6 +1376,7 @@ impl CurrentWriter<'_> {
         let planned_root = {
             let mut plan = map::MapPlan::new(self.connection()?, &self.scope, base.artifact_root)?;
             let mut collection = super::collection::CollectionPlan::load(&plan, &self.scope, None)?;
+            collection.require_supported_retention(&self.store, &self.scope)?;
             collection.update(
                 previous.as_ref().map(|input| &input.artifact),
                 input.map(|input| &input.artifact),
@@ -1251,6 +1423,7 @@ impl CurrentWriter<'_> {
         let mut plan = map::MapPlan::new(self.connection()?, &self.scope, base.artifact_root)?;
         let collection =
             super::collection::CollectionPlan::load(&plan, &self.scope, Some(configuration))?;
+        collection.require_supported_retention(&self.store, &self.scope)?;
         let mut changes = collection
             .finish(&mut plan, &self.scope)?
             .into_iter()
@@ -1549,6 +1722,7 @@ impl CurrentWriter<'_> {
         fts_updates: Option<&fts::Updates>,
         optional: &[super::native_projection::PreparedNativeProjection],
     ) -> Result<PendingTransaction> {
+        let _stage = airk_core::stage_timing::scope("journal.inner");
         let changes = update.artifacts;
         let vector_inputs = update.vector_inputs;
         let occurrences = update.occurrences;
@@ -1632,6 +1806,7 @@ impl CurrentWriter<'_> {
         // change metadata below mutates the plan even when no artifacts exist.
         let mut collection =
             super::collection::CollectionPlan::load(&plan, &self.scope, update.configuration)?;
+        collection.require_supported_retention(&self.store, &self.scope)?;
         let recent_observation = super::recent_events::observe(
             &self.store,
             &self.scope,
@@ -1658,6 +1833,7 @@ impl CurrentWriter<'_> {
                     ArtifactChange::Delete(_) => true,
                 }),
         );
+        let catalog_stage = airk_core::stage_timing::scope("journal.inner.catalog");
         for change in changes {
             let key = map::key(
                 &self.scope,
@@ -1704,16 +1880,20 @@ impl CurrentWriter<'_> {
             };
             plan.put(key, value.as_deref())?;
         }
+        drop(catalog_stage);
         map_changes.extend(postings.finish(&mut plan, &self.scope)?);
         map_changes.extend(collection.finish(&mut plan, &self.scope)?);
-        map_changes.extend(super::metadata::prepare(
-            &self.store,
-            &self.scope,
-            &mut plan,
-            changes,
-            metadata,
-            target.sequence,
-        )?);
+        {
+            let _stage = airk_core::stage_timing::scope("journal.inner.metadata");
+            map_changes.extend(super::metadata::prepare(
+                &self.store,
+                &self.scope,
+                &mut plan,
+                changes,
+                metadata,
+                target.sequence,
+            )?);
+        }
         map_changes.extend(super::resources::prepare(
             &self.store,
             &self.scope,
@@ -1725,6 +1905,7 @@ impl CurrentWriter<'_> {
             .map(|item| item.pointer.embedding_key)
             .collect::<BTreeSet<_>>();
         {
+            let _stage = airk_core::stage_timing::scope("journal.inner.vector_map");
             let mut context = vector_map::VectorPlanContext {
                 plan: &mut plan,
                 connection: self.connection()?,
@@ -1746,7 +1927,7 @@ impl CurrentWriter<'_> {
                 occurrences,
             )?);
         }
-        // Imported accelerators select one exact authoritative component. Any
+        // Imported projections select one exact authoritative component. Any
         // source change without a new producer snapshot invalidates them.
         ensure!(
             !resources
@@ -1848,7 +2029,7 @@ impl CurrentWriter<'_> {
                     .context("current capacity overflow")?,
             )?;
         }
-        // Optional references use already admitted SQL slack. Acceleration may
+        // Optional references use already admitted SQL slack. Optional references may
         // not force otherwise unnecessary database growth.
         let optional_count = optional.len() + usize::from(imported.is_some());
         let optional_growth = (optional_count as u64)
@@ -1856,6 +2037,7 @@ impl CurrentWriter<'_> {
             .and_then(|extra| needed.checked_add(extra))
             .context("projection map bound overflow")?;
         if optional_count > 0 && optional_growth <= self.capacity {
+            let _stage = airk_core::stage_timing::scope("journal.inner.optional");
             ensure!(
                 optional.is_empty() || optional.len() == metadata.len(),
                 "optional metadata batch mismatch"
@@ -2118,6 +2300,7 @@ impl CurrentWriter<'_> {
         model: Option<ModelObjectSet>,
         changes: ComponentChanges<'_>,
     ) -> Result<PendingTransaction> {
+        let _stage = airk_core::stage_timing::scope("journal.components");
         let (phase, head) = state(self.connection()?, &self.scope)?;
         ensure!(
             phase == TransactionPhase::Ready
@@ -2176,7 +2359,10 @@ impl CurrentWriter<'_> {
         };
         crate::capacity::require_growth(self.quota.root(), allowance)?;
         let transaction = connection.transaction()?;
-        let staged_graph = graph::stage(&transaction, graph_delta, id)?;
+        let staged_graph = {
+            let _stage = airk_core::stage_timing::scope("journal.components.graph_stage");
+            graph::stage(&transaction, graph_delta, id)?
+        };
         ensure!(
             staged_graph == graph_descriptor,
             "sealed graph descriptor changed during capture"
@@ -2185,13 +2371,17 @@ impl CurrentWriter<'_> {
         inputs.visit(&mut |input| {
             let bytes = input.bytes()?;
             digest.add(input, &bytes)?;
-            input.verify(&self.store)?;
+            {
+                let _stage = airk_core::stage_timing::scope("journal.components.verify_input");
+                input.verify(&self.store)?;
+            }
             transaction.execute(
                 "INSERT OR ROLLBACK INTO current_pending_inputs(path,metadata) VALUES(?1,?2)",
                 params![input.artifact.path, bytes],
             )?;
             Ok(())
         })?;
+        let replay_stage = airk_core::stage_timing::scope("journal.components.map_replay");
         let mut map_digest = MapDigest::new();
         let mut map_plan = map::MapPlan::new(&transaction, &self.scope, head.artifact_root)?;
         for change in changes.map {
@@ -2206,6 +2396,7 @@ impl CurrentWriter<'_> {
             map_plan.root()? == target.artifact_root,
             "planned current map root differs from captured target"
         );
+        drop(replay_stage);
         if let Some(bytes) = changes.lexical_manifest {
             transaction.execute(
                 "INSERT OR ROLLBACK INTO current_pending_lexical(id,content) VALUES(1,?1)",
@@ -2213,6 +2404,7 @@ impl CurrentWriter<'_> {
             )?;
         }
         if let Some(updates) = changes.fts {
+            let _stage = airk_core::stage_timing::scope("journal.components.fts_stage");
             fts::stage(&transaction, updates)?;
         }
         let pending = PendingTransaction {
@@ -2241,7 +2433,10 @@ impl CurrentWriter<'_> {
             "UPDATE OR ROLLBACK current_state SET phase='prepared' WHERE id=1",
             [],
         )?;
-        transaction.commit()?;
+        {
+            let _stage = airk_core::stage_timing::scope("journal.components.sql_commit");
+            transaction.commit()?;
+        }
         Ok(pending)
     }
 
@@ -2277,13 +2472,17 @@ impl CurrentWriter<'_> {
                 "captured input metadata binding mismatch"
             );
             digest.add(&input, &bytes)?;
-            let (verified, indexed_lines) = input.verify_owned(&self.store)?;
+            let (verified, indexed_lines) = {
+                let _stage = airk_core::stage_timing::scope("journal.applying.verify_input");
+                input.verify_owned(&self.store)?
+            };
             visitor(&input)?;
             let key = map::key(&self.scope, map::MapDomain::FileMetadata, path.as_bytes())?;
             let reference: Option<Vec<u8>> = connection.query_row(
                 "SELECT value FROM current_pending_map WHERE key=?1 AND value IS NOT NULL AND length(value)<=262144",
                 [key.as_bytes().as_slice()], |row| row.get(0)).optional()?;
             if let Some(bytes) = reference {
+                let _stage = airk_core::stage_timing::scope("journal.applying.verify_metadata");
                 let reference: super::metadata::FileMetadataRef = serde_json::from_slice(&bytes)?;
                 ensure!(reference.path == path, "pending metadata path mismatch");
                 let file = self.store.read_current_metadata(&reference)?;
@@ -2367,9 +2566,13 @@ impl CurrentWriter<'_> {
             self.pending()?.as_ref() == Some(pending),
             "pending transaction changed"
         );
+        let _stage = airk_core::stage_timing::scope("journal.applying");
         let already_applying = self.phase()? == TransactionPhase::Applying;
         self.visit_captured(pending, &mut |_| Ok(()))?;
-        visit_pending_map(self.connection()?, pending, &mut |_, _| Ok(()))?;
+        {
+            let _stage = airk_core::stage_timing::scope("journal.applying.visit_map");
+            visit_pending_map(self.connection()?, pending, &mut |_, _| Ok(()))?;
+        }
         if let Some(bytes) = pending_lexical(self.connection()?, pending)?
             && is_fts_manifest(&bytes)?
         {
@@ -2393,7 +2596,10 @@ impl CurrentWriter<'_> {
             "UPDATE OR ROLLBACK current_state SET phase='applying' WHERE id=1 AND phase='prepared'",
             [],
         )?;
-        transaction.commit()?;
+        {
+            let _stage = airk_core::stage_timing::scope("journal.applying.sql_commit");
+            transaction.commit()?;
+        }
         Ok(())
     }
 
@@ -2413,9 +2619,11 @@ impl CurrentWriter<'_> {
             lexical_commit == pending.target.lexical_commit,
             "external lexical commit does not match captured target"
         );
+        let _stage = airk_core::stage_timing::scope("journal.commit");
         let fts_base = if let Some(bytes) = self.pending_lexical_manifest(pending)?
             && is_fts_manifest(&bytes)?
         {
+            let _stage = airk_core::stage_timing::scope("journal.commit.fts_base");
             Some(self.lexical_snapshot()?)
         } else {
             None
@@ -2433,19 +2641,26 @@ impl CurrentWriter<'_> {
         let transaction = connection.transaction()?;
         let lexical_manifest = pending_lexical(&transaction, pending)?;
         let mut replayed_lexical = None;
-        graph::apply(&transaction, pending.id, &pending.graph)?;
+        {
+            let _stage = airk_core::stage_timing::scope("journal.commit.graph_apply");
+            graph::apply(&transaction, pending.id, &pending.graph)?;
+        }
         // Start from the authenticated committed base, not an empty map.
         let mut map_root = state(&transaction, &self.scope)?.1.artifact_root;
-        visit_pending_map(&transaction, pending, &mut |key, value| {
-            map_root = map::put(&transaction, &self.scope, map_root, key, value)?;
-            Ok(())
-        })?;
+        {
+            let _stage = airk_core::stage_timing::scope("journal.commit.map_put");
+            visit_pending_map(&transaction, pending, &mut |key, value| {
+                map_root = map::put(&transaction, &self.scope, map_root, key, value)?;
+                Ok(())
+            })?;
+        }
         ensure!(
             map_root == pending.target.artifact_root,
             "replayed current map root differs from prepared target"
         );
         if let Some(bytes) = lexical_manifest {
             if is_fts_manifest(&bytes)? {
+                let _stage = airk_core::stage_timing::scope("journal.commit.fts_replay");
                 replayed_lexical = Some(std::sync::Arc::new(fts::replay(
                     &transaction,
                     &self.store,
@@ -2471,7 +2686,10 @@ impl CurrentWriter<'_> {
             "UPDATE OR ROLLBACK current_state SET phase='ready',head=?1 WHERE id=1",
             [pending.target.canonical_bytes()?],
         )?;
-        transaction.commit()?;
+        {
+            let _stage = airk_core::stage_timing::scope("journal.commit.sql_commit");
+            transaction.commit()?;
+        }
         if let Some(snapshot) = replayed_lexical {
             self.lexical_committed = true;
             super::lexical::cache::remember(
@@ -2559,17 +2777,10 @@ impl super::CurrentRead {
     /// or a restart capability. An owner must open a fresh read while holding
     /// the actual logical writer before using it for native-owner enrollment.
     /// A retained pre-mutation read cannot establish current settled state.
+    /// The plain index has no journal: every committed snapshot is settled.
     pub fn settled_native_head(&self) -> Result<Option<CurrentHead>> {
-        self.with_connection(|connection| {
-            let (phase, head) = state(connection, &self.head().scope)?;
-            ensure!(head == *self.head(), "native owner read snapshot changed");
-            let pending = pending(connection, &head.scope)?;
-            if phase == TransactionPhase::Ready && pending.is_none() {
-                Ok(Some(head))
-            } else {
-                Ok(None)
-            }
-        })
+        self.token()?;
+        Ok(Some(self.head().clone()))
     }
 }
 
@@ -2617,5 +2828,51 @@ impl FileStore {
             "native publication requires explicit owning recovery"
         );
         Ok(head)
+    }
+}
+
+/// Keeps exact current directory/expected owner and exclusive Gate through publish.
+pub(crate) struct PreparedExtractionContract {
+    directory: std::path::PathBuf,
+    pin: crate::store_fs::SetupDirectory,
+    _gate: Gate,
+    expected: Option<std::fs::File>,
+    temporary: Option<crate::service::collection::retention_barrier::PreparedMarker>,
+    _reservation: Option<crate::quota::Reservation>,
+    had_current: bool,
+}
+impl Drop for PreparedExtractionContract {
+    fn drop(&mut self) {
+        drop(self.temporary.take());
+    }
+}
+impl PreparedExtractionContract {
+    fn require_named_directory(&self) -> Result<()> {
+        ensure!(
+            crate::store_fs::SetupDirectory::open_canonical(&self.directory)?.identity()?
+                == self.pin.identity()?,
+            "retained slot pathname changed during capability handoff"
+        );
+        Ok(())
+    }
+    pub(crate) fn had_current(&self) -> bool {
+        self.had_current
+    }
+    pub(crate) fn publish(&mut self) -> Result<()> {
+        self.require_named_directory()?;
+        if let Some(temporary) = self.temporary.as_mut() {
+            temporary.publish(
+                &self.pin,
+                database::OWNER_FILE,
+                self.expected
+                    .as_ref()
+                    .context("current owner expectation missing")?,
+            )?;
+        } else {
+            require_absent_current(&self.pin)?;
+            require_absent_native_entries(&self.pin, &["current-runtime-bootstrap.json"])?;
+        }
+        self.require_named_directory()?;
+        Ok(())
     }
 }

@@ -1,0 +1,32 @@
+# Frozen independent labels. 2 directly answers, 1 useful context, 0 irrelevant or wrong evidence.
+# Excerpts and IDs map to fixtures/workbench-v2/workspace. Groups have three passages.
+When does the bank post the settlement payout date?	payments/Payments.xlsx-D18	2	Settlement date: the date the bank posts the payout.
+When does the bank post the settlement payout date?	exporter/docs/export.md	1	The bank posting date is stated in the Payments workbook. Open the Payments workbook cell Payouts!D18 for the field definition.
+When does the bank post the settlement payout date?	manuscript/docs/compatibility.md	0	The contract section that governs Manuscript DOCX is section 4.
+Which date does the current v1 CSV writer actually emit?	exporter/src/csv.rs	2	let settlement_date = payout.submitted_at.date();\nrow.push(payout.id.to_string());\nrow.push(payout.submitted_at.date().to_string());\nrow.push(payout.amount.clone());
+Which date does the current v1 CSV writer actually emit?	payments/Payments.xlsx-D18	0	Settlement date: the date the bank posts the payout.
+Which date does the current v1 CSV writer actually emit?	exporter/reviews/candidate-v2.rs	0	v2 writes the bank posting date. v1 still writes three columns.
+What are the three columns the importer expects?	importer/tests/payout.rs	2	let row = "p-1,2024-03-01,10.00";\nassert_eq!(fields.len(), 3, "v1 has three columns");\nassert_eq!(fields[0], "p-1");\nassert_eq!(fields[1], "2024-03-01");\nassert_eq!(fields[2], "10.00");
+What are the three columns the importer expects?	exporter/src/csv.rs	1	Column order is id, submission date, amount.
+What are the three columns the importer expects?	payments/Payments.xlsx-D18	0	Settlement date: the date the bank posts the payout.
+Which patch writes the bank posting date but preserves the three columns?	exporter/reviews/candidate-v2.rs	2	pub fn write_payout_row_v2(payout: &PayoutV2) -> Vec<String> {\nlet mut row = Vec::new();\nrow.push(payout.id.to_string());\nrow.push(payout.bank_posting_date.clone());\nrow.push(payout.amount.clone());\ndebug_assert_eq!(row.len(), 3);\nrow }
+Which patch writes the bank posting date but preserves the three columns?	payments/Payments.xlsx-D18	1	Settlement date: the date the bank posts the payout.
+Which patch writes the bank posting date but preserves the three columns?	qa-exports/runs/command-launched.md	0	The export command was started for the two-scene fixture. The record stops at launch.
+Which check tests the v1 CSV date but does not run the importer?	exporter/checks/test_csv_export.py	2	Runnable checks for the v1 payout writer. They do not run the importer.\ndef test_model_row_uses_submission_date(self):\n    row = write_payout_row_v1(self.sample())\n    self.assertEqual(row[1], "2024-03-01")
+Which check tests the v1 CSV date but does not run the importer?	importer/tests/payout.rs	0	Importer consumer check for a v1 payout row. The exporter suite does not run this function.
+Which check tests the v1 CSV date but does not run the importer?	payments/Payments.xlsx-D18	0	Settlement date: the date the bank posts the payout.
+What does the patched Manuscript DOCX writer do with scenes marked Cut?	manuscript/revisions/patched/docx_writer.rs	2	for scene in book.scenes() {\n    if matches!(scene.mark, Mark::Cut) { continue; }\n    out.push(render(scene));\n}
+What does the patched Manuscript DOCX writer do with scenes marked Cut?	manuscript/src/docx_writer.rs	0	The following loop is the writer behavior under review. It pushes every scene. Mark::Cut does not remove a scene.
+What does the patched Manuscript DOCX writer do with scenes marked Cut?	qa-exports/runs/qa-18.md	1	Observed: BLUE HARBOR is present in the output. Observed: AMBER LANTERN is absent from the output.
+Which QA record observes the patched output and leaves Archive open?	qa-exports/runs/qa-18.md	2	Build label: c41d7a0. Bind the label through revision-bindings.md. Output: out/manuscript-patched.docx. Observed: BLUE HARBOR is present in the output. Observed: AMBER LANTERN is absent from the output. Archive was not checked. Archive remains open.
+Which QA record observes the patched output and leaves Archive open?	qa-exports/runs/qa-17.md	0	Observed: BLUE HARBOR appears in the output. Observed: AMBER LANTERN appears in the output. The Cut scene was included.
+Which QA record observes the patched output and leaves Archive open?	qa-exports/runs/retest-exit-zero.md	0	Agent statement: BLUE HARBOR is present. AMBER LANTERN is absent. The agent reports inspecting the DOCX. Sentinel observations attached: none. This record is not QA-18.
+What did the old writer output do with the fixture Cut scene?	qa-exports/runs/qa-17.md	2	Output: out/manuscript-old.docx. Observed: BLUE HARBOR appears in the output. Observed: AMBER LANTERN appears in the output. The Cut scene was included.
+What did the old writer output do with the fixture Cut scene?	manuscript/src/docx_writer.rs	1	The loop below copies every scene into the Manuscript DOCX.
+What did the old writer output do with the fixture Cut scene?	qa-exports/runs/qa-18.md	0	Output: out/manuscript-patched.docx. Observed: BLUE HARBOR is present in the output. Observed: AMBER LANTERN is absent from the output.
+Which record proves only that the export command started?	qa-exports/runs/command-launched.md	2	The export command was started for the two-scene fixture. The record stops at launch. No exit status is attached. No sentinel observation is attached.
+Which record proves only that the export command started?	qa-exports/runs/retest-exit-zero.md	0	Command: export the two-scene fixture. Exit status: 0. Client reported a read of out/manuscript-patched.docx.
+Which record proves only that the export command started?	qa-exports/runs/qa-18.md	0	Observed: BLUE HARBOR is present in the output. Observed: AMBER LANTERN is absent from the output.
+Which sentence in the guide overstates the scope of Cut omission?	manuscript/docs/compatibility.md	2	Read it as a claim about every export. All exports omit scenes marked Cut. That sentence is the claim under review.
+Which sentence in the guide overstates the scope of Cut omission?	qa-exports/runs/qa-18.md	1	Scope: Manuscript DOCX, this fixture, and this build only. Archive was not checked. Archive remains open.
+Which sentence in the guide overstates the scope of Cut omission?	payments/Payments.xlsx-D18	0	Settlement date: the date the bank posts the payout.

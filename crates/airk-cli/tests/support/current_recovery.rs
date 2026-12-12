@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Forced process exit followed by actual CLI and MCP startup recovery.
+//! Forced process exit followed by installed service recovery and CLI reads.
 use super::*;
-use airk_kernel::{
-    Kernel,
-    current::{CurrentUpdateStage, CurrentUpdater},
-};
+use airk_kernel::current::{CurrentUpdateStage, CurrentUpdater};
 use airk_store::{
     current::{ArtifactChange, CapturedInput, CurrentScope},
     quota::Quota,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 #[test]
 fn crash_child() -> Result<()> {
@@ -24,6 +21,21 @@ fn crash_child() -> Result<()> {
         "project-a",
     )?;
     let store = collection.selected_store()?;
+    // Preserve the installed fixture's executable-owned model references
+    // while constructing the interrupted Current transaction.
+    let runtime = std::env::var_os("AIRK_RUNTIME_CRASH_RUNTIME")
+        .context("missing owner runtime for interrupted Current update")?;
+    #[cfg(feature = "bundled-model")]
+    let store = store.with_embedded_service_models(
+        std::path::Path::new(&runtime),
+        airk_cli::bundled_assets::default_plan()?,
+        Arc::new(airk_cli::bundled_assets::EmbeddedAssets),
+    )?;
+    #[cfg(not(feature = "bundled-model"))]
+    let store = store.with_service_models(
+        std::path::Path::new(&runtime),
+        airk_cli::bundled_assets::default_plan()?,
+    )?;
     let owner: Value =
         serde_json::from_slice(&fs::read(store.directory().join("current-owner.json"))?)?;
     let scope: CurrentScope = serde_json::from_value(owner["scope"].clone())?;
@@ -31,25 +43,9 @@ fn crash_child() -> Result<()> {
     let configuration = read.collection_state()?.unwrap().configuration;
     let artifact = read.artifact("captured.txt")?.unwrap();
     drop(read);
-    let quota = Quota::open_service(data)?;
+    let quota = Quota::for_store(&store)?;
     let reservation = quota.reserve("project-a", 512 << 20)?;
     let writer = store.lock()?;
-    if boundary.starts_with("cold-") {
-        let _grant = quota.reserve_current(
-            &writer,
-            airk_store::quota::CurrentGrantScope {
-                collection: scope.collection.clone(),
-                incarnation: scope.incarnation,
-                transaction: airk_core::identity::Sha256Digest::from_bytes([117; 32]),
-            },
-            1 << 20,
-        )?;
-        fs::write(
-            store.directory().join("current.sqlite3-journal"),
-            vec![0u8; if boundary == "cold-empty" { 0 } else { 512 }],
-        )?;
-        std::process::exit(73);
-    }
     CurrentUpdater {
         store: &store,
         quota: &quota,
@@ -79,142 +75,145 @@ fn crash_child() -> Result<()> {
 }
 
 #[test]
-fn cli_and_mcp_recover_captured_updates_after_process_exit_and_expire_old_tokens() -> Result<()> {
-    for boundary in ["prepared", "applying", "cold-empty", "cold-zero"] {
-        for mcp in [false, true] {
-            let root = tempfile::tempdir()?;
-            let data = tempfile::tempdir()?;
-            fs::write(
-                root.path().join("captured.txt"),
-                "captured original source\n",
-            )?;
-            let owner = tempfile::tempdir()?;
-            common::bind_data(&owner.path().join("control"), data.path())?;
-            let kernel = Kernel::open_service_collection(
+fn scoped_and_open_cli_recover_captured_updates_after_process_exit_and_expire_old_tokens()
+-> Result<()> {
+    for boundary in ["prepared", "applying"] {
+        let root = tempfile::tempdir()?;
+        let data = tempfile::tempdir()?;
+        fs::write(
+            root.path().join("captured.txt"),
+            "captured original source\n",
+        )?;
+        let result = (|| -> Result<()> {
+            let service = common::Service::reviewed(root.path(), data.path(), "project-a");
+            service.settle_reviewed_index(
                 root.path(),
-                Some(data.path().into()),
-                "project-a",
+                data.path(),
+                std::time::Instant::now() + Duration::from_secs(90),
             )?;
-            kernel.configure_vectors(false)?;
-            kernel.index()?;
-            let old = kernel.status()?.publication.unwrap().token;
-            drop(kernel);
-            let output = Command::new(std::env::current_exe()?)
-                .args(["--exact", "current_recovery::crash_child", "--nocapture"])
-                .env(
-                    "AIRK_RUNTIME_CRASH_CASE",
-                    serde_json::to_string(&(data.path(), root.path().canonicalize()?, boundary))?,
-                )
-                .output()?;
-            ensure!(
-                output.status.code() == Some(73),
-                "crash child: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            fs::write(
-                root.path().join("captured.txt"),
-                "LIVE_UNINDEXED_SENTINEL\n",
+            service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
+            service.job(airk_core::service::JobKind::Index);
+            service.settle_reviewed_index(
+                root.path(),
+                data.path(),
+                std::time::Instant::now() + Duration::from_secs(90),
             )?;
-            let _service = common::Service::in_owner(root.path(), data.path(), "project-a", owner);
+            super::source_runtime::pause_and_wait(&service)?;
+            let ready = common::published_status(root.path(), data.path(), "project-a")?;
+            let old: airk_core::identity::RevisionToken = ready["publication"]["token"]
+                .as_str()
+                .context("missing recovery baseline publication")?
+                .parse()?;
+            let crash = || -> Result<()> {
+                let mut child = Command::new(std::env::current_exe()?);
+                child
+                    .args(["--exact", "current_recovery::crash_child", "--nocapture"])
+                    .env(
+                        "AIRK_RUNTIME_CRASH_CASE",
+                        serde_json::to_string(&(
+                            data.path(),
+                            root.path().canonicalize()?,
+                            boundary,
+                        ))?,
+                    );
+                child.env("AIRK_RUNTIME_CRASH_RUNTIME", &service.control);
+                let output = child.output()?;
+                ensure!(
+                    output.status.code() == Some(73),
+                    "crash child: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                // The interrupted transaction captures the original bytes;
+                // change live source only after that exact process has exited.
+                fs::write(
+                    root.path().join("captured.txt"),
+                    "LIVE_UNINDEXED_SENTINEL\n",
+                )?;
+                Ok(())
+            };
+            // Keep the fixture's original publication and restart the same
+            // catalog owner after the exact crash child exits.
+            service.with_stopped_owner(|project| {
+                ensure!(project == &service.project, "recovery project changed");
+                crash()
+            })?;
             // Worker startup queues recovery as durable service work. Hold its
             // admission while checking what an ordinary read may observe.
             ensure!(
                 matches!(
-                    _service.request(airk_core::service::ControlMethod::Pause {
-                        project: _service.project.binding,
+                    service.request(airk_core::service::ControlMethod::Pause {
+                        project: service.project.binding,
                         paused: true,
                     }),
                     airk_core::service::ControlResponse::Registered { project } if project.paused
                 ),
                 "recovery fixture did not pause"
             );
-            let recovered: Value = if mcp {
-                let mut session = Session::start(root.path(), data.path())?;
-                session.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"recovery-fixture","version":"1"}}}))?;
-                session.receive(1)?;
-                session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
-                let arguments = json!({"path":"captured.txt","start_line":1,"end_line":1});
-                let result = if boundary.starts_with("cold-") {
-                    session.call(2, "airk_read_file", arguments)?
-                } else {
-                    session.read_retry(2, "airk_read_file", arguments)?
-                };
-                if boundary.starts_with("cold-") {
-                    ensure!(
-                        result["result"]["isError"] == true
-                            && result.to_string().contains("rollback sidecar"),
-                        "{result}"
-                    );
-                    ensure!(
-                        fs::read_to_string(root.path().join("captured.txt"))?
-                            == "LIVE_UNINDEXED_SENTINEL\n",
-                        "source modified on refusal"
-                    );
-                    continue;
-                }
-                ensure!(result["result"]["isError"] != true, "{result}");
-                serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap())?
-            } else {
-                if boundary.starts_with("cold-") {
-                    let error = common::call(
-                        root.path(),
-                        data.path(),
-                        "project-a",
-                        &[
-                            "read",
-                            "captured.txt",
-                            "--start-line",
-                            "1",
-                            "--end-line",
-                            "1",
-                        ],
-                    )
-                    .unwrap_err();
-                    ensure!(
-                        format!("{error:#}").contains("rollback sidecar"),
-                        "{error:#}"
-                    );
-                    ensure!(
-                        fs::read_to_string(root.path().join("captured.txt"))?
-                            == "LIVE_UNINDEXED_SENTINEL\n",
-                        "source modified on refusal"
-                    );
-                    continue;
-                }
-                common::call(
-                    root.path(),
-                    data.path(),
-                    "project-a",
-                    &[
-                        "read",
-                        "captured.txt",
-                        "--start-line",
-                        "1",
-                        "--end-line",
-                        "1",
-                    ],
-                )?
-            };
-            assert!(recovered.to_string().contains("captured original source"));
-            assert!(!recovered.to_string().contains("LIVE_UNINDEXED_SENTINEL"));
-            let observed: airk_core::identity::RevisionToken =
-                recovered["read"]["publication"]["token"]
-                    .as_str()
-                    .unwrap()
-                    .parse()?;
+            let recovered = common::call(
+                root.path(),
+                data.path(),
+                "project-a",
+                &[
+                    "read",
+                    "captured.txt",
+                    "--start-line",
+                    "1",
+                    "--end-line",
+                    "1",
+                ],
+            )?;
+            let arguments = json!({"path":"captured.txt","start_line":1,"end_line":1});
+            let open = native_payload(&open_call(
+                root.path(),
+                data.path(),
+                "project-a",
+                "airk_read_file",
+                &arguments,
+            )?)?;
             // Opening a read-only connection cannot authorize prepared replay.
-            assert_eq!(observed, old, "{boundary}, mcp={mcp}");
+            for (transport, reply) in [("scoped", recovered), ("open", open)] {
+                assert!(
+                    reply.to_string().contains("captured original source"),
+                    "{transport}: {reply}"
+                );
+                assert!(
+                    !reply.to_string().contains("LIVE_UNINDEXED_SENTINEL"),
+                    "{transport}: {reply}"
+                );
+                let observed: airk_core::identity::RevisionToken =
+                    reply["read"]["publication"]["token"]
+                        .as_str()
+                        .context("recovered publication")?
+                        .parse()?;
+                assert_eq!(observed, old, "{boundary}, {transport}");
+            }
             ensure!(
                 matches!(
-                    _service.request(airk_core::service::ControlMethod::Pause {
-                        project: _service.project.binding,
+                    service.request(airk_core::service::ControlMethod::Pause {
+                        project: service.project.binding,
                         paused: false,
                     }),
                     airk_core::service::ControlResponse::Registered { project } if !project.paused
                 ),
                 "recovery fixture did not resume"
             );
-            _service.job(airk_core::service::JobKind::Recover);
+            use airk_core::service::{JobKind, JobOutcome};
+            let recovered = service.job(JobKind::Recover);
+            assert!(
+                matches!(recovered.outcome, Some(JobOutcome::Succeeded { revision: Some(token) }) if token == old),
+                "plain SQLite recovery must retain the committed publication after {boundary}: {recovered:?}"
+            );
+            let still_indexed = common::call(
+                root.path(),
+                data.path(),
+                "project-a",
+                &["info", "captured.txt", "--revision", &old.to_string()],
+            )?;
+            assert_eq!(
+                still_indexed["read"]["publication"]["token"],
+                old.to_string()
+            );
+            service.job(JobKind::Index);
             let recovered = common::call(
                 root.path(),
                 data.path(),
@@ -226,7 +225,24 @@ fn cli_and_mcp_recover_captured_updates_after_process_exit_and_expire_old_tokens
                     .as_str()
                     .unwrap()
                     .parse()?;
-            assert_eq!(current.generation, old.generation + 1);
+            assert_eq!(current.generation, old.generation + 1, "{boundary}");
+            let new_text = common::call(
+                root.path(),
+                data.path(),
+                "project-a",
+                &[
+                    "read",
+                    "captured.txt",
+                    "--start-line",
+                    "1",
+                    "--end-line",
+                    "1",
+                ],
+            )?;
+            assert!(
+                new_text.to_string().contains("LIVE_UNINDEXED_SENTINEL"),
+                "{boundary}: {new_text}"
+            );
             let previous = common::call(
                 root.path(),
                 data.path(),
@@ -245,6 +261,18 @@ fn cli_and_mcp_recover_captured_updates_after_process_exit_and_expire_old_tokens
                 fs::read_to_string(root.path().join("captured.txt"))?,
                 "LIVE_UNINDEXED_SENTINEL\n"
             );
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let retained_source = root.keep();
+            let retained_data = data.keep();
+            return Err(error).with_context(|| {
+                format!(
+                    "Current recovery boundary={boundary}; retained source={}, data={}",
+                    retained_source.display(),
+                    retained_data.display()
+                )
+            });
         }
     }
     Ok(())

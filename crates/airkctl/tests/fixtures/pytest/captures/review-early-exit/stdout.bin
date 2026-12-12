@@ -1,0 +1,19 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.7, pytest-8.4.1, pluggy-1.6.0
+rootdir: <ROOT>\pytest-review-project
+collected 3 items
+
+test_early.py F
+
+================================== FAILURES ===================================
+_________________________________ test_first __________________________________
+
+    def test_first():
+>       assert False
+E       assert False
+
+test_early.py:6: AssertionError
+=========================== short test summary info ===========================
+FAILED test_early.py::test_first - assert False
+============================== 1 failed in 0.21s ==============================
+!!!!!!!!!!!!!!!!!!! _pytest.outcomes.Exit: stop the fixture !!!!!!!!!!!!!!!!!!!

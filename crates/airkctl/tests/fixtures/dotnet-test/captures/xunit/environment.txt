@@ -1,0 +1,3 @@
+dotnet SDK: 10.0.204
+framework: xunit
+shell: C:\Program Files\Git\bin\bash.exe -c

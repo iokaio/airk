@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                                                                  No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ▌ Commands
+  Claude Code   Ask before editing   Recording idle   Requests 0
+  Index coverage: 3 of 3 published
+
+  ┌─ Commands ──────────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ Type to filter commands and descriptions.                                                                       │
+  │ Showing 1–4 of 4 · Up/Down selects                                                                              │
+  │▌> 1  /search <query>                                                                                            │
+  │   2  /more                                                                                                      │
+  │   3  /index-setup <number>                                                                                      │
+  │   4  /evidence add <screen|number|JSON>                                                                         │
+  │                                                                                                                 │
+  │ Search indexed passages                                                                                         │
+  └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ▌ > search
+
+   ↑↓  Select   Enter  Stage   Esc  Back   F10  Exit

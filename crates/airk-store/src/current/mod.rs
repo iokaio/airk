@@ -2,29 +2,42 @@
 //! Qualified single-current-index storage foundation. Runtime adoption is separate.
 pub mod analysis;
 pub mod audit_witness;
+pub(crate) mod clock;
 pub mod collection;
 mod database;
+pub(crate) use database::discover_scope as discover_owned_scope_for_disposal;
 pub mod discovery;
 pub(crate) mod gate;
 pub mod graph;
 mod journal;
 pub mod legacy_retirement;
 pub mod lexical;
+pub(crate) mod lexical_repair;
 pub mod maintenance;
 pub mod map;
 pub mod metadata;
 pub mod native_projection;
 pub mod native_range;
+pub mod plain;
+#[cfg(test)]
+pub(crate) mod plain_tests;
+pub mod plain_writer;
+pub mod policy_capsule;
 pub mod postings;
 #[cfg(test)]
 mod publication_spike_tests;
 pub mod query_projection;
 mod read;
+mod read_scope;
 mod rebuild;
 pub mod recent;
 mod recent_events;
 pub mod relationships;
 pub mod resources;
+#[cfg(test)]
+mod scoped_import_tests;
+pub mod semantic_work;
+pub mod source_policy;
 pub mod text_range;
 pub mod vector_map;
 mod wal;
@@ -63,6 +76,23 @@ impl crate::FileStore {
 /// disposal or data-root relocation. No active request gates are released here.
 pub(crate) fn release_lexical_cache() {
     lexical::cache::clear();
+}
+
+/// Drop this process's verification seals and their change-notification
+/// handles for every store under `collection_directory`. One service process
+/// shares these caches between hosted owners; an exiting owner calls this so
+/// they do not outlive it. A live owner of the same collection only loses
+/// reuse and re-verifies on its next read.
+pub fn release_collection_caches(collection_directory: &std::path::Path) {
+    if collection_directory.as_os_str().is_empty() {
+        return; // An empty prefix would match every relative key.
+    }
+    // Lexical keys keep the caller's spelling; generation keys are canonical.
+    let mut prefixes = vec![collection_directory.to_path_buf()];
+    prefixes.extend(std::path::absolute(collection_directory).ok());
+    prefixes.extend(collection_directory.canonicalize().ok());
+    lexical::cache::release_under(&prefixes);
+    crate::verified_cache::release_under(&prefixes);
 }
 
 use airk_core::{
@@ -133,9 +163,12 @@ pub struct CurrentHead {
 }
 
 impl CurrentHead {
+    /// A plain-index head is synthesized (index CONTRACT.md, "Head"): it has
+    /// no graph allocation or Merkle root, and `live_nodes` counts the
+    /// committed vector rows. Only the scope binding and sequences are checked.
     pub fn validate(&self) -> Result<()> {
         self.scope.validate()?;
-        self.graph_head.validate()?;
+        self.graph_head.scope.validate()?;
         ensure!(
             self.version == 2
                 && self.sequence <= i64::MAX as u64
@@ -149,12 +182,6 @@ impl CurrentHead {
                 && graph.incarnation == self.scope.incarnation,
             "current graph belongs to another collection"
         );
-        if self.sequence == 0 {
-            ensure!(
-                self.artifact_root == map::empty_root(&self.scope)? && self.lexical_sequence == 0,
-                "initial current catalog is not empty"
-            );
-        }
         Ok(())
     }
     pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
@@ -167,10 +194,11 @@ impl CurrentHead {
         Ok(bytes)
     }
     pub fn token(&self) -> Result<CurrentToken> {
+        self.validate()?;
         Ok(CurrentToken {
             incarnation: self.scope.incarnation,
             sequence: self.sequence,
-            digest: framed_digest(b"current-index-head/2", &[&self.canonical_bytes()?]),
+            digest: plain::head_digest(&self.scope, self.sequence),
         })
     }
 }
@@ -186,6 +214,24 @@ pub struct CurrentToken {
 }
 
 impl crate::FileStore {
+    /// Plain bootstrap is atomic. Retired recovery artifacts require reset
+    /// and are classified by presence without opening or deleting them.
+    pub fn require_current_runtime_format(&self) -> Result<()> {
+        for name in [
+            "current-runtime-bootstrap.json",
+            "current.sqlite3-journal",
+            "current.sqlite3-wal",
+            "current.sqlite3-shm",
+        ] {
+            match std::fs::symlink_metadata(self.directory().join(name)) {
+                Ok(_) => return Err(crate::index::IncompatibleIndex.into()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
+
     pub fn runtime_bootstrap(&self) -> Result<Option<Vec<u8>>> {
         use std::io::Read;
         let path = self.directory().join("current-runtime-bootstrap.json");
@@ -227,7 +273,7 @@ impl crate::FileStore {
         gate::check_writer(self, writer)?;
         writer.invalidate_census_before_mutation()?;
         std::fs::remove_file(self.directory().join("current-runtime-bootstrap.json"))?;
-        crate::maintenance::sync_parent(self.directory())
+        crate::store_fs::sync_parent(self.directory())
     }
     pub(crate) fn current_owned_scope(&self) -> Result<Option<CurrentScope>> {
         if !self.directory().join(database::OWNER_FILE).try_exists()? {
@@ -241,6 +287,40 @@ impl crate::FileStore {
         );
         Ok(Some(scope))
     }
+    /// Read the bounded native owner through its retained directory while the
+    /// caller's exact gate already excludes requests. Never reacquire that gate.
+    pub(crate) fn current_owned_scope_under_gate(
+        &self,
+        gate: &gate::Gate,
+    ) -> Result<Option<CurrentScope>> {
+        use crate::store_fs::SetupDirectory;
+        gate.require_store(self)?;
+        let pin = SetupDirectory::open_canonical(self.directory())?;
+        let identity = pin.identity()?;
+        let scope = database::owned_scope_at(self.directory(), &pin)?;
+        if let Some(scope) = &scope {
+            ensure!(
+                self.collection_id()? == scope.collection,
+                "foreign current owner"
+            );
+        }
+        gate.require_store(self)?;
+        ensure!(
+            SetupDirectory::open_canonical(self.directory())?.identity()? == identity,
+            "current owner directory changed"
+        );
+        Ok(scope)
+    }
+    /// Run a writer operation with all committed-snapshot readers excluded.
+    pub fn with_current_reader_exclusion<T>(
+        &self,
+        writer: &crate::WriterLock,
+        operation: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let _gate = gate::Gate::exclusive(self, writer)?;
+        operation()
+    }
+
     pub(crate) fn current_deletion_gate(&self, writer: &crate::WriterLock) -> Result<gate::Gate> {
         gate::Gate::exclusive(self, writer)
     }
@@ -262,19 +342,9 @@ impl crate::FileStore {
             return Ok(None);
         }
         let _gate = gate::Gate::shared(self)?;
-        database::reject_legacy_collection(self.directory())?;
-        if !self.directory().join(database::OWNER_FILE).try_exists()? {
-            ensure!(
-                !self.directory().join("current.sqlite3").try_exists()?
-                    && !self
-                        .directory()
-                        .join("current-bootstrap.json")
-                        .try_exists()?,
-                "current ownership header missing; rebuild the managed collection"
-            );
-            return Ok(None);
-        }
-        database::discover_scope(self.directory(), root, collection).map(Some)
+        // The scope lives in the plain index. A directory with only an old
+        // index has none: it is never read and the writer rebuilds it.
+        plain::scope_at(self.directory(), root, collection)
     }
 
     /// Read the captured capacity bound before opening a recovering writer.
@@ -301,38 +371,31 @@ pub(crate) fn decode_head(bytes: &[u8], scope: &CurrentScope) -> Result<CurrentH
     Ok(head)
 }
 
-/// Relocation owns the exclusive root lifecycle lock, so it must not acquire a
-/// second shared lifecycle lease. Pending transactions must recover first.
+/// Relocation already holds the exclusive root lifecycle lock. Read the
+/// committed plain snapshot without acquiring another lifecycle lease.
 pub(crate) fn frozen_roots(
     directory: &std::path::Path,
 ) -> Result<std::collections::BTreeMap<String, String>> {
     use anyhow::Context;
+    let store = crate::FileStore::new(directory);
+    ensure!(
+        !directory.join("current.sqlite3").try_exists()?,
+        crate::index::IncompatibleIndex
+    );
     let scope = database::owned_scope(directory)?;
-    let capacity = database::check_owner(directory, &scope)?;
+    let path = directory.join(crate::index::DATABASE_FILE);
+    ensure!(path.try_exists()?, "current relocation index missing");
+    crate::managed_collection::reject_file_aliases(&path, &std::fs::symlink_metadata(&path)?)?;
+    let read = store.plain_read()?;
     ensure!(
-        std::fs::metadata(directory.join("current.sqlite3"))?.len() <= capacity,
-        "current relocation capacity mismatch"
+        store.collection_id()? == scope.collection
+            && read.scope() == &scope
+            && read.reader().meta(plain::SCOPE_KEY)? == Some(serde_json::to_vec(&scope)?),
+        "foreign or noncanonical current head"
     );
-    let connection = database::open_reader(&directory.join("current.sqlite3"))?;
-    let (phase, bytes): (String, Vec<u8>) = connection.query_row(
-        "SELECT phase,head FROM current_state WHERE id=1 AND length(head)<=65536",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    ensure!(
-        phase == "ready",
-        "recover the current index before relocation"
-    );
-    let head = decode_head(&bytes, &scope)?;
-    journal::committed_lexical_manifest(&connection, &head)?;
-    let bytes = map::get(
-        &connection,
-        &scope,
-        head.artifact_root,
-        map::key(&scope, map::MapDomain::Metadata, b"collection")?,
-    )?
-    .context("current relocation configuration missing")?;
-    let state = collection::CollectionState::decode(&bytes)?;
+    let state = read
+        .collection_state()?
+        .context("current relocation configuration missing")?;
     let mut roots = crate::roots::RootConfig::load(directory, &scope.root)?.roots;
     roots.insert(String::new(), scope.root);
     for (alias, path) in state.configuration.roots {

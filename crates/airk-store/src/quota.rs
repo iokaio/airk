@@ -2,6 +2,7 @@
 //! Reservations for application-written logical bytes, with process-death recovery.
 //! Every participating writer must charge growth before issuing writes. This is
 //! not an operating-system filesystem quota or a cap on allocation-unit overhead.
+pub use crate::capacity::{PressureScope, QuotaPressure};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{
     Connection, OpenFlags,
@@ -70,6 +71,12 @@ fn inventory_limit_preserves_count_and_fixed_diagnostic_code() -> Result<()> {
 pub(crate) const PREPARED_PUBLICATION_MAX: u64 = 4096;
 const PREPARED_PUBLICATION: &str = "prepared-publication.json";
 mod current;
+mod retired;
+pub(crate) use retired::AbsentCollectionSettlement;
+mod clean_break;
+pub(crate) use clean_break::{CleanBreakInventory, clean_break_inventory};
+#[cfg(any(unix, windows))]
+pub(crate) mod setup;
 pub use current::{CurrentGrant, CurrentGrantScope};
 mod admission;
 pub use admission::{QuotaContention, with_lock_admission};
@@ -81,31 +88,6 @@ struct PreparedPublication {
     expected: crate::ExpectedHead,
     receipt: airk_core::identity::PublicationReceipt,
 }
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PressureScope {
-    Root,
-    Collection,
-    Reservation,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct QuotaPressure {
-    pub scope: PressureScope,
-    pub required_bytes: u64,
-    pub available_bytes: u64,
-    pub protected_bytes: Option<u64>,
-}
-impl std::fmt::Display for QuotaPressure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "storage quota exhausted ({:?}): need {} bytes, available {}",
-            self.scope, self.required_bytes, self.available_bytes
-        )
-    }
-}
-impl std::error::Error for QuotaPressure {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -257,7 +239,7 @@ pub(crate) fn service_lifecycle_lease(root: &Path, exclusive: bool) -> Result<Fi
 /// Noncreating shared relocation exclusion for bounded native-owner observation.
 pub(crate) fn existing_service_lifecycle_lease(root: &Path) -> Result<File> {
     ensure_current_root(root)?;
-    let file = crate::service::open_existing_ownership_file(root, Namespace::Service.lifecycle())?;
+    let file = crate::store_fs::open_existing_ownership_file(root, Namespace::Service.lifecycle())?;
     file.try_lock_shared()
         .context("data root relocation in progress")?;
     ensure_current_root(root)?;
@@ -317,6 +299,47 @@ struct Record {
     collection: String,
     bytes: u64,
 }
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ReservationEntry {
+    Record,
+    Lease,
+    Pending,
+}
+
+impl ReservationEntry {
+    fn classify(name: &str) -> Result<Self> {
+        let (stem, kind) = if let Some(stem) = name.strip_suffix(".lease") {
+            (stem, Self::Lease)
+        } else if let Some(stem) = name.strip_suffix(".pending") {
+            (stem, Self::Pending)
+        } else {
+            (name, Self::Record)
+        };
+        ensure!(
+            name.len() <= 128 && scratch_name(stem, "r-"),
+            "unknown quota reservation name"
+        );
+        Ok(kind)
+    }
+
+    fn maximum(self) -> u64 {
+        match self {
+            Self::Lease => 0,
+            Self::Record | Self::Pending => RECORD_MAX,
+        }
+    }
+}
+
+fn scratch_name(name: &str, prefix: &str) -> bool {
+    name.len() <= 128
+        && name.strip_prefix(prefix).is_some_and(|tail| {
+            !tail.is_empty()
+                && tail
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+}
+
 struct LiveRecord {
     record: Record,
 }
@@ -341,8 +364,202 @@ fn json_read<T: serde::de::DeserializeOwned>(path: &Path, maximum: u64) -> Resul
     );
     Ok(serde_json::from_slice(&bytes)?)
 }
+
+pub(crate) fn initial_service_claim_entry(name: &std::ffi::OsStr) -> bool {
+    name == Namespace::Service.control() || name == Namespace::Service.lifecycle()
+}
+
+/// Read-only validation of the small quota prefix produced by an initial data
+/// ownership claim. It neither opens the ledger for recovery nor creates locks.
+/// A matching saved setup reservation is still required by the native caller.
+pub(crate) fn validate_existing_service_claim(root: &Path) -> Result<()> {
+    ensure_current_root(root)?;
+    ensure!(root.canonicalize()? == root, "setup quota root redirected");
+    let plain_file = |path: &Path| -> Result<std::fs::Metadata> {
+        let metadata = fs::symlink_metadata(path)?;
+        crate::managed_collection::reject_file_aliases(path, &metadata)?;
+        Ok(metadata)
+    };
+    // Quota controls are not ManagedPath collections. Validate their actual
+    // bounded ancestry without asking the collection-only namespace parser.
+    let plain_directory = |path: &Path| -> Result<()> {
+        let metadata = fs::symlink_metadata(path)?;
+        ensure!(
+            metadata.is_dir() && !metadata.file_type().is_symlink(),
+            "redirected setup quota directory"
+        );
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            ensure!(
+                metadata.file_attributes() & 0x400 == 0,
+                "redirected setup quota directory"
+            );
+        }
+        ensure!(
+            path.canonicalize()? == path,
+            "redirected setup quota ancestry"
+        );
+        Ok(())
+    };
+    let lifecycle = root.join(Namespace::Service.lifecycle());
+    match fs::symlink_metadata(&lifecycle) {
+        Ok(_) => ensure!(
+            plain_file(&lifecycle)?.len() == 0,
+            "unknown setup lifecycle state"
+        ),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error.into()),
+    }
+    let control = root.join(Namespace::Service.control());
+    match fs::symlink_metadata(&control) {
+        Ok(_) => (),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    }
+    plain_directory(&control)?;
+    for (number, entry) in fs::read_dir(&control)?.enumerate() {
+        ensure!(number < 2, "unknown initial setup quota metadata");
+        let entry = entry?;
+        match entry.file_name().to_str() {
+            Some("ledger.lock") => {
+                ensure!(
+                    plain_file(&entry.path())?.len() == 0,
+                    "unknown setup ledger lock"
+                );
+            }
+            Some("reservations") => {
+                plain_directory(&entry.path())?;
+                for (number, record) in fs::read_dir(entry.path())?.enumerate() {
+                    ensure!(number < 3, "initial setup quota record capacity exceeded");
+                    let record = record?;
+                    let path = record.path();
+                    let name = record.file_name();
+                    let name = name.to_str().context("invalid setup quota record name")?;
+                    let kind = ReservationEntry::classify(name)?;
+                    let metadata = plain_file(&path)?;
+                    if kind != ReservationEntry::Record {
+                        ensure!(
+                            metadata.len() <= kind.maximum(),
+                            "invalid setup quota scratch or lease"
+                        );
+                    } else {
+                        let record: Record = json_read(&path, RECORD_MAX)?;
+                        ensure!(
+                            record.collection.is_empty()
+                                && record.bytes > 0
+                                && record.bytes <= 16384,
+                            "setup quota record is not an initial root claim"
+                        );
+                    }
+                }
+            }
+            _ => anyhow::bail!("unknown initial setup quota metadata"),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn initial_service_claim_inspection_is_read_only_and_rejects_non_root_records() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().canonicalize()?;
+    validate_existing_service_claim(&root)?;
+    assert!(fs::read_dir(&root)?.next().is_none());
+    let quota = Quota::open_service(&root)?;
+    let claim = quota.reserve_root(128)?;
+    claim.charge(128)?;
+    validate_existing_service_claim(&root)?;
+    let policy = quota.control_path().join("policy.json");
+    fs::write(&policy, serde_json::to_vec(&QuotaPolicy::default())?)?;
+    assert!(validate_existing_service_claim(&root).is_err());
+    assert!(policy.exists());
+    fs::remove_file(&policy)?;
+    drop(claim);
+    let other = quota.reserve("fixture", 128)?;
+    assert!(validate_existing_service_claim(&root).is_err());
+    drop(other);
+    validate_existing_service_claim(&root)?;
+    Ok(())
+}
+#[cfg(unix)]
+#[test]
+fn initial_service_claim_rejects_linked_quota_directories_without_effects() -> Result<()> {
+    let temporary = tempfile::tempdir()?;
+    let root = temporary.path().canonicalize()?;
+    let foreign = tempfile::tempdir()?;
+    let foreign_path = foreign.path().canonicalize()?;
+    fs::write(foreign_path.join("source.txt"), b"original source")?;
+    let control = root.join(Namespace::Service.control());
+    std::os::unix::fs::symlink(&foreign_path, &control)?;
+    assert!(validate_existing_service_claim(&root).is_err());
+    assert_eq!(
+        fs::read(foreign_path.join("source.txt"))?,
+        b"original source"
+    );
+    assert!(fs::symlink_metadata(&control)?.file_type().is_symlink());
+    fs::remove_file(&control)?;
+    fs::create_dir(&control)?;
+    let reservations = control.join("reservations");
+    std::os::unix::fs::symlink(&foreign_path, &reservations)?;
+    assert!(validate_existing_service_claim(&root).is_err());
+    assert_eq!(
+        fs::read(foreign_path.join("source.txt"))?,
+        b"original source"
+    );
+    assert!(
+        fs::symlink_metadata(&reservations)?
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_dir(&foreign_path)?.count(), 1);
+    assert_eq!(fs::read_dir(&control)?.count(), 1);
+    Ok(())
+}
+
 fn checked_add(a: u64, b: u64) -> Result<u64> {
     a.checked_add(b).context("quota byte count overflow")
+}
+
+// Pure admission shared by ordinary writers and descriptor-anchored setup.
+fn admit_logical_bytes(
+    policy: &QuotaPolicy,
+    root_usage: (u64, u64),
+    collection_allocated: u64,
+    collection: &str,
+    requested: u64,
+    available: bool,
+) -> Result<u64> {
+    let root_available = policy
+        .root_bytes
+        .saturating_sub(checked_add(root_usage.0, root_usage.1)?);
+    let collection_available = policy
+        .limit(collection)
+        .saturating_sub(collection_allocated);
+    let bytes = if available {
+        requested.min(root_available).min(collection_available)
+    } else {
+        requested
+    };
+    if (bytes == 0 && root_available == 0) || bytes > root_available {
+        return Err(QuotaPressure {
+            scope: PressureScope::Root,
+            required_bytes: requested,
+            available_bytes: root_available,
+            protected_bytes: None,
+        }
+        .into());
+    }
+    if bytes == 0 || (!collection.is_empty() && bytes > collection_available) {
+        return Err(QuotaPressure {
+            scope: PressureScope::Collection,
+            required_bytes: requested,
+            available_bytes: collection_available,
+            protected_bytes: None,
+        }
+        .into());
+    }
+    Ok(bytes)
 }
 fn within_deadline(deadline: Option<Instant>) -> Result<()> {
     ensure!(
@@ -419,14 +636,15 @@ impl Quota {
     }
     pub fn for_store(store: &crate::FileStore) -> Result<Self> {
         let managed = store.managed_path()?;
-        Self::open_namespace(
+        let quota = Self::open_namespace(
             managed.root,
             match managed.namespace {
                 "collections-1.4" => Namespace::Service,
                 "collections-1.2" => Namespace::Legacy,
                 _ => anyhow::bail!("unsupported quota namespace"),
             },
-        )
+        )?;
+        Ok(quota)
     }
     pub(crate) fn collection_namespace(&self) -> &'static str {
         self.namespace.collections()
@@ -702,40 +920,14 @@ impl Quota {
         let allocated = existing.map_or(Ok(0), |item| {
             checked_add(item.used_bytes, item.reserved_bytes)
         })?;
-        let requested_bytes = bytes;
-        let bytes = if available {
-            bytes
-                .min(
-                    policy
-                        .root_bytes
-                        .saturating_sub(checked_add(report.used_bytes, report.reserved_bytes)?),
-                )
-                .min(policy.limit(collection).saturating_sub(allocated))
-        } else {
-            bytes
-        };
-        let root_available = policy
-            .root_bytes
-            .saturating_sub(checked_add(report.used_bytes, report.reserved_bytes)?);
-        let collection_available = policy.limit(collection).saturating_sub(allocated);
-        if (bytes == 0 && root_available == 0) || bytes > root_available {
-            return Err(QuotaPressure {
-                scope: PressureScope::Root,
-                required_bytes: requested_bytes,
-                available_bytes: root_available,
-                protected_bytes: None,
-            }
-            .into());
-        }
-        if bytes == 0 || (!collection.is_empty() && bytes > collection_available) {
-            return Err(QuotaPressure {
-                scope: PressureScope::Collection,
-                required_bytes: requested_bytes,
-                available_bytes: collection_available,
-                protected_bytes: None,
-            }
-            .into());
-        }
+        let bytes = admit_logical_bytes(
+            &policy,
+            (report.used_bytes, report.reserved_bytes),
+            allocated,
+            collection,
+            bytes,
+            available,
+        )?;
         within_deadline(deadline)?;
         if !collection.is_empty() {
             let target = self
@@ -749,26 +941,13 @@ impl Quota {
         // Reserve logical allowance independently of disk size. Only the small
         // ledger record is written here; each charge checks its proposed growth.
         crate::capacity::require_growth(&self.root, RECORD_MAX)?;
-        let mut record_file = tempfile::Builder::new()
-            .prefix("r-")
-            .tempfile_in(self.control_path().join("reservations"))?;
-        let record_path = record_file.path().to_path_buf();
-        let lease_path = record_path.with_extension("lease");
-        let lease = OpenOptions::new()
-            .create_new(true)
-            .read(true)
-            .write(true)
-            .open(&lease_path)?;
-        lease.try_lock()?;
-        serde_json::to_writer(
-            record_file.as_file_mut(),
+        let (record_path, lease_path, lease) = self.publish_reservation(
             &Record {
                 collection: collection.into(),
                 bytes,
             },
+            |file, record| Ok(serde_json::to_writer(file, record)?),
         )?;
-        record_file.as_file().sync_all()?;
-        let (_, record_path) = record_file.keep()?;
         Ok(Reservation(Arc::new(ReservationInner {
             quota: self.clone(),
             collection: collection.into(),
@@ -780,6 +959,34 @@ impl Quota {
             best_effort: deadline.is_some(),
             _lifecycle: _lock.lifecycle.clone(),
         })))
+    }
+    // The caller holds the ledger lock across both names and publication.
+    fn publish_reservation(
+        &self,
+        record: &Record,
+        write_record: impl FnOnce(&mut File, &Record) -> Result<()>,
+    ) -> Result<(PathBuf, PathBuf, File)> {
+        let mut pending = tempfile::Builder::new()
+            .prefix("r-")
+            .suffix(".pending")
+            .tempfile_in(self.control_path().join("reservations"))?;
+        let record_path = pending.path().with_extension("");
+        let lease_path = record_path.with_extension("lease");
+        ensure!(
+            !crate::store_fs::exists(&record_path)?,
+            "quota reservation name already published"
+        );
+        let lease = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&lease_path)?;
+        lease.try_lock()?;
+        lease.sync_all()?;
+        write_record(pending.as_file_mut(), record)?;
+        pending.as_file_mut().flush()?;
+        crate::durability::persist_synced(pending, &record_path)?;
+        Ok((record_path, lease_path, lease))
     }
     fn records_without_recovery(&self, deadline: Option<Instant>) -> Result<Vec<LiveRecord>> {
         let mut records = Vec::new();
@@ -793,11 +1000,15 @@ impl Quota {
             let entry = entry?;
             let path = entry.path();
             unlinked(&path)?;
+            let name = entry.file_name();
+            let kind =
+                ReservationEntry::classify(name.to_str().context("invalid quota record name")?)?;
             ensure!(entry.file_type()?.is_file(), "invalid quota record");
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "lease")
-            {
+            if kind != ReservationEntry::Record {
+                ensure!(
+                    entry.metadata()?.len() <= kind.maximum(),
+                    "invalid quota scratch or lease"
+                );
                 continue;
             }
             let record: Record = json_read(&path, RECORD_MAX)?;
@@ -837,14 +1048,20 @@ impl Quota {
                 .file_name()
                 .into_string()
                 .map_err(|_| anyhow::anyhow!("invalid quota record name"))?;
+            let kind = ReservationEntry::classify(&name)?;
             ensure!(
-                entry.file_type()?.is_file() && name.starts_with("r-") && name.len() <= 128,
+                entry.file_type()?.is_file(),
                 "unexpected quota ledger entry"
             );
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "lease")
-            {
+            if kind != ReservationEntry::Record {
+                ensure!(
+                    entry.metadata()?.len() <= kind.maximum(),
+                    "invalid quota scratch or lease"
+                );
+                if kind == ReservationEntry::Pending {
+                    // The ledger excludes all publishers. Scratch never granted credit.
+                    fs::remove_file(&path)?;
+                }
                 continue;
             }
             let lease_path = path.with_extension("lease");
@@ -1076,7 +1293,7 @@ impl Reservation {
         crate::capacity::require_growth(&self.0.quota.root, bytes)?;
         self.0
             .charged
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |prior| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |prior| {
                 prior
                     .checked_add(bytes)
                     .filter(|next| *next <= self.0.limit)
@@ -1934,5 +2151,6 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "quota/namespaces_tests.rs"]
 mod namespaces_tests;
+#[cfg(all(test, any(unix, windows)))]
+mod reservation_publication_tests;

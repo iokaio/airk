@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Binary/source-bound synthetic retrieval receipts through persistent stdio MCP.
+"""Binary/source-bound retrieval receipts through native HTTPS (historical stdio).
 
-Fixed judgments are outside indexed sources. Original static vectors exercise the
-adapter and ranking contracts; they do not qualify pretrained semantic relevance.
+Default static vectors exercise adapter contracts; --corpus with --model-dir
+measures a small original graded corpus using a catalog-pinned offline model.
+Judgments stay outside indexed sources. Reports retain full native inputs/results,
+including refusals, fallback/readiness/partial fields, and are private evidence.
+Neither path proves general relevance or exact-vs-ANN task quality.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import functools
+from copy import deepcopy
 import importlib.util
 import json
 import math
@@ -16,6 +21,9 @@ import platform
 import queue
 import statistics
 import subprocess
+import socket
+import uuid
+from types import SimpleNamespace
 import tempfile
 import threading
 import time
@@ -23,6 +31,23 @@ import time
 fixture_spec = importlib.util.spec_from_file_location("airk_service_fixture", Path(__file__).with_name("check-service-clients.py"))
 clients = importlib.util.module_from_spec(fixture_spec)
 fixture_spec.loader.exec_module(clients)
+source_spec = importlib.util.spec_from_file_location("retrieval_reviewed_source", Path(__file__).with_name("reviewed-source-fixture.py"))
+reviewed_source = importlib.util.module_from_spec(source_spec)
+source_spec.loader.exec_module(reviewed_source)
+judgments_spec = importlib.util.spec_from_file_location("retrieval_judgments", Path(__file__).with_name("retrieval_judgments.py"))
+judgments = importlib.util.module_from_spec(judgments_spec)
+judgments_spec.loader.exec_module(judgments)
+evidence_spec = importlib.util.spec_from_file_location("combined_evidence", Path(__file__).with_name("combined_evidence.py"))
+combined_evidence = importlib.util.module_from_spec(evidence_spec)
+evidence_spec.loader.exec_module(combined_evidence)
+
+
+http_spec = importlib.util.spec_from_file_location("retrieval_http", Path(__file__).with_name("http_fixture.py"))
+http_fixture = importlib.util.module_from_spec(http_spec)
+http_spec.loader.exec_module(http_fixture)
+process_spec = importlib.util.spec_from_file_location("retrieval_processes", Path(__file__).with_name("owned-runtime-processes.py"))
+processes = importlib.util.module_from_spec(process_spec)
+process_spec.loader.exec_module(processes)
 
 
 CASES = [
@@ -62,6 +87,177 @@ def source_identity():
     return {"commit": commit, "dirty": dirty, "public_tree_sha256": source.hexdigest()}
 
 
+
+BUDGET_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/split/i2/transport_budget.json"
+
+
+@functools.cache
+def native_read_budget():
+    """Rust owns the current deadline; refuse missing/malformed emitted inputs."""
+    raw = BUDGET_FIXTURE.read_bytes()
+    if len(raw) > 1 << 20:
+        raise ValueError("native read budget fixture exceeds bound")
+    value = json.loads(raw)
+    operation, transport = value.get("operation_deadline_ms"), value.get("max_invoke_deadline_ms")
+    if (value.get("schema") != "airk.i2-transport-budget/1" or value.get("protocol") != 2
+            or type(operation) is not int or operation <= 0
+            or type(transport) is not int or transport < operation):
+        raise ValueError("invalid native read budget fixture")
+    return {"fixture": "fixtures/split/i2/transport_budget.json", "sha256": hashlib.sha256(raw).hexdigest(),
+            "operation_deadline_ms": operation, "transport_deadline_ms": transport}
+
+
+def read_seconds():
+    return native_read_budget()["operation_deadline_ms"] / 1000
+
+
+def location_key(path):
+    value = str(path).replace("\\", "/")
+    if value.startswith("//?/UNC/"):
+        value = "//" + value[8:]
+    elif value.startswith("//?/"):
+        value = value[4:]
+    return os.path.normcase(os.path.normpath(value))
+
+
+def freeze_source_oracle(service, name, roots):
+    """Freeze native index/root/project identities before observing rankings."""
+    if not service.catalog_authority:
+        return None
+    selected = deepcopy(service.scopes[name])
+    descriptor = service.rpc({"catalog_host_context": {"key": selected["context_key"], "expected_catalog_revision": None}})["descriptor"]
+    assert descriptor["namespace"] == selected["namespace"], "source oracle namespace differs"
+    response = service.rpc({"catalog_page": {"request": {"kind": "sources", "index_id": selected["index_id"],
+        "project_id": None, "after": None, "expected_catalog_revision": descriptor["catalog_revision"],
+        "limit": 32, "max_bytes": 48000}}})
+    page = response["page"]
+    assert (page["namespace"] == selected["namespace"] and page["revision"] == descriptor["catalog_revision"]
+            and page["continuation"] is None), "source oracle catalog page incomplete or changed"
+    # Current HTTPS is an explicit open IndexSet: Core resolve_open carries
+    # no Project membership. Its management grant must not be borrowed here.
+    projects = [] if service.single_image else selected["project_ids"]
+    assert len(projects) == len(set(projects)), "source oracle Project selection differs"
+    if not service.single_image:
+        assert projects, "historical scoped fixture requires its native Projects"
+    expected = {location_key(root.resolve(strict=True)): (root, prefix) for root, prefix in roots}
+    assert len(expected) == len(roots), "duplicate fixture source root"
+    sources, virtual, seen = {}, {}, set()
+    for item in page["items"]:
+        row = item["value"]
+        assert item["kind"] == "source" and row["index_id"] == selected["index_id"] and row["enabled"] is True
+        root_key = location_key(row["canonical_path"])
+        assert root_key in expected and root_key not in seen, "source oracle root is foreign or duplicated"
+        seen.add(root_key)
+        root, prefix = expected[root_key]
+        for file in sorted(root.rglob("*")):
+            assert not file.is_symlink(), "source oracle refuses redirected input"
+            if not file.is_file():
+                continue
+            relative = file.relative_to(root).as_posix()
+            key = (selected["index_id"], row["id"], relative)
+            spelling = prefix + relative
+            assert spelling not in virtual, "ambiguous fixture source spelling"
+            virtual[spelling] = key
+            sources[key] = {"sha256": digest(file), "project_ids": sorted(projects), "virtual_path": spelling}
+    assert seen == set(expected) and sources, "source oracle omitted a fixture root"
+    return {"sources": sources, "virtual": virtual, "native_catalog": deepcopy(response), "selection": selected,
+            "request_scope": ({"index_ids": [selected["index_id"]]} if service.single_image else
+                              {"project_ids": projects, "index_ids": [selected["index_id"]]})}
+
+
+def oracle_receipt(oracle):
+    if oracle is None:
+        return None
+    return {"selection": oracle["selection"], "request_scope": oracle["request_scope"], "native_catalog": oracle["native_catalog"],
+            "sources": [{"index_id": key[0], "source_root_id": key[1], "source_relative_path": key[2], **source}
+                        for key, source in sorted(oracle["sources"].items())]}
+
+
+def oracle_for_case(session, case):
+    oracle = getattr(session, "source_oracle", None)
+    if oracle is None:
+        raise AssertionError("combined ranking requires a pre-query native source oracle")
+    prefix = case.get("path_prefix", "")
+    sources = {key: value for key, value in oracle["sources"].items() if value["virtual_path"].startswith(prefix)}
+    grades = {oracle["virtual"][name]: grade for name, grade in case.get("grades", {}).items()}
+    return oracle, sources, grades
+
+
+def ranked_hit(value, rank):
+    pointer = rank["result_pointer"]
+    if not isinstance(pointer, str) or not pointer.startswith("/members/"):
+        raise ValueError("combined ranking locator differs")
+    record = value
+    for token in pointer[1:].split("/"):
+        token = token.replace("~1", "/").replace("~0", "~")
+        record = record[int(token)] if isinstance(record, list) else record[token]
+    return record
+
+
+def judge_combined(value, sources, grades, *, expected_members=None):
+    """Score an explicit index/root/path oracle without collapsing origins.
+
+    `sources` maps (index_id, source_root_id, source_relative_path) to an exact
+    source hash and its expected selected Project attribution. `grades` uses the
+    same qualified keys. Callers freeze these judgments before candidate output.
+    No canonical root is inferred from a virtual citation spelling.
+    """
+    if (value.get("schema") != "airk.combined-read/1" or not set(grades) <= set(sources)
+            or any(type(grade) is not int or not 0 <= grade <= 3 for grade in grades.values())):
+        raise AssertionError("qualified relevance oracle required")
+    ranked = []
+    members = value.get("members", [])
+    member_ids = [member.get("index_id") for member in members]
+    if len(member_ids) != len(set(member_ids)) or any(identity is None for identity in member_ids):
+        raise AssertionError("qualified relevance member identity differs")
+    vector = value.get("publication_vector", {}).get("members", [])
+    if [member.get("index_id") for member in vector] != member_ids:
+        raise AssertionError("qualified relevance publication vector differs")
+    publications = {member["index_id"]: member.get("publication") if member.get("state", "published") == "published" else None
+                    for member in vector}
+    selected_members = {key[0] for key in sources} if expected_members is None else set(expected_members)
+    if set(member_ids) != selected_members:
+        raise AssertionError("qualified relevance selected member set differs")
+    try:
+        for index in member_ids:
+            logical = combined_evidence.member_result(value, index)
+            member = next(member for member in members if member["index_id"] == index)
+            if member["result"].get("isError") or publications[index] is None or logical.get("error"):
+                raise ValueError("native member unavailable")
+    except (KeyError, TypeError, ValueError) as error:
+        raise AssertionError("qualified relevance native metadata differs") from error
+    for rank in value.get("ranking", []):
+        try:
+            origin = combined_evidence.ranked_origin(value, rank)
+        except (KeyError, TypeError, ValueError) as error:
+            raise AssertionError("qualified relevance citation source or scope differs") from error
+        key = (origin.get("index_id"), origin.get("source_root_id"), origin.get("source_relative_path"))
+        if (key not in sources or rank.get("index_id") != key[0] or key[0] not in member_ids
+                or publications[key[0]] is None or origin.get("publication") != publications[key[0]]):
+            raise AssertionError("qualified relevance citation source or scope differs")
+        pointer = rank.get("result_pointer", "")
+        if not isinstance(pointer, str) or not pointer.startswith("/members/"):
+            raise AssertionError("qualified relevance citation locator differs")
+        record = value
+        try:
+            parts = pointer[1:].split("/")
+            if member_ids[int(parts[1])] != key[0]:
+                raise AssertionError("qualified relevance citation member differs")
+            for token in parts:
+                token = token.replace("~1", "/").replace("~0", "~")
+                record = record[int(token)] if isinstance(record, list) else record[token]
+            source = sources[key]
+            if (record["citation"]["content_hash"] != source["sha256"]
+                    or origin.get("project_ids") != sorted(source["project_ids"])):
+                raise AssertionError("qualified relevance citation source or scope differs")
+        except (KeyError, TypeError, ValueError, IndexError) as error:
+            raise AssertionError("qualified relevance citation locator differs") from error
+        ranked.append(key)
+    return {"ranking_units": "returned chunks; distinct index/root/path origins; repeated same-origin chunks consume rank",
+            "partial": value.get("partial", False), "truncated": value.get("truncated", False),
+            **judgments.score(ranked, grades)}
+
+
 class Session:
     def __init__(self, command):
         environment = dict(os.environ)
@@ -99,13 +295,13 @@ class Session:
         self.process.stdin.flush()
 
     def request(self, method, arguments, deadline=None):
-        deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 120)
-        clients.remaining(deadline, 120)
+        deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + read_seconds())
+        clients.remaining(deadline, read_seconds())
         self.sequence += 1
         self.send({"jsonrpc": "2.0", "id": self.sequence, "method": method, "params": arguments})
         while True:
             try:
-                message = self.messages.get(timeout=clients.remaining(deadline, 120))
+                message = self.messages.get(timeout=clients.remaining(deadline, read_seconds()))
             except queue.Empty as error:
                 raise TimeoutError("MCP qualification deadline") from error
             if isinstance(message, BaseException):
@@ -119,21 +315,66 @@ class Session:
             if time.monotonic() > deadline:
                 raise TimeoutError("MCP qualification deadline")
 
-    def search(self, case):
-        arguments = {key: case[key] for key in ("query", "mode", "path_prefix") if key in case}
-        arguments.update(limit=5, max_bytes=65536, response_mode="full")
+    def query(self, case, limit):
+        arguments = {key: case[key] for key in ("query", "mode", "path_prefix", "project_ids", "index_ids", "member_availability") if key in case}
+        arguments.update(limit=limit, max_bytes=65536, response_mode="full")
         start = time.perf_counter_ns()
-        retry_deadline = time.monotonic() + 15
+        retry_deadline = time.monotonic() + read_seconds()
         params = {"name": "airk_search", "arguments": arguments}
-        result, attempt = clients.read_envelope(lambda until: self.request("tools/call", params, until), retry_deadline, 601)
+        self.last_attempt = {"request": deepcopy(params), "budget": deepcopy(native_read_budget()), "responses": []}
+        def observe(until):
+            response = self.request("tools/call", params, until)
+            self.last_attempt["responses"].append(deepcopy(response))
+            return response
+        result, attempt = clients.read_envelope(observe, retry_deadline, 601)
         elapsed = (time.perf_counter_ns() - start) / 1_000_000
         if result.get("isError"):
             raise RuntimeError(str(result["content"]))
         value = json.loads(result["content"][0]["text"])
+        self.last_attempt["native_result"] = deepcopy(value)
+        if "structuredContent" in result and result["structuredContent"] != value:
+            raise AssertionError("native text and structured results differ")
+        if value.get("schema") == "airk.combined-read/1":
+            vector = value["publication_vector"]
+            selected = (json.dumps(vector["authority"], sort_keys=True), tuple(member["index_id"] for member in vector["members"]))
+            identity = json.dumps({"authority": vector["authority"], "members": vector["members"]}, sort_keys=True)
+            observations = getattr(self, "combined_publications", {})
+            if selected in observations and observations[selected] != identity:
+                raise AssertionError("fixed fixture member publication changed during session")
+            self.combined_publications = {**observations, selected: identity}
+            # Existing single-index controls compare the exact native token.
+            # Complete member/vector identity remains in last_attempt/results.
+            members = vector["members"]
+            self.publication = (members[0]["publication"]["token"] if len(members) == 1
+                                and isinstance(members[0].get("publication"), dict)
+                                and "token" in members[0]["publication"] else identity)
+            return value, elapsed, attempt
         publication = value["publication"]["token"]
         if self.publication is not None and publication != self.publication:
             raise AssertionError("fixed fixture publication changed during session")
         self.publication = publication
+        return value, elapsed, attempt
+
+    def search(self, case):
+        value, elapsed, attempt = self.query(case, 5)
+        publication = self.publication
+        if value.get("schema") == "airk.combined-read/1":
+            oracle, sources, _ = oracle_for_case(self, case)
+            judge_combined(value, sources, {}, expected_members={key[0] for key in oracle["sources"]})
+            expected = oracle["virtual"][case["expected"]]
+            rank = None
+            for offset, row in enumerate(value["ranking"]):
+                origin = combined_evidence.ranked_origin(value, row)
+                key = (origin["index_id"], origin["source_root_id"], origin["source_relative_path"])
+                if key == expected and case.get("expected_text", "") in ranked_hit(value, row)["text"]:
+                    rank = offset + 1
+                    break
+            if rank is None:
+                raise AssertionError("fixed qualified retrieval judgment failed")
+            assert sources[expected]["sha256"] == case["source_sha256"], "fixture source hash differs"
+            return {"case": case["name"], "latency_ms": elapsed, "admission_retries": attempt,
+                    "recall_at_5": 1, "reciprocal_rank_at_5": 1 / rank, "publication": publication,
+                    "input": deepcopy(case), "native_result": deepcopy(value), "native_attempt": deepcopy(self.last_attempt)}
         paths = [hit["citation"]["path"] for hit in value["hits"]]
         rank = next((index + 1 for index, hit in enumerate(value["hits"])
                      if hit["citation"]["path"] == case["expected"]
@@ -143,7 +384,65 @@ class Session:
         if value["hits"][rank - 1]["citation"]["content_hash"] != case["source_sha256"]:
             raise AssertionError(f"fixture citation hash differs: {case['name']}")
         return {"case": case["name"], "latency_ms": elapsed, "admission_retries": attempt, "recall_at_5": 1,
-                "reciprocal_rank_at_5": 1 / rank, "publication": publication}
+                "reciprocal_rank_at_5": 1 / rank, "publication": publication,
+                "input": deepcopy(case), "native_result": deepcopy(value), "native_attempt": deepcopy(self.last_attempt)}
+
+    def judged_search(self, case, source_hashes):
+        value, elapsed, attempt = self.query(case, 10)
+        if value.get("schema") == "airk.combined-read/1":
+            oracle, sources, grades = oracle_for_case(self, case)
+            return {"status": "ok", "latency_ms": elapsed, "admission_retries": attempt,
+                    "response_json_bytes": len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()),
+                    "native_result": deepcopy(value), **judge_combined(value, sources, grades,
+                        expected_members={key[0] for key in oracle["sources"]})}
+        paths = []
+        for hit in value["hits"]:
+            citation = hit["citation"]
+            path = citation["path"]
+            if (path not in source_hashes or not path.startswith(case.get("path_prefix", ""))
+                    or citation["content_hash"] != source_hashes[path]):
+                raise AssertionError("relevance citation source or scope differs")
+            paths.append(path)
+        return {"status": "ok", "latency_ms": elapsed, "admission_retries": attempt,
+                "response_json_bytes": len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()),
+                "truncated": value.get("truncated", False), "partial": value.get("partial", False),
+                "native_result": deepcopy(value), **judgments.score(paths, case["grades"])}
+
+    def judged_combined_search(self, case, sources, grades):
+        value, elapsed, attempt = self.query(case, 10)
+        return {"status": "ok", "latency_ms": elapsed, "admission_retries": attempt,
+                "response_json_bytes": len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()),
+                "native_result": deepcopy(value), **judge_combined(value, sources, grades)}
+
+    def compact_plan_probe(self, probe):
+        """Retain the known compact/rich workflow comparison independently of rankings."""
+        catalog = self.request("tools/list", {})
+        parse = next(tool for tool in catalog["tools"] if tool["name"] in ("airk_parse", "parse"))
+        probes = []
+        for compact in (True, False):
+            arguments = {"schema": "airk.parse.request/1", "mode": "execute", "response_mode": "full",
+                         "plan": {"steps": [
+                             {"id": "find", "tool": "symbols", "args": {
+                                 "name": probe["name"], "path": probe["path"],
+                                 "compact": compact, "limit": 5, "max_bytes": 8192}},
+                             {"id": "structure", "tool": "file_info", "args": {}, "bind": [
+                                 {"arg": "path", "from": "find", "select": "unique_definition_path"}]}]}}
+            envelope, _ = clients.read_envelope(
+                lambda until: self.request("tools/call", {"name": parse["name"], "arguments": arguments}, until),
+                time.monotonic() + 15, 601)
+            if envelope.get("isError"):
+                probes.append({"compact": compact, "status": "error"})
+                continue
+            value = json.loads(envelope["content"][0]["text"])
+            probes.append({"compact": compact, "status": value.get("status"),
+                           "calls": value.get("calls"), "evidence_count": len(value.get("evidence", [])),
+                           "steps": [{"id": step.get("id"), "status": step.get("status")}
+                                     for step in value.get("steps", [])]})
+        return {"plan_input_schema": parse["inputSchema"].get("properties", {}).get("plan"),
+                "workflows": probes}
+
+    def counters(self, metrics_module, binary):
+        return metrics_module.process_metrics(self.process, binary)
 
     def close(self):
         try:
@@ -160,6 +459,91 @@ class Session:
             self.reader.join(timeout=2)
 
 
+
+class HttpSession(Session):
+    """Reuse ranking assertions over the canonical authenticated HTTPS fixture."""
+    def __init__(self, service, name):
+        self.service, self.sequence, self.publication = service, 0, None
+        self.closed = False
+        endpoint = service.http_endpoint()
+        health = service.rpc("health")["observation"]
+        http_fixture.validate_native_identity(endpoint, health)
+        assert health["instance"] == service.managed_health["instance"], "Retrieval service owner changed"
+        self.network = http_fixture.McpClient(endpoint, service.control,
+            scope={"index_ids": [service.scopes[name]["index_id"]]})
+        try:
+            self.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                       "clientInfo": {"name": "airk-qualification", "version": "1"}})
+            self.network.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            assert self.network.session is not None, "Native retrieval MCP session missing"
+        except BaseException:
+            self.close()
+            raise
+
+    def request(self, method, arguments, deadline=None):
+        deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + read_seconds())
+        timeout = clients.remaining(deadline, read_seconds())
+        assert not self.closed, "Retrieval HTTP session is closed"
+        self.network.connection.timeout = timeout
+        if self.network.connection.sock is not None:
+            self.network.connection.sock.settimeout(timeout)
+        expired = threading.Event()
+        def interrupt():
+            expired.set()
+            sock = self.network.connection.sock
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        timer = threading.Timer(timeout, interrupt)
+        timer.daemon = True
+        timer.start()
+        try:
+            self.sequence += 1
+            self.network.send({"jsonrpc": "2.0", "id": self.sequence, "method": method, "params": arguments})
+            reply = self.network.receive(self.sequence)
+            if expired.is_set() or time.monotonic() >= deadline:
+                raise TimeoutError("Retrieval HTTP original deadline expired")
+            assert reply.get("id") == self.sequence and "error" not in reply, "Native retrieval RPC refused"
+            return reply["result"]
+        finally:
+            timer.cancel()
+            timer.join()
+
+    def counters(self, metrics_module, binary):
+        health = self.service.rpc("health")["observation"]
+        assert health["instance"] == self.service.managed_health["instance"]
+        assert health["executable_sha256"] == digest(binary) == digest(self.service.binary)
+        binary = self.service.binary.resolve(strict=True)
+        resources = self.service.rpc("resources")
+        if platform.system() not in ("Windows", "Linux"):
+            return {"counter_basis": "OS counters unavailable in this harness; native service resource observation retained", "native_resources": resources, "scope": "shared native service, no MCP child process"}
+        backend = processes._backend()
+        owner = backend.open(health["process_id"])
+        try:
+            before = owner.observation()
+            assert not owner.gone() and before["user"] == backend.user and not before.get("image_deleted")
+            assert processes._key(before["path"]) == processes._key(binary)
+            handle = SimpleNamespace(pid=owner.pid, _handle=getattr(owner, "handle", None))
+            result = metrics_module.process_metrics(handle, binary)
+            assert not owner.gone() and owner.observation() == before, "Measured service process identity changed"
+            return {**result, "native_resources": resources, "scope": "shared native service, no MCP child process", "identity": before}
+        finally:
+            owner.close()
+
+    def close(self):
+        if not self.closed:
+            self.closed = True
+            self.network.close()
+
+
+def open_session(service, name):
+    if service.single_image:
+        return HttpSession(service, name)
+    return Session([str(service.binary), *service.arguments(name)])
+
+
 def stats(records):
     values = sorted(record["latency_ms"] for record in records)
     return {"samples": len(values), "p50_ms": statistics.median(values),
@@ -168,8 +552,57 @@ def stats(records):
             "mrr_at_5": statistics.mean(record["reciprocal_rank_at_5"] for record in records)}
 
 
-def fixture(binary, base, count, trials, metrics_module, detail="balanced"):
-    root, state, alias = (base / name for name in ("root", "state", "alias"))
+def require_source_change_contract(service):
+    if service.catalog_authority and not service.single_image:
+        raise ValueError("Historical catalog source-root review protocol is unsupported by this fixture")
+
+
+def add_fixture_root(service, name, alias, root):
+    require_source_change_contract(service)
+    change = {"operation": "add_root", "alias": alias, "path": str(root)}
+    if service.catalog_authority:
+        # A reviewed Index requires native source admission and a newly reviewed
+        # grant over the resulting source roster; never widen the prior grant.
+        return reviewed_source.SourceReview(service, name).source_change(change)
+    return service.configure(name, change)
+
+
+def static_measurement(count, trials):
+    """Freeze every original query slot even if setup or an early check refuses."""
+    records = []
+    for usage in ("usage_disabled", "usage_enabled"):
+        records.append({"stage": usage + "/cold", "trial": 0, "case": CASES[0]["name"],
+                        "input": deepcopy(CASES[0]), "status": "not_run"})
+        records.extend({"stage": usage + "/warm", "trial": trial, "case": case["name"],
+                        "input": deepcopy(case), "status": "not_run"}
+                       for trial in range(trials) for case in CASES)
+    records.extend({"stage": "parallel", "trial": trial, "case": CASES[-1]["name"],
+                    "input": deepcopy(CASES[-1]), "status": "not_run"} for trial in range(8))
+    return {"distractors": count, "scheduled_attempts": len(records), "attempts": records, "complete": False}
+
+
+def capture_static_search(session, case, record):
+    session.last_attempt = None
+    record["input"] = deepcopy(case)
+    try:
+        result = session.search(case)
+        record.update(result, status="ok")
+        return result
+    except (AssertionError, RuntimeError, TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
+        record.update(status="error", failure_class=type(error).__name__)
+        raise
+    finally:
+        if session.last_attempt is not None:
+            record["native_attempt"] = deepcopy(session.last_attempt)
+
+
+def fixture(binary, base, count, trials, metrics_module, detail="balanced", cli=None, measurement=None):
+    measurement = static_measurement(count, trials) if measurement is None else measurement
+    slots = {(row["stage"], row["trial"], row["case"]): row for row in measurement["attempts"]}
+    def capture(session, case, stage, trial=0):
+        return capture_static_search(session, case, slots[(stage, trial, case["name"])])
+    # owner/state is reserved for native-created, owner-private service state.
+    root, state, alias = (base / name for name in ("root", "index-data", "alias"))
     root.mkdir(parents=True)
     alias.mkdir()
     sources = {
@@ -199,11 +632,16 @@ def fixture(binary, base, count, trials, metrics_module, detail="balanced"):
     (model / "vocabulary.json").write_text(json.dumps(vocabulary), encoding="utf-8")
     (model / "model.json").write_text(json.dumps({"schema": 1, "name": "original-qualification-fixture",
         "license": "Apache-2.0", "dimensions": 2, "sha256": digest(model / "vocabulary.json")}), encoding="utf-8")
-    service = clients.Fixture(binary.parent, base)
+    service = clients.Fixture(binary.parent, base, cli=cli)
+    try:
+        require_source_change_contract(service)
+    except BaseException:
+        service.log.close()
+        raise
     assert service.binary == binary
     with service:
         service.register("qualification", root, state)
-        service.configure("qualification", {"operation": "add_root", "alias": "specs", "path": str(alias)})
+        add_fixture_root(service, "qualification", "specs", alias)
         service.configure("qualification", {"operation": "detail", "level": detail})
         service.configure("qualification", {"operation": "install_model", "directory": str(model)})
         service.job("qualification", "index")
@@ -216,28 +654,32 @@ def fixture(binary, base, count, trials, metrics_module, detail="balanced"):
                 break
             assert time.monotonic() < deadline, readiness
             time.sleep(0.05)
-        command = [str(binary), *service.arguments("qualification")]
         cases = [dict(case, source_sha256=digest(
             alias / case["expected"].removeprefix("@specs/")
             if case["expected"].startswith("@specs/") else root / case["expected"])) for case in CASES]
+        oracle = freeze_source_oracle(service, "qualification", [(root, ""), (alias, "@specs/")])
+        measurement.update(source_oracle=oracle_receipt(oracle), semantic_status=deepcopy(status))
         modes = {}
         publications = set()
         for disabled in (True, False):
             service.configure("qualification", {"operation": "usage", "mode": "disabled" if disabled else "aggregates_only"})
-            session = Session(command)
+            session = open_session(service, "qualification")
+            session.source_oracle = oracle
             try:
-                cold = [session.search(cases[0])]
-                warm = [session.search(case) for _ in range(trials) for case in cases]
+                usage = "usage_disabled" if disabled else "usage_enabled"
+                cold = [capture(session, cases[0], usage + "/cold")]
+                warm = [capture(session, case, usage + "/warm", trial) for trial in range(trials) for case in cases]
                 publications.add(session.publication)
-                resources = metrics_module.process_metrics(session.process, binary)
+                resources = session.counters(metrics_module, binary)
             finally:
                 session.close()
             modes["usage_disabled" if disabled else "usage_enabled"] = {"cold": stats(cold), "warm": stats(warm),
-                "process_counters": resources, "judgments": warm[:len(CASES)]}
-        def concurrent(_):
-            session = Session(command)
+                "process_counters": resources, "judgments": warm[:len(CASES)], "attempts": warm, "cold_attempts": cold}
+        def concurrent(ordinal):
+            session = open_session(service, "qualification")
+            session.source_oracle = oracle
             try:
-                return session.search(cases[-1])
+                return capture(session, cases[-1], "parallel", ordinal)
             finally:
                 session.close()
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -245,49 +687,246 @@ def fixture(binary, base, count, trials, metrics_module, detail="balanced"):
         publications.update(record["publication"] for record in parallel)
         if len(publications) != 1:
             raise AssertionError("usage modes/processes observed different fixture publications")
-        modes["four_processes"] = stats(parallel)
-        return {"distractors": count, "publication": publications.pop(),
-                "source_hashes": {case["expected"]: case["source_sha256"] for case in cases},
-                "modes": modes, "usage": json.loads(service.run(*service.arguments("qualification"), "usage", "report").stdout)["report"]}
+        modes["four_https_clients" if service.single_image else "four_processes"] = {**stats(parallel), "attempts": parallel}
+        measurement.update(publication=publications.pop(),
+                source_hashes={case["expected"]: case["source_sha256"] for case in cases},
+                modes=modes, usage=json.loads(service.run(*service.management_arguments("qualification"), "usage", "report").stdout)["report"],
+                complete=all(row["status"] == "ok" for row in measurement["attempts"]))
+        return measurement
+
+
+def index_controls(service, root, source_hashes, publication, control):
+    """Explicit owned-fixture jobs; never include this work in query latency."""
+    def index():
+        started = time.perf_counter_ns()
+        job = service.job("relevance", "index")
+        elapsed = (time.perf_counter_ns() - started) / 1_000_000
+        page = service.rpc({"console": {"after": None, "revision": None, "limit": 32}})["page"]
+        rows = [row for row in page["projects"]
+                if row["project"]["registration"]["binding"] == service.projects["relevance"]["binding"]]
+        progress = rows[0].get("progress") if len(rows) == 1 else None
+        observed = progress.get("progress") if isinstance(progress, dict) else None
+        if not isinstance(observed, dict) or observed.get("job") != job["id"]:
+            observed = None
+        return {"job_ms": elapsed, "publication": job["outcome"]["revision"],
+                "source_progress": ({key: observed.get(key) for key in (
+                    "captured_files", "extracted_files", "committed_changes", "publications", "phase_totals_ms")}
+                    if observed is not None else None)}
+    unchanged = index()
+    assert unchanged["publication"] == publication, "No-op indexing changed the publication"
+    if unchanged["source_progress"] is not None:
+        assert unchanged["source_progress"]["extracted_files"] == 0, "No-op indexing repeated extraction"
+        assert unchanged["source_progress"]["publications"] == 0, "No-op indexing repeated publication"
+    # Change only generated fixture bytes and bind every expected post-edit hash.
+    path = control["path"]
+    original = (root / path).read_bytes()
+    (root / path).write_bytes(original + control["append"].encode("utf-8"))
+    expected = {**source_hashes, path: digest(root / path)}
+    edited = index()
+    assert edited["publication"] != publication, "Changed fixture failed to publish"
+    if edited["source_progress"] is not None:
+        assert edited["source_progress"]["extracted_files"] == 1, "One-file edit re-extracted unrelated sources"
+    assert expected == {name: digest(root / name) for name in expected}, "Undeclared fixture source mutation"
+    return {"unchanged": unchanged, "one_file_edit": edited, "edited_path": path,
+            "before_hash": source_hashes[path], "after_hash": expected[path],
+            "basis": "Explicit source-job elapsed time and exact-job native progress, after query samples. Semantic drain time is separate; no inference or physical-I/O claim."}
+
+
+def representative_fixture(binary, base, corpus, corpus_hash, trials, detail, model, measurement=None, cli=None):
+    """Measure actual pinned-model results; misses remain measurements, not test failures."""
+    root, state = base / "root", base / "index-data"
+    root.mkdir(parents=True)
+    state.mkdir()
+    for name, text in corpus["sources"].items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    source_hashes = {name: digest(root / name) for name in corpus["sources"]}
+    records = [{"case": case["id"], "mode": mode, "split": case["split"], "family": case["family"],
+                "trial": trial, "input": deepcopy(case), "status": "not_run"}
+               for trial in range(trials) for case in corpus.get("queries", []) for mode in case["modes"]]
+    measurement = measurement if measurement is not None else {}
+    measurement.update(schema="airk.relevance-measurement/1", corpus_sha256=corpus_hash,
+                       source_hashes=source_hashes, attempts=records, scheduled_attempts=len(records),
+                       read_budget=deepcopy(native_read_budget()), complete=False)
+    service = clients.Fixture(binary.parent, base, cli=cli)
+    with service:
+        service.register("relevance", root, state)
+        # Use the paired helper's canonical default object identity. Reimporting
+        # an equivalent manifest with different JSON bytes is a custom identity,
+        # which the existing semantic-upgrade guard deliberately does not adopt.
+        print("Relevance fixture: prepare paired offline model", flush=True)
+        service.job("relevance", "setup-model")
+        service.configure("relevance", {"operation": "detail", "level": detail})
+        service.configure("relevance", {"operation": "usage", "mode": "disabled"})
+        service.job("relevance", "index")
+        print("Relevance fixture: wait for complete semantic publication", flush=True)
+        deadline = time.monotonic() + 300
+        while True:
+            status = service.published_status("relevance", deadline)
+            measurement["semantic_status"] = deepcopy(status)
+            readiness = clients.semantic_readiness(status)
+            assert readiness["state"] != "failed", "Pinned-model semantic work failed"
+            if readiness["state"] == "ready" and readiness["completed_artifacts"] == len(source_hashes):
+                break
+            assert time.monotonic() < deadline, readiness
+            time.sleep(0.05)
+        oracle = freeze_source_oracle(service, "relevance", [(root, "")])
+        measurement["source_oracle"] = oracle_receipt(oracle)
+        measurement["semantic_status"] = deepcopy(status)
+        session = open_session(service, "relevance")
+        session.source_oracle = oracle
+        try:
+            print("Relevance fixture: compact/rich plans and graded queries", flush=True)
+            plan_probe = (session.compact_plan_probe(corpus["compact_plan_probe"])
+                          if corpus.get("compact_plan_probe") else {"state": "not_configured"})
+            for record in records:
+                case, mode = record["input"], record["mode"]
+                session.last_attempt = None
+                try:
+                    record.update(session.judged_search({**case, "mode": mode}, source_hashes))
+                except (AssertionError, RuntimeError, TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
+                    record.update(status="error", failure_class=type(error).__name__)
+                finally:
+                    if session.last_attempt is not None:
+                        record["native_attempt"] = deepcopy(session.last_attempt)
+        finally:
+            session.close()
+        assert source_hashes == {name: digest(root / name) for name in source_hashes}, "Relevance sources changed"
+        controls = (index_controls(service, root, source_hashes, session.publication, corpus["index_control"])
+                    if corpus.get("index_control") else {"state": "not_configured"})
+    measurement.update({"schema": "airk.relevance-measurement/1", "corpus_sha256": corpus_hash,
+            "source_hashes": source_hashes, "publication": session.publication,
+            "verification_manifest_sha256": digest(model / "model.json"),
+            "model_manifest": json.loads((model / "model.json").read_text(encoding="utf-8")),
+            "model_source": "Native service bundled default; --model-dir independently verifies the same catalog-pinned manifest and assets, not a reimported model identity.",
+            "ranking_unit": corpus["ranking_unit"], "judgment_scope": corpus["judgment_scope"],
+            "limit": 10, "max_bytes": 65536, "attempts": records,
+            "compact_plan_probe": plan_probe,
+            "index_controls": controls,
+            "cache_conditions": "One reused frontend after indexing and the compact/rich probes; these are warm observations, not cold startup timings.",
+            "scores": judgments.summarize(records),
+            "complete": all(record["status"] == "ok" for record in records)})
+    return measurement
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--binary", type=Path, required=True, help="The runtime's airk service image")
+    parser.add_argument("--airkctl", type=Path, help="A split pair's own airkctl (verified; derived from the pair when omitted)")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--detail", choices=("balanced", "agent_lean", "essential", "detailed"),
                         default="balanced", help="Explicit evidence mode under test")
+    parser.add_argument("--corpus", type=Path, help="Original graded corpus; separate from synthetic static-vector qualification")
+    parser.add_argument("--model-dir", type=Path, help="Verified pinned offline model directory, required with --corpus")
     args = parser.parse_args()
     if not 2 <= args.trials <= 30:
         parser.error("trials must be 2..30")
+    if bool(args.corpus) != bool(args.model_dir):
+        parser.error("--corpus and --model-dir must be supplied together")
+    corpus, corpus_hash, model = None, None, None
+    if args.corpus:
+        corpus, corpus_hash = judgments.load(args.corpus)
+        provisioner_spec = importlib.util.spec_from_file_location("pinned_model", Path(__file__).with_name("provision-local-model.py"))
+        provisioner = importlib.util.module_from_spec(provisioner_spec)
+        provisioner_spec.loader.exec_module(provisioner)
+        model = args.model_dir.resolve(strict=True)
+        manifest = json.loads((model / "model.json").read_text(encoding="utf-8"))
+        profile = next((p for p in provisioner.CATALOG["profiles"] if p["manifest"] == manifest), None)
+        if profile is None:
+            parser.error("--model-dir must contain one catalog-pinned MiniLM profile")
+        provisioner.provision(model, profile=profile)
     binary = args.binary.resolve(strict=True)
+    # A split pair: model-catalog is an airk user command; airk answers
+    # --version only behind the U93 interim selector.
+    cli = clients.split_cli(binary, args.airkctl)
+    if corpus:
+        if cli:
+            # Split airk answers model-catalog only from a running service; the offline
+            # service-image smoke names the selected profile, as package-native.py reads it.
+            smoke = json.loads(subprocess.check_output(
+                [str(binary), "--verify-model-smoke"], text=True, encoding="utf-8", timeout=120))
+            selected_profile = clients.verify_model_smoke(smoke)["profile"]
+            selected = [p for p in provisioner.CATALOG["profiles"] if p["id"] == selected_profile]
+            runtime_manifest = selected[0]["manifest"] if len(selected) == 1 else None
+        else:
+            runtime_manifest = json.loads(subprocess.check_output(
+                [str(binary), "model-catalog"], text=True, encoding="utf-8", timeout=15))["bundled_model"]["manifest"]
+        if runtime_manifest != manifest:
+            parser.error("--model-dir must match this runtime's selected bundled profile")
     spec = importlib.util.spec_from_file_location("scale_metrics", Path(__file__).with_name("benchmark-scale.py"))
     metrics = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(metrics)
     report = {"schema": "airk-retrieval-qualification/1", "source": source_identity(), "index_detail": args.detail,
-        "binary_sha256": digest(binary), "binary_version": subprocess.check_output([str(binary), "--version"], text=True, timeout=15).strip(),
+        "binary_sha256": digest(binary), "binary_version": subprocess.check_output(
+            [str(binary), *(clients.INTERIM_SELECTOR if cli else ()), "--version"], text=True, timeout=15).strip(),
+        "airkctl_sha256": digest(cli) if cli else None,
         "platform": platform.platform(), "architecture": platform.machine(),
         "judgments_sha256": hashlib.sha256(json.dumps(CASES, sort_keys=True).encode()).hexdigest(),
-        "cache_conditions": "cold means first query in a new MCP process; warm reuses its direct project connection and shared worker; OS caches uncontrolled",
+        "cache_conditions": "cold means first query in a newly initialized MCP session; modern HTTPS shares the native service, historical stdio starts a frontend process; OS caches uncontrolled",
         "source_binding": "Observed checkout and binary digests must stay stable during this run. Local dirty-tree receipts do not prove binary build provenance; CI associates a clean checkout with its build.",
         "ranking_units": "Top five returned chunks, with each fixed judgment requiring its expected path and any expected text. Repeated paths retain their chunk rank.",
-        "process_cleanup": "Owned MCP children must exit successfully after stdin closes; each owned service must drain. Static vectors use the shared helper. No external provider or source deletion.",
+        "process_cleanup": "Modern HTTPS sessions send DELETE and close their sockets; historical MCP children must exit after EOF; each owned service must drain. No external provider or source deletion.",
         "scope": "Original synthetic static vectors and fixed judgments outside indexed sources. No production semantic-quality, larger-than-memory, physical-I/O, installed-editor or power-loss qualification.",
-        "workloads": []}
-    with tempfile.TemporaryDirectory(prefix="airk-retrieval-qualification-") as temporary:
-        base = Path(temporary).resolve()
-        for count in (32, 256):
-            report["workloads"].append(fixture(binary, base / str(count), count, args.trials, metrics, args.detail))
+        "read_budget": deepcopy(native_read_budget()), "workloads": []}
+    if corpus:
+        report.update(judgments_sha256=corpus_hash, ranking_units=corpus["ranking_unit"],
+                      cache_conditions="Reused frontend after indexing and compact/rich plan probes; OS caches uncontrolled. No cold-start claim.")
+    retained_fixture = None
+    try:
+        with clients.owned_client_fixture() as temporary:
+            retained_fixture = Path(temporary).name
+            base = Path(temporary).resolve()
+            if corpus:
+                report["scope"] = "Small original file-judged corpus using the pinned offline model; lexical/vector/hybrid measured separately. No installed-editor or general relevance claim."
+                report["representative"] = {}
+                representative_fixture(binary, base, corpus, corpus_hash, args.trials, args.detail, model, report["representative"], cli)
+            else:
+                report["workloads"] = [static_measurement(count, args.trials) for count in (32, 256)]
+                for measurement in report["workloads"]:
+                    count = measurement["distractors"]
+                    fixture(binary, base / str(count), count, args.trials, metrics, args.detail, cli, measurement=measurement)
+    except (AssertionError, RuntimeError, TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
+        report["failure_class"] = type(error).__name__
+        if retained_fixture is not None:
+            report["retained_fixture"] = retained_fixture
+        # Diagnose fixture/contract failures without serializing source lines,
+        # exception text, absolute private paths or frame locals.
+        frames, frame, stage_failure = [], error.__traceback__, False
+        while frame is not None:
+            frames.append({"file": Path(frame.tb_frame.f_code.co_filename).name, "line": frame.tb_lineno})
+            frames = frames[-12:]
+            if Path(frame.tb_frame.f_code.co_filename).name == "check-service-clients.py" and frame.tb_frame.f_code.co_name in ("run", "service_run"):
+                stage_failure = tuple(frame.tb_frame.f_locals.get("args", ())[:2]) == ("runtime", "stage")
+            frame = frame.tb_next
+        report["failure_frames"] = frames
+        if stage_failure and os.environ.get("AIRK_PRIVATE_CENSUS_BASE"):
+            # Runtime staging precedes enrollment and carries no credentials.
+            # Preserve its bounded native refusal only in the operator's private
+            # fixture area; the public receipt exposes no error text or paths.
+            try:
+                private = Path(os.environ["AIRK_PRIVATE_CENSUS_BASE"]).resolve(strict=True)
+                directory = Path(tempfile.mkdtemp(prefix="airk-retrieval-stage-diagnostic-", dir=private))
+                with (directory / "stage-error.txt").open("x", encoding="utf-8") as output:
+                    output.write(str(error).encode("utf-8", errors="replace")[-8192:].decode("utf-8", errors="ignore"))
+                report["private_stage_diagnostic"] = directory.name
+            except (OSError, ValueError) as diagnostic_error:
+                # Supplemental evidence must not replace the original failure
+                # or prevent its source/binary-bound failed receipt. Keep even
+                # the diagnostic's own message/path out of the public report.
+                report["private_stage_diagnostic_error"] = type(diagnostic_error).__name__
     report["source_after"] = source_identity()
     report["binary_sha256_after"] = digest(binary)
-    report["passed"] = (report["source"] == report["source_after"]
-                        and report["binary_sha256"] == report["binary_sha256_after"])
+    report["passed"] = ("failure_class" not in report and report["source"] == report["source_after"]
+                        and report["binary_sha256"] == report["binary_sha256_after"]
+                        and (report["representative"]["complete"] if corpus else all(row["complete"] for row in report["workloads"])))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"passed": report["passed"], "receipt": str(args.output), "workloads": 2, "cases": len(CASES)}))
+    print(json.dumps({"passed": report["passed"], "receipt": str(args.output),
+                      "workloads": 1 if corpus else len(report["workloads"]), "cases": len(corpus["queries"]) if corpus else len(CASES)}))
     if not report["passed"]:
-        raise SystemExit("Source or binary changed during qualification; rebuild and rerun on a stable checkout")
+        raise SystemExit("Retrieval qualification failed; inspect the retained source/binary identities and failure/attempt receipts")
 
 
 if __name__ == "__main__":

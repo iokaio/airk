@@ -1,9 +1,11 @@
 {
   "servers": {
     "airk": {
-      "type": "stdio",
-      "command": "airk",
-      "args": ["--root", "${workspaceFolder}", "--data-dir", "${workspaceFolder}/.airk", "--collection", "project-a", "mcp"]
+      "type": "http",
+      "url": "REPLACE_WITH_NATIVE_ENDPOINT_URL",
+      "headers": {
+        "X-AIRK-Response-Mode": "terse"
+      }
     }
   }
 }

@@ -4,11 +4,11 @@ use airk_kernel::Kernel;
 use airk_store::{FileStore, current::CurrentScope, quota::Quota};
 use anyhow::Result;
 use serde_json::Value;
-use std::{fs, process::Command};
+use std::fs;
+mod common;
 
 #[test]
-fn cli_service_refusal_preserves_locked_legacy_storage_and_backtrace_independent_errors()
--> Result<()> {
+fn cli_service_refusal_preserves_locked_legacy_storage() -> Result<()> {
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     fs::write(root.path().join("fixture.txt"), "gate contention fixture\n")?;
@@ -24,15 +24,16 @@ fn cli_service_refusal_preserves_locked_legacy_storage_and_backtrace_independent
     let capacity = store.current_database_capacity(&scope)?;
     let current = store.current_write(&writer, &quota, &scope, capacity)?;
     let before = fs::read(store.directory().join("current-owner.json"))?;
-    for (arguments, backtrace) in [
-        (vec!["status"], "0"),
-        (vec!["status"], "1"),
-        (vec!["status"], "full"),
-        (vec!["index"], "full"),
-        (vec!["outline", "fixture.txt"], "1"),
+    // Backtrace environment/exit coverage lives in airkctl/tests/error_outcomes.rs,
+    // where the actual executable receives the environment in a child process.
+    for arguments in [
+        vec!["index", "status"],
+        vec!["index"],
+        vec!["outline", "fixture.txt"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_airk"))
-            .arg("--service-install-dir")
+        let output = common::ctl::Ctl::new()
+            .without_installation()
+            .arg("--service-runtime-dir")
             .arg(data.path().join("missing-runtime"))
             .arg("--root")
             .arg(root.path())
@@ -40,19 +41,23 @@ fn cli_service_refusal_preserves_locked_legacy_storage_and_backtrace_independent
             .arg(data.path())
             .args(&arguments)
             .env("AIRK_ERROR_FORMAT", "json")
-            .env("RUST_BACKTRACE", backtrace)
-            .env("RUST_LIB_BACKTRACE", backtrace)
             .output()?;
-        assert_eq!(output.status.code(), Some(1));
+        // airk's I2 error line (contracts §3.4): a missing service is class
+        // `service_missing`, exit 3, retryable; it starts and opens nothing.
+        assert_eq!(output.status.code(), Some(3), "{arguments:?}: {output:?}");
         assert!(output.stdout.is_empty());
         let outcome: Value = serde_json::from_slice(&output.stderr)?;
-        assert_eq!(outcome["airk_error"], 1);
+        assert_eq!(outcome["airkctl_error"], 1);
         assert_eq!(
-            outcome["code"], "operation_failed",
+            outcome["class"], "service_missing",
             "{arguments:?}: {outcome}"
         );
-        assert_eq!(outcome["retryable"], false);
-        assert!(outcome["message"].as_str().unwrap().contains("runtime"));
+        assert_eq!(
+            outcome["code"], "service_unavailable",
+            "{arguments:?}: {outcome}"
+        );
+        assert_eq!(outcome["retryable"], true);
+        assert!(outcome["message"].as_str().unwrap().contains("not running"));
         assert!(
             !outcome["message"]
                 .as_str()
@@ -72,34 +77,35 @@ fn cli_service_refusal_preserves_locked_legacy_storage_and_backtrace_independent
         store.directory().join("current-owner.json"),
         "invalid owner",
     )?;
-    let output = Command::new(env!("CARGO_BIN_EXE_airk"))
-        .arg("--service-install-dir")
+    let output = common::ctl::Ctl::new()
+        .without_installation()
+        .arg("--service-runtime-dir")
         .arg(data.path().join("missing-runtime"))
         .arg("--root")
         .arg(root.path())
         .arg("--data-dir")
         .arg(data.path())
-        .args(["status"])
+        .args(["index", "status"])
         .env("AIRK_ERROR_FORMAT", "json")
-        .env("RUST_LIB_BACKTRACE", "1")
         .output()?;
-    assert_eq!(output.status.code(), Some(1));
+    // airk never opens project storage, so an invalid owner file cannot
+    // become a busy or storage result: the answer is the missing service.
+    assert_eq!(output.status.code(), Some(3), "invalid owner: {output:?}");
     let outcome: Value = serde_json::from_slice(&output.stderr)?;
-    assert_eq!(outcome["code"], "operation_failed");
-    assert_eq!(outcome["retryable"], false);
-    let output = Command::new(env!("CARGO_BIN_EXE_airk"))
-        .arg("--service-install-dir")
+    assert_eq!(outcome["class"], "service_missing");
+    assert_eq!(outcome["code"], "service_unavailable");
+    let output = common::ctl::Ctl::new()
+        .without_installation()
+        .arg("--service-runtime-dir")
         .arg(data.path().join("missing-runtime"))
         .arg("--root")
         .arg(root.path())
         .arg("--data-dir")
         .arg(data.path())
-        .args(["status"])
+        .args(["index", "status"])
         .env_remove("AIRK_ERROR_FORMAT")
-        .env("RUST_BACKTRACE", "0")
-        .env("RUST_LIB_BACKTRACE", "0")
         .output()?;
-    assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).starts_with("Error: "));
+    assert_eq!(output.status.code(), Some(3), "text refusal: {output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("airk: "));
     Ok(())
 }

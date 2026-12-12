@@ -80,6 +80,8 @@ pub struct Extracted {
 pub fn extract(path: &str, bytes: &[u8]) -> Result<Extracted> {
     let registry = crate::adapters::registry::AdapterRegistry::baseline();
     let policy = crate::adapters::profile::ExtractionPolicy {
+        retained_profile: None,
+        legacy_fallback_detail: None,
         detail: None,
         version: 1,
         rules: vec![],
@@ -511,6 +513,8 @@ mod selected_tests {
         let text = "  # Café `API`\r\n\r\n### Requirements 2026-10-13\r\n\r\nREQ-1: The system must use 200 ms.\r\n\r\n## Sibling\r\n\r\n| ID | Value |\r\n|---|---|\r\n| X | 10 MiB |\r\n\r\n```text\r\n# Hidden\r\n```\r\n\r\nTail 界.\r\n";
         for path in ["a.md", "a.txt", "AGENTS.md"] {
             let base = crate::adapters::profile::ExtractionPolicy {
+                retained_profile: None,
+                legacy_fallback_detail: None,
                 version: 3,
                 detail: None,
                 rules: vec![],
@@ -692,6 +696,24 @@ pub(crate) fn require_root(xml: &str, expected: &[u8]) -> Result<()> {
             _ => (),
         }
     }
+}
+
+/// Check literals against the main DOCX text units before indexing can
+/// split, normalize or truncate them.
+pub fn docx_main_text_matches(bytes: &[u8], literals: [&str; 2]) -> Result<[bool; 2]> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).context("invalid DOCX archive")?;
+    within(
+        archive.len() <= 10_000,
+        "OOXML archive exceeds 10000 entries",
+    )?;
+    let xml = read_part(&mut archive, "word/document.xml")?;
+    require_root(&xml, b"document")?;
+    let paragraphs = ooxml_paragraphs(&xml)?;
+    Ok(literals.map(|literal| {
+        paragraphs
+            .iter()
+            .any(|paragraph| paragraph.contains(literal))
+    }))
 }
 
 fn ooxml_paragraphs(xml: &str) -> Result<Vec<String>> {

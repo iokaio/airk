@@ -3,6 +3,7 @@
 #[path = "common/mod.rs"]
 mod common;
 use anyhow::{Context, Result, ensure};
+use common::parity::{CLOCK_FIELDS, Parity};
 use common::read_retry;
 use read_retry::ReadRetry;
 use serde_json::Value;
@@ -21,7 +22,7 @@ fn configured_query_capacity_updates_live_worker_and_reads_through_matching_chan
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
     use airk_core::service_resources::ResourceConfiguration;
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -39,14 +40,14 @@ fn configured_query_capacity_updates_live_worker_and_reads_through_matching_chan
     let mut children = Children(vec![start(&runtime)?]);
     wait_ready(&runtime)?;
     let result = tokio::runtime::Runtime::new()?.block_on(async {
-        ensure!(matches!(airk_cli::service_runtime::request(&runtime, Method::Register { project: project.clone() }).await?, Response::Registered { .. }), "registration failed");
+        ensure!(matches!(crate::common::registry::request(&runtime, Method::Register { project: project.clone() }).await?, Response::Registered { .. }), "registration failed");
         let backend = airk_cli::project_client::tools(runtime.clone(), project.binding);
         // Establish the worker first; later configurations must update this same owner.
         let first = read_retry::backend(backend.as_ref(), "airk_symbols", serde_json::json!({"name":"Copper"}).as_object().unwrap(), Instant::now()+Duration::from_secs(5), |reply| eprintln!("capacity fixture initial refusal: {reply}")).await?;
         ensure!(first["isError"] != true, "initial read failed: {first}");
         for concurrency in [4,16,64,4] {
             let configuration = ResourceConfiguration { query_concurrency: concurrency, ..Default::default() };
-            let configured = airk_cli::service_runtime::request(&runtime, Method::ConfigureResources { configuration }).await?;
+            let configured = crate::common::registry::request(&runtime, Method::ConfigureResources { configuration }).await?;
             ensure!(matches!(configured, Response::Resources { ref observation, configuration_error:false, .. } if observation.configuration.query_concurrency == concurrency), "capacity update was not acknowledged");
             let mut requests = tokio::task::JoinSet::new();
             for _ in 0..concurrency {
@@ -57,9 +58,9 @@ fn configured_query_capacity_updates_live_worker_and_reads_through_matching_chan
                 let reply = reply??;
                 ensure!(reply["isError"] != true, "{concurrency} channel read failed: {reply}");
             }
-            let Response::Health { observation } = airk_cli::service_runtime::request(&runtime, Method::Health).await? else { anyhow::bail!("health missing") };
+            let Response::Health { observation } = crate::common::registry::request(&runtime, Method::Health).await? else { anyhow::bail!("health missing") };
             ensure!(observation.policy.allocated.concurrent_queries == concurrency + 1, "service capacity differs from configured evidence channels plus status");
-            let persisted = airk_cli::service_runtime::request(&runtime, Method::Resources).await?;
+            let persisted = crate::common::registry::request(&runtime, Method::Resources).await?;
             ensure!(matches!(persisted, Response::Resources { observation, .. } if observation.configuration.query_concurrency == concurrency), "resource observation lost capacity");
         }
         backend.close();
@@ -99,7 +100,7 @@ fn service_owner_retires_pressured_receipts_without_console_polling() -> Result<
     };
     use airk_store::service::registry::ServiceRegistry;
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -159,7 +160,7 @@ fn service_owner_retires_pressured_receipts_without_console_polling() -> Result<
         fs::read(source.join("untouched.txt"))? == b"original source",
         "source changed"
     );
-    tokio::runtime::Runtime::new()?.block_on(airk_cli::service_runtime::request(
+    tokio::runtime::Runtime::new()?.block_on(crate::common::registry::request(
         &root,
         ControlMethod::Shutdown,
     ))?;
@@ -177,11 +178,11 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
         service_logs::LogKind,
     };
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let mut children = Children(vec![start(&root)?]);
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&root, method);
+        let request = |method| crate::common::registry::request(&root, method);
         let Response::Health { observation } = request(Method::Health).await? else {
             anyhow::bail!("health unavailable")
         };
@@ -189,6 +190,30 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
             observation.logs.available && observation.logs.write_failures == 0,
             "owned diagnostic log unavailable"
         );
+        ensure!(
+            matches!(
+                request(Method::StartEmbedding).await?,
+                Response::EmbeddingStarting
+            ),
+            "explicit helper recovery request was not admitted"
+        );
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let Response::Logs { page } = request(Method::Logs { limit: 32 }).await? else {
+                anyhow::bail!("recovery log control unavailable")
+            };
+            if page.records.iter().any(|record| {
+                record.kind == LogKind::ModelRecovery
+                    && record.code.as_deref() == Some("helper_explicit_start")
+            }) {
+                break;
+            }
+            ensure!(
+                Instant::now() < until,
+                "native IPC omitted helper recovery record"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
         let Response::Logs { page } = request(Method::Logs { limit: 32 }).await? else {
             anyhow::bail!("cached log control unavailable")
         };
@@ -206,7 +231,20 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
         "logged service did not drain"
     );
     let cached = airk_cli::service_logs::recent(&root, 32)?;
-    let readable = Command::new(env!("CARGO_BIN_EXE_airk"))
+    for selection in [Vec::<&str>::new(), vec!["--all"]] {
+        let exported = common::ctl::Ctl::new()
+            .args(["service", "logs", "--runtime-dir"])
+            .arg(&root)
+            .args(["--format", "json"])
+            .args(selection)
+            .output()?;
+        ensure!(exported.status.success(), "cached native CLI export failed");
+        ensure!(
+            serde_json::from_slice::<Value>(&exported.stdout)? == serde_json::to_value(&cached)?,
+            "CLI recent/retained page differs from the complete canonical native page"
+        );
+    }
+    let readable = common::ctl::Ctl::new()
         .args([
             "--root",
             "/missing-source-must-not-open",
@@ -229,7 +267,7 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
             .is_some_and(|record| record.kind == LogKind::ServiceStopped),
         "down-service diagnostics lost final lifecycle boundary"
     );
-    let other = owner.path().join("other-runtime");
+    let other = common::runtime_control(owner.path(), "other-runtime")?;
     airk_cli::local_ipc::prepare_root(&other)?;
     fs::create_dir(other.join("logs-1.4"))?;
     let unknown = other.join("logs-1.4/unknown.txt");
@@ -238,7 +276,7 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
     wait_ready(&other)?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let Response::Health { observation } =
-            airk_cli::service_runtime::request(&other, Method::Health).await?
+            crate::common::registry::request(&other, Method::Health).await?
         else {
             anyhow::bail!("health failed with foreign logs")
         };
@@ -246,7 +284,7 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
             !observation.logs.available && observation.logs.write_failures > 0,
             "foreign logs were adopted or failure hidden"
         );
-        airk_cli::service_runtime::request(&other, Method::Shutdown).await?;
+        crate::common::registry::request(&other, Method::Shutdown).await?;
         Ok::<_, anyhow::Error>(())
     })?;
     ensure!(
@@ -271,7 +309,7 @@ fn maintenance_preview_survives_restart_and_rejects_changed_settings_before_muta
         },
     };
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -294,7 +332,7 @@ fn maintenance_preview_survives_restart_and_rejects_changed_settings_before_muta
     wait_ready(&runtime)?;
     let executor = tokio::runtime::Runtime::new()?;
     let id = executor.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime, method);
+        let request = |method| crate::common::registry::request(&runtime, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -360,7 +398,7 @@ fn maintenance_preview_survives_restart_and_rejects_changed_settings_before_muta
     children.0.push(start(&runtime)?);
     wait_ready(&runtime)?;
     executor.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime, method);
+        let request = |method| crate::common::registry::request(&runtime, method);
         let Response::Plan { plan } = request(Method::Plan { id }).await? else {
             anyhow::bail!("durable preview lost")
         };
@@ -527,7 +565,7 @@ fn manually_changed_extra_roots_cannot_capture_another_projects_private_data() -
         ControlMethod as Method, ControlResponse as Response, JobKind, JobOutcome, RequestKey,
     };
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let other_source = owner.path().join("other-source");
     let data = owner.path().join("data");
@@ -561,7 +599,7 @@ fn manually_changed_extra_roots_cannot_capture_another_projects_private_data() -
     let mut children = Children(vec![start(&runtime)?]);
     wait_ready(&runtime)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime, method);
+        let request = |method| crate::common::registry::request(&runtime, method);
         for registered in [project.clone(), other] {
             ensure!(matches!(request(Method::Register { project: registered }).await?, Response::Registered { .. }), "registration failed");
         }
@@ -599,7 +637,7 @@ fn unavailable_source_ancestor_keeps_retained_evidence_and_cancelable_typed_reco
         ControlMethod as Method, ControlResponse as Response, JobKind, JobOutcome, RequestKey,
     };
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source_parent = owner.path().join("source-volume");
     fs::create_dir(&source_parent)?;
     let source = source_parent.join("source");
@@ -624,7 +662,7 @@ fn unavailable_source_ancestor_keeps_retained_evidence_and_cancelable_typed_reco
     let mut children = Children(vec![start(&runtime)?]);
     wait_ready(&runtime)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime, method);
+        let request = |method| crate::common::registry::request(&runtime, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -848,7 +886,6 @@ fn unavailable_source_ancestor_keeps_retained_evidence_and_cancelable_typed_reco
 fn service_watcher_owns_nested_changes_pause_and_restart_without_editor_events() -> Result<()> {
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
     let source = owner.path().join("source");
     let data = owner.path().join("state");
     fs::create_dir_all(source.join("nested"))?;
@@ -856,10 +893,13 @@ fn service_watcher_owns_nested_changes_pause_and_restart_without_editor_events()
     let file = source.join("nested/original.txt");
     fs::write(&file, b"Initial native watcher fixture.\n")?;
     let project = airk_kernel::service_projects::registration(&source, &data, "watch-fixture")?;
-    let mut children = Children(vec![start(&root)?]);
+    let service = qualified_process_fixture(&source, &data, "watch-fixture")?;
+    let selection = service.reviewed_scope();
+    let root = service.control.clone();
+    let mut children = Children(vec![start_qualified(&service)?]);
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&root, method);
+        let request = |method| crate::common::registry::request(&root, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -969,8 +1009,7 @@ fn service_watcher_owns_nested_changes_pause_and_restart_without_editor_events()
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let mut connection =
-            airk_cli::project_client::Connection::connect(&root, project.binding).await?;
+        let mut connection = connect_qualified(&root, project.binding, &selection).await?;
         let evidence = connection
             .read_retry(
                 "airk_search".into(),
@@ -998,18 +1037,18 @@ fn service_watcher_owns_nested_changes_pause_and_restart_without_editor_events()
     drop(airk_store::service::SourceWatchLease::acquire(&root)?);
     let offline = b"Saved while the service was stopped: lavender signal.\n";
     fs::write(&file, offline)?;
-    children.0.push(start(&root)?);
+    children.0.push(start_qualified(&service)?);
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let until = tokio::time::Instant::now() + Duration::from_secs(60);
         loop {
-            let mut connection = airk_cli::project_client::Connection::connect(&root, project.binding).await?;
+            let mut connection = connect_qualified(&root, project.binding,&selection).await?;
             let evidence = connection.read_retry("airk_search".into(), serde_json::json!({"query":"lavender signal","mode":"lexical","max_bytes":4096}).as_object().unwrap().clone()).await?;
             if evidence.to_string().contains("original.txt") { break; }
             ensure!(tokio::time::Instant::now() < until, "restart did not reconcile changes saved without an editor");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        airk_cli::service_runtime::request(&root, Method::Shutdown).await?;
+        crate::common::registry::request(&root, Method::Shutdown).await?;
         Ok::<_, anyhow::Error>(())
     })?;
     ensure!(
@@ -1017,13 +1056,13 @@ fn service_watcher_owns_nested_changes_pause_and_restart_without_editor_events()
         "restarted watcher did not drain"
     );
     ensure!(fs::read(file)? == offline, "restart changed source bytes");
+    finish_qualified_process_fixture(&service)?;
     Ok(())
 }
 #[test]
 fn over_budget_document_stays_bounded_across_service_restart() -> Result<()> {
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
     let source = owner.path().join("source");
     let data = owner.path().join("state");
     fs::create_dir_all(&source)?;
@@ -1038,16 +1077,20 @@ fn over_budget_document_stays_bounded_across_service_restart() -> Result<()> {
     let notes = source.join("notes.md");
     fs::write(&notes, "# Zircon harbor\nZircon harbor notes.\n")?;
     let project = airk_kernel::service_projects::registration(&source, &data, "budget-fixture")?;
+    let service = qualified_process_fixture(&source, &data, "budget-fixture")?;
+    let selection = service.reviewed_scope();
+    let root = service.control.clone();
     // Settled automatic work must find `term` while the unchanged over-budget file
     // remains, and no job may stall or rely on the watchdog.
     async fn settle(
         root: &Path,
         project: &airk_core::service::ProjectRegistration,
+        selection: &common::ReviewedScope,
         term: &str,
     ) -> Result<()> {
         let until = tokio::time::Instant::now() + Duration::from_secs(90);
         loop {
-            let watch = airk_cli::service_runtime::request(
+            let watch = crate::common::registry::request(
                 root,
                 Method::Watch {
                     project: project.binding,
@@ -1058,8 +1101,7 @@ fn over_budget_document_stays_bounded_across_service_restart() -> Result<()> {
                 if observation.completed_revision > 0
                     && observation.completed_revision == observation.requested_revision);
             if settled {
-                let mut connection =
-                    airk_cli::project_client::Connection::connect(root, project.binding).await?;
+                let mut connection = connect_qualified(root, project.binding, selection).await?;
                 let evidence = connection
                     .read_retry(
                         "airk_search".into(),
@@ -1079,7 +1121,7 @@ fn over_budget_document_stays_bounded_across_service_restart() -> Result<()> {
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let console = airk_cli::service_runtime::request(
+        let console = crate::common::registry::request(
             root,
             Method::Console {
                 after: None,
@@ -1094,10 +1136,10 @@ fn over_budget_document_stays_bounded_across_service_restart() -> Result<()> {
         );
         Ok(())
     }
-    let mut children = Children(vec![start(&root)?]);
+    let mut children = Children(vec![start_qualified(&service)?]);
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&root, method);
+        let request = |method| crate::common::registry::request(&root, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -1119,24 +1161,25 @@ fn over_budget_document_stays_bounded_across_service_restart() -> Result<()> {
             ),
             "budget fixture watch configuration failed"
         );
-        settle(&root, &project, "zircon harbor").await?;
+        settle(&root, &project, &selection, "zircon harbor").await?;
         request(Method::Shutdown).await?;
         Ok::<_, anyhow::Error>(())
     })?;
     ensure!(wait_exit(&mut children.0[0])?, "service did not drain");
     drop(airk_store::service::SourceWatchLease::acquire(&root)?);
     fs::write(&notes, "# Zircon harbor\nRestarted garnet beacon.\n")?;
-    children.0.push(start(&root)?);
+    children.0.push(start_qualified(&service)?);
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        settle(&root, &project, "garnet beacon").await?;
-        airk_cli::service_runtime::request(&root, Method::Shutdown).await?;
+        settle(&root, &project, &selection, "garnet beacon").await?;
+        crate::common::registry::request(&root, Method::Shutdown).await?;
         Ok::<_, anyhow::Error>(())
     })?;
     ensure!(
         wait_exit(children.0.last_mut().unwrap())?,
         "restarted service did not drain"
     );
+    finish_qualified_process_fixture(&service)?;
     Ok(())
 }
 
@@ -1153,17 +1196,21 @@ fn command() -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_airksvc"));
         command.creation_flags(0x08000000);
         command
     }
     #[cfg(not(windows))]
     {
-        Command::new(env!("CARGO_BIN_EXE_airk"))
+        Command::new(env!("CARGO_BIN_EXE_airksvc"))
     }
 }
 
 fn start(root: &Path) -> Result<Child> {
+    start_command(root, command())
+}
+
+fn start_command(root: &Path, mut process: Command) -> Result<Child> {
     static SEQUENCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let log = root
@@ -1174,9 +1221,15 @@ fn start(root: &Path) -> Result<Child> {
         .write(true)
         .create_new(true)
         .open(log)?;
-    Ok(command()
-        .arg("serve")
-        .arg("--runtime-dir")
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        process.creation_flags(0x08000000);
+    }
+    common::configure_runtime_child(&mut process, root)?;
+    // The private foreground service role (split Phase 4; was `airk serve`).
+    Ok(process
+        .args(["__airk_role", "service-foreground", "--runtime-dir"])
         .arg(root)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1184,8 +1237,465 @@ fn start(root: &Path) -> Result<Child> {
         .spawn()?)
 }
 
+fn require_request_epoch(
+    response: airk_core::service::ControlResponse,
+    phase: &str,
+) -> Result<(airk_core::identity::Incarnation, u64)> {
+    match response {
+        airk_core::service::ControlResponse::RequestEpoch { namespace, epoch } => {
+            Ok((namespace, epoch))
+        }
+        unexpected => anyhow::bail!(
+            "{phase}: unexpected RequestEpoch reply: {}",
+            serde_json::to_string(&unexpected)?
+        ),
+    }
+}
+
+/// Observe this test's actual metadata precondition before submitting its one
+/// RequestEpoch mutation. Health and checkpoint release do not synchronize an
+/// already-entered frozen metadata receive. Only the read-only Projects probe
+/// repeats, and only after its known unexecuted checkpoint refusal.
+async fn observe_metadata_projects<F, Fut>(
+    deadline: tokio::time::Instant,
+    phase: &str,
+    mut observe: F,
+) -> Result<()>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<airk_core::service::ControlResponse>>,
+{
+    use airk_core::service::ControlResponse;
+    let mut last_reply = Value::Null;
+    loop {
+        ensure!(
+            tokio::time::Instant::now() < deadline,
+            "{phase}: metadata Projects readiness deadline; last_reply={last_reply}"
+        );
+        let reply = tokio::time::timeout_at(deadline, observe())
+            .await
+            .with_context(|| {
+                format!("{phase}: metadata Projects readiness deadline; last_reply={last_reply}")
+            })?
+            .with_context(|| {
+                format!("{phase}: metadata Projects observation failed; last_reply={last_reply}")
+            })?;
+        match reply {
+            ControlResponse::Projects { ref page } => {
+                ensure!(
+                    page.projects.len() <= 1 && (page.after.is_none() || !page.projects.is_empty()),
+                    "{phase}: invalid one-item Projects readiness page: {}",
+                    serde_json::to_string(&reply)?
+                );
+                return Ok(());
+            }
+            ControlResponse::Failure { ref code } if code == "runtime_upgrade_in_progress" => {
+                last_reply = serde_json::to_value(reply)?;
+            }
+            unexpected => anyhow::bail!(
+                "{phase}: unexpected Projects readiness reply: {}",
+                serde_json::to_string(&unexpected)?
+            ),
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn metadata_readiness_observer_repeats_only_known_unexecuted_projects_refusal() -> Result<()>
+{
+    use airk_core::service::{ControlResponse, ProjectPage};
+    let mut calls = 0;
+    observe_metadata_projects(
+        tokio::time::Instant::now() + Duration::from_secs(5),
+        "post-release",
+        || {
+            calls += 1;
+            std::future::ready(Ok(if calls == 1 {
+                ControlResponse::Failure {
+                    code: "runtime_upgrade_in_progress".into(),
+                }
+            } else {
+                ControlResponse::Projects {
+                    page: ProjectPage {
+                        revision: 1,
+                        projects: Vec::new(),
+                        after: None,
+                    },
+                }
+            }))
+        },
+    )
+    .await?;
+    assert_eq!(calls, 2);
+    for code in [
+        "registry_response_unknown_retry_with_key",
+        "registry_unavailable",
+        "service_instance_changed",
+        "registry_busy",
+    ] {
+        calls = 0;
+        let error = observe_metadata_projects(
+            tokio::time::Instant::now() + Duration::from_secs(5),
+            "post-release",
+            || {
+                calls += 1;
+                std::future::ready(Ok(ControlResponse::Failure { code: code.into() }))
+            },
+        )
+        .await
+        .err()
+        .context("unclassified reply must stop readiness observation")?;
+        assert_eq!(calls, 1);
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("{{\"status\":\"failure\",\"code\":\"{code}\"}}")),
+            "{error:#}"
+        );
+        assert!(error.to_string().contains("post-release"));
+    }
+    calls = 0;
+    let error = observe_metadata_projects(
+        tokio::time::Instant::now() + Duration::from_secs(5),
+        "post-release",
+        || {
+            calls += 1;
+            std::future::ready(Err(anyhow::anyhow!("unknown transport outcome")))
+        },
+    )
+    .await
+    .err()
+    .context("unknown transport outcome must stop observation")?;
+    assert_eq!(calls, 1);
+    assert!(format!("{error:#}").contains("unknown transport outcome"));
+    assert!(error.to_string().contains("post-release"));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn metadata_readiness_deadline_and_epoch_failure_keep_complete_phase_observations()
+-> Result<()> {
+    use airk_core::service::ControlResponse;
+    let mut calls = 0;
+    let error = observe_metadata_projects(
+        tokio::time::Instant::now() + Duration::from_secs(5),
+        "post-release",
+        || {
+            calls += 1;
+            let advance = Duration::from_millis(if calls == 1 { 4999 } else { 1 });
+            async move {
+                tokio::time::advance(advance).await;
+                Ok(ControlResponse::Failure {
+                    code: "runtime_upgrade_in_progress".into(),
+                })
+            }
+        },
+    )
+    .await
+    .err()
+    .context("expired readiness must preserve its pending reply")?;
+    assert!(
+        calls <= 2,
+        "no observation may be submitted after its original deadline"
+    );
+    assert!(error.to_string().contains("post-release"));
+    assert!(
+        error.to_string().contains("runtime_upgrade_in_progress"),
+        "{error:#}"
+    );
+    let error = require_request_epoch(
+        ControlResponse::Failure {
+            code: "runtime_upgrade_in_progress".into(),
+        },
+        "after Projects readiness",
+    )
+    .err()
+    .context("unexpected epoch reply must be retained")?;
+    assert_eq!(
+        error.to_string(),
+        "after Projects readiness: unexpected RequestEpoch reply: {\"status\":\"failure\",\"code\":\"runtime_upgrade_in_progress\"}"
+    );
+    Ok(())
+}
+
+// Process-lifecycle campaigns still own real child handles, while fresh model
+// publication uses the same approved catalog/storage setup as installed users.
+fn qualified_process_fixture(
+    source: &Path,
+    data: &Path,
+    label: &str,
+) -> Result<std::sync::Arc<common::Service>> {
+    let service = common::Service::reviewed(source, data, label);
+    service.settle_reviewed_index(source, data, Instant::now() + Duration::from_secs(90))?;
+    stop_qualified_bootstrap(&service)?;
+    Ok(service)
+}
+
+/// U105: an open read of the fixture's Index through the service pipe (the
+/// path `airk tools call --index` and HTTPS MCP take). Direct worker
+/// connections are not a client entry point under an activated catalog.
+async fn connect_qualified(
+    root: &Path,
+    _project: airk_core::service::ProjectBinding,
+    selection: &common::ReviewedScope,
+) -> Result<std::sync::Arc<common::pipe::PipeTools>> {
+    Ok(common::pipe::PipeTools::open(root, &[selection.index_id]))
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+fn stop_qualified_bootstrap(service: &common::Service) -> Result<()> {
+    service.shutdown_reviewed()
+}
+
+#[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
+fn stop_qualified_bootstrap(service: &common::Service) -> Result<()> {
+    let response = service.request_until(
+        airk_core::service::ControlMethod::Shutdown,
+        Instant::now() + Duration::from_secs(5),
+    )?;
+    ensure!(
+        matches!(response, airk_core::service::ControlResponse::Stopping),
+        "qualified bootstrap did not acknowledge shutdown"
+    );
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Ok(lease) = airk_store::service::ServiceLease::acquire(&service.control) {
+            drop(lease);
+            break;
+        }
+        ensure!(
+            Instant::now() < until,
+            "qualified bootstrap retained native ownership"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    Ok(())
+}
+
+fn storage_fingerprints(
+    root: &Path,
+) -> Result<std::collections::BTreeMap<std::path::PathBuf, String>> {
+    fn advisory(path: &Path) -> bool {
+        let parts = path.iter().map(|value| value.to_str()).collect::<Vec<_>>();
+        matches!(
+            parts.as_slice(),
+            [Some("service-data-1.4.lock" | ".lifecycle-1.4.lock")]
+                | [Some(".quota-1.4"), Some("ledger.lock")]
+                | [
+                    Some("collections-1.4"),
+                    Some(_),
+                    Some("manifest.lock" | "replacement.lock")
+                ]
+        ) || matches!(
+            parts.as_slice(),
+            [
+                Some("collections-1.4"),
+                Some(".writer-locks" | ".reader-locks" | ".current-gates"),
+                ..
+            ]
+        ) || matches!(
+            // A caller holding the service lease OS-locks this advisory file,
+            // wherever the fingerprinted root places its control directory.
+            parts.as_slice(),
+            [.., Some("control"), Some("instance-1.4.lock")]
+        )
+    }
+    fn collect(
+        root: &Path,
+        path: &Path,
+        out: &mut std::collections::BTreeMap<std::path::PathBuf, String>,
+    ) -> Result<()> {
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let relative = entry.path().strip_prefix(root)?.to_owned();
+            if kind.is_dir() {
+                out.insert(relative, "directory".into());
+                collect(root, &entry.path(), out)?;
+            } else {
+                ensure!(
+                    kind.is_file(),
+                    "qualified storage contains redirected entry"
+                );
+                // Native advisory bytes are OS-locked on Windows. Compare their
+                // exact inventory/type/length; hash all durable index/owner bytes.
+                let fingerprint = if advisory(&relative) {
+                    format!("native-advisory:{}", entry.metadata()?.len())
+                } else {
+                    airk_cli::runtime_pair::digest_file(&entry.path()).with_context(|| {
+                        format!(
+                            "fingerprint durable qualified storage {}",
+                            relative.display()
+                        )
+                    })?
+                };
+                out.insert(relative, fingerprint);
+            }
+        }
+        Ok(())
+    }
+    let mut out = std::collections::BTreeMap::new();
+    collect(root, root, &mut out)?;
+    Ok(out)
+}
+
+fn cold_project_idle(
+    service: &common::Service,
+    project: airk_core::service::ProjectBinding,
+    paused: bool,
+    until: Instant,
+) -> Result<bool> {
+    use airk_core::service::{ControlMethod as Method, ControlResponse as Response, JobState};
+    let progress = service.request_until(Method::Progress { project }, until)?;
+    let Response::Progress {
+        project: seen,
+        pending_job,
+        queued_jobs,
+        queue_truncated,
+        project_paused,
+        observation,
+        ..
+    } = &progress
+    else {
+        anyhow::bail!(
+            "cold project progress unavailable: {}",
+            serde_json::to_string(&progress)?
+        );
+    };
+    ensure!(*seen==project && pending_job.as_ref().is_none_or(|job|job.project==project)
+        && queued_jobs.iter().all(|job|job.project==project)
+        && observation.as_ref().is_none_or(|value|value.worker.project==project && value.job.project==project),"cold project progress crossed identity");
+    let watch = service.request_until(Method::Watch { project }, until)?;
+    let Response::Watch {
+        project: seen,
+        observation: watch,
+    } = watch
+    else {
+        anyhow::bail!(
+            "cold project watch unavailable: {}",
+            serde_json::to_string(&watch)?
+        );
+    };
+    ensure!(seen == project, "cold project watch crossed identity");
+    watch.validate()?;
+    ensure!(
+        watch.failure.is_none() && !watch.automatic_retries_exhausted,
+        "cold project watch failed: {watch:?}"
+    );
+    Ok(pending_job.is_none()
+        && queued_jobs.is_empty()
+        && *queue_truncated == Some(false)
+        && *project_paused == Some(paused)
+        && watch.completed_revision == watch.requested_revision
+        && observation
+            .as_ref()
+            .is_none_or(|value| !matches!(value.job.state, JobState::Pending | JobState::Running)))
+}
+
+fn pause_cold_projects(
+    service: &common::Service,
+    projects: &[airk_core::service::ProjectRegistration],
+    until: Instant,
+) -> Result<()> {
+    use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
+    loop {
+        let mut idle = true;
+        for project in projects {
+            idle &= cold_project_idle(service, project.binding, false, until)?;
+        }
+        if idle {
+            for project in projects {
+                let response = service.request_until(
+                    Method::Pause {
+                        project: project.binding,
+                        paused: true,
+                    },
+                    until,
+                )?;
+                ensure!(
+                    matches!(response,Response::Registered { project:saved } if saved.registration==*project && saved.paused),
+                    "cold project pause refused/crossed identity"
+                );
+            }
+            let mut pinned = true;
+            for project in projects {
+                pinned &= cold_project_idle(service, project.binding, true, until)?;
+            }
+            if pinned {
+                return Ok(());
+            }
+            // Work accepted between idle and Pause still owns its original job.
+            // Resume only these fixture projects so that work can actually drain.
+            for project in projects {
+                let response = service.request_until(
+                    Method::Pause {
+                        project: project.binding,
+                        paused: false,
+                    },
+                    until,
+                )?;
+                ensure!(
+                    matches!(response,Response::Registered { project:saved } if saved.registration==*project && !saved.paused),
+                    "cold project resume refused/crossed identity"
+                );
+            }
+        }
+        ensure!(
+            Instant::now() + Duration::from_millis(25) < until,
+            "initial native project jobs did not drain before cold metadata test"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn start_qualified(service: &common::Service) -> Result<Child> {
+    let mut command = service.reviewed_program();
+    let log = tempfile::NamedTempFile::new_in(
+        service
+            .control
+            .parent()
+            .context("qualified control parent missing")?,
+    )?;
+    let (_, path) = log.keep()?;
+    command
+        .args(["__airk_role", "service-foreground", "--runtime-dir"])
+        .arg(&service.control);
+    service.configure_reviewed_foreground(&mut command)?;
+    Ok(command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(fs::OpenOptions::new().append(true).open(path)?)
+        .spawn()?)
+}
+
+// The I4 owner has already stopped and reaped its bootstrap child. Each
+// process test observes its explicit replacement child's exit before cleanup.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+fn finish_qualified_process_fixture(service: &common::Service) -> Result<()> {
+    service.shutdown_reviewed()
+}
+
+// The managed installer fixture requires a canonical durable Stop receipt.
+#[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
+fn finish_qualified_process_fixture(service: &common::Service) -> Result<()> {
+    let mut child = start_qualified(service)?;
+    wait_ready(&service.control)?;
+    let stopped = service.shutdown_reviewed();
+    if stopped.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    stopped?;
+    ensure!(
+        wait_exit(&mut child)?,
+        "qualified cleanup child did not drain"
+    );
+    Ok(())
+}
+
 fn control(root: &Path, action: &str) -> Result<Value> {
-    let result = command()
+    let result = common::ctl::Ctl::new()
         .args(["service", action, "--runtime-dir"])
         .arg(root)
         .output()?;
@@ -1204,7 +1714,7 @@ fn wait_ready(root: &Path) -> Result<Value> {
         .enable_all()
         .build()?;
     loop {
-        if let Ok(response) = client.block_on(airk_cli::service_runtime::request(
+        if let Ok(response) = client.block_on(crate::common::registry::request(
             root,
             airk_core::service::ControlMethod::Health,
         )) {
@@ -1246,10 +1756,11 @@ fn wait_exit(child: &mut Child) -> Result<bool> {
 fn on_demand_idle_exit_does_not_require_login_manager_and_health_does_not_extend_it() -> Result<()>
 {
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
-    let child = command()
-        .arg("serve")
-        .arg("--runtime-dir")
+    let root = common::runtime_control(owner.path(), "runtime")?;
+    let mut foreground = command();
+    common::configure_runtime_child(&mut foreground, &root)?;
+    let child = foreground
+        .args(["__airk_role", "service-foreground", "--runtime-dir"])
         .arg(&root)
         .args(["--idle-exit-seconds", "3"])
         .stdin(Stdio::null())
@@ -1280,17 +1791,20 @@ fn on_demand_idle_exit_does_not_require_login_manager_and_health_does_not_extend
 
 #[test]
 fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> Result<()> {
-    use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
+    use airk_core::service::{
+        ControlMethod as Method, ControlResponse as Response, JobKind, JobOutcome, RequestKey,
+    };
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("state");
     fs::create_dir(&source)?;
     fs::create_dir(&data)?;
     let project = airk_kernel::service_projects::registration(&source, &data, "idle-watch")?;
-    let child = command()
-        .arg("serve")
-        .arg("--runtime-dir")
+    let mut foreground = command();
+    common::configure_runtime_child(&mut foreground, &runtime)?;
+    let child = foreground
+        .args(["__airk_role", "service-foreground", "--runtime-dir"])
         .arg(&runtime)
         .args(["--idle-exit-seconds", "3"])
         .stdin(Stdio::null())
@@ -1300,7 +1814,7 @@ fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> 
     let mut children = Children(vec![child]);
     wait_ready(&runtime)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime, method);
+        let request = |method| crate::common::registry::request(&runtime, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -1318,6 +1832,49 @@ fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> 
             paused: true,
         })
         .await?;
+        // Registration alone has no authoritative root observation. Inspect is
+        // admitted while paused and lets the native worker publish that metadata
+        // without indexing source content or changing the pause preference.
+        let Response::RequestEpoch { namespace, epoch } = request(Method::RequestEpoch).await?
+        else {
+            anyhow::bail!("inspection request epoch unavailable");
+        };
+        let Response::Job { job: inspection } = request(Method::Enqueue {
+            project: project.binding,
+            caller: airk_kernel::service_broker::new_instance_id()?,
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: airk_kernel::service_broker::new_instance_id()?,
+            },
+            kind: JobKind::Inspect,
+        })
+        .await?
+        else {
+            anyhow::bail!("quiet-watcher inspection was not accepted");
+        };
+        let until = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let Response::Job { job } = request(Method::Job { id: inspection.id }).await? else {
+                anyhow::bail!("quiet-watcher inspection receipt unavailable");
+            };
+            ensure!(
+                job.project == project.binding && job.kind == JobKind::Inspect,
+                "quiet-watcher inspection receipt changed identity"
+            );
+            if let Some(outcome) = &job.outcome {
+                ensure!(
+                    matches!(outcome, JobOutcome::Succeeded { .. }),
+                    "quiet-watcher inspection failed: {job:?}"
+                );
+                break;
+            }
+            ensure!(
+                tokio::time::Instant::now() < until,
+                "quiet-watcher inspection did not settle: {job:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         request(Method::ConfigureWatch {
             project: project.binding,
             enabled: true,
@@ -1325,20 +1882,65 @@ fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> 
         .await?;
         let until = tokio::time::Instant::now() + Duration::from_secs(20);
         loop {
-            if matches!(
-                request(Method::SourceStatus).await?,
+            let source = request(Method::SourceStatus).await?;
+            let worker = request(Method::Worker {
+                project: project.binding,
+            })
+            .await?;
+            let resources = request(Method::Resources).await?;
+            let console = request(Method::Console {
+                after: None,
+                revision: None,
+                limit: 1,
+            })
+            .await?;
+            // Worker waits retain the last sampled job even after it completes.
+            // Only this already-succeeded Inspect may remain as historical wait
+            // metadata; the worker and all live jobs/grants must still be gone.
+            // An ordinary worker may also attempt the optional helper at startup.
+            // Its stopped, jobless global failure is retained history, not active
+            // recovery work. Every other recovery observation prevents readiness.
+            let ready = matches!(
+                &source,
                 Response::SourceStatus {
                     available: true,
                     projects: Some(1),
                     pending_events: Some(0),
                     ..
                 }
-            ) {
+            ) && matches!(&worker, Response::Worker {
+                project: found, identity: None, restarting: false, waiting, ..
+            } if *found == project.binding
+                && waiting.as_ref().is_none_or(|wait| wait.job == inspection.id))
+                && matches!(&resources, Response::Resources {
+                    observation, configuration_error: false, ..
+                } if observation.resident_workers == 0
+                    && observation.running_jobs == 0
+                    && observation.waiting_projects == 0
+                    && observation.pending_provider_drains == 0
+                    && !observation.provider_drain_error
+                    && observation.extraction_threads_reserved == 0
+                    && observation.background_io_reserved_bytes_per_second == 0)
+                && matches!(&console, Response::Console { page }
+                    if page.after.is_none() && page.projects.len() == 1
+                        && page.projects[0].project.registration.binding == project.binding
+                        && page.projects[0].project.paused
+                        && page.projects[0].pending_job.is_none()
+                        && page.projects[0].pending_gate.is_none()
+                        && page.projects[0].recovery.iter().all(|recovery|
+                            recovery.reason == "helper_unavailable"
+                                && recovery.state == "stopped"
+                                && recovery.job.is_none())
+                        && page.projects[0].failed_observations.is_empty()
+                        && page.projects[0].watch.as_ref().is_some_and(|watch|
+                            watch.configuration_observed && watch.enabled));
+            if ready {
                 break;
             }
             ensure!(
                 tokio::time::Instant::now() < until,
-                "quiet watcher did not become ready"
+                "quiet watcher or worker/grant drain did not become ready: {}",
+                serde_json::to_string(&(source, worker, resources, console))?
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -1379,117 +1981,322 @@ fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> 
     Ok(())
 }
 
-fn probe_stdio_bridge(
-    root: &Path,
-    project: airk_core::service::ProjectBinding,
-    unified: bool,
-) -> Result<()> {
-    use std::io::{BufRead, Read, Write};
-    let mut launch = command();
-    if unified {
-        launch
-            .arg("--service-runtime-dir")
-            .arg(root)
-            .arg("--service-project")
-            .arg(project.to_string())
-            .arg("mcp");
-    } else {
-        launch
-            .arg("bridge")
-            .arg("--runtime-dir")
-            .arg(root)
-            .arg("--project")
-            .arg(project.to_string());
-    }
-    let mut child = launch
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let mut input = child.stdin.take().context("bridge input missing")?;
-    let output = child.stdout.take().context("bridge output missing")?;
-    let mut children = Children(vec![child]);
-    let (sender, receiver) = std::sync::mpsc::sync_channel(4);
-    let reader = std::thread::spawn(move || {
-        let mut output = std::io::BufReader::new(output);
-        loop {
-            let mut line = Vec::new();
-            let result = (&mut output)
-                .take(128 * 1024 + 1)
-                .read_until(b'\n', &mut line);
-            if !matches!(result,Ok(count) if count>0&&count<=128*1024) {
-                break;
-            }
-            if let Ok(value) = serde_json::from_slice::<Value>(&line)
-                && sender.try_send(value).is_err()
-            {
-                break;
-            }
-        }
-    });
-    let result = (|| -> Result<()> {
-        let mut send = |value: &Value| -> Result<()> {
-            serde_json::to_writer(&mut input, value)?;
-            input.write_all(b"\n")?;
-            input.flush()?;
-            Ok(())
+/// Independent MCP roster from decisions A13 and question 29 (bundled agent help).
+fn assert_local_agent_catalog_names(tools: &[serde_json::Value]) -> Result<()> {
+    let expected = [
+        "airk_help",
+        "find_code",
+        "read_document",
+        "read_work",
+        "related_code",
+        "trail_query",
+    ];
+    let mut actual = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().context("public tool name"))
+        .collect::<Result<Vec<_>>>()?;
+    actual.sort_unstable();
+    ensure!(
+        actual == expected,
+        "complete local agent MCP catalog: {actual:?}"
+    );
+    Ok(())
+}
+fn probe_https_mcp(service: &common::Service) -> Result<()> {
+    let health_instance = || -> Result<_> {
+        let airk_core::service::ControlResponse::Health { observation } =
+            common::rpc(&service.control, airk_core::service::ControlMethod::Health)
+        else {
+            anyhow::bail!("fixture service did not return Health");
         };
-        send(
-            &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"airk-original-test","version":"1"}}}),
-        )?;
-        let initialized = receiver.recv_timeout(Duration::from_secs(10))?;
-        ensure!(
-            initialized["id"] == 1 && initialized["result"]["serverInfo"]["name"] == "airk",
-            "bridge initialization failed"
-        );
-        send(&serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
-        send(&serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
-        let listed = receiver.recv_timeout(Duration::from_secs(10))?;
-        let tools = listed["result"]["tools"]
+        Ok(observation.instance)
+    };
+    let original_instance = health_instance()?;
+    // U110: no credential; the session names the fixture's index per read.
+    let mut session = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
+    let initialized = session.request(1,"initialize", serde_json::json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"airk-original-test","version":"1"}}))?;
+    ensure!(
+        initialized["result"]["serverInfo"]["name"] == "airk",
+        "HTTPS initialization failed"
+    );
+    session.send(serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+    let listed = session.request(2, "tools/list", serde_json::json!({}))?;
+    let tools = listed["result"]["tools"]
+        .as_array()
+        .context("HTTPS tool list missing")?;
+    assert_local_agent_catalog_names(tools)?;
+    let help = session.request(
+        4,
+        "tools/call",
+        serde_json::json!({"name":"airk_help","arguments":{"question":"How do I install the hooks for Claude Code?"}}),
+    )?;
+    let body: serde_json::Value = serde_json::from_str(
+        help["result"]["content"][0]["text"]
+            .as_str()
+            .context("help text")?,
+    )?;
+    ensure!(
+        body["documents"]
             .as_array()
-            .context("bridge tool list missing")?;
-        if unified {
+            .context("help documents")?
+            .iter()
+            .any(|doc| doc["id"] == "hooks-install"),
+        "agent help did not identify its installation document"
+    );
+    let retired = session.request(
+        5,
+        "tools/call",
+        serde_json::json!({"name":"search_passages","arguments":{"query":"cobalt harbor"}}),
+    )?;
+    ensure!(retired["result"]["structuredContent"]["error"]["code"] == "UNKNOWN_TOOL");
+    // What the bridge lists: the offered tools in their agent view (decision A13).
+    let canonical = serde_json::to_value(airk_mcp::open::agent_catalog())?;
+    ensure!(
+        listed["result"]["tools"] == canonical,
+        "HTTPS public catalog lost canonical schemas or annotations"
+    );
+    // An agent never chooses scope: MCP offers no query_scope (27 November 2026).
+    ensure!(
+        !tools.iter().any(|tool| tool["name"] == "query_scope"),
+        "MCP advertised query_scope"
+    );
+    // The native read catalog remains complete, independent of its retired
+    // public stdin role. Exercise metadata directly rather than relaunching it.
+    let native = airk_mcp::local::tools();
+    let native_definitions = serde_json::to_value(&native)?;
+    common::assert_native_mcp_catalog_names(
+        native_definitions
+            .as_array()
+            .context("native tool list missing")?,
+    );
+    ensure!(
+        native.iter().all(|tool| serde_json::to_value(tool)
+            .is_ok_and(|tool| tool["annotations"]["readOnlyHint"] == true)),
+        "native catalog exposed management"
+    );
+    let query = serde_json::json!({"query":"cobalt harbor"});
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let evidence = loop {
+        ensure!(
+            Instant::now() < deadline,
+            "HTTPS read retry deadline exhausted"
+        );
+        let reply = session.request(
+            3,
+            "tools/call",
+            serde_json::json!({"name":"find_code","arguments":query}),
+        )?;
+        let Some(retry) = read_retry::within(&reply["result"], deadline) else {
+            break reply;
+        };
+        std::thread::sleep(retry.delay);
+    };
+    ensure!(
+        evidence["id"] == 3
+            && evidence.to_string().contains("original.txt")
+            && evidence.to_string().contains("cobalt harbor"),
+        "HTTPS lost original evidence"
+    );
+
+    // Both HTTP sessions share the service, not each other's transport lifetime.
+    let mut survivor = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
+    let initialized = survivor.request(
+        1,
+        "initialize",
+        serde_json::json!({
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": "independent-session", "version": "1"}
+        }),
+    )?;
+    ensure!(
+        initialized["result"]["serverInfo"]["name"] == "airk",
+        "second HTTPS initialization failed"
+    );
+    survivor.send(serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+    session.close()?;
+    survivor.fresh_tcp()?;
+    let catalog = survivor.request(2, "tools/list", serde_json::json!({}))?;
+    ensure!(
+        catalog["result"]["tools"]
+            .as_array()
+            .is_some_and(|tools| tools.iter().any(|t| t["name"] == "find_code")),
+        "closing one HTTPS session disturbed the other session"
+    );
+    let evidence = survivor.request(
+        3,
+        "tools/call",
+        serde_json::json!({"name":"find_code","arguments":query}),
+    )?;
+    ensure!(
+        evidence["result"]["isError"] != true && evidence.to_string().contains("original.txt"),
+        "surviving HTTPS session lost original source evidence"
+    );
+    survivor.close()?;
+    ensure!(
+        health_instance()? == original_instance,
+        "closing HTTPS sessions restarted the service"
+    );
+    Ok(())
+}
+
+#[test]
+fn reviewed_https_discovery_and_evidence_preserve_native_contracts() -> Result<()> {
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    fs::write(
+        source.path().join("original.txt"),
+        "cobalt harbor original evidence\n",
+    )?;
+    let service = common::Service::reviewed(source.path(), data.path(), "fixture");
+    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
+    service.job(airk_core::service::JobKind::Index);
+    probe_https_mcp(&service)
+}
+
+#[test]
+fn actual_https_protocol_negotiation_preserves_legacy_fallback_and_metadata() -> Result<()> {
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    fs::write(
+        source.path().join("original.txt"),
+        "Protocol negotiation source\n",
+    )?;
+    let service = common::Service::reviewed(source.path(), data.path(), "http-negotiation");
+    for (requested, negotiated) in [
+        ("2024-11-05", "2024-11-05"),
+        ("2025-11-25", "2025-11-25"),
+        ("2026-07-28", "2025-11-25"),
+    ] {
+        let mut session =
+            common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
+        let initialized = session.request(1, "initialize", serde_json::json!({"protocolVersion":requested,"capabilities":{},"clientInfo":{"name":"http-negotiation","version":"1"}}))?;
+        ensure!(
+            initialized["result"]["protocolVersion"] == negotiated,
+            "requested {requested} negotiation changed: {initialized}"
+        );
+        session.send(serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+        ensure!(
+            session
+                .request(2, "ping", serde_json::json!({}))?
+                .get("result")
+                .is_some()
+        );
+        ensure!(
+            session.request(3, "tools/list", serde_json::json!({}))?["result"]["tools"].is_array()
+        );
+        // Raw probes deliberately keep the negotiated header instead of fixing
+        // the body: mismatched per-request metadata must still be rejected.
+        let other = if negotiated == "2024-11-05" {
+            "2025-11-25"
+        } else {
+            "2024-11-05"
+        };
+        let error = session.probe(serde_json::to_vec(&serde_json::json!({"jsonrpc":"2.0","id":4,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":other}}}))?).expect_err("mismatched HTTP metadata accepted");
+        ensure!(
+            error
+                .downcast_ref::<common::http::HttpRefused>()
+                .context("expected HTTP metadata refusal")?
+                .status
+                == 400
+        );
+        session.close()?;
+    }
+    let mut mismatch = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
+    let error = mismatch.probe(serde_json::to_vec(&serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"deliberate-header-mismatch","version":"1"}}}))?).expect_err("mismatched initial header accepted");
+    ensure!(
+        error
+            .downcast_ref::<common::http::HttpRefused>()
+            .context("expected initial HTTP refusal")?
+            .status
+            == 400
+    );
+    mismatch.close()?;
+    let mut inline = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
+    let meta = serde_json::json!({"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"http-inline-negotiation","version":"1"}});
+    let discovered = inline.request(1, "server/discover", serde_json::json!({"_meta":meta}))?;
+    ensure!(
+        discovered["result"]["supportedVersions"]
+            .as_array()
+            .is_some_and(|versions| versions.iter().any(|version| version == "2026-07-28"))
+    );
+    ensure!(
+        inline.request(2, "tools/list", serde_json::json!({"_meta":meta}))?["result"]["tools"]
+            .is_array()
+    );
+    inline.close()?;
+    Ok(())
+}
+
+#[test]
+fn actual_https_body_bound_and_malformed_requests_are_content_free() -> Result<()> {
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let original = b"Original immutable HTTPS framing source\n";
+    fs::write(source.path().join("original.txt"), original)?;
+    let service = common::Service::reviewed(source.path(), data.path(), "frame-bound");
+    for kind in ["exact", "overflow", "malformed"] {
+        let mut session =
+            common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
+        let initialized = session.request(1,"initialize",serde_json::json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"https-bound-fixture","version":"1"}}))?;
+        ensure!(initialized["result"]["serverInfo"]["name"] == "airk");
+        session.send(serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+        let mut bytes =
+            serde_json::to_vec(&serde_json::json!({"jsonrpc":"2.0","id":2,"method":"ping"}))?;
+        match kind {
+            "exact" => bytes.resize(airk_core::service::MAX_FRAME_BYTES, b' '),
+            "overflow" => bytes.resize(airk_core::service::MAX_FRAME_BYTES + 1, b' '),
+            _ => bytes = b"PRIVATE_MALFORMED_BODY".to_vec(),
+        }
+        if kind == "exact" {
+            let reply = session
+                .probe(bytes)?
+                .context("exact-bound HTTPS reply missing")?;
             ensure!(
-                tools.len() == 28
-                    && tools
-                        .iter()
-                        .all(|tool| !tool["name"].as_str().unwrap_or("").starts_with("airk_")),
-                "public MCP catalog is not unified"
+                reply["id"] == 2 && reply.get("result").is_some(),
+                "exact-bound HTTPS request refused: {reply}"
+            );
+            let next = session.request(3, "ping", serde_json::json!({}))?;
+            ensure!(
+                next["id"] == 3 && next.get("result").is_some(),
+                "body counter did not reset"
             );
         } else {
+            let failure = session
+                .probe(bytes)
+                .expect_err("invalid HTTPS body accepted");
+            let refusal = failure
+                .downcast_ref::<common::http::HttpRefused>()
+                .context("expected real HTTP refusal")?;
             ensure!(
-                tools.len() == 18
-                    && tools
-                        .iter()
-                        .all(|tool| tool["annotations"]["readOnlyHint"] == true),
-                "bridge exposed a management tool"
+                refusal.status == if kind == "overflow" { 413 } else { 400 },
+                "unexpected HTTP body refusal: {failure}"
             );
+            ensure!(
+                !refusal.body.to_string().contains("PRIVATE_MALFORMED_BODY"),
+                "HTTP parser reflected rejected bytes"
+            );
+            ensure!(
+                serde_json::to_vec(&refusal.body)?.len() <= 256,
+                "HTTP rejection lost its bounded diagnostic"
+            );
+            if kind == "malformed" {
+                ensure!(
+                    refusal.body
+                        == serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "error": {
+                                "code": -32700,
+                                "message": "Parse error: expected value at line 1 column 1"
+                            }
+                        })
+                );
+            }
         }
-        let name = if unified { "search" } else { "airk_search" };
-        let query = serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":{"query":"cobalt harbor","mode":"lexical","max_bytes":4096}}});
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let evidence = loop {
-            send(&query)?;
-            let reply =
-                receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()))?;
-            let Some(retry) = read_retry::within(&reply["result"], deadline) else {
-                break reply;
-            };
-            std::thread::sleep(retry.delay);
-        };
-        ensure!(
-            evidence["id"] == 3 && evidence.to_string().contains("original.txt"),
-            "stdio bridge did not preserve evidence"
-        );
-        Ok(())
-    })();
-    drop(input);
-    children.0[0].kill()?;
-    children.0[0].wait()?;
-    reader
-        .join()
-        .map_err(|_| anyhow::anyhow!("bridge reader panicked"))?;
-    result
+        session.close()?;
+    }
+    ensure!(fs::read(source.path().join("original.txt"))? == original);
+    ensure!(fs::read_dir(source.path())?.count() == 1);
+    Ok(())
 }
 
 fn exercise_disappearing_stalled_and_malformed_clients(root: &Path) -> Result<()> {
@@ -1545,7 +2352,7 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
     let project = airk_kernel::service_projects::registration(&source, &data, "fixture")?;
     let caller = airk_kernel::service_broker::new_instance_id()?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(root, method);
+        let request = |method| crate::common::registry::request(root, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -1564,13 +2371,34 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
         let second = owner.join("source-two");
         fs::create_dir(&second)?;
         let collision = airk_kernel::service_projects::registration(&second, &data, "fixture")?;
-        ensure!(
-            matches!(
-                request(Method::Register { project: collision }).await?,
-                Response::Failure { .. }
-            ),
-            "conflicting storage accepted"
-        );
+        let collision_binding = collision.binding;
+        let response = request(Method::Register { project: collision }).await;
+        if matches!(&response, Err(error) if error.is::<crate::common::registry::OutcomeUnknown>())
+        {
+            let Response::Projects { page } = request(Method::Projects {
+                after: None,
+                revision: None,
+                limit: 8,
+            })
+            .await?
+            else {
+                anyhow::bail!("conflicting registration status unavailable");
+            };
+            ensure!(
+                page.after.is_none()
+                    && page.projects.iter().any(|row| row.registration == project)
+                    && page
+                        .projects
+                        .iter()
+                        .all(|row| row.registration.binding != collision_binding),
+                "conflicting registration changed the owned roster"
+            );
+        } else {
+            ensure!(
+                matches!(response?, Response::Failure { .. }),
+                "conflicting storage accepted"
+            );
+        }
         let Response::RequestEpoch { namespace, epoch } = request(Method::RequestEpoch).await?
         else {
             anyhow::bail!("missing request epoch")
@@ -1603,14 +2431,21 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
         ensure!(job.id == again.id, "duplicate request repeated work");
         // Lock only the metadata ledger; health must still answer without waiting for SQLite.
         let lock = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
-        lock.execute_batch("BEGIN EXCLUSIVE")?;
-        let blocked = request(Method::Projects {
-            after: None,
-            revision: None,
-            limit: 8,
-        });
+        let mode: String = lock.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+        ensure!(mode == "wal", "resident fixture did not enable WAL");
+        lock.execute_batch(
+            "BEGIN IMMEDIATE; UPDATE service_meta SET revision=revision+1 WHERE id=1",
+        )?;
+        // The list must finish while the WAL writer still owns its transaction.
+        let blocked = airk_cli::service_runtime::request(
+            root,
+            Method::Projects {
+                after: None,
+                revision: None,
+                limit: 8,
+            },
+        );
         let health = async {
-            tokio::time::sleep(Duration::from_millis(100)).await;
             let started = Instant::now();
             ensure!(
                 matches!(request(Method::Health).await?, Response::Health { .. }),
@@ -1622,11 +2457,11 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
             );
             Ok::<_, anyhow::Error>(())
         };
-        let (blocked, health) = tokio::join!(blocked, health);
+        let (blocked, health) = tokio::join!(biased; blocked, health);
         health?;
         ensure!(
-            matches!(blocked?, Response::Failure { .. }),
-            "locked ledger did not return bounded failure"
+            matches!(blocked?, Response::Projects { .. }),
+            "WAL writer prevented a committed project list"
         );
         lock.execute_batch("ROLLBACK")?;
         ensure!(
@@ -1645,7 +2480,7 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
 fn racing_launchers_elect_one_service_and_restart_changes_instance_without_project_access()
 -> Result<()> {
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let missing = owner.path().join("missing");
     assert!(control(&missing, "health").is_err());
     assert!(!missing.exists(), "health must not initialize a runtime");
@@ -1676,7 +2511,7 @@ fn racing_launchers_elect_one_service_and_restart_changes_instance_without_proje
         second["observation"]["instance"]
     );
     tokio::runtime::Runtime::new()?.block_on(async {
-        let response = airk_cli::service_runtime::request(&root,airk_core::service::ControlMethod::Job { id:job.id }).await?;
+        let response = crate::common::registry::request(&root,airk_core::service::ControlMethod::Job { id:job.id }).await?;
         ensure!(matches!(response,airk_core::service::ControlResponse::Job { job:found } if found.id==job.id),"restart lost accepted receipt");
         Ok::<_,anyhow::Error>(())
     })?;
@@ -1695,25 +2530,32 @@ fn racing_launchers_elect_one_service_and_restart_changes_instance_without_proje
 
 #[test]
 fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss() -> Result<()> {
-    use airk_cli::{local_ipc, project_client::Connection, project_protocol};
     use airk_core::service::{
         ControlMethod as Method, ControlResponse as Response, JobKind, JobState, RequestKey,
     };
+    use airk_mcp::remote::RemoteTools;
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
     let source = owner.path().join("source");
     let data = owner.path().join("state");
     fs::create_dir(&source)?;
     fs::create_dir(&data)?;
     let text = b"Native supervised project retrieval fixture: cobalt harbor.";
-    fs::write(source.join("original.txt"), text)?;
-    airk_kernel::Kernel::open_collection(&source, Some(data.clone()), "fixture")?
-        .configure_vectors(false)?;
+    fs::write(
+        source.join("original.txt"),
+        b"Qualified canonical setup seed.\n",
+    )?;
+    let service = qualified_process_fixture(&source, &data, "fixture")?;
+    let selection = service.reviewed_scope();
+    let root = service.control.clone();
     let project = airk_kernel::service_projects::registration(&source, &data, "fixture")?;
-    let mut children = Children(vec![start(&root)?]);
+    let mut children = Children(vec![start_qualified(&service)?]);
     wait_ready(&root)?;
+    // Preserve this protocol fixture's original explicit lexical policy through
+    // native configuration, after canonical model/storage ownership is sealed.
+    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
+    fs::write(source.join("original.txt"), text)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&root, method);
+        let request = |method| crate::common::registry::request(&root, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -1798,42 +2640,7 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let Response::Connection { role, grant } = request(Method::Connect {
-            project: project.binding,
-        })
-        .await?
-        else {
-            anyhow::bail!("broker did not return grant")
-        };
-        let address = local_ipc::endpoint(&root, &role)?;
-        let mut first = local_ipc::connect(&address).await?;
-        local_ipc::write_message(&mut first, &grant, Duration::from_secs(5)).await?;
-        let accepted: Option<project_protocol::Accepted> =
-            local_ipc::read_message(&mut first, Duration::from_secs(5)).await?;
-        ensure!(
-            accepted.is_some_and(|accepted| accepted.identity == grant.identity),
-            "direct grant failed"
-        );
-        let mut replay = local_ipc::connect(&address).await?;
-        local_ipc::write_message(&mut replay, &grant, Duration::from_secs(5)).await?;
-        ensure!(
-            local_ipc::read_message::<_, project_protocol::Accepted>(
-                &mut replay,
-                Duration::from_secs(5)
-            )
-            .await
-            .ok()
-            .flatten()
-            .is_none(),
-            "replayed grant admitted"
-        );
-        drop(first);
-        drop(replay);
-        ensure!(
-            airk_store::service::ProjectLease::acquire(&root, project.binding).is_err(),
-            "worker lost its ownership lock"
-        );
-        let mut connection = Connection::connect(&root, project.binding).await?;
+        let mut connection = connect_qualified(&root, project.binding, &selection).await?;
         let arguments =
             serde_json::json!({"query":"cobalt harbor","mode":"lexical","max_bytes":4096})
                 .as_object()
@@ -1851,12 +2658,17 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
                 && result.to_string().contains("cobalt harbor"),
             "direct response lost original citation"
         );
-        probe_stdio_bridge(&root, project.binding, false)?;
-        probe_stdio_bridge(&root, project.binding, true)?;
-        let pinned = airk_kernel::Kernel::open_service_collection_for_diagnostics(
-            Path::new(&project.root),
-            Some(data.clone()),
-            "fixture",
+        ensure!(
+            airk_store::service::ProjectLease::acquire(&root, project.binding).is_err(),
+            "worker lost its ownership lock"
+        );
+        let pinned = airk_cli::bundled_assets::bind_service_models(
+            airk_kernel::Kernel::open_service_collection_for_diagnostics(
+                Path::new(&project.root),
+                Some(data.clone()),
+                "fixture",
+            )?,
+            &root,
         )?
         .refresh_service_snapshot()?;
         let pinned_revision = pinned
@@ -1944,14 +2756,18 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        // Retrieval-only connections expose neither management nor mutation tools.
-        let result = connection
+        // Agent reads expose neither management nor mutation tools: the call is
+        // refused before a result or answered as a tool error.
+        match connection
             .call("service_shutdown".into(), Default::default())
-            .await?;
-        ensure!(
-            result.get("isError").and_then(Value::as_bool) == Some(true),
-            "worker exposed management"
-        );
+            .await
+        {
+            Ok(result) => ensure!(
+                result.get("isError").and_then(Value::as_bool) == Some(true),
+                "agent read exposed management: {result}"
+            ),
+            Err(error) => eprintln!("management tool refused before a result: {error:#}"),
+        }
         ensure!(
             matches!(request(Method::Health).await?, Response::Health { .. }),
             "unauthorized tool stopped service"
@@ -1985,13 +2801,14 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
         );
         Ok::<_, anyhow::Error>(())
     })?;
+    finish_qualified_process_fixture(&service)?;
     Ok(())
 }
 
 #[test]
 fn foreign_registry_state_is_preserved_and_does_not_disable_native_health() -> Result<()> {
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     airk_cli::local_ipc::prepare_root(&root)?;
     let path = root.join("service-1.4.sqlite3");
     let original = b"foreign metadata fixture must not be initialized or deleted";
@@ -2000,8 +2817,8 @@ fn foreign_registry_state_is_preserved_and_does_not_disable_native_health() -> R
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
         use airk_core::service::{ControlMethod,ControlResponse};
-        ensure!(matches!(airk_cli::service_runtime::request(&root,ControlMethod::RequestEpoch).await?,ControlResponse::Failure{code} if code=="registry_unavailable"),"foreign registry was admitted");
-        ensure!(matches!(airk_cli::service_runtime::request(&root,ControlMethod::Logs{limit:32}).await?,ControlResponse::Logs{..}),
+        ensure!(matches!(crate::common::registry::request(&root,ControlMethod::RequestEpoch).await?,ControlResponse::Failure{code} if code=="registry_unavailable"),"foreign registry was admitted");
+        ensure!(matches!(crate::common::registry::request(&root,ControlMethod::Logs{limit:32}).await?,ControlResponse::Logs{..}),
             "registry failure blocked independent process diagnostics");
         Ok::<_,anyhow::Error>(())
     })?;
@@ -2023,7 +2840,7 @@ fn restarted_service_defers_allocation_until_predecessor_ownership_releases() ->
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
     use airk_store::service::{EmbeddingLease, ProjectLease, registry::ServiceRegistry};
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("state");
     fs::create_dir(&source)?;
@@ -2040,16 +2857,16 @@ fn restarted_service_defers_allocation_until_predecessor_ownership_releases() ->
     let mut children = Children(vec![start(&root)?]);
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let response=airk_cli::service_runtime::request(&root,Method::Connect{project:project.binding}).await?;
+        let response=crate::common::registry::request(&root,Method::Connect{project:project.binding}).await?;
         ensure!(matches!(response,Response::Failure{code} if code=="previous_workers_draining"),"replacement ignored predecessor ownership");
-        ensure!(matches!(airk_cli::service_runtime::request(&root,Method::Health).await?,Response::Health{..}),"predecessor drain blocked health");
+        ensure!(matches!(crate::common::registry::request(&root,Method::Health).await?,Response::Health{..}),"predecessor drain blocked health");
         drop(predecessor);
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let response=airk_cli::service_runtime::request(&root,Method::Connect{project:project.binding}).await?;
+        let response=crate::common::registry::request(&root,Method::Connect{project:project.binding}).await?;
         ensure!(matches!(response,Response::Failure{code} if code=="previous_workers_draining"),"replacement ignored surviving inference ownership");
         drop(embedding_predecessor);
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let response=airk_cli::service_runtime::request(&root,Method::Connect{project:project.binding}).await?;
+        let response=crate::common::registry::request(&root,Method::Connect{project:project.binding}).await?;
         ensure!(matches!(response,Response::Connection{grant,..} if grant.identity.fencing_generation==2),"new worker was not admitted after predecessor exit");
         Ok::<_,anyhow::Error>(())
     })?;
@@ -2065,7 +2882,7 @@ fn late_child_with_buffered_initialization_cannot_open_collection_without_activa
     use airk_core::service::{JobKind, JobState, RequestKey};
     use airk_store::service::registry::ServiceRegistry;
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("state");
     fs::create_dir(&source)?;
@@ -2088,7 +2905,7 @@ fn late_child_with_buffered_initialization_cannot_open_collection_without_activa
         JobKind::Index,
     )?;
     let mut child = command()
-        .arg("project-worker")
+        .args(["__airk_role", "setup-interim", "project-worker"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -2133,7 +2950,7 @@ fn private_worker_channel_renews_only_the_live_scoped_generation() -> Result<()>
     };
     use airk_store::service::registry::ServiceRegistry;
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("state");
     fs::create_dir(&source)?;
@@ -2149,7 +2966,7 @@ fn private_worker_channel_renews_only_the_live_scoped_generation() -> Result<()>
     let project = airk_kernel::service_projects::registration(&source, &data, "fixture")?;
     ServiceRegistry::open(&root, service)?.register(&project)?;
     let mut child = command()
-        .arg("project-worker")
+        .args(["__airk_role", "setup-interim", "project-worker"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -2274,6 +3091,7 @@ fn private_worker_channel_renews_only_the_live_scoped_generation() -> Result<()>
                     grant,
                     paused: true,
                     canceled: false,
+                    yield_to_source: false,
                 }),
             },
         )?;
@@ -2303,6 +3121,7 @@ fn private_worker_channel_renews_only_the_live_scoped_generation() -> Result<()>
                     grant,
                     paused: false,
                     canceled: true,
+                    yield_to_source: false,
                 }),
             },
         )?;
@@ -2351,7 +3170,7 @@ fn resource_configuration_failure_is_distinct_from_memory_and_cached_status_stay
         service_resources::{ResourceConfiguration, ResourcePreset},
     };
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     airk_cli::local_ipc::prepare_root(&root)?;
     fs::write(root.join("resources-1.4.json"), b"{invalid}")?;
     let mut children = Children(vec![start(&root)?]);
@@ -2364,7 +3183,7 @@ fn resource_configuration_failure_is_distinct_from_memory_and_cached_status_stay
             observation,
             configuration_error,
             ..
-        } = airk_cli::service_runtime::request(&root, ControlMethod::Resources).await?
+        } = crate::common::registry::request(&root, ControlMethod::Resources).await?
         else {
             anyhow::bail!("resource cache unavailable")
         };
@@ -2382,7 +3201,7 @@ fn resource_configuration_failure_is_distinct_from_memory_and_cached_status_stay
             configuration_error,
             observation,
             ..
-        } = airk_cli::service_runtime::request(
+        } = crate::common::registry::request(
             &root,
             ControlMethod::ConfigureResources { configuration },
         )
@@ -2444,7 +3263,7 @@ fn denied_registered_source_keeps_direct_queries_and_fails_new_work_without_data
     let owner = tempfile::tempdir()?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     fs::create_dir(&source)?;
     fs::create_dir(&data)?;
     let original = "Original copper permission fixture.\n";
@@ -2463,7 +3282,7 @@ fn denied_registered_source_keeps_direct_queries_and_fails_new_work_without_data
     let mut children = Children(vec![start(&runtime)?]);
     wait_ready(&runtime)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime, method);
+        let request = |method| crate::common::registry::request(&runtime, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -2569,6 +3388,390 @@ fn denied_registered_source_keeps_direct_queries_and_fails_new_work_without_data
 }
 
 #[test]
+fn initialized_completed_reviewed_activation_replay_preserves_stopped_service_and_all_state()
+-> Result<()> {
+    exercise_reviewed_activation_replay(false)
+}
+
+#[test]
+fn reviewed_activation_stops_its_private_runtime_on_early_return() -> Result<()> {
+    let error = exercise_reviewed_activation_replay(true)
+        .expect_err("RequestEpoch accepted a stale fixture instance");
+    assert!(reviewed_epoch_instance_refused(&error), "{error:#}");
+    Ok(())
+}
+
+fn reviewed_epoch_instance_refused(error: &anyhow::Error) -> bool {
+    error.to_string()
+        == concat!(
+            "after reviewed candidate Projects readiness: unexpected RequestEpoch reply: ",
+            r#"{"status":"failure","code":"service_instance_changed"}"#,
+        )
+}
+
+fn exercise_reviewed_activation_replay(inject_stale_instance: bool) -> Result<()> {
+    use airk_cli::runtime_install::{InstallManifest, Selection, VerificationBasis};
+    use airk_core::{
+        identity::Incarnation,
+        service::{ControlMethod, ControlResponse, ServiceHealth},
+    };
+    use airk_store::service::{ServiceLease, registry::ServiceRegistry};
+    use std::io::Write;
+    let mut owner = tempfile::tempdir()?;
+    owner.disable_cleanup(true);
+    let runtime_owner = owner.path().canonicalize()?.join("runtime-owner");
+    airk_cli::local_ipc::prepare_root(&runtime_owner)?;
+    let (install, root, _) = common::installed_runtime_fixture(&runtime_owner)?;
+    let (prior, _, _) = airk_cli::runtime_install::selected(&install)?;
+    let retained_payload = install.join("runtimes").join(&prior.active);
+    let candidate_payload = runtime_owner.join("reviewed-update-payload");
+    airk_cli::local_ipc::prepare_root(&candidate_payload)?;
+    let mut inventory: InstallManifest =
+        serde_json::from_slice(&fs::read(retained_payload.join("airk-install.json"))?)?;
+    // Both candidates execute the exact current Cargo image. A distinct, honest
+    // fixture provenance notice makes this a real separately approved update.
+    for name in inventory.files.keys() {
+        let relative = Path::new(name);
+        ensure!(
+            !relative.is_absolute()
+                && relative
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_))),
+            "fixture inventory escaped its payload"
+        );
+        let destination = candidate_payload.join(relative);
+        fs::create_dir_all(
+            destination
+                .parent()
+                .context("fixture payload parent missing")?,
+        )?;
+        fs::copy(retained_payload.join(relative), destination)?;
+    }
+    let provenance = "notices/reviewed-replay-fixture.json";
+    ensure!(
+        !inventory.files.contains_key(provenance),
+        "replay fixture notice already exists"
+    );
+    fs::write(
+        candidate_payload.join(provenance),
+        serde_json::to_vec(&serde_json::json!({"schema":1,
+            "purpose":"completed reviewed update, exact current Cargo image",
+            "approval":"explicit local organization digest","release_qualified":false}))?,
+    )?;
+    inventory.files.insert(
+        provenance.into(),
+        airk_cli::runtime_pair::digest_file(&candidate_payload.join(provenance))?,
+    );
+    fs::write(
+        candidate_payload.join("airk-install.json"),
+        serde_json::to_vec(&inventory)?,
+    )?;
+    let candidate =
+        airk_cli::runtime_pair::digest_file(&candidate_payload.join("airk-install.json"))?;
+    ensure!(
+        candidate != prior.active,
+        "fixture update did not change its approved inventory"
+    );
+    airk_cli::runtime_install::stage(
+        &candidate_payload,
+        &install,
+        &candidate,
+        VerificationBasis::OrganizationDigest,
+    )?;
+    let executor = tokio::runtime::Runtime::new()?;
+    let receipts = owner.path().join("activation-command-observations");
+    airk_cli::local_ipc::prepare_root(&receipts)?;
+    // The detached service inherits the private pointer and may keep its
+    // parent's standard handles. File-backed output bounds the installer call.
+    // Store those observations outside the installation fingerprint.
+    let activate = || -> Result<Selection> {
+        let output = common::fixture_command_with_receipts(
+            &runtime_owner,
+            &receipts,
+            &[
+                "runtime",
+                "activate",
+                "--install-dir",
+                install.to_str().context("fixture install path")?,
+                "--runtime-sha256",
+                &candidate,
+                "--expected-active",
+                &prior.active,
+            ],
+        )?;
+        ensure!(
+            output.status.success(),
+            "reviewed activation failed in {}: {}",
+            runtime_owner.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let observe_health = || {
+        executor.block_on(async {
+            match crate::common::registry::request(&root, ControlMethod::Health).await? {
+                ControlResponse::Health { observation } => Ok(observation),
+                unexpected => anyhow::bail!(
+                    "unexpected fixture health reply: {}",
+                    serde_json::to_string(&unexpected)?
+                ),
+            }
+        })
+    };
+    let candidate_image = &inventory.files[airk_cli::install_files::main_name()];
+    let observed_pid = std::cell::Cell::new(None);
+    let stop_attempted = std::cell::Cell::new(false);
+    let stop = |health: &ServiceHealth, namespace: Incarnation, epoch: u64| -> Result<()> {
+        stop_attempted.set(true);
+        let stop_request = serde_json::json!({
+            "caller":airk_kernel::service_broker::new_instance_id()?,
+            "key":{"namespace":namespace,"epoch":epoch,"nonce":airk_kernel::service_broker::new_instance_id()?},
+            "action":"stop","expected_instance":health.instance,"runtime":health.runtime_sha256.as_ref().context("fixture Stop runtime digest missing")?,"force":false,
+        });
+        let mut stop = command();
+        common::configure_runtime_child(&mut stop, &root)?;
+        let mut stop = stop
+            .args([
+                "__airk_role",
+                "setup-interim",
+                "runtime",
+                "lifecycle",
+                "--install-dir",
+            ])
+            .arg(&install)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        stop.stdin
+            .take()
+            .context("fixture lifecycle stdin missing")?
+            .write_all(&serde_json::to_vec(&stop_request)?)?;
+        let stopped = stop.wait_with_output()?;
+        ensure!(
+            stopped.status.success(),
+            "reviewed fixture Stop failed: {}",
+            String::from_utf8_lossy(&stopped.stderr)
+        );
+        let stop_receipt: Value = serde_json::from_slice(&stopped.stdout)?;
+        ensure!(
+            stop_receipt["status"] == "lifecycle"
+                && stop_receipt["record"]["phase"] == "complete"
+                && stop_receipt["record"]["request"]["key"] == stop_request["key"]
+                && stop_receipt["record"]["request"]["runtime"] == stop_request["runtime"]
+                && stop_receipt["record"]["request"]["expected_instance"]
+                    == stop_request["expected_instance"],
+            "Stop did not finish for the exact reviewed runtime and instance: {stop_receipt}"
+        );
+        Ok(())
+    };
+    let exercise = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+        let selected = activate()?;
+        ensure!(selected.active == candidate && selected.previous.as_ref() == Some(&prior.active));
+        let observation =
+            observe_health().context("after reviewed activation: health transport failed")?;
+        ensure!(
+            observation.runtime_sha256.as_deref() == Some(candidate.as_str())
+                && observation.executable_sha256 == *candidate_image,
+            "after reviewed activation: health identifies another runtime: {}",
+            serde_json::to_string(&observation)?
+        );
+        observed_pid.set(Some(observation.process_id));
+        let (health, namespace, epoch) = executor.block_on(async {
+            let readiness_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            observe_metadata_projects(
+                readiness_deadline,
+                "after reviewed activation admission release",
+                || {
+                    airk_cli::service_runtime::request_for_version_and_instance(
+                        &root,
+                        ControlMethod::Projects {
+                            after: None,
+                            revision: None,
+                            limit: 1,
+                        },
+                        env!("CARGO_PKG_VERSION"),
+                        observation.instance,
+                    )
+                },
+            )
+            .await?;
+            let confirmed = match airk_cli::service_runtime::request_for_version_and_instance(
+                &root,
+                ControlMethod::Health,
+                env!("CARGO_PKG_VERSION"),
+                observation.instance,
+            )
+            .await
+            .context("after Projects readiness: health transport failed")?
+            {
+                ControlResponse::Health { observation } => observation,
+                unexpected => anyhow::bail!(
+                    "after Projects readiness: unexpected health reply: {}",
+                    serde_json::to_string(&unexpected)?
+                ),
+            };
+            ensure!(
+                confirmed.instance == observation.instance
+                    && confirmed.runtime_sha256.as_deref() == Some(candidate.as_str())
+                    && confirmed.executable_sha256 == observation.executable_sha256,
+                "after Projects readiness: health identity changed: {}",
+                serde_json::to_string(&confirmed)?
+            );
+            // Exercise a refused epoch request after proving the real process started.
+            // A WAL reader can pass a held writer, so inject a stale instance at I1.
+            let mut expected = *observation.instance.as_bytes();
+            if inject_stale_instance {
+                expected[0] ^= 1;
+            }
+            let expected = Incarnation::from_bytes(expected);
+            // Use the canonical epoch transport after observing the exact metadata
+            // owner ready. Add no retry around an unknown outcome or other refusal.
+            let (namespace, epoch) = require_request_epoch(
+                airk_cli::service_runtime::request_for_version_and_instance(
+                    &root,
+                    ControlMethod::RequestEpoch,
+                    env!("CARGO_PKG_VERSION"),
+                    expected,
+                )
+                .await
+                .context("after Projects readiness: RequestEpoch transport failed")?,
+                "after reviewed candidate Projects readiness",
+            )?;
+            Ok::<_, anyhow::Error>((observation, namespace, epoch))
+        })?;
+        stop(&health, namespace, epoch)?;
+        let until = Instant::now() + Duration::from_secs(30);
+        let excluded = loop {
+            if let Ok(excluded) = ServiceLease::acquire(&root) {
+                break excluded;
+            }
+            ensure!(
+                Instant::now() < until,
+                "reviewed candidate retained native ownership after shutdown"
+            );
+            std::thread::yield_now();
+        };
+        ensure!(
+            ServiceRegistry::open_saved(&root)?.service_explicitly_stopped()?,
+            "fixture Stop did not persist the explicit user stop"
+        );
+        let sentinel =
+            b"Completed replay must not interpret or replace this invalid startup marker.";
+        fs::write(install.join("bootstrap.json"), sentinel)?;
+        let before = storage_fingerprints(&runtime_owner)?;
+        let replayed = activate()?;
+        ensure!(
+            replayed == selected,
+            "completed activation returned a different selection"
+        );
+        ensure!(
+            storage_fingerprints(&runtime_owner)? == before,
+            "completed replay changed payload, state, namespace, selection, receipt, logs or startup marker"
+        );
+        ensure!(fs::read(install.join("bootstrap.json"))? == sentinel);
+        ensure!(
+            ServiceLease::acquire(&root).is_err(),
+            "replay released the test's stopped-service exclusion"
+        );
+        drop(excluded);
+        Ok(())
+    }));
+    let teardown = (|| -> Result<()> {
+        let mut stop_failure = None;
+        if ServiceLease::acquire(&root).is_err() {
+            let health =
+                observe_health().context("observe the live private runtime before cleanup")?;
+            ensure!(
+                health.executable_sha256 == *candidate_image
+                    && health
+                        .runtime_sha256
+                        .as_ref()
+                        .is_some_and(|digest| digest == &candidate || digest == &prior.active),
+                "teardown refused an unrelated runtime: {}",
+                serde_json::to_string(&health)?
+            );
+            observed_pid.set(Some(health.process_id));
+
+            if !stop_attempted.get() {
+                let stopped = (|| {
+                    // This fixture owns the saved registry. It can still construct
+                    // its exact Stop when the epoch transport under test fails.
+                    let registry = ServiceRegistry::open_saved(&root)?;
+                    ensure!(
+                        registry.recorded_service_instance()? == Some(health.instance),
+                        "teardown instance differs from the saved fixture"
+                    );
+                    let (namespace, epoch) = registry.saved_request_epoch()?;
+                    drop(registry);
+                    stop(&health, namespace, epoch)
+                })();
+                stop_failure = stopped.err();
+            }
+
+            if ServiceLease::acquire(&root).is_err() {
+                // Drain the exact private process if explicit Stop failed or
+                // its outcome was unknown. Keep the original Stop failure.
+                let response = executor.block_on(crate::common::registry::request_for_instance(
+                    &root,
+                    ControlMethod::Shutdown,
+                    health.instance,
+                ))?;
+                ensure!(
+                    matches!(response, ControlResponse::Stopping),
+                    "private runtime refused teardown shutdown: {}",
+                    serde_json::to_string(&response)?
+                );
+            }
+        }
+
+        if let Some(pid) = observed_pid.get() {
+            ensure!(
+                airk_process::detached::wait_for_exit(pid, Duration::from_secs(30))?,
+                "private runtime process {pid} remained live at teardown"
+            );
+        }
+        let _excluded = ServiceLease::acquire(&root)
+            .context("private runtime still owns the service lease at teardown")?;
+        ensure!(
+            executor
+                .block_on(crate::common::registry::request(
+                    &root,
+                    ControlMethod::Health
+                ))
+                .is_err(),
+            "private runtime remains reachable at teardown"
+        );
+        if let Some(error) = stop_failure {
+            return Err(error.context("explicit Stop failed during private fixture teardown"));
+        }
+        Ok(())
+    })();
+
+    match exercise {
+        Ok(outcome) => {
+            teardown.with_context(|| format!("fixture teardown after {outcome:#?}"))?;
+            if outcome.is_ok()
+                || (inject_stale_instance
+                    && outcome
+                        .as_ref()
+                        .err()
+                        .is_some_and(reviewed_epoch_instance_refused))
+            {
+                owner.disable_cleanup(false);
+            }
+            outcome
+        }
+        Err(failure) => {
+            if let Err(error) = teardown {
+                eprintln!("fixture teardown after panic failed: {error:#}");
+            }
+            std::panic::resume_unwind(failure)
+        }
+    }
+}
+
+#[test]
 fn installed_log_binding_places_the_ring_outside_control_and_missing_ownership_never_falls_back()
 -> Result<()> {
     use airk_core::{
@@ -2576,29 +3779,30 @@ fn installed_log_binding_places_the_ring_outside_control_and_missing_ownership_n
         service::{ControlMethod as Method, ControlResponse as Response},
         service_logs::LogKind,
     };
-    let owner = tempfile::tempdir()?;
+    let mut owner = tempfile::tempdir()?;
+    owner.disable_cleanup(true);
     let base = owner.path().canonicalize()?;
-    let install = base.join("install");
-    let state = base.join("state");
-    let logs = base.join("native-logs");
-    for path in [&install, &state] {
-        airk_cli::local_ipc::prepare_root(path)?;
-    }
-    let binding = serde_json::to_vec(
-        &serde_json::json!({"schema":1,"install":install,"state":state,"logs":logs,"channel":"stable","ready":true}),
-    )?;
-    fs::write(install.join("runtime-layout.json"), &binding)?;
-    fs::write(state.join("airk-state-1.4.owner.json"), &binding)?;
-    fs::write(state.join("airk-state-1.4.lock"), [])?;
-    let root = state.join("control");
-    let mut children = Children(vec![start(&root)?]);
+    let runtime_owner = base.join("runtime-owner");
+    airk_cli::local_ipc::prepare_root(&runtime_owner)?;
+    let (install, root, executable) = common::installed_runtime_fixture(&runtime_owner)?;
+    let layout: Value = serde_json::from_slice(&fs::read(install.join("runtime-layout.json"))?)?;
+    let state =
+        std::path::PathBuf::from(layout["state"].as_str().context("fixture state missing")?);
+    let logs = std::path::PathBuf::from(layout["logs"].as_str().context("fixture logs missing")?);
+    let start_installed = || start_command(&root, Command::new(&executable));
+    let mut children = Children(vec![start_installed()?]);
     wait_ready(&root)?;
     let executor = tokio::runtime::Runtime::new()?;
+    let source = base.join("source");
+    let data = base.join("data");
+    fs::create_dir(&source)?;
+    fs::create_dir(&data)?;
+    let project = common::setup_fixture_project(&root, &source, &data, "logs")?;
     executor.block_on(async {
         let until = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             let Response::Health { observation } =
-                airk_cli::service_runtime::request(&root, Method::Health).await?
+                crate::common::registry::request(&root, Method::Health).await?
             else {
                 anyhow::bail!("health unavailable")
             };
@@ -2611,28 +3815,37 @@ fn installed_log_binding_places_the_ring_outside_control_and_missing_ownership_n
             );
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        let source = base.join("source");
-        let data = base.join("data");
-        fs::create_dir(&source)?;
-        fs::create_dir(&data)?;
-        let project = airk_kernel::service_projects::registration(&source, &data, "logs")?;
         ensure!(
             matches!(
-                airk_cli::service_runtime::request(&root, Method::Register { project }).await?,
+                crate::common::registry::request(&root, Method::Register { project }).await?,
                 Response::Registered { .. }
             ),
             "safe registration failed"
         );
-        let private = airk_kernel::service_projects::registration(&logs, &data, "private")?;
+        let Response::RequestEpoch { namespace, epoch } =
+            crate::common::registry::request(&root, Method::RequestEpoch).await?
+        else {
+            anyhow::bail!("fixture request epoch missing")
+        };
+        let revision = airk_store::service::registry::ServiceRegistry::open_saved(&root)?
+            .catalog_state()?.context("fixture catalog missing")?.revision;
+        let mut draft = serde_json::json!({"catalog_index_setup_draft":{"selection":{
+            "key":{"namespace":namespace,"epoch":epoch,"nonce":airk_kernel::service_broker::new_instance_id()?},
+            "expected_catalog_revision":revision,"name":"Rejected log source",
+            "primary_root":source,"data_root":base.join("private-data"),"collection":"private",
+            "additional_roots":[],"setup_watch":false}}});
+        let allowed = crate::common::registry::request(&root, serde_json::from_value(draft.clone())?).await?;
+        ensure!(matches!(&allowed, Response::CatalogIndexSetupDraft { .. }), "matched safe source draft was refused: {}", serde_json::to_string(&allowed)?);
+        // Change only the source root. Drafts are read-only, so both observations
+        // retain the same request identity and catalog revision.
+        draft["catalog_index_setup_draft"]["selection"]["primary_root"] = serde_json::json!(logs);
+        let private = serde_json::from_value(draft)?;
+        let refused = crate::common::registry::request(&root, private).await?;
         ensure!(
-            matches!(
-                airk_cli::service_runtime::request(&root, Method::Register { project: private })
-                    .await?,
-                Response::Failure { .. }
-            ),
-            "native log location was admitted as source"
+            matches!(&refused, Response::Failure { code } if code == "index_setup_paths_overlap"),
+            "native log location was admitted as source or refused for an unrelated reason: {}", serde_json::to_string(&refused)?
         );
-        airk_cli::service_runtime::request(&root, Method::Shutdown).await?;
+        crate::common::registry::request(&root, Method::Shutdown).await?;
         Ok::<_, anyhow::Error>(())
     })?;
     ensure!(wait_exit(&mut children.0[0])?, "service did not stop");
@@ -2653,13 +3866,13 @@ fn installed_log_binding_places_the_ring_outside_control_and_missing_ownership_n
         airk_cli::service_logs::recent(&root, 32).is_err(),
         "missing binding redirected cached export"
     );
-    children.0.push(start(&root)?);
+    children.0.push(start_installed()?);
     wait_ready(&root)?;
     executor.block_on(async {
         let until = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             let Response::Health { observation } =
-                airk_cli::service_runtime::request(&root, Method::Health).await?
+                crate::common::registry::request(&root, Method::Health).await?
             else {
                 anyhow::bail!("health unavailable after binding loss")
             };
@@ -2677,7 +3890,7 @@ fn installed_log_binding_places_the_ring_outside_control_and_missing_ownership_n
             );
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        airk_cli::service_runtime::request(&root, Method::Shutdown).await?;
+        crate::common::registry::request(&root, Method::Shutdown).await?;
         Ok::<_, anyhow::Error>(())
     })?;
     ensure!(
@@ -2689,6 +3902,7 @@ fn installed_log_binding_places_the_ring_outside_control_and_missing_ownership_n
             && !root.join("logs-1.4").exists(),
         "unknown ownership created another ring or changed retained logs"
     );
+    owner.disable_cleanup(false);
     Ok(())
 }
 
@@ -2696,27 +3910,22 @@ fn installed_log_binding_places_the_ring_outside_control_and_missing_ownership_n
 fn installed_control_loss_rejects_native_startup_and_restoration_retains_registry_namespace()
 -> Result<()> {
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
-    let owner = tempfile::tempdir()?;
+    let mut owner = tempfile::tempdir()?;
+    owner.disable_cleanup(true);
     let base = owner.path().canonicalize()?;
-    let install = base.join("install");
-    let state = base.join("state");
-    for path in [&install, &state] {
-        airk_cli::local_ipc::prepare_root(path)?;
-    }
-    let logs = base.join("native-logs");
-    let binding = serde_json::to_vec(
-        &serde_json::json!({"schema":1,"install":install,"state":state,"logs":logs,"channel":"stable","ready":true}),
-    )?;
-    fs::write(install.join("runtime-layout.json"), &binding)?;
-    fs::write(state.join("airk-state-1.4.owner.json"), &binding)?;
-    fs::write(state.join("airk-state-1.4.lock"), [])?;
-    let root = state.join("control");
-    let mut children = Children(vec![start(&root)?]);
+    let runtime_owner = base.join("runtime-owner");
+    airk_cli::local_ipc::prepare_root(&runtime_owner)?;
+    let (install, root, executable) = common::installed_runtime_fixture(&runtime_owner)?;
+    let layout: Value = serde_json::from_slice(&fs::read(install.join("runtime-layout.json"))?)?;
+    let state =
+        std::path::PathBuf::from(layout["state"].as_str().context("fixture state missing")?);
+    let start_installed = || start_command(&root, Command::new(&executable));
+    let mut children = Children(vec![start_installed()?]);
     wait_ready(&root)?;
     let executor = tokio::runtime::Runtime::new()?;
     let namespace = executor.block_on(async {
         let Response::RequestEpoch { namespace, .. } =
-            airk_cli::service_runtime::request(&root, Method::RequestEpoch).await?
+            crate::common::registry::request(&root, Method::RequestEpoch).await?
         else {
             anyhow::bail!("request namespace missing")
         };
@@ -2742,7 +3951,7 @@ fn installed_control_loss_rejects_native_startup_and_restoration_retains_registr
         "owned external logs unavailable after control loss"
     );
     ensure!(!root.exists(), "cached log export recreated control state");
-    children.0.push(start(&root)?);
+    children.0.push(start_installed()?);
     ensure!(
         !wait_exit(children.0.last_mut().unwrap())?,
         "missing initialized control was silently recreated"
@@ -2760,12 +3969,12 @@ fn installed_control_loss_rejects_native_startup_and_restoration_retains_registr
         "original registry changed"
     );
     fs::rename(&saved, &root)?;
-    children.0.push(start(&root)?);
+    children.0.push(start_installed()?);
     wait_ready(&root)?;
     executor.block_on(async {
         let Response::RequestEpoch {
             namespace: actual, ..
-        } = airk_cli::service_runtime::request(&root, Method::RequestEpoch).await?
+        } = crate::common::registry::request(&root, Method::RequestEpoch).await?
         else {
             anyhow::bail!("restored namespace missing")
         };
@@ -2788,7 +3997,7 @@ fn installed_control_loss_rejects_native_startup_and_restoration_retains_registr
     for name in names {
         fs::remove_file(root.join(name))?;
     }
-    children.0.push(start(&root)?);
+    children.0.push(start_installed()?);
     ensure!(
         !wait_exit(children.0.last_mut().unwrap())?,
         "lost registry and owner silently created another authority"
@@ -2804,12 +4013,12 @@ fn installed_control_loss_rejects_native_startup_and_restoration_retains_registr
     for (name, bytes) in names.into_iter().zip(originals) {
         fs::write(root.join(name), bytes)?;
     }
-    children.0.push(start(&root)?);
+    children.0.push(start_installed()?);
     wait_ready(&root)?;
     executor.block_on(async {
         let Response::RequestEpoch {
             namespace: actual, ..
-        } = airk_cli::service_runtime::request(&root, Method::RequestEpoch).await?
+        } = crate::common::registry::request(&root, Method::RequestEpoch).await?
         else {
             anyhow::bail!("twice-restored namespace missing")
         };
@@ -2824,6 +4033,7 @@ fn installed_control_loss_rejects_native_startup_and_restoration_retains_registr
         wait_exit(children.0.last_mut().unwrap())?,
         "twice-restored service did not stop"
     );
+    owner.disable_cleanup(false);
     Ok(())
 }
 
@@ -2832,8 +4042,8 @@ fn separate_services_cannot_register_the_same_owned_data_root_or_change_its_evid
 {
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
     let owner = tempfile::tempdir()?;
-    let first = owner.path().join("first-runtime");
-    let second = owner.path().join("second-runtime");
+    let first = common::runtime_control(owner.path(), "first-runtime")?;
+    let second = common::runtime_control(owner.path(), "second-runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -2860,7 +4070,7 @@ fn separate_services_cannot_register_the_same_owned_data_root_or_change_its_evid
     tokio::runtime::Runtime::new()?.block_on(async {
         ensure!(
             matches!(
-                airk_cli::service_runtime::request(
+                crate::common::registry::request(
                     &first,
                     Method::Register {
                         project: project.clone()
@@ -2872,7 +4082,7 @@ fn separate_services_cannot_register_the_same_owned_data_root_or_change_its_evid
             "original service rejected its owned data"
         );
         let response =
-            airk_cli::service_runtime::request(&second, Method::Register { project }).await?;
+            crate::common::registry::request(&second, Method::Register { project }).await?;
         ensure!(
             matches!(response,Response::Failure {code} if code=="data_root_scope_conflict"),
             "foreign service did not report storage ownership conflict"
@@ -2912,7 +4122,6 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
         ControlMethod as Method, ControlResponse as Response, JobKind, JobState, RequestKey,
     };
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
     let mut projects = Vec::new();
     for n in 0..2 {
         let source = owner.path().join(format!("source-{n}"));
@@ -2929,15 +4138,62 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
             &format!("restart-{n}"),
         )?);
     }
-    let mut children = Children(vec![start(&runtime)?]);
+    let service = common::Service::reviewed(
+        Path::new(&projects[0].root),
+        Path::new(&projects[0].data_root),
+        &projects[0].collection,
+    );
+    let second = service.additional_project(
+        Path::new(&projects[1].root),
+        Path::new(&projects[1].data_root),
+        &projects[1].collection,
+    )?;
+    ensure!(
+        second == projects[1],
+        "second canonical setup changed project identity"
+    );
+    let selections = [
+        service.reviewed_scope(),
+        common::setup_fixture_project_scope(&service.control, &second)?,
+    ];
+    service.settle_reviewed_index(
+        Path::new(&projects[0].root),
+        Path::new(&projects[0].data_root),
+        Instant::now() + Duration::from_secs(90),
+    )?;
+    let until = Instant::now() + Duration::from_secs(90);
+    loop {
+        let response = service.request_until(
+            Method::Inspection {
+                project: second.binding,
+            },
+            until,
+        )?;
+        if matches!(response,Response::Inspection { observation:Some(observation),.. }
+            if observation.snapshot.index_state==airk_core::service_inspection::IndexState::Ready
+                && observation.snapshot.semantic.as_ref().is_none_or(|semantic| matches!(semantic.state,airk_core::readiness::SemanticState::Ready | airk_core::readiness::SemanticState::Disabled)))
+        {
+            break;
+        }
+        ensure!(
+            Instant::now() + Duration::from_millis(25) < until,
+            "second canonical project did not become ready"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    pause_cold_projects(&service, &projects, until)?;
+    stop_qualified_bootstrap(&service)?;
+    let runtime = service.control.clone();
+    let mut children = Children(vec![start_qualified(&service)?]);
     wait_ready(&runtime)?;
     tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime,method);
-        // This scenario requires two simultaneous resident workers. A small
-        // host's default Balanced policy intentionally admits only one.
+        let request = |method| crate::common::registry::request(&runtime,method);
+        // Cover startup inference, query headroom and two concurrent residents
+        // under the same fixture budget that admits three native readers.
+        const TWO_WORKER_MEMORY_BYTES: u64 = 10 << 30;
         let configured = request(Method::ConfigureResources {
             configuration: airk_core::service_resources::ResourceConfiguration {
-                memory_bytes: Some(4 << 30),
+                memory_bytes: Some(TWO_WORKER_MEMORY_BYTES),
                 extraction_threads: Some(1),
                 ..Default::default()
             },
@@ -2947,8 +4203,12 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
         let Response::RequestEpoch { namespace, epoch } = request(Method::RequestEpoch).await? else { anyhow::bail!("epoch missing") };
         for project in &projects {
             request(Method::Register { project: project.clone() }).await?;
+            let before=storage_fingerprints(Path::new(&project.data_root))?;
             ensure!(matches!(request(Method::Worker { project: project.binding }).await?, Response::Worker { identity: None, restarting: false, .. }), "observation started a closed project");
-            ensure!(fs::read_dir(&project.data_root)?.next().is_none(), "worker observation opened project data");
+            ensure!(storage_fingerprints(Path::new(&project.data_root))?==before, "worker observation changed qualified project data");
+        }
+        for project in &projects {
+            ensure!(matches!(request(Method::Pause { project:project.binding,paused:false }).await?,Response::Registered { project:saved } if saved.registration==*project && !saved.paused),"cold fixture resume refused/crossed project");
             let caller = airk_kernel::service_broker::new_instance_id()?;
             let Response::Job { job } = request(Method::Enqueue { project: project.binding, caller,
                 key: RequestKey { namespace, epoch, nonce: caller }, kind: JobKind::Index }).await? else { anyhow::bail!("index not accepted") };
@@ -2960,13 +4220,19 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }
+        // An open read of each Index starts its worker; the service reports
+        // the resident worker's identity.
         let mut identities = Vec::new();
-        for project in &projects {
-            let response = request(Method::Connect { project: project.binding }).await?;
-            let Response::Connection { grant, .. } = response else { anyhow::bail!("worker not connected: {}", serde_json::to_string(&response)?) };
-            identities.push(grant.identity);
+        let started = serde_json::json!({"query":"copper beacon","mode":"lexical"}).as_object().unwrap().clone();
+        for (project,selection) in projects.iter().zip(&selections) {
+            let mut reader = connect_qualified(&runtime,project.binding,selection).await?;
+            let result = reader.read_retry("airk_search".into(),started.clone()).await?;
+            ensure!(result.get("isError").and_then(Value::as_bool)!=Some(true),"worker read failed: {result}");
+            let response = request(Method::Worker { project: project.binding }).await?;
+            let Response::Worker { identity: Some(identity), .. } = response else { anyhow::bail!("worker not resident: {}", serde_json::to_string(&response)?) };
+            identities.push(identity);
         }
-        let mut unaffected = airk_cli::project_client::Connection::connect(&runtime,projects[1].binding).await?;
+        let mut unaffected = connect_qualified(&runtime,projects[1].binding,&selections[1]).await?;
         let moved = owner.path().join("offline-source");
         fs::rename(&projects[0].root,&moved)?;
         let old = identities[0];
@@ -2989,7 +4255,7 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
         ensure!(replacement.service==old.service && replacement.project==old.project && replacement.fencing_generation>old.fencing_generation,"restart lost service/project fencing");
         ensure!(matches!(request(Method::Worker { project: projects[1].binding }).await?, Response::Worker { identity: Some(identity), .. } if identity==identities[1]),"restart changed unrelated worker");
         ensure!(matches!(request(Method::RestartProject { project: old.project, expected: Some(old) }).await?, Response::Failure { code } if code=="project_worker_changed"),"stale restart stopped a replacement");
-        let mut retained = airk_cli::project_client::Connection::connect(&runtime,old.project).await?;
+        let mut retained = connect_qualified(&runtime,old.project,&selections[0]).await?;
         let arguments = serde_json::json!({"query":"copper beacon","mode":"lexical"}).as_object().unwrap().clone();
         for connection in [&mut unaffected,&mut retained] {
             let result = connection.read_retry("airk_search".into(),arguments.clone()).await?;
@@ -3001,6 +4267,7 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
         Ok::<_,anyhow::Error>(())
     })?;
     ensure!(wait_exit(&mut children.0[0])?, "service did not drain");
+    finish_qualified_process_fixture(&service)?;
     Ok(())
 }
 
@@ -3011,7 +4278,7 @@ fn failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_
         ControlMethod as Method, ControlResponse as Response, JobKind, JobState, RequestKey,
     };
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -3026,7 +4293,7 @@ fn failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_
         .enable_all()
         .build()?
         .block_on(async {
-            let request = |method| airk_cli::service_runtime::request(&runtime, method);
+            let request = |method| crate::common::registry::request(&runtime, method);
             request(Method::Register {
                 project: project.clone(),
             })
@@ -3053,11 +4320,28 @@ fn failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_
                 else {
                     anyhow::bail!("job not accepted")
                 };
+                let accepted_job = job.id;
                 let deadline = Instant::now() + Duration::from_secs(30);
                 loop {
-                    let Response::Job { job } = request(Method::Job { id: job.id }).await? else {
-                        anyhow::bail!("job lost")
+                    let response = request(Method::Job { id: accepted_job })
+                        .await
+                        .with_context(|| {
+                            format!("read status of accepted circuit job {accepted_job}")
+                        })?;
+                    let Response::Job { job } = response else {
+                        ensure!(
+                            !response.carries_private_transport_secret(),
+                            "accepted circuit job {accepted_job} received a private native response"
+                        );
+                        anyhow::bail!(
+                            "accepted circuit job {accepted_job} returned {}",
+                            serde_json::to_string(&response)?
+                        );
                     };
+                    ensure!(
+                        job.id == accepted_job,
+                        "circuit status changed the accepted job ID"
+                    );
                     if job.state == JobState::Failed {
                         break;
                     }
@@ -3101,11 +4385,34 @@ fn failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_
                             project: project.binding
                         })
                         .await?,
-                        Response::Failure { .. }
+                        Response::Failure { code } if code == "worker_start_exhausted"
                     ),
-                    "ordinary connection reset start circuit"
+                    "brokered Connect lost the exhausted start circuit"
                 );
             }
+            let direct = airk_frontend::project_client::tools(runtime.clone(), project.binding);
+            let reply = direct
+                .call(
+                    "airk_search".into(),
+                    serde_json::Map::from_iter([
+                        ("query".into(), serde_json::json!("Circuit fixture")),
+                        ("mode".into(), serde_json::json!("lexical")),
+                    ]),
+                )
+                .await?;
+            let refusal = serde_json::json!({"error":{
+                "code":"worker_start_exhausted",
+                "message":"Review the project worker startup log, then use Restart project to retry.",
+                "retryable":false,
+                "query_submitted":false
+            }});
+            assert_eq!(reply["isError"], true, "{reply}");
+            assert_eq!(reply["structuredContent"], refusal, "{reply}");
+            let displayed: serde_json::Value = serde_json::from_str(
+                reply["content"][0]["text"].as_str().context("brokered refusal text missing")?,
+            )?;
+            assert_eq!(displayed, refusal);
+
             ensure!(
                 fs::read(&foreign)? == b"Preserve unclaimed fixture data.",
                 "failed startup changed unknown data"
@@ -3156,12 +4463,10 @@ fn failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_
 }
 
 #[test]
-fn trusted_console_pipe_and_stdin_rpc_preserve_closed_projects_and_frame_bounds() -> Result<()> {
-    use airk_cli::console_client::{Request, Response as ConsoleResponse};
+fn metadata_relay_and_stdin_rpc_preserve_closed_projects_and_frame_bounds() -> Result<()> {
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
-    use std::io::Write;
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -3172,75 +4477,50 @@ fn trusted_console_pipe_and_stdin_rpc_preserve_closed_projects_and_frame_bounds(
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(airk_cli::service_runtime::request(
+        .block_on(crate::common::registry::request(
             &runtime,
             Method::Register {
                 project: project.clone(),
             },
         ))?;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
-    command
-        .args([
-            "--root",
-            "/console-must-not-open-source",
-            "service",
-            "console",
-            "--runtime-dir",
-        ])
-        .arg(&runtime)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut consoles = Children(vec![command.spawn()?]);
-    let mut input = consoles.0[0]
-        .stdin
-        .take()
-        .context("console input missing")?;
-    let mut output = consoles.0[0]
-        .stdout
-        .take()
-        .context("console output missing")?;
+    // The trusted console is retired (split Phase 4); its relay checks run
+    // through `airk service rpc`, which applies the same relay filter.
     {
-        let mut call = |method| -> Result<Response> {
-            let id = airk_kernel::service_broker::new_instance_id()?;
-            airk_cli::service_ipc::write_frame(&mut input, &Request { id, method })?;
-            let response: ConsoleResponse = airk_cli::service_ipc::read_frame(&mut output)?
-                .context("console closed before reply")?;
-            ensure!(response.id == id, "console crossed request identity");
-            Ok(response.response)
+        let call = |method: Method| -> Result<Response> {
+            let output = common::ctl::Ctl::new()
+                .args(["service", "rpc", "--runtime-dir"])
+                .arg(&runtime)
+                .arg("--stdin")
+                .input(serde_json::to_vec(&method)?)
+                .output()?;
+            ensure!(
+                output.status.success(),
+                "relay request failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            Ok(serde_json::from_slice(&output.stdout)?)
         };
         ensure!(
             matches!(call(Method::Health)?, Response::Health { .. }),
             "console health unavailable"
         );
+        // An evidence connection is refused before relay, as `airk service
+        // rpc` refused it: no credential is ever relayed.
+        let refused = common::ctl::Ctl::new()
+            .args(["service", "rpc", "--runtime-dir"])
+            .arg(&runtime)
+            .arg("--stdin")
+            .input(serde_json::to_vec(&Method::Connect {
+                project: project.binding,
+            })?)
+            .output()?;
         ensure!(
-            matches!(call(Method::Connect {project:project.binding})?,Response::Failure {code} if code=="console_brokerage_forbidden"),
-            "console exposed an evidence credential"
+            !refused.status.success()
+                && refused.stdout.is_empty()
+                && String::from_utf8_lossy(&refused.stderr)
+                    .contains("metadata RPC cannot expose evidence credentials"),
+            "relay exposed an evidence credential"
         );
-        let mut pinned = command
-            .arg("--runtime-sha256")
-            .arg("f".repeat(64))
-            .spawn()?;
-        let mut pinned_input = pinned.stdin.take().unwrap();
-        let mut pinned_output = pinned.stdout.take().unwrap();
-        let pin_id = airk_kernel::service_broker::new_instance_id()?;
-        airk_cli::service_ipc::write_frame(
-            &mut pinned_input,
-            &Request {
-                id: pin_id,
-                method: Method::Health,
-            },
-        )?;
-        let mismatch: ConsoleResponse = airk_cli::service_ipc::read_frame(&mut pinned_output)?
-            .context("pinned console closed")?;
-        ensure!(
-            mismatch.id == pin_id
-                && matches!(mismatch.response,Response::Failure {code} if code=="service_rebind_required"),
-            "console ignored an approved payload identity mismatch"
-        );
-        drop(pinned_input);
-        drop(pinned_output);
-        ensure!(wait_exit(&mut pinned)?, "mismatched console did not drain");
         let Response::Console { page } = call(Method::Console {
             after: None,
             revision: None,
@@ -3273,7 +4553,13 @@ fn trusted_console_pipe_and_stdin_rpc_preserve_closed_projects_and_frame_bounds(
             fs::read_dir(&data)?.next().is_none(),
             "console opened project state"
         );
-        let mut rpc = Command::new(env!("CARGO_BIN_EXE_airk"))
+        let mut body = serde_json::to_vec(&Method::Console {
+            after: None,
+            revision: None,
+            limit: 32,
+        })?;
+        body.resize(airk_core::service::MAX_FRAME_BYTES, b' ');
+        let result = common::ctl::Ctl::new()
             .args([
                 "--root",
                 "/rpc-must-not-open-source",
@@ -3283,18 +4569,8 @@ fn trusted_console_pipe_and_stdin_rpc_preserve_closed_projects_and_frame_bounds(
             ])
             .arg(&runtime)
             .arg("--stdin")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let mut body = serde_json::to_vec(&Method::Console {
-            after: None,
-            revision: None,
-            limit: 32,
-        })?;
-        body.resize(airk_core::service::MAX_FRAME_BYTES, b' ');
-        rpc.stdin.take().unwrap().write_all(&body)?;
-        let result = rpc.wait_with_output()?;
+            .input(body)
+            .output()?;
         ensure!(
             result.status.success(),
             "bounded stdin RPC failed: {}",
@@ -3304,27 +4580,20 @@ fn trusted_console_pipe_and_stdin_rpc_preserve_closed_projects_and_frame_bounds(
             serde_json::from_slice::<Value>(&result.stdout)?["status"] == "console",
             "stdin RPC returned wrong result"
         );
-        let mut oversized = Command::new(env!("CARGO_BIN_EXE_airk"))
+        let oversized = common::ctl::Ctl::new()
             .args(["service", "rpc", "--runtime-dir"])
             .arg(&runtime)
             .arg("--stdin")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        oversized
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(&vec![b' '; airk_core::service::MAX_FRAME_BYTES + 1])?;
+            .input(vec![b' '; airk_core::service::MAX_FRAME_BYTES + 1])
+            .output()?;
         ensure!(
-            !oversized.wait()?.success(),
+            !oversized.status.success(),
             "oversized stdin management request accepted"
         );
         let rejected = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(airk_cli::service_runtime::request_for_instance(
+            .block_on(crate::common::registry::request_for_instance(
                 &runtime,
                 Method::Shutdown,
                 airk_kernel::service_broker::new_instance_id()?,
@@ -3347,12 +4616,6 @@ fn trusted_console_pipe_and_stdin_rpc_preserve_closed_projects_and_frame_bounds(
             "down-service console invented live health"
         );
     }
-    drop(input);
-    drop(output);
-    ensure!(
-        wait_exit(&mut consoles.0[0])?,
-        "console did not exit at parent EOF"
-    );
     ensure!(
         fs::read_dir(&data)?.next().is_none(),
         "console failure opened project state"
@@ -3360,6 +4623,702 @@ fn trusted_console_pipe_and_stdin_rpc_preserve_closed_projects_and_frame_bounds(
     Ok(())
 }
 
-#[cfg(feature = "embedding-worker")]
-#[path = "common/f12_held_helper.rs"]
-mod f12_held_helper;
+/// One `airk` command line run through the in-process fixture adapter: exit
+/// code, stdout and stderr.
+fn airkctl(arguments: &[&str]) -> (u8, String, String) {
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut io = airkctl::cli::Io {
+        read_attempt: None,
+        stdin: &mut std::io::empty(),
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window: None,
+    };
+    let line = std::iter::once("airk")
+        .chain(arguments.iter().copied())
+        .map(std::ffi::OsString::from)
+        .collect();
+    let code = common::ctl::dispatch(line, &mut io, None);
+    (
+        code,
+        String::from_utf8(stdout).unwrap(),
+        String::from_utf8(stderr).unwrap(),
+    )
+}
+
+/// The Health document without the one field that changes between two reads.
+fn health_identity(mut health: Value) -> Value {
+    let observation = health["observation"]
+        .as_object_mut()
+        .expect("health observation");
+    assert!(observation.remove("uptime_ms").is_some());
+    health
+}
+
+/// `airk service health|shutdown` print what `airk service health|shutdown
+/// --runtime-dir` printed (split step 3b.1a).
+#[test]
+fn airkctl_service_health_and_shutdown_print_what_airk_printed() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let root = common::runtime_control(owner.path(), "runtime")?;
+    let mut children = Children(vec![start(&root)?]);
+    let health = wait_ready(&root)?;
+    let dir = root.to_str().context("runtime path")?;
+    let mut parity = Parity::new("airkctl_service_health_and_shutdown_print_what_airk_printed");
+    parity.substitute_path(owner.path(), "<OWNER>");
+    parity.substitute_identifiers(&health, "HEALTH");
+    parity.mask_json_fields(CLOCK_FIELDS);
+    // Process, account and build-environment facts of the run that answered.
+    parity.mask_json_fields(&["process_id", "user", "rustc", "source_files"]);
+    // The pre-split `airk service health|shutdown --runtime-dir` (as before
+    // split Phase 4.2 moved `control` to airk).
+    let old = parity.old("health", || {
+        command()
+            .args(["service", "health", "--runtime-dir"])
+            .arg(&root)
+            .output()
+            .unwrap()
+    });
+    ensure!(old.success, "service control failed: {}", old.stderr);
+    let old = health_identity(serde_json::from_str(&old.stdout)?);
+    for line in [
+        &["service", "health", "--runtime-dir", dir][..],
+        &["--service-runtime-dir", dir, "service", "health"],
+    ] {
+        let (code, stdout, stderr) = airkctl(line);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(stdout.lines().count(), 1, "one compact line");
+        assert_eq!(
+            health_identity(serde_json::from_str(&parity.canonical(&stdout))?),
+            old
+        );
+    }
+    let stopping = parity.old("shutdown", || {
+        command()
+            .args(["service", "shutdown", "--runtime-dir"])
+            .arg(&root)
+            .output()
+            .unwrap()
+    });
+    ensure!(
+        stopping.success,
+        "service control failed: {}",
+        stopping.stderr
+    );
+    let stopping: Value = serde_json::from_str(&stopping.stdout)?;
+    if !parity.capturing() {
+        // The recorded run stopped this service through `airk`; this run
+        // stops it through airk, which prints the same document.
+        let stopped = control(&root, "shutdown")?.to_string();
+        assert_eq!(
+            serde_json::from_str::<Value>(&parity.canonical(&stopped))?,
+            stopping
+        );
+    }
+    assert_eq!(stopping, serde_json::json!({"status": "stopping"}));
+    assert!(wait_exit(&mut children.0[0])?, "service exits cleanly");
+    let (code, stdout, stderr) = airkctl(&["service", "health", "--runtime-dir", dir]);
+    assert_eq!((code, stdout.as_str()), (3, ""), "{stderr}");
+    children.0.push(start(&root)?);
+    wait_ready(&root)?;
+    let (code, stdout, stderr) = airkctl(&["service", "shutdown", "--runtime-dir", dir]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(serde_json::from_str::<Value>(&stdout)?, stopping);
+    assert!(wait_exit(&mut children.0[1])?, "service exits cleanly");
+    parity.finish();
+    Ok(())
+}
+
+/// Shuts a detached test service down even when an assertion fails first.
+struct ShutdownOnDrop(String);
+impl Drop for ShutdownOnDrop {
+    fn drop(&mut self) {
+        let _ = airkctl(&["service", "shutdown", "--runtime-dir", &self.0]);
+    }
+}
+
+/// `airk service start` starts the verified `airk` image as the private
+/// `service-detached` role through a single-use start request and waits for
+/// its health; a second start reports the running service (split step 3b.1d).
+#[test]
+fn airkctl_service_start_runs_the_private_role_until_healthy() -> Result<()> {
+    use airk_core::service::ControlResponse;
+    let owner = tempfile::tempdir()?;
+    let root = common::runtime_control(owner.path(), "runtime")?;
+    let dir = root.to_str().context("runtime path")?.to_owned();
+    let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
+    let version = env!("CARGO_PKG_VERSION");
+    let _guard = ShutdownOnDrop(dir.clone());
+    let first = with_lifecycle_fixture(&root, || airkctl::start::start(airk, &root, version))?
+        .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))?;
+    ensure!(first.started, "the first start starts the service");
+    let ControlResponse::Health { observation } = &first.health else {
+        anyhow::bail!("start did not return Health");
+    };
+    let instance = observation.instance;
+    ensure!(
+        fs::read_dir(root.join("start"))?.next().is_none(),
+        "the single-use start request was consumed"
+    );
+    let second = with_lifecycle_fixture(&root, || airkctl::start::start(airk, &root, version))?
+        .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))?;
+    ensure!(
+        !second.started,
+        "a second start reports the running service"
+    );
+    let ControlResponse::Health { observation } = &second.health else {
+        anyhow::bail!("second start did not return Health");
+    };
+    ensure!(observation.instance == instance, "same service instance");
+    let (code, _, stderr) = airkctl(&["service", "shutdown", "--runtime-dir", &dir]);
+    ensure!(code == 0, "shutdown failed: {stderr}");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (code, _, _) = airkctl(&["service", "health", "--runtime-dir", &dir]);
+        if code == 3 {
+            break;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "the started service did not exit"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+/// The installed product's first start (the admitted `service-detached` role
+/// on a fresh control root) runs fresh catalog Genesis: the index library
+/// answers and the AIRK Admin loopback endpoint is available. Before 1.8.32 a
+/// split install had no catalog, so both failed (`invalid_registry_request`,
+/// `admin_listener_unavailable`).
+#[test]
+fn an_installed_first_start_creates_the_index_catalog_and_serves_admin() -> Result<()> {
+    use airk_core::{
+        catalog_management::{CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
+        index_catalog::MAX_SELECTION,
+        service::{ControlMethod, ControlResponse},
+    };
+    let owner = tempfile::tempdir()?;
+    let root = common::runtime_control(owner.path(), "runtime")?;
+    let dir = root.to_str().context("runtime path")?.to_owned();
+    let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
+    let version = env!("CARGO_PKG_VERSION");
+    let _guard = ShutdownOnDrop(dir.clone());
+    with_lifecycle_fixture(&root, || airkctl::start::start(airk, &root, version))?
+        .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))
+        .context("first-start admitted service start")?;
+    let catalog = airk_store::service::registry::ServiceRegistry::open_saved(&root)?
+        .catalog_state()
+        .context("first-start saved catalog observation")?
+        .context("the first start created no index catalog")?;
+    ensure!(catalog.authority_contract == 1 && catalog.activated);
+    let observation = ControlMethod::CatalogPage {
+        request: CatalogPageRequest {
+            kind: CatalogKind::Indexes,
+            index_id: None,
+            project_id: None,
+            after: None,
+            expected_catalog_revision: None,
+            limit: MAX_SELECTION,
+            max_bytes: MAX_PAGE_BYTES,
+        },
+    };
+    let until = Instant::now() + Duration::from_secs(30);
+    let page = loop {
+        let response = airkctl::service::request(&root, observation.clone(), version)
+            .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))
+            .context("first-start empty catalog page")?;
+        if !crate::common::registry::unknown(&response) {
+            break response;
+        }
+        ensure!(
+            Instant::now() + Duration::from_millis(25) < until,
+            "first-start Catalog Page did not settle"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let ControlResponse::CatalogPage { page, .. } = page else {
+        anyhow::bail!(
+            "the index library did not answer: {}",
+            serde_json::to_string(&page)?
+        );
+    };
+    ensure!(page.items.is_empty(), "a fresh library has no indexes");
+    // The listener binds after Ready; wait for it under a deadline.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let endpoint = airkctl::service::request(&root, ControlMethod::HttpEndpoint, version)
+            .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))
+            .context("first-start Admin loopback endpoint")?;
+        match endpoint {
+            ControlResponse::HttpEndpoint { endpoint: Some(_) } => break,
+            ControlResponse::Failure { code } if code == "admin_listener_unavailable" => {
+                ensure!(
+                    Instant::now() < deadline,
+                    "AIRK Admin's listener never started"
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            other => anyhow::bail!(
+                "unexpected Admin endpoint reply: {}",
+                serde_json::to_string(&other)?
+            ),
+        }
+    }
+    // M24: the Browse dialog's starting list and a folder listing.
+    for path in [
+        None,
+        Some(owner.path().to_str().context("owner path")?.to_owned()),
+    ] {
+        let listed = airkctl::service::request(
+            &root,
+            ControlMethod::FolderBrowse {
+                path: path.clone(),
+                show_hidden: false,
+                after: None,
+            },
+            version,
+        )
+        .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))
+        .with_context(|| format!("first-start folder browse path={path:?}"))?;
+        let ControlResponse::FolderListing { listing } = listed else {
+            anyhow::bail!("no folder listing: {}", serde_json::to_string(&listed)?);
+        };
+        match path {
+            None => ensure!(!listing.entries.is_empty(), "the starting list is empty"),
+            Some(_) => ensure!(
+                listing.entries.iter().any(|entry| entry.name == "runtime"),
+                "the control folder is not listed"
+            ),
+        }
+    }
+    let (code, _, stderr) = airkctl(&["service", "shutdown", "--runtime-dir", &dir]);
+    ensure!(code == 0, "shutdown failed: {stderr}");
+    Ok(())
+}
+
+/// M19 stop and restart through `airk`'s lifecycle and start logic on a
+/// live service, with the ledger observed directly (split U85, 3b.1e).
+#[test]
+fn airkctl_lifecycle_stops_restarts_and_settles_the_ledger() -> Result<()> {
+    use airk_core::service::ControlResponse;
+    use airk_core::service_lifecycle::{LifecycleAction, LifecyclePhase};
+    use airk_store::service::registry::ServiceRegistry;
+    let owner = tempfile::tempdir()?;
+    let root = common::runtime_control(owner.path(), "runtime")?;
+    let dir = root.to_str().context("runtime path")?.to_owned();
+    let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
+    let version = env!("CARGO_PKG_VERSION");
+    let _guard = ShutdownOnDrop(dir.clone());
+    let started = |root: &Path| -> Result<airk_core::identity::Incarnation> {
+        let started = with_lifecycle_fixture(root, || airkctl::start::start(airk, root, version))?
+            .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))?;
+        let ControlResponse::Health { observation } = &started.health else {
+            anyhow::bail!("start did not return Health");
+        };
+        Ok(observation.instance)
+    };
+    let stopped = |root: &Path, action| {
+        with_lifecycle_fixture(root, || airkctl::lifecycle::stop(root, version, action))?
+            .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))
+    };
+    let first = started(&root)?;
+    let stop = stopped(&root, LifecycleAction::Stop)?;
+    ensure!(stop.instance == first && stop.record.request.expected_instance == first);
+    ensure!(stop.record.phase == LifecyclePhase::Draining);
+    let saved = ServiceRegistry::open_saved(&root)?;
+    ensure!(
+        saved.pending_lifecycle()?.is_none(),
+        "the drained stop completed"
+    );
+    ensure!(saved.service_explicitly_stopped()?, "the saved Stop is set");
+    drop(saved);
+    let second = started(&root)?;
+    ensure!(second != first, "a new instance");
+    ensure!(
+        !ServiceRegistry::open_saved(&root)?.service_explicitly_stopped()?,
+        "an explicit start clears the saved Stop"
+    );
+    let restart = stopped(&root, LifecycleAction::Restart)?;
+    ensure!(restart.instance == second);
+    let pending = ServiceRegistry::open_saved(&root)?
+        .pending_lifecycle()?
+        .context("a drained restart awaits its start")?;
+    ensure!(pending.phase == LifecyclePhase::Starting && pending.id == restart.record.id);
+    let third = started(&root)?;
+    ensure!(third != second, "the restart started a new instance");
+    let saved = ServiceRegistry::open_saved(&root)?;
+    ensure!(
+        saved.pending_lifecycle()?.is_none(),
+        "the admitted start completed it"
+    );
+    ensure!(!saved.service_explicitly_stopped()?);
+    drop(saved);
+    let stop = stopped(&root, LifecycleAction::Stop)?;
+    ensure!(
+        stop.instance == third,
+        "the final instance exited after Stop"
+    );
+    Ok(())
+}
+
+/// Compare the live and stopped log commands with the complete on-disk rows
+/// visible at each read. The running writer can append between observations.
+#[test]
+fn airkctl_service_logs_print_what_airk_printed() -> Result<()> {
+    use airk_core::service_logs::{LOG_DIRECTORY, render};
+    use serde_json::json;
+
+    let owner = tempfile::tempdir()?;
+    let root = common::runtime_control(owner.path(), "runtime")?;
+    let mut children = Children(vec![start(&root)?]);
+    let health = wait_ready(&root)?;
+    let process_id = children.0[0].id();
+    let ring = airkctl::logs::locate(&root, None)?
+        .join(LOG_DIRECTORY)
+        .join("current.jsonl");
+    let dir = root.to_str().context("runtime path")?;
+    let logs = |flags: &[&str]| -> Result<String> {
+        let mut args = vec!["service", "logs", "--runtime-dir", dir];
+        args.extend_from_slice(flags);
+        let (code, stdout, stderr) = airkctl(&args);
+        ensure!(code == 0, "{flags:?}: {stderr}");
+        Ok(stdout)
+    };
+    let expected = |stored: usize, limit: usize, stopped: bool| -> Result<Value> {
+        let retained = fs::read_to_string(&ring)?;
+        ensure!(!stopped || stored == retained.len());
+        let snapshot = retained.get(..stored).context("retained ring prefix")?;
+        ensure!(snapshot.ends_with('\n'), "partial diagnostic row");
+        let records = snapshot
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<serde_json::Result<Vec<_>>>()?;
+        ensure!(records.first().context("startup marker")?["kind"] == "service_started");
+        for record in &records {
+            ensure!(record["instance"] == health["observation"]["instance"]);
+            ensure!(record["process"]["process_id"] == process_id);
+        }
+        if stopped {
+            ensure!(records.last().context("clean marker")?["kind"] == "service_stopped");
+            ensure!(
+                records
+                    .iter()
+                    .any(|record| record["kind"] == "shutdown_requested")
+            );
+        }
+        let skip = records.len().saturating_sub(limit);
+        Ok(json!({
+            "schema": 1,
+            "records": &records[skip..],
+            "stored_bytes": stored,
+            "malformed_records": 0,
+            "tail_truncated": records.len() >= limit,
+        }))
+    };
+    let check_page = |text: &str, limit: usize, stopped: bool| -> Result<()> {
+        let page: Value = serde_json::from_str(text)?;
+        let stored = serde_json::from_value(page["stored_bytes"].clone())?;
+        ensure!(
+            page == expected(stored, limit, stopped)?,
+            "log page differs"
+        );
+        Ok(())
+    };
+    let compare = |phase: &str, stopped: bool| -> Result<()> {
+        check_page(&logs(&[])?, 32, stopped)?;
+        check_page(&logs(&["--limit", "3"])?, 3, stopped)?;
+        check_page(&logs(&["--all"])?, usize::MAX, stopped)?;
+        ensure!(logs(&["--raw"])?.is_empty(), "unexpected raw job failures");
+
+        let text = logs(&["--format", "text"])?;
+        let stored = text
+            .lines()
+            .nth(1)
+            .and_then(|line| line.strip_prefix("Stored bytes: "))
+            .and_then(|line| line.split_once(';'))
+            .context("text byte count")?
+            .0
+            .parse()?;
+        let page = serde_json::from_value(expected(stored, 32, stopped)?)?;
+        ensure!(text == format!("{}\n", render(&page)?), "{phase} text logs");
+
+        let exported = owner.path().join(format!("{phase}-airkctl.json"));
+        let path = exported.to_str().context("capture path")?;
+        let receipt: Value = serde_json::from_str(&logs(&["--all", "--output-file", path])?)?;
+        let bytes = fs::read_to_string(&exported)?;
+        ensure!(
+            receipt == json!({"written_bytes": bytes.len()}),
+            "{phase} capture size"
+        );
+        check_page(&bytes, usize::MAX, stopped)
+    };
+    compare("running", false)?;
+    control(&root, "shutdown")?;
+    ensure!(wait_exit(&mut children.0[0])?, "service exits cleanly");
+    compare("stopped", true)
+}
+
+/// `airk service status` reports a running service with its health, saved
+/// Stop and pending lifecycle record, and a stopped one as not running (U87,
+/// split 3b.1f-3).
+#[test]
+fn airkctl_service_status_reports_running_and_stopped() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let root = common::runtime_control(owner.path(), "runtime")?;
+    let mut children = Children(vec![start(&root)?]);
+    let health = wait_ready(&root)?;
+    let dir = root.to_str().context("runtime path")?.to_owned();
+    let status = || -> Result<Value> {
+        let (code, stdout, stderr) = airkctl(&[
+            "--output",
+            "json",
+            "service",
+            "status",
+            "--runtime-dir",
+            &dir,
+        ]);
+        ensure!(code == 0, "status failed: {stderr}");
+        Ok(serde_json::from_str(&stdout)?)
+    };
+    let running = status()?;
+    ensure!(running["schema"] == "airkctl-service-status/1", "{running}");
+    let service = &running["service"];
+    ensure!(service["state"] == "running", "{running}");
+    ensure!(
+        service["health"]["instance"] == health["observation"]["instance"],
+        "{running}"
+    );
+    ensure!(service["explicitly_stopped"] == false, "{running}");
+    ensure!(service["pending_lifecycle"].is_null(), "{running}");
+    let (code, text, stderr) = airkctl(&["service", "status", "--runtime-dir", &dir]);
+    ensure!(code == 0, "{stderr}");
+    ensure!(
+        text.contains("\nservice: running (instance ")
+            && text.contains("\nsaved stop: no\npending lifecycle: none\n"),
+        "{text}"
+    );
+    control(&root, "shutdown")?;
+    ensure!(wait_exit(&mut children.0[0])?, "service exits cleanly");
+    let stopped = status()?;
+    ensure!(stopped["service"]["state"] == "not_running", "{stopped}");
+    Ok(())
+}
+
+/// One `airk` command line run in process with `input` on stdin.
+fn airkctl_with_input(arguments: &[&str], input: &[u8]) -> (u8, String, String) {
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut stdin = input;
+    let mut io = airkctl::cli::Io {
+        read_attempt: None,
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window: None,
+    };
+    let line = std::iter::once("airk")
+        .chain(arguments.iter().copied())
+        .map(std::ffi::OsString::from)
+        .collect();
+    let code = common::ctl::dispatch(line, &mut io, None);
+    (
+        code,
+        String::from_utf8(stdout).unwrap(),
+        String::from_utf8(stderr).unwrap(),
+    )
+}
+
+/// The raw job-error ring's records, read through airk, in canonical
+/// space (observation time masked; the parity test's substitutions).
+fn raw_records(parity: &Parity, dir: &str) -> Result<Vec<Value>> {
+    let (code, stdout, stderr) = airkctl(&["service", "logs", "--runtime-dir", dir, "--raw"]);
+    ensure!(code == 0, "{stderr}");
+    parity
+        .canonical(&stdout)
+        .lines()
+        .map(|line| Ok(serde_json::from_str(line)?))
+        .collect()
+}
+
+fn with_lifecycle_fixture<T>(root: &Path, run: impl FnOnce() -> T) -> Result<T> {
+    let dispatch =
+        || airkctl::install::with_fixture_discovery(|| airkctl::install::Discovery::NotFound, run);
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    return airkctl::install::with_runtime_fixture(root, dispatch);
+    #[cfg(all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))))]
+    {
+        let _ = (root, dispatch);
+        anyhow::bail!("private lifecycle fixture requires a debug test-i4-fixture build");
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = root;
+        Ok(dispatch())
+    }
+}
+
+/// `airk service record-error` records what `airk service record-error`
+/// recorded, through M14 while the service runs and through the private
+/// `record-error` role while it is down (U75, split 3b.2). The `airk` side is
+/// recorded (U95): its answers and the raw record it wrote; the ring is read
+/// through airk, which holds `airk`'s own records only while capturing.
+#[test]
+fn airkctl_record_error_matches_airk_running_and_stopped() -> Result<()> {
+    use std::io::Write as _;
+    let owner = tempfile::tempdir()?;
+    let root = common::runtime_control(owner.path(), "runtime")?;
+    let mut children = Children(vec![start(&root)?]);
+    let health = wait_ready(&root)?;
+    let dir = root.to_str().context("runtime path")?.to_owned();
+    let mut parity = Parity::new("airkctl_record_error_matches_airk_running_and_stopped");
+    parity.substitute_path(owner.path(), "<OWNER>");
+    parity.substitute_identifiers(&health, "HEALTH");
+    parity.mask_json_fields(CLOCK_FIELDS);
+    // Records `airk` adds to the ring per phase: one while capturing, none in
+    // replay (it does not run).
+    let by_airk = usize::from(parity.capturing());
+    let input =
+        br#"{"code":"setup_failed","detail":{"chain":"download refused","truncated":false}}"#;
+    let old = || -> std::process::Output {
+        let mut child = command()
+            .args([
+                "service",
+                "record-error",
+                "--runtime-dir",
+                &dir,
+                "--operation",
+                "service_setup",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let recorded = parity.old("record-error running", old);
+    ensure!(recorded.success, "{}", recorded.stderr);
+    ensure!(
+        recorded.stdout == "{\"recorded\":true}\n",
+        "{}",
+        recorded.stdout
+    );
+    // The record `airk` wrote, as `airk service logs --raw` printed it.
+    let expected = parity.old("raw records after airk record-error", || {
+        command()
+            .args(["service", "logs", "--runtime-dir", &dir, "--raw"])
+            .output()
+            .unwrap()
+    });
+    ensure!(expected.success, "{}", expected.stderr);
+    let expected = expected
+        .stdout
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<Vec<Value>, _>>()?;
+    ensure!(expected.len() == 1, "{expected:?}");
+    let expected = &expected[0];
+    let (code, stdout, stderr) = airkctl_with_input(
+        &[
+            "service",
+            "record-error",
+            "--runtime-dir",
+            &dir,
+            "--operation",
+            "service_setup",
+        ],
+        input,
+    );
+    ensure!(code == 0, "{stderr}");
+    ensure!(parity.canonical(&stdout) == recorded.stdout, "{stdout}");
+    let running = raw_records(&parity, &dir)?;
+    ensure!(
+        running.len() == 1 + by_airk && running.iter().all(|record| record == expected),
+        "{running:?}"
+    );
+    control(&root, "shutdown")?;
+    ensure!(wait_exit(&mut children.0[0])?, "service exits cleanly");
+    let stopped = parity.old("record-error stopped", old);
+    ensure!(
+        stopped.success && stopped.stdout == recorded.stdout,
+        "{}",
+        stopped.stderr
+    );
+    ensure!(matches!(
+        airkctl::record::by_service(&root, "service_setup", input, env!("CARGO_PKG_VERSION")),
+        Ok(airkctl::record::Recorded::ServiceDown)
+    ));
+    with_lifecycle_fixture(&root, || {
+        airkctl::record::by_role(
+            Path::new(env!("CARGO_BIN_EXE_airksvc")),
+            &root,
+            "service_setup",
+            input,
+        )
+    })?
+    .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))?;
+    let all = raw_records(&parity, &dir)?;
+    ensure!(all.len() == 2 + 2 * by_airk, "{all:?}");
+    ensure!(all.iter().all(|record| record == expected), "{all:?}");
+    parity.finish();
+    Ok(())
+}
+
+/// An automatic start (a command that needs the service) honors a saved
+/// explicit Stop; an explicit start clears it (contracts §3.2, step 3c.1).
+#[test]
+fn an_automatic_start_honors_a_saved_stop() -> Result<()> {
+    use airk_core::{
+        install_record::StartMode, service::ControlResponse, service_lifecycle::LifecycleAction,
+    };
+    let owner = tempfile::tempdir()?;
+    let root = common::runtime_control(owner.path(), "runtime")?;
+    let dir = root.to_str().context("runtime path")?.to_owned();
+    let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
+    let version = env!("CARGO_PKG_VERSION");
+    let _guard = ShutdownOnDrop(dir.clone());
+    let error =
+        |line: airkctl::contract::ErrorLine| anyhow::anyhow!("{}: {}", line.code, line.message);
+    with_lifecycle_fixture(&root, || airkctl::start::start(airk, &root, version))?
+        .map_err(error)?;
+    with_lifecycle_fixture(&root, || {
+        airkctl::lifecycle::stop(&root, version, LifecycleAction::Stop)
+    })?
+    .map_err(error)?;
+    let refused = with_lifecycle_fixture(&root, || {
+        airkctl::start::start_with(airk, &root, version, StartMode::Automatic)
+    })?;
+    let Err(line) = refused else {
+        anyhow::bail!("an automatic start ran despite the saved Stop");
+    };
+    ensure!(line.code == "service_start_failed", "{}", line.code);
+    ensure!(
+        line.message.contains("airk service start"),
+        "{}",
+        line.message
+    );
+    let (code, _, _) = airkctl(&["service", "health", "--runtime-dir", &dir]);
+    ensure!(
+        code == 3,
+        "no service runs after the refused automatic start"
+    );
+    let started = with_lifecycle_fixture(&root, || airkctl::start::start(airk, &root, version))?
+        .map_err(error)?;
+    ensure!(started.started, "an explicit start clears the saved Stop");
+    let ControlResponse::Health { observation } = &started.health else {
+        anyhow::bail!("start did not return Health");
+    };
+    let stop = with_lifecycle_fixture(&root, || {
+        airkctl::lifecycle::stop(&root, version, LifecycleAction::Stop)
+    })?
+    .map_err(error)?;
+    ensure!(
+        stop.instance == observation.instance,
+        "the final instance exited after Stop"
+    );
+    Ok(())
+}

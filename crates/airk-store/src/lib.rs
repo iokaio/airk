@@ -2,6 +2,7 @@
 //! Derived state only. Source workspaces remain authoritative.
 use airk_core::identity::{PublicationReceipt, RevisionToken, Sha256Digest};
 use airk_core::{SCHEMA_VERSION, Snapshot, SnapshotStore};
+pub mod legacy_adoption;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,7 +13,6 @@ use std::{
 };
 pub mod blobs;
 pub mod capacity;
-pub mod catalog_experiment;
 pub mod checkpoints;
 pub mod compression;
 pub mod current;
@@ -21,6 +21,7 @@ mod durability;
 pub mod extraction_policy;
 pub mod history;
 pub mod history_policy;
+pub mod index;
 pub mod maintenance;
 mod managed_collection;
 pub mod model_objects;
@@ -34,10 +35,12 @@ pub mod roots;
 pub mod scheduler;
 pub mod service;
 mod sqlite;
+mod store_fs;
+#[cfg(windows)]
+pub use store_fs::purge_opened_directory_contents;
 pub mod usage;
 pub mod vector_cache;
 pub mod vector_policy;
-pub mod vector_registry;
 mod verified_cache;
 
 #[derive(Clone, Debug)]
@@ -45,6 +48,7 @@ pub struct FileStore {
     directory: PathBuf,
     shared_model_runtime: Option<PathBuf>,
     shared_model_default: Option<airk_core::model_objects::ModelObjectSet>,
+    embedded_model: Option<service::embedded_model::EmbeddedModelBinding>,
 }
 
 /// Small metadata pin for disk retrieval, committed with the corresponding revision.
@@ -115,6 +119,7 @@ impl FileStore {
             directory: directory.into(),
             shared_model_runtime: None,
             shared_model_default: None,
+            embedded_model: None,
         }
     }
     pub fn with_service_models(
@@ -129,7 +134,55 @@ impl FileStore {
         default.validate()?;
         self.shared_model_runtime = Some(runtime.canonicalize()?);
         self.shared_model_default = Some(default);
+        self.embedded_model = None;
         Ok(self)
+    }
+    /// Bind authenticated executable-owned default assets without creating files.
+    pub fn with_embedded_service_models(
+        self,
+        runtime: &Path,
+        default: airk_core::model_objects::ModelObjectSet,
+        source: Arc<dyn airk_core::model_objects::ModelAssetSource + Send + Sync>,
+    ) -> Result<Self> {
+        let binding = service::embedded_model::EmbeddedModelBinding::new(default.clone(), source)?;
+        let mut store = self.with_service_models(runtime, default)?;
+        store.embedded_model = Some(binding);
+        Ok(store)
+    }
+    pub fn embedded_model_binding(&self) -> Option<&service::embedded_model::EmbeddedModelBinding> {
+        self.embedded_model.as_ref()
+    }
+    pub fn embedded_default_reference(
+        &self,
+    ) -> Result<Option<airk_core::model_objects::ModelObjectSet>> {
+        self.embedded_model
+            .as_ref()
+            .map(|binding| {
+                binding.reference(
+                    self.shared_model_runtime()
+                        .context("shared model runtime is not bound")?,
+                )
+            })
+            .transpose()
+    }
+    pub fn shared_model_source(
+        &self,
+        set: &airk_core::model_objects::ModelObjectSet,
+    ) -> Result<service::embedded_model::SharedModelSource<'_>> {
+        if let Some(binding) = &self.embedded_model
+            && binding.matches(
+                self.shared_model_runtime()
+                    .context("shared model runtime is not bound")?,
+                set,
+            )?
+        {
+            return Ok(service::embedded_model::SharedModelSource::Embedded(
+                binding,
+            ));
+        }
+        Ok(service::embedded_model::SharedModelSource::Installed(
+            self.installed_model(set)?,
+        ))
     }
     pub fn shared_model_runtime(&self) -> Option<&Path> {
         self.shared_model_runtime.as_deref()
@@ -156,7 +209,7 @@ impl FileStore {
             use airk_core::model_objects::ModelAssetSource;
             // Publication captures installed identity, not live model availability.
             // Inference and explicit verification hash their actual asset bytes.
-            self.installed_model(set)?
+            self.shared_model_source(set)?
                 .read_asset(airk_core::model_objects::ModelAssetName::ModelJson, 16384)?;
         } else {
             model_objects::ModelObjects::new(self.directory()).verify(set, maximum_local_bytes)?;
@@ -303,7 +356,9 @@ impl FileStore {
     pub fn persistent_revision(&self) -> Result<Option<PersistentRevision>> {
         let _lifecycle = self.lifecycle(false)?;
         self.ensure_index_ready()?;
-        if !self.directory.join("index.sqlite3").exists() {
+        if !self.directory.join("index.sqlite3").exists()
+            || current::plain_writer::is_plain_index(&self.directory)
+        {
             return Ok(None);
         }
         sqlite::persistent_revision(&self.directory)
@@ -391,7 +446,7 @@ impl FileStore {
             .context("logical collection name missing")?
             .to_str()
             .context("non-UTF8 collection name")?;
-        let advisory = crate::service::acquire_existing_file(&locks, name)?;
+        let advisory = crate::store_fs::acquire_existing_file(&locks, name)?;
         // Healthy writers remove their transient marker. Never require it, and
         // never repair a stale/legacy marker while observing a saved owner.
         match fs::symlink_metadata(self.directory.join("writer.lock")) {
@@ -496,7 +551,7 @@ impl FileStore {
 
 /// Bounded-observation exclusion, deliberately not a mutation WriterLock.
 pub(crate) struct ExistingWriterExclusion {
-    _advisory: crate::service::OwnershipFile,
+    _advisory: crate::store_fs::OwnershipFile,
     _lifecycle: File,
     pub(crate) directory: PathBuf,
 }
@@ -563,7 +618,7 @@ impl WriterLock {
     }
     pub(crate) fn invalidate_census_before_mutation(&self) -> Result<()> {
         self.census_mutations
-            .fetch_update(
+            .try_update(
                 std::sync::atomic::Ordering::AcqRel,
                 std::sync::atomic::Ordering::Acquire,
                 |epoch| epoch.checked_add(1),

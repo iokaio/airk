@@ -5,26 +5,63 @@ use airk_core::{embedding::EmbeddingDescriptor, model_objects::ModelObjectSet};
 use airk_retrieval::model::EmbeddingModel;
 use airk_store::{FileStore, service::model_files::ServiceModelFiles};
 use anyhow::{Context, Result, ensure};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
-/// An old ONNX publication is retained evidence, not a compatible vector space.
+#[cfg(test)]
+mod embedded_tests;
+
+/// Check whether a recorded MiniLM profile still matches the active model catalog.
 pub(crate) fn semantic_upgrade_pending(
     store: &FileStore,
     objects: Option<&ModelObjectSet>,
-) -> bool {
-    objects.is_some_and(|objects| {
-        objects
-            .assets
-            .contains_key(&airk_core::model_objects::ModelAssetName::ModelOnnx)
-            && store
-                .shared_model_default()
-                .is_some_and(|default| objects.local_set() != *default)
-    })
+) -> Result<bool> {
+    let Some(objects) = objects else {
+        return Ok(false);
+    };
+    if !objects
+        .assets
+        .contains_key(&airk_core::model_objects::ModelAssetName::ModelFp16Safetensors)
+    {
+        return Ok(false);
+    }
+    let observed = if objects.shared.is_some() {
+        store.shared_model_source(objects).and_then(|source| {
+            airk_retrieval::model::minilm_asset_metadata_uses_active_catalog(&source, objects)
+        })
+    } else {
+        airk_retrieval::model::minilm_object_metadata_uses_active_catalog(
+            store.directory(),
+            objects,
+        )
+    };
+    match observed {
+        Ok(active) => Ok(!active),
+        Err(error) => {
+            let absent = error.chain().any(|cause| {
+                cause
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+            });
+            if absent && let Some(shared) = &objects.shared {
+                let runtime = store
+                    .shared_model_runtime()
+                    .context("shared model runtime is not bound")?;
+                ensure!(
+                    shared.owner == airk_store::service::model_files::model_scope(runtime)?,
+                    "shared model belongs to another runtime"
+                );
+                if !airk_retrieval::model::minilm_asset_references_may_be_active(objects)? {
+                    return Ok(true);
+                }
+            }
+            Err(error)
+        }
+    }
 }
 
 pub(crate) fn open_model(store: &FileStore, objects: &ModelObjectSet) -> Result<EmbeddingModel> {
     if objects.shared.is_some() {
-        EmbeddingModel::open_shared(&store.installed_model(objects)?, objects)
+        EmbeddingModel::open_shared(&store.shared_model_source(objects)?, objects)
     } else {
         EmbeddingModel::open_objects(store.directory(), objects)
     }
@@ -35,7 +72,7 @@ pub(crate) fn descriptor(
 ) -> Result<EmbeddingDescriptor> {
     if objects.shared.is_some() {
         airk_retrieval::model::descriptor_from_asset_metadata(
-            &store.installed_model(objects)?,
+            &store.shared_model_source(objects)?,
             objects,
         )
     } else {
@@ -43,6 +80,30 @@ pub(crate) fn descriptor(
     }
 }
 impl Kernel {
+    /// Mutation-only runtime compatibility fence. Metadata reads and binding
+    /// never call this: only an actual embedded-default publication may arm it.
+    pub(crate) fn require_embedded_default_write(&self, objects: &ModelObjectSet) -> Result<()> {
+        let Some(binding) = self.store.embedded_model_binding() else {
+            return Ok(());
+        };
+        let runtime = self
+            .store
+            .shared_model_runtime()
+            .context("embedded model control root missing")?;
+        if !binding.matches(runtime, objects)? {
+            return Ok(());
+        }
+        let namespace = airk_store::service::registry::retained_namespace(runtime)?;
+        ensure!(
+            airk_store::service::data_scope::has_saved_binding(
+                &self.data_root,
+                runtime,
+                namespace
+            )?,
+            "embedded publication lacks exact native data/control namespace binding"
+        );
+        airk_store::service::registry::runtime_contract::require_embedded_default_write_for_namespace(runtime,namespace)
+    }
     pub fn with_service_models(mut self, runtime: &Path, default: ModelObjectSet) -> Result<Self> {
         ensure!(
             self.service_collection.is_some(),
@@ -58,7 +119,22 @@ impl Kernel {
             "shared model runtime must be disjoint from project source/data"
         );
         self.store = self.store.with_service_models(&runtime, default)?;
+        self.observe_retained_source_policy()?;
         Ok(self)
+    }
+    /// The native adapter supplies authenticated embedded assets. This binding
+    /// permits metadata reads and delegates computation to the native owner.
+    pub fn with_embedded_service_models(
+        self,
+        runtime: &Path,
+        default: ModelObjectSet,
+        source: Arc<dyn airk_core::model_objects::ModelAssetSource + Send + Sync>,
+    ) -> Result<Self> {
+        let mut kernel = self.with_service_models(runtime, default.clone())?;
+        kernel.store = kernel
+            .store
+            .with_embedded_service_models(runtime, default, source)?;
+        Ok(kernel)
     }
     pub(crate) fn configured_model_objects(
         &self,
@@ -86,13 +162,17 @@ impl Kernel {
             };
         };
         if let Some(objects) = self.selected_shared_model()?
-            && !semantic_upgrade_pending(&self.store, Some(&objects))
+            && !semantic_upgrade_pending(&self.store, Some(&objects))?
         {
             ensure!(
                 objects.shared.is_some(),
                 "service model policy requires an installed reference"
             );
-            self.store.installed_model(&objects)?;
+            self.store.validate_model_reference(&objects, 0)?;
+            return Ok(Some(objects));
+        }
+        if let Some(objects) = self.store.embedded_default_reference()? {
+            self.store.validate_model_reference(&objects, 0)?;
             return Ok(Some(objects));
         }
         let expected = self
@@ -110,7 +190,7 @@ impl Kernel {
             objects.shared.is_some() && objects.local_set() == *expected,
             "shared helper default model differs from paired metadata"
         );
-        self.store.installed_model(&objects)?;
+        self.store.validate_model_reference(&objects, 0)?;
         Ok(Some(objects))
     }
     pub(crate) fn open_configured_model(&self, objects: &ModelObjectSet) -> Result<EmbeddingModel> {
@@ -128,19 +208,26 @@ impl Kernel {
                 reservation,
             )?;
         } else {
+            self.require_embedded_default_write(objects)?;
             self.store.validate_model_reference(objects, 0)?;
         }
         Ok(())
     }
     pub(crate) fn inherit_shared_models(&self, store: FileStore) -> Result<FileStore> {
-        match (
+        let store = match (
             self.store.shared_model_runtime(),
             self.store.shared_model_default(),
         ) {
-            (Some(runtime), Some(default)) => store.with_service_models(runtime, default.clone()),
+            (Some(runtime), Some(default)) => match self.store.embedded_model_binding() {
+                Some(binding) => {
+                    store.with_embedded_service_models(runtime, default.clone(), binding.source())
+                }
+                None => store.with_service_models(runtime, default.clone()),
+            },
             (None, None) => Ok(store),
             _ => anyhow::bail!("incomplete service model binding"),
-        }
+        }?;
+        Ok(store)
     }
 }
 

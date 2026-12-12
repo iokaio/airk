@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use airk_process::windows_owner::CurrentTokenOwner;
 use anyhow::ensure;
 use std::{ffi::c_void, mem, os::windows::io::AsRawHandle};
 use windows_sys::Win32::{
@@ -8,14 +9,12 @@ use windows_sys::Win32::{
         ACCESS_ALLOWED_ACE, ACE_HEADER,
         Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
         DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetLengthSid, GetSecurityDescriptorControl,
-        GetSecurityDescriptorLength, GetTokenInformation, IsValidSid, OWNER_SECURITY_INFORMATION,
-        TOKEN_QUERY, TOKEN_USER, TokenUser,
+        GetSecurityDescriptorLength, IsValidSid, OWNER_SECURITY_INFORMATION,
     },
     Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetDriveTypeW, GetFileInformationByHandle,
         GetFinalPathNameByHandleW, GetVolumeInformationByHandleW,
     },
-    System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
 struct Descriptor(*mut c_void);
 impl Drop for Descriptor {
@@ -92,7 +91,6 @@ fn inspect_policy(
     kind: Kind,
     native: bool,
 ) -> Result<std::result::Result<Evidence, Unknown>> {
-    use std::os::windows::io::{FromRawHandle, OwnedHandle};
     let before = information(file)?;
     let Some(volume) = local_volume(file) else {
         return Ok(Err(Unknown::UnsupportedFilesystem));
@@ -154,31 +152,10 @@ fn inspect_policy(
     if owner.is_null() || dacl.is_null() {
         return Ok(Err(Unknown::NotPrivate));
     }
-    let mut token = std::ptr::null_mut();
-    // SAFETY: current process pseudo handle is valid; output owns a real token handle.
-    ensure!(
-        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } != 0,
-        "private storage token inspection failed"
-    );
-    let token = unsafe { OwnedHandle::from_raw_handle(token) };
-    let mut user = [0usize; 64];
-    let mut returned = 0;
-    // SAFETY: aligned bounded buffer exceeds TOKEN_USER plus native SID maximum.
-    ensure!(
-        unsafe {
-            GetTokenInformation(
-                token.as_raw_handle(),
-                TokenUser,
-                user.as_mut_ptr().cast(),
-                mem::size_of_val(&user) as u32,
-                &mut returned,
-            )
-        } != 0
-            && returned as usize >= mem::size_of::<TOKEN_USER>(),
-        "invalid private storage user token"
-    );
-    let sid = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
-    if unsafe { IsValidSid(owner) } == 0 || unsafe { EqualSid(owner, sid) } == 0 {
+    let token = CurrentTokenOwner::read()?;
+    let sid = token.user_sid();
+    // SAFETY: owner points into the live descriptor.
+    if !unsafe { token.owns(owner) } {
         return Ok(Err(Unknown::NotPrivate));
     }
     let mut control = 0;
@@ -324,59 +301,17 @@ pub(super) mod tests {
     use anyhow::Context;
     use std::{
         fs,
-        os::windows::{
-            ffi::OsStrExt,
-            fs::OpenOptionsExt,
-            io::{FromRawHandle, OwnedHandle},
-        },
+        os::windows::{ffi::OsStrExt, fs::OpenOptionsExt},
     };
     use windows_sys::Win32::{
         Security::{
             Authorization::{
-                ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-                SDDL_REVISION_1,
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
             },
             SECURITY_ATTRIBUTES,
         },
         Storage::FileSystem::CreateDirectoryW,
     };
-    fn user_sid() -> Result<String> {
-        let mut token = std::ptr::null_mut();
-        ensure!(
-            unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } != 0,
-            "test token unavailable"
-        );
-        let token = unsafe { OwnedHandle::from_raw_handle(token) };
-        let mut user = [0usize; 64];
-        let mut returned = 0;
-        ensure!(
-            unsafe {
-                GetTokenInformation(
-                    token.as_raw_handle(),
-                    TokenUser,
-                    user.as_mut_ptr().cast(),
-                    mem::size_of_val(&user) as u32,
-                    &mut returned,
-                )
-            } != 0,
-            "test user unavailable"
-        );
-        let sid = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
-        let mut text = std::ptr::null_mut();
-        ensure!(
-            unsafe { ConvertSidToStringSidW(sid, &mut text) } != 0,
-            "test SID conversion failed"
-        );
-        let _owner = Descriptor(text.cast());
-        let mut length = 0;
-        while length < 256 && unsafe { *text.add(length) } != 0 {
-            length += 1;
-        }
-        ensure!(length < 256, "test SID exceeded bound");
-        Ok(String::from_utf16(unsafe {
-            std::slice::from_raw_parts(text, length)
-        })?)
-    }
     pub(crate) fn private_root(path: &std::path::Path) -> Result<()> {
         directory_acl(path, false)
     }
@@ -388,7 +323,7 @@ pub(super) mod tests {
         directory_acl_with(path, extra)
     }
     fn directory_acl_with(path: &std::path::Path, extra: &str) -> Result<()> {
-        let sid = user_sid()?;
+        let sid = airk_ipc::endpoint::current_user()?;
         let text: Vec<u16> = format!("O:{sid}D:P(A;OICI;FA;;;{sid}){extra}")
             .encode_utf16()
             .chain(Some(0))

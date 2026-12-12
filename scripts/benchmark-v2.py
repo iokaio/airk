@@ -327,7 +327,7 @@ def local_model_workload(root, state, run):
     return {"model": manifest, "vocabulary_bytes": len(vocabulary), "cold": cold,
             "unchanged": warm, "edit": edited, "query": query,
             "source_digest": digest, "logical_state_bytes": SCALE.logical_bytes(state),
-            "quality": "unqualified; original two-token vectors only, no ONNX or pretrained model"}
+            "quality": "unqualified; original two-token vectors only"}
 
 
 def benchmark(binary, directory, files, edits, workers, reads, local_model=False):
@@ -429,7 +429,8 @@ def main():
             parser.error(f"--{name} must be 1..{ceiling}")
     binary = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="airk-v2-benchmark-") as temporary:
-        report = benchmark(binary, Path(temporary), args.files, args.edits, args.workers, args.reads, args.local_model)
+        # Native readers refuse a temporary parent behind a link (Darwin /var).
+        report = benchmark(binary, Path(temporary).resolve(strict=True), args.files, args.edits, args.workers, args.reads, args.local_model)
     report["binary_version"] = subprocess.check_output([str(binary), "--version"], text=True).strip()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

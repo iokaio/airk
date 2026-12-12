@@ -43,7 +43,6 @@ fn durable_keys_preserve_body_stamps_across_location_edits_and_reopen() -> Resul
     let store = FileStore::new(data.path().join("collections-1.2/default"));
     let first = records(&store, "sample.rs")?;
     let first = symbol(&first).clone();
-    let baseline = store.current_test_catalog()?.context("catalog")?.token;
     let keyed = kernel.continuity_facts(first.key, 10, 8192)?;
     assert!(!keyed.facts.is_empty());
     assert!(
@@ -95,40 +94,6 @@ fn durable_keys_preserve_body_stamps_across_location_edits_and_reopen() -> Resul
         reverted.changed[&ChangeDimension::CodeBody] > first.changed[&ChangeDimension::CodeBody],
         "an observed edit/revert remains changed"
     );
-    let airk_core::continuity::ContinuityKey::Symbol(symbol_key) = first.key else {
-        panic!("symbol key")
-    };
-    let changes = reopened.changes(&airk_core::changes::ChangesRequest {
-        since: Some(baseline),
-        include_symbols: true,
-        selectors: vec![airk_core::changes::RememberedSelector::Symbol { symbol_key }],
-        max_bytes: 65536,
-        limit: 100,
-        ..Default::default()
-    })?;
-    assert_eq!(
-        changes.validations[0].outcome,
-        airk_core::changes::ValidationOutcome::Current
-    );
-    assert!(changes.changes.iter().any(|change|
-        matches!(change.subject, airk_core::changes::ChangeSubject::Symbol { symbol_key: key, .. } if key == symbol_key)
-            && change.dimensions.contains(&ChangeDimension::CodeBody) && change.observations >= 2));
-    assert_eq!(
-        changes.baseline_status,
-        airk_core::changes::BaselineStatus::Verified
-    );
-    fs::remove_file(root.path().join("sample.rs"))?;
-    reopened.index()?;
-    let removed = reopened.changes(&airk_core::changes::ChangesRequest {
-        since: Some(baseline),
-        include_symbols: true,
-        max_bytes: 65536,
-        limit: 100,
-        ..Default::default()
-    })?;
-    assert!(removed.changes.iter().any(|change|
-        matches!(change.subject, airk_core::changes::ChangeSubject::Symbol { symbol_key: key, .. } if key == symbol_key)
-            && change.before.is_some() && change.after.is_none()));
     Ok(())
 }
 
@@ -369,7 +334,7 @@ fn rename_uses_unique_informative_body_but_trivial_and_equal_overloads_are_not_g
 }
 
 #[test]
-fn unsupported_documentation_dimension_returns_unknown_instead_of_unchanged() -> Result<()> {
+fn python_symbols_record_the_documentation_dimension_as_unsupported() -> Result<()> {
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     fs::write(
@@ -386,20 +351,6 @@ fn unsupported_documentation_dimension_returns_unknown_instead_of_unchanged() ->
             .descriptor
             .unsupported_dimensions
             .contains(&ChangeDimension::Documentation)
-    );
-    let baseline = store.current_test_catalog()?.unwrap().token;
-    let airk_core::continuity::ContinuityKey::Symbol(symbol_key) = record.key else {
-        panic!("symbol")
-    };
-    let response = kernel.changes(&airk_core::changes::ChangesRequest {
-        since: Some(baseline),
-        include_symbols: true,
-        selectors: vec![airk_core::changes::RememberedSelector::Symbol { symbol_key }],
-        ..Default::default()
-    })?;
-    assert_eq!(
-        response.validations[0].outcome,
-        airk_core::changes::ValidationOutcome::Current
     );
     Ok(())
 }

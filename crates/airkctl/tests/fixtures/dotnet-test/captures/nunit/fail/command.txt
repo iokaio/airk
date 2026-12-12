@@ -1,0 +1,1 @@
+dotnet test --no-build --filter "FullyQualifiedName~BasicTests"

@@ -381,14 +381,14 @@ impl NativeProtocolWorker {
     fn start(root: &Path) -> Result<Self> {
         let stderr = root.join("project-worker.stderr");
         let log = fs::File::create(&stderr)?;
-        let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_airksvc"));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000);
         }
         let mut child = command
-            .arg("project-worker")
+            .args(["__airk_role", "setup-interim", "project-worker"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::from(log))
@@ -541,6 +541,11 @@ fn native_project_worker_runjob_consumes_real_audit_completion() -> Result<()> {
             wire.get("failure").is_none(),
             "native Verify reported a work failure: {}",
             wire["failure"]
+        );
+        ensure!(
+            observation.integrity_observation_failure.is_none(),
+            "healthy plain publication reported a native integrity observation failure: {:?}",
+            observation.integrity_observation_failure
         );
         if observation.finished == Some(grant_id) {
             let progress = observation
@@ -765,6 +770,7 @@ fn native_project_worker_accepted_verify_cancel_and_closed_input_retain_owned_dr
                     grant: grant_id,
                     paused: false,
                     canceled: true,
+                    yield_to_source: false,
                 }),
                 keep_for_maintenance: false,
                 freshness: None,

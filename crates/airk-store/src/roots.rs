@@ -21,16 +21,19 @@ pub struct RootConfig {
 }
 
 impl RootConfig {
+    fn empty(owner_root: &str) -> Self {
+        Self {
+            schema: 1,
+            owner_root: owner_root.into(),
+            roots: BTreeMap::new(),
+        }
+    }
     pub fn load(directory: &Path, owner_root: &str) -> Result<Self> {
         let path = directory.join("roots.json");
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self {
-                    schema: 1,
-                    owner_root: owner_root.into(),
-                    roots: BTreeMap::new(),
-                });
+                return Ok(Self::empty(owner_root));
             }
             Err(error) => return Err(error.into()),
         };
@@ -111,6 +114,40 @@ impl RootConfig {
         );
         Ok(())
     }
+
+    pub(crate) fn initial_setup_bytes(
+        owner: &Path,
+        data: &Path,
+        roots: &BTreeMap<String, String>,
+    ) -> Result<Vec<u8>> {
+        validate_planned_sources(owner, data, roots)?;
+        let mut configuration = Self::empty(owner.to_str().context("non-UTF-8 setup root")?);
+        configuration.roots = roots.clone();
+        let bytes = serde_json::to_vec(&configuration)?;
+        ensure!(
+            bytes.len() as u64 <= MAX_CONFIG_BYTES,
+            "source configuration exceeds 96 KiB"
+        );
+        Ok(bytes)
+    }
+    /// Saved-only adoption preserves authenticated historical path strings.
+    /// This performs syntax/budget checks and never asserts live ownership or
+    /// availability of a source directory. Native archive proof gates callers.
+    pub(crate) fn initial_saved_adoption_bytes(
+        owner: &str,
+        roots: &BTreeMap<String, String>,
+    ) -> Result<Vec<u8>> {
+        airk_core::source_policy::validate_root_path(owner)?;
+        validate_map(roots)?;
+        let mut config = Self::empty(owner);
+        config.roots = roots.clone();
+        let bytes = serde_json::to_vec(&config)?;
+        ensure!(
+            bytes.len() as u64 <= MAX_CONFIG_BYTES,
+            "saved source configuration exceeds 96 KiB"
+        );
+        Ok(bytes)
+    }
 }
 
 pub fn validate_alias(alias: &str) -> Result<()> {
@@ -150,18 +187,49 @@ pub fn validate_sources(owner: &Path, data: &Path, roots: &BTreeMap<String, Stri
     validate_map(roots)?;
     let owner = owner.canonicalize()?;
     let data = data.canonicalize()?;
-    let mut accepted = vec![owner.clone()];
+    validate_resolved_sources(&owner, &data, roots)
+}
+
+/// The same native alias/topology contract before a selected storage leaf has
+/// been created. Resolves existing ancestors read-only; never creates storage.
+pub fn validate_planned_sources(
+    owner: &Path,
+    data: &Path,
+    roots: &BTreeMap<String, String>,
+) -> Result<()> {
+    validate_map(roots)?;
+    let owner = owner.canonicalize()?;
+    let data = crate::store_fs::canonical_location(data)?;
+    validate_resolved_sources(&owner, &data, roots)
+}
+
+fn validate_resolved_sources(
+    owner: &Path,
+    data: &Path,
+    roots: &BTreeMap<String, String>,
+) -> Result<()> {
+    ensure!(
+        !airk_core::source_policy::source_root_is_reserved(
+            owner.to_str().context("non-UTF-8 source root")?
+        ),
+        "reserved AIRK directories cannot be source roots"
+    );
+    let mut accepted = vec![owner.to_path_buf()];
     for (alias, root) in roots {
         let path = Path::new(root);
         let resolved = path
             .canonicalize()
             .with_context(|| format!("resolve source alias {alias}"))?;
         ensure!(
+            !airk_core::source_policy::source_root_is_reserved(root),
+            "reserved AIRK directories cannot be source roots"
+        );
+        ensure!(
             resolved == path && resolved.is_dir(),
             "source alias {alias} changed identity or is not a directory"
         );
         ensure!(
-            !resolved.starts_with(&data),
+            !resolved.starts_with(data),
             "source alias {alias} is inside index storage"
         );
         ensure!(
@@ -195,6 +263,11 @@ pub fn source_location(
     path: &str,
 ) -> Result<SourceLocation> {
     ensure!(
+        !airk_core::source_policy::source_root_is_reserved(owner)
+            && !airk_core::source_policy::source_root_is_reserved(path),
+        airk_core::scoped_reads::ScopeReadRefused
+    );
+    ensure!(
         !path.is_empty() && path.len() <= 4096 && !path.contains('\\') && !path.starts_with('/'),
         "invalid indexed source path"
     );
@@ -207,6 +280,10 @@ pub fn source_location(
         && let Some(alias) = prefix.strip_prefix('@')
         && let Some(root) = roots.get(alias)
     {
+        ensure!(
+            !airk_core::source_policy::source_root_is_reserved(root),
+            airk_core::scoped_reads::ScopeReadRefused
+        );
         return Ok(SourceLocation {
             alias: alias.into(),
             root: root.clone(),
@@ -316,6 +393,45 @@ mod tests {
         fs::remove_dir(&docs)?;
         std::os::unix::fs::symlink(temp.path().join("replacement"), &docs)?;
         assert!(validate_sources(&owner, &data, &config.roots).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn reserved_source_roots_and_retained_locations_are_not_public_sources() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let owner = temp.path().join("source");
+        let archive = temp.path().join(".AiRk/agent-edits/v1/displaced");
+        let data = temp.path().join("data");
+        for path in [&owner, &archive, &data] {
+            fs::create_dir_all(path)?;
+        }
+        let owner = owner.canonicalize()?;
+        let archive = archive.canonicalize()?;
+        let data = data.canonicalize()?;
+        assert!(validate_sources(&owner, &data, &BTreeMap::new()).is_ok());
+        assert!(validate_sources(&archive, &data, &BTreeMap::new()).is_err());
+        let roots = BTreeMap::from([("old".into(), archive.to_str().unwrap().into())]);
+        assert!(validate_sources(&owner, &data, &roots).is_err());
+        assert!(source_location(owner.to_str().unwrap(), &roots, "@old/receipt.json").is_err());
+        assert!(
+            source_location(archive.to_str().unwrap(), &BTreeMap::new(), "receipt.json").is_err()
+        );
+        assert!(
+            source_location(
+                owner.to_str().unwrap(),
+                &BTreeMap::new(),
+                ".airk/agent-edits/v1/receipt.json"
+            )
+            .is_err()
+        );
+        assert!(
+            source_location(
+                owner.to_str().unwrap(),
+                &BTreeMap::new(),
+                "public/receipt.json"
+            )
+            .is_ok()
+        );
         Ok(())
     }
 }

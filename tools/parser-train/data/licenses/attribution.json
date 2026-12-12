@@ -256,16 +256,6 @@
           "path": "tools/parser-train/data/licenses/online-codesearchnet-queries-106e827405c9-LICENSE.txt",
           "sha256": "5ba1fd8a344040f2698ed3234aeb8f4b3e85211aa54a37048021f3eb0043be22",
           "url": "https://raw.githubusercontent.com/github/CodeSearchNet/106e827405c968597da938f6b373d30183918869/LICENSE"
-        },
-        {
-          "bytes": 7348,
-          "encoding": "gzip",
-          "original_path": "README.md",
-          "path": "tools/parser-train/data/licenses/online-codesearchnet-queries-106e827405c9-README-md.txt.gz",
-          "raw_bytes": 20988,
-          "raw_sha256": "1d4794ab520121b37c903bfa890a7c73ad2387a2f6b57a96372f74882faca5c6",
-          "sha256": "cda0f20d536b744ef740a603401a63f886fd518afb3fb04cc90798ca1b511c30",
-          "url": "https://raw.githubusercontent.com/github/CodeSearchNet/106e827405c968597da938f6b373d30183918869/README.md"
         }
       ],
       "repository": "github/CodeSearchNet",

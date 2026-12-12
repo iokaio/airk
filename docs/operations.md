@@ -1,112 +1,170 @@
 # Operations
 
-## Upgrading to 1.2
+## Local service and agent setup
 
-AIRK 1.2 starts fresh collection/configuration ownership in `collections-1.2/`; it does not import the old `collections/` indexes or per-collection settings. Old state remains untouched and still consumes disk space. Review roots, extraction detail, vector selection, ingestion limits and quotas for the new collection, then index saved sources. Shared model assets require digest verification. See the [current-index contract](current-index-runtime.md).
+Install the service for your platform. Create an index in **Index library**,
+then choose it under **Search scope** and apply the selection.
+[Installation and recovery](product/setup/service-installation.md) ·
+[Index setup](product/setup/service-project-setup.md)
 
-Refresh generated client configuration and reconnect agents after replacing a helper or changing storage. The extension connection guide preserves existing client settings. Verify helper identity and actual tool discovery separately.
+Incompatible old formats require a clean install. Create fresh indexes from
+the original source folders, then reconnect your agents. For an old Windows
+Inno installation, follow the
+[clean reinstall procedure](product/setup/service-installation.md#workbench-clean-reinstall).
 
-## Native state and collection selection
+On Linux, register an extracted portable archive under your own account:
 
-Use --root for the source workspace, --data-dir for the user-controlled index location and --collection for its stable local collection ID. Example:
+```sh
+./runtime/airk service setup --portable --program "$(pwd -P)"
+./runtime/airk service start
+```
 
-~~~console
-airk --root /projects/a --data-dir /fast-disk/airk --collection project-a setup --client codex
-airk --root /projects/a --data-dir /fast-disk/airk --collection project-a index
-airk --root /projects/a --data-dir /fast-disk/airk --collection project-a coverage --refresh
-airk --root /projects/a --data-dir /fast-disk/airk --collection project-a usage report
-~~~
+Run those commands from the archive root. Use the Linux installer if you want
+AIRK to register a systemd user unit for login startup. Portable setup leaves
+login startup alone.
 
-Windows accepts a path such as D:/indexes/airk. State is stored under <data-dir>/collections-1.2/<id>. Each collection binds to a canonical primary root and optional [source aliases](source-roots.md). Native setup prints actual absolute paths. Source and alias changes take effect through successful indexing; old evidence retains its published locations. Unchanged runs keep their current token and reuse extracted facts/chunks; they still scan and hash eligible files.
+Use **AIRK: Connect and Repair Agents**, or run:
 
-Unsupported binary, empty extracted document and oversized files are reported as skipped. Arbitrary UTF-8 files remain eligible without an extension allowlist. The next successful index removes excluded entries. Ignore-excluded content is not traversed and does not generate per-file skip records. Reports retain at most 1000 detailed skip records and count further omissions. Corpus/extracted-text limits or filesystem failures retain the previous current index.
+```sh
+airk agents connect --client codex --scope "$INDEX_ID"
+```
 
-Publication attempts bounded unreferenced-object cleanup. `airk collections maintain` repeats it without publishing; inspect `removed_files`, `removed_bytes`, `pending` and indexing's `maintenance_error`. Historical retention is unsupported.
+Set `INDEX_ID` to the index ID from the library. You can also pass an index
+set ID or name to `--scope`. The command writes the agent's entry for the
+service's loopback HTTP endpoint. Restart the client's MCP session after
+changing its configuration. [Agent setup](product/setup/agent-integration.md)
+
+## Native state and index selection
+
+Use `airk library list --all` to find catalog index IDs (the `idx_`
+prefix). Use `airk projects` to find a service binding in the `project`
+field. Match the source and data paths to the index you want. Job submission,
+inspection and usage reporting use `--service-project`. Scoped reads use
+an index ID with `--index` where the command offers it.
+
+For CLI index creation, `airk library setup` takes `--root` and
+`--data-dir` for the source and its separate storage. Use
+`--index-collection` to choose a collection name explicitly. The older
+`--collection` option remains for legacy registration lookup. Keep source
+folders separate from AIRK's data directories.
+[Source roots](product/indexing/source-roots.md)
 
 ## One-container deployment
 
-From the AIRK checkout, set AIRK_WORKSPACES to the intended workspace parent directory, then:
+**Build from source for advanced or self-hosted use.** AIRK 1.9 has no
+published container image. [Deployment roadmap](roadmap/deployment.md)
 
-~~~console
+From the 1.9 source checkout, use Docker Compose to build and start the
+service. The example uses `examples/workspaces/project-a`. Set
+`AIRK_WORKSPACES` before starting Compose to use a different host folder.
+Compose mounts it read-only at `/workspaces`. The container runs as a
+non-root user with networking disabled and keeps its state in the named
+volume mounted at `/data`.
+
+```sh
 docker compose up -d --build
-docker exec airk airk --root /workspaces/project-a --data-dir /data --collection project-a index
-docker exec airk airk --root /workspaces/project-a --data-dir /data --collection project-a symbol authenticate
-~~~
+docker exec airk /usr/lib/airk/airksvc __airk_role setup-interim runtime location
+```
 
-Use the scoped [Docker MCP configuration](../examples/mcp/docker.json) in each workspace. It uses docker exec -i against the existing airk container. No second container starts for a workspace or agent. Sources are read-only; /data is a persistent named volume. Runtime network access and exposed ports are unnecessary. docker compose stop stops the host while retaining data; docker compose start restarts it.
+Set `CONTROL` in your shell to the reported `user_paths.state` path plus
+`/control`. Wait for the health command to succeed before setting up the
+index. Save the review inside the container.
 
-The host keeps scoped CLI/MCP workers in one container with separate process caches and shared current disk state. The native scheduler serializes each collection independently and admits different projects concurrently within storage-root execution budgets; an explicit `schedule run --watch` process drains queued work without installing a system service. Do not mount private reference folders or a whole drive unnecessarily. The Docker build allowlist excludes temp/, Git metadata and local indexes.
+```sh
+docker exec airk airk service health --runtime-dir "$CONTROL"
+docker exec airk mkdir -p /data/indexes
+REVIEW=$(docker exec airk mktemp /tmp/airk-review.XXXXXX)
+docker exec airk sh -c 'airk --service-runtime-dir "$1" --output json \
+  --root /workspaces/project-a --data-dir /data/indexes/project-a \
+  library setup --name project-a --index-collection project-a --watch off > "$2" && cat "$2"' \
+  sh "$CONTROL" "$REVIEW"
+```
 
-Several agents may use the same scoped native command or docker-exec command at once. Reuse --root, --data-dir and --collection; do not run docker run for each client or create an agent-specific index. Readers share published disk state and refresh on later calls after indexing. Collection writer locks serialize mutations; request-scoped read gates exclude publication/cleanup/removal while evidence is being read; idle connections retain no old generations.
+Check the source, storage and collection in the review, then apply it.
+
+```sh
+docker exec airk airk --service-runtime-dir "$CONTROL" \
+  library setup-apply --draft-file "$REVIEW"
+```
+
+In the apply receipt, use `receipt.request.registration.binding` for
+`BINDING` and `receipt.index_id` for `INDEX_ID`. The indexing command
+returns a `job.id`. Set `JOB_ID` to that value and check the job until it
+succeeds. Check index readiness before looking up `authenticate`.
+
+```sh
+docker exec airk airk --service-runtime-dir "$CONTROL" --service-project "$BINDING" index
+docker exec airk airk --service-runtime-dir "$CONTROL" jobs get "$JOB_ID"
+docker exec airk airk --service-runtime-dir "$CONTROL" tools call airk_status --index "$INDEX_ID"
+docker exec airk airk --service-runtime-dir "$CONTROL" tools call airk_symbols \
+  --index "$INDEX_ID" --args '{"name":"authenticate"}'
+```
+
+The [Docker MCP template](../examples/mcp/docker.json) is for a client that
+already shares the container's loopback network namespace. Use the actual
+`url` from `$CONTROL/http-1/endpoint.json` and the index ID. The default
+Compose setup gives host-side operators access through `docker exec`. It
+publishes no MCP port to the host. `docker compose stop` and
+`docker compose start` stop and restart the service while keeping its volume.
 
 ## Scheduled indexing and local inspection
 
-```console
-airk index --scheduled
-airk schedule enqueue
-airk schedule run --watch
-airk schedule status
-airk schedule pause
-airk schedule resume
-airk coverage --refresh
-airk usage report --format markdown
+Set `BINDING` and `INDEX_ID` for the index you want to manage.
+
+```sh
+airk --service-project "$BINDING" index
+airk index watch on --index "$INDEX_ID"
+airk index status --index "$INDEX_ID"
+airk index pause --index "$INDEX_ID"
+airk index resume --index "$INDEX_ID"
+airk --service-project "$BINDING" inspect
+airk --service-project "$BINDING" usage report --format markdown
 ```
 
-Supply the same root/data-dir/collection options as the workspace. The [native scheduler](native-scheduler.md) persists revisions, full/manual requests, pause and blocked failures. Explicit indexing can run while automatic work is paused. A foreground watch worker consumes registered intents and periodically runs bounded coverage inventories for those registered roots, queueing saved changes without an editor. It never discovers arbitrary source trees. Paused/blocked collections are skipped; scan errors wait the five-minute reconciliation interval. The extension also supplies coalesced requests and periodically reconciles [coverage](index-coverage.md). Usage commands expose [content-free aggregates and signed estimates](usage-reporting.md); disabling/clearing usage does not delete the index.
-
-Lexical retrieval needs no model. Optional vector/hybrid modes require explicitly supplied, digest-checked [local model assets](local-models.md). Model changes publish a new coherent generation during indexing; invalid assets preserve the preceding revision. No remote fallback is used.
+The service owns the queue. Watching queues indexing after source changes.
+Use `index watch status` or `index watch off` with the same index
+selector to check or change the setting. Turning watching off leaves accepted
+jobs in the queue. `index status` reports publication, coverage and
+progress. `inspect` queues an inspection of the index and its configuration.
+Use `airk jobs get "$JOB_ID"` with the returned job ID to check an outcome.
+[Usage reporting](product/usage/usage-reporting.md)
 
 ## Space management
 
-```console
-airk --data-dir /fast-disk/airk collections list
-airk --root /projects/a --data-dir /fast-disk/airk --collection project-a collections maintain
-airk --data-dir /fast-disk/airk collections remove old-project
+Run `airk service inventory` to check the program, data, state, cache and
+log locations and sizes. The **Storage** page previews cache or closed-log
+cleanup before asking for confirmation.
+[Admin storage](product/setup/admin-pages.md#what-works-in-this-version)
+
+To queue index maintenance, save a request and then submit its returned
+`prepared` nonce as `NONCE`:
+
+```sh
+airk service requests prepare --service-project "$BINDING" --kind maintain
+airk service requests retry "$NONCE"
 ```
 
-Listing reports logical managed bytes and current indexed counts. Cleanup proves ownership before deleting bounded unreferenced current objects. Removal obtains writer, scheduler, usage and request exclusion and removes only the selected managed collection and its registration. Source files and other collections remain untouched. Active requests can block it; idle kernels cannot. Unknown ownership, corrupt state and links require diagnosis rather than blind deletion.
-
-Quotas reserve growth before participating writes. Explicit [relocation](storage-relocation.md) copies and verifies current state, records recovery markers and preserves old managed payloads. Update client configuration explicitly after relocation. The extension provides current cleanup, storage limits and removal controls.
+Use the returned job ID to check the outcome. If submission had an unknown
+outcome, retry with the same nonce and the same service. For permanent
+index removal, use the **Index library** or preview with
+`airk library retire --index "$INDEX_ID"`. Retirement preserves source files.
+Derived data may remain until cleanup completes.
+[Index deletion and cleanup](product/setup/service-project-retirement.md)
 
 ## Recovery
 
-### Diagnose and repair in the extension
+Start with **AIRK: Manage Service and Recovery**, or check the CLI:
 
-Use **Diagnose & Repair** on the affected collection, or **AIRK: Diagnose & Repair** from the command palette. The view checks the helper version/path, current discovery and semantic readiness, native queue, vector setting, extraction detail and storage measurements. It reads the selected collection without initiating an index scan. **Copy report** includes these bounded observations and recent local events; source and query text are not requested. Current observations and previous failed attempts are displayed separately.
+```sh
+airk service status
+airk service logs
+airk tools call airk_diagnostics --index "$INDEX_ID"
+```
 
-Refresh also verifies a bounded page of retained source and extraction objects. **Verify retained data** continues at the same exact publication for up to two minutes; cancellation, a changed publication, skipped oversized inputs or an incomplete page sequence remain visible. It is disabled during the editor's active scan/enrichment for that collection and stops if work starts during verification. Complete retained-input verification does not imply every lexical or graph record was checked. A damaged diagnostic history file is reported separately and does not prevent live diagnosis or repair.
+Check the affected job for its phase and error details. If indexing is paused,
+resume it. If a job failed, resolve any reported access or storage problem
+and use `airk jobs retry "$JOB_ID"` or retry it from **Jobs and logs**.
+If the index needs a full rebuild, review and confirm the maintenance plan
+in **Service and recovery**. Keep the job details and logs if the fault repeats.
 
-The report checks known project agent configurations and the Codex user configuration for saved AIRK entries targeting this collection. A different helper path can explain why an agent still uses an older cached executable after an update. Review the current entry through **Connect Coding Agent**, merge it into the client's settings and restart its MCP session. Unsupported, oversized or redirected configuration reads remain partial; no client configuration is automatically changed, and a matching entry does not prove a live connection.
-
-The scoped CLI equivalent is `airk collections diagnose`. Defaults are 128 files and 32 MiB per page; use `--max-files` and `--max-bytes` to reduce the work. Continuation requires both `--revision` from `publication.token` and `--after` from `next_after`. A changed revision rejects continuation; restart from the current head. `complete` means enumeration reached the end: also inspect `failed_objects`, `skipped_large`, verified input counts and whether verification began at the first page. The command does not recover journals or modify retained objects.
-
-The view's other helper commands keep normal startup recovery: a valid captured journal can be replayed when opening the collection. The dedicated retained-data verifier observes pending publication without replaying it. Neither path rebuilds evidence from changed source files during journal recovery.
-
-| Observation | Action |
-| --- | --- |
-| Discovery ready, semantic partial, no failure | Refresh diagnostics and compare completion counts; the source pass is complete and semantic work remains. |
-| Temporary publication contention | The extension retries semantic work after 1, 2, 4, 8, 16 and then at most 30 seconds. Progress, manual retry or resume resets the delay. |
-| Paused queue | **Resume window indexing** resumes the open collections in this window. |
-| Failed or blocked indexing | **Retry indexing** rechecks saved source and can recreate missing retained objects. |
-| Retry cannot recover derived evidence | Review the exact error. **Rebuild index** recomputes compatible derived evidence and preserves source files, but corruption, repair bounds or an unavailable journal can still prevent it. |
-| Permission, quota, bundled-helper or journal-integrity failure | Review the reported path and cause; repair the underlying condition before retrying. Rebuild is not guaranteed to repair an unavailable journal. |
-
-Normal indexing can recreate missing retained source/extraction objects only from freshly validated source bytes, and a guarded recapture is bounded to one retry. If old extractions are missing for changed or deleted files, indexing can retire their postings using one authenticated current-map traversal per publication, subject to traversal and membership bounds. It never reconstructs missing journal inputs from live files. Repair admission retries typed read-gate contention for up to 120 seconds, backing off polling to 250 ms and checking Pause between attempts. This is bounded grace for a foreign verifier, not a guaranteed disk-time bound. Permission and integrity errors are not ignored. Keep data and diagnostics when a fault repeats; wiping the index removes useful evidence. Diagnostic history is bounded per collection and stays in the extension's local storage across reloads.
-
-Extension helper calls set `AIRK_ERROR_FORMAT=json`. Operational failures then return a versioned stderr object (`airk_error: 1`, `code`, `retryable`, `requested_revision`, `message`) with exit code 1. Only `current_gate_busy` denotes typed current-index gate contention; `scheduled_index_pending` is retryable and carries the positive durable request revision; `scheduled_index_paused` is retryable and leaves the request queued. `operation_failed` remains non-retryable. Rust backtraces do not alter this contract. Ordinary CLI use retains human-readable errors; argument parsing errors keep their normal usage output.
-
-The extension reads the last structured error envelope among progress lines and warnings, validates its fields, then truncates diagnostic text, so escaped Windows paths do not lose their retry classification. It displays the parsed message and retains bounded raw stderr separately. Diagnostics compare SHA-256 digests only for the managed `cli/bin` copy and the verified extension helper; equal contents count as current despite different paths. Other saved executable paths are not run or treated as equivalent by content.
-
-For SQLite access failures, compare the queue error with saved readiness: the queue may be blocked even if semantic readiness remains partial with no failure, because recording that failure also needs a write. Diagnose & Repair treats read-only database errors as an access problem for review. Native Windows writer admission detects silent read-only fallback and retries only verified sharing denial for up to five seconds; persistent sharing and real permission failures remain explicit. Preserve the data and review storage access before retrying; neither repair nor diagnostics changes filesystem permissions.
-
-Retry also retires abandoned publication quota reservations once Ready/no-pending-journal checks prove they are no longer needed. This resolves an existing-grant collision after failed preparation without deleting the collection. Cleanup validates all reservation incarnations before releasing any and preserves reservations owned by pending recovery or another collection.
-
-Operating-system locks release after process exit. Never unlink active stable locks in `collections-1.2/.writer-locks/`, `.current-gates/`, `scheduler-1.2-worker.lock` or `usage.lock`. A PID alone is not proof of abandoned ownership.
-
-The current database records Prepared and Applying. Prepared keeps the base readable; Applying blocks evidence reads until captured replay completes. Kernel, CLI and MCP startup recover pending updates from retained inputs without consulting changed live source. Repeated recovery is idempotent. A runtime-bootstrap recipe covers interrupted initial setup. Database growth has an admitted durable capacity/rollback allowance before changing the owner header.
-
-Unsupported versions, foreign roots and corruption fail explicitly. They are never interpreted as an empty collection. Do not manually remove an object merely because it looks unreferenced: pending work can still own it. Use a fresh collection when deliberately abandoning incompatible derived state, and preserve source identity. `index --full` rebuilds compatible current state with saved 1.2 policies.
-
-Process-exit qualification is separate from power-loss, full-device races, network filesystems and other-platform qualification. See [current storage](current-index-runtime.md) for work limits and availability semantics.
-
-The extension makes at most three bounded native joins per turn, then displays **still queued**, releases its busy slot and revisits the same durable revision after 30 seconds. Pause stops continuation; other collections can proceed. Progress events carry the emitting collection ID, so one worker cannot update another collection's sidebar. Source scanning polls Pause at most every two seconds between artifacts, with additional checks at publication boundaries. A scan reserves up to 2 MiB for failure reporting before capture; if reporting also fails (for example due to I/O or journal recovery), the original typed error is preserved with that additional context.
+See [Historical AIRK 1.2 operations](history/operations-1.2.md) for the predecessor procedures.

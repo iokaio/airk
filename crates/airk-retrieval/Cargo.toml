@@ -11,10 +11,14 @@ publish.workspace = true
 
 [features]
 default = ["local-inference"]
-local-inference = ["dep:ort", "dep:tokenizers"]
+local-inference = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tokenizers"]
+test-support = []
+test-i4-fixture = []
+gte-model-tests = ["local-inference"]
 
 [dependencies]
 airk-core.workspace = true
+airk-process.workspace = true
 anyhow.workspace = true
 diskann.workspace = true
 diskann-vector.workspace = true
@@ -22,6 +26,12 @@ futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tempfile.workspace = true
-ort = { workspace = true, optional = true }
+candle-core = { workspace = true, optional = true }
+candle-nn = { workspace = true, optional = true }
+candle-transformers = { workspace = true, optional = true }
 tokenizers = { workspace = true, optional = true }
+
+# Actual service-lease ownership for native component qualification only.
+[dev-dependencies]
+airk-store.workspace = true
+tempfile.workspace = true

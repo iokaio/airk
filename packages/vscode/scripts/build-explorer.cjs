@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-// Bundles the AIRK Explorer webview and Assistance server into flat out/ files. Host modules stay
-// tsc-compiled CommonJS; bundles may only contain allowlisted inputs so host
-// classes (service clients, journals, MCP sessions) never ship a second copy.
+// Builds the Workbench editor, release Help, and the standalone uninstall hook.
 const esbuild = require('esbuild');
+const ts = require('typescript');
 const fs = require('node:fs');
 const path = require('node:path');
+const { runInNewContext } = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
-// Pure contract modules shared by the host, the webview and the Assistance server.
-const CONTRACTS = ['src/explorerContracts.ts', 'src/explorerRoutes.ts', 'src/explorerFeatures.ts', 'src/explorerErrors.ts', 'src/explorerStatus.ts', 'src/explorerStrategies.ts', 'src/explorerDrafts.ts'];
-
+// Native Help can contain meaningful trailing whitespace; encode it in strings.
+const JAVASCRIPT_SUPPORTED = Object.freeze({ 'template-literal': false });
+const HELP_INPUTS = [
+    ...['searchCounts', 'helpSearch', 'helpRoute', 'helpMarkdown', 'nativeHelp', 'errorCatalog', 'errorMessages', 'additionalErrorMessages', 'presentation']
+        .map(name => `../ui/src/${name}.ts`),
+    ...['helpText', 'helpMarkdownView', 'serviceHelp'].map(name => `../admin/src/${name}.tsx`),
+];
 function preactBanner() {
     const manifest = JSON.parse(read('package.json'));
     const preact = JSON.parse(read('node_modules/preact/package.json'));
@@ -19,79 +23,72 @@ function preactBanner() {
     }
     const license = read('node_modules/preact/LICENSE').trim();
     if (license.includes('*/') || !license.includes('Permission is hereby granted')) { throw new Error('Unexpected Preact license text.'); }
-    return `/*! AIRK Explorer webview. Includes Preact ${preact.version} (MIT).\n${license}\n*/`;
+    return `/*! AIRK Workbench webview. Includes Preact ${preact.version} (MIT).\n${license}\n*/`;
 }
 
-const TOPIC_KEYS = ['id', 'title', 'route', 'area', 'aliases', 'related_airk_help'];
-const PLANNED_MARKER = 'Until this screen ships';
-
-/** airk_help topic ids, read from the native catalog so cross-references cannot drift. */
-function engineTopics() {
-    const source = fs.readFileSync(path.resolve(root, '..', '..', 'crates', 'airk-mcp', 'src', 'help', 'topics.rs'), 'utf8');
-    const ids = [...source.matchAll(/\bid:\s*"([a-z][a-z0-9-]*)"/g)].map(match => match[1]);
-    if (ids.length < 20) { throw new Error('Could not read the airk_help topic catalog.'); }
-    return new Set(ids);
-}
-
-/** The native static guidance is also shipped offline in the UI/Assistance catalog.
- * Command help and tool schemas still come from the running native binary.
- * Check the complete catalog shape so an unsupported Rust literal fails the build.
- */
-function engineGuides() {
-    const source = fs.readFileSync(path.resolve(root, '..', '..', 'crates', 'airk-mcp', 'src', 'help', 'topics.rs'), 'utf8');
-    const blocks = [...source.matchAll(/Topic\s*\{\s*id:\s*("(?:[^"\\]|\\.)*"),\s*title:\s*("(?:[^"\\]|\\.)*"),\s*text:\s*(r#"[\s\S]*?"#|"(?:[^"\\]|\\.)*"),?\s*\}/g)];
-    const guides = blocks.map(match => {
-        const id = JSON.parse(match[1]), title = JSON.parse(match[2]), text = match[3].startsWith('r#"') ? match[3].slice(3, -2) : JSON.parse(match[3]);
-        return { id: `engine.${id}`, title: `Engine: ${title}`, area: 'engine', aliases: [id, ...id.split('-')], applicability: 'implemented', relatedAirkHelp: [id],
-            source: 'crates/airk-mcp/src/help/topics.rs', body: `# ${title}\n\n${text.split('\n').join('\n\n')}` };
-    });
-    if (guides.length !== engineTopics().size || new Set(guides.map(topic => topic.id)).size !== guides.length) { throw new Error('Native engine help contains an unsupported or duplicate topic; update the catalog parser.'); }
-    return guides;
-}
-
-/** Compile src/explorerHelp/*.md into one validated, version-matched catalog. */
-function helpCatalog(directory = path.join(root, 'src', 'explorerHelp')) {
-    const { ROUTE_KEYS } = require(path.join(root, 'out', 'explorerRoutes.js'));
-    const { FEATURES } = require(path.join(root, 'out', 'explorerFeatures.js'));
-    const engine = engineTopics();
-    const topics = [];
-    for (const file of fs.readdirSync(directory).filter(name => name.endsWith('.md')).sort()) {
-        const text = fs.readFileSync(path.join(directory, file), 'utf8').replaceAll('\r\n', '\n');
-        const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
-        if (!match) { throw new Error(`${file}: missing front matter`); }
-        const fields = {};
-        for (const line of match[1].split('\n')) {
-            const entry = /^([a-z_]+):\s*(.*)$/.exec(line);
-            if (!entry || !TOPIC_KEYS.includes(entry[1]) || entry[1] in fields) { throw new Error(`${file}: invalid front matter line "${line}"`); }
-            fields[entry[1]] = entry[2].trim();
-        }
-        if (TOPIC_KEYS.some(key => !(key in fields))) { throw new Error(`${file}: front matter needs ${TOPIC_KEYS.join(', ')}`); }
-        const body = match[2].trim();
-        const list = value => value.split(',').map(item => item.trim()).filter(Boolean);
-        if (!/^[a-z][a-z0-9.-]{2,63}$/.test(fields.id) || topics.some(topic => topic.id === fields.id)) { throw new Error(`${file}: invalid or duplicate id`); }
-        if (!fields.title || fields.title.length > 120) { throw new Error(`${file}: invalid title`); }
-        if (fields.route && !ROUTE_KEYS.includes(fields.route)) { throw new Error(`${file}: route ${fields.route} is not in the route manifest`); }
-        const related = list(fields.related_airk_help);
-        for (const id of related) { if (!engine.has(id)) { throw new Error(`${file}: unknown airk_help topic ${id}`); } }
-        if (body.length > 8000 || /\]\(/.test(body) || /<[a-z!/]/i.test(body)) { throw new Error(`${file}: body must be plain Markdown without links or HTML, at most 8000 characters`); }
-        const applicability = fields.route ? FEATURES[fields.route] ?? 'unsupported' : 'implemented';
-        if (applicability === 'implemented' && body.includes(PLANNED_MARKER)) { throw new Error(`${file}: the route is implemented; replace the planned text with current behavior`); }
-        topics.push({ id: fields.id, title: fields.title, ...(fields.route ? { route: fields.route } : {}), area: fields.area, applicability,
-            aliases: list(fields.aliases), relatedAirkHelp: related, source: `packages/vscode/src/explorerHelp/${file}`, body });
+/** Rust-emitted native Help inputs; source literals are never parsed here. */
+function nativeHelpContent(file = path.resolve(root, '../..', 'crates/airk-mcp/src/help/content.json'), expectedVersion = JSON.parse(read('package.json')).version) {
+    const content = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!content || content.schema !== 'airk.help.native-content/1' || content.version !== expectedVersion
+        || !Array.isArray(content.topics) || content.topics.length < 20 || !Array.isArray(content.tools)
+        || !content.tools.length || !Array.isArray(content.nativeTools) || !content.nativeTools.length || !content.cliCommands || typeof content.cliCommands !== 'object' || Array.isArray(content.cliCommands)
+        || !content.helpRequestSchema || typeof content.helpRequestSchema !== 'object' || Array.isArray(content.helpRequestSchema)) {
+        throw new Error('Native Help content is missing, malformed or version-mismatched; regenerate it through its Rust owner.');
     }
-    const manifest = JSON.parse(read('package.json'));
-    const guides = engineGuides();
-    if (guides.some(guide => topics.some(topic => topic.id === guide.id))) { throw new Error('Explorer help cannot shadow an engine topic.'); }
-    return { catalogVersion: 1, extensionVersion: manifest.version, topics: [...topics, ...guides] };
+    const ids = new Set();
+    for (const topic of content.topics) {
+        if (!topic || !/^[a-z][a-z0-9-]{0,63}$/.test(topic.id) || typeof topic.title !== 'string' || typeof topic.text !== 'string' || ids.has(topic.id)) {
+            throw new Error('Native Help contains an invalid or duplicate topic.');
+        }
+        ids.add(topic.id);
+    }
+    for (const tool of [...content.tools, ...content.nativeTools]) {
+        if (!tool || typeof tool.name !== 'string' || !tool.inputSchema || typeof tool.inputSchema !== 'object' || Array.isArray(tool.inputSchema)) throw new Error('Native Help contains an invalid complete tool schema.');
+    }
+    return content;
+}
+function engineGuides(content = nativeHelpContent()) {
+    return content.topics.map(({ id, title, text }) => {
+        const workbench = id.startsWith('workbench-') && id !== 'workbench-what';
+        return { id: workbench ? id : `engine.${id}`, title: workbench ? title : `Engine: ${title}`, area: workbench ? 'guidance' : 'engine',
+            aliases: content.presentation?.search.aliases[id] ?? [], applicability: 'implemented', relatedAirkHelp: [id],
+            source: 'crates/airk-mcp/src/help/content.json', body: `# ${title}\n\n${text}` };
+    });
+}
+function sharedHelpManifest(catalog, content = nativeHelpContent()) {
+    if (catalog.extensionVersion !== content.version) throw new Error('Shared Help product and extension versions differ.');
+    return { schema: 'airk.help.manifest/1', catalogVersion: catalog.catalogVersion,
+        productVersion: content.version, extensionVersion: catalog.extensionVersion, channel: null,
+        topics: catalog.topics, cliCommands: content.cliCommands, helpRequestSchema: content.helpRequestSchema,
+        tools: content.tools, nativeTools: content.nativeTools, native: content };
 }
 
-function helpPlugin(catalog) {
-    return { name: 'airk-explorer-help', setup(build) {
-        build.onResolve({ filter: /^airk-explorer-help$/ }, () => ({ path: 'catalog', namespace: 'airk-explorer-help' }));
-        build.onLoad({ filter: /.*/, namespace: 'airk-explorer-help' }, () => ({ contents: JSON.stringify(catalog), loader: 'json' }));
-    } };
+function helpCatalog(native = nativeHelpContent()) {
+    return { catalogVersion: 1, extensionVersion: native.version, topics: engineGuides(native) };
 }
 
+const EDITOR_INPUTS = {
+    instructions: ['../ui/src/workbench/instructions.ts', '../ui/src/helpMarkdown.ts', '../ui/generated/help-manifest.json'],
+    projection: ['src/editorWebview/searchProjection.ts', 'src/savedSourceObservation.ts', 'src/agentFacts.ts', '../ui/src/nameResolver.ts', '../ui/src/presentation.ts', '../ui/src/workbench/search.ts', '../ui/src/workbench/disposition.ts', '../ui/src/workbench/turnTranscript.ts',
+        '../ui/src/workbench/turnActivity.ts', '../ui/src/workbench/roleReview.ts', '../ui/src/workbench/composeDraft.ts'],
+    browser: ['src/editorWebview/editorShell.tsx', 'src/scoringPresentation.ts', 'src/agentFacts.ts', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/appearance.ts', '../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css', '../ui/src/density.css',
+        'src/editorWebview/evidenceDesk.ts', 'src/workbench/evidenceReads.ts', 'src/explorerContracts.ts', 'src/explorerEvidenceCore.ts',
+        'src/explorerErrors.ts', 'src/evidenceRows.ts', 'src/sourceVerification.ts', 'src/savedSourceObservation.ts', 'src/nativeMetadataCodec.js', '../ui/src/nativeMetadataCodec.ts',
+        '../ui/src/nameResolver.ts', '../ui/src/errorCatalog.ts', '../ui/src/errorMessages.ts', '../ui/src/additionalErrorMessages.ts', '../ui/src/presentation.ts',
+        '../ui/src/workbench/search.ts', '../ui/src/workbench/roleSurface.ts', '../ui/src/workbench/roleReview.ts',
+        '../ui/src/workbench/composeDraft.ts', '../ui/src/workbench/projectTree.ts', 'src/editorWebview/editorReviews.tsx',
+        ...['reviewHost','disposition','dispositionScreen','caseReview','caseScreen','turnActivity','runReview','runEvidenceScreen','editorialReview','editorialScreen','digestText']
+            .map(name=>'../ui/src/workbench/'+name+'.ts'), /^node_modules\/preact\//],
+    host: ['src/workbench/webview.ts'],
+};
+const EDITOR_HOST_MARKERS = ['class ServiceClient','class NativeControlTransport','class NativeSession','class IntentJournal',
+    'class PrivateIntentStore','function probeMcp','class ServiceConsoleController','class RuntimeHost'];
+function checkedEditorAsset(text, script) {
+    if (/<\/(?:script|style)/i.test(text) || /\brequire\s*\(/.test(text) || EDITOR_HOST_MARKERS.some(marker => text.includes(marker)))
+        throw Error('Editor inline asset contains a closing tag, host code or runtime import.');
+    if (script && !text.startsWith(preactBanner())) throw Error('Editor script is missing the pinned Preact license.');
+    return text;
+}
 function checkInputs(name, metafile, allowed) {
     for (const input of Object.keys(metafile.inputs)) {
         const normalized = input.replaceAll('\\', '/');
@@ -101,67 +98,209 @@ function checkInputs(name, metafile, allowed) {
     }
 }
 
-async function build() {
-    const catalog = helpCatalog();
-    // Native MCP owns the unified public catalog. Keep its embedded UI schemas
-    // byte-for-byte derived from the same validators used by the extension.
-    const { toolDefinitions } = require(path.join(root, 'out', 'explorerAssistance', 'tools.js'));
-    const { HelpIndex } = require(path.join(root, 'out', 'explorerAssistance', 'help.js'));
-    const nativeCatalog = path.resolve(root, '..', '..', 'crates', 'airk-mcp', 'src', 'unified_explorer.json');
-    const schemas = JSON.stringify(toolDefinitions(new HelpIndex(catalog)), null, 2) + '\n';
-    // The native CLI serves list_templates/get_template offline from the same strategy pack.
-    const { CORE_PACK, OPERATORS } = require(path.join(root, 'out', 'explorerStrategies.js'));
-    const nativeTemplates = path.resolve(root, '..', '..', 'crates', 'airk-mcp', 'src', 'explorer_templates.json');
-    const templates = JSON.stringify({ catalog_version: catalog.catalogVersion, extension_version: catalog.extensionVersion, templates: CORE_PACK, operators: OPERATORS }, null, 2) + '\n';
-    for (const [file, text] of [[nativeCatalog, schemas], [nativeTemplates, templates]]) {
-        if (process.argv.includes('--write-mcp-catalog')) { fs.writeFileSync(file, text); }
-        else if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) {
-            throw new Error(`Native Explorer catalog ${path.basename(file)} differs: run node scripts/build-explorer.cjs --write-mcp-catalog and review the diff.`);
-        }
-    }
-    const common = { absWorkingDir: root, bundle: true, metafile: true, sourcemap: false, legalComments: 'none', logLevel: 'warning', charset: 'utf8',
-        plugins: [helpPlugin(catalog)] };
-    const webview = await esbuild.build({
-        ...common,
-        entryPoints: ['src/explorerWebview/main.tsx'],
-        outfile: 'out/explorerWebview.js',
-        format: 'iife',
-        platform: 'browser',
-        target: 'es2022',
-        jsx: 'automatic',
-        jsxImportSource: 'preact',
-        banner: { js: preactBanner() },
+function errorCatalogDeclaration() {
+    const source = path.resolve(root, '../ui/src/errorCatalog.ts');
+    const program = ts.createProgram([source], {
+        target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, strict: true, types: [],
+        declaration: true, emitDeclarationOnly: true, noEmitOnError: true, newLine: ts.NewLineKind.LineFeed,
     });
-    checkInputs('Webview', webview.metafile, [/^src\/explorerWebview\//, ...CONTRACTS, /^node_modules\/preact\//, /^airk-explorer-help:/]);
-    const workbench = await esbuild.build({ ...common, entryPoints: ['src/workbenchWebview/main.tsx'], outfile: 'out/workbenchWebview.js',
-        format: 'iife', platform: 'browser', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact', banner: { js: preactBanner() } });
-    checkInputs('Workbench', workbench.metafile, [/^src\/workbenchWebview\//, 'src/workbenchContracts.ts', 'src/workbenchRender.ts', /^node_modules\/preact\//]);
-    const assistance = await esbuild.build({
-        ...common,
-        entryPoints: ['src/explorerAssistance/main.ts'],
-        outfile: 'out/explorerAssistance.js',
-        format: 'cjs',
-        platform: 'node',
-        target: 'node20',
-        banner: { js: `/*! AIRK Explorer Assistance MCP server ${catalog.extensionVersion}. No third-party code. */` },
+    let declaration;
+    const emitted = program.emit(undefined, (name, text) => {
+        if (path.basename(name) === 'errorCatalog.d.ts') declaration = text;
     });
-    // Node built-ins only: no packages, no host modules, no VS Code API.
-    checkInputs('Assistance', assistance.metafile, [/^src\/explorerAssistance\//, ...CONTRACTS, /^airk-explorer-help:/]);
-    // This process must survive removal of the extension and its node_modules.
-    // Bundle the uninstall worker separately; normal host modules stay unbundled.
-    const uninstall = await esbuild.build({
-        absWorkingDir: root, bundle: true, metafile: true, sourcemap: false, legalComments: 'inline', logLevel: 'warning',
-        entryPoints: ['src/uninstallHook.ts'], outfile: 'out/uninstallHook.js', format: 'cjs', platform: 'node', target: 'node20', mainFields: ['module', 'main'],
-        banner: { js: `/*! AIRK standalone uninstall worker. Includes jsonc-parser (MIT).\n${read('node_modules/jsonc-parser/LICENSE.md').trim()}\n*/` },
-    });
-    checkInputs('Uninstall', uninstall.metafile, ['src/uninstallHook.ts', 'src/extensionUninstall.ts', 'src/serviceBootstrap.ts',
-        'src/native.ts', 'src/nativeGate.ts', 'src/cliInstall.ts', 'src/cliRemove.ts', 'src/serviceClient.ts', 'src/mcpStdioSession.ts', 'src/model.ts', 'src/explorerContracts.ts', 'src/explorerRoutes.ts',
-        'src/agentMigration.ts', 'src/unifiedAgentConfig.ts', 'src/explorerAssistanceLaunch.ts', 'src/agentConfig.ts',
-        'src/explorerStrategies.ts', 'src/explorerFeatures.ts', 'src/explorerDrafts.ts', 'src/explorerAssistanceHost.ts', 'src/privateDirectory.ts',
-        /^node_modules\/jsonc-parser\//]);
+    if (emitted.emitSkipped || !declaration) throw new Error('The shared error catalog declaration could not be generated.');
+    return '// SPDX-License-Identifier: Apache-2.0\n// Emitted from packages/ui/src/errorCatalog.ts by scripts/build-explorer.cjs.\n' + declaration;
 }
 
-module.exports = { helpCatalog, engineTopics };
-if (require.main === module) {
+async function build() {
+    const native = nativeHelpContent();
+    const catalog = helpCatalog(native);
+    const shared = sharedHelpManifest(catalog, native);
+    const sharedBytes = JSON.stringify(shared, null, 2) + '\n';
+    const sharedFile = path.resolve(root, '../ui/generated/help-manifest.json');
+    if (process.argv.includes('--write-help-manifest')) {
+        fs.mkdirSync(path.dirname(sharedFile), { recursive: true }); fs.writeFileSync(sharedFile, sharedBytes); return;
+    }
+    if (!fs.existsSync(sharedFile) || fs.readFileSync(sharedFile, 'utf8') !== sharedBytes) throw new Error('Shared Help manifest is stale or missing; run node scripts/build-explorer.cjs --write-help-manifest and review the generated bytes.');
+    const common = { absWorkingDir: root, bundle: true, metafile: true, sourcemap: false, legalComments: 'none', logLevel: 'warning', charset: 'utf8',
+        supported: JAVASCRIPT_SUPPORTED,
+        plugins: [] };
+    const appearanceAssets = {};
+    for (const [name, source, inputs] of [
+        ['appearanceStyle', 'src/appearance.css', ['src/appearance.css', '../ui/src/workbench/palette.css', '../ui/src/density.css']],
+        ['workbenchStyle', '../ui/src/workbench/shell.css', ['../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css', '../ui/src/density.css']],
+    ]) {
+        const style = await esbuild.build({ ...common, entryPoints: [source], write: false });
+        checkInputs(name, style.metafile, inputs);
+        appearanceAssets[name] = checkedEditorAsset(style.outputFiles[0].text, false);
+    }
+    if (read('src/errorCatalog.d.ts').replaceAll('\r\n', '\n') !== errorCatalogDeclaration()) {
+        throw new Error('Shared error catalog declaration is stale. Run build-explorer.cjs --write-error-catalog-declaration.');
+    }
+    const errorSource = '../ui/src/errorCatalog.ts';
+    const errors = await esbuild.build({
+        ...common, entryPoints: [errorSource], outfile: 'out/errorCatalog.js', write: false,
+        platform: 'node', format: 'cjs', target: 'node20', banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' },
+    });
+    checkInputs('Error catalog', errors.metafile, [errorSource, '../ui/src/errorMessages.ts', '../ui/src/additionalErrorMessages.ts']);
+    fs.writeFileSync(path.join(root, 'out/errorCatalog.js'), errors.outputFiles[0].contents);
+    const appearanceSource = '../ui/src/appearance.ts';
+    const appearance = await esbuild.build({
+        ...common, entryPoints: [appearanceSource], write: false, format: 'iife', globalName: 'AirkAppearance',
+        platform: 'browser', target: 'es2022',
+    });
+    checkInputs('Appearance runtime', appearance.metafile, [appearanceSource]);
+    appearanceAssets.appearanceScript = checkedEditorAsset(appearance.outputFiles[0].text, false);
+    const { appearanceTitleBar } = runInNewContext(appearanceAssets.appearanceScript + '\nAirkAppearance;');
+    const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+    function titleElement(tag, attributes, ...children) {
+        const attrs = Object.entries(attributes ?? {}).map(([key, value]) =>
+            typeof value === 'boolean' ? value ? ' ' + key : '' : ' ' + key + '="' + escapeText(value) + '"').join('');
+        return '<' + tag + attrs + '>' + (tag === 'input' ? '' : children.join('') + '</' + tag + '>');
+    }
+    appearanceAssets.appearanceTitles = Object.fromEntries(['AIRK Workbench', 'AIRK Management', 'AIRK Help']
+        .map(title => [title, Object.fromEntries(['dark', 'light'].map(mode =>
+            [mode, appearanceTitleBar(titleElement, title, mode)]))]));
+    fs.writeFileSync(path.join(root, 'out/appearanceAssets.js'),
+        `// SPDX-License-Identifier: Apache-2.0\nmodule.exports = ${JSON.stringify(appearanceAssets)};\n`);
+    const instructions = await esbuild.build({ ...common, entryPoints: ['../ui/src/workbench/instructions.ts'], outfile: 'out/workbench/releaseInstructions.js',
+        format: 'cjs', platform: 'node', target: 'node20', banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
+    checkInputs('Release instructions', instructions.metafile, EDITOR_INPUTS.instructions);
+    const projection = await esbuild.build({ ...common, entryPoints: ['src/editorWebview/searchProjection.ts'], outfile: 'out/workbench/searchProjection.js',
+        format: 'cjs', platform: 'node', target: 'node20', banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
+    checkInputs('Editor search projection', projection.metafile, EDITOR_INPUTS.projection);
+    const editor = await esbuild.build({ ...common, entryPoints: ['src/editorWebview/editorShell.tsx'],
+        alias: { preact: path.join(root, 'node_modules/preact') }, write: false, outdir: 'out',
+        format: 'iife', globalName: 'EditorWorkbench', platform: 'browser', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact',
+        banner: { js: preactBanner() } });
+    checkInputs('Editor browser', editor.metafile, EDITOR_INPUTS.browser);
+    const asset = extension => checkedEditorAsset(editor.outputFiles.find(file => file.path.endsWith(extension)).text, extension === '.js');
+    const editorHost = await esbuild.build({ ...common, entryPoints: ['src/workbench/webview.ts'], outfile: 'out/workbench/webview.js',
+        platform: 'node', format: 'cjs', target: 'node20', external: ['./releaseInstructions', '../appearanceView'],
+        define: { EDITOR_SCRIPT: JSON.stringify(asset('.js')), EDITOR_STYLE: JSON.stringify(asset('.css')) },
+        banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
+    checkInputs('Editor host HTML', editorHost.metafile, EDITOR_INPUTS.host);
+
+    const management = await esbuild.build({ ...common, entryPoints: ['src/editorWebview/management.tsx'],
+        alias: { preact: path.join(root, 'node_modules/preact') }, write: false, outdir: 'out',
+        format: 'iife', globalName: 'EditorManagement', platform: 'browser', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact',
+        banner: { js: preactBanner() } });
+    checkInputs('Editor Management browser', management.metafile, [
+        '../admin/src/AgentProfiles.tsx',
+        '../admin/src/projectSpace.ts',
+        '../admin/src/WorkbenchPresentation.ts',
+        '../admin/src/CatalogObservation.tsx',
+        '../admin/src/CatalogProjectSettings.tsx',
+        '../admin/src/WorkbenchExportControls.tsx',
+        '../admin/src/activity.tsx',
+        '../admin/src/activityRequests.ts',
+        '../admin/src/agents.tsx',
+        '../admin/src/api.ts',
+        '../admin/src/browserRoutes.ts',
+        '../admin/src/catalogRequests.ts',
+        '../admin/src/concurrencyNote.tsx',
+        '../admin/src/dataRootDefault.ts',
+        '../admin/src/envelope.ts',
+        '../admin/src/evidenceExports.ts',
+        '../admin/src/folderPicker.tsx',
+        '../admin/src/generatedActions.ts',
+        '../admin/src/helpText.tsx',
+        '../admin/src/indexLibrary.tsx',
+        '../admin/src/indexStatus.ts',
+        '../admin/src/jobsAndLogs.tsx',
+        '../admin/src/localScoring.tsx',
+        '../admin/src/logs.tsx',
+        '../admin/src/operations.ts',
+        '../admin/src/pageVisibility.ts',
+        '../admin/src/pilotPane.tsx',
+        '../admin/src/preparedMutations.ts',
+        '../admin/src/progress.tsx',
+        '../admin/src/recordSettings.tsx',
+        '../admin/src/render.tsx',
+        '../admin/src/scopeConcurrency.ts',
+        '../admin/src/service.tsx',
+        '../admin/src/session.ts',
+        '../admin/src/settings.tsx',
+        '../admin/src/settingsWorkspace.ts',
+        '../admin/src/usage.tsx',
+        '../admin/src/verificationPlan.tsx',
+        '../admin/src/workspaceDefaults.tsx',
+        '../ui/src/additionalErrorMessages.ts',
+        '../ui/src/browserPilot.ts',
+        '../ui/src/errorCatalog.ts',
+        '../ui/src/errorMessages.ts',
+        '../ui/src/nameResolver.ts',
+        '../ui/src/navigation.ts',
+        '../ui/src/nativeSessionLifetime.ts',
+        '../ui/src/pilotContract.ts',
+        '../ui/src/pilotPresentation.ts',
+        '../ui/src/pilotProjection.ts',
+        '../ui/src/presentation.ts',
+        '../ui/src/resultPresenter.ts',
+        '../ui/src/usagePresentation.ts',
+        '../ui/src/workbench/disposition.ts',
+        '../ui/src/workbench/runActivity.ts',
+        '../ui/src/workbench/search.ts',
+        'src/adminUiContract.ts',
+        'src/editorWebview/management.tsx',
+        'src/editorWebview/managementPort.ts',
+        'src/explorerStatus.ts',
+        'src/indexingCatalog.ts',
+        'src/management/serviceRequestPage.ts',
+        'src/publications.ts',
+        'src/savedSourceObservation.ts',
+        'src/scoringPresentation.ts',
+        'src/serviceLifecycle.ts',
+        'src/uiPilotContract.ts',
+        /^node_modules\/preact\//,
+    ]);
+    const managementStyle = await esbuild.build({ ...common, entryPoints: ['../admin/src/management.css'], write: false });
+    checkInputs('Management stylesheet', managementStyle.metafile, ['../admin/src/management.css']);
+    const managementHost = await esbuild.build({ ...common, entryPoints: ['src/management/webview.ts'], outfile: 'out/management/webview.js',
+        platform: 'node', format: 'cjs', target: 'node20',
+        external: ['../appearanceView', './contracts'],
+        define: {
+            MANAGEMENT_PAGE_SCRIPT: JSON.stringify(checkedEditorAsset(management.outputFiles[0].text, true)),
+            MANAGEMENT_PAGE_STYLE: JSON.stringify(checkedEditorAsset(managementStyle.outputFiles[0].text, false)),
+        },
+        banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
+    checkInputs('Editor Management host HTML', managementHost.metafile, ['src/management/webview.ts']);
+    const helpCss = await esbuild.build({ ...common, entryPoints: ['../admin/src/help.css'], write: false });
+    checkInputs('Help stylesheet', helpCss.metafile, ['../admin/src/help.css', '../ui/src/density.css']);
+    const releaseHelp = await esbuild.build({
+        ...common, alias: { preact: path.join(root, 'node_modules/preact') },
+        entryPoints: ['src/editorWebview/releaseHelp.tsx'], outfile: 'out/workbenchHelpWebview.js',
+        define: { AIRK_HELP_STYLE: JSON.stringify(checkedEditorAsset(helpCss.outputFiles[0].text, false)) },
+        format: 'iife', platform: 'browser', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact', banner: { js: preactBanner() },
+    });
+    checkInputs('Workbench Help', releaseHelp.metafile, ['src/editorWebview/releaseHelp.tsx', ...HELP_INPUTS, /^node_modules\/preact\//]);
+    const resultPanel = await esbuild.build({
+        ...common, alias: { preact: path.join(root, 'node_modules/preact') },
+        entryPoints: ['src/editorWebview/resultPanel.tsx'], outfile: 'out/resultPanelWebview.js',
+        format: 'iife', platform: 'browser', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact',
+        banner: { js: preactBanner() },
+    });
+    checkInputs('Result panel', resultPanel.metafile, [
+        'src/editorWebview/resultPanel.tsx', 'src/management/impact/resultData.ts', 'src/savedSourceObservation.ts', '../ui/src/presentation.ts', '../ui/src/resultPresenter.ts',
+        '../ui/src/errorCatalog.ts', '../ui/src/errorMessages.ts', '../ui/src/additionalErrorMessages.ts',
+        '../ui/src/workbench/recipes.ts', '../ui/src/workbench/search.ts', '../ui/src/workbench/shell.ts',
+        '../ui/src/appearance.ts', /^node_modules\/preact\//,
+    ]);
+    // This process must survive removal of the extension: bundle the hook alone.
+    // It removes only editor-owned storage and imports Node built-ins only (plan §8.5).
+    const uninstall = await esbuild.build({
+        absWorkingDir: root, bundle: true, metafile: true, sourcemap: false, legalComments: 'none', logLevel: 'warning',
+        entryPoints: ['src/uninstallHook.ts'], outfile: 'out/uninstallHook.js', format: 'cjs', platform: 'node', target: 'node20', mainFields: ['module', 'main'],
+        banner: { js: `/*! AIRK uninstall hook ${catalog.extensionVersion}: removes editor-owned storage only. No third-party code. */` },
+    });
+    checkInputs('Uninstall', uninstall.metafile, ['src/uninstallHook.ts']);
+    fs.writeFileSync(path.join(root, 'out/help-manifest.json'), sharedBytes);
+}
+
+module.exports = { helpCatalog, engineGuides, nativeHelpContent, sharedHelpManifest, JAVASCRIPT_SUPPORTED,
+    checkInputs, checkedEditorAsset, EDITOR_INPUTS, HELP_INPUTS, errorCatalogDeclaration };
+if (require.main === module && process.argv.includes('--write-error-catalog-declaration')) {
+    fs.writeFileSync(path.join(root, 'src/errorCatalog.d.ts'), errorCatalogDeclaration());
+} else if (require.main === module) {
     build().catch(error => { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; });
 }

@@ -571,7 +571,7 @@ impl AdapterRegistry {
                             | "assembly-x86-intel"
                             | "assembly-aarch64"
                     ) {
-                        "specialist-gpu-facts/1"
+                        "shader-and-kernel-facts/1"
                     } else if matches!(id, "dart" | "scala" | "elixir" | "objc" | "objcpp") {
                         "general-facts/1"
                     } else if matches!(id, "php" | "ruby" | "sql" | "sql-postgresql" | "sql-mysql")
@@ -581,7 +581,8 @@ impl AdapterRegistry {
                         "native-facts/7"
                     }
                     .to_owned()
-                        + "/sizing-1/detail-2",
+                        // detail-3: Agent Lean also retains exception handlers.
+                        + "/sizing-1/detail-3",
                     language: id.into(),
                     dialect: match id {
                         "sql-postgresql" => Some("postgresql".into()),
@@ -717,6 +718,10 @@ impl AdapterRegistry {
         profile: &ExtractionProfile,
     ) -> anyhow::Result<()> {
         profile.identity()?;
+        if profile.contract_version == airk_core::retention::PROFILE_CONTRACT {
+            crate::retention::producer_profile(path, profile)?;
+            return Ok(());
+        }
         airk_core::extraction::IndexDetail::from_profile(profile)?;
         let mut checked = profile.clone();
         checked.options.remove("index_detail");
@@ -740,6 +745,16 @@ impl AdapterRegistry {
             "unsupported effective extraction profile"
         );
         Ok(())
+    }
+    /// Pure metadata qualification against the complete supported effective producer.
+    /// Unknown historical grammar/options remain unknown; no source inputs execute.
+    pub fn effective_capabilities(
+        &self,
+        path: &str,
+        profile: &ExtractionProfile,
+    ) -> Option<&AdapterCapabilities> {
+        self.validate_effective_profile(path, profile).ok()?;
+        Some(&self.get(&profile.adapter_id)?.capabilities)
     }
     pub fn descriptors(&self) -> impl Iterator<Item = &AdapterDescriptor> {
         self.entries.values()
@@ -1193,6 +1208,85 @@ mod tests {
             registry
                 .select_with_prefix("a.unknown", b"#!example\n")
                 .is_err()
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod effective_capability_report_tests {
+    use super::*;
+    #[test]
+    fn metadata_support_requires_complete_producer_without_source_io() -> anyhow::Result<()> {
+        let registry = AdapterRegistry::baseline();
+        let path = "missing/deleted.rs";
+        let base = registry.effective_profile(path, "rust")?;
+        assert!(registry.effective_capabilities(path, &base).is_some());
+        let mut variants = Vec::new();
+        let mut changed = base.clone();
+        changed.grammar_identity = Some("different-supported-history".into());
+        variants.push(changed);
+        let mut changed = base.clone();
+        changed.mapping_version += 1;
+        variants.push(changed);
+        let mut changed = base.clone();
+        changed.chunk_version += 1;
+        variants.push(changed);
+        let mut changed = base.clone();
+        changed.options.insert("unknown_history".into(), "1".into());
+        variants.push(changed);
+        let mut changed = base.clone();
+        changed
+            .configuration_inputs
+            .insert("missing/compiler.json".into(), "ab".repeat(32).parse()?);
+        variants.push(changed);
+        for changed in variants {
+            assert_eq!(changed.adapter_id, base.adapter_id);
+            assert_eq!(changed.adapter_version, base.adapter_version);
+            changed.identity()?;
+            assert!(registry.effective_capabilities(path, &changed).is_none());
+        }
+        // Historical detail is a retention observation, not a producer change.
+        let mut retained = base.clone();
+        retained
+            .options
+            .insert("index_detail".into(), "agent_lean".into());
+        assert_eq!(
+            registry.effective_capabilities(path, &retained),
+            registry.effective_capabilities(path, &base)
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod selected_effective_capability_report_tests {
+    use super::*;
+    #[test]
+    fn metadata_support_requires_complete_known_producer_and_never_opens_source()
+    -> anyhow::Result<()> {
+        let registry = AdapterRegistry::baseline();
+        let path = "missing/deleted.rs";
+        let base = registry.effective_profile(path, "rust")?;
+        assert!(registry.effective_capabilities(path, &base).is_some());
+        let mut changed = base.clone();
+        changed.mapping_version += 1;
+        assert!(registry.effective_capabilities(path, &changed).is_none());
+        changed = base.clone();
+        changed.grammar_identity = Some("different-observed-grammar".into());
+        assert!(registry.effective_capabilities(path, &changed).is_none());
+        let crate::retention::Selection::Qualified { retained, .. } =
+            crate::retention::select_profile(
+                path,
+                &base,
+                airk_core::retention::RetainedProfile::Rich,
+            )?
+        else {
+            anyhow::bail!("current Rust not qualified");
+        };
+        assert_eq!(
+            registry.effective_capabilities(path, &retained),
+            registry.effective_capabilities(path, &base)
         );
         Ok(())
     }

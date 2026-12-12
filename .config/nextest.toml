@@ -4,13 +4,19 @@ test-threads = 4
 retries = 0
 fail-fast = false
 # Long workload/measurement campaigns remain available with --ignore-default-filter.
-default-filter = 'not (test(two_hundred_current_edits_reach_object_and_database_plateau) | test(compact_measurements_compare_small_reads_from_large_catalog) | test(manual_backlog_larger_than_one_page_advances_without_unprotected_deletion) | test(measure_small_and_larger_sparse_catalog_edits))'
+# The uncalled sparse-catalog prototype and its campaign retired in R2 (69677a29).
+default-filter = 'not (test(two_hundred_current_edits_reach_object_and_database_plateau) | test(compact_measurements_compare_small_reads_from_large_catalog) | test(manual_backlog_larger_than_one_page_advances_without_unprotected_deletion))'
 slow-timeout = { period = "120s", terminate-after = 30 }
 
 [profile.ci.junit]
 path = "junit.xml"
 store-success-output = false
 store-failure-output = false
+
+# This fixture measures a bounded real inference request, so it needs the test host to itself.
+[[profile.ci.overrides]]
+filter = 'package(airk-cli) & binary(i4_fixture) & test(=isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit)'
+threads-required = "num-test-threads"
 
 [test-groups.storage-heavy]
 max-threads = 2
@@ -20,7 +26,7 @@ filter = 'package(airk-process)'
 slow-timeout = { period = "10s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
-filter = 'test(manager_command_deadline_covers_blocked_stdin_and_output_is_not_silently_truncated) | test(legacy_review_never_executes_the_selected_old_binary_or_creates_project_state) | test(distributed_cli_indexes_pdf_in_its_worker_and_preserves_source_locations) | test(guardian_keeps_direct_pipes_and_drains_after_worker_death) | test(graceful_pool_stop_closes_an_explicitly_held_idle_model_session)'
+filter = 'test(manager_command_deadline_covers_blocked_stdin_and_output_is_not_silently_truncated) | test(legacy_review_never_executes_the_selected_old_binary_or_creates_project_state) | test(distributed_cli_indexes_pdf_in_its_worker_and_preserves_source_locations) | test(guardian_keeps_direct_pipes_and_drains_after_worker_death)'
 slow-timeout = { period = "60s", terminate-after = 1 }
 
 [[profile.ci.overrides]]
@@ -38,6 +44,13 @@ test-group = "storage-heavy"
 # Their internal concurrency remains tested; unrelated library cases stay parallel.
 [test-groups.native-service]
 max-threads = 1
+
+# Linux CLI integration cases start independent native fixtures with short
+# wire deadlines. Use the same slot across those binaries to bound host load.
+[[profile.ci.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(airk-cli) & kind(test)'
+test-group = "native-service"
 
 [[profile.ci.overrides]]
 filter = 'package(airk-cli) & (binary(native_read_retry) | binary(legacy_native) | binary(pdf_worker) | binary(unix_guardian) | binary(native_worker_storage))'

@@ -65,14 +65,17 @@ pub(crate) fn problem(error: &anyhow::Error) -> SourceProblem {
 }
 
 fn same_spelling(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
     #[cfg(windows)]
-    if let (Some(a), Some(b)) = (a.to_str(), b.to_str()) {
-        return a.strip_prefix(r"\\?\").unwrap_or(a) == b.strip_prefix(r"\\?\").unwrap_or(b);
+    {
+        a == b
+            || a.to_str().zip(b.to_str()).is_some_and(|(a, b)| {
+                a.strip_prefix(r"\\?\").unwrap_or(a) == b.strip_prefix(r"\\?\").unwrap_or(b)
+            })
     }
-    false
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
 }
 
 /// Resolve availability for a saved binding. An unavailable path is never a
@@ -261,5 +264,4 @@ pub fn validate_planned(project: &ProjectRegistration) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "service_source_availability_tests.rs"]
 mod tests;

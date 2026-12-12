@@ -1,0 +1,235 @@
+# Installer wrapper contract
+
+The native setup role owns I4 operations, ownership, placement admission, recovery and readiness. Wrappers retain the same canonical operation and verified external setup image across prepare, placement and completion. They do not infer successful installation from file placement.
+
+## Headless and failure boundary
+
+All public wrappers accept exact `--silent`. This means no prompts or stdin reads; there is no certificate trust to consent to (local trust plan C: loopback is plain HTTP, and the Windows `/TRUST` switch, the shell wrappers' trust prompt and the operation's `trust` option are gone; setup only retires an HTTPS build's owned CA on upgrade). A required user-consent operation refuses with an actionable nonzero result. Existing platform silent aliases remain accepted. A failed post-placement setup or PATH update returns nonzero, even when the platform installer has placed files successfully. Windows reserves exit 11 for this finalization failure.
+
+Before native execution, wrappers create a fresh private persistent recovery directory outside installer temporary storage. The verified setup image, operation request and native diagnostic paths survive failure. An existing folder is never adopted or recursively deleted. Canonical I4 JSON uses UTF-8 without BOM, compact field order and one trailing LF; ordinary Unicode remains literal. Native Core remains the schema owner.
+
+Windows uses Inno Setup GetCustomSetupExitCode for sticky post-install failure; PrepareToInstall failures retain its native nonzero exit. See the [official event contract](https://jrsoftware.org/ishelp/topic_scriptevents.htm) and [silent flags](https://jrsoftware.org/ishelp/topic_setupcmdline.htm). Wrapper fixtures exercise compiled Inno events with inert payloads and isolated AppIds; they do not qualify native installed journeys.
+
+After native completion and the PATH update, Windows invokes the native `--seal-inno` mode with the retained original operation request. Core's `airk-inno-handoff/1` binds the current I4 identities and both uninstaller EXE and DAT bytes; an EXE signature alone does not bind the compiled Pascal script. A seal failure is a finalization failure with exit 11. Inno 6.7.1 saves and closes its uninstall log before `ssPostInstall`; the compiled inert wrapper test compares both files at that event, `ssDone` and process exit. The native helper owns receipt validation and serialization; Pascal does not mirror its schema.
+
+## Portable packages
+
+Windows and macOS use portable ZIPs. Linux uses a tar.gz. The archive's
+`runtime/` contains the canonical C7 files, including the service executable
+with both embedded models. The root manual shows
+`airk service setup --portable --program <absolute archive root>`,
+on-demand startup, replacement, removal and optional VS Code extension
+installation. The portable manifest binds the archive files, including the
+exact release VSIX. The I4 payload inventory binds that manifest and every
+placed file. The release candidate manifest binds both receipts. The CLI
+verifies the C7 images, signatures and payload inventory through native I4. The default
+portable setup leaves PATH, login startup and certificate trust alone.
+
+The C7 and I4 inventories cover the service and the model publishers’ notices.
+Each package carries one copy of each model within the service executable.
+On macOS the app signature covers that executable. Windows Authenticode covers
+the service, client, uninstaller and installer.
+The catalogs pin the embedded model inputs by length and SHA-256.
+
+A new portable setup operation accepts `--skip-path-alias-check` to record
+an explicit CLI alias probe opt-out in the native setup receipt. This includes
+upgrading an existing portable installation. Portable setup
+already omits installed alias selection by default. The flag applies only to
+the original operation and cannot be supplied with `--resume`. All existing
+payload, location, upgrade, and recovery checks still apply.
+
+From 1.9.0, portable recovery is `airk service setup --resume <absolute retained operation-request.json> --portable`. It uses the original request, roots and ownership; users must not edit its JSON, add location overrides, use a PID as authority or replay private native roles. Recovery preserves the original receipt on an unknown outcome. Native NTFS admission refuses extra alternate streams; wrappers do not implicitly strip streams or unblock files.
+
+All wrappers require both empty native location-problem and blocker lists before preparation/placement. Headless macOS explicitly skips login startup; the service starts once, and startup after a later login remains an explicit supported/manual action. Fresh Windows and Linux installs keep their user-level login startup defaults without requesting OS consent. Optional native startup support is not inferred from a placed app bundle.
+
+## Workbench installation boundary
+
+Windows Setup returns `predecessor_uninstall_required` for a live Inno schema-1 installation in both wizard and silent modes. Uninstall the earlier AIRK through Windows Settings or its original uninstaller, then run Setup again.
+
+After a verified schema-1 uninstall settles, Setup can reset its remaining owned roots. The wizard discloses the version and cleanup scope and waits for the acknowledgement checkbox. Silent setup requires exactly `/ACKNOWLEDGE-RESET=1` and returns `predecessor_acknowledgement_required` without consent. The wrapper passes the disclosed record digest to the native retirement mode before acquiring the placement lease and rechecks the uninstall registration before placement. Unknown or malformed ownership records require the original uninstaller or support.
+
+This reset applies only to schema-1 Inno predecessors. The original request and recovery path remain authoritative until removal settles.
+
+Both Windows installer modes use the native plan to select upgrade, repair
+or fresh install. A verified current-format Inno installation upgrades in
+place when the candidate is newer. Running the same release repairs the
+installation in place. Native setup refuses a downgrade, incompatible saved
+state or placement at different locations. Inno checks that its uninstall
+registration points to the reviewed program folder.
+
+Upgrade and repair keep the existing program location, data, state, cache,
+logs and user integration settings. Setup drains the service under the
+replacement notice, verifies the placed pair, and retires matching
+predecessor-only files and any resulting empty directories the new payload
+does not use. It then starts the service again. Run
+`/VERYSILENT` without `/ACKNOWLEDGE-RESET` for a headless upgrade that keeps the
+indexes. The GUI shows the same plan on its review page.
+
+Fresh setup can reuse the original program location after a settled
+current-format Inno uninstall. Native setup clears a verified original
+handoff and empty directories identified by the original verified inventory,
+without reset consent. Foreign content or missing custody blocks reuse, and
+both installer modes lead with the location or custody problem.
+Original private setup receipts remain in the state root. The original
+uninstall registration must clear before placement.
+
+Windows uninstall offers **Keep my indexes and settings (recommended)** and
+**Remove everything**. Silent uninstall keeps local data by default. Pass
+both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1` to delete it. Either flag alone
+refuses before native removal or changes to PATH or tracked program files.
+The exact admitted recovery request carries its original deletion scope.
+
+Setup publishes a fresh install ID. Setup started after a purge uses an empty
+catalog. After a keep-data uninstall, Windows Setup and portable setup can
+reuse the selected kept data, state, cache and logs roots. Native setup
+validates the removal receipt, existing native formats and root identities
+before using the stored catalog and index publications without reindexing.
+Choose the original data, state, cache and logs locations to reuse them.
+Choose separate locations to start fresh and preserve the old folders.
+Native setup archives the settled removal under the install pointer's
+`setup-history` directory, with the original paths. A live installation of
+the other kind must be uninstalled before setup can proceed.
+[Native setup contract](../crates/airk-service/src/setup_role/CONTRACT.md) · [Workbench install inventory](../docs/campaigns/workbench-v2/install-clean-break.md)
+
+## Original-operation wrapper recovery
+
+Standalone Linux and macOS wrappers accept `--resume <absolute original operation-request.json>` with no location, acknowledgement or setup-option overrides. Inno accepts `/AIRKOPERATION=<absolute original operation-request.json>` for installation or its original uninstaller for removal. The exact original installer payload must match the retained inventory. Core remains the only I4 decoder: the native setup owner authenticates original custody, admitted time, roots, receipt and exact inventory/image, then projects bounded UTF-8 scalar values through `--recovery-field`. Shells consume scalars as quoted data; Inno reads fixed native-written `recovery-<field>.txt` files only after successful helper exit. No wrapper edits or reserializes the request, extends its TTL or grants authority from a PID.
+
+Native `placement-required` and `completion-required` are independent: unfinished placement resumes prepare/placement/completion; a durably placed and reverified candidate with unfinished native work skips replacement and resumes only completion; a successful native operation skips native replay and finishes only the owned PATH link or Windows PATH and EXE/DAT seal. An unfinished original trust request requiring consent refuses unattended recovery and directs the user to interactive recovery. Unix wrappers also resume original `airk` removal requests through `completion-required` and the same native removal owner; there is no separate OS tracked-file cleanup there.
+
+Windows removal resumes the exact original uninstaller and matching DAT with `/AIRKOPERATION=... /AIRKRECOVERYIMAGE=...`. The retained image must match the wrapper's pinned executable digest; native admission independently verifies original custody. A native-reconciled closed successful removal skips native replay but still performs owned PATH and Inno tracked-file/registry cleanup. Before Inno starts its tracked cleanup, it calls the retained native runtime
+to remove the exact original payload, empty payload directories and handoff.
+Any native cleanup failure aborts the outer uninstall before Inno can signal
+success. The original uninstaller EXE and DAT and any verified same-base `.msg`
+remain under Inno's custody until it removes its tracked files and registration.
+Partial failure retains the original request, full native recovery runtime, uninstaller files and wrapper diagnostic. Fresh removal uses the existing native admission path; neither recovery projection nor a file name alone authorizes removal.
+
+
+A native-owned producer lease spans preparation, file placement, native completion and outer wrapper cleanup. Unix wrappers use `--wrapper-lease-script <absolute current script>` to re-execute the verified wrapper with the exact original request, forwarding `--wrapper-silent` when needed. An inherited descriptor is accepted only through native exact-file/actual-lock proof (`wrapper-lease-held`), never an environment boolean; copying descendants retain it until their actual exit. Windows receives a native duplicated mutex handle for the protected current-user Global kernel object, not a caller PID or handwritten ACL. Inno acquires it with WaitForSingleObject(0), retains it through PATH/seal or tracked uninstaller cleanup and releases/closes it on deinitialization. Native validates the actual launching process ancestry/birth before transfer. Concurrent producers refuse rather than copying over each other; process death does not manufacture successful setup.
+
+Unix original-operation recovery preserves the native UTF-8 scalar for all five roots byte-for-byte, including trailing LF. Shell capture appends a fixed suffix only after native success, removes exactly that suffix and assigns through an explicit five-name POSIX case; it performs no JSON parsing or eval. A native nonzero status, even after partial stdout, propagates before any root assignment. Empty transport values are preserved by capture and remain subject to the native path contract.
+
+## Local candidate reuse of a tested runtime
+
+The local Windows installer driver accepts either its existing explicit
+`--force-build` path or `--runtime-dir` with `--admin-inventory`. The consume path
+uses the canonical complete C7 runtime validator and exact current checkout,
+platform/version, embedded model smoke and Rust-bound Admin closure. Missing metadata or
+proof is refused; no metadata is synthesized and no Cargo/npm command runs.
+The complete verified pair is copied into fresh owned signing input. Its original
+images and metadata hashes are recorded in the local receipt's additive
+`input_runtime` field. Original and copied inputs are revalidated after packaging.
+The signed copies retain their original build profile and pass the same native
+import/model/metadata sealing owner before the ordinary layout and two-pass
+signed uninstaller/outer-installer path. Source, static/Admin and payload drift
+continue refusing success. Local provenance never satisfies hosted publication
+admission. Compiler identity and installed-product qualification retain their
+separate requirements; reuse grants neither.
+
+## Windows fixture launcher
+
+`scripts/check-windows-installer-wrapper.py` confines its compiled installer
+fixtures to disposable scenario roots. It starts setup and uninstall with
+silent switches on a private desktop and attaches the suspended process to a
+kill-on-close job before it can run. The job restricts USER handles, system
+parameters, global atoms, desktop changes and ExitWindows.
+
+## Windows compiler admission
+
+Local and hosted packaging use the explicit compiler path produced by the
+[data-only Inno Setup provisioner](../scripts/inno-setup/README.md). It pins the
+signed 6.7.1 release asset, detached signature and exact extracted roster. The
+Windows packager rechecks the Authenticode signer, the 118 application files
+and the 17 detached component signatures at prepare, build and record.
+The `airk-standalone-installer/1` receipt's Windows `compiler` evidence is
+`airk-inno-compiler/1` for source version 1.8.213 and later. The installer
+version comes from the verified native pair. The compiler evidence binds the asset,
+asset signature, ISCC and roster digests and the Authenticode thumbprint. The
+raw PE version resources are diagnostic strings. Historical versions retain
+the earlier receipt interpretation.
+
+## Current macOS I4 journey driver
+
+`scripts/check-current-macos-install.py` consumes independently approved genuine
+source/signed matched pairs and notarized DMGs through the existing artifact
+owners. It exercises the actual current silent wrapper, native I4 discovery and
+setup receipts, original-operation reconciliation, service image/user/lifecycle
+observations and keep-data removal. Admission refuses occupied or unknown
+account state and unexpected predecessors; it supplies no reset acknowledgement,
+login consent or alternate identity. The process census matches executable
+basenames after parsing PID/UID/path and scopes blockers to the effective UID,
+matching native Mac `PROC_UID_ONLY`; other-user rows are preserved observations,
+not cleanup authority. Kernel events and reads check the same original deadline
+before and after observation. Only `ESRCH` during exit observation may be resolved
+by one same-PID absence read inside that deadline; other errors remain unknown.
+An interrupted or refused operation retains requests, mounts and diagnostics;
+there is no automatic cleanup/replay and no receipt-only inference of process
+exit. A genuine older complete input set is required for an upgrade claim.
+Successful original-operation wrapper reconciliation is separately labeled and
+does not establish interrupted-recovery acceptance. Mock/pure driver tests do
+not qualify a Mac artifact, installed service, model or platform outcome.
+
+
+## Research attribution legal closure
+
+From source version 1.8.207, the maintained license-notices producer also stages
+its pinned research attribution and verbatim publisher rights texts (including
+the original TechQA CDLA-Permissive-1.0 license PDF), plus the
+unchanged historical QASPER/36-paper/Requests training companions. Native C7
+packaging requires their exact bytes under `notices/research/` and
+`notices/models/`; a resealed outer inventory cannot authorize missing or changed
+legal text. Historical version fixtures retain their original legal roster.
+
+Windows staging copies that verified notice tree into
+`notices/dependencies/`, includes every file in the existing payload inventory,
+and the Inno recursive notice rule places the same bytes. No raw datasets,
+training examples or private fixtures enter the notice bundle. Research credits
+are not public-model/training admission, endorsement or model qualification.
+This is legal attribution; filesystem owners/ACLs are unchanged. Changed legal
+payloads require fresh artifact packaging/qualification before delivery.
+
+
+## Optional CLI shortcuts (from 1.9.0)
+
+The canonical CLI remains airk; shortcuts are shell launchers, never a third
+native executable or a renamed/hard-linked CLI image. Installed aliases are
+optional native-owned files outside the static two-image payload. The installer
+offers another safe alias or no alias when PATH already resolves a foreign
+command; airk remains available. Native setup owns alias validation, conflict
+checks, exact target/byte receipts and conservative removal, as defined by its
+setup-role contract. Shell profiles are not edited.
+
+Portable archives contain a package-local rk.cmd (Windows) or executable rk
+(macOS/Linux), forwarding arguments and exit status to the canonical relative
+runtime path. Invoke these as .\rk.cmd or ./rk; they do not install an alias or
+change PATH. Their exact reviewed bytes and modes belong to the outer portable
+manifest, not the unchanged canonical runtime inventory. Verification rejects a
+changed launcher even if outer digest inventories were resealed. Versions before
+1.9.0 retain their original roster. Windows batch forwarding follows cmd.exe
+quoting rules; it is not a shell-independent native executable entry point.
+
+Windows interactive setup offers a shortcut name (default rk) or an empty choice
+for no alias. The native installation probe checks PATH and destination ownership;
+a collision offers the first available numbered name for review. Silent setup
+skips the interactive probe and selects the alias during native Prepare.
+It uses automatic rk, rk1, rk2 selection unless /CLIALIAS=name or /NOCLIALIAS=1
+is supplied; /AUTOCLIALIAS=1 selects that default explicitly. These choices are
+mutually exclusive. Explicit conflicting names fail without replacing foreign
+commands. The native airkctl-aliases.txt note records the chosen name. Inno passes
+the original PATH and choice only during initial prepare; recovery forbids option
+overrides and uses the native operation-bound intent. No alias enters Inno's
+tracked uninstall list: the native receipt owner creates and removes it.
+
+The bare `/SKIPPATHALIASCHECK` parameter applies to new Windows setup
+operations in both interactive and silent mode. Inno binds the explicit
+choice as `options.skip_path_alias_check: true` and sends the canonical
+operation to the existing signed native setup role. The switch skips alias
+selection and preserves any existing shortcut in place. Named selection,
+automatic selection, and `/NOCLIALIAS=1` are separate choices and conflict
+with the switch. `/AIRKOPERATION` recovery reuses the original option. The
+standard plan, acknowledgement, wrapper lease, native transaction, and
+receipt checks still apply.
+
+Windows installer and copy-only completion retire the exact obsolete VS Code
+AIRK wrapper and its user PATH entries. Copy-only setup adds no directory.
+[Shim ownership checks](../crates/airk-service/src/setup_role/CONTRACT.md#obsolete-vs-code-command-on-windows)

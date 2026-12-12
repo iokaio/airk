@@ -1,0 +1,7 @@
+{
+  "question": "find help before choosing a project",
+  "topic": "workbench-open-help",
+  "heading": "Find a guide before setup",
+  "anchor": "find-a-guide-before-setup",
+  "success": "The cited guide opens while no workspace is selected."
+}

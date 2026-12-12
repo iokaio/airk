@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native feature observations and explicitly qualified automatic model profiles.
 //! Inspection is independent of collection state and never opens model assets.
-use crate::model::{MAX_MODEL_BYTES, MAX_TOKENIZER_BYTES, ONNX_RUNTIME, OnnxManifest};
+use crate::model::MiniLmManifest;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -45,7 +45,6 @@ pub fn detect_capabilities() -> ModelCapabilities {
                 "dotprod",
                 std::arch::is_aarch64_feature_detected!("dotprod"),
             ),
-            ("fp16", std::arch::is_aarch64_feature_detected!("fp16")),
             ("i8mm", std::arch::is_aarch64_feature_detected!("i8mm")),
         ] {
             if available {
@@ -68,7 +67,7 @@ pub fn detect_capabilities() -> ModelCapabilities {
             "unavailable_for_architecture"
         },
         cpu_features: features,
-        runtime: ONNX_RUNTIME,
+        runtime: crate::model::minilm_runtime(),
     }
 }
 
@@ -76,7 +75,7 @@ pub fn detect_capabilities() -> ModelCapabilities {
 #[serde(deny_unknown_fields)]
 pub struct ModelAsset {
     pub name: String,
-    pub url: String,
+    pub url: Option<String>,
     pub bytes: u64,
     pub sha256: String,
 }
@@ -96,10 +95,9 @@ pub struct ModelProfile {
     pub precision: String,
     pub runtime: String,
     pub qualification: Qualification,
-    pub manifest: OnnxManifest,
+    pub manifest: MiniLmManifest,
     pub assets: Vec<ModelAsset>,
 }
-
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelCatalog {
@@ -108,85 +106,60 @@ pub struct ModelCatalog {
     pub profiles: Vec<ModelProfile>,
 }
 
+pub const FP16_PROFILE: &str = "minilm-l6-v2-candle-fp16-v1";
+
 impl ModelCatalog {
-    fn validate(&self) -> Result<()> {
+    fn validate_fp16(&self) -> Result<()> {
         ensure!(
-            self.schema == 1
-                && self.profiles.len() == 2
-                && self.default_profile == "minilm-l6-v2-u8-v1",
-            "unsupported model catalog"
+            self.schema == 3 && self.default_profile == FP16_PROFILE && self.profiles.len() == 1,
+            "invalid MiniLM catalog"
         );
-        let mut ids = BTreeSet::new();
-        for profile in &self.profiles {
-            ensure!(
-                ids.insert(&profile.id)
-                    && profile.runtime == ONNX_RUNTIME
-                    && profile.manifest.schema == 2,
-                "invalid INT8 profile"
-            );
-            let approved_hash = match profile.precision.as_str() {
-                "uint8" => "b941bf19f1f1283680f449fa6a7336bb5600bdcd5f84d10ddc5cd72218a0fd21",
-                "int8" => "4278337fd0ff3c68bfb6291042cad8ab363e1d9fbc43dcb499fe91c871902474",
-                _ => anyhow::bail!("FP32 and unknown model precisions are forbidden"),
-            };
-            ensure!(
-                profile.manifest.model_sha256 == approved_hash,
-                "unapproved weight hash"
-            );
-            let export = match (profile.id.as_str(), profile.precision.as_str()) {
-                ("minilm-l6-v2-u8-v1", "uint8") => "model_quint8_avx2.onnx",
-                ("minilm-l6-v2-s8-v1", "int8") => "model_qint8_avx512_vnni.onnx",
-                _ => anyhow::bail!("unsupported INT8 profile"),
-            };
-            ensure!(
-                profile.assets.len() == 3,
-                "model catalog asset inventory differs"
-            );
-            let mut names = BTreeSet::new();
-            for asset in &profile.assets {
-                let (expected, maximum, url) = match asset.name.as_str() {
-                    "model.onnx" => (
-                        &profile.manifest.model_sha256,
-                        MAX_MODEL_BYTES,
-                        format!(
-                            "{}/resolve/{}/onnx/{export}",
-                            profile.manifest.source, profile.manifest.revision
-                        ),
+        let profile = &self.profiles[0];
+        ensure!(
+            profile.id == FP16_PROFILE
+                && profile.precision == "float16"
+                && profile.runtime
+                    == format!(
+                        "{}/{}",
+                        airk_core::embedding::CANDLE_ENGINE_ID,
+                        airk_core::embedding::CANDLE_ENGINE_VERSION
                     ),
-                    "tokenizer.json" => (
-                        &profile.manifest.tokenizer_sha256,
-                        MAX_TOKENIZER_BYTES,
-                        format!(
-                            "{}/resolve/{}/tokenizer.json",
-                            profile.manifest.source, profile.manifest.revision
-                        ),
-                    ),
-                    "LICENSE" => (
-                        &profile.manifest.license_sha256,
-                        262_144,
-                        "https://www.apache.org/licenses/LICENSE-2.0.txt".to_owned(),
-                    ),
-                    _ => anyhow::bail!("unsupported model catalog asset"),
-                };
-                ensure!(
-                    names.insert(&asset.name)
-                        && asset.bytes > 0
-                        && asset.bytes <= maximum
-                        && asset.sha256 == *expected
-                        && asset.sha256.len() == 64
-                        && asset
-                            .sha256
-                            .bytes()
-                            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-                        && asset.url == url
-                        && asset.url.starts_with("https://"),
-                    "invalid model catalog asset binding"
-                );
-            }
+            "invalid MiniLM profile"
+        );
+        let manifest = &profile.manifest;
+        let pins = [
+            (
+                "model.fp16.safetensors",
+                45_441_912,
+                manifest.model_sha256.as_str(),
+            ),
+            ("config.json", 612, manifest.config_sha256.as_str()),
+            (
+                "tokenizer.json",
+                466_247,
+                manifest.tokenizer_sha256.as_str(),
+            ),
+            ("LICENSE", 11_358, manifest.license_sha256.as_str()),
+        ];
+        let mut names = BTreeSet::new();
+        ensure!(
+            profile.assets.len() == pins.len(),
+            "unexpected MiniLM asset count"
+        );
+        for row in &profile.assets {
+            ensure!(
+                names.insert(&row.name)
+                    && row.url.is_none()
+                    && pins.contains(&(row.name.as_str(), row.bytes, row.sha256.as_str())),
+                "invalid MiniLM asset binding"
+            );
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod policy_cases;
 
 #[derive(Debug, Serialize)]
 pub struct ModelSelection {
@@ -202,47 +175,72 @@ pub struct ModelCatalogReport {
     pub capabilities: ModelCapabilities,
     pub catalog: ModelCatalog,
     pub selection: ModelSelection,
-    pub automatic_int8: bool,
 }
 
 fn select_profile(catalog: &ModelCatalog, hardware: &ModelCapabilities) -> Result<ModelSelection> {
-    catalog.validate()?;
-    let (id, reason) = match hardware.architecture {
-        "aarch64" => ("minilm-l6-v2-s8-v1", "arm64_signed_int8"),
-        "x86_64"
-            if hardware
-                .cpu_features
-                .iter()
-                .any(|feature| matches!(*feature, "avxvnni" | "avx512vnni")) =>
-        {
-            ("minilm-l6-v2-s8-v1", "vnni_signed_int8")
-        }
-        "x86_64" => ("minilm-l6-v2-u8-v1", "portable_unsigned_int8"),
-        _ => anyhow::bail!("unsupported INT8 architecture"),
-    };
-    let profile = catalog
-        .profiles
-        .iter()
-        .find(|profile| profile.id == id)
-        .context("INT8 profile missing")?;
+    catalog.validate_fp16()?;
+    ensure!(
+        matches!(hardware.architecture, "aarch64" | "x86_64"),
+        "unsupported MiniLM architecture"
+    );
+    let profile = &catalog.profiles[0];
     let platform = format!("{}-{}", hardware.operating_system, hardware.architecture);
     Ok(ModelSelection {
         profile_id: profile.id.clone(),
-        reason,
+        reason: "shared_fp16_model",
         platform_qualified: profile.qualification.verified_platforms.contains(&platform),
-        // Dynamic activation quantization is sensitive to other rows in a batch.
         // Keep per-text cache keys independent of unrelated inputs on every CPU.
         short_input_batch_size: 1,
     })
 }
 
 /// Only these exact pinned exports can execute; arbitrary/FP32 graphs cannot.
-pub fn approved_manifest(manifest: &OnnxManifest) -> Result<()> {
+pub(crate) fn contains_active_manifest(manifest: &MiniLmManifest) -> Result<bool> {
     let catalog: ModelCatalog = serde_json::from_str(include_str!("model_catalog.json"))?;
-    catalog.validate()?;
+    catalog.validate_fp16()?;
+    Ok(catalog
+        .profiles
+        .iter()
+        .any(|profile| profile.manifest == *manifest))
+}
+
+pub(crate) fn contains_active_asset_references(
+    set: &airk_core::model_objects::ModelObjectSet,
+) -> Result<bool> {
+    use airk_core::model_objects::ModelAssetName;
+    set.validate()?;
+    let catalog: ModelCatalog = serde_json::from_str(include_str!("model_catalog.json"))?;
+    catalog.validate_fp16()?;
+    Ok(catalog.profiles.iter().any(|profile| {
+        [
+            (
+                ModelAssetName::ModelFp16Safetensors,
+                "model.fp16.safetensors",
+            ),
+            (ModelAssetName::ConfigJson, "config.json"),
+            (ModelAssetName::TokenizerJson, "tokenizer.json"),
+            (ModelAssetName::License, "LICENSE"),
+        ]
+        .into_iter()
+        .all(|(name, file)| {
+            let Some(reference) = set.assets.get(&name) else {
+                return false;
+            };
+            profile.assets.iter().any(|asset| {
+                asset.name == file
+                    && reference.sha256.to_string() == asset.sha256
+                    && reference.bytes == asset.bytes
+            })
+        })
+    }))
+}
+
+pub fn approved_manifest(manifest: &MiniLmManifest) -> Result<()> {
+    let catalog: ModelCatalog = serde_json::from_str(include_str!("model_catalog.json"))?;
+    catalog.validate_fp16()?;
     ensure!(
         catalog.profiles.iter().any(|p| p.manifest == *manifest),
-        "semantic_model_upgrade_required: AIRK 1.6 requires its bundled INT8 model"
+        "semantic_model_upgrade_required: AIRK requires its bundled MiniLM model"
     );
     Ok(())
 }
@@ -254,7 +252,7 @@ pub fn selected_profile() -> Result<ModelProfile> {
         .profiles
         .into_iter()
         .find(|p| p.id == report.selection.profile_id)
-        .context("selected INT8 profile missing")
+        .context("selected MiniLM profile missing")
 }
 
 pub fn inspect_catalog() -> Result<ModelCatalogReport> {
@@ -267,7 +265,6 @@ pub fn inspect_catalog() -> Result<ModelCatalogReport> {
         capabilities,
         catalog,
         selection,
-        automatic_int8: true,
     })
 }
 
@@ -276,14 +273,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn selection_covers_non_vnni_vnni_and_arm_without_fp32_fallback() -> Result<()> {
+    fn selection_uses_the_shared_weights_on_each_supported_cpu() -> Result<()> {
         let mut report = inspect_catalog()?;
         for (architecture, features, expected) in [
-            ("x86_64", vec![], "minilm-l6-v2-u8-v1"),
-            ("x86_64", vec!["avx2", "avx512f"], "minilm-l6-v2-u8-v1"),
-            ("x86_64", vec!["avxvnni"], "minilm-l6-v2-s8-v1"),
-            ("x86_64", vec!["avx512vnni"], "minilm-l6-v2-s8-v1"),
-            ("aarch64", vec!["neon"], "minilm-l6-v2-s8-v1"),
+            ("x86_64", vec![], FP16_PROFILE),
+            ("x86_64", vec!["avx2", "avx512f"], FP16_PROFILE),
+            ("x86_64", vec!["avxvnni"], FP16_PROFILE),
+            ("x86_64", vec!["avx512vnni"], FP16_PROFILE),
+            ("aarch64", vec!["neon"], FP16_PROFILE),
         ] {
             report.capabilities.architecture = architecture;
             report.capabilities.cpu_features = features;
@@ -304,10 +301,10 @@ mod tests {
     fn catalog_rejects_corrupt_asset_bindings_and_duplicate_paths() -> Result<()> {
         let mut report = inspect_catalog()?;
         report.catalog.profiles[0].assets[0].sha256 = "00".repeat(32);
-        assert!(report.catalog.validate().is_err());
+        assert!(report.catalog.validate_fp16().is_err());
         let mut report = inspect_catalog()?;
         report.catalog.profiles[0].assets[1] = report.catalog.profiles[0].assets[0].clone();
-        assert!(report.catalog.validate().is_err());
+        assert!(report.catalog.validate_fp16().is_err());
         Ok(())
     }
 }

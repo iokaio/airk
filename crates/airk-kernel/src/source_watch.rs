@@ -21,6 +21,28 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn policy_directory_allows(
+    policy: &airk_core::source_policy::SourcePolicy,
+    root: &Path,
+    path: &Path,
+    qualify: bool,
+) -> Result<bool> {
+    let root_text = root
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("non-UTF-8 watcher root"))?;
+    let relative = path
+        .strip_prefix(root)?
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("non-UTF-8 watcher path"))?
+        .replace('\\', "/");
+    let allowed =
+        airk_ingest::permanent_policy::allows_checked(policy, root_text, &relative, true)?;
+    if allowed && qualify {
+        airk_ingest::permanent_policy::qualify_discovery_directory(policy, root_text, &relative)?;
+    }
+    Ok(allowed)
+}
+
 const MAX_PROJECTS: usize = 1024;
 const MAX_BINDING_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DIRECTORIES: usize = airk_core::service_watch::MAX_WATCH_DIRECTORIES as usize;
@@ -36,6 +58,7 @@ pub fn memory_allowance() -> u64 {
 }
 
 pub struct Binding {
+    pub source_policy: Option<airk_core::source_policy::SourcePolicy>,
     pub registration: ProjectRegistration,
     pub epoch: u64,
     pub configuration_observed: bool,
@@ -52,6 +75,7 @@ impl Binding {
             self.epoch,
             self.configuration_observed,
             &self.additional_roots,
+            &self.source_policy,
         ))?
         .len())
     }
@@ -82,6 +106,7 @@ struct Entry {
     periodic: Instant,
 }
 struct RootTask {
+    policy: Option<airk_core::source_policy::SourcePolicy>,
     project: ProjectBinding,
     index: usize,
     root: PathBuf,
@@ -181,6 +206,14 @@ impl SourceWatcher {
     }
     pub fn install(&mut self, binding: Binding) -> Result<bool> {
         binding.registration.validate()?;
+        if let Some(policy) = &binding.source_policy {
+            policy.validate()?;
+            ensure!(
+                policy.owner_binding == binding.registration.binding
+                    && policy.collection == binding.registration.collection,
+                "watch policy belongs to another native index"
+            );
+        }
         ensure!(binding.additional_roots.len() <= 16, "too many watch roots");
         let mut roots = BTreeSet::new();
         for root in binding.roots() {
@@ -195,7 +228,27 @@ impl SourceWatcher {
         }
         let weight = binding.weight()?;
         let project = binding.registration.binding;
+        let previously_installed = self.entries.contains_key(&project);
         self.remove(project);
+        if !binding.configuration_observed {
+            // Unknown native policy is not a successful empty policy. Do not
+            // construct ignore matchers, traverse sources or admit event work.
+            if previously_installed {
+                self.revoke_watch_backend();
+            }
+            self.observations.insert(
+                project,
+                Observation {
+                    project,
+                    epoch: binding.epoch,
+                    native_roots: 0,
+                    backend: WatchBackend::PeriodicFallback,
+                    failure: Some(WatchFailure::MetadataUnavailable),
+                    traversal: None,
+                },
+            );
+            return Ok(false);
+        }
         if self.entries.len() >= MAX_PROJECTS || self.weight + weight > MAX_BINDING_BYTES {
             self.observations.insert(
                 project,
@@ -230,6 +283,46 @@ impl SourceWatcher {
         self.plan = None;
         self.refresh = now.checked_sub(Duration::from_secs(10)).unwrap_or(now);
         Ok(true)
+    }
+    fn revoke_watch_backend(&mut self) {
+        // A shared directory can have several policy owners. Retire the owned
+        // backend rather than guessing which handles an unknown policy permits.
+        // Remaining qualified bindings replan through the existing bounded loop.
+        drop(self.watcher.take());
+        self.watched.clear();
+        self.plan = None;
+        for _ in 0..256 {
+            if self.receiver.try_recv().is_err() {
+                break;
+            }
+        }
+        self.overflow.store(false, Ordering::Release);
+        self.topology.store(false, Ordering::Release);
+        self.force_rebind = false;
+        let now = Instant::now();
+        for (project, entry) in &mut self.entries {
+            Self::dirty(entry, now);
+            self.observations.insert(
+                *project,
+                Observation {
+                    project: *project,
+                    epoch: entry.binding.epoch,
+                    native_roots: 0,
+                    backend: WatchBackend::PeriodicFallback,
+                    failure: Some(WatchFailure::BackendUnavailable),
+                    traversal: None,
+                },
+            );
+        }
+    }
+    /// Withdraw source authority before native policy changes or requalification.
+    /// Repeated fences for an already absent binding do not disrupt other roots.
+    pub fn fence_policy(&mut self, project: ProjectBinding) {
+        let previously_installed = self.entries.contains_key(&project);
+        self.remove(project);
+        if previously_installed {
+            self.revoke_watch_backend();
+        }
     }
     pub fn remove(&mut self, project: ProjectBinding) {
         if let Some(entry) = self.entries.remove(&project) {
@@ -316,7 +409,20 @@ impl SourceWatcher {
                             &path,
                             Path::new(root),
                             Path::new(&entry.binding.registration.data_root),
-                        )
+                        ) && entry.binding.source_policy.as_ref().is_none_or(|policy| {
+                            path.strip_prefix(root)
+                                .ok()
+                                .and_then(Path::to_str)
+                                .is_some_and(|relative| {
+                                    airk_ingest::permanent_policy::allows_checked(
+                                        policy,
+                                        root,
+                                        &relative.replace('\\', "/"),
+                                        false,
+                                    )
+                                    .unwrap_or(true)
+                                })
+                        })
                     }) {
                         Self::dirty(entry, now);
                         if self.root_index.contains_key(&normalized) {
@@ -347,6 +453,7 @@ impl SourceWatcher {
                     );
                     for (index, root) in entry.binding.roots().enumerate() {
                         tasks.push_back(RootTask {
+                            policy: entry.binding.source_policy.clone(),
                             project: *project,
                             index,
                             root: PathBuf::from(root),
@@ -578,6 +685,35 @@ impl SourceWatcher {
             .filter(|entry| entry.dirty.is_some() || entry.inflight.is_some())
             .count() as u16
     }
+    /// Close native notifications and retain one reconciliation cursor for
+    /// every bound scope. Debounced/queued hints are covered without claiming
+    /// that transient watcher buffers are restorable execution state.
+    pub fn checkpoint_notices(&mut self) -> Result<Vec<Notice>> {
+        ensure!(
+            self.entries.len() <= 1024,
+            "source checkpoint roster exceeds capacity"
+        );
+        self.watcher.take();
+        self.watched.clear();
+        self.plan = None;
+        let mut notices = Vec::with_capacity(self.entries.len());
+        for (project, entry) in &mut self.entries {
+            entry.sequence = entry
+                .sequence
+                .checked_add(1)
+                .filter(|sequence| *sequence <= i64::MAX as u64)
+                .ok_or_else(|| anyhow::anyhow!("source checkpoint sequence exhausted"))?;
+            notices.push(Notice {
+                project: *project,
+                epoch: entry.binding.epoch,
+                sequence: entry.sequence,
+            });
+        }
+        self.entries.clear();
+        self.root_index.clear();
+        self.observations.clear();
+        Ok(notices)
+    }
     pub fn counts(&self) -> (u16, u16) {
         (self.watched.len() as u16, self.entries.len() as u16)
     }
@@ -616,8 +752,34 @@ impl Plan {
                 };
                 let root = task.root.clone();
                 let bytes = root.as_os_str().len();
+                // Root availability is independent of ignore metadata. In
+                // particular, a missing root must not become a metadata failure
+                // merely because constructing its ignore matcher canonicalizes it.
+                if let Err(error) = watch_directory(&root) {
+                    self.failures.get_mut(&task.project).unwrap()[task.index] =
+                        Some(WatchFailure::RootUnavailable);
+                    let traversal = &mut self.usage.entry(task.project).or_default().traversal;
+                    traversal.incomplete_roots.push(task.index as u16);
+                    traversal.push(UnreadableDirectory {
+                        root: task.index as u16,
+                        path: root.to_string_lossy().into_owned(),
+                        reason: directory_failure(&error).into(),
+                    });
+                    continue;
+                }
+                let ignores = match airk_ingest::source_scope::DirectoryIgnore::with_source_policy(
+                    &root,
+                    task.policy.as_ref(),
+                ) {
+                    Ok(ignores) => ignores,
+                    Err(_) => {
+                        self.failures.get_mut(&task.project).unwrap()[task.index] =
+                            Some(WatchFailure::MetadataUnavailable);
+                        continue;
+                    }
+                };
                 self.walk = Some(Walk {
-                    ignores: airk_ingest::source_scope::DirectoryIgnore::new(&root),
+                    ignores,
                     task,
                     pending: vec![(root, 0)],
                     queued_bytes: bytes,
@@ -642,6 +804,16 @@ impl Plan {
                     Some(Ok(entry)) => {
                         self.usage.entry(project).or_default().entries += 1;
                         let path = entry.path();
+                        if let Some(policy) = &walk.task.policy {
+                            match policy_directory_allows(policy, &walk.task.root, &path, false) {
+                                Ok(true) => (),
+                                Ok(false) => continue,
+                                Err(_) => {
+                                    self.fail(WatchFailure::MetadataUnavailable);
+                                    continue;
+                                }
+                            }
+                        }
                         if !relevant(&path, &walk.task.root, &walk.task.data) {
                             continue;
                         }
@@ -695,6 +867,16 @@ impl Plan {
                     }
                 }
             } else if let Some((path, depth)) = walk.pending.pop() {
+                if let Some(policy) = &walk.task.policy {
+                    match policy_directory_allows(policy, &walk.task.root, &path, true) {
+                        Ok(true) => (),
+                        Ok(false) => continue,
+                        Err(_) => {
+                            self.fail(WatchFailure::MetadataUnavailable);
+                            continue;
+                        }
+                    }
+                }
                 walk.queued_bytes = walk.queued_bytes.saturating_sub(path.as_os_str().len());
                 let bytes = path.as_os_str().len();
                 let usage = self.usage.entry(project).or_default();
@@ -713,32 +895,8 @@ impl Plan {
                     self.fail(failure);
                     continue;
                 }
-                let safe = (|| -> Result<()> {
-                    let metadata = fs::symlink_metadata(&path)?;
-                    ensure!(
-                        metadata.is_dir() && !metadata.file_type().is_symlink(),
-                        "redirected watch directory"
-                    );
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::fs::MetadataExt;
-                        ensure!(
-                            metadata.file_attributes() & 0x400 == 0,
-                            "redirected watch directory"
-                        );
-                    }
-                    ensure!(
-                        comparison_path(&path.canonicalize()?) == comparison_path(&path),
-                        "aliased watch directory"
-                    );
-                    Ok(())
-                })();
-                if let Err(error) = safe {
-                    let reason = error
-                        .downcast_ref::<std::io::Error>()
-                        .map(directory_error)
-                        .unwrap_or("redirected");
-                    self.unreadable(path, reason);
+                if let Err(error) = watch_directory(&path) {
+                    self.unreadable(path, directory_failure(&error));
                     continue;
                 }
                 match fs::read_dir(&path) {
@@ -761,6 +919,34 @@ impl Plan {
     }
 }
 
+fn watch_directory(path: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    ensure!(
+        metadata.is_dir() && !metadata.file_type().is_symlink(),
+        "redirected watch directory"
+    );
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        ensure!(
+            metadata.file_attributes() & 0x400 == 0,
+            "redirected watch directory"
+        );
+    }
+    ensure!(
+        comparison_path(&path.canonicalize()?) == comparison_path(path),
+        "aliased watch directory"
+    );
+    Ok(())
+}
+
+fn directory_failure(error: &anyhow::Error) -> &'static str {
+    error
+        .downcast_ref::<std::io::Error>()
+        .map(directory_error)
+        .unwrap_or("redirected")
+}
+
 fn directory_error(error: &std::io::Error) -> &'static str {
     match error.kind() {
         std::io::ErrorKind::NotFound => "not_found",
@@ -770,5 +956,4 @@ fn directory_error(error: &std::io::Error) -> &'static str {
 }
 
 #[cfg(test)]
-#[path = "source_watch_tests.rs"]
 mod tests;

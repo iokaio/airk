@@ -15,6 +15,8 @@ const MAX_ARTIFACT_BYTES: u64 = airk_core::extraction::MAX_PAYLOAD_BYTES as u64;
 type SourceObserver<'a> = &'a mut dyn FnMut(&[u8]) -> Result<()>;
 pub const MAX_CATALOG_BYTES: u64 = airk_core::publication::MAX_INVENTORY_BYTES as u64;
 
+mod legacy_saved;
+
 /// A missing derived source/extraction object. This typed context is attached
 /// only to NotFound reads, never to corrupt, inaccessible or missing model state.
 #[derive(Debug)]
@@ -827,12 +829,17 @@ fn put(
     digest: &str,
     reservation: Option<&crate::quota::Reservation>,
 ) -> Result<()> {
-    ensure!(
-        format!("{:x}", Sha256::digest(bytes)) == digest,
-        "source digest changed before retention"
-    );
+    let _stage = airk_core::stage_timing::scope("blob.put");
+    {
+        let _stage = airk_core::stage_timing::scope("blob.put.hash");
+        ensure!(
+            format!("{:x}", Sha256::digest(bytes)) == digest,
+            "source digest changed before retention"
+        );
+    }
     let path = object_path(base, kind, digest)?;
     if path.exists() {
+        let _stage = airk_core::stage_timing::scope("blob.put.existing");
         read_verified(&path, digest, bytes.len() as u64)?;
         return Ok(());
     }
@@ -850,11 +857,19 @@ fn put(
         .map(crate::quota::Reservation::staging_directory)
         .transpose()?;
     let temporary_parent = staging.as_deref().unwrap_or(&parent).canonicalize()?;
-    let mut file = tempfile::Builder::new()
-        .prefix("building-")
-        .tempfile_in(&temporary_parent)?;
-    file.write_all(bytes)?;
-    file.as_file().sync_all()?;
+    let file = {
+        let _stage = airk_core::stage_timing::scope("blob.put.create_write");
+        let mut file = tempfile::Builder::new()
+            .prefix("building-")
+            .tempfile_in(&temporary_parent)?;
+        file.write_all(bytes)?;
+        file
+    };
+    {
+        let _stage = airk_core::stage_timing::scope("blob.put.sync");
+        file.as_file().sync_all()?;
+    }
+    let _rename = airk_core::stage_timing::scope("blob.put.rename");
     file.persist_noclobber(destination)
         .context("publish retained object")?;
     Ok(())
@@ -868,7 +883,11 @@ fn put_encoded(
     reservation: Option<&crate::quota::Reservation>,
     mode: airk_core::compression::CompressionMode,
 ) -> Result<Option<airk_core::compression::EncodedObject>> {
-    if let Some((encoded, reference)) = crate::compression::encode(bytes, mode)? {
+    let encoded = {
+        let _stage = airk_core::stage_timing::scope("blob.compress");
+        crate::compression::encode(bytes, mode)?
+    };
+    if let Some((encoded, reference)) = encoded {
         put(base, kind, &encoded, &reference.stored_digest, reservation)?;
         Ok(Some(reference))
     } else {
@@ -884,6 +903,7 @@ fn read_object(
     encoding: Option<&airk_core::compression::EncodedObject>,
     maximum: u64,
 ) -> Result<Vec<u8>> {
+    let _stage = airk_core::stage_timing::scope("blob.read_object");
     let stored_digest = encoding.map_or(digest, |value| value.stored_digest.as_str());
     let path = object_path(base, kind, stored_digest)?;
     let result = if let Some(encoding) = encoding {
@@ -935,6 +955,7 @@ impl FileStore {
         put(self.directory(), "artifacts", &bytes, &object, reservation)?;
         let mut compact = artifact.clone();
         compact.retained = Some(ArtifactRef {
+            legacy_origin: None,
             source_encoding: None,
             payload_encoding: None,
             profile: None,
@@ -977,6 +998,17 @@ impl FileStore {
         reservation: Option<&crate::quota::Reservation>,
         mode: airk_core::compression::CompressionMode,
     ) -> Result<Artifact> {
+        let _stage = airk_core::stage_timing::scope("blob.retain");
+        if crate::current::plain_writer::is_plain_index(self.directory()) {
+            // The plain index writes payloads in its batch: stage this one
+            // for the next publication instead of writing an object file.
+            payload.validate()?;
+            let (compact, _) =
+                crate::current::plain_writer::CapturedPayload::capture(artifact, payload, profile)?;
+            crate::current::plain_writer::stage_payload(serde_json::to_vec(payload)?)?;
+            return Ok(compact);
+        }
+        let bind_stage = airk_core::stage_timing::scope("blob.retain.bind_check");
         payload.validate()?;
         profile.identity()?;
         let bound = airk_core::binding::bind_payload(
@@ -994,6 +1026,7 @@ impl FileStore {
             serde_json::to_vec(&bound)? == serde_json::to_vec(&expected)?,
             "path-free conversion changed artifact evidence"
         );
+        drop(bind_stage);
         let source_encoding = if let Some(source) = source {
             ensure!(
                 source.len() == artifact.bytes,
@@ -1013,12 +1046,18 @@ impl FileStore {
                 .as_ref()
                 .and_then(|r| r.source_encoding.clone())
         };
-        let bytes = serde_json::to_vec(payload)?;
+        let bytes = {
+            let _stage = airk_core::stage_timing::scope("blob.retain.serialize");
+            serde_json::to_vec(payload)?
+        };
         ensure!(
             bytes.len() as u64 <= MAX_ARTIFACT_BYTES,
             "path-free payload exceeds byte limit"
         );
-        let object = format!("{:x}", Sha256::digest(&bytes));
+        let object = {
+            let _stage = airk_core::stage_timing::scope("blob.retain.hash");
+            format!("{:x}", Sha256::digest(&bytes))
+        };
         let payload_encoding = put_encoded(
             self.directory(),
             "artifacts",
@@ -1029,6 +1068,7 @@ impl FileStore {
         )?;
         let mut compact = artifact.clone();
         compact.retained = Some(ArtifactRef {
+            legacy_origin: None,
             source_encoding,
             payload_encoding,
             object,
@@ -1177,20 +1217,46 @@ impl FileStore {
             .retained
             .as_ref()
             .context("retained reference missing")?;
-        let bytes = read_object(
-            self.directory(),
-            "artifacts",
-            &reference.object,
-            reference.payload_encoding.as_ref(),
-            MAX_ARTIFACT_BYTES.min(maximum),
-        )
-        .with_context(|| format!("load retained extraction for indexed path {:?}", entry.path))?;
+        if reference.legacy_origin.is_some() {
+            return Ok((
+                self.load_legacy_saved_artifact_bounded(entry, maximum)?,
+                None,
+            ));
+        }
+        let _stage = airk_core::stage_timing::scope("blob.load");
+        // The plain index keeps payloads in its database, not object files.
+        let bytes = if crate::current::plain_writer::is_plain_index(self.directory()) {
+            ensure!(
+                reference.object_bytes as u64 <= MAX_ARTIFACT_BYTES.min(maximum),
+                "artifact exceeds request byte limit"
+            );
+            crate::index::IndexReader::open(self.directory())?
+                .payload(&reference.object.parse()?)
+                .with_context(|| {
+                    format!("load retained extraction for indexed path {:?}", entry.path)
+                })?
+        } else {
+            read_object(
+                self.directory(),
+                "artifacts",
+                &reference.object,
+                reference.payload_encoding.as_ref(),
+                MAX_ARTIFACT_BYTES.min(maximum),
+            )
+            .with_context(|| {
+                format!("load retained extraction for indexed path {:?}", entry.path)
+            })?
+        };
         ensure!(
             bytes.len() == reference.object_bytes,
             "retained artifact length does not match pinned inventory"
         );
         let (artifact, payload): (Artifact, _) = if let Some(profile) = &reference.profile {
-            let payload: airk_core::extraction::ExtractionPayload = serde_json::from_slice(&bytes)?;
+            let payload: airk_core::extraction::ExtractionPayload = {
+                let _stage = airk_core::stage_timing::scope("blob.load.parse");
+                serde_json::from_slice(&bytes)?
+            };
+            let _stage = airk_core::stage_timing::scope("blob.load.bind");
             let artifact = airk_core::binding::bind_payload(
                 &payload,
                 profile,
@@ -1308,11 +1374,31 @@ impl FileStore {
         entry: &Artifact,
         mut observer: Option<SourceObserver<'_>>,
     ) -> Result<()> {
+        let _stage = airk_core::stage_timing::scope("blob.verify_source");
         ensure!(
             entry.bytes <= airk_core::extraction::MAX_SOURCE_BYTES
                 && entry.retained.as_ref().is_some_and(|r| r.raw_source),
             "retained source unavailable or oversized"
         );
+        if crate::current::plain_writer::is_plain_index(self.directory()) {
+            // Q5: the record must name the stored file's source; a UTF-8
+            // source (the payload text) is also hashed and observed.
+            let row = crate::index::IndexReader::open(self.directory())?
+                .file(&entry.path)?
+                .with_context(|| format!("indexed path {:?} is not in the index", entry.path))?;
+            ensure!(
+                row.source_hash.to_string() == entry.content_hash,
+                "indexed record of {:?} differs from its stored source hash",
+                entry.path
+            );
+            if entry.extraction_method == "utf8" {
+                let bytes = self.read_retained_source(entry)?;
+                if let Some(observer) = observer.as_mut() {
+                    observer(&bytes)?;
+                }
+            }
+            return Ok(());
+        }
         if let Some(encoding) = entry
             .retained
             .as_ref()
@@ -1496,6 +1582,24 @@ impl FileStore {
             entry.retained.as_ref().is_some_and(|r| r.raw_source),
             "original source bytes unavailable in legacy retained state; reindex from source"
         );
+        if crate::current::plain_writer::is_plain_index(self.directory()) {
+            // Q5: only a UTF-8 file's source is kept, as its payload text.
+            ensure!(
+                entry.extraction_method == "utf8",
+                "the index does not keep the source of {:?} (extraction {:?}); read the file itself",
+                entry.path,
+                entry.extraction_method
+            );
+            let payload = self.load_extraction_payload(entry)?;
+            let bytes = payload.text.into_bytes();
+            ensure!(
+                bytes.len() == entry.bytes
+                    && format!("{:x}", Sha256::digest(&bytes)) == entry.content_hash,
+                "stored source of {:?} does not match its content hash; rebuild the index",
+                entry.path
+            );
+            return Ok(bytes);
+        }
         let bytes = read_object(
             self.directory(),
             "sources",

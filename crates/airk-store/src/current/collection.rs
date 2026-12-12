@@ -11,18 +11,88 @@ use std::collections::BTreeMap;
 
 const KEY: &[u8] = b"collection";
 
+/// Private publication metadata for native authorization before returning a refusal.
+#[derive(Debug)]
+pub struct RefusedPublicationAuthority {
+    pub roots: BTreeMap<String, String>,
+    pub source_policy_digest: Option<Sha256Digest>,
+}
+impl std::fmt::Display for RefusedPublicationAuthority {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("vector publication authority")
+    }
+}
+impl std::error::Error for RefusedPublicationAuthority {}
+
+#[cfg(test)]
+mod policy_configuration_tests {
+    use super::*;
+    #[test]
+    fn only_policy_attestation_is_exempt_from_complete_retained_replacement() -> Result<()> {
+        let before = CollectionConfiguration {
+            retained_profile: None,
+            source_policy_digest: None,
+            roots: Default::default(),
+            extractor_version: "fixture/1".into(),
+            extraction_policy_digest: Sha256Digest::from_bytes([1; 32]),
+            index_detail: IndexDetail::Balanced,
+            vector_selection: Default::default(),
+            model: None,
+        };
+        let mut marker = before.clone();
+        marker.source_policy_digest = Some(Sha256Digest::from_bytes([2; 32]));
+        assert!(before.retains_existing_artifacts(&marker)?);
+        let mut changed = marker.clone();
+        changed.extractor_version = "fixture/2".into();
+        assert!(!before.retains_existing_artifacts(&changed)?);
+        changed = marker.clone();
+        changed.extraction_policy_digest = Sha256Digest::from_bytes([3; 32]);
+        assert!(!before.retains_existing_artifacts(&changed)?);
+        changed = marker.clone();
+        changed.index_detail = IndexDetail::Detailed;
+        assert!(!before.retains_existing_artifacts(&changed)?);
+        changed = marker;
+        changed
+            .roots
+            .insert("other".into(), "/unrelated-root".into());
+        assert!(!before.retains_existing_artifacts(&changed)?);
+        Ok(())
+    }
+}
+
+pub type CollectionConfiguration = StoredConfiguration<ModelObjectSet>;
+
+#[doc(hidden)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CollectionConfiguration {
+pub struct StoredConfiguration<M> {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained_profile: Option<airk_core::retention::RetainedProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_policy_digest: Option<Sha256Digest>,
     pub roots: BTreeMap<String, String>,
     pub extractor_version: String,
     pub extraction_policy_digest: Sha256Digest,
     pub index_detail: IndexDetail,
     pub vector_selection: VectorSelectionPolicy,
-    pub model: Option<ModelObjectSet>,
+    pub model: Option<M>,
 }
 
 impl CollectionConfiguration {
+    pub fn index_coverage(&self) -> airk_core::extraction::IndexCoverage {
+        airk_core::extraction::IndexCoverage::with_retained_profile(
+            self.index_detail,
+            self.retained_profile,
+        )
+    }
+    /// A policy attestation fences native admission and changes no extractor,
+    /// source binding, model or retained representation. Every other serialized
+    /// field (including future additions) still requires complete replacement.
+    fn retains_existing_artifacts(&self, next: &Self) -> Result<bool> {
+        let mut before = self.clone();
+        before.source_policy_digest = next.source_policy_digest;
+        Ok(serde_json::to_vec(&before)? == serde_json::to_vec(next)?)
+    }
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.roots.len() <= 16
@@ -55,6 +125,12 @@ pub struct CollectionCounts {
     pub extracted_bytes: u64,
     pub vector_eligible: u64,
     pub vector_excluded: u64,
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub vector_unavailable: u64,
+}
+
+fn is_zero_count(value: &u64) -> bool {
+    *value == 0
 }
 
 impl CollectionCounts {
@@ -68,13 +144,22 @@ impl CollectionCounts {
             .retained
             .as_ref()
             .context("current collection requires retained metadata")?;
-        let profile = retained
-            .profile
-            .as_ref()
-            .context("current collection profile missing")?;
-        let eligible = selection
-            .decision(&artifact.path, profile, &artifact.language)?
-            .eligible;
+        let unavailable = retained.legacy_origin.is_some();
+        let eligible = if let Some(origin) = &retained.legacy_origin {
+            origin.validate()?;
+            false
+        } else {
+            selection
+                .decision(
+                    &artifact.path,
+                    retained
+                        .profile
+                        .as_ref()
+                        .context("current collection profile missing")?,
+                    &artifact.language,
+                )?
+                .eligible
+        };
         for (count, amount) in [
             (&mut self.files, 1),
             (&mut self.chunks, retained.chunks as u64),
@@ -82,7 +167,11 @@ impl CollectionCounts {
             (&mut self.source_bytes, artifact.bytes as u64),
             (&mut self.extracted_bytes, retained.extracted_bytes as u64),
             (&mut self.vector_eligible, u64::from(eligible)),
-            (&mut self.vector_excluded, u64::from(!eligible)),
+            (
+                &mut self.vector_excluded,
+                u64::from(!eligible && !unavailable),
+            ),
+            (&mut self.vector_unavailable, u64::from(unavailable)),
         ] {
             *count = if insert {
                 count.checked_add(amount)
@@ -95,16 +184,45 @@ impl CollectionCounts {
     }
 }
 
+pub type CollectionState = StoredCollectionState<ModelObjectSet>;
+pub(super) type RawCollectionState = StoredCollectionState<Box<serde_json::value::RawValue>>;
+
+#[doc(hidden)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CollectionState {
+pub struct StoredCollectionState<M> {
     pub version: u32,
-    pub configuration: CollectionConfiguration,
+    pub configuration: StoredConfiguration<M>,
     pub counts: CollectionCounts,
 }
 impl CollectionState {
-    fn bytes(&self) -> Result<Vec<u8>> {
-        ensure!(self.version == 1, "unsupported current collection state");
+    pub(crate) fn vector_engine(&self, pipeline: Sha256Digest) -> Result<&str> {
+        let model = self
+            .configuration
+            .model
+            .as_ref()
+            .context("vector publication lacks model identity")?;
+        ensure!(
+            model.pipeline_digest == pipeline,
+            "published vectors and model use different pipelines"
+        );
+        if model.version == 1 && self.version == 1 {
+            // Validation limits a current v1 set to the distinct word-vector provider.
+            return Ok(airk_core::embedding::WORD_ENGINE_ID);
+        }
+        ensure!(
+            model.version == 2,
+            "vector publication lacks an engine identity"
+        );
+        Ok(&model.engine_id)
+    }
+
+    /// The canonical bytes stored as meta `collection_state`.
+    pub(crate) fn bytes(&self) -> Result<Vec<u8>> {
+        ensure!(
+            matches!(self.version, 1 | 2),
+            "unsupported current collection state"
+        );
         self.configuration.validate()?;
         let bytes = serde_json::to_vec(self)?;
         ensure!(
@@ -112,6 +230,22 @@ impl CollectionState {
             "current collection metadata limit exceeded"
         );
         Ok(bytes)
+    }
+    /// The canonical bytes the plain index keeps in its `collection_state` meta.
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
+        self.bytes()
+    }
+    /// Counts recomputed from every stored file under this configuration.
+    pub fn recount<'a>(&mut self, artifacts: impl Iterator<Item = &'a Artifact>) -> Result<()> {
+        let mut counts = CollectionCounts::default();
+        for artifact in artifacts {
+            counts.update(artifact, &self.configuration.vector_selection, true)?;
+        }
+        self.counts = counts;
+        Ok(())
+    }
+    pub fn decode_canonical(bytes: &[u8]) -> Result<Self> {
+        Self::decode(bytes)
     }
     pub(super) fn decode(bytes: &[u8]) -> Result<Self> {
         ensure!(
@@ -128,11 +262,10 @@ impl CollectionState {
 }
 
 impl CurrentRead {
+    /// The meta `collection_state` of this snapshot, decoded when it opened.
     pub fn collection_state(&self) -> Result<Option<CollectionState>> {
-        self.map_get(map::MapDomain::Metadata, KEY)?
-            .as_deref()
-            .map(CollectionState::decode)
-            .transpose()
+        self.live()?;
+        Ok(self.state.clone())
     }
 }
 
@@ -143,6 +276,20 @@ pub(crate) struct CollectionPlan {
     visited_previous: u64,
 }
 impl CollectionPlan {
+    pub(crate) fn require_supported_retention(
+        &self,
+        store: &crate::FileStore,
+        scope: &CurrentScope,
+    ) -> Result<()> {
+        if self
+            .state
+            .as_ref()
+            .is_some_and(|state| state.configuration.retained_profile.is_some())
+        {
+            super::database::require_retained_contract(store, scope)?;
+        }
+        Ok(())
+    }
     pub(crate) fn require_all_previous(&mut self) -> Result<()> {
         self.required_previous = Some(
             self.state
@@ -168,7 +315,22 @@ impl CollectionPlan {
         configuration: Option<&CollectionConfiguration>,
     ) -> Result<Self> {
         let old = plan.get(map::key(scope, map::MapDomain::Metadata, KEY)?)?;
-        let mut state = old.as_deref().map(CollectionState::decode).transpose()?;
+        let state = old.as_deref().map(CollectionState::decode).transpose()?;
+        if state.is_none() && configuration.is_some() {
+            ensure!(
+                plan.root()? == map::empty_root(scope)?,
+                "current collection metadata missing from nonempty index; rebuild"
+            );
+        }
+        Self::from_state(state, configuration)
+    }
+
+    /// The same configuration and count rules over a state the plain index
+    /// stores in its `collection_state` meta value.
+    pub(crate) fn from_state(
+        mut state: Option<CollectionState>,
+        configuration: Option<&CollectionConfiguration>,
+    ) -> Result<Self> {
         let prior_selection = state
             .as_ref()
             .map(|s| s.configuration.vector_selection.clone())
@@ -177,17 +339,25 @@ impl CollectionPlan {
         if let Some(configuration) = configuration {
             configuration.validate()?;
             if let Some(state) = &mut state {
-                if serde_json::to_vec(&state.configuration)? != serde_json::to_vec(configuration)? {
+                if !state
+                    .configuration
+                    .retains_existing_artifacts(configuration)?
+                {
                     required_previous = Some(state.counts.files);
                 }
                 state.configuration = configuration.clone();
+                state.version = if configuration
+                    .model
+                    .as_ref()
+                    .is_some_and(|model| model.version == 1)
+                {
+                    1
+                } else {
+                    2
+                };
             } else {
-                ensure!(
-                    plan.root()? == map::empty_root(scope)?,
-                    "current collection metadata missing from nonempty index; rebuild"
-                );
                 state = Some(CollectionState {
-                    version: 1,
+                    version: 2,
                     configuration: configuration.clone(),
                     counts: Default::default(),
                 });
@@ -205,6 +375,19 @@ impl CollectionPlan {
         previous: Option<&Artifact>,
         next: Option<&Artifact>,
     ) -> Result<()> {
+        if self.state.is_none()
+            && let Some(profile) = next
+                .and_then(|next| next.retained.as_ref())
+                .and_then(|retained| retained.profile.as_ref())
+        {
+            ensure!(
+                !matches!(
+                    airk_core::retention::AppliedRetention::from_profile(profile)?,
+                    airk_core::retention::AppliedRetention::Selected { .. }
+                ),
+                "selected artifact requires authenticated collection configuration"
+            );
+        }
         if let Some(state) = &mut self.state {
             if let Some(previous) = previous {
                 self.visited_previous += 1;
@@ -213,20 +396,38 @@ impl CollectionPlan {
                     .update(previous, &self.prior_selection, false)?;
             }
             if let Some(next) = next {
+                let legacy = next
+                    .retained
+                    .as_ref()
+                    .and_then(|retained| retained.legacy_origin.as_ref());
+                if let Some(origin) = legacy {
+                    origin.validate()?;
+                    ensure!(
+                        state.configuration.model.is_none(),
+                        "saved legacy evidence cannot claim current model coverage"
+                    );
+                    state
+                        .counts
+                        .update(next, &state.configuration.vector_selection, true)?;
+                    return Ok(());
+                }
                 let profile = next
                     .retained
                     .as_ref()
                     .and_then(|retained| retained.profile.as_ref())
                     .context("current collection extraction profile missing")?;
-                ensure!(
-                    profile
-                        .options
-                        .get("index_detail")
-                        .map(String::as_str)
-                        .unwrap_or("detailed")
-                        == state.configuration.index_detail.as_str(),
-                    "current artifact detail differs from applied configuration"
-                );
+                match airk_core::retention::AppliedRetention::from_profile(profile)? {
+                    airk_core::retention::AppliedRetention::Legacy { detail, .. } => ensure!(
+                        detail == state.configuration.index_detail,
+                        "current artifact legacy detail differs from applied fallback"
+                    ),
+                    airk_core::retention::AppliedRetention::Selected {
+                        profile: target, ..
+                    } => ensure!(
+                        state.configuration.retained_profile == Some(target),
+                        "current artifact retained profile differs from applied configuration"
+                    ),
+                }
                 state
                     .counts
                     .update(next, &state.configuration.vector_selection, true)?;
@@ -234,6 +435,13 @@ impl CollectionPlan {
         }
         Ok(())
     }
+    /// The plain index publishes a configuration change over several batches,
+    /// so the complete-replacement fence of `finish` does not apply; a caller
+    /// that replaces every file recounts at the end instead.
+    pub(crate) fn into_state(self) -> Option<CollectionState> {
+        self.state
+    }
+
     pub(crate) fn finish(
         self,
         plan: &mut map::MapPlan<'_>,
@@ -251,5 +459,72 @@ impl CollectionPlan {
             map::MapChange::new(scope, map::MapDomain::Metadata, KEY, Some(state.bytes()?))?;
         plan.put(change.key(), change.value())?;
         Ok(Some(change))
+    }
+}
+
+#[cfg(test)]
+mod selected_configuration_guard_tests {
+    use super::*;
+    #[test]
+    fn selected_artifact_cannot_bypass_collection_configuration() -> Result<()> {
+        use airk_core::{
+            ArtifactRef,
+            extraction::ExtractionProfile,
+            retention::{AppliedRetention, RetainedFamily, RetainedProfile},
+        };
+        let legacy = ExtractionProfile {
+            contract_version: 2,
+            adapter_id: "rust".into(),
+            adapter_version: "fixture/1".into(),
+            language: "rust".into(),
+            dialect: None,
+            grammar_identity: None,
+            mapping_version: 1,
+            chunk_version: 1,
+            options: Default::default(),
+            configuration_inputs: Default::default(),
+        };
+        let selected =
+            AppliedRetention::bind(&legacy, RetainedProfile::Lean, RetainedFamily::Code)?;
+        let mut artifact = Artifact {
+            path: "kept.rs".into(),
+            content_hash: "00".repeat(32),
+            bytes: 1,
+            chunks: vec![],
+            language: "rust".into(),
+            extraction_method: "fixture".into(),
+            parse_status: "ok".into(),
+            facts: vec![],
+            retained: Some(ArtifactRef {
+                legacy_origin: None,
+                source_encoding: None,
+                payload_encoding: None,
+                object: "01".repeat(32),
+                object_bytes: 1,
+                raw_source: false,
+                chunks: 0,
+                extracted_bytes: 0,
+                facts: 0,
+                profile: Some(selected),
+            }),
+        };
+        let mut plan = CollectionPlan {
+            prior_selection: Default::default(),
+            state: None,
+            required_previous: None,
+            visited_previous: 0,
+        };
+        assert!(
+            plan.update(None, Some(&artifact)).is_err(),
+            "standalone selected artifact bypassed configured target/owner guard"
+        );
+        assert!(plan.state.is_none());
+        artifact.retained.as_mut().unwrap().profile = Some(legacy);
+        plan.update(None, Some(&artifact))?;
+        assert!(
+            plan.state.is_none(),
+            "legacy low-level adapter unexpectedly created metadata"
+        );
+        Ok(())
     }
 }

@@ -9,6 +9,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+local-inference = ["airk-kernel/local-inference"]
+test-support = ["airk-kernel/test-support"]
+
 [dependencies]
 airk-core.workspace = true
 airk-kernel.workspace = true
@@ -18,6 +22,14 @@ rmcp = { workspace = true, features = ["client"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["sync"] }
+bytes.workspace = true
+http.workspace = true
+http-body.workspace = true
+http-body-util.workspace = true
+tower-service.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

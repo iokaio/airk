@@ -13,6 +13,7 @@ pub mod adapters;
 mod build_cmake;
 mod build_facts;
 mod build_make;
+pub mod change_witness;
 pub mod chunking;
 mod compose;
 mod composite;
@@ -20,7 +21,10 @@ pub mod continuity;
 mod detail;
 mod extraction_jobs;
 mod extraction_pool;
+pub mod retention;
 pub use extraction_pool::ExtractionExecution;
+mod control_capture;
+pub mod control_snapshot;
 pub mod header_context;
 mod host_components;
 mod host_html;
@@ -31,8 +35,11 @@ mod languages_b_data;
 mod languages_b_functional;
 mod languages_b_r_perl_groovy;
 mod msbuild;
+pub mod native_name_boundary;
 mod notebook;
 pub mod observations;
+pub mod permanent_policy;
+mod policy_ignore;
 pub mod priority;
 mod project_build;
 mod project_schemas;
@@ -42,9 +49,12 @@ mod repository_syntax;
 mod scss;
 mod semantic_projection;
 mod source_read;
+pub use source_read::{
+    capture_input, read_git_marker, read_live_source, read_protected_path, verify_saved_source,
+};
+mod shader_and_kernel_sources;
 pub mod source_scope;
 mod specialist_business;
-mod specialist_gpu;
 mod specialist_hardware;
 mod specialist_vendor;
 mod structured_view;
@@ -126,8 +136,10 @@ impl ScanLimits {
     }
 }
 mod documents;
+pub use documents::docx_main_text_matches;
 pub mod inventory;
 pub mod ocr;
+pub mod pdf_slot;
 pub mod pdf_worker;
 mod prose;
 mod provider_process;
@@ -160,13 +172,14 @@ pub struct IndexReport {
     /// Elapsed from index admission until committed lexical/fact evidence is readable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_ready_us: Option<u64>,
-    /// Elapsed until selected semantic work is fully committed in this invocation.
+    /// Elapsed to semantic readiness observed for this report's committed publication.
+    /// Disabled or incomplete semantics have no completion timestamp.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fully_ready_us: Option<u64>,
     /// Changed-path work from the current runtime; logical counts, not physical I/O.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<CurrentIndexWork>,
-    /// Cleanup failure after a successful publication does not undo that publication.
+    /// Content-free cleanup outcome code after a successful publication.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maintenance_error: Option<String>,
     /// Selection warnings do not imply that an eligible file was skipped.
@@ -174,6 +187,11 @@ pub struct IndexReport {
     pub selection_diagnostics: Vec<SkippedFile>,
     #[serde(default)]
     pub selection_diagnostics_truncated: usize,
+    /// Documents left on their previous generation behind a busy PDF parser
+    /// slot. In-process only: never serialized, so the report's wire shape is
+    /// unchanged. The `extraction_deferred` skip entries carry the paths.
+    #[serde(skip)]
+    pub extraction_deferred: usize,
     #[serde(default)]
     pub embedding_cache_hits: u64,
     #[serde(default)]
@@ -435,6 +453,8 @@ fn scan_streaming_configured(
     mut emit: impl FnMut(&Artifact, &[u8]) -> Result<Artifact>,
 ) -> Result<(Snapshot, IndexReport)> {
     let policy = adapters::profile::ExtractionPolicy {
+        retained_profile: None,
+        legacy_fallback_detail: None,
         detail: None,
         version: 1,
         rules: vec![],
@@ -524,6 +544,7 @@ fn scan_streaming_profiled(
         full_reindex,
         ExtractionExecution::default(),
         None,
+        None,
         |request| {
             Ok(
                 lookup(request.path, request.source_hash, request.profile)?.map(|artifact| {
@@ -569,6 +590,7 @@ pub fn scan_observed_v2_with_budgets(
         full_reindex,
         ExtractionExecution::default(),
         None,
+        None,
         lookup,
         |profile, artifact, bytes, _| emit(profile, artifact, bytes),
     )
@@ -603,6 +625,7 @@ pub fn scan_payloads_with_budgets(
         policy,
         full_reindex,
         ExtractionExecution::default(),
+        None,
         None,
         lookup,
         emit,
@@ -664,6 +687,44 @@ pub fn scan_payloads_with_execution_paths(
         Option<&airk_core::extraction::ExtractionPayload>,
     ) -> Result<Artifact>,
 ) -> Result<(Snapshot, IndexReport, observations::ScanObservation)> {
+    scan_payloads_with_execution_source_policy(
+        root,
+        data_dir,
+        previous,
+        roots,
+        limits,
+        policy,
+        full_reindex,
+        execution,
+        paths,
+        None,
+        lookup,
+        emit,
+    )
+}
+
+/// Canonical scanner with a separately admitted permanent native source policy.
+/// Filtering occurs before directory traversal, header capture or source hashing.
+#[allow(clippy::too_many_arguments)]
+pub fn scan_payloads_with_execution_source_policy(
+    root: &Path,
+    data_dir: &Path,
+    previous: &Snapshot,
+    roots: &BTreeMap<String, String>,
+    limits: ScanLimits,
+    policy: &adapters::profile::ExtractionPolicy,
+    full_reindex: bool,
+    execution: ExtractionExecution,
+    paths: Option<&std::collections::BTreeSet<String>>,
+    source_policy: Option<&airk_core::source_policy::SourcePolicy>,
+    lookup: impl FnMut(observations::ReuseRequest<'_>) -> Result<Option<observations::VerifiedReuse>>,
+    emit: impl FnMut(
+        &airk_core::extraction::ExtractionProfile,
+        &Artifact,
+        &[u8],
+        Option<&airk_core::extraction::ExtractionPayload>,
+    ) -> Result<Artifact>,
+) -> Result<(Snapshot, IndexReport, observations::ScanObservation)> {
     limits.validate()?;
     execution.validate()?;
     scan_observed_profiled(
@@ -676,6 +737,53 @@ pub fn scan_payloads_with_execution_paths(
         full_reindex,
         execution,
         paths,
+        source_policy,
+        lookup,
+        emit,
+    )
+}
+
+/// Native reviewed refresh only. All actual ignore inputs use protected capture;
+/// absent/unsupported policy/configuration refuses qualification before scanning.
+#[allow(clippy::too_many_arguments)]
+pub fn scan_payloads_with_optional_control_snapshot(
+    root: &Path,
+    data_dir: &Path,
+    previous: &Snapshot,
+    roots: &BTreeMap<String, String>,
+    limits: ScanLimits,
+    policy: &adapters::profile::ExtractionPolicy,
+    full_reindex: bool,
+    execution: ExtractionExecution,
+    paths: Option<&std::collections::BTreeSet<String>>,
+    source_policy: Option<&airk_core::source_policy::SourcePolicy>,
+    controls: Option<std::sync::Arc<control_snapshot::ControlSnapshot>>,
+    lookup: impl FnMut(observations::ReuseRequest<'_>) -> Result<Option<observations::VerifiedReuse>>,
+    emit: impl FnMut(
+        &airk_core::extraction::ExtractionProfile,
+        &Artifact,
+        &[u8],
+        Option<&airk_core::extraction::ExtractionPayload>,
+    ) -> Result<Artifact>,
+) -> Result<(Snapshot, IndexReport, observations::ScanObservation)> {
+    ensure!(
+        controls.is_none() || policy.declared_configurations().is_empty(),
+        "tracked refresh requires reviewed full fallback for declared extraction dependencies"
+    );
+    limits.validate()?;
+    execution.validate()?;
+    scan_observed_profiled_controlled(
+        root,
+        data_dir,
+        previous,
+        roots,
+        limits,
+        policy,
+        full_reindex,
+        execution,
+        paths,
+        source_policy,
+        controls,
         lookup,
         emit,
     )
@@ -692,6 +800,45 @@ fn scan_observed_profiled(
     full_reindex: bool,
     execution: ExtractionExecution,
     paths: Option<&std::collections::BTreeSet<String>>,
+    source_policy: Option<&airk_core::source_policy::SourcePolicy>,
+    lookup: impl FnMut(observations::ReuseRequest<'_>) -> Result<Option<observations::VerifiedReuse>>,
+    emit: impl FnMut(
+        &airk_core::extraction::ExtractionProfile,
+        &Artifact,
+        &[u8],
+        Option<&airk_core::extraction::ExtractionPayload>,
+    ) -> Result<Artifact>,
+) -> Result<(Snapshot, IndexReport, observations::ScanObservation)> {
+    scan_observed_profiled_controlled(
+        root,
+        data_dir,
+        previous,
+        roots,
+        limits,
+        policy,
+        full_reindex,
+        execution,
+        paths,
+        source_policy,
+        None,
+        lookup,
+        emit,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_observed_profiled_controlled(
+    root: &Path,
+    data_dir: &Path,
+    previous: &Snapshot,
+    roots: &BTreeMap<String, String>,
+    limits: ScanLimits,
+    policy: &adapters::profile::ExtractionPolicy,
+    full_reindex: bool,
+    execution: ExtractionExecution,
+    paths: Option<&std::collections::BTreeSet<String>>,
+    source_policy: Option<&airk_core::source_policy::SourcePolicy>,
+    controls: Option<std::sync::Arc<control_snapshot::ControlSnapshot>>,
     mut lookup: impl FnMut(
         observations::ReuseRequest<'_>,
     ) -> Result<Option<observations::VerifiedReuse>>,
@@ -702,11 +849,15 @@ fn scan_observed_profiled(
         Option<&airk_core::extraction::ExtractionPayload>,
     ) -> Result<Artifact>,
 ) -> Result<(Snapshot, IndexReport, observations::ScanObservation)> {
+    if let Some(source_policy) = source_policy {
+        source_policy.validate()?;
+    }
     use observations::DisappearanceCause;
     let mut observation = observations::ScanObservation::default();
     let registry = adapters::registry::AdapterRegistry::baseline();
     policy.validate(&registry)?;
     let root = root.canonicalize().context("resolve workspace root")?;
+    source_scope::require_source_root(&root)?;
     ensure!(
         root.to_string_lossy() == previous.root,
         "workspace root identity changed; collection binding must be preserved"
@@ -733,6 +884,7 @@ fn scan_observed_profiled(
         sources.push((format!("@{alias}/"), source));
     }
     for (prefix, source) in &sources {
+        source_scope::require_source_root(source)?;
         observations::verify_root(source, &mut observation.usage, limits.discovery_entries)?;
         observation.roots.insert(
             prefix.trim_start_matches('@').trim_end_matches('/').into(),
@@ -746,17 +898,34 @@ fn scan_observed_profiled(
         limits,
         &mut observation.usage,
         &mut read_bytes,
+        source_policy,
     )?;
-    let walker = sources.iter().flat_map(|(prefix, source)| {
-        let selected = paths.map(|paths| {
-            paths
-                .iter()
-                .filter_map(|path| path.strip_prefix(prefix.as_str()))
-                .map(str::to_owned)
-                .collect()
+    let walker = sources
+        .iter()
+        .filter(|(_, source)| {
+            source_policy.is_none_or(|policy| {
+                source
+                    .to_str()
+                    .is_some_and(|root| permanent_policy::allows(policy, root, "", true))
+            })
+        })
+        .flat_map(|(prefix, source)| {
+            let selected = paths.map(|paths| {
+                paths
+                    .iter()
+                    .filter_map(|path| path.strip_prefix(prefix.as_str()))
+                    .map(str::to_owned)
+                    .collect()
+            });
+            discovery_selected_with_controls(
+                source,
+                &data_dir,
+                selected,
+                source_policy.cloned(),
+                controls.clone(),
+            )
+            .map(move |entry| (prefix, source, entry))
         });
-        discovery_selected(source, &data_dir, selected).map(move |entry| (prefix, source, entry))
-    });
     let scanned = (|| -> Result<()> {
         for (prefix, source, entry) in walker {
             ensure!(
@@ -816,6 +985,7 @@ fn scan_observed_profiled(
             let bytes = if let Some(bytes) = captured_sources.get(&path) {
                 bytes.clone()
             } else {
+                let _stage = airk_core::stage_timing::scope("scan.read");
                 let bytes = read_source_with_budget(source, entry.path(), remaining)?;
                 read_bytes += bytes.len();
                 bytes
@@ -838,15 +1008,21 @@ fn scan_observed_profiled(
                 });
                 continue;
             }
-            let content_hash = format!("{:x}", Sha256::digest(&bytes));
+            let content_hash = {
+                let _stage = airk_core::stage_timing::scope("scan.hash");
+                format!("{:x}", Sha256::digest(&bytes))
+            };
             let hash = content_hash.parse::<airk_core::identity::Sha256Digest>()?;
-            let selection = policy.select_in_root_captured(
-                &registry,
-                &path,
-                path.strip_prefix(prefix.as_str()).unwrap_or(&path),
-                &bytes,
-                &captured_context,
-            )?;
+            let selection = {
+                let _stage = airk_core::stage_timing::scope("scan.select");
+                policy.select_in_root_captured(
+                    &registry,
+                    &path,
+                    path.strip_prefix(prefix.as_str()).unwrap_or(&path),
+                    &bytes,
+                    &captured_context,
+                )?
+            };
             let mut profile = selection.profile;
             // A deliberate OCR operation is retained for unchanged source bytes.
             // Explicit policy overrides and full rebuilds select native extraction.
@@ -869,7 +1045,7 @@ fn scan_observed_profiled(
                     None => adapters::legacy::legacy_profile(old)?,
                 };
             }
-            match policy.detail.unwrap_or_default() {
+            match policy.legacy_detail() {
                 airk_core::extraction::IndexDetail::Detailed => {
                     profile.options.remove("index_detail");
                 }
@@ -878,6 +1054,12 @@ fn scan_observed_profiled(
                         .options
                         .insert("index_detail".into(), detail.as_str().into());
                 }
+            }
+            if let Some(target) = policy.retained_profile {
+                profile = match retention::select_profile(&path, &profile, target)? {
+                    retention::Selection::Qualified { retained, .. }
+                    | retention::Selection::LegacyFallback { retained, .. } => retained,
+                };
             }
             profile.identity()?;
             if !selection.ambiguity.is_empty() {
@@ -910,6 +1092,7 @@ fn scan_observed_profiled(
             let cached = if full_reindex {
                 None
             } else {
+                let _stage = airk_core::stage_timing::scope("scan.lookup");
                 lookup(observations::ReuseRequest {
                     path: &path,
                     canonical_root: source.to_str().context("non-UTF-8 source root")?,
@@ -1132,6 +1315,7 @@ fn capture_header_inputs(
     limits: ScanLimits,
     usage: &mut observations::ScanUsage,
     read_bytes: &mut usize,
+    source_policy: Option<&airk_core::source_policy::SourcePolicy>,
 ) -> Result<(header_context::CapturedMap, BTreeMap<String, Vec<u8>>)> {
     let mut wanted: std::collections::BTreeSet<_> =
         policy.declared_configurations().into_iter().collect();
@@ -1140,13 +1324,81 @@ fn capture_header_inputs(
     if wanted.is_empty() {
         return Ok((captured, bytes_by_path));
     }
+    if let Some(source_policy) = source_policy {
+        let mut any_documents = false;
+        for (_, root) in sources {
+            any_documents |= permanent_policy::allows_checked(
+                source_policy,
+                root.to_str().context("non-UTF-8 configuration root")?,
+                "",
+                true,
+            )?;
+        }
+        if !any_documents {
+            return Ok((captured, bytes_by_path));
+        }
+    }
+    // Explicitly declared configuration paths are bounded extraction inputs,
+    // independent of which documents this partition indexes. Retain every deny
+    // and native boundary check; only the exact paths below can reach capture.
+    let dependency_policy = source_policy.map(|policy| {
+        let mut dependency = policy.clone();
+        if policy.positive_includes.is_some() {
+            let mut exact = std::collections::BTreeSet::new();
+            for root in &policy.roots {
+                for path in &wanted {
+                    let relative = if root.owner && !path.starts_with('@') {
+                        Some(*path)
+                    } else {
+                        root.aliases
+                            .iter()
+                            .find_map(|alias| path.strip_prefix(&format!("@{alias}/")))
+                    };
+                    if let Some(relative) = relative {
+                        exact.insert(airk_core::index_catalog::ScopeAtom {
+                            source_root_id: root.id,
+                            kind: airk_core::index_catalog::PathScope::Exact,
+                            path: relative.into(),
+                        });
+                    }
+                }
+            }
+            dependency.positive_includes = Some(exact.into_iter().collect());
+        }
+        dependency
+    });
     for (prefix, root) in sources {
-        let selected = wanted
+        let selected: Vec<String> = wanted
             .iter()
-            .filter_map(|path| path.strip_prefix(prefix))
+            .filter_map(|path| {
+                if prefix.is_empty() && path.starts_with('@') {
+                    None
+                } else {
+                    path.strip_prefix(prefix)
+                }
+            })
             .map(str::to_owned)
             .collect();
-        for entry in discovery_selected(root, data_dir, Some(selected)) {
+        if selected.is_empty() {
+            continue;
+        }
+        if let Some(dependency) = &dependency_policy {
+            let native_root = root.to_str().context("non-UTF-8 configuration root")?;
+            for relative in &selected {
+                ensure!(
+                    permanent_policy::allows_checked(dependency, native_root, relative, false)?,
+                    native_name_boundary::NativeNameBoundaryUnavailable::new(
+                        "excluded_configuration_dependency"
+                    )
+                );
+            }
+        }
+        for entry in discovery_selected_with_policy(
+            root,
+            data_dir,
+            Some(selected),
+            dependency_policy.clone(),
+        ) {
             ensure!(
                 usage.charged_entries() < limits.discovery_entries,
                 "header configuration discovery budget exhausted; previous generation retained"
@@ -1193,22 +1445,103 @@ fn capture_header_inputs(
     Ok((captured, bytes_by_path))
 }
 
-fn discovery(root: &Path, data_dir: &Path) -> ignore::Walk {
-    discovery_selected(root, data_dir, None)
+fn discovery_selected_with_policy(
+    root: &Path,
+    data_dir: &Path,
+    selected: Option<Vec<String>>,
+    policy: Option<airk_core::source_policy::SourcePolicy>,
+) -> impl Iterator<Item = Result<ignore::DirEntry>> {
+    discovery_selected_with_controls(root, data_dir, selected, policy, None)
 }
 
-fn discovery_selected(root: &Path, data_dir: &Path, selected: Option<Vec<String>>) -> ignore::Walk {
+fn discovery_selected_with_controls(
+    root: &Path,
+    data_dir: &Path,
+    selected: Option<Vec<String>>,
+    policy: Option<airk_core::source_policy::SourcePolicy>,
+    controls: Option<std::sync::Arc<control_snapshot::ControlSnapshot>>,
+) -> impl Iterator<Item = Result<ignore::DirEntry>> {
     let data_dir = data_dir.to_path_buf();
     let ordering_root = root.to_path_buf();
     let credential_root = root.to_path_buf();
-    let credentials = std::sync::Mutex::new(source_scope::CredentialDefaults::new(root));
+    let policy_root = root.to_path_buf();
+    // ignore's filter is boolean. Retain an unsupported comparison/probe and
+    // surface it through the iterator; pruning cannot become a successful scan.
+    // Walk exempts its root from filter_entry and reads that root's ignore
+    // controls before yielding it. Qualify it before the first call to next.
+    let initial = (|| -> Result<bool> {
+        source_scope::require_source_root(root)?;
+        let Some(policy) = &policy else {
+            return Ok(true);
+        };
+        let root_text = root.to_str().context("non-UTF-8 policy root")?;
+        if !permanent_policy::allows_checked(policy, root_text, "", true)? {
+            return Ok(false);
+        }
+        permanent_policy::qualify_discovery_directory(policy, root_text, "")?;
+        Ok(true)
+    })();
+    let root_blocked = matches!(initial, Ok(false));
+    let failure = std::sync::Arc::new(std::sync::Mutex::new(initial.err()));
+    let filter_failure = failure.clone();
+    let restricted = controls.is_some() || policy.as_ref().is_some_and(permanent_policy::restricts);
+    let protected = if restricted
+        && !root_blocked
+        && failure
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_none()
+    {
+        let captured = match controls {
+            Some(controls) => {
+                policy_ignore::ProtectedIgnore::tracked(root, policy.as_ref(), controls)
+            }
+            None => policy_ignore::ProtectedIgnore::new(root, policy.as_ref().unwrap()),
+        };
+        match captured {
+            Ok(matcher) => Some(std::sync::Mutex::new(matcher)),
+            Err(error) => {
+                *failure
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let credentials = std::sync::Mutex::new(if restricted {
+        source_scope::CredentialDefaults::guarded(root)
+    } else {
+        source_scope::CredentialDefaults::new(root)
+    });
     let selected = selected.map(|paths| {
         paths
             .into_iter()
             .map(|path| root.join(path))
             .collect::<Vec<_>>()
     });
-    source_scope::builder(root)
+    let mut base = if restricted {
+        let mut builder = ignore::WalkBuilder::new(root);
+        builder
+            .require_git(false)
+            .hidden(false)
+            .follow_links(false)
+            .parents(false)
+            .ignore(false)
+            .git_ignore(false)
+            .git_global(false)
+            .git_exclude(false);
+        builder
+    } else {
+        source_scope::builder(root)
+    };
+    let blocked = root_blocked
+        || failure
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some();
+    let walk_builder = base
         .sort_by_file_path(move |left, right| {
             let rank = |path: &Path| {
                 priority::agent_path_priority(
@@ -1222,6 +1555,61 @@ fn discovery_selected(root: &Path, data_dir: &Path, selected: Option<Vec<String>
             rank(left).cmp(&rank(right)).then_with(|| left.cmp(right))
         })
         .filter_entry(move |entry| {
+            // A bounded exact-input walk needs no policy probes or controls for
+            // unrelated siblings. Hard exclusions and selected ancestry are
+            // independent rejection proofs before native policy qualification.
+            if entry.depth() != 0
+                && (excluded(&entry.file_name().to_string_lossy())
+                    || entry.path().starts_with(&data_dir)
+                    || selected.as_ref().is_some_and(|paths| {
+                        !paths.iter().any(|path| path.starts_with(entry.path()))
+                    }))
+            {
+                return false;
+            }
+            if let Some(policy) = &policy {
+                let invalid = |reason: &'static str| {
+                    *filter_failure
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(
+                        native_name_boundary::NativeNameBoundaryUnavailable::new(reason).into(),
+                    );
+                    false
+                };
+                let Some(root) = policy_root.to_str() else {
+                    return invalid("non_utf8_root");
+                };
+                let Ok(relative) = entry.path().strip_prefix(&policy_root) else {
+                    return invalid("outside_source_root");
+                };
+                let Some(relative) = relative.to_str() else {
+                    return invalid("non_utf8_locator");
+                };
+                let relative = relative.replace('\\', "/");
+                let directory = entry.file_type().is_some_and(|kind| kind.is_dir());
+                let decision = (|| -> Result<bool> {
+                    let allowed =
+                        permanent_policy::allows_checked(policy, root, &relative, directory)?;
+                    if allowed {
+                        if directory {
+                            permanent_policy::qualify_discovery_directory(policy, root, &relative)?;
+                        } else {
+                            permanent_policy::qualify(policy, root, &relative, false)?;
+                        }
+                    }
+                    Ok(allowed)
+                })();
+                match decision {
+                    Ok(true) => (),
+                    Ok(false) => return false,
+                    Err(error) => {
+                        *filter_failure
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
+                        return false;
+                    }
+                }
+            }
             let name = entry.file_name().to_string_lossy();
             entry.depth() == 0
                 || (!excluded(&name)
@@ -1233,16 +1621,64 @@ fn discovery_selected(root: &Path, data_dir: &Path, selected: Option<Vec<String>
                         .path()
                         .strip_prefix(&credential_root)
                         .is_ok_and(|relative| {
-                            !credentials
+                            let directory = entry.file_type().is_some_and(|kind| kind.is_dir());
+                            let mut credentials = credentials
                                 .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .excluded(
-                                    relative,
-                                    entry.file_type().is_some_and(|kind| kind.is_dir()),
-                                )
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if let Some(protected) = &protected {
+                                match protected
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .decision(relative, directory)
+                                {
+                                    Ok(policy_ignore::Decision::Ignore) => false,
+                                    Ok(decision) => !credentials.excluded_with_whitelist(
+                                        relative,
+                                        directory,
+                                        decision == policy_ignore::Decision::Whitelist,
+                                    ),
+                                    Err(error) => {
+                                        *filter_failure
+                                            .lock()
+                                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                            Some(error);
+                                        false
+                                    }
+                                }
+                            } else {
+                                !restricted && !credentials.excluded(relative, directory)
+                            }
                         }))
-        })
-        .build()
+        });
+    let mut walk = (!blocked).then(|| walk_builder.build());
+    let mut stopped = root_blocked;
+    let mut first = true;
+    std::iter::from_fn(move || {
+        if stopped {
+            return None;
+        }
+        if first {
+            first = false;
+            if let Some(error) = failure
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
+                stopped = true;
+                return Some(Err(error));
+            }
+        }
+        let next = walk.as_mut()?.next();
+        if let Some(error) = failure
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            stopped = true;
+            return Some(Err(error));
+        }
+        next.map(|entry| entry.map_err(Into::into))
+    })
 }
 
 fn read_source(root: &Path, path: &Path) -> Result<Vec<u8>> {
@@ -1251,11 +1687,36 @@ fn read_source(root: &Path, path: &Path) -> Result<Vec<u8>> {
 
 /// Explicit extraction still respects normal ignore rules and source boundaries.
 pub fn read_selected_source(root: &Path, data_dir: &Path, relative: &str) -> Result<Vec<u8>> {
+    read_selected_source_with_policy(root, data_dir, relative, None)
+}
+
+pub fn read_selected_source_with_policy(
+    root: &Path,
+    data_dir: &Path,
+    relative: &str,
+    policy: Option<&airk_core::source_policy::SourcePolicy>,
+) -> Result<Vec<u8>> {
     semantic::validate_path(relative)?;
     let root = root.canonicalize()?;
+    source_scope::require_source_root(&root)?;
+    if let Some(policy) = policy {
+        let native_root = root.to_str().context("non-UTF-8 policy root")?;
+        ensure!(
+            permanent_policy::allows_checked(policy, native_root, relative, false)?,
+            "selected source is permanently excluded"
+        );
+        permanent_policy::qualify_source_access(policy, native_root, relative)?;
+    }
     let data_dir = data_dir.canonicalize()?;
     let expected = root.join(relative);
-    for (visited, entry) in discovery(&root, &data_dir).enumerate() {
+    for (visited, entry) in discovery_selected_with_policy(
+        &root,
+        &data_dir,
+        Some(vec![relative.into()]),
+        policy.cloned(),
+    )
+    .enumerate()
+    {
         ensure!(
             visited < MAX_DISCOVERY_ENTRIES,
             "selected source discovery budget exhausted"
@@ -1283,19 +1744,22 @@ fn read_source_with_budget(root: &Path, path: &Path, remaining: usize) -> Result
 
 /// Hard exclusions apply to every path component and cannot be re-included.
 pub fn excluded(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
+    build_excluded(name) || sensitive_name(name)
+}
+
+/// The hard exclusions for repository, build and dependency folders.
+pub fn build_excluded(name: &str) -> bool {
     matches!(
-        name.as_str(),
-        ".git"
-            | ".airk"
-            | "node_modules"
-            | "target"
-            | ".venv"
-            | "__pycache__"
-            | ".aws"
-            | ".ssh"
-            | ".env"
-    ) || name.starts_with(".env.")
+        name.to_ascii_lowercase().as_str(),
+        ".git" | ".airk" | "node_modules" | "target" | ".venv" | "__pycache__"
+    )
+}
+
+/// The hard exclusions for credential folders, environment files and keys.
+pub fn sensitive_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(name.as_str(), ".aws" | ".ssh" | ".env")
+        || name.starts_with(".env.")
         || name.ends_with(".pem")
         || name.ends_with(".key")
 }
@@ -1364,6 +1828,8 @@ mod scan_budget_tests {
         let (previous, _) = scan(root.path(), data.path(), &empty)?;
         assert_eq!(previous.artifacts["header.h"].language, "c");
         let policy = ExtractionPolicy {
+            retained_profile: None,
+            legacy_fallback_detail: None,
             detail: None,
             version: 1,
             rules: vec![SelectionRule {
@@ -1475,6 +1941,8 @@ mod scan_budget_tests {
             .artifacts
             .insert(artifact.path.clone(), artifact.clone());
         let policy = adapters::profile::ExtractionPolicy {
+            retained_profile: None,
+            legacy_fallback_detail: None,
             detail: None,
             version: 1,
             rules: vec![],

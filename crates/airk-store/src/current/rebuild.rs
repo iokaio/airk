@@ -75,6 +75,64 @@ fn validate_tree(path: &Path, root: &Path, count: &mut usize, depth: usize) -> R
     Ok(())
 }
 impl FileStore {
+    /// An old-format collection (the old current store, no plain index) is not
+    /// read or converted: its derived state, owner header included, is removed
+    /// so the next index creates a new plain index. Sources and settings stay.
+    pub fn discard_old_format_index(
+        &self,
+        writer: &WriterLock,
+        root: &str,
+        collection: &str,
+    ) -> Result<bool> {
+        let directory = gate::check_writer(self, writer)?;
+        if !self.plain_old_format()? {
+            return Ok(false);
+        }
+        ensure!(
+            directory.file_name().and_then(|v| v.to_str()) == Some(collection),
+            "foreign old-format index disposal"
+        );
+        if let Ok(scope) = database::owned_scope(&directory) {
+            ensure!(
+                scope.root == root && scope.collection == collection,
+                "foreign old-format index disposal"
+            );
+        }
+        let _gate = gate::Gate::exclusive(self, writer)?;
+        super::release_lexical_cache();
+        writer.invalidate_census_before_mutation()?;
+        let mut count = 0;
+        let mut targets = Vec::new();
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_str().context("non-UTF-8 collection entry")?;
+            if derived(name) || name == MARKER {
+                validate_tree(&entry.path(), &directory, &mut count, 0)?;
+                targets.push(entry.path());
+            }
+        }
+        for path in targets {
+            if fs::symlink_metadata(&path)?.is_dir() {
+                fs::remove_dir_all(&path)?;
+            } else {
+                fs::remove_file(&path)?;
+            }
+        }
+        crate::store_fs::sync_parent(&directory)?;
+        Ok(true)
+    }
+
+    /// Classify legacy removal while the current writer owns the collection.
+    /// An interrupted rebuild remains destructive even after its old database
+    /// and owner header have been removed.
+    pub fn obsolete_rebuild_pending(&self, writer: &WriterLock) -> Result<bool> {
+        let directory = gate::check_writer(self, writer)?;
+        Ok(self.plain_old_format()?
+            || directory.join(MARKER).try_exists()?
+            || database::obsolete_lexical_scope(&directory)?.is_some())
+    }
+
     /// Called only for an explicitly requested full rebuild. The durable marker
     /// survives interrupted deletion, so no half-cleared collection appears empty.
     pub fn rebuild_obsolete_index(
@@ -85,12 +143,14 @@ impl FileStore {
         collection: &str,
     ) -> Result<bool> {
         let directory = gate::check_writer(self, writer)?;
-        let marker_path = directory.join(MARKER);
-        // The writer lock makes owner discovery stable. Compatible full reindex
-        // requests must not contend with readers merely to perform this no-op.
-        if !marker_path.try_exists()? && database::obsolete_lexical_scope(&directory)?.is_none() {
+        // Compatible full reindex requests do not contend with readers here.
+        if !self.obsolete_rebuild_pending(writer)? {
             return Ok(false);
         }
+        if self.discard_old_format_index(writer, root, collection)? {
+            return Ok(true);
+        }
+        let marker_path = directory.join(MARKER);
         let _gate = gate::Gate::exclusive(self, writer)?;
         super::release_lexical_cache();
         let marker = if marker_path.try_exists()? {
@@ -148,12 +208,12 @@ impl FileStore {
                 fs::remove_file(&path)?;
             }
         }
-        crate::maintenance::sync_parent(&directory)?;
+        crate::store_fs::sync_parent(&directory)?;
         for grant in grants {
             grant.release(writer)?;
         }
         fs::remove_file(marker_path)?;
-        crate::maintenance::sync_parent(&directory)?;
+        crate::store_fs::sync_parent(&directory)?;
         Ok(true)
     }
 }

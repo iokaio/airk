@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Create a third-party license bundle from the locked Cargo graph, not local corpora."""
+"""Create pinned dependency, model and research notices; never local corpora."""
 import argparse
 import hashlib
 import json
@@ -7,6 +7,48 @@ from pathlib import Path
 import shutil
 import subprocess
 from urllib.parse import quote
+
+
+MODEL_COMPANIONS = {
+    'minilm-LICENSE.txt': ('LICENSE', 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'),
+}
+
+
+def model_notice_sources(root):
+    """Resolve the build-bound publisher licenses, attribution and catalog records."""
+    mini_path = root / "crates/airk-retrieval/src/model_catalog.json"
+    mini = json.loads(mini_path.read_bytes())
+    license_digest = MODEL_COMPANIONS["minilm-LICENSE.txt"][1]
+    if not mini["profiles"] or any(p["manifest"]["license_sha256"] != license_digest for p in mini["profiles"]):
+        raise ValueError("Bundled model license digest mismatch")
+    files = {
+        "all-MiniLM-L6-v2/LICENSE": (root / "third_party/models/minilm-LICENSE.txt", license_digest),
+        "all-MiniLM-L6-v2/provenance.json": (mini_path, hashlib.sha256(mini_path.read_bytes()).hexdigest()),
+    }
+    directory = root / "scripts/workbench-scoring"
+    gte_path = directory / "gte-catalog.json"
+    gte_data = gte_path.read_bytes()
+    gte = json.loads(gte_data)
+    if gte["schema"] != "airk.workbench.gte-catalog/2":
+        raise ValueError("Unsupported scoring model catalog")
+    pins = {row["path"]: row["sha256"] for row in gte["files"]}
+    for name in ("LICENSE-Apache-2.0.txt", "NOTICE.md"):
+        files["gte-reranker-modernbert-base/" + name] = (directory / name, pins[name])
+    files["gte-reranker-modernbert-base/provenance.json"] = (gte_path, hashlib.sha256(gte_data).hexdigest())
+    return files
+
+
+def stage_model_notices(root, output):
+    for name, (source, expected) in model_notice_sources(root).items():
+        if source.is_symlink() or not source.is_file():
+            raise ValueError("Missing regular model notice: " + name)
+        content = source.read_bytes()
+        if hashlib.sha256(content).hexdigest() != expected:
+            raise ValueError("Model notice digest mismatch: " + name)
+        target = output / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    return json.loads((root / "crates/airk-retrieval/src/model_catalog.json").read_bytes())
 
 
 def declaration_provenance(source, record):
@@ -33,6 +75,28 @@ def release_disposition(record, version):
             or not disposition.get("decided_by") or not disposition.get("evidence")):
         return None
     return disposition
+
+
+def shared_workspace_license(package, resolved):
+    """Use the reviewed upstream workspace text omitted from these three archives."""
+    candle = ("candle-core", "0.11.1", "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4")
+    owners = {
+        ("candle-nn", "0.11.1"): candle,
+        ("candle-transformers", "0.11.1"): candle,
+        ("pulp-wasm-simd-flag", "0.1.1"):
+            ("pulp", "0.22.3", "d64f878c89bd5f1e5ada7e4aad57690b122727cf5229b7b87ea1980c188da1d9"),
+    }
+    owner = owners.get((package["name"], package["version"]))
+    if owner is None:
+        return None
+    name, version, digest = owner
+    manifest = resolved.get((name, version, package["source"]))
+    if manifest is None:
+        raise ValueError(f"Missing pinned workspace license source for {package['name']}")
+    text = Path(manifest).parent / "LICENSE"
+    if hashlib.sha256(text.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"Workspace license digest differs for {package['name']}")
+    return text
 
 
 def software_bill_of_materials(metadata):
@@ -69,6 +133,8 @@ def main():
         "cargo", "metadata", "--format-version", "1", "--locked"
     ], text=True, encoding="utf-8"))
     workspace_ids = set(metadata["workspace_members"])
+    resolved = {(p["name"], p["version"], p["source"]): p["manifest_path"] for p in metadata["packages"]}
+
     pinned_path=Path("third_party/licenses/sources.json")
     pinned_records = {}
     if pinned_path.exists():
@@ -96,6 +162,9 @@ def main():
         fallback = Path("third_party/licenses") / (package["name"] + "-" + package["version"])
         if fallback.exists():
             candidates.extend(p for p in fallback.iterdir() if p.is_file())
+        shared = shared_workspace_license(package, resolved)
+        if shared is not None:
+            candidates.append(shared)
         for item in sorted(set(candidates)):
             if item.is_file():
                 name = item.name
@@ -123,26 +192,9 @@ def main():
             else:
                 unresolved.append(package["name"] + " " + package["version"])
                 print("Release review needed for license declaration without separate text: " + package["name"])
-    catalog = json.loads(Path("crates/airk-retrieval/src/model_catalog.json").read_text(encoding="utf-8"))
-    profile = catalog["profiles"][0]
-    model_notices = args.output / "all-MiniLM-L6-v2"
-    model_notices.mkdir(exist_ok=True)
-    license_bytes = Path("third_party/models/minilm-LICENSE.txt").read_bytes()
-    if hashlib.sha256(license_bytes).hexdigest() != profile["manifest"]["license_sha256"]:
-        raise SystemExit("Bundled model license digest mismatch")
-    (model_notices / "LICENSE").write_bytes(license_bytes)
-    (model_notices / "provenance.json").write_text(json.dumps(catalog, indent=2) + "\n", encoding="utf-8")
+    stage_model_notices(Path('.'), args.output)
     (args.output / "inventory.json").write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
     bom = software_bill_of_materials(metadata)
-    runtime = json.loads(Path("crates/airk-retrieval/src/ort_runtime_catalog.json").read_text(encoding="utf-8"))
-    reference = "pkg:nuget/Microsoft.ML.OnnxRuntime@" + runtime["distribution_version"]
-    bom["components"].append({"type": "library", "bom-ref": reference, "purl": reference,
-                              "name": "Microsoft.ML.OnnxRuntime", "version": runtime["distribution_version"],
-                              "licenses": [{"license": {"id": "MIT"}}],
-                              "externalReferences": [{"type": "distribution", "url": runtime["url"],
-                                                      "hashes": [{"alg": "SHA-256", "content": runtime["archive_sha256"]}]}]})
-    bom["dependencies"].append({"ref": reference, "dependsOn": []})
-    bom["metadata"]["properties"][0]["value"] += "; plus pinned native ONNX Runtime CPU distribution"
     (args.output / "bom.cdx.json").write_text(json.dumps(bom, indent=2) + "\n", encoding="utf-8")
     if missing:
         raise SystemExit("Missing license declarations: " + ", ".join(missing))

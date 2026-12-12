@@ -29,7 +29,7 @@ In VS Code, choose **Switch to Release Version** on the AIRK extension to remain
 
 Stable is the distribution channel, not a claim that all qualification work is complete. Native CI covers the four platforms above, while installed-editor upgrade/rollback, oldest-OS compatibility, remote-host configurations and macOS installed-service behavior require their own evidence. Windows/Linux ARM64 and browser-only extension hosts are not packaged.
 
-Large-repository performance, production semantic quality and practical token savings remain unqualified. Syntax relationships remain candidates unless explicitly backed by source-bound producer assertions. Local models require deliberate provisioning; no remote model service or automatic model download is added. Extraction budgets, hostile-file isolation, filesystem durability, privacy and dependency-notice limitations remain documented in [formats](../formats.md), [architecture](../architecture.md), [security](../../SECURITY.md) and [third-party notices](../../THIRD_PARTY_NOTICES.md).
+Large-repository performance, production semantic quality and practical token savings remain unqualified. Syntax relationships remain candidates unless explicitly backed by source-bound producer assertions. Local models require deliberate provisioning; no remote model service or automatic model download is added. Extraction budgets, hostile-file isolation, filesystem durability, privacy and dependency-notice limitations remain documented in [formats](../product/indexing/formats.md), [architecture](../architecture/architecture.md), [security](../../SECURITY.md) and [third-party notices](../../THIRD_PARTY_NOTICES.md).
 
 ## Publication checklist
 

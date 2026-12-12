@@ -1,103 +1,119 @@
 # AIRK CLI reference
 
-<!-- Generated from the native parser by `cargo test -p airk-cli --bin airk cli_reference`; do not edit. Set AIRK_WRITE_CLI_REFERENCE=1 to regenerate. -->
+<!-- Generated from the client parser by `cargo test -p airkctl --lib cli_reference`; do not edit. Set AIRK_WRITE_CLI_REFERENCE=1 to regenerate. -->
 
-Every public command and subcommand, exactly as `airk <command> --help` prints it. For concepts, workflows and the feature map, see [Running AIRK headless](headless-cli.md) and [the CLI guide](cli.md).
+Every public `airk` command and subcommand, exactly as `airk <command> --help` prints it. For concepts and workflows, see [Running AIRK headless](headless-cli.md) and [the CLI guide](cli.md).
+
+For combined reads, `members[].allocation.deadline_ms` is the member’s share of execution time. AIRK divides the time among indexes with a positive count and byte allowance, in index ID order. An index with no count or bytes gets zero time. The original request deadline still bounds every member.
+
+Run `airksvc --verify-model-smoke` to verify the two embedded models. Its schema-2 JSON identifies the `candle-cpu` engine, Candle version, MiniLM weight and pipeline digests, vector dimensions and repeat result. The scorer object records the gte model, revision, catalog and profile digests, and raw logit.
 
 ## Contents
 
 - [`airk`](#airk)
-- [`airk bridge`](#airk-bridge)
-- [`airk changes`](#airk-changes)
+- [`airk admin`](#airk-admin)
+- [`airk admin url`](#airk-admin-url)
+- [`airk agents`](#airk-agents)
+- [`airk agents connect`](#airk-agents-connect)
+- [`airk agents endpoint`](#airk-agents-endpoint)
+- [`airk agents hooks`](#airk-agents-hooks)
+- [`airk agents list`](#airk-agents-list)
+- [`airk agents manual`](#airk-agents-manual)
+- [`airk agents remove`](#airk-agents-remove)
+- [`airk agents repair`](#airk-agents-repair)
+- [`airk agents sessions`](#airk-agents-sessions)
+- [`airk agents silence`](#airk-agents-silence)
+- [`airk agents skills`](#airk-agents-skills)
+- [`airk case`](#airk-case)
+- [`airk case run`](#airk-case-run)
+- [`airk case show`](#airk-case-show)
+- [`airk citation`](#airk-citation)
+- [`airk citation open`](#airk-citation-open)
+- [`airk citation snapshot`](#airk-citation-snapshot)
+- [`airk citation verify`](#airk-citation-verify)
 - [`airk code-facts`](#airk-code-facts)
 - [`airk configure`](#airk-configure)
 - [`airk context`](#airk-context)
-- [`airk explorer`](#airk-explorer)
-- [`airk explorer draft-plan`](#airk-explorer-draft-plan)
-- [`airk explorer draft-search`](#airk-explorer-draft-search)
-- [`airk explorer draft-strategy`](#airk-explorer-draft-strategy)
-- [`airk explorer get-handoff`](#airk-explorer-get-handoff)
-- [`airk explorer get-template`](#airk-explorer-get-template)
-- [`airk explorer list-templates`](#airk-explorer-list-templates)
-- [`airk explorer proposal-status`](#airk-explorer-proposal-status)
-- [`airk explorer suggest-view`](#airk-explorer-suggest-view)
-- [`airk explorer validate-draft`](#airk-explorer-validate-draft)
 - [`airk facts`](#airk-facts)
+- [`airk feedback`](#airk-feedback)
 - [`airk files`](#airk-files)
-- [`airk host`](#airk-host)
+- [`airk find`](#airk-find)
+- [`airk folders`](#airk-folders)
+- [`airk help`](#airk-help)
+- [`airk hook`](#airk-hook)
 - [`airk imports`](#airk-imports)
 - [`airk index`](#airk-index)
+- [`airk index pause`](#airk-index-pause)
+- [`airk index resume`](#airk-index-resume)
+- [`airk index status`](#airk-index-status)
+- [`airk index watch`](#airk-index-watch)
 - [`airk info`](#airk-info)
 - [`airk init`](#airk-init)
 - [`airk inspect`](#airk-inspect)
-- [`airk mcp`](#airk-mcp)
+- [`airk jobs`](#airk-jobs)
+- [`airk jobs cancel`](#airk-jobs-cancel)
+- [`airk jobs get`](#airk-jobs-get)
+- [`airk jobs retry`](#airk-jobs-retry)
+- [`airk library`](#airk-library)
+- [`airk library change`](#airk-library-change)
+- [`airk library describe`](#airk-library-describe)
+- [`airk library list`](#airk-library-list)
+- [`airk library rename`](#airk-library-rename)
+- [`airk library retire`](#airk-library-retire)
+- [`airk library set-create`](#airk-library-set-create)
+- [`airk library set-delete`](#airk-library-set-delete)
+- [`airk library set-rename`](#airk-library-set-rename)
+- [`airk library setup`](#airk-library-setup)
+- [`airk library setup-apply`](#airk-library-setup-apply)
+- [`airk library show`](#airk-library-show)
+- [`airk map`](#airk-map)
 - [`airk model-catalog`](#airk-model-catalog)
+- [`airk open`](#airk-open)
 - [`airk outline`](#airk-outline)
 - [`airk parse`](#airk-parse)
-- [`airk pause`](#airk-pause)
+- [`airk progress`](#airk-progress)
+- [`airk project`](#airk-project)
 - [`airk projects`](#airk-projects)
 - [`airk read`](#airk-read)
+- [`airk read-document`](#airk-read-document)
+- [`airk records`](#airk-records)
+- [`airk records list`](#airk-records-list)
+- [`airk records read`](#airk-records-read)
+- [`airk records settings`](#airk-records-settings)
+- [`airk records settings disclosure`](#airk-records-settings-disclosure)
+- [`airk records settings set`](#airk-records-settings-set)
+- [`airk records show`](#airk-records-show)
+- [`airk records trace`](#airk-records-trace)
 - [`airk refs`](#airk-refs)
+- [`airk related`](#airk-related)
 - [`airk relationships`](#airk-relationships)
-- [`airk resume`](#airk-resume)
-- [`airk runtime`](#airk-runtime)
-- [`airk runtime abandon-lifecycle`](#airk-runtime-abandon-lifecycle)
-- [`airk runtime abort-activation`](#airk-runtime-abort-activation)
-- [`airk runtime abort-launcher-repair`](#airk-runtime-abort-launcher-repair)
-- [`airk runtime abort-layout`](#airk-runtime-abort-layout)
-- [`airk runtime abort-stage`](#airk-runtime-abort-stage)
-- [`airk runtime activate`](#airk-runtime-activate)
-- [`airk runtime container-host`](#airk-runtime-container-host)
-- [`airk runtime diagnose`](#airk-runtime-diagnose)
-- [`airk runtime ensure`](#airk-runtime-ensure)
-- [`airk runtime foreground`](#airk-runtime-foreground)
-- [`airk runtime inspect`](#airk-runtime-inspect)
-- [`airk runtime inspect-candidate`](#airk-runtime-inspect-candidate)
-- [`airk runtime inventory`](#airk-runtime-inventory)
-- [`airk runtime launch`](#airk-runtime-launch)
-- [`airk runtime lifecycle`](#airk-runtime-lifecycle)
-- [`airk runtime location`](#airk-runtime-location)
-- [`airk runtime login`](#airk-runtime-login)
-- [`airk runtime login install`](#airk-runtime-login-install)
-- [`airk runtime login plan`](#airk-runtime-login-plan)
-- [`airk runtime login start`](#airk-runtime-login-start)
-- [`airk runtime login status`](#airk-runtime-login-status)
-- [`airk runtime login stop`](#airk-runtime-login-stop)
-- [`airk runtime login uninstall`](#airk-runtime-login-uninstall)
-- [`airk runtime managed`](#airk-runtime-managed)
-- [`airk runtime prepare-client`](#airk-runtime-prepare-client)
-- [`airk runtime purge`](#airk-runtime-purge)
-- [`airk runtime remove`](#airk-runtime-remove)
-- [`airk runtime repair-launcher`](#airk-runtime-repair-launcher)
-- [`airk runtime repair-payload`](#airk-runtime-repair-payload)
-- [`airk runtime reset-startup`](#airk-runtime-reset-startup)
-- [`airk runtime retire-previous`](#airk-runtime-retire-previous)
-- [`airk runtime rollback`](#airk-runtime-rollback)
-- [`airk runtime self-test`](#airk-runtime-self-test)
-- [`airk runtime snapshot`](#airk-runtime-snapshot)
-- [`airk runtime source-scope`](#airk-runtime-source-scope)
-- [`airk runtime stage`](#airk-runtime-stage)
-- [`airk runtime start`](#airk-runtime-start)
-- [`airk runtime uninstall`](#airk-runtime-uninstall)
+- [`airk result`](#airk-result)
+- [`airk result export`](#airk-result-export)
+- [`airk result export catalog`](#airk-result-export-catalog)
+- [`airk result export management`](#airk-result-export-management)
+- [`airk result export retained`](#airk-result-export-retained)
+- [`airk rotate`](#airk-rotate)
+- [`airk scope`](#airk-scope)
+- [`airk scope default`](#airk-scope-default)
+- [`airk scope defaults`](#airk-scope-defaults)
+- [`airk scope resolve`](#airk-scope-resolve)
+- [`airk scope select`](#airk-scope-select)
+- [`airk scoring`](#airk-scoring)
+- [`airk scoring off`](#airk-scoring-off)
+- [`airk scoring on`](#airk-scoring-on)
+- [`airk scoring status`](#airk-scoring-status)
 - [`airk search`](#airk-search)
-- [`airk serve`](#airk-serve)
 - [`airk service`](#airk-service)
-- [`airk service console`](#airk-service-console)
+- [`airk service abandon-lifecycle`](#airk-service-abandon-lifecycle)
 - [`airk service health`](#airk-service-health)
-- [`airk service legacy`](#airk-service-legacy)
-- [`airk service legacy derived-receipts`](#airk-service-legacy-derived-receipts)
-- [`airk service legacy forget`](#airk-service-legacy-forget)
-- [`airk service legacy forget-derived`](#airk-service-legacy-forget-derived)
-- [`airk service legacy list`](#airk-service-legacy-list)
-- [`airk service legacy preview-derived`](#airk-service-legacy-preview-derived)
-- [`airk service legacy remove-derived`](#airk-service-legacy-remove-derived)
-- [`airk service legacy remove-startup`](#airk-service-legacy-remove-startup)
-- [`airk service legacy review`](#airk-service-legacy-review)
-- [`airk service legacy show`](#airk-service-legacy-show)
+- [`airk service inventory`](#airk-service-inventory)
+- [`airk service login`](#airk-service-login)
 - [`airk service logs`](#airk-service-logs)
 - [`airk service prepare-configuration`](#airk-service-prepare-configuration)
 - [`airk service prepare-registration`](#airk-service-prepare-registration)
 - [`airk service prepare-storage`](#airk-service-prepare-storage)
+- [`airk service purge`](#airk-service-purge)
+- [`airk service purge-plan`](#airk-service-purge-plan)
 - [`airk service record-error`](#airk-service-record-error)
 - [`airk service register`](#airk-service-register)
 - [`airk service requests`](#airk-service-requests)
@@ -106,17 +122,32 @@ Every public command and subcommand, exactly as `airk <command> --help` prints i
 - [`airk service requests prepare`](#airk-service-requests-prepare)
 - [`airk service requests prepare-configuration`](#airk-service-requests-prepare-configuration)
 - [`airk service requests retry`](#airk-service-requests-retry)
+- [`airk service restart`](#airk-service-restart)
 - [`airk service rpc`](#airk-service-rpc)
+- [`airk service setup`](#airk-service-setup)
+- [`airk service setup-receipt`](#airk-service-setup-receipt)
 - [`airk service shutdown`](#airk-service-shutdown)
+- [`airk service start`](#airk-service-start)
+- [`airk service status`](#airk-service-status)
+- [`airk service stop`](#airk-service-stop)
+- [`airk service uninstall`](#airk-service-uninstall)
+- [`airk session`](#airk-session)
 - [`airk settings`](#airk-settings)
-- [`airk setup`](#airk-setup)
+- [`airk settings apply`](#airk-settings-apply)
+- [`airk settings child-limit`](#airk-settings-child-limit)
+- [`airk settings permission`](#airk-settings-permission)
+- [`airk settings project`](#airk-settings-project)
+- [`airk settings show`](#airk-settings-show)
+- [`airk settings tool`](#airk-settings-tool)
 - [`airk setup-model`](#airk-setup-model)
-- [`airk status`](#airk-status)
 - [`airk symbol`](#airk-symbol)
+- [`airk tests`](#airk-tests)
 - [`airk tools`](#airk-tools)
 - [`airk tools call`](#airk-tools-call)
+- [`airk tools help`](#airk-tools-help)
 - [`airk tools list`](#airk-tools-list)
 - [`airk tools shell`](#airk-tools-shell)
+- [`airk trail`](#airk-trail)
 - [`airk usage`](#airk-usage)
 - [`airk usage calibrate`](#airk-usage-calibrate)
 - [`airk usage clear`](#airk-usage-clear)
@@ -125,35 +156,71 @@ Every public command and subcommand, exactly as `airk <command> --help` prints i
 - [`airk usage import`](#airk-usage-import)
 - [`airk usage policy`](#airk-usage-policy)
 - [`airk usage report`](#airk-usage-report)
-- [`airk watch`](#airk-watch)
+- [`airk version`](#airk-version)
+- [`airk workbench`](#airk-workbench)
+- [`airk workbench agent`](#airk-workbench-agent)
+- [`airk workbench agent list`](#airk-workbench-agent-list)
+- [`airk workbench agent read`](#airk-workbench-agent-read)
+- [`airk workbench agent send`](#airk-workbench-agent-send)
+- [`airk workbench agent start`](#airk-workbench-agent-start)
+- [`airk workbench agent stop`](#airk-workbench-agent-stop)
+- [`airk workbench agent wait`](#airk-workbench-agent-wait)
+- [`airk workbench clients`](#airk-workbench-clients)
+- [`airk workbench preview`](#airk-workbench-preview)
+- [`airk workbench send`](#airk-workbench-send)
 
 ## airk
 
 ```text
-Artifact Indexing and Retrieval Kernel: local, read-only code and document retrieval through a native service. Run `airk --help` (not -h) for the full guide.
+AIRK command-line client: reaches the AIRK service through its local control endpoint
 
 Usage: airk [OPTIONS] <COMMAND>
 
 Commands:
-  parse          Plan, and with --execute run, a multi-step read-only evidence request
-  settings       Read one project setting view; read-only
+  open           Open the AIRK project picker or a saved browser screen
+  rotate         Replace the browser HTTP access token and invalidate browser cookies
+  feedback       Review and submit a public bug report, feature request or feedback
+  case           Run and inspect bounded native QA cases
+  workbench      Open the interactive Workbench or run a scoped Workbench operation
+  version        Print the version document: airk, its contracts and the installation
+  tools          The unified tools: list, help and call
+  init           Acknowledge an existing reviewed index mapping and prepare its reserved storage
+  model-catalog  Print the offline model catalog and the CPU choice for this host
+  session        Serve one editor window's framed session (protocol 2) on stdin/stdout
+  hook           The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on stdin, sends an observation to the service and exits 0 without output
+  agents         Agent configuration: endpoint, manual, list, connect, repair and remove; agents need no token (U110)
+  scope          Workspace default scopes agents read when a call names no index or index set (U110)
+  admin          Open AIRK Admin in the browser or print its local bookmark
+  settings       Read global and project settings, or apply an owner settings request
+  records        Read records and manage their retention or disclosure
+  scoring        Inspect and manage the Workbench scoring model
+  project        Describe a Workbench project and its index and source readiness
+  citation       Open an exact indexed citation or inspect its dated saved-source witness
+  trail          Read a scoped Workbench activity trail
+  result         Export an exact subset of retained UI results
+  help           Read AIRK Help without starting an agent
   configure      Apply a guarded project configuration draft from --file or --stdin (JSON with an "operation")
   usage          Local usage reporting for the selected project: report, policy, configure (mode), clear, feedback, import, calibrate
-  runtime        Installed-runtime lifecycle: location, inspect, ensure, start, login, uninstall, inventory, purge and repair
-  bridge         Internal read-only adapter used by trusted launchers
-  serve          Run the AIRK service in the foreground for a private control directory (created if missing)
-  model-catalog  Print the offline model catalog and the CPU-based model choice for this machine; opens no project state
-  tools          List, describe or call the read-only MCP tools from the terminal
-  changes        Report indexed changes since a revision token: added, modified and removed files, symbols and documents
+  index          Queue indexing, inspect publication status or control indexing
+  setup-model    Queue the explicit model setup job for the project
+  inspect        Queue an inspection of the project's configuration and index
+  progress       Print the project's live indexing progress: the running job's phase and counts, pending and queued jobs, and pause state
+  jobs           Read, retry or cancel one job by its ID
+  library        The index library: list, show and set up indexes (the admin pages' Index library)
+  folders        List the folders in PATH (folders only, links never followed), or the starting list without one (M24: AIRK Admin's Browse dialog)
+  projects       List the projects registered with the service (same fields as the MCP `projects` tool)
+  service        The AIRK service: start, stop, status, logs, requests and management
+  parse          Plan, and with --execute run, a multi-step read-only evidence request
   code-facts     Inspect code facts and signatures with exact default name matching and bounded continuation
   relationships  Follow indexed relationships of a symbol in --direction, optionally of one --kind, up to --hops levels
-  setup          Print the MCP client configuration (command and arguments) for an already registered project
-  init           Register --root as a project of the installed runtime and prepare its index storage
-  status         Print the project's publication, freshness, coverage and job status
+  tests          The tests that cover an indexed file, or one symbol it defines, and the command that runs only those (`airk_covering_tests`). Static reading; runs nothing
+  find           Where a name or phrase is in the indexed code: definitions, then uses, then text (`find_code`), each with the range of its enclosing definition and the file's role
+  read-document  Read one indexed document with its original location and current revision
+  related        What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests
+  map            Request the indexed repository map (`airk_session_map`). Enable tools.map.enabled in Agent settings
   search         Search indexed evidence; results carry file, line and revision citations
-  files          List indexed files under --prefix, with continuation cursors
+  files          List indexed files under an optional path prefix, with continuation cursors
   read           Read an indexed file's lines (--start-line/--end-line) from the published revision, with a citation
-  mcp            Serve the read-only MCP protocol on stdin/stdout for one agent connection (this is what agents launch)
   info           Show what the index knows about one file: language, size, extraction method and parse status
   outline        Read one indexed file's structure in file order; this returns evidence, not an Explorer page proposal
   symbol         Find definitions by exact name by default; use --name-match for suffix/contains variants
@@ -161,180 +228,1016 @@ Commands:
   facts          List document facts (requirements, dates, decisions, features) extracted from indexed documents
   refs           Find exact-case textual identifier uses; these are candidates, not resolved language references
   context        Read lines around --line in a file (--before/--after), with a citation
-  index          Queue indexing of the project's sources and print the job receipt. Follow it with `tools call airk_status`
-  setup-model    Prepare the bundled offline embedding model for vector search; keeps an existing or custom selection
-  inspect        Queue a bounded inspection job that refreshes coverage and readiness without reindexing
-  pause          Pause automatic and queued work for the project; existing evidence stays queryable
-  resume         Resume work paused with `pause`
-  watch          Turn native source watching on or off for the project (on keeps the index current after edits)
-  projects       List the projects registered with the service (same fields as the MCP `projects` tool)
-  explorer       Explorer Assistance tools without an editor; every result is written to --output
-  host           Run the installed service under an explicit container/user supervisor
-  service        Bounded native metadata and request recovery; never a project writer
-  help           Print this message or the help of the given subcommand(s)
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
   -h, --help
-          Print help (see a summary with '-h')
+          Print help
 
   -V, --version
           Print version
-
-HOW AIRK WORKS
-  AIRK indexes local source code and documents and answers bounded, cited,
-  read-only queries. One native service per control directory owns a registry
-  of projects, a durable job queue and resource admission. The service starts
-  project workers (indexing and queries), a source watcher and the embedding
-  helper (airk-embed) itself; you start only the service, CLI commands and MCP
-  frontends. Every command prints JSON on stdout. Errors exit non-zero with a
-  message on stderr; set AIRK_ERROR_FORMAT=json for a structured error.
-
-SELECTING A SERVICE AND PROJECT
-  A project is (--root, --data-dir, --collection). Its canonical form has a
-  64-hex "binding". Commands reach the service in one of two ways:
-    Installed runtime (what the VS Code extension sets up):
-      airk --root <src> [--data-dir <index dir>] [--collection <name>] <command>
-      (--service-install-dir <dir> selects a non-default installation)
-    Explicit service started by you (headless, no installation):
-      airk --service-runtime-dir <control> --service-project <binding> \
-           --root <src> --data-dir <index dir> --collection <name> <command>
-
-HEADLESS QUICK START (no installation)
-  airk serve --runtime-dir <control>                 # terminal 1: the service
-  airk service health --runtime-dir <control>         # wait until this succeeds
-  airk --root <src> --data-dir <data> --collection demo service prepare-registration
-                                                      # read-only; prints "binding"
-  airk --root <src> --data-dir <data> --collection demo service register --runtime-dir <control>
-  airk <scope> index                                  # queue indexing; prints a job receipt
-  airk <scope> tools call airk_status --args '{}'     # job, coverage and readiness
-  airk <scope> search "words to find" --mode lexical # cited search; vectors need setup-model
-  airk <scope> watch on                               # keep the index current
-  airk <scope> mcp                                    # stdio MCP server for an agent
-  airk service shutdown --runtime-dir <control>
-  where <scope> is the explicit-service flag set above. On macOS/Linux the
-  data directory should be private to your account (mode 0700).
-
-LEARNING THE TOOLS
-  airk tools list [--json]         every MCP tool (also available as commands)
-  airk tools help <tool>           description, input schema and an argument template
-  airk tools call airk_help        the engine's own topic guide
-  airk <command> --help            arguments of any command below
-
-PROJECTS AND EXPLORER ASSISTANCE
-  airk projects [--runtime-dir <control>]           registered projects and their bindings
-  airk explorer <tool> --args '<json>' --output <new file>
-                                                   draft/template/validation tools; results go
-                                                   to the file, never to an Explorer Inbox
-
-MANAGEMENT WITHOUT VS CODE
-  pause / resume / watch on|off / inspect / setup-model   project work
-  settings <view> / configure --stdin                      read or change project settings
-                                                           ({"operation":"unregister"} removes a project's index)
-  usage report|policy|configure                            local usage reporting
-  service console|logs|rpc|requests                        service metadata, logs and raw requests
-  runtime location|inventory|purge|uninstall|...           installed-runtime lifecycle and data review
 ```
 
-## airk bridge
+## airk admin
 
 ```text
-Internal read-only adapter used by trusted launchers
+Open AIRK Admin in the browser or print its local bookmark
 
-Usage: airk bridge [OPTIONS] --runtime-dir <RUNTIME_DIR> --project <PROJECT>
+Usage: airk admin [OPTIONS] <COMMAND>
+
+Commands:
+  url  Print the local AIRK Admin bookmark
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
-      --runtime-dir <RUNTIME_DIR>
+          [default: text]
+          [possible values: json, text]
 
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
-      --data-dir <DATA_DIR>
-
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
 
       --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
 ```
 
-## airk changes
+## airk admin url
 
 ```text
-Report indexed changes since a revision token: added, modified and removed files, symbols and documents
+Print the local AIRK Admin bookmark
 
-Usage: airk changes [OPTIONS]
+Usage: airk admin url [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --page <PAGE>
+          The page to open
+
+          [possible values: overview, index-library, activity, agents, storage, recovery, service, logs, usage, records, scoring, search, help]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --for-folder <FOR_FOLDER>
+          Open the index library from a folder action
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --show-index <SHOW_INDEX>
+          Open the index library from an index action
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
-      --since <SINCE>
-
-
       --data-dir <DATA_DIR>
-
-
-      --selector <SELECTORS>
-          Repeatable tagged JSON selector, e.g. {"kind":"path","path":"one.rs"}
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --path <PATHS>
-          Remember an exact collection-relative indexed path
+  -h, --help
+          Print help
+```
 
-      --path-prefix <PATH_PREFIX>
-          [default: ""]
+## airk agents
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+```text
+Agent configuration: endpoint, manual, list, connect, repair and remove; agents need no token (U110)
 
+Usage: airk agents [OPTIONS] <COMMAND>
 
-      --include-symbols
+Commands:
+  skills    Inspect, install, update, remove or restore AIRK activity skills in a personal agent profile
+  endpoint  Read the local HTTPS endpoint agents use (URL and TLS issuer); no token is needed (U110)
+  manual    Print exact manual setup text for a selected client and file, without editing it
+  list      Classify AIRK's entries in agent configuration files; read-only
+  connect   Write the AIRK entry for Claude Code, Codex or VS Code: the live loopback endpoint URL, the X-AIRK-Response-Mode header and, with --scope, the X-AIRK-Scope header; no credential (U110)
+  repair    Rewrite AIRK entries that name another endpoint or still carry legacy credential fields (Authorization, headersHelper, http_headers_helper, bearer_token_env_var) to the URL-only form (U110)
+  hooks     AIRK's hooks in a client's user-level configuration: install (also done by connect), repair (rewrite existing entries to the installed airk and current limits; the installer runs it), remove or status. Without --client, install is Claude Code's and the others run for Claude Code, Codex and Copilot
+  sessions  List retained Workbench trail sessions or preview and apply one Activity removal
+  silence   Folders where AIRK's hooks add nothing: list them, add one, or --remove one
+  remove    Remove AIRK entries, optionally selecting exact list rows or a connection
 
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
-      --include-documents
+          [default: text]
+          [possible values: json, text]
 
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk agents connect
+
+```text
+Write the AIRK entry for Claude Code, Codex or VS Code: the live loopback endpoint URL, the X-AIRK-Response-Mode header and, with --scope, the X-AIRK-Scope header; no credential (U110).
+
+An agent never chooses its scope. Its calls read the configured scope, else the workspace default of the folder its client has open (`scope default`).
+
+Usage: airk agents connect [OPTIONS] --client <CLIENT>
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --client <CLIENT>
+          [possible values: claude, codex, vscode]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --user
+          Write the user-level file instead of the project's
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --project-folder <PROJECT>
+          The project folder (default: the current directory)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --server-key <SERVER_KEY>
+          [default: airk]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --scope <CONFIGURED_SCOPE>
+          The index set or index this agent reads, by id or name; written as the entry's X-AIRK-Scope header. Connecting again with another --scope replaces it
+
+      --client-executable <AIRKCTL>
+          Unused since U110 (no credential helper is written)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## airk agents endpoint
+
+```text
+Read the local HTTPS endpoint agents use (URL and TLS issuer); no token is needed (U110)
+
+Usage: airk agents endpoint [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk agents hooks
+
+```text
+AIRK's hooks in a client's user-level configuration: install (also done by connect), repair (rewrite existing entries to the installed airk and current limits; the installer runs it), remove or status. Without --client, install is Claude Code's and the others run for Claude Code, Codex and Copilot
+
+Usage: airk agents hooks [OPTIONS] <ACTION>
+
+Arguments:
+  <ACTION>
+          [possible values: install, repair, remove, status]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
 
 
-      --include-suggestions
-          Bounded similarity/directory hints; never follow or promote identity
+      --client <CLIENT>
+          The client: claude (settings.json), codex (hooks.json) or copilot (Copilot's settings.json, read by its CLI and VS Code)
 
-      --limit <LIMIT>
-          [default: 10]
+          [possible values: claude, codex, copilot]
 
-      --max-bytes <MAX_BYTES>
-          [default: 8192]
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
-      --cursor <CURSOR>
+      --development
+          Write this airk's own path instead of the installed airk's (a development build)
 
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk agents list
+
+```text
+Classify AIRK's entries in agent configuration files; read-only
+
+Usage: airk agents list [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --project-folder <PROJECTS>
+          A project folder to check (repeatable; default: the current directory)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --no-user
+          Leave this user's agent configuration files out
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk agents manual
+
+```text
+Print exact manual setup text for a selected client and file, without editing it
+
+Usage: airk agents manual [OPTIONS] --client <CLIENT>
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --client <CLIENT>
+          [possible values: claude, codex, vscode]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --user
+          Use this user's configuration file instead of the project file
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --project-folder <PROJECT>
+          The project folder (default: the current directory)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --server-key <SERVER_KEY>
+          [default: airk]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk agents remove
+
+```text
+Remove AIRK entries, optionally selecting exact list rows or a connection
+
+Usage: airk agents remove [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --connection-id <CONNECTION_ID>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --entry <ENTRIES>
+          Remove exactly this complete agents-list Entry JSON (repeatable); changed targets refuse
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --project-folder <PROJECTS>
+          A project folder to check (repeatable; default: the current directory)
+
+      --no-user
+          Leave this user's agent configuration files out
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk agents repair
+
+```text
+Rewrite AIRK entries that name another endpoint or still carry legacy credential fields (Authorization, headersHelper, http_headers_helper, bearer_token_env_var) to the URL-only form (U110)
+
+Usage: airk agents repair [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --connection-id <CONNECTION_ID>
+          Ignored since U110: agent connections no longer exist
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --project-folder <PROJECTS>
+          A project folder to check (repeatable; default: the current directory)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --no-user
+          Leave this user's agent configuration files out
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --client-executable <AIRKCTL>
+          Unused since U110 (no credential helper is written)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk agents sessions
+
+```text
+List retained Workbench trail sessions or preview and apply one Activity removal
+
+Usage: airk agents sessions [OPTIONS] --index <INDEX>
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --index <INDEX>
+          The exact admitted index
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --after <AFTER>
+          Continue after the last visible session returned by the previous list
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --clear
+          Preview removal of the selected session, or apply a reviewed preview
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --session <SESSION>
+
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --review <REVIEW>
+          Apply the exact removal preview issued by this service
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk agents silence
+
+```text
+Folders where AIRK's hooks add nothing: list them, add one, or --remove one
+
+Usage: airk agents silence [OPTIONS] [FOLDER]
+
+Arguments:
+  [FOLDER]
+
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --remove
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk agents skills
+
+```text
+Inspect, install, update, remove or restore AIRK activity skills in a personal agent profile
+
+Usage: airk agents skills [OPTIONS] [ACTION]
+
+Arguments:
+  [ACTION]
+          [default: list]
+          [possible values: list, install, update, remove, restore]
+
+Options:
+      --agent <AGENT>
+          Select a personal skill home. List without this option inspects all six
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --skill <SKILL>
+          Stable AIRK skill ID returned by list
+
+      --expected-revision <EXPECTED_REVISION>
+          Match the exact location and ownership reviewed by list
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk case
+
+```text
+Run and inspect bounded native QA cases
+
+Usage: airk case [OPTIONS] <COMMAND>
+
+Commands:
+  run   Run one version 1 case. Read the reviewed declaration as JSON on stdin
+  show  Read one case receipt. Pass the current project, index and scope selection as JSON on stdin
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk case run
+
+```text
+Run one version 1 case. Read the reviewed declaration as JSON on stdin
+
+Usage: airk case run [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk case show
+
+```text
+Read one case receipt. Pass the current project, index and scope selection as JSON on stdin
+
+Usage: airk case show [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>
+
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk citation
+
+```text
+Open an exact indexed citation or inspect its dated saved-source witness
+
+Usage: airk citation [OPTIONS] <COMMAND>
+
+Commands:
+  snapshot  Capture a local cited file through pinned directories and verify its saved hash
+  open      Open retained lines at the cited pathname and publication, with saved-source verification
+  verify    Read the cited source location and its native saved-source observation
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk citation open
+
+```text
+Open retained lines at the cited pathname and publication, with saved-source verification
+
+Usage: airk citation open [OPTIONS] --index <INDEX> --revision <REVISION> --known-hash <KNOWN_HASH> --start-line <START_LINE> --end-line <END_LINE> <PATH>
+
+Arguments:
+  <PATH>
+          Exact collection-relative indexed path from the citation
+
+Options:
+      --index <INDEX>
+          Originating catalog index ID
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --revision <REVISION>
+          Exact cited publication token
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --known-hash <KNOWN_HASH>
+          Expected content hash retained in the citation
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --start-line <START_LINE>
+          First retained line, one-based
+
+      --end-line <END_LINE>
+          Last retained line, inclusive
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk citation snapshot
+
+```text
+Capture a local cited file through pinned directories and verify its saved hash
+
+Usage: airk citation snapshot [OPTIONS] --path <PATH> --known-hash <KNOWN_HASH>
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --path <PATH>
+          Source-relative indexed path under --root
+
+      --known-hash <KNOWN_HASH>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk citation verify
+
+```text
+Read the cited source location and its native saved-source observation
+
+Usage: airk citation verify [OPTIONS] --index <INDEX> --revision <REVISION> --known-hash <KNOWN_HASH> <PATH>
+
+Arguments:
+  <PATH>
+          Exact collection-relative indexed path from the citation
+
+Options:
+      --index <INDEX>
+          Originating catalog index ID
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --revision <REVISION>
+          Exact cited publication token
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --known-hash <KNOWN_HASH>
+          Expected content hash retained in the citation
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --require-match
+          Refuse when current saved bytes cannot be verified
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -348,22 +1251,58 @@ Inspect code facts and signatures with exact default name matching and bounded c
 Usage: airk code-facts [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
+
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
       --name-match <NAME_MATCH>
           Default exact lookup; suffix/contains match simple or qualified names case-sensitively
 
           [possible values: exact, suffix, contains]
 
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
+      --collection <COLLECTION>
+          [default: default]
 
       --include-count
           Request qualified match counts; a bounded partial scan can report an unknown total
-
-      --collection <COLLECTION>
-          [default: default]
 
       --compact [<COMPACT>]
           False includes rich facts and durable IDs; independent of response mode
@@ -373,16 +1312,10 @@ Options:
       --cursor <CURSOR>
           Continue the same revision-bound discovery with unchanged filters
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
       --symbol-key <SYMBOL_KEY>
           Durable symbol key from indexed continuity evidence; excludes textual filters
 
       --name <NAME>
-
-
-      --service-project <SERVICE_PROJECT>
 
 
       --kind <KIND>
@@ -393,6 +1326,18 @@ Options:
 
       --path-prefix <PATH_PREFIX>
           [default: ""]
+
+      --path <PATH>
+          Exact indexed file path; takes precedence over --path-prefix
+
+      --start-line <START_LINE>
+          First line (1-based, inclusive) of a range in --path; facts whose lines overlap it match
+
+      --end-line <END_LINE>
+          Last line (1-based, inclusive) of the --path range
+
+      --minimal
+          Minimal rows with their enclosing scope; path, hash and provenance once per file
 
       --limit <LIMIT>
           [default: 10]
@@ -407,9 +1352,7 @@ Options:
 ## airk configure
 
 ```text
-Apply a guarded project configuration draft from --file or --stdin (JSON with an "operation").
-
-Examples: {"operation":"unregister"} deletes the project's index and saved settings (sources untouched); {"operation":"vectors","enabled":true} turns on semantic search. Prints the accepted job receipt.
+Apply a guarded project configuration draft from --file or --stdin (JSON with an "operation")
 
 Usage: airk configure [OPTIONS]
 
@@ -417,26 +1360,37 @@ Options:
       --file <FILE>
 
 
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
-      --data-dir <DATA_DIR>
+          [default: text]
+          [possible values: json, text]
 
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --stdin
 
 
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
   -h, --help
-          Print help (see a summary with '-h')
+          Print help
 ```
 
 ## airk context
@@ -454,28 +1408,61 @@ Arguments:
 
 
 Options:
-      --revision <REVISION>
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
+          [default: text]
+          [possible values: json, text]
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
+
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
-
-      --if-evidence <IF_EVIDENCE>
+      --revision <REVISION>
 
 
       --collection <COLLECTION>
           [default: default]
 
+      --if-evidence <IF_EVIDENCE>
+
+
       --follow-moves
 
 
       --known-hash <KNOWN_HASH>
-
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
 
 
       --artifact-id <ARTIFACT_ID>
@@ -484,371 +1471,11 @@ Options:
       --before <BEFORE>
           [default: 5]
 
-      --service-project <SERVICE_PROJECT>
-
-
       --after <AFTER>
           [default: 5]
 
       --max-bytes <MAX_BYTES>
           [default: 8192]
-
-  -h, --help
-          Print help
-```
-
-## airk explorer
-
-```text
-Explorer Assistance tools without an editor; every result is written to --output.
-
-Drafts are checked against the same schemas as the MCP tools and written to a new file for review. Nothing is sent to an Explorer Inbox or executed. get-handoff alone needs a running editor.
-
-Usage: airk explorer [OPTIONS] <COMMAND>
-
-Commands:
-  draft-search     Write a proposed Explorer Search form (MCP draft_search) after schema validation
-  draft-strategy   Write a proposed Studio strategy (MCP draft_strategy) after schema validation
-  draft-plan       Write proposed Planner tasks (MCP draft_plan) after schema validation
-  suggest-view     Write a Navigation, Review or Management suggestion (MCP suggest_view; --args {"kind":…,"draft":…})
-  validate-draft   Validate a draft without writing it as a proposal (MCP validate_draft; --args {"kind":…,"draft":…})
-  list-templates   List the bundled strategy templates (MCP list_templates; optional offset, limit, max_bytes)
-  get-template     Read one strategy template with its operators (MCP get_template; --args {"template_id":…})
-  proposal-status  Report the status of a draft file written by this CLI (it is never admitted to an Inbox)
-  get-handoff      Read a handoff the user shared from a running Explorer window (MCP get_handoff)
-  help             Print this message or the help of the given subcommand(s)
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help (see a summary with '-h')
-```
-
-## airk explorer draft-plan
-
-```text
-Write proposed Planner tasks (MCP draft_plan) after schema validation
-
-Usage: airk explorer draft-plan [OPTIONS] --output <OUTPUT>
-
-Options:
-      --args <ARGS>
-          Tool arguments as one JSON object, exactly as for the MCP tool of the same name
-
-          [default: {}]
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --output <OUTPUT>
-          New file for the result (must not exist). Results are never sent to an Explorer Inbox
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk explorer draft-search
-
-```text
-Write a proposed Explorer Search form (MCP draft_search) after schema validation
-
-Usage: airk explorer draft-search [OPTIONS] --output <OUTPUT>
-
-Options:
-      --args <ARGS>
-          Tool arguments as one JSON object, exactly as for the MCP tool of the same name
-
-          [default: {}]
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --output <OUTPUT>
-          New file for the result (must not exist). Results are never sent to an Explorer Inbox
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk explorer draft-strategy
-
-```text
-Write a proposed Studio strategy (MCP draft_strategy) after schema validation
-
-Usage: airk explorer draft-strategy [OPTIONS] --output <OUTPUT>
-
-Options:
-      --args <ARGS>
-          Tool arguments as one JSON object, exactly as for the MCP tool of the same name
-
-          [default: {}]
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --output <OUTPUT>
-          New file for the result (must not exist). Results are never sent to an Explorer Inbox
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk explorer get-handoff
-
-```text
-Read a handoff the user shared from a running Explorer window (MCP get_handoff).
-
-Handoff tokens exist only in that window, so this needs its launch descriptor (<VS Code global storage>/iokaio.airk/explorer-assistance/launch-1.json).
-
-Usage: airk explorer get-handoff [OPTIONS] --token <TOKEN> --explorer-descriptor <EXPLORER_DESCRIPTOR> --output <OUTPUT>
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --token <TOKEN>
-          The ex-share-… token the user copied from Explorer
-
-      --data-dir <DATA_DIR>
-
-
-      --explorer-descriptor <EXPLORER_DESCRIPTOR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --output <OUTPUT>
-          New file for the result (must not exist)
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help (see a summary with '-h')
-```
-
-## airk explorer get-template
-
-```text
-Read one strategy template with its operators (MCP get_template; --args {"template_id":…})
-
-Usage: airk explorer get-template [OPTIONS] --output <OUTPUT>
-
-Options:
-      --args <ARGS>
-          Tool arguments as one JSON object, exactly as for the MCP tool of the same name
-
-          [default: {}]
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --output <OUTPUT>
-          New file for the result (must not exist). Results are never sent to an Explorer Inbox
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk explorer list-templates
-
-```text
-List the bundled strategy templates (MCP list_templates; optional offset, limit, max_bytes)
-
-Usage: airk explorer list-templates [OPTIONS] --output <OUTPUT>
-
-Options:
-      --args <ARGS>
-          Tool arguments as one JSON object, exactly as for the MCP tool of the same name
-
-          [default: {}]
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --output <OUTPUT>
-          New file for the result (must not exist). Results are never sent to an Explorer Inbox
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk explorer proposal-status
-
-```text
-Report the status of a draft file written by this CLI (it is never admitted to an Inbox)
-
-Usage: airk explorer proposal-status [OPTIONS] --draft <DRAFT> --output <OUTPUT>
-
-Options:
-      --draft <DRAFT>
-          Draft file written by draft-search, draft-strategy, draft-plan or suggest-view
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --output <OUTPUT>
-          New file for the result (must not exist)
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk explorer suggest-view
-
-```text
-Write a Navigation, Review or Management suggestion (MCP suggest_view; --args {"kind":…,"draft":…})
-
-Usage: airk explorer suggest-view [OPTIONS] --output <OUTPUT>
-
-Options:
-      --args <ARGS>
-          Tool arguments as one JSON object, exactly as for the MCP tool of the same name
-
-          [default: {}]
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --output <OUTPUT>
-          New file for the result (must not exist). Results are never sent to an Explorer Inbox
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk explorer validate-draft
-
-```text
-Validate a draft without writing it as a proposal (MCP validate_draft; --args {"kind":…,"draft":…})
-
-Usage: airk explorer validate-draft [OPTIONS] --output <OUTPUT>
-
-Options:
-      --args <ARGS>
-          Tool arguments as one JSON object, exactly as for the MCP tool of the same name
-
-          [default: {}]
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --output <OUTPUT>
-          New file for the result (must not exist). Results are never sent to an Explorer Inbox
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -866,30 +1493,63 @@ Arguments:
           [default: ""]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
+
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
       --compact [<COMPACT>]
           False includes rich facts and durable IDs; independent of response mode
 
           [possible values: true, false]
 
-      --root <ROOT>
-          [default: .]
-
-      --cursor <CURSOR>
-          Continue the same revision-bound discovery with unchanged filters
-
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
+
+      --cursor <CURSOR>
+          Continue the same revision-bound discovery with unchanged filters
 
       --document-key <DOCUMENT_KEY>
           Durable document key; excludes textual filters
 
       --name <NAME>
-
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
 
 
       --kind <KIND>
@@ -898,11 +1558,46 @@ Options:
       --limit <LIMIT>
           [default: 50]
 
-      --service-project <SERVICE_PROJECT>
-
-
       --max-bytes <MAX_BYTES>
           [default: 8192]
+
+  -h, --help
+          Print help
+```
+
+## airk feedback
+
+```text
+Review and submit a public bug report, feature request or feedback
+
+Usage: airk feedback [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -911,7 +1606,7 @@ Options:
 ## airk files
 
 ```text
-List indexed files under --prefix, with continuation cursors
+List indexed files under an optional path prefix, with continuation cursors
 
 Usage: airk files [OPTIONS] [PREFIX]
 
@@ -920,56 +1615,288 @@ Arguments:
           [default: ""]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
+
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
       --cursor <CURSOR>
           Continue the same revision-bound discovery with unchanged filters
 
-      --root <ROOT>
-          [default: .]
-
       --data-dir <DATA_DIR>
-
-
-      --limit <LIMIT>
-          [default: 10]
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
+      --limit <LIMIT>
+          [default: 10]
+
       --max-bytes <MAX_BYTES>
           [default: 8192]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
 ```
 
-## airk host
+## airk find
 
 ```text
-Run the installed service under an explicit container/user supervisor
+Where a name or phrase is in the indexed code: definitions, then uses, then text (`find_code`), each with the range of its enclosing definition and the file's role
 
-Usage: airk host [OPTIONS]
+Usage: airk find [OPTIONS] [QUERY]
+
+Arguments:
+  [QUERY]
+          A name, a dotted name, or a phrase
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --args <ARGS>
+          Native JSON argument object, up to 64 KiB
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --args-file <ARGS_FILE>
+          Read the native JSON argument object from a regular file
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
-      --data-dir <DATA_DIR>
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
 
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+      --kind <KIND>
+          Only definition, uses or text
 
+      --path <PATH>
+          Indexed path prefix to look under
+
+      --limit <LIMIT>
+          Locations to return (default and maximum from the agent settings)
+
+      --detail
+          Add each definition's syntax kind and signature
+
+  -h, --help
+          Print help
+```
+
+## airk folders
+
+```text
+List the folders in PATH (folders only, links never followed), or the starting list without one (M24: AIRK Admin's Browse dialog)
+
+Usage: airk folders [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+          An absolute folder path; omit it for drives, your home folder and the AIRK data location
+
+Options:
+      --hidden
+          Include hidden folders
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --after <AFTER>
+          Continue after this folder name (the previous page's `continuation`)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk help
+
+```text
+Read AIRK Help without starting an agent.
+
+Omit scope selectors for release guides and the topic list from any folder. Pass --root, --project, --index or --set to require an admitted selection.
+
+Usage: airk help [OPTIONS] [TOPIC]
+
+Arguments:
+  [TOPIC]
+          Topic name. Use --args or --args-file to ask a question or select a continuation
+
+Options:
+      --args <ARGS>
+          Native JSON argument object, up to 64 KiB
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --args-file <ARGS_FILE>
+          Read the native JSON argument object from a regular file
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## airk hook
+
+```text
+The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on stdin, sends an observation to the service and exits 0 without output
+
+Usage: airk hook [OPTIONS] <CLIENT> [EVENT]
+
+Arguments:
+  <CLIENT>
+          The client whose event format stdin carries: claude-code, codex or copilot
+
+  [EVENT]
+          The client's event name, for a client whose input names none (copilot)
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -987,28 +1914,58 @@ Arguments:
           [default: ""]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
+
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
       --compact [<COMPACT>]
           False includes rich facts and durable IDs; independent of response mode
 
           [possible values: true, false]
 
-      --root <ROOT>
-          [default: .]
-
-      --cursor <CURSOR>
-          Continue the same revision-bound discovery with unchanged filters
-
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
+      --cursor <CURSOR>
+          Continue the same revision-bound discovery with unchanged filters
 
   -h, --help
           Print help
@@ -1017,33 +1974,252 @@ Options:
 ## airk index
 
 ```text
-Queue indexing of the project's sources and print the job receipt. Follow it with `tools call airk_status`.
-
-Full rebuilds (--full) need a guarded maintenance preview through the service instead.
+Queue indexing, inspect publication status or control indexing
 
 Usage: airk index [OPTIONS]
+       airk index <COMMAND>
+
+Commands:
+  status  Read the selected index's publication, coverage and progress
+  pause   Pause indexing in one admitted index
+  resume  Resume indexing in one admitted index
+  watch   Read or configure watch for this project
 
 Options:
       --full
 
 
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help
+```
 
+## airk index pause
+
+```text
+Pause indexing in one admitted index
+
+Usage: airk index pause [OPTIONS]
+
+Options:
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
-          Print help (see a summary with '-h')
+          Print help
+```
+
+## airk index resume
+
+```text
+Resume indexing in one admitted index
+
+Usage: airk index resume [OPTIONS]
+
+Options:
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk index status
+
+```text
+Read the selected index's publication, coverage and progress
+
+Usage: airk index status [OPTIONS]
+
+Options:
+      --args <ARGS>
+          Native JSON argument object, up to 64 KiB
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --args-file <ARGS_FILE>
+          Read the native JSON argument object from a regular file
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk index watch
+
+```text
+Read or configure watch for this project
+
+Usage: airk index watch [OPTIONS] <MODE>
+
+Arguments:
+  <MODE>
+          [possible values: status, on, off]
+
+Options:
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
 ```
 
 ## airk info
@@ -1058,20 +2234,59 @@ Arguments:
 
 
 Options:
-      --revision <REVISION>
+      --include-profile-families
+          Include eighteen metadata-only effective profile family observations for this file. Collection policy is unavailable under partial Project scopes. Reporting adds no source reads or profile migration; existing verification remains independent.
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
 
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
       --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --revision <REVISION>
 
 
       --if-evidence <IF_EVIDENCE>
 
-
-      --collection <COLLECTION>
-          [default: default]
 
       --follow-moves
 
@@ -1079,13 +2294,7 @@ Options:
       --known-hash <KNOWN_HASH>
 
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
       --artifact-id <ARTIFACT_ID>
-
-
-      --service-project <SERVICE_PROJECT>
 
 
   -h, --help
@@ -1095,27 +2304,38 @@ Options:
 ## airk init
 
 ```text
-Register --root as a project of the installed runtime and prepare its index storage.
+Acknowledge an existing reviewed index mapping and prepare its reserved storage.
 
-For a service you started with `airk serve`, use `airk service register --runtime-dir <control>` instead.
+In an authority-1 catalog, --root/--data-dir/--collection must exactly match an existing ready index. New indexes use the reviewed index setup: `airk library setup` (or the admin pages' Index library); init creates no index or grant. Authority-zero services retain their legacy registration behavior. For a service on an explicit control directory (the `service-foreground` role), use `airk service register --runtime-dir <control>` instead.
 
 Usage: airk init [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help (see a summary with '-h')
@@ -1124,67 +2344,896 @@ Options:
 ## airk inspect
 
 ```text
-Queue a bounded inspection job that refreshes coverage and readiness without reindexing
+Queue an inspection of the project's configuration and index
 
 Usage: airk inspect [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help
+```
 
+## airk jobs
+
+```text
+Read, retry or cancel one job by its ID
+
+Usage: airk jobs [OPTIONS] <COMMAND>
+
+Commands:
+  get     Print one job's record
+  retry   Retry a failed job
+  cancel  Cancel a pending or running job
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk jobs cancel
+
+```text
+Cancel a pending or running job
+
+Usage: airk jobs cancel [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk jobs get
+
+```text
+Print one job's record
+
+Usage: airk jobs get [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk jobs retry
+
+```text
+Retry a failed job
+
+Usage: airk jobs retry [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk library
+
+```text
+The index library: list, show and set up indexes (the admin pages' Index library)
+
+Usage: airk library [OPTIONS] <COMMAND>
+
+Commands:
+  list         One catalog page (or every page with --all): indexes, index sets (projects), memberships, sources, grants or contexts
+  show         One catalog entity: an index or an index set
+  setup        Draft a new index for --root (and --data-dir) and print the service's review; --apply also creates it
+  setup-apply  Apply a draft `setup` printed. Accepts the bare draft or a full setup result
+  change       Preview any catalog operation (JSON, as the admin pages send it); --yes applies the preview
+  set-create   Create an index set; with --index, add each index with every enabled source root, whole (an empty set with the same name is reused instead of creating another)
+  set-rename   Rename an index set
+  set-delete   Delete an index set (its indexes stay); needs --confirm <set name>
+  rename       Rename an index
+  retire       Retire an index (stop tracking it); needs --confirm <index name>
+  describe     Set or clear the description of an index or an index set; agents read it in list_scopes (without one, a description is generated from the name and paths)
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk library change
+
+```text
+Preview any catalog operation (JSON, as the admin pages send it); --yes applies the preview
+
+Usage: airk library change [OPTIONS] --operation <OPERATION>
+
+Options:
+      --operation <OPERATION>
+          The `CatalogOperation` JSON, for example {"operation":"rename_index",…}
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --yes
+          Apply the previewed change
+
+      --confirm <CONFIRM>
+          The target's current name (or a context's id), typed to confirm a delete, removal or retirement (U98)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk library describe
+
+```text
+Set or clear the description of an index or an index set; agents read it in list_scopes (without one, a description is generated from the name and paths)
+
+Usage: airk library describe [OPTIONS]
+
+Options:
+      --index <INDEX>
+          The index (`idx_…`)
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --set <SET>
+          The index set (`prj_…`)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --text <TEXT>
+          The description: at most 1 KiB, newlines allowed, no other control characters
+
+      --clear
+          Remove the stored description
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --yes
+          Apply the previewed change
+
+      --confirm <CONFIRM>
+          The target's current name (or a context's id), typed to confirm a delete, removal or retirement (U98)
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --runtime-dir <RUNTIME_DIR>
 
 
   -h, --help
           Print help
 ```
 
-## airk mcp
+## airk library list
 
 ```text
-Serve the read-only MCP protocol on stdin/stdout for one agent connection (this is what agents launch)
+One catalog page (or every page with --all): indexes, index sets (projects), memberships, sources, grants or contexts
 
-Usage: airk mcp [OPTIONS]
+Usage: airk library list [OPTIONS]
 
 Options:
-      --explorer-descriptor <EXPLORER_DESCRIPTOR>
-          Optional verified Explorer adapter; native retrieval works without it
+      --kind <KIND>
+          [default: indexes]
+          [possible values: indexes, projects, memberships, sources, grants, contexts]
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --index <INDEX>
+          Limit memberships or sources to one index (`idx_…`)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --set <SET>
+          Limit memberships to one index set (`prj_…`)
+
+      --after <AFTER>
+          A continuation cursor a previous page printed (JSON)
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --revision <REVISION>
+          Pin the page to this catalog revision (defaults to the continuation's revision)
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
-      --additional-project <ADDITIONAL_PROJECT>
-          Additional explicitly configured project bindings in this same service
-
       --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
+      --limit <LIMIT>
+          Maximum rows returned in one page
 
-      --additional-root <ADDITIONAL_ROOT>
-          Additional source folders; registrations are resolved on each request
+          [default: 32]
 
       --collection <COLLECTION>
           [default: default]
 
-      --index-collection <INDEX_COLLECTION>
-          Choose a collection only when this source has multiple active indexes
+      --max-bytes <MAX_BYTES>
+          Maximum serialized bytes in one page
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+          [default: 49152]
+
+      --all
+          Follow every continuation at the first page's revision. JSON output contains all pages in one document
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+  -h, --help
+          Print help
+```
+
+## airk library rename
+
+```text
+Rename an index
+
+Usage: airk library rename [OPTIONS] --index <INDEX> --name <NAME>
+
+Options:
+      --index <INDEX>
 
 
-      --no-default-project
-          Require a project argument for scoped tools in multi-root workspaces
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --name <NAME>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --yes
+          Apply the previewed change
+
+      --confirm <CONFIRM>
+          The target's current name (or a context's id), typed to confirm a delete, removal or retirement (U98)
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk library retire
+
+```text
+Retire an index (stop tracking it); needs --confirm <index name>
+
+Usage: airk library retire [OPTIONS] --index <INDEX>
+
+Options:
+      --index <INDEX>
+
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --yes
+          Apply the previewed change
+
+      --confirm <CONFIRM>
+          The target's current name (or a context's id), typed to confirm a delete, removal or retirement (U98)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk library set-create
+
+```text
+Create an index set; with --index, add each index with every enabled source root, whole (an empty set with the same name is reused instead of creating another)
+
+Usage: airk library set-create [OPTIONS] --name <NAME>
+
+Options:
+      --name <NAME>
+
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --index <INDEXES>
+          An index (`idx_…`) to add to the set (repeatable); the memberships apply with --yes
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --yes
+          Apply the previewed change
+
+      --confirm <CONFIRM>
+          The target's current name (or a context's id), typed to confirm a delete, removal or retirement (U98)
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk library set-delete
+
+```text
+Delete an index set (its indexes stay); needs --confirm <set name>
+
+Usage: airk library set-delete [OPTIONS] --set <SET>
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --set <SET>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --yes
+          Apply the previewed change
+
+      --confirm <CONFIRM>
+          The target's current name (or a context's id), typed to confirm a delete, removal or retirement (U98)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk library set-rename
+
+```text
+Rename an index set
+
+Usage: airk library set-rename [OPTIONS] --set <SET> --name <NAME>
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --set <SET>
+
+
+      --name <NAME>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --yes
+          Apply the previewed change
+
+      --confirm <CONFIRM>
+          The target's current name (or a context's id), typed to confirm a delete, removal or retirement (U98)
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk library setup
+
+```text
+Draft a new index for --root (and --data-dir) and print the service's review; --apply also creates it
+
+Usage: airk library setup [OPTIONS] --name <NAME>
+
+Options:
+      --name <NAME>
+          The index's display name
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --index-collection <INDEX_COLLECTION>
+          The index's collection (default: from the name, lowercase letters, digits and dashes)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --additional <ADDITIONAL>
+          An additional source root as ALIAS=PATH (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --watch <WATCH>
+          Keep the index current after edits (native source watching)
+
+          [default: on]
+          [possible values: on, off]
+
+      --revision <REVISION>
+          Draft against this catalog revision (default: the current one)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --apply
+          Apply the draft. JSON output contains the complete draft and outcome in one document
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+  -h, --help
+          Print help
+```
+
+## airk library setup-apply
+
+```text
+Apply a draft `setup` printed. Accepts the bare draft or a full setup result
+
+Usage: airk library setup-apply [OPTIONS] --draft-file <DRAFT_FILE>
+
+Options:
+      --draft-file <DRAFT_FILE>
+
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk library show
+
+```text
+One catalog entity: an index or an index set
+
+Usage: airk library show [OPTIONS]
+
+Options:
+      --index <INDEX>
+
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --set <SET>
+
+
+      --revision <REVISION>
+          Refuse unless the catalog is at this revision
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk map
+
+```text
+Request the indexed repository map (`airk_session_map`). Enable tools.map.enabled in Agent settings
+
+Usage: airk map [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --focus <FOCUS>
+          Choose the full map or focus it on components or testing
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -1193,25 +3242,88 @@ Options:
 ## airk model-catalog
 
 ```text
-Print the offline model catalog and the CPU-based model choice for this machine; opens no project state
+Print the offline model catalog and the CPU choice for this host
 
 Usage: airk model-catalog [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help
+```
 
+## airk open
+
+```text
+Open the AIRK project picker or a saved browser screen
+
+Usage: airk open [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --path <PATH>
+          Open an exact saved Admin route
+
+      --page <PAGE>
+          The page to open
+
+          [possible values: overview, index-library, activity, agents, storage, recovery, service, logs, usage, records, scoring, search, help]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --for-folder <FOR_FOLDER>
+          Open the index library from a folder action
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --show-index <SHOW_INDEX>
+          Open the index library from an index action
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -1229,22 +3341,58 @@ Arguments:
 
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
+
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
       --cursor <CURSOR>
           Continue the same revision-bound discovery with unchanged filters
 
-      --root <ROOT>
-          [default: .]
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
       --compact [<COMPACT>]
           Return minimal names/kinds/lines/signatures with shared original file/provenance bindings
 
           [possible values: true, false]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
 
       --revision <REVISION>
 
@@ -1252,16 +3400,10 @@ Options:
       --if-evidence <IF_EVIDENCE>
 
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
       --follow-moves
 
 
       --known-hash <KNOWN_HASH>
-
-
-      --service-project <SERVICE_PROJECT>
 
 
       --artifact-id <ARTIFACT_ID>
@@ -1291,14 +3433,47 @@ Arguments:
 
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
+
+
       --project <PROJECT>
-          Configured native project binding (alias for global --service-project)
+          Catalog project ID, including its prj_ prefix
+
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --execute
 
@@ -1312,38 +3487,85 @@ Options:
       --path-prefix <PATH_PREFIX>
           [default: ""]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
   -h, --help
           Print help (see a summary with '-h')
 ```
 
-## airk pause
+## airk progress
 
 ```text
-Pause automatic and queued work for the project; existing evidence stays queryable
+Print the project's live indexing progress: the running job's phase and counts, pending and queued jobs, and pause state
 
-Usage: airk pause [OPTIONS]
+Usage: airk progress [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help
+```
 
+## airk project
+
+```text
+Describe a Workbench project and its index and source readiness
+
+Usage: airk project [OPTIONS] [ID]
+
+Arguments:
+  [ID]
+          Catalog project ID, including its prj_ prefix
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -1352,33 +3574,42 @@ Options:
 ## airk projects
 
 ```text
-List the projects registered with the service (same fields as the MCP `projects` tool).
-
-Uses the installed runtime, or the service you started when --runtime-dir names its control directory.
+List the projects registered with the service (same fields as the MCP `projects` tool)
 
 Usage: airk projects [OPTIONS]
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --runtime-dir <RUNTIME_DIR>
-          Control directory of a service started with `airk serve`
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
   -h, --help
-          Print help (see a summary with '-h')
+          Print help
 ```
 
 ## airk read
@@ -1393,20 +3624,56 @@ Arguments:
 
 
 Options:
-      --revision <REVISION>
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
+          [default: text]
+          [possible values: json, text]
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
+
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
-
-      --if-evidence <IF_EVIDENCE>
+      --revision <REVISION>
 
 
       --collection <COLLECTION>
           [default: default]
+
+      --if-evidence <IF_EVIDENCE>
+
 
       --follow-moves
 
@@ -1414,13 +3681,7 @@ Options:
       --known-hash <KNOWN_HASH>
 
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
       --artifact-id <ARTIFACT_ID>
-
-
-      --service-project <SERVICE_PROJECT>
 
 
       --start-line <START_LINE>
@@ -1436,6 +3697,520 @@ Options:
           Print help
 ```
 
+## airk read-document
+
+```text
+Read one indexed document with its original location and current revision
+
+Usage: airk read-document [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+          Exact indexed document path
+
+Options:
+      --args <ARGS>
+          Native JSON argument object, up to 64 KiB
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --args-file <ARGS_FILE>
+          Read the native JSON argument object from a regular file
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --document-index <DOCUMENT_INDEX>
+          Narrow the admitted scope to one index by ID or unambiguous name
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --section <SECTION>
+
+
+      --page <PAGE>
+
+
+      --sheet <SHEET>
+
+
+      --range <RANGE>
+          A1 cell or inclusive range within --sheet
+
+      --phrase <PHRASE>
+
+
+      --detail
+
+
+      --continuation <CONTINUATION>
+
+
+  -h, --help
+          Print help
+```
+
+## airk records
+
+```text
+Read records and manage their retention or disclosure
+
+Usage: airk records [OPTIONS] <COMMAND>
+
+Commands:
+  read      Read saved work using the complete native argument object
+  settings  Change record capture, retention or loopback disclosure
+  list      List one page of saved records for a catalog Project
+  show      Show one saved record and its citations
+  trace     Trace one page of direct references, including retained locators
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk records list
+
+```text
+List one page of saved records for a catalog Project.
+
+Pass --set with a set ID or name, or --project with a Project ID. Pass --index to narrow an explicitly selected set to those members. An I2 session can reuse its admitted window scope.
+
+Usage: airk records list [OPTIONS]
+
+Options:
+      --class <CLASSES>
+          Restrict results to these record classes (repeatable)
+
+          [possible values: decision, brief, review-note, selected-evidence, change-report, activity, saved-query, reusable-read-plan]
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --retention <RETENTION>
+          Restrict results to this saved retention mode
+
+          [possible values: days_90, until_removed]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --limit <LIMIT>
+          Native record page size
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --cursor <CURSOR>
+          Continue a list page with the same native selection and filters
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## airk records read
+
+```text
+Read saved work using the complete native argument object
+
+Usage: airk records read [OPTIONS]
+
+Options:
+      --args <ARGS>
+          Native JSON argument object, up to 64 KiB
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --args-file <ARGS_FILE>
+          Read the native JSON argument object from a regular file
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk records settings
+
+```text
+Change record capture, retention or loopback disclosure
+
+Usage: airk records settings [OPTIONS] <COMMAND>
+
+Commands:
+  set         Set capture or retention for new records of one class on the owner channel
+  disclosure  Read or change saved-work disclosure on the owner channel
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk records settings disclosure
+
+```text
+Read or change saved-work disclosure on the owner channel
+
+Usage: airk records settings disclosure [OPTIONS]
+
+Options:
+      --full-text <FULL_TEXT>
+          Local programs running as you can read saved records when full text is enabled
+
+          [possible values: true, false]
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk records settings set
+
+```text
+Set capture or retention for new records of one class on the owner channel
+
+Usage: airk records settings set [OPTIONS] --expected-revision <EXPECTED_REVISION> <CLASS>
+
+Arguments:
+  <CLASS>
+          [possible values: activity, conversation, brief, decision, selected-evidence, change-report, review-note, saved-query, reusable-read-plan]
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Revision returned by settings show
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --capture <CAPTURE>
+          Activity and conversation capture level
+
+          [possible values: outline, full_text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --retention <RETENTION>
+          Retention for this record class
+
+          [possible values: days_90, until_removed]
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk records show
+
+```text
+Show one saved record and its citations.
+
+Select the record's index with --index. An I2 session can reuse its admitted single-index window scope.
+
+Usage: airk records show [OPTIONS] <CLASS> <ID>
+
+Arguments:
+  <CLASS>
+          [possible values: decision, brief, review-note, selected-evidence, change-report, activity, saved-query, reusable-read-plan]
+
+  <ID>
+          ID of the accepted record snapshot
+
+Options:
+      --limit <LIMIT>
+          Native reference page size
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## airk records trace
+
+```text
+Trace one page of direct references, including retained locators.
+
+Select the record's index with --index. An I2 session can reuse its admitted single-index window scope.
+
+Usage: airk records trace [OPTIONS] <CLASS> <ID>
+
+Arguments:
+  <CLASS>
+          [possible values: decision, brief, review-note, selected-evidence, change-report, activity, saved-query, reusable-read-plan]
+
+  <ID>
+          ID of the accepted record snapshot
+
+Options:
+      --limit <LIMIT>
+          Native reference page size
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --cursor <CURSOR>
+          Continue a reference page from the same native selection
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ## airk refs
 
 ```text
@@ -1448,31 +4223,64 @@ Arguments:
 
 
 Options:
-      --language <LANGUAGE>
-          Exact indexed extraction-language label; not a filename-extension filter
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
+
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
+      --language <LANGUAGE>
+          Exact indexed extraction-language label; not a filename-extension filter
+
+      --collection <COLLECTION>
+          [default: default]
 
       --evidence-kind <EVIDENCE_KIND>
           Indexed evidence classification; unknown includes unclassified extraction
 
           [possible values: code, document, configuration, unknown]
 
-      --collection <COLLECTION>
-          [default: default]
-
       --exclude-path-prefix <EXCLUDE_PATH_PREFIX>
           Exclude one literal collection-relative prefix from this query only
 
       --cursor <CURSOR>
           Continue one exact publication with identical identifier, filters and ordering
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
 
       --order <ORDER>
           Omit for the legacy response; paged index order uses stable IDs, with path/code_first alternatives
@@ -1481,9 +4289,6 @@ Options:
 
       --include-files
           Summarize returned page records by file; bounded metadata is additional to the text-byte budget
-
-      --service-project <SERVICE_PROJECT>
-
 
       --include-count
           Request candidate-scoped counts; the whole-query total remains unknown
@@ -1501,6 +4306,80 @@ Options:
           Print help
 ```
 
+## airk related
+
+```text
+What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests
+
+Usage: airk related [OPTIONS] [TARGET]
+
+Arguments:
+  [TARGET]
+          A path, a path:line, or a symbol
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --args <ARGS>
+          Native JSON argument object, up to 64 KiB
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --args-file <ARGS_FILE>
+          Read the native JSON argument object from a regular file
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --change <CHANGE>
+          One or two sentences saying what is to be changed
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --purpose <PURPOSE>
+          change (default) or trace: the call path in order
+
+      --deadline-ms <DEADLINE_MS>
+          Milliseconds the call may take (default and maximum from the agent settings)
+
+      --detail
+
+
+  -h, --help
+          Print help
+```
+
 ## airk relationships
 
 ```text
@@ -1513,20 +4392,56 @@ Arguments:
 
 
 Options:
-      --direction <DIRECTION>
-          [default: incoming]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
+
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
-
-      --kind <KIND>
-
+      --direction <DIRECTION>
+          [default: incoming]
 
       --collection <COLLECTION>
           [default: default]
+
+      --kind <KIND>
+
 
       --path-prefix <PATH_PREFIX>
           [default: ""]
@@ -1534,1347 +4449,665 @@ Options:
       --hops <HOPS>
           [default: 1]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
       --limit <LIMIT>
           [default: 10]
 
       --max-bytes <MAX_BYTES>
           [default: 8192]
 
-      --service-project <SERVICE_PROJECT>
-
-
   -h, --help
           Print help
 ```
 
-## airk resume
+## airk result
 
 ```text
-Resume work paused with `pause`
+Export an exact subset of retained UI results
 
-Usage: airk resume [OPTIONS]
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime
-
-```text
-Installed-runtime lifecycle: location, inspect, ensure, start, login, uninstall, inventory, purge and repair.
-
-The VS Code extension uses these; headless experiments can instead run `airk serve` from a local build.
-
-Usage: airk runtime [OPTIONS] <COMMAND>
+Usage: airk result [OPTIONS] <COMMAND>
 
 Commands:
-  source-scope           Read one exact saved source scope, without electing a service or opening an index
-  container-host         Run one externally supervised Linux container service from an approved read-only image pair
-  location               Resolve the native user's stable-channel install location; no workspace settings or writes
-  login                  Optional login registration; never required by on-demand operation
-  foreground             Run the selected service under an explicit external/user startup manager
-  stage                  Stage an offline payload with an independently approved install-manifest digest
-  abort-layout           Abandon an unfinished state-layout claim; preserve all state directories and their contents
-  abort-activation       Restore the preceding selection after an unfinished activation; preserve runtime payloads
-  managed                Pin an approved organization-provided payload without copying or modifying it
-  prepare-client         Create an owned lightweight client launcher, including for a read-only managed payload
-  activate               Drain the selected service and select a staged runtime only after native health succeeds
-  inspect-candidate      Verify one immutable approved candidate without selecting or executing it
-  ensure                 Launch the selected service on demand, without registering login startup
-  start                  Explicitly start a deliberately stopped service; automatic ensure honors that stop
-  lifecycle              Stop/restart the observed instance using one bounded durable request read from stdin
-  abandon-lifecycle      Abandon one saved lifecycle recovery intent; preserve every running process and keep automatic starts disabled
-  inspect                Inspect verified selection without starting a process or opening a project
-  inventory              Read-only inventory of AIRK-owned per-user data and recorded project index roots
-  purge                  Preview, then with `--confirm <plan_digest>` delete, the contents of selected owned log/cache locations. Project indexes are removed only by unregistering projects
-  snapshot               Read saved bootstrap/project metadata without executing or trusting selected payload files
-  repair-payload         Preview or explicitly repair the selected payload, preserving the complete damaged slot
-  remove                 Remove one unused owned runtime; preserve active/rollback selections and unknown files
-  retire-previous        Retire the previous rollback payload after a successful replacement; preserve the active runtime and project data
-  abort-stage            Abort an ownership-proven interrupted copy; preserve promoted runtimes and unknown files
-  repair-launcher        Repair an absent or known older launcher from the selected approved payload; requires stopped owners
-  abort-launcher-repair  Abort an owned unfinished launcher copy; an already replaced image must be finalized
-  uninstall              Stop/unregister this service and retire owned runtime payloads; preserve project data
-  diagnose               Bounded bootstrap diagnostics work even when runtime selection or the service fails
-  reset-startup          Explicitly clear the on-demand crash circuit after diagnosing a startup failure
-  rollback               Restore the preceding verified selection using the same drain and health transaction
-  launch                 Stable launcher: forward arguments and stdio to the selected verified executable
-  self-test              Bounded executable/paired-helper self-test, without collection access or inference
-  help                   Print this message or the help of the given subcommand(s)
+  export  Read one complete retained UI export from stdin and emit selected results
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help
+```
 
+## airk result export
+
+```text
+Read one complete retained UI export from stdin and emit selected results
+
+Usage: airk result export [OPTIONS] <COMMAND>
+
+Commands:
+  retained    Render complete or selected Workbench evidence or records from a retained capture on stdin
+  catalog     Filter the browser's accepted index or index-set pages by ID or name
+  management  Select observations from a complete VS Code Management export
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk result export catalog
+
+```text
+Filter the browser's accepted index or index-set pages by ID or name
+
+Usage: airk result export catalog [OPTIONS] --filter <FILTER>
+
+Options:
+      --filter <FILTER>
+          The browser's substring filter. Matching ignores case and surrounding whitespace
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --format <FORMAT>
+          Output format for the selected rows
+
+          [default: json]
+          [possible values: json, markdown]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk result export management
+
+```text
+Select observations from a complete VS Code Management export
+
+Usage: airk result export management [OPTIONS] --select <SELECT>
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --select <SELECT>
+          Observation ID to keep. Repeat for multiple observations
+
+      --format <FORMAT>
+          Output format for the selected observations
+
+          [default: json]
+          [possible values: json, markdown]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk result export retained
+
+```text
+Render complete or selected Workbench evidence or records from a retained capture on stdin
+
+Usage: airk result export retained [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk rotate
+
+```text
+Replace the browser HTTP access token and invalidate browser cookies
+
+Usage: airk rotate [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk scope
+
+```text
+Workspace default scopes agents read when a call names no index or index set (U110)
+
+Usage: airk scope [OPTIONS] <COMMAND>
+
+Commands:
+  resolve   Resolve the covering index and memberships of --root (default: current directory)
+  select    Apply an exact catalog selection for this invocation, optionally running one scoped read
+  default   Set the default scope of each --workspace folder; with no --index and no --set, clear it
+  defaults  Print every stored workspace default: {"schema":1,"entries":[...]}
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk scope default
+
+```text
+Set the default scope of each --workspace folder; with no --index and no --set, clear it.
+
+An agent read that names no index or index set and passes a workspace path (or whose client offers MCP roots) reads the default of the most specific folder containing it. Prints {"schema":1,"entries":[...]} with every stored default.
+
+Usage: airk scope default [OPTIONS] --workspace <WORKSPACES>
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --workspace <WORKSPACES>
+          An absolute workspace folder (repeatable)
+
+      --index <INDEXES>
+          An index (`idx_...`, exact name or unique case-insensitive name) (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --set <SETS>
+          An index set (`prj_...`, exact name or unique case-insensitive name) (repeatable)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help (see a summary with '-h')
 ```
 
-## airk runtime abandon-lifecycle
+## airk scope defaults
 
 ```text
-Abandon one saved lifecycle recovery intent; preserve every running process and keep automatic starts disabled
+Print every stored workspace default: {"schema":1,"entries":[...]}
 
-Usage: airk runtime abandon-lifecycle [OPTIONS] --install-dir <INSTALL_DIR> --request-id <REQUEST_ID>
+Usage: airk scope defaults [OPTIONS]
 
 Options:
-      --install-dir <INSTALL_DIR>
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
-
-      --request-id <REQUEST_ID>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
 ```
 
-## airk runtime abort-activation
+## airk scope resolve
 
 ```text
-Restore the preceding selection after an unfinished activation; preserve runtime payloads
+Resolve the covering index and memberships of --root (default: current directory)
 
-Usage: airk runtime abort-activation [OPTIONS] --install-dir <INSTALL_DIR>
+Usage: airk scope resolve [OPTIONS]
 
 Options:
-      --install-dir <INSTALL_DIR>
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
-
-      --expected-candidate <EXPECTED_CANDIDATE>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --expected-active <EXPECTED_ACTIVE>
-
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
 ```
 
-## airk runtime abort-launcher-repair
+## airk scope select
 
 ```text
-Abort an owned unfinished launcher copy; an already replaced image must be finalized
+Apply an exact catalog selection for this invocation, optionally running one scoped read
 
-Usage: airk runtime abort-launcher-repair [OPTIONS] --install-dir <INSTALL_DIR>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime abort-layout
-
-```text
-Abandon an unfinished state-layout claim; preserve all state directories and their contents
-
-Usage: airk runtime abort-layout [OPTIONS] --install-dir <INSTALL_DIR>
+Usage: airk scope select [OPTIONS] --namespace <NAMESPACE> --revision <REVISION> --set <SETS>
 
 Options:
-      --install-dir <INSTALL_DIR>
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
+          [default: text]
+          [possible values: json, text]
 
-      --root <ROOT>
-          [default: .]
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
 
-      --data-dir <DATA_DIR>
+      --namespace <NAMESPACE>
+          Catalog namespace shown by the index library
 
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime abort-stage
-
-```text
-Abort an ownership-proven interrupted copy; preserve promoted runtimes and unknown files
-
-Usage: airk runtime abort-stage [OPTIONS] --install-dir <INSTALL_DIR> --runtime-sha256 <RUNTIME_SHA256>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --runtime-sha256 <RUNTIME_SHA256>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime activate
-
-```text
-Drain the selected service and select a staged runtime only after native health succeeds
-
-Usage: airk runtime activate [OPTIONS] --install-dir <INSTALL_DIR> --runtime-sha256 <RUNTIME_SHA256>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --runtime-sha256 <RUNTIME_SHA256>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --expected-active <EXPECTED_ACTIVE>
-          Refuse if the reviewed preceding selection changed; exact completed replay does not start a service
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime container-host
-
-```text
-Run one externally supervised Linux container service from an approved read-only image pair
-
-Usage: airk runtime container-host [OPTIONS] --source <SOURCE> --approved-sha256 <APPROVED_SHA256>
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --source <SOURCE>
-
-
-      --approved-sha256 <APPROVED_SHA256>
-
-
-      --data-dir <DATA_DIR>
-
-
-      --channel <CHANNEL>
-          [default: stable]
-          [possible values: stable, preview]
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime diagnose
-
-```text
-Bounded bootstrap diagnostics work even when runtime selection or the service fails
-
-Usage: airk runtime diagnose [OPTIONS] --install-dir <INSTALL_DIR>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime ensure
-
-```text
-Launch the selected service on demand, without registering login startup
-
-Usage: airk runtime ensure [OPTIONS] --install-dir <INSTALL_DIR>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime foreground
-
-```text
-Run the selected service under an explicit external/user startup manager
-
-Usage: airk runtime foreground [OPTIONS] --install-dir <INSTALL_DIR>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime inspect
-
-```text
-Inspect verified selection without starting a process or opening a project
-
-Usage: airk runtime inspect [OPTIONS] --install-dir <INSTALL_DIR>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime inspect-candidate
-
-```text
-Verify one immutable approved candidate without selecting or executing it
-
-Usage: airk runtime inspect-candidate [OPTIONS] --install-dir <INSTALL_DIR> --runtime-sha256 <RUNTIME_SHA256>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --runtime-sha256 <RUNTIME_SHA256>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime inventory
-
-```text
-Read-only inventory of AIRK-owned per-user data and recorded project index roots
-
-Usage: airk runtime inventory [OPTIONS] --install-dir <INSTALL_DIR>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime launch
-
-```text
-Stable launcher: forward arguments and stdio to the selected verified executable
-
-Usage: airk runtime launch [OPTIONS] --install-dir <INSTALL_DIR> -- <ARGS>...
-
-Arguments:
-  <ARGS>...
-
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime lifecycle
-
-```text
-Stop/restart the observed instance using one bounded durable request read from stdin
-
-Usage: airk runtime lifecycle [OPTIONS] --install-dir <INSTALL_DIR>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime location
-
-```text
-Resolve the native user's stable-channel install location; no workspace settings or writes
-
-Usage: airk runtime location [OPTIONS]
-
-Options:
-      --channel <CHANNEL>
-          [default: stable]
-          [possible values: stable, preview]
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime login
-
-```text
-Optional login registration; never required by on-demand operation
-
-Usage: airk runtime login [OPTIONS] --install-dir <INSTALL_DIR> <COMMAND>
-
-Commands:
-  plan       Show what login startup registration would create; changes nothing
-  status     Report whether login startup is registered, loaded and running
-  install    Register the service to start at login for this user
-  start      Start the registered login service now
-  stop       Stop the registered login service
-  uninstall  Remove the login startup registration
-  help       Print this message or the help of the given subcommand(s)
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime login install
-
-```text
-Register the service to start at login for this user
-
-Usage: airk runtime login --install-dir <INSTALL_DIR> install [OPTIONS]
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime login plan
-
-```text
-Show what login startup registration would create; changes nothing
-
-Usage: airk runtime login --install-dir <INSTALL_DIR> plan [OPTIONS]
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime login start
-
-```text
-Start the registered login service now
-
-Usage: airk runtime login --install-dir <INSTALL_DIR> start [OPTIONS]
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime login status
-
-```text
-Report whether login startup is registered, loaded and running
-
-Usage: airk runtime login --install-dir <INSTALL_DIR> status [OPTIONS]
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime login stop
-
-```text
-Stop the registered login service
-
-Usage: airk runtime login --install-dir <INSTALL_DIR> stop [OPTIONS]
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime login uninstall
-
-```text
-Remove the login startup registration
-
-Usage: airk runtime login --install-dir <INSTALL_DIR> uninstall [OPTIONS]
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime managed
-
-```text
-Pin an approved organization-provided payload without copying or modifying it
-
-Usage: airk runtime managed [OPTIONS] --source <SOURCE> --install-dir <INSTALL_DIR> --approved-sha256 <APPROVED_SHA256> --verification-basis <VERIFICATION_BASIS>
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --source <SOURCE>
-
-
-      --data-dir <DATA_DIR>
-
-
-      --install-dir <INSTALL_DIR>
-
-
-      --approved-sha256 <APPROVED_SHA256>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --verification-basis <VERIFICATION_BASIS>
-          [possible values: trusted-distribution, organization-digest]
-
-      --lifecycle <LIFECYCLE>
-          [default: external]
-          [possible values: external, user-on-demand]
-
-      --service-project <SERVICE_PROJECT>
-
-
-      --state-dir <STATE_DIR>
-
-
-      --channel <CHANNEL>
-          [default: stable]
-          [possible values: stable, preview]
-
-  -h, --help
-          Print help
-```
-
-## airk runtime prepare-client
-
-```text
-Create an owned lightweight client launcher, including for a read-only managed payload
-
-Usage: airk runtime prepare-client [OPTIONS] --install-dir <INSTALL_DIR>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime purge
-
-```text
-Preview, then with `--confirm <plan_digest>` delete, the contents of selected owned log/cache locations. Project indexes are removed only by unregistering projects
-
-Usage: airk runtime purge [OPTIONS] --install-dir <INSTALL_DIR> --select <SELECT>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --select <SELECT>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --confirm <CONFIRM>
-
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime remove
-
-```text
-Remove one unused owned runtime; preserve active/rollback selections and unknown files
-
-Usage: airk runtime remove [OPTIONS] --install-dir <INSTALL_DIR> --runtime-sha256 <RUNTIME_SHA256>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --runtime-sha256 <RUNTIME_SHA256>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime repair-launcher
-
-```text
-Repair an absent or known older launcher from the selected approved payload; requires stopped owners
-
-Usage: airk runtime repair-launcher [OPTIONS] --install-dir <INSTALL_DIR>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime repair-payload
-
-```text
-Preview or explicitly repair the selected payload, preserving the complete damaged slot
-
-Usage: airk runtime repair-payload [OPTIONS] --install-dir <INSTALL_DIR> --source <SOURCE> --approved-sha256 <APPROVED_SHA256>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --source <SOURCE>
-
-
-      --approved-sha256 <APPROVED_SHA256>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --preview <PREVIEW>
-          Omit for read-only preview; supply the reviewed preview digest to apply
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime reset-startup
-
-```text
-Explicitly clear the on-demand crash circuit after diagnosing a startup failure
-
-Usage: airk runtime reset-startup [OPTIONS] --install-dir <INSTALL_DIR>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime retire-previous
-
-```text
-Retire the previous rollback payload after a successful replacement; preserve the active runtime and project data
-
-Usage: airk runtime retire-previous [OPTIONS] --install-dir <INSTALL_DIR> --expected-active <EXPECTED_ACTIVE>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --expected-active <EXPECTED_ACTIVE>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime rollback
-
-```text
-Restore the preceding verified selection using the same drain and health transaction
-
-Usage: airk runtime rollback [OPTIONS] --install-dir <INSTALL_DIR>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime self-test
-
-```text
-Bounded executable/paired-helper self-test, without collection access or inference
-
-Usage: airk runtime self-test [OPTIONS]
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk runtime snapshot
-
-```text
-Read saved bootstrap/project metadata without executing or trusting selected payload files
-
-Usage: airk runtime snapshot [OPTIONS] --install-dir <INSTALL_DIR>
-
-Options:
-      --install-dir <INSTALL_DIR>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --after <AFTER>
-
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --revision <REVISION>
-
-
-      --limit <LIMIT>
-          [default: 16]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
+          Exact catalog revision the indexes and sets were selected from
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --index <INDEXES>
+          Narrow the chosen sets to these index IDs (repeatable)
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --set <SETS>
+          Selected index set ID (repeatable, in the order selected)
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --tool <TOOL>
+          Optionally run a native read under the exact selection
+
+      --args <ARGS>
+          Complete native tool argument object
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --args-file <ARGS_FILE>
+          Read the complete native tool argument object from a JSON file
 
   -h, --help
           Print help
 ```
 
-## airk runtime source-scope
+## airk scoring
 
 ```text
-Read one exact saved source scope, without electing a service or opening an index
+Inspect and manage the Workbench scoring model
 
-Usage: airk runtime source-scope [OPTIONS] --install-dir <INSTALL_DIR> --expected-control <EXPECTED_CONTROL> --expected-runtime <EXPECTED_RUNTIME> --source-root <SOURCE_ROOT>
+Usage: airk scoring [OPTIONS] <COMMAND>
+
+Commands:
+  on      Turn built-in scoring on
+  off     Turn built-in scoring off
+  status  Show settings, built-in model verification and scorer availability
 
 Options:
-      --install-dir <INSTALL_DIR>
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
-
-      --expected-control <EXPECTED_CONTROL>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --expected-runtime <EXPECTED_RUNTIME>
-
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --source-root <SOURCE_ROOT>
-
-
-      --index-collection <INDEX_COLLECTION>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
 ```
 
-## airk runtime stage
+## airk scoring off
 
 ```text
-Stage an offline payload with an independently approved install-manifest digest
+Turn built-in scoring off
 
-Usage: airk runtime stage [OPTIONS] --source <SOURCE> --install-dir <INSTALL_DIR> --approved-sha256 <APPROVED_SHA256> --verification-basis <VERIFICATION_BASIS>
+Usage: airk scoring off [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --screen-context
+          Change Screen context selection. Without this flag, change Search reranking
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
-      --source <SOURCE>
-
-
       --data-dir <DATA_DIR>
-
-
-      --install-dir <INSTALL_DIR>
-
-
-      --approved-sha256 <APPROVED_SHA256>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --verification-basis <VERIFICATION_BASIS>
-          [possible values: trusted-distribution, organization-digest]
-
-      --state-dir <STATE_DIR>
-          Writable service state; defaults to native state for a native install, otherwise this install root
-
-      --channel <CHANNEL>
-          [default: stable]
-          [possible values: stable, preview]
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
 ```
 
-## airk runtime start
+## airk scoring on
 
 ```text
-Explicitly start a deliberately stopped service; automatic ensure honors that stop
+Turn built-in scoring on
 
-Usage: airk runtime start [OPTIONS] --install-dir <INSTALL_DIR>
+Usage: airk scoring on [OPTIONS]
 
 Options:
-      --install-dir <INSTALL_DIR>
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
+          [default: text]
+          [possible values: json, text]
+
+      --screen-context
+          Change Screen context selection. Without this flag, change Search reranking
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
 ```
 
-## airk runtime uninstall
+## airk scoring status
 
 ```text
-Stop/unregister this service and retire owned runtime payloads; preserve project data
+Show settings, built-in model verification and scorer availability
 
-Usage: airk runtime uninstall [OPTIONS] --install-dir <INSTALL_DIR>
+Usage: airk scoring status [OPTIONS]
 
 Options:
-      --install-dir <INSTALL_DIR>
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -2885,40 +5118,88 @@ Options:
 ```text
 Search indexed evidence; results carry file, line and revision citations.
 
-Without --mode the project's search policy applies, which uses vectors when they are enabled; that fails until the embedding model is set up (`setup-model`). --mode lexical (all words must appear) always works on a published index; vector and hybrid need ready vectors.
+Without --mode the saved search policy applies. Eligible policies can return lexical matches during helper outages; execution reports the served mode and semantic incompleteness. Explicit vector/hybrid and saved RequireComplete refuse helper outages. Hybrid can still serve lexical evidence during a pending index upgrade, with that separate limitation disclosed. --mode lexical uses normalized AND terms: punctuation and quotation marks separate terms; quotes do not enable phrase matching. Lexical order is stable index identity, not relevance.
 
-Usage: airk search [OPTIONS] <QUERY>
+Usage: airk search [OPTIONS] [QUERY]
 
 Arguments:
-  <QUERY>
+  [QUERY]
 
 
 Options:
-      --language <LANGUAGE>
-          Exact indexed extraction-language label; not a filename-extension filter
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
+
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
+      --language <LANGUAGE>
+          Exact indexed extraction-language label; not a filename-extension filter
+
+      --collection <COLLECTION>
+          [default: default]
 
       --evidence-kind <EVIDENCE_KIND>
           Indexed evidence classification; unknown includes unclassified extraction
 
           [possible values: code, document, configuration, unknown]
 
-      --collection <COLLECTION>
-          [default: default]
-
       --exclude-path-prefix <EXCLUDE_PATH_PREFIX>
           Exclude one literal collection-relative prefix from this query only
 
+      --args <ARGS>
+          Native JSON argument object, up to 64 KiB
+
+      --args-file <ARGS_FILE>
+          Read the native JSON argument object from a regular file
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
       --mode <MODE>
           [possible values: lexical, vector, hybrid]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
 
       --semantic
           Use the configured local embedding model and disk-backed vector graph
@@ -2926,11 +5207,14 @@ Options:
       --path-prefix <PATH_PREFIX>
 
 
-      --service-project <SERVICE_PROJECT>
+      --exact-path <EXACT_PATH>
+          Search only this exact indexed file in the selected project and index
 
+      --source-root-id <SOURCE_ROOT_ID>
+          Search only this canonical source root in the selection
 
       --limit <LIMIT>
-          [default: 10]
+          Maximum number of results. Omit to let Search choose the count
 
       --max-bytes <MAX_BYTES>
           [default: 8192]
@@ -2939,111 +5223,107 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-## airk serve
-
-```text
-Run the AIRK service in the foreground for a private control directory (created if missing).
-
-It owns the project registry, job queue and worker processes. Stop it with `airk service shutdown`.
-
-Usage: airk serve [OPTIONS] --runtime-dir <RUNTIME_DIR>
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --runtime-dir <RUNTIME_DIR>
-
-
-      --data-dir <DATA_DIR>
-
-
-      --idle-exit-seconds <IDLE_EXIT_SECONDS>
-          On-demand grace after all clients/workers and runnable jobs are gone
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help (see a summary with '-h')
-```
-
 ## airk service
 
 ```text
-Bounded native metadata and request recovery; never a project writer
+The AIRK service: start, stop, status, logs, requests and management
 
 Usage: airk service [OPTIONS] <COMMAND>
 
 Commands:
-  legacy                 Review and retire pre-1.4 startup entries and derived state (explicit, previewed)
-  requests               Prepare, list, retry or forget durable client requests (jobs and configuration) for a control directory
-  prepare-registration   Print the canonical registration for --root/--data-dir/--collection, including its binding. Read-only
-  prepare-storage        Create the reserved index storage for an already reserved project (owner-only on Unix)
-  prepare-configuration  Prepare a guarded configuration request for a project; submit it with `requests retry`
-  console                Persistent JSON management transport on stdin/stdout (used by the VS Code extension)
-  logs                   Print recent service log records (--limit), export all retained logs (--all) or the raw job-error ring (--raw)
-  record-error           Record a bounded local extension/setup error without starting the service
+  setup                  Register this extracted portable archive and start the service if kept data is adopted
+  setup-receipt          Validate the native setup receipt for the current verified installation, without starting it
+  start                  Start the installed service (the install record's verified airk) and wait until it is healthy
+  stop                   Stop the service and wait until its process exits; a saved Stop keeps automatic starts off
+  restart                Stop the service, wait until its process exits, then start the installed service again
+  uninstall              Remove this AIRK Service installation through its signed setup step: stop the service, remove login startup, the certificate trust an older HTTPS build added, and the install pointer and record
+  logs                   Read the service's diagnostic logs (recent from the running service; all, raw or stopped-service reads from the local files)
+  abandon-lifecycle      Mark a stuck stop or restart record abandoned (U80); a finished record is printed unchanged
+  status                 Report the installation and whether the service is running, with its saved Stop and any unfinished stop or restart
+  record-error           Record a bounded client error (JSON on stdin) without needing the service to run
   register               Register --root/--data-dir/--collection with the service at --runtime-dir. The data directory must exist
-  rpc                    Send one raw management request (JSON from --request-file or --stdin) and print the response
+  prepare-registration   Print the canonical registration for --root/--data-dir/--collection, including its binding. Read-only
+  prepare-configuration  Prepare a guarded configuration request for --service-project; submit it with `requests retry`
+  prepare-storage        Create reserved index storage for --service-project (owner-only on Unix)
+  requests               Saved client requests: list, prepare, retry or forget by nonce
+  rpc                    Send one raw management request (ControlMethod JSON) and print the service's answer
+  inventory              The service's locations (program, data, state, cache, logs) with sizes (U100)
+  purge-plan             The exact files a purge of the cache or the closed logs would delete now, and its plan digest
+  purge                  Delete exactly the plan --plan-digest names; --confirm must be the location's path as `inventory` lists it
+  login                  Login startup on Windows: status, install or uninstall (U101)
   health                 Check that the service for --runtime-dir is running and healthy; exits non-zero otherwise
   shutdown               Ask the service for --runtime-dir to drain its workers and exit
-  help                   Print this message or the help of the given subcommand(s)
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
 ```
 
-## airk service console
+## airk service abandon-lifecycle
 
 ```text
-Persistent JSON management transport on stdin/stdout (used by the VS Code extension)
+Mark a stuck stop or restart record abandoned (U80); a finished record is printed unchanged
 
-Usage: airk service console [OPTIONS] --runtime-dir <RUNTIME_DIR>
+Usage: airk service abandon-lifecycle [OPTIONS] --request-id <REQUEST_ID>
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
 
+      --request-id <REQUEST_ID>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
 
       --data-dir <DATA_DIR>
-
-
-      --runtime-sha256 <RUNTIME_SHA256>
-          Pin the approved complete payload identity supplied by the trusted launcher
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -3054,356 +5334,123 @@ Options:
 ```text
 Check that the service for --runtime-dir is running and healthy; exits non-zero otherwise
 
-Usage: airk service health [OPTIONS] --runtime-dir <RUNTIME_DIR>
+Usage: airk service health [OPTIONS]
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir)
 
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
   -h, --help
           Print help
 ```
 
-## airk service legacy
+## airk service inventory
 
 ```text
-Review and retire pre-1.4 startup entries and derived state (explicit, previewed)
+The service's locations (program, data, state, cache, logs) with sizes (U100)
 
-Usage: airk service legacy [OPTIONS] <COMMAND>
-
-Commands:
-  derived-receipts  List captured old-derived cleanup scopes for explicit recovery
-  forget-derived    Forget one approved old-derived cleanup scope after review
-  preview-derived   Preview known owned 1.3 derived files without opening an old database
-  remove-derived    Delete one bounded turn of explicitly reviewed old derived files
-  review            Read saved ownership and OS state; do not start, stop or convert anything
-  remove-startup    Remove only reviewed old login startup; preserve sources/settings/indexes
-  list              List bounded saved removal identities/phases, including interrupted work
-  show              Show one saved removal identity and its phase
-  forget            Forget only a completed local receipt; never stop a process or repeat work
-  help              Print this message or the help of the given subcommand(s)
+Usage: airk service inventory [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
   -h, --help
           Print help
 ```
 
-## airk service legacy derived-receipts
+## airk service login
 
 ```text
-List captured old-derived cleanup scopes for explicit recovery
+Login startup on Windows: status, install or uninstall (U101)
 
-Usage: airk service legacy derived-receipts [OPTIONS] --runtime-dir <RUNTIME_DIR>
+Usage: airk service login [OPTIONS] <ACTION>
+
+Arguments:
+  <ACTION>
+          [possible values: status, install, uninstall]
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --runtime-dir <RUNTIME_DIR>
 
 
-      --data-dir <DATA_DIR>
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk service legacy forget
-
-```text
-Forget only a completed local receipt; never stop a process or repeat work
-
-Usage: airk service legacy forget [OPTIONS] --runtime-dir <RUNTIME_DIR> --approval <APPROVAL>
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --runtime-dir <RUNTIME_DIR>
-
-
-      --approval <APPROVAL>
-
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk service legacy forget-derived
-
-```text
-Forget one approved old-derived cleanup scope after review
-
-Usage: airk service legacy forget-derived [OPTIONS] --runtime-dir <RUNTIME_DIR> --approval <APPROVAL>
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --runtime-dir <RUNTIME_DIR>
-
-
-      --approval <APPROVAL>
-
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk service legacy list
-
-```text
-List bounded saved removal identities/phases, including interrupted work
-
-Usage: airk service legacy list [OPTIONS] --runtime-dir <RUNTIME_DIR>
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --runtime-dir <RUNTIME_DIR>
-
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk service legacy preview-derived
-
-```text
-Preview known owned 1.3 derived files without opening an old database
-
-Usage: airk service legacy preview-derived [OPTIONS] --runtime-dir <RUNTIME_DIR> --root <ROOT> --data-dir <DATA_DIR> --collection <COLLECTION>
-
-Options:
-      --runtime-dir <RUNTIME_DIR>
-
-
-      --root <ROOT>
-
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk service legacy remove-derived
-
-```text
-Delete one bounded turn of explicitly reviewed old derived files
-
-Usage: airk service legacy remove-derived [OPTIONS] --runtime-dir <RUNTIME_DIR> --root <ROOT> --data-dir <DATA_DIR> --collection <COLLECTION> --approval <APPROVAL>
-
-Options:
-      --runtime-dir <RUNTIME_DIR>
-
-
-      --root <ROOT>
-
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --approval <APPROVAL>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk service legacy remove-startup
-
-```text
-Remove only reviewed old login startup; preserve sources/settings/indexes
-
-Usage: airk service legacy remove-startup [OPTIONS] --runtime-dir <RUNTIME_DIR> --root <ROOT> --data-dir <DATA_DIR> --collection <COLLECTION> --executable <EXECUTABLE> --approval <APPROVAL>
-
-Options:
-      --runtime-dir <RUNTIME_DIR>
-
-
-      --root <ROOT>
-
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --executable <EXECUTABLE>
-
-
-      --approval <APPROVAL>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk service legacy review
-
-```text
-Read saved ownership and OS state; do not start, stop or convert anything
-
-Usage: airk service legacy review [OPTIONS] --runtime-dir <RUNTIME_DIR> --root <ROOT> --data-dir <DATA_DIR> --collection <COLLECTION> --executable <EXECUTABLE>
-
-Options:
-      --runtime-dir <RUNTIME_DIR>
-
-
-      --root <ROOT>
-
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --executable <EXECUTABLE>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk service legacy show
-
-```text
-Show one saved removal identity and its phase
-
-Usage: airk service legacy show [OPTIONS] --runtime-dir <RUNTIME_DIR> --approval <APPROVAL>
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --runtime-dir <RUNTIME_DIR>
-
-
-      --approval <APPROVAL>
-
-
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -3412,44 +5459,60 @@ Options:
 ## airk service logs
 
 ```text
-Print recent service log records (--limit), export all retained logs (--all) or the raw job-error ring (--raw)
+Read the service's diagnostic logs (recent from the running service; all, raw or stopped-service reads from the local files)
 
-Usage: airk service logs [OPTIONS] --runtime-dir <RUNTIME_DIR>
+Usage: airk service logs [OPTIONS]
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --runtime-dir <RUNTIME_DIR>
-
-
-      --data-dir <DATA_DIR>
-
+          The service's control directory (default: --service-runtime-dir, else the installation's)
 
       --limit <LIMIT>
+          Recent records to return, 1 to 32 (the native recent-page bound)
+
           [default: 32]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --project-binding <PROJECT_BINDING>
+          Read only this registered service project from the live service
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
 
       --all
           Export retained logs locally (200 MB high-water, FIFO purge to 100 MB)
 
-      --collection <COLLECTION>
-          [default: default]
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
       --raw
           Open the separate local raw job-error ring (may contain paths/error values)
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+      --root <ROOT>
+          The project folder (default: the current folder)
 
+          [default: .]
 
-      --output <OUTPUT>
-          Capture raw retained diagnostics into a new local file without buffering stdout
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --output-file <OUTPUT_FILE>
+          Capture raw retained diagnostics into a new local file without buffering stdout (U79)
+
+      --collection <COLLECTION>
+          [default: default]
 
       --format <FORMAT>
           [default: json]
           [possible values: json, text]
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -3458,31 +5521,39 @@ Options:
 ## airk service prepare-configuration
 
 ```text
-Prepare a guarded configuration request for a project; submit it with `requests retry`
+Prepare a guarded configuration request for --service-project; submit it with `requests retry`
 
-Usage: airk service prepare-configuration [OPTIONS] --runtime-dir <RUNTIME_DIR> --project <PROJECT>
+Usage: airk service prepare-configuration [OPTIONS] --runtime-dir <RUNTIME_DIR>
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --runtime-dir <RUNTIME_DIR>
 
 
-      --data-dir <DATA_DIR>
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
 
       --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -3496,20 +5567,31 @@ Print the canonical registration for --root/--data-dir/--collection, including i
 Usage: airk service prepare-registration [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -3518,31 +5600,133 @@ Options:
 ## airk service prepare-storage
 
 ```text
-Create the reserved index storage for an already reserved project (owner-only on Unix)
+Create reserved index storage for --service-project (owner-only on Unix)
 
-Usage: airk service prepare-storage [OPTIONS] --runtime-dir <RUNTIME_DIR> --project <PROJECT>
+Usage: airk service prepare-storage [OPTIONS] --runtime-dir <RUNTIME_DIR>
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --runtime-dir <RUNTIME_DIR>
 
 
-      --data-dir <DATA_DIR>
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
 
       --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help
+```
+
+## airk service purge
+
+```text
+Delete exactly the plan --plan-digest names; --confirm must be the location's path as `inventory` lists it
+
+Usage: airk service purge [OPTIONS] --kind <KIND> --plan-digest <PLAN_DIGEST>
+
+Options:
+      --kind <KIND>
+          [possible values: cache, logs]
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --plan-digest <PLAN_DIGEST>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --confirm <CONFIRM>
 
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk service purge-plan
+
+```text
+The exact files a purge of the cache or the closed logs would delete now, and its plan digest
+
+Usage: airk service purge-plan [OPTIONS] --kind <KIND>
+
+Options:
+      --kind <KIND>
+          [possible values: cache, logs]
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -3551,31 +5735,42 @@ Options:
 ## airk service record-error
 
 ```text
-Record a bounded local extension/setup error without starting the service
+Record a bounded client error (JSON on stdin) without needing the service to run
 
-Usage: airk service record-error [OPTIONS] --runtime-dir <RUNTIME_DIR> --operation <OPERATION>
+Usage: airk service record-error [OPTIONS] --operation <OPERATION>
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --runtime-dir <RUNTIME_DIR>
-
-
-      --data-dir <DATA_DIR>
-
+          The service's control directory (default: --service-runtime-dir, else the installation's)
 
       --operation <OPERATION>
 
 
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -3589,23 +5784,34 @@ Register --root/--data-dir/--collection with the service at --runtime-dir. The d
 Usage: airk service register [OPTIONS] --runtime-dir <RUNTIME_DIR>
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --runtime-dir <RUNTIME_DIR>
 
 
-      --data-dir <DATA_DIR>
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -3614,36 +5820,46 @@ Options:
 ## airk service requests
 
 ```text
-Prepare, list, retry or forget durable client requests (jobs and configuration) for a control directory
+Saved client requests: list, prepare, retry or forget by nonce
 
-Usage: airk service requests [OPTIONS] --runtime-dir <RUNTIME_DIR> <COMMAND>
+Usage: airk service requests [OPTIONS] <COMMAND>
 
 Commands:
-  prepare-configuration  Save a configuration request for a project from a draft --file, without submitting it
-  prepare                Save a job request (--kind index, inspect, reconcile, vectors, model_setup, verify, recover or maintain)
+  prepare-configuration  Save a configuration request for --service-project from a draft --file, without submitting it
+  prepare                Save a job request for --service-project (--kind index, inspect, reconcile, vectors, model_setup, verify, recover or maintain)
   list                   List saved client requests and their outcomes
   retry                  Submit, or resubmit after an unknown outcome, a saved request by its nonce
   forget                 Discard a saved request record by its nonce
-  help                   Print this message or the help of the given subcommand(s)
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
 
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -3654,27 +5870,38 @@ Options:
 ```text
 Discard a saved request record by its nonce
 
-Usage: airk service requests --runtime-dir <RUNTIME_DIR> forget [OPTIONS] <NONCE>
+Usage: airk service requests forget [OPTIONS] <NONCE>
 
 Arguments:
   <NONCE>
 
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -3685,23 +5912,37 @@ Options:
 ```text
 List saved client requests and their outcomes
 
-Usage: airk service requests --runtime-dir <RUNTIME_DIR> list [OPTIONS]
+Usage: airk service requests list [OPTIONS]
 
 Options:
+      --full
+          Return the complete native journal observation, including capacity
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -3710,32 +5951,40 @@ Options:
 ## airk service requests prepare
 
 ```text
-Save a job request (--kind index, inspect, reconcile, vectors, model_setup, verify, recover or maintain)
+Save a job request for --service-project (--kind index, inspect, reconcile, vectors, model_setup, verify, recover or maintain)
 
-Usage: airk service requests --runtime-dir <RUNTIME_DIR> prepare [OPTIONS] --project <PROJECT>
+Usage: airk service requests prepare [OPTIONS]
 
 Options:
-      --project <PROJECT>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
       --kind <KIND>
           [default: index]
           [possible values: index, inspect, reconcile, vectors, model_setup, verify, recover, maintain]
 
-      --collection <COLLECTION>
-          [default: default]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+          [default: text]
+          [possible values: json, text]
 
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -3744,31 +5993,39 @@ Options:
 ## airk service requests prepare-configuration
 
 ```text
-Save a configuration request for a project from a draft --file, without submitting it
+Save a configuration request for --service-project from a draft --file, without submitting it
 
-Usage: airk service requests --runtime-dir <RUNTIME_DIR> prepare-configuration [OPTIONS] --project <PROJECT> --file <FILE>
+Usage: airk service requests prepare-configuration [OPTIONS] --file <FILE>
 
 Options:
-      --project <PROJECT>
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
-
       --file <FILE>
 
 
-      --collection <COLLECTION>
-          [default: default]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+          [default: text]
+          [possible values: json, text]
 
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -3779,27 +6036,79 @@ Options:
 ```text
 Submit, or resubmit after an unknown outcome, a saved request by its nonce
 
-Usage: airk service requests --runtime-dir <RUNTIME_DIR> retry [OPTIONS] <NONCE>
+Usage: airk service requests retry [OPTIONS] <NONCE>
 
 Arguments:
   <NONCE>
 
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help
+```
 
+## airk service restart
+
+```text
+Stop the service, wait until its process exits, then start the installed service again
+
+Usage: airk service restart [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -3808,34 +6117,147 @@ Options:
 ## airk service rpc
 
 ```text
-Send one raw management request (JSON from --request-file or --stdin) and print the response
+Send one raw management request (ControlMethod JSON) and print the service's answer.
 
-Usage: airk service rpc [OPTIONS] --runtime-dir <RUNTIME_DIR>
+The metadata relay's filter applies: evidence credentials and private setup methods are never relayed. Transport success and the service's own status are reported separately.
+
+Usage: airk service rpc [OPTIONS]
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --runtime-dir <RUNTIME_DIR>
-
-
-      --data-dir <DATA_DIR>
-
+          The service's control directory (default: --service-runtime-dir, else the installation's)
 
       --request-file <REQUEST_FILE>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --stdin
+          Read bounded management JSON from stdin instead of a request file
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## airk service setup
+
+```text
+Register this extracted portable archive and start the service if kept data is adopted
+
+Usage: airk service setup [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --portable
+
+
+      --program <PROGRAM>
+          Absolute archive root containing runtime/ and payload-inventory.json
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --resume <RESUME>
+          Reconcile the exact retained original portable operation; never creates a new request
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --skip-path-alias-check
+          Skip only CLI alias probing and record the opt-out in the setup receipt
+
+      --data <DATA>
+
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --state <STATE>
+
+
+      --cache <CACHE>
 
 
       --collection <COLLECTION>
           [default: default]
 
-      --stdin
-          Read bounded management JSON from stdin instead of a request file
+      --logs <LOGS>
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
 
+  -h, --help
+          Print help
+```
+
+## airk service setup-receipt
+
+```text
+Validate the native setup receipt for the current verified installation, without starting it
+
+Usage: airk service setup-receipt [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -3846,26 +6268,250 @@ Options:
 ```text
 Ask the service for --runtime-dir to drain its workers and exit
 
-Usage: airk service shutdown [OPTIONS] --runtime-dir <RUNTIME_DIR>
+Usage: airk service shutdown [OPTIONS]
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir)
 
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help
+```
 
+## airk service start
+
+```text
+Start the installed service (the install record's verified airk) and wait until it is healthy
+
+Usage: airk service start [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk service status
+
+```text
+Report the installation and whether the service is running, with its saved Stop and any unfinished stop or restart
+
+Usage: airk service status [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk service stop
+
+```text
+Stop the service and wait until its process exits; a saved Stop keeps automatic starts off
+
+Usage: airk service stop [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk service uninstall
+
+```text
+Remove this AIRK Service installation through its signed setup step: stop the service, remove login startup, the certificate trust an older HTTPS build added, and the install pointer and record.
+
+Windows installer-managed and portable uninstall keep local data by default. Pass --purge-indexes to delete owned indexes, service state, cache and logs. Native setup records the outcome in its receipt.
+
+Usage: airk service uninstall [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --yes
+          Confirm the uninstall without an interactive prompt
+
+      --purge-indexes
+          Confirm deletion of owned index data, service state, cache and logs
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## airk session
+
+```text
+Serve one editor window's framed session (protocol 2) on stdin/stdout
+
+Usage: airk session [OPTIONS]
+
+Options:
+      --label <LABEL>
+          The window label shown to agents (at most 128 bytes)
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --owner-watch
+          Exit when the parent process (the editor's extension host) exits
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -3874,65 +6520,313 @@ Options:
 ## airk settings
 
 ```text
-Read one project setting view; read-only.
+Read global and project settings, or apply an owner settings request
 
-Views: extraction_policy, vector_selection, vector_status, roots, scan_limits, quota_policy and quota_status. --validate-file checks a configuration draft without applying it.
+Usage: airk settings [OPTIONS] <COMMAND>
 
-Usage: airk settings [OPTIONS] <VIEW>
+Commands:
+  show         Show the global settings document and its revision
+  project      Read or validate one project setting view
+  apply        Apply the revision-checked owner settings request from stdin
+  permission   Review or change a saved agent level or the Full access acknowledgement
+  child-limit  Set the limit for child starts per turn on the owner channel
+  tool         Enable or disable an on-demand tool that replaces hook output
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk settings apply
+
+```text
+Apply the revision-checked owner settings request from stdin
+
+Usage: airk settings apply [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk settings child-limit
+
+```text
+Set the limit for child starts per turn on the owner channel
+
+Usage: airk settings child-limit [OPTIONS] --expected-revision <EXPECTED_REVISION> <LIMIT>
+
+Arguments:
+  <LIMIT>
+          Maximum logical child starts per turn with Allow sub-agents enabled
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Revision returned by settings show
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --accept-caution-for <ACCEPT_CAUTION_FOR>
+          Confirm the exact limit above four after reviewing the model use and cost caution
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk settings permission
+
+```text
+Review or change a saved agent level or the Full access acknowledgement
+
+Usage: airk settings permission [OPTIONS] <AGENT> [ACTION]
+
+Arguments:
+  <AGENT>
+
+
+  [ACTION]
+          [default: show]
+          [possible values: show, full-access, automatic, ask-before-editing, clear, acknowledge-full-access, revoke-full-access]
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Current revision from settings permission <agent> show. Required for changes
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --accept-risk
+          I acknowledge that Full access lets the agent edit files and run commands without asking
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk settings project
+
+```text
+Read or validate one project setting view
+
+Usage: airk settings project [OPTIONS] <VIEW>
 
 Arguments:
   <VIEW>
           [possible values: extraction_policy, vector_selection, vector_status, roots, scan_limits, quota_policy, quota_status]
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --validate-file <VALIDATE_FILE>
 
 
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
-
-  -h, --help
-          Print help (see a summary with '-h')
-```
-
-## airk setup
-
-```text
-Print the MCP client configuration (command and arguments) for an already registered project
-
-Usage: airk setup [OPTIONS]
-
-Options:
-      --client <CLIENT>
-          [default: claude]
-          [possible values: claude, codex, vscode, cursor, gemini, cline, roo, junie, copilot-cli, opencode, opencode-v2, kilo]
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help
+```
 
+## airk settings show
+
+```text
+Show the global settings document and its revision
+
+Usage: airk settings show [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk settings tool
+
+```text
+Enable or disable an on-demand tool that replaces hook output
+
+Usage: airk settings tool [OPTIONS] --expected-revision <EXPECTED_REVISION> <TOOL> <STATE>
+
+Arguments:
+  <TOOL>
+          [possible values: session-map, covering-tests, related]
+
+  <STATE>
+          [possible values: on, off]
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Revision returned by settings show
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -3941,52 +6835,36 @@ Options:
 ## airk setup-model
 
 ```text
-Prepare the bundled offline embedding model for vector search; keeps an existing or custom selection
+Queue the explicit model setup job for the project
 
 Usage: airk setup-model [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
-  -h, --help
-          Print help
-```
-
-## airk status
-
-```text
-Print the project's publication, freshness, coverage and job status
-
-Usage: airk status [OPTIONS]
-
-Options:
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -4004,22 +6882,58 @@ Arguments:
 
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --verification <VERIFICATION>
+          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
+
+          [possible values: off, report, require]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --verification-max-sources <VERIFICATION_MAX_SOURCES>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --verification-max-bytes <VERIFICATION_MAX_BYTES>
+
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
+
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
       --name-match <NAME_MATCH>
           Default exact lookup; suffix/contains match simple or qualified names case-sensitively
 
           [possible values: exact, suffix, contains]
 
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
-
+      --collection <COLLECTION>
+          [default: default]
 
       --include-count
           Request qualified match counts; a bounded partial scan can report an unknown total
-
-      --collection <COLLECTION>
-          [default: default]
 
       --compact [<COMPACT>]
           False includes rich facts and durable IDs; independent of response mode
@@ -4029,17 +6943,11 @@ Options:
       --cursor <CURSOR>
           Continue the same revision-bound discovery with unchanged filters
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
       --language <LANGUAGE>
 
 
       --path-prefix <PATH_PREFIX>
           [default: ""]
-
-      --service-project <SERVICE_PROJECT>
-
 
       --limit <LIMIT>
           [default: 10]
@@ -4051,45 +6959,106 @@ Options:
           Print help
 ```
 
-## airk tools
+## airk tests
 
 ```text
-List, describe or call the read-only MCP tools from the terminal.
+The tests that cover an indexed file, or one symbol it defines, and the command that runs only those (`airk_covering_tests`). Static reading; runs nothing
 
-`tools list --json`, `tools help <tool>` and `tools call <tool> --args '<json>'`. Start here to learn every query an agent can make.
+Usage: airk tests [OPTIONS] <PATH>
 
-Usage: airk tools [OPTIONS] <COMMAND>
-
-Commands:
-  list   List the 18 native prefixed tools; --json includes schemas. Unified MCP adds projects and nine Explorer Assistance tools
-  help   Show a tool's description, input schema, defaults and argument template
-  call   Invoke an MCP tool and print its unchanged result envelope as JSON
-  shell  Open a collection-bound interactive console with help and examples
+Arguments:
+  <PATH>
+          Collection-relative indexed path of the code under test
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --symbol <SYMBOL>
+          One name the file defines, to narrow the links to that symbol
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help
+```
 
+## airk tools
+
+```text
+The unified tools: list, help and call
+
+Usage: airk tools [OPTIONS] <COMMAND>
+
+Commands:
+  list   List the connection's unified tools; --output json includes complete schemas and annotations
+  help   Show a tool's description, input schema, defaults and argument template
+  call   Invoke an MCP tool and print its unchanged result envelope as JSON
+  shell  Open a connection-bound interactive console with help and examples
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
-          Print help (see a summary with '-h')
+          Print help
 ```
 
 ## airk tools call
 
 ```text
-Invoke an MCP tool and print its unchanged result envelope as JSON
+Invoke an MCP tool and print its unchanged result envelope as JSON.
+
+--index and --set read whole indexes and index sets (id, exact name or unique case-insensitive name) through the open read path an agent uses; --workspace reads the default scope stored for that folder (U110), and with neither the read is refused scope_required, exactly as an agent's MCP call. list_scopes always takes that path and lists indexes, index sets and workspace defaults.
 
 Usage: airk tools call [OPTIONS] <TOOL>
 
@@ -4101,85 +7070,216 @@ Options:
       --args <ARGS>
           JSON object; omit for {}. Maximum 64 KiB
 
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --args-file <ARGS_FILE>
           Read a UTF-8 JSON object from a regular file (maximum 64 KiB)
 
-      --data-dir <DATA_DIR>
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
+      --index <INDEXES>
+          An index to read whole: `idx_…`, exact name or unique case-insensitive name (repeatable, at most 32)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --set <SETS>
+          An index set to read as its member indexes: `prj_…`, exact name or unique case-insensitive name (repeatable)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --workspace <WORKSPACE>
+          An absolute workspace folder: with no --index/--set, its stored default scope applies (U110), as for an agent's MCP call
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help (see a summary with '-h')
+```
 
+## airk tools help
+
+```text
+Show a tool's description, input schema, defaults and argument template
+
+Usage: airk tools help [OPTIONS] <TOOL>
+
+Arguments:
+  <TOOL>
+
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
-
-Examples (add --root, --data-dir and --collection for your workspace):
-  airk tools call airk_status
-  airk tools call airk_search --args-file query.json
-Use 'airk tools help airk_search' for the JSON format. Tool errors exit nonzero.
 ```
 
 ## airk tools list
 
 ```text
-List the 18 native prefixed tools; --json includes schemas. Unified MCP adds projects and nine Explorer Assistance tools
+List the connection's unified tools; --output json includes complete schemas and annotations.
+
+Agents on the HTTPS endpoint see read tools that take index_ids, index_set_ids or workspace, plus list_scopes (U110).
 
 Usage: airk tools list [OPTIONS]
 
 Options:
-      --json
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
-
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
 ```
 
 ## airk tools shell
 
 ```text
-Open a collection-bound interactive console with help and examples
+Open a connection-bound interactive console with help and examples
 
 Usage: airk tools shell [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help
+```
 
+## airk trail
+
+```text
+Read a scoped Workbench activity trail
+
+Usage: airk trail [OPTIONS]
+
+Options:
+      --args <ARGS>
+          Native JSON argument object, up to 64 KiB
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --args-file <ARGS_FILE>
+          Read the native JSON argument object from a regular file
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -4200,23 +7300,33 @@ Commands:
   feedback   Record whether one returned request was useful, partly useful or not useful
   import     Import a usage export; --preview shows what would change and --if-sha256 pins the file
   calibrate  Calibrate token estimates against a tokenizer and baseline/returned samples (advanced)
-  help       Print this message or the help of the given subcommand(s)
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -4230,8 +7340,11 @@ Calibrate token estimates against a tokenizer and baseline/returned samples (adv
 Usage: airk usage calibrate [OPTIONS] --tokenizer <TOKENIZER> --baseline <BASELINE> --returned <RETURNED> --generation <GENERATION> --content-kind <CONTENT_KIND>
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --tokenizer <TOKENIZER>
 
@@ -4239,29 +7352,37 @@ Options:
       --baseline <BASELINE>
 
 
-      --data-dir <DATA_DIR>
-
-
-      --collection <COLLECTION>
-          [default: default]
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --returned <RETURNED>
 
 
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
       --generation <GENERATION>
 
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
       --content-kind <CONTENT_KIND>
 
 
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
       --record
 
 
-      --service-project <SERVICE_PROJECT>
-
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -4275,20 +7396,31 @@ Delete recorded usage for the project
 Usage: airk usage clear [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -4305,20 +7437,31 @@ Options:
       --mode <MODE>
           [possible values: disabled, aggregates_only, diagnostic_events]
 
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -4336,23 +7479,34 @@ Arguments:
 
 
 Options:
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --usefulness <USEFULNESS>
           [possible values: useful, partly_useful, not_useful, partly-useful, not-useful]
 
-      --data-dir <DATA_DIR>
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -4370,26 +7524,37 @@ Arguments:
 
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
       --preview
-
-
-      --root <ROOT>
-          [default: .]
-
-      --data-dir <DATA_DIR>
 
 
       --if-sha256 <IF_SHA256>
 
 
-      --collection <COLLECTION>
-          [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
@@ -4403,20 +7568,31 @@ Show the project's usage recording mode and retention
 Usage: airk usage policy [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
-
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
-      --service-project <SERVICE_PROJECT>
-
 
   -h, --help
           Print help
@@ -4433,58 +7609,566 @@ Options:
       --days <DAYS>
           [default: 7]
 
-      --root <ROOT>
-          [default: .]
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
 
-      --data-dir <DATA_DIR>
-
+          [default: text]
+          [possible values: json, text]
 
       --format <FORMAT>
           [default: json]
           [possible values: json, csv, markdown]
 
-      --collection <COLLECTION>
-          [default: default]
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --price-scenario <PRICE_SCENARIO>
 
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
-
-
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
 ```
 
-## airk watch
+## airk version
 
 ```text
-Turn native source watching on or off for the project (on keeps the index current after edits)
+Print the version document: airk, its contracts and the installation
 
-Usage: airk watch [OPTIONS] <MODE>
-
-Arguments:
-  <MODE>
-          [possible values: on, off]
+Usage: airk version [OPTIONS]
 
 Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
       --root <ROOT>
+          The project folder (default: the current folder)
+
           [default: .]
 
       --data-dir <DATA_DIR>
-
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]
 
-      --service-install-dir <SERVICE_INSTALL_DIR>
+  -h, --help
+          Print help
+```
+
+## airk workbench
+
+```text
+Open the interactive Workbench or run a scoped Workbench operation.
+
+With no subcommand, opens the console. Use --web for the browser. Console JSON events use stdout and the interactive screen uses stderr.
+
+Usage: airk workbench [OPTIONS] [COMMAND]
+
+Commands:
+  clients  List adapter destinations, sign-in status and available edit modes
+  agent    Control children under the live coordinating agent
+  preview  Prepare a local 1B preview without sending or acquiring owner authority
+  send     Send a reviewed preview using a verified live terminal owner
+
+Options:
+      --console
+          Explicitly open the interactive terminal console
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --web
+          Open the browser Workbench using the existing project route
+
+      --index <INDEX>
+          Included catalog index ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --adapter <ADAPTER>
+          Adapter ID from workbench clients (default: claude)
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --edit-mode <EDIT_MODE>
+          Override the selected agent's saved or factory permission for this conversation
+
+          [possible values: full-access, automatic, ask-before-editing, read-only]
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## airk workbench agent
+
+```text
+Control children under the live coordinating agent
+
+Usage: airk workbench agent [OPTIONS] <COMMAND>
+
+Commands:
+  start
+  send
+  read
+  wait
+  stop
+  list
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk workbench agent list
+
+```text
+Usage: airk workbench agent list [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk workbench agent read
+
+```text
+Usage: airk workbench agent read [OPTIONS] --child-id <CHILD_ID>
+
+Options:
+      --child-id <CHILD_ID>
+
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --cursor <CURSOR>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk workbench agent send
+
+```text
+Usage: airk workbench agent send [OPTIONS] --child-id <CHILD_ID> --message-id <MESSAGE_ID> --message-stdin
+
+Options:
+      --child-id <CHILD_ID>
+
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --message-id <MESSAGE_ID>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --message-stdin
 
 
       --service-project <SERVICE_PROJECT>
+          A registered project binding
 
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk workbench agent start
+
+```text
+Usage: airk workbench agent start [OPTIONS] --adapter <ADAPTER> --child-request-id <CHILD_REQUEST_ID> --prompt-stdin
+
+Options:
+      --adapter <ADAPTER>
+
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --child-request-id <CHILD_REQUEST_ID>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --prompt-stdin
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk workbench agent stop
+
+```text
+Usage: airk workbench agent stop [OPTIONS] --child-id <CHILD_ID>
+
+Options:
+      --child-id <CHILD_ID>
+
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk workbench agent wait
+
+```text
+Usage: airk workbench agent wait [OPTIONS] --child-id <CHILD_ID> --deadline-ms <DEADLINE_MS>
+
+Options:
+      --child-id <CHILD_ID>
+
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --deadline-ms <DEADLINE_MS>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --cursor <CURSOR>
+
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk workbench clients
+
+```text
+List adapter destinations, sign-in status and available edit modes
+
+Usage: airk workbench clients [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk workbench preview
+
+```text
+Prepare a local 1B preview without sending or acquiring owner authority
+
+Usage: airk workbench preview [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --scope-id <SCOPE_ID>
+          Canonical scope identity for the local draft. This does not admit the scope
+
+      --destination <DESTINATION>
+          Proposed route to show in the draft preview. The host verifies the route before Send
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --prompt-file <PROMPT_FILE>
+          Read exact UTF-8 prompt bytes from a file on the direct CLI. Omit to read stdin
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --draft
+          Read a complete native TurnDraft JSON from stdin, including evidence and history
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk workbench send
+
+```text
+Send a reviewed preview using a verified live terminal owner
+
+Usage: airk workbench send [OPTIONS] --preview-file <PREVIEW_FILE>
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --preview-file <PREVIEW_FILE>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help

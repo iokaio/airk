@@ -1,9 +1,13 @@
 {
   "name": "airk",
   "displayName": "AIRK: Local Search for Coding Agents",
-  "description": "Local code and document search for agents and AIRK Workbench, with complete cited results and configurable concurrent retrieval.",
-  "version": "1.8.7",
+  "description": "Local CPU search and scoring. Claude Code, Codex, GitHub Copilot, Grok, Antigravity. AIRK Light and Dark palettes. Install from VSIX. Signed/notarized Mac (Arm/Intel). https://airk.ioka.io/index.html",
+  "version": "1.9.0",
   "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#112e3c",
+    "theme": "dark"
+  },
   "publisher": "iokaio",
   "license": "Apache-2.0",
   "homepage": "https://airk.ioka.io/",
@@ -28,6 +32,8 @@
     "codex",
     "gemini cli",
     "copilot",
+    "grok",
+    "antigravity",
     "cursor",
     "cline",
     "coding agent",
@@ -45,9 +51,33 @@
   ],
   "main": "./out/extension.js",
   "files": [
+    "airk-update.json",
     "out/*.js",
-    "out/*.css",
-    "native/**",
+    "out/workbench/index.js",
+    "out/workbench/export.js",
+    "out/workbench/panel.js",
+    "out/workbench/releaseInstructions.js",
+    "out/workbench/contracts.js",
+    "out/workbench/model.js",
+    "out/workbench/webview.js",
+    "out/workbench/evidencePanel.js",
+    "out/workbench/evidenceReads.js",
+    "out/workbench/searchProjection.js",
+    "out/workbench/reviewIntents.js",
+    "out/workbench/reviewOperations.js",
+    "out/management/catalog.js",
+    "out/management/index.js",
+    "out/management/panel.js",
+    "out/management/contracts.js",
+    "out/management/native.js",
+    "out/management/helpPanel.js",
+    "out/management/webview.js",
+    "out/management/serviceWebview.js",
+    "out/management/serviceRequestPage.js",
+    "out/management/impact/impact.js",
+    "out/management/impact/resultData.js",
+    "out/management/impact/resultPanel.js",
+    "out/airkctl/**/*.js",
     "images/*.png",
     "images/*.svg",
     "node_modules/jsonc-parser/package.json",
@@ -68,14 +98,13 @@
   ],
   "activationEvents": [
     "onStartupFinished",
-    "onMcpServerDefinitionProvider:airk.collections",
-    "onMcpServerDefinitionProvider:airk.explorerAssistance"
+    "onMcpServerDefinitionProvider:airk.collections"
   ],
   "capabilities": {
     "virtualWorkspaces": false,
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "AIRK starts its native helper and reads workspace files only after you trust the workspace. Until then it registers no MCP servers and refuses indexing, setup and maintenance commands."
+      "description": "AIRK runs airk and reads workspace files only after you trust the workspace. Until then it registers no MCP servers and runs no AIRK command."
     }
   },
   "contributes": {
@@ -83,10 +112,6 @@
       {
         "id": "airk.collections",
         "label": "AIRK"
-      },
-      {
-        "id": "airk.explorerAssistance",
-        "label": "AIRK legacy Explorer connection (retired)"
       }
     ],
     "viewsContainers": {
@@ -96,35 +121,13 @@
           "title": "AIRK",
           "icon": "images/airk.svg"
         }
-      ],
-      "secondarySidebar": [
-        {
-          "id": "airk-workbench",
-          "title": "AIRK",
-          "icon": "images/airk.svg"
-        }
       ]
     },
     "views": {
       "airk": [
         {
-          "id": "airk.dashboard",
-          "name": "AIRK Explorer",
-          "type": "webview"
-        },
-        {
-          "id": "airk.collectionsView",
-          "name": "Workspace Projects",
-          "when": "airk.explorerUnavailable",
-          "visibility": "collapsed"
-        }
-      ],
-      "airk-workbench": [
-        {
-          "id": "airk.workbench",
-          "name": "AIRK Workbench",
-          "icon": "images/airk.svg",
-          "type": "webview"
+          "id": "airk.workbenchLauncher",
+          "name": "AIRK Workbench"
         }
       ]
     },
@@ -132,54 +135,54 @@
       {
         "id": "airk.gettingStarted",
         "title": "Get Started with AIRK",
-        "description": "Index this workspace locally and give Claude Code, Codex, Gemini CLI/Antigravity, Copilot or another MCP agent cited evidence from it.",
+        "description": "Install AIRK Service, create an index in AIRK Admin and search it from VS Code or your coding agent.",
         "steps": [
           {
+            "id": "airk.installServiceStep",
+            "title": "Install AIRK Service",
+            "description": "This extension needs the separately installed AIRK Service; installing the extension never installs it.\n[Check AIRK Service setup](command:airk.checkAgain) to see installation or recovery options.",
+            "media": {
+              "image": "images/index-to-context.png",
+              "altText": "AIRK Service indexes saved files on this computer."
+            },
+            "completionEvents": [
+              "onCommand:airk.checkAgain"
+            ]
+          },
+          {
             "id": "airk.indexStep",
-            "title": "Index this workspace",
-            "description": "AIRK registers trusted roots with the per-user native service. If needed, use [Manage Workspace Trust](command:workbench.trust.manage). Review the source, collection and separate index storage before registration. Choose manual indexing or automatic watching; native watching continues after editor windows close. [Choose Index Storage Folder](command:airk.chooseStorage) reviews a new storage binding and preserves previous indexes.\n[Index Now](command:airk.index)\n[Open AIRK Explorer](command:airk.explorer.open) to inspect readiness, native jobs and failures in Management.",
+            "title": "Create an index",
+            "description": "Open Indexes in the Workbench to manage sources and watching.\n[Open Workbench](command:airk.workbench2.open)",
             "media": {
               "image": "images/index-to-context.png",
               "altText": "Saved files become a published index before an agent retrieves evidence."
             },
             "completionEvents": [
-              "onCommand:airk.index"
+              "onCommand:airk.workbench2.open"
             ]
           },
           {
-            "id": "airk.indexModeStep",
-            "title": "Choose native automatic watching",
-            "description": "Choose manual indexing or automatic native watching for the selected project. The native service coalesces source changes and reconciles missed notifications independently of editor windows. Project pause/resume applies across clients.\n[Choose Native Automatic Watching](command:airk.indexMode)\nThe retired editor idle/save timers and soft storage budget do not control native work.",
-            "media": {
-              "image": "images/index-to-context.png",
-              "altText": "Edits are batched into a new published index revision."
-            },
-            "completionEvents": [
-              "onCommand:airk.indexMode"
-            ]
-          },
-          {
-            "id": "airk.setupAgentStep",
-            "title": "Connect a coding agent",
-            "description": "Choose the agent and review the stable-launcher MCP configuration for this registered project. Recognized legacy Claude Code, Gemini CLI and Antigravity JSON entries have an explicit diff and guarded replacement; existing TOML and other formats use manual merges. Unrelated settings are preserved. Use the agent’s own controls to enable and verify its connection.\n[Connect Coding Agent](command:airk.setupAgent)",
-            "media": {
-              "image": "images/local-evidence.png",
-              "altText": "Several coding agents connect to the same workspace-scoped AIRK collection."
-            },
-            "completionEvents": [
-              "onCommand:airk.setupAgent"
-            ]
-          },
-          {
-            "id": "airk.verifyMcpStep",
-            "title": "Verify the connection",
-            "description": "Check the native MCP handshake and retained readiness without scheduling indexing, then send the connection guide’s verification prompt in your coding agent. This separate bounded check does not establish the agent’s connection.\n[Check AIRK MCP Helper](command:airk.verifyMcp)",
+            "id": "airk.searchStep",
+            "title": "Search from VS Code",
+            "description": "[Open Workbench](command:airk.workbench2.open) to search and inspect cited evidence.",
             "media": {
               "image": "images/local-evidence.png",
               "altText": "An agent retrieves bounded evidence from a published local collection."
             },
             "completionEvents": [
-              "onCommand:airk.verifyMcp"
+              "onCommand:airk.workbench2.open"
+            ]
+          },
+          {
+            "id": "airk.setupAgentStep",
+            "title": "Connect a coding agent",
+            "description": "Write an AIRK entry (the endpoint URL only; no token) for Claude Code, Codex or VS Code in this folder.\n[Connect Coding Agent](command:airk.setupAgent)",
+            "media": {
+              "image": "images/local-evidence.png",
+              "altText": "Several coding agents connect to the same AIRK Service."
+            },
+            "completionEvents": [
+              "onCommand:airk.setupAgent"
             ]
           }
         ]
@@ -188,250 +191,95 @@
     "menus": {
       "commandPalette": [
         {
-          "command": "airk.treeIndex",
+          "command": "airk.downloadService",
+          "when": "airk.freshSetupAvailable"
+        },
+        {
+          "command": "airk.setupAgent",
+          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+        },
+        {
+          "command": "airk.reconnectAgents",
+          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+        },
+        {
+          "command": "airk.serviceConnect",
+          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution"
+        },
+        {
+          "command": "airk.serviceStart",
+          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution"
+        },
+        {
+          "command": "airk.workbench2.open"
+        },
+        {
+          "command": "airk.workbench2.runRecordRequest",
           "when": "false"
         },
         {
-          "command": "airk.treeReindex",
-          "when": "false"
+          "command": "airk.management2.open"
         },
         {
-          "command": "airk.treePause",
-          "when": "false"
+          "command": "airk.management2.indexes"
         },
         {
-          "command": "airk.treeRemove",
-          "when": "false"
-        }
-      ],
-      "view/title": [
-        {
-          "command": "airk.explorer.open",
-          "when": "view == airk.dashboard",
-          "group": "navigation"
+          "command": "airk.management2.jobs"
         },
         {
-          "command": "airk.treeRefresh",
-          "when": "view == airk.collectionsView",
-          "group": "navigation"
-        }
-      ],
-      "view/item/context": [
-        {
-          "command": "airk.treeIndex",
-          "when": "view == airk.collectionsView && viewItem == airkServiceProject",
-          "group": "inline@1"
+          "command": "airk.management2.service"
         },
         {
-          "command": "airk.treeReindex",
-          "when": "view == airk.collectionsView && viewItem == airkServiceProject",
-          "group": "inline@2"
+          "command": "airk.management2.workspace"
         },
         {
-          "command": "airk.treePause",
-          "when": "view == airk.collectionsView && viewItem == airkServiceProject",
-          "group": "inline@3"
+          "command": "airk.management2.agents"
+        },
+        {
+          "command": "airk.management2.records"
+        },
+        {
+          "command": "airk.management2.scoring"
+        },
+        {
+          "command": "airk.management2.help"
+        },
+        {
+          "command": "airk.workbench2.searchSelection",
+          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+        },
+        {
+          "command": "airk.manageVscodeMcp",
+          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
         }
       ]
     },
     "commands": [
       {
-        "command": "airk.explorer.open",
-        "title": "Open Explorer",
-        "category": "AIRK",
-        "icon": "$(search-view-icon)"
-      },
-      {
-        "command": "airk.explorer.search",
-        "title": "Search Indexed Evidence",
-        "category": "AIRK",
-        "enablement": "isWorkspaceTrusted"
-      },
-      {
-        "command": "airk.explorer.showSuggestions",
-        "title": "Show Agent Suggestions",
-        "category": "AIRK",
-        "enablement": "isWorkspaceTrusted"
-      },
-      {
-        "command": "airk.installCli",
-        "title": "Install or Repair CLI",
+        "command": "airk.openAdmin",
+        "title": "Open AIRK Admin",
+        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution",
         "category": "AIRK"
       },
       {
-        "command": "airk.enableNativeExecution",
-        "title": "Enable Native Execution",
+        "command": "airk.serviceStart",
+        "category": "AIRK",
+        "title": "Start AIRK Service",
+        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution"
+      },
+      {
+        "command": "airk.downloadService",
+        "title": "Install AIRK Service",
         "category": "AIRK"
       },
       {
-        "command": "airk.setUp",
-        "title": "Set Up",
+        "command": "airk.installationInstructions",
+        "title": "AIRK Service Installation Instructions",
         "category": "AIRK"
       },
       {
-        "command": "airk.removeTerminalCommand",
-        "title": "Remove Terminal Command",
-        "category": "AIRK"
-      },
-      {
-        "command": "airk.showLastUninstallResult",
-        "title": "Show Last Uninstall Result",
-        "category": "AIRK"
-      },
-      {
-        "command": "airk.reviewData",
-        "title": "Review and Remove AIRK Data",
-        "category": "AIRK"
-      },
-      {
-        "command": "airk.openTools",
-        "title": "Open AIRK Tools",
-        "category": "AIRK",
-        "enablement": "isWorkspaceTrusted"
-      },
-      {
-        "command": "airk.treeRefresh",
-        "category": "AIRK",
-        "title": "Refresh Collections View",
-        "icon": "$(refresh)"
-      },
-      {
-        "command": "airk.treeIndex",
-        "category": "AIRK",
-        "title": "Index This Collection",
-        "icon": "$(run)"
-      },
-      {
-        "command": "airk.treeReindex",
-        "category": "AIRK",
-        "title": "Reindex This Collection (Full Re-extraction)",
-        "icon": "$(sync)"
-      },
-      {
-        "command": "airk.treePause",
-        "category": "AIRK",
-        "title": "Pause Native Project",
-        "icon": "$(debug-pause)"
-      },
-      {
-        "command": "airk.treeRemove",
-        "category": "AIRK",
-        "title": "Review Project Unregister and Cleanup…",
-        "icon": "$(trash)"
-      },
-      {
-        "command": "airk.menu",
-        "category": "AIRK",
-        "title": "Open Explorer Overview"
-      },
-      {
-        "command": "airk.index",
-        "category": "AIRK",
-        "title": "Index Now"
-      },
-      {
-        "command": "airk.reindex",
-        "category": "AIRK",
-        "title": "Reindex Collection (Full Re-extraction)"
-      },
-      {
-        "command": "airk.indexMode",
-        "category": "AIRK",
-        "title": "Choose Native Automatic Watching…"
-      },
-      {
-        "command": "airk.pause",
-        "category": "AIRK",
-        "title": "Pause Native Project"
-      },
-      {
-        "command": "airk.resume",
-        "category": "AIRK",
-        "title": "Resume Native Project"
-      },
-      {
-        "command": "airk.chooseStorage",
-        "category": "AIRK",
-        "title": "Choose Index Storage Folder…"
-      },
-      {
-        "command": "airk.collections",
-        "category": "AIRK",
-        "title": "Manage Native Projects and Disk Space"
-      },
-      {
-        "command": "airk.removeCollection",
-        "category": "AIRK",
-        "title": "Review Project Unregister and Cleanup…"
-      },
-      {
-        "command": "airk.extractionPolicy",
-        "category": "AIRK",
-        "title": "Show Extraction Policy"
-      },
-      {
-        "command": "airk.ingestionLimits",
-        "category": "AIRK",
-        "title": "Show Ingestion Limits"
-      },
-      {
-        "command": "airk.configureIngestionLimits",
-        "category": "AIRK",
-        "title": "Configure Ingestion Limits…"
-      },
-      {
-        "command": "airk.configureExtractionPolicy",
-        "category": "AIRK",
-        "title": "Configure Extraction Policy…"
-      },
-      {
-        "command": "airk.status",
-        "category": "AIRK",
-        "title": "Show Collection Status and Coverage"
-      },
-      {
-        "command": "airk.usage",
-        "category": "AIRK",
-        "title": "Usage & Savings"
-      },
-      {
-        "command": "airk.setupAgent",
-        "category": "AIRK",
-        "title": "Connect Coding Agent…"
-      },
-      {
-        "command": "airk.verifyMcp",
-        "category": "AIRK",
-        "title": "Check AIRK MCP Helper"
-      },
-      {
-        "command": "airk.manageMcp",
-        "category": "AIRK",
-        "title": "Manage Agent Connections"
-      },
-      {
-        "command": "airk.diagnose",
-        "category": "AIRK",
-        "title": "Diagnose & Repair"
-      },
-      {
-        "command": "airk.logs",
-        "category": "AIRK",
-        "title": "Show Output Log"
-      },
-      {
-        "command": "airk.storageLimits",
-        "title": "Review Native Storage Quotas…",
-        "category": "AIRK"
-      },
-      {
-        "command": "airk.manageVscodeMcp",
-        "category": "AIRK",
-        "title": "VS Code / Copilot MCP Controls"
-      },
-      {
-        "command": "airk.currentMaintenance",
-        "title": "Review Native Index Maintenance…",
+        "command": "airk.checkAgain",
+        "title": "Check for AIRK Service Again",
         "category": "AIRK"
       },
       {
@@ -440,34 +288,14 @@
         "title": "Connect / Reconnect Service"
       },
       {
-        "command": "airk.serviceStart",
-        "category": "AIRK",
-        "title": "Start Service"
+        "command": "airk.enableNativeExecution",
+        "title": "Enable Native Execution",
+        "category": "AIRK"
       },
       {
-        "command": "airk.serviceRestart",
-        "category": "AIRK",
-        "title": "Restart Service"
-      },
-      {
-        "command": "airk.serviceStop",
-        "category": "AIRK",
-        "title": "Stop Service"
-      },
-      {
-        "command": "airk.serviceLogs",
-        "category": "AIRK",
-        "title": "Open Service Logs"
-      },
-      {
-        "command": "airk.serviceResources",
-        "category": "AIRK",
-        "title": "Service Resource Settings"
-      },
-      {
-        "command": "airk.serviceDiagnostics",
-        "category": "AIRK",
-        "title": "Preview Service Diagnostics"
+        "command": "airk.manageWorkspaceTrust",
+        "title": "Manage Workspace Trust",
+        "category": "AIRK"
       },
       {
         "command": "airk.showExtensionOutput",
@@ -475,20 +303,85 @@
         "category": "AIRK"
       },
       {
-        "command": "airk.workbench.focus",
+        "command": "airk.setupAgent",
+        "category": "AIRK",
+        "title": "Connect Coding Agent…",
+        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+      },
+      {
+        "command": "airk.reconnectAgents",
+        "category": "AIRK",
+        "title": "Reconnect Coding Agents…",
+        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+      },
+      {
+        "command": "airk.manageVscodeMcp",
+        "category": "AIRK",
+        "title": "VS Code / Copilot MCP Controls",
+        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+      },
+      {
+        "command": "airk.workbench2.runRecordRequest",
+        "title": "AIRK: Run Workbench Record Request",
+        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+      },
+      {
+        "command": "airk.workbench2.exportRecords",
+        "title": "AIRK: Read and Export Workbench Records",
+        "category": "AIRK"
+      },
+      {
+        "command": "airk.workbench2.open",
         "title": "AIRK: Open Workbench"
       },
       {
-        "command": "airk.workbench.newSession",
-        "title": "AIRK: New Workbench Session"
+        "command": "airk.feedback",
+        "title": "AIRK: Feedback and Issue Reporting"
       },
       {
-        "command": "airk.workbench.clearSessions",
-        "title": "AIRK: Clear Workbench Sessions"
+        "command": "airk.management2.open",
+        "title": "AIRK: Open Management"
       },
       {
-        "command": "airk.workbench.searchSelection",
-        "title": "AIRK: Search Selection in Workbench"
+        "command": "airk.management2.impact",
+        "title": "AIRK: Review Changes and Agent Facts"
+      },
+      {
+        "command": "airk.management2.indexes",
+        "title": "AIRK: Manage Indexes and Sources"
+      },
+      {
+        "command": "airk.management2.jobs",
+        "title": "AIRK: Manage Jobs and Logs"
+      },
+      {
+        "command": "airk.management2.service",
+        "title": "AIRK: Manage Service and Recovery"
+      },
+      {
+        "command": "airk.management2.workspace",
+        "title": "AIRK: Switch Workspace Scope"
+      },
+      {
+        "command": "airk.management2.agents",
+        "title": "AIRK: Connect and Repair Agents"
+      },
+      {
+        "command": "airk.management2.records",
+        "title": "AIRK: Manage Record Settings"
+      },
+      {
+        "command": "airk.management2.scoring",
+        "title": "AIRK: Local Scoring Status"
+      },
+      {
+        "command": "airk.management2.help",
+        "title": "AIRK: Open Help"
+      },
+      {
+        "command": "airk.workbench2.searchSelection",
+        "title": "AIRK: Search selection in Workbench",
+        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
       }
     ],
     "configuration": [
@@ -509,113 +402,21 @@
             "scope": "machine",
             "markdownDescription": "MCP response detail. Terse is the default. Choose Full for provenance audits, parser/coverage limitations or missing/surprising results. Reload the MCP connection after changing this setting. Agents can override a single call with `response_mode`."
           },
-          "airk.cli.autoInstall": {
-            "type": "boolean",
-            "default": true,
-            "scope": "machine",
-            "markdownDescription": "Install the native runtime and airk terminal command on trusted activation; register new workspace folders and start automatic indexing. Preserve existing 1.4 storage and watching selections during compatible runtime updates. Adds AIRK to new VS Code terminals and the user PATH (Windows) or Bash, Zsh and fish startup files (macOS/Linux). Restart external terminal applications after installation. Disable in User settings to skip future automatic installation and workspace registration; existing CLI files and PATH entries remain. Use **AIRK: Install or Repair CLI** to retry setup.\n\nDisabling this does **not** stop AIRK from running its bundled executable: trusted windows still run `runtime self-test` and `runtime location` to discover an existing installation. To start no AIRK process at all, turn off `#airk.runtime.nativeExecution#`. The Explorer Assistance endpoint is editor-hosted and controlled separately by `#airk.explorer.assistance.enabled#`."
-          },
-          "airk.cli.shellIntegration": {
-            "type": "string",
-            "enum": [
-              "auto",
-              "all",
-              "off"
-            ],
-            "enumDescriptions": [
-              "Edit ~/.profile plus the startup files of shells that are current or already configured (Windows: user PATH).",
-              "Edit Bash, Zsh and fish startup files even when those shells are not used (1.7.3 behavior).",
-              "Change no shell startup file or user PATH; the command is available only in VS Code terminals."
-            ],
-            "default": "auto",
-            "scope": "machine",
-            "markdownDescription": "Where setup makes the `airk` terminal command available outside VS Code. Only User settings are read. Changing this does not remove existing entries; use **AIRK: Remove Terminal Command** for that."
-          },
           "airk.runtime.nativeExecution": {
             "type": "boolean",
             "default": true,
             "scope": "machine",
-            "markdownDescription": "Allow this extension to start native AIRK processes (discovery, self-test, the service, MCP sessions, tools and usage reports). Turn off in User settings to inspect AIRK's settings and help without running any AIRK executable; workspace values are ignored. Views then report that native execution is off instead of inferring native status. This controls process execution only: it is not a sandbox and does not isolate the operating-system account. The editor-hosted Explorer Assistance endpoint follows `#airk.explorer.assistance.enabled#`. Run **AIRK: Enable Native Execution** to resume the normal verified-runtime path."
+            "markdownDescription": "Allow this extension to start native AIRK processes (discovery, self-test, the service, MCP sessions, tools and usage reports). Turn off in User settings to inspect AIRK's settings and help without running any AIRK executable; workspace values are ignored. Views then report that native execution is off instead of inferring native status. This controls process execution only: it is not a sandbox and does not isolate the operating-system account. Run **AIRK: Enable Native Execution** to resume the normal verified-runtime path."
           },
-          "airk.service.channel": {
+          "airk.appearance": {
             "type": "string",
             "enum": [
-              "stable",
-              "preview"
+              "dark",
+              "light"
             ],
-            "default": "stable",
-            "markdownDescription": "Service runtime channel on this execution host. Only user settings are read; workspace values cannot redirect service discovery.",
-            "scope": "machine"
-          },
-          "airk.service.installDir": {
-            "type": "string",
-            "default": "",
-            "markdownDescription": "Absolute user installation directory on this execution host. Empty uses native account defaults. Workspace values are ignored.",
-            "scope": "machine"
-          },
-          "airk.service.managedSource": {
-            "type": "string",
-            "default": "",
-            "markdownDescription": "Absolute organization-provided read-only runtime directory. Requires a separately approved inventory digest. Workspace values are ignored.",
-            "scope": "machine"
-          },
-          "airk.service.managedSha256": {
-            "type": "string",
-            "default": "",
-            "markdownDescription": "Separately supplied SHA-256 approval for the organization runtime inventory. A manifest checksum alone is not approval.",
-            "scope": "machine"
-          },
-          "airk.service.managedLifecycle": {
-            "type": "string",
-            "enum": [
-              "external",
-              "user-on-demand"
-            ],
-            "default": "external",
-            "markdownDescription": "Who owns the organization runtime lifetime. External mode disables competing user start, stop and restart.",
-            "scope": "machine"
-          },
-          "airk.service.managedStateDir": {
-            "type": "string",
-            "default": "",
-            "markdownDescription": "Optional absolute writable state directory for the organization runtime. Workspace values are ignored.",
-            "scope": "machine"
-          },
-          "airk.explorer.assistance.enabled": {
-            "type": "boolean",
-            "default": true,
-            "markdownDescription": "Enable Explorer help and reviewed UI drafts on the unified AIRK MCP connection, and publish this trusted window's private attachment endpoint. Native evidence tools remain available when this is off."
-          },
-          "airk.explorer.planner.directory": {
-            "type": "string",
-            "default": ".airk/plans",
-            "scope": "resource",
-            "markdownDescription": "Workspace-relative folder that the Planner's save dialog opens in. The dialog always lets you choose another location inside the workspace. `.airk` is excluded from native indexing, so saved plans do not become evidence."
-          },
-          "airk.explorer.suggestions.ttlHours": {
-            "type": "integer",
-            "default": 24,
-            "minimum": 1,
-            "maximum": 168,
-            "markdownDescription": "Hours an agent draft stays in the Explorer Suggestions Inbox before it expires. Drafts are kept in memory for this window only."
-          },
-          "airk.explorer.review.testPathPattern": {
-            "type": "string",
-            "default": "(^|/)(tests?|__tests__|specs?)/|[._-](test|spec)\\.[A-Za-z0-9]+$|_test\\.[A-Za-z0-9]+$",
-            "scope": "resource",
-            "markdownDescription": "Regular expression for collection-relative paths that Review › Tests and Review › Impact treat as test files. Matches are candidates; tests are never executed."
-          },
-          "airk.workbench.persistSessions": {
-            "type": "boolean",
-            "default": true,
-            "description": "Save Workbench sessions locally. Turning off removes saved sessions for the selected project.",
-            "scope": "window"
-          },
-          "airk.workbench.persistResults": {
-            "type": "boolean",
-            "default": true,
-            "description": "Include evidence excerpts in locally saved Workbench sessions. Turning off removes saved results for the selected project.",
-            "scope": "window"
+            "default": "dark",
+            "scope": "application",
+            "description": "Color palette for AIRK views. VS Code high-contrast themes use editor colors."
           }
         }
       },
@@ -630,37 +431,37 @@
             "markdownDescription": "Offer AIRK collections through VS Code's MCP registration provider on this extension host. Turning this off removes automatic definitions and prevents new provider resolutions; use **MCP: List Servers** to manage running connections. It does not pause indexing, remove manual MCP entries or disable external coding agents."
           }
         }
-      },
+      }
+    ],
+    "viewsWelcome": [
       {
-        "title": "AIRK: Storage",
-        "order": 2,
-        "properties": {
-          "airk.storage.path": {
-            "type": "string",
-            "default": "",
-            "scope": "machine",
-            "order": 1,
-            "markdownDescription": "Absolute folder for newly reviewed project index storage on this execution host. Empty uses the native service’s per-user data directory. Only your user setting is read; workspace settings cannot redirect storage. **AIRK: Choose Index Storage Folder…** reviews a fresh native binding. Existing indexes stay owned at their previous locations; the Service Console offers separate unregister and guarded cleanup. Native storage quotas apply to manual and automatic work and are configured through project settings."
-          }
-        }
+        "view": "airk.workbenchLauncher",
+        "contents": "[Open Workbench](command:airk.workbench2.open)"
       }
     ]
   },
+  "browser": {
+    "./src/nativeMetadataCodec.js": "../ui/src/nativeMetadataCodec.ts"
+  },
   "scripts": {
     "vscode:uninstall": "node ./out/uninstallHook.js",
-    "compile": "tsc -p . && tsc -p tsconfig.webview.json && tsc -p tsconfig.assistance.json && node scripts/build-explorer.cjs",
-    "test": "npm run compile && node --test out/test/*.test.js",
-    "test:status": "npm run compile && node --test out/test/nativeReadRetry.test.js out/test/nativeReadRetryProcess.test.js out/test/nativeSmoke.test.js"
+    "compile": "node scripts/compile.cjs",
+    "test": "npm run compile && node scripts/test-current.cjs",
+    "test:status": "npm run compile && node --test out/test/airkctlDiscovery.test.js out/test/airkctlSession.test.js out/test/airkctlAgents.test.js"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
     "@types/vscode": "1.140.0",
-    "@vscode/vsce": "4.0.1-3",
+    "@vscode/vsce": "4.1.2-0",
     "esbuild": "0.28.2",
     "preact": "10.29.8",
     "typescript": "5.9.3"
   },
   "dependencies": {
-    "jsonc-parser": "3.3.1"
+    "@sigstore/bundle": "4.0.0",
+    "@sigstore/protobuf-specs": "0.5.0",
+    "@sigstore/verify": "3.1.1",
+    "jsonc-parser": "3.3.1",
+    "snappyjs": "0.7.0"
   }
 }

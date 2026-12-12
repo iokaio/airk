@@ -85,6 +85,15 @@ pub enum UsageOperation {
     Relationships,
     Coverage,
     Parse,
+    /// `airk_covering_tests` (agent tools, `agent_assist/CONTRACT.md`). Appended last so the
+    /// existing variants keep their order in reports.
+    CoveringTests,
+    /// `airk_find_code` and `airk_related_code`, the two agent tools (decisions A9 and A10).
+    FindCode,
+    RelatedCode,
+    ReadDocument,
+    /// `airk_session_map` (agent tools decision A8).
+    SessionMap,
 }
 
 impl UsageOperation {
@@ -124,7 +133,7 @@ pub enum ClientFamily {
     Kilo,
     AmazonQ,
     Windsurf,
-    /// The AIRK Explorer's own evidence session in the VS Code extension. Kept last so
+    /// Historical VS Code evidence-session client. Kept last so
     /// existing variant ordering, and therefore report key order, is unchanged.
     Explorer,
     Workbench,
@@ -288,6 +297,7 @@ pub fn full_source_context_bytes(
     representation: ResponseRepresentation,
 ) -> Result<u64> {
     let empty = serde_json::to_string(&crate::SearchResponse {
+        execution: None,
         publication: None,
         semantic_readiness: None,
         discovery_readiness: None,

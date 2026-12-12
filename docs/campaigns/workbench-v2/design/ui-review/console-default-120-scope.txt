@@ -1,0 +1,36 @@
+AIRK WORKBENCH  /  Projects and scope
+Fictional Project 2 · claude · 0 pending permission(s)
+Project: Fictional Project 2 (prj_16161616161616161616161616161616)
+Intended write folder: fixture/source0/source2
+Client: claude
+Edit mode: Automatic
+Allow sub-agents: Off
+Read index: idx_2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a
+
+Type /search <query> and press F2, or type a prompt and press Enter to preview it.
+F1 lists actions. Press F6 to review confirmation after a preview.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+>
+F1 Actions  F2 Run  F5 Preview  F6 Send  F8 Stop  F10 Exit  PgUp/PgDn

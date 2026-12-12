@@ -16,7 +16,11 @@ use std::{
     time::Instant,
 };
 
+pub mod combined;
+mod guide;
+mod locations;
 mod natural;
+pub use locations::locations;
 
 pub type PlanReader<'a> = dyn Fn(&str, &Map<String, Value>, Option<&str>) -> Result<Value> + 'a;
 
@@ -30,25 +34,35 @@ impl std::fmt::Display for ReadFailure {
 }
 impl std::error::Error for ReadFailure {}
 
-const TOOLS: &[&str] = &[
-    "search",
-    "symbols",
-    "references",
-    "read_file",
-    "outline",
-    "list_files",
-    "file_info",
-    "imports",
-    "code_facts",
-    "document_facts",
-    "changes",
-    "context",
-    "relationships",
-    "status",
-    "diagnostics",
-    "capabilities",
-    "help",
-];
+fn retain_search_failure(error: anyhow::Error) -> anyhow::Error {
+    if let Some(budget) = error.downcast_ref::<airk_core::scoped_reads::ScopeReplyBudget>() {
+        let mut receipt = budget.receipt();
+        if let Some(scope) = error.downcast_ref::<airk_core::scoped_reads::ScopeErrorObservation>()
+        {
+            receipt["scope_observation"] = serde_json::json!(scope.observation);
+        }
+        return error.context(ReadFailure(
+            json!({"isError":true,"content":[{"type":"text","text":receipt.to_string()}]}),
+        ));
+    }
+    if let Some(refusal) = error.downcast_ref::<airk_core::scoped_reads::ScopeReadRefused>() {
+        let mut receipt = json!({"error":refusal.receipt()});
+        if let Some(scope) = error.downcast_ref::<airk_core::scoped_reads::ScopeErrorObservation>()
+        {
+            receipt["scope_observation"] = serde_json::json!(scope.observation);
+        }
+        return error.context(ReadFailure(
+            json!({"isError":true,"content":[{"type":"text","text":receipt.to_string()}]}),
+        ));
+    }
+    match airk_core::search_execution::helper_unavailable_receipt(&error) {
+        Some(receipt) => error.context(ReadFailure(json!({
+            "isError": true,
+            "content": [{"type":"text", "text":receipt.to_string()}]
+        }))),
+        None => error,
+    }
+}
 
 #[derive(Debug)]
 struct DefinitionChoice(Vec<String>);
@@ -85,13 +99,16 @@ fn numeric_max(key: &str) -> u64 {
     match key {
         "limit" => 100,
         "hops" => 3,
-        "before" | "after" => 40,
+        "before" | "after" => airk_core::native_reads::CONTEXT_RADIUS_MAX as u64,
         "line" | "start_line" | "end_line" => u64::from(u32::MAX),
         _ => 65536,
     }
 }
 fn is_evidence(tool: &str) -> bool {
-    !matches!(tool, "help" | "status" | "diagnostics" | "capabilities")
+    !matches!(
+        tool,
+        "help" | "status" | "diagnostics" | "capabilities" | "query_scope"
+    )
 }
 fn step(id: &str, tool: &str, args: Value) -> Step {
     Step {
@@ -109,6 +126,9 @@ fn binding(arg: &str, from: &str, select: &str) -> Binding {
     }
 }
 fn recipe(recipe: &Recipe) -> Result<Vec<Step>> {
+    if let Some(steps) = guide::recipe(recipe)? {
+        return Ok(steps);
+    }
     ensure!(
         recipe
             .parameters
@@ -145,7 +165,7 @@ fn recipe(recipe: &Recipe) -> Result<Vec<Step>> {
             step("capabilities", "capabilities", json!({})),
         ],
         _ => bail!(
-            "unknown recipe: definition, impact, tests, documents, component or readiness required"
+            "unknown recipe: definition, impact, tests, documents, component, readiness, airk.core/bug, airk.core/api or airk.core/explain required"
         ),
     };
     if recipe.id == "definition" {
@@ -478,11 +498,6 @@ fn proposed_steps(text: &str, intent: &str) -> Result<Vec<Step>> {
                 },
             ))
         }),
-        "changes" => words
-            .iter()
-            .map(|word| word.trim_end_matches(['?', '.', ',', ';']))
-            .find(|word| word.parse::<airk_core::identity::RevisionToken>().is_ok())
-            .map(|since| step("proposal", "changes", json!({"since":since}))),
         _ => None,
     };
     Ok(result.into_iter().collect())
@@ -899,16 +914,6 @@ fn scoped_prose(text: &str, words: &[String]) -> Result<Option<(Vec<Step>, Vec<S
             return Ok(Some((steps, vec![])));
         }
         if index + 2 != words.len() {
-            // Changes may place the exact baseline after the path. Its complete
-            // grammar must consume both, rather than ignoring an arbitrary tail.
-            if let Some(steps) = natural::explicit_steps(text)?
-                && steps.iter().all(|step| {
-                    step.tool == "changes"
-                        && step.args.get("path_prefix").and_then(Value::as_str) == Some(path)
-                })
-            {
-                return Ok(Some((steps, vec![])));
-            }
             return Ok(requirement());
         }
         let base = text[..at].trim_end();
@@ -985,12 +990,12 @@ pub fn parse_text(text: &str) -> Result<(Vec<Step>, Vec<String>)> {
         "imports" => "imports",
         "code-facts" | "code_facts" => "code_facts",
         "facts" => "document_facts",
-        "changes" => "changes",
         "context" => "context",
         "relationships" => "relationships",
         "status" => "status",
         "diagnostics" => "diagnostics",
         "capabilities" => "capabilities",
+        "query-scope" | "query_scope" => "query_scope",
         "help" => "help",
         _ if !explicit => {
             if let Some(parsed) = scoped_prose(text, &words)? {
@@ -1072,28 +1077,44 @@ pub fn parse_text(text: &str) -> Result<(Vec<Step>, Vec<String>)> {
                 "--path" => "path_prefix",
                 "--mode" => "mode",
                 "--limit" => "limit",
-                "--since" => "since",
                 "--bytes" => "max_bytes",
                 "--language" => "language",
                 "--evidence-kind" => "evidence_kind",
                 "--exclude-path-prefix" => "exclude_path_prefix",
+                "--exact-path" => "exact_path",
+                "--source-root-id" => "source_root_id",
                 "--name-match" => "name_match",
                 "--include-count" => "include_count",
                 "--cursor" => "cursor",
                 "--order" => "order",
                 "--include-files" => "include_files",
                 "--compact" => "compact",
+                "--reply-detail" => "reply_detail",
                 "--kind" => "kind",
                 flag => {
                     let name = flag.trim_start_matches("--").replace('-', "_");
                     fields(tool)
                         .iter()
                         .copied()
+                        .chain(verification_fields(tool).iter().copied())
                         .find(|key| *key == name)
                         .context("unknown command option")?
                 }
             };
-            if argument_schema(key)["type"] == "boolean" {
+            let schema = if matches!(
+                tool,
+                "symbols" | "imports" | "code_facts" | "document_facts"
+            ) && matches!(key, "kind" | "language")
+            {
+                json!({"type":"string","minLength":1,"maxLength":128,"description":"Exact native or retained producer label; 1..128 UTF-8 bytes. JSON maxLength is a character bound; native validation enforces the byte bound. Labels are open, not an enum."})
+            } else {
+                argument_schema(key)
+            };
+            if schema["type"] == "boolean"
+                || schema["type"]
+                    .as_array()
+                    .is_some_and(|types| types.contains(&json!("boolean")))
+            {
                 let explicit = words.get(i + 1).and_then(|value| match value.as_str() {
                     "true" => Some(true),
                     "false" => Some(false),
@@ -1113,7 +1134,7 @@ pub fn parse_text(text: &str) -> Result<(Vec<Step>, Vec<String>)> {
                 key.into(),
                 if argument_schema(key)["type"] == "integer" {
                     json!(value.parse::<usize>()?)
-                } else if key == "selectors" {
+                } else if key == "selection" {
                     serde_json::from_str(value)?
                 } else {
                     json!(value)
@@ -1168,6 +1189,13 @@ pub fn parse_text(text: &str) -> Result<(Vec<Step>, Vec<String>)> {
         "relationships" => {
             args.insert("symbol".into(), json!(value));
         }
+        "query_scope" => {
+            ensure!(
+                positional.len() == 1,
+                "query_scope needs one view: projects, indexes, sources or recommendations"
+            );
+            args.insert("view".into(), json!(value));
+        }
         "help" if !value.is_empty() => {
             args.insert("topic".into(), json!(value));
         }
@@ -1193,6 +1221,8 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "query",
             "semantic",
             "full_chunks",
+            "exact_path",
+            "source_root_id",
             "mode",
             "path_prefix",
             "language",
@@ -1226,6 +1256,9 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "name_match",
             "include_count",
             "compact",
+            "start_line",
+            "end_line",
+            "minimal",
         ],
         "document_facts" => &[
             "document_key",
@@ -1264,6 +1297,7 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "max_bytes",
         ],
         "file_info" => &[
+            "include_profile_families",
             "if_evidence",
             "artifact_id",
             "follow_moves",
@@ -1296,19 +1330,25 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "max_bytes",
         ],
         "list_files" => &["prefix", "limit", "max_bytes", "cursor"],
-        "changes" => &[
-            "since",
-            "selectors",
-            "include_symbols",
-            "include_documents",
-            "include_suggestions",
-            "path_prefix",
+        "capabilities" => &["adapter", "rich"],
+        "query_scope" => &[
+            "view",
+            "selection",
+            "situation",
+            "project_id",
+            "index_id",
+            "cursor",
             "limit",
             "max_bytes",
-            "cursor",
         ],
-        "capabilities" => &["adapter", "rich"],
-        "help" => &["topic", "command", "tool", "start_line", "max_bytes"],
+        "help" => &[
+            "question",
+            "topic",
+            "command",
+            "tool",
+            "start_line",
+            "max_bytes",
+        ],
         "relationships" => &[
             "symbol",
             "direction",
@@ -1323,34 +1363,57 @@ fn fields(tool: &str) -> &'static [&'static str] {
 }
 /// Forms and agents inspect the same closed argument inventory used by validation.
 pub fn operation_catalog() -> Value {
-    let operations:Map<String,Value>=TOOLS.iter().map(|tool|{
-        let properties:Map<String,Value>=fields(tool).iter().map(|key|{
-            let schema = argument_schema(key);
+    let operations:Map<String,Value>=READ_PLAN_TOOLS.iter().map(|tool|{
+        if *tool == "query_scope" {return (tool.to_string(),airk_core::combined_reads::query_scope::schema());}
+        let properties:Map<String,Value>=fields(tool).iter().copied().chain(std::iter::once("reply_detail")).chain(verification_fields(tool).iter().copied()).map(|key|{
+            let schema = if matches!(*tool,"symbols"|"imports"|"code_facts"|"document_facts") && matches!(key,"kind"|"language") {
+                json!({"type":"string","minLength":1,"maxLength":128,"description":"Exact native or retained producer label; 1..128 UTF-8 bytes. JSON maxLength is a character bound; native validation enforces the byte bound. Labels are open, not an enum."})
+            } else { argument_schema(key) };
             (key.to_string(),schema)
         }).collect();
         let required:Vec<&str>=match *tool {"search"=>vec!["query"],"references"=>vec!["name"],"read_file"=>vec!["path","start_line","end_line"],"file_info"|"outline"|"context"=>vec!["path"],"relationships"=>vec!["symbol"],_=>vec![]};
         (tool.to_string(),json!({"type":"object","additionalProperties":false,"properties":properties,"required":required}))
     }).collect();
-    json!({"catalog":CATALOG,"operations":operations,"selectors":["unique_definition_path","hit_locations","selected_symbol_ids"],"recipes":["definition","documents","impact","tests","component","readiness"],"classifier":"candidate suggestions only"})
+    json!({"catalog":CATALOG,"operations":operations,"selectors":["unique_definition_path","hit_locations","selected_symbol_ids"],"recipes":["definition","documents","impact","tests","component","readiness","airk.core/bug","airk.core/api","airk.core/explain"],"classifier":"candidate suggestions only"})
 }
 
 fn argument_schema(key: &str) -> Value {
     match key {
-        "limit" | "max_bytes" | "start_line" | "end_line" | "line" | "before" | "after"
-        | "hops" => {
-            json!({"type":"integer","minimum":if matches!(key,"before"|"after"){0}else{1},"maximum":numeric_max(key)})
+        "include_profile_families" => airk_core::native_reads::file_info_profile_families_schema(),
+        "selection" | "situation" => {
+            airk_core::combined_reads::query_scope::schema()["properties"][key].clone()
         }
-        "include_count"
-        | "include_files"
-        | "compact"
-        | "semantic"
-        | "full_chunks"
-        | "follow_moves"
-        | "rich"
-        | "include_symbols"
-        | "include_documents"
-        | "include_suggestions" => json!({"type":"boolean"}),
-        "selectors" => json!({"type":"array","maxItems":64,"items":{"type":"object"}}),
+        "verification" => {
+            json!({"type":"string","enum":["off","report","require"],"default":"report"})
+        }
+        "verification_max_sources" => {
+            json!({"type":"integer","minimum":1,"maximum":256,"default":8})
+        }
+        "verification_max_bytes" => {
+            json!({"type":"integer","minimum":1,"maximum":1073741824,"default":16777216})
+        }
+        "verification_deadline_ms" => {
+            json!({"type":"integer","minimum":1,"maximum":120000,"default":2000})
+        }
+        "reply_detail" => {
+            let mut values: Vec<Value> = airk_core::reply::ReplyDetail::ALL
+                .into_iter()
+                .map(|v| json!(v))
+                .collect();
+            values.push(Value::Null);
+            json!({"type":["string","null"],"enum":values,"description":"Lean/Rich projection of available evidence; independent of retention. Omit to preserve Workbench defaults. Conflicting compact flags reject. Search full_chunks is independent."})
+        }
+        "before" | "after" => json!({
+            "type":"integer","minimum":0,"maximum":airk_core::native_reads::CONTEXT_RADIUS_MAX,
+            "default":airk_core::native_reads::CONTEXT_RADIUS_DEFAULT
+        }),
+        "limit" | "max_bytes" | "start_line" | "end_line" | "line" | "hops" => {
+            json!({"type":"integer","minimum":1,"maximum":numeric_max(key)})
+        }
+        "compact" | "full_chunks" => json!({"type":["boolean","null"]}),
+        "include_count" | "include_files" | "semantic" | "follow_moves" | "rich" | "minimal" => {
+            json!({"type":"boolean"})
+        }
         "mode" => json!({"type":"string","enum":["lexical","vector","hybrid"]}),
         "direction" => json!({"type":"string","enum":["incoming","outgoing"]}),
         "name_match" => json!({"type":"string","enum":["exact","suffix","contains"]}),
@@ -1360,9 +1423,30 @@ fn argument_schema(key: &str) -> Value {
         "order" => json!({"type":"string","enum":["index","path","code_first"]}),
         "cursor" => json!({"type":"string","minLength":1,"maxLength":32768}),
         "language" => json!({"type":"string","minLength":1,"maxLength":128}),
-        "exclude_path_prefix" => json!({"type":"string","minLength":1,"maxLength":4096}),
+        "source_root_id" => json!({"type":"string","pattern":"^src_[0-9a-f]{32}$"}),
+        "exact_path" => json!({"type":"string","minLength":1,"maxLength":4096,"pattern":r"\S"}),
+        "exclude_path_prefix" => {
+            json!({"type":"string","minLength":1,"maxLength":4096})
+        }
         _ => json!({"type":"string","maxLength":4096}),
     }
+}
+
+fn search_node(args: &Map<String, Value>) -> Result<airk_core::SearchNodeFilter> {
+    let node = airk_core::SearchNodeFilter {
+        exact_path: args
+            .get("exact_path")
+            .cloned()
+            .map(serde_json::from_value::<String>)
+            .transpose()?,
+        source_root_id: args
+            .get("source_root_id")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?,
+    };
+    node.validate()?;
+    Ok(node)
 }
 
 fn search_filters(args: &Map<String, Value>) -> Result<SearchFilters> {
@@ -1384,17 +1468,139 @@ fn search_filters(args: &Map<String, Value>) -> Result<SearchFilters> {
     filters.validate()?;
     Ok(filters)
 }
+fn verification_fields(tool: &str) -> &'static [&'static str] {
+    if matches!(
+        tool,
+        "search"
+            | "symbols"
+            | "code_facts"
+            | "document_facts"
+            | "references"
+            | "files"
+            | "list_files"
+            | "read_file"
+            | "file_info"
+            | "context"
+            | "imports"
+            | "outline"
+            | "relationships"
+    ) {
+        &[
+            "verification",
+            "verification_max_sources",
+            "verification_max_bytes",
+            "verification_deadline_ms",
+        ]
+    } else {
+        &[]
+    }
+}
+fn verification_controls(
+    args: &Map<String, Value>,
+) -> Result<airk_core::verification::VerificationControls> {
+    Ok(serde_json::from_value(Value::Object(
+        args.iter()
+            .filter(|(key, _)| {
+                matches!(
+                    key.as_str(),
+                    "verification"
+                        | "verification_max_sources"
+                        | "verification_max_bytes"
+                        | "verification_deadline_ms"
+                )
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    ))?)
+}
+/// Code-fact line range and minimal rows `(start_line, end_line, minimal)`,
+/// refused as the canonical MCP read and native page refuse them.
+fn code_fact_options(args: &Map<String, Value>) -> Result<(Option<usize>, Option<usize>, bool)> {
+    use airk_core::read_arguments::ReadArgumentError;
+    let line = |key| {
+        args.get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+    };
+    let (start_line, end_line) = (line("start_line"), line("end_line"));
+    let minimal = args
+        .get("minimal")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if args.contains_key("symbol_key") {
+        for (field, used) in [
+            ("start_line", start_line.is_some()),
+            ("end_line", end_line.is_some()),
+            ("minimal", minimal),
+        ] {
+            if used {
+                return Err(ReadArgumentError::new(
+                    "invalid_arguments",
+                    field,
+                    format!("{field} cannot be combined with symbol_key"),
+                )
+                .into());
+            }
+        }
+    }
+    FactDiscoveryOptions {
+        start_line,
+        end_line,
+        ..Default::default()
+    }
+    .line_range(args.contains_key("path"))?;
+    if minimal
+        && airk_core::reply::ReplyDetail::compact(
+            reply_detail(args)?,
+            args.get("compact").and_then(Value::as_bool),
+        )? == Some(false)
+    {
+        return Err(ReadArgumentError::new(
+            "invalid_arguments",
+            "minimal",
+            "minimal rows cannot be combined with compact=false or reply_detail=rich",
+        )
+        .into());
+    }
+    Ok((start_line, end_line, minimal))
+}
+fn reply_detail(args: &Map<String, Value>) -> Result<Option<airk_core::reply::ReplyDetail>> {
+    args.get("reply_detail")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map(Option::flatten)
+        .map_err(Into::into)
+}
 fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
     ensure!(
-        TOOLS.contains(&step.tool.as_str()),
+        READ_PLAN_TOOLS.contains(&step.tool.as_str()),
         "operation is not read-only evidence"
     );
+    if step.tool == "query_scope" {
+        let args: airk_core::combined_reads::query_scope::QueryScopeArgs =
+            serde_json::from_value(json!(step.args))?;
+        return args.validate();
+    }
+    verification_controls(&step.args)?.resolve()?;
     for (key, value) in &step.args {
         ensure!(
-            fields(&step.tool).contains(&key.as_str()),
+            key == "reply_detail"
+                || fields(&step.tool).contains(&key.as_str())
+                || verification_fields(&step.tool).contains(&key.as_str()),
             "unknown {} argument {key}",
             step.tool
         );
+        if verification_fields(&step.tool).contains(&key.as_str()) {
+            continue;
+        }
+        if key == "reply_detail" {
+            serde_json::from_value::<Option<airk_core::reply::ReplyDetail>>(value.clone())?;
+            continue;
+        }
+        if matches!(key.as_str(), "compact" | "full_chunks") && value.is_null() {
+            continue;
+        }
         if matches!(
             key.as_str(),
             "limit"
@@ -1417,33 +1623,17 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
             if key == "hops" {
                 ensure!(n <= 3, "hops exceeds 3");
             }
-        } else if key == "selectors" {
-            let selectors: Vec<airk_core::changes::RememberedSelector> =
-                serde_json::from_value(value.clone())?;
-            ensure!(
-                selectors.len() <= 64 && serde_json::to_vec(value)?.len() <= 32768,
-                "selector budget exceeded"
-            );
-            for selector in value.as_array().context("selectors require an array")? {
-                if let Some(path) = selector.get("path").and_then(Value::as_str) {
-                    ensure!(
-                        safe_path(path) && path.starts_with(prefix),
-                        "selector escapes plan scope"
-                    );
-                }
-            }
         } else if matches!(
             key.as_str(),
             "include_count"
+                | "include_profile_families"
                 | "include_files"
                 | "compact"
                 | "semantic"
                 | "full_chunks"
                 | "follow_moves"
                 | "rich"
-                | "include_symbols"
-                | "include_documents"
-                | "include_suggestions"
+                | "minimal"
         ) {
             ensure!(value.is_boolean(), "boolean argument required");
         } else {
@@ -1455,7 +1645,10 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
                 "bounded text argument required"
             );
         }
-        if matches!(key.as_str(), "path" | "prefix" | "path_prefix") {
+        if matches!(
+            key.as_str(),
+            "path" | "prefix" | "path_prefix" | "exact_path"
+        ) {
             let p = value.as_str().unwrap();
             ensure!(
                 safe_path(p) && p.starts_with(prefix),
@@ -1474,6 +1667,19 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
     }
     if matches!(step.tool.as_str(), "search" | "references") {
         search_filters(&step.args)?;
+    }
+    if step.tool == "search" {
+        search_node(&step.args)?;
+    }
+    let reply = reply_detail(&step.args)?;
+    if matches!(
+        step.tool.as_str(),
+        "symbols" | "imports" | "outline" | "code_facts" | "document_facts"
+    ) {
+        airk_core::reply::ReplyDetail::compact(
+            reply,
+            step.args.get("compact").and_then(Value::as_bool),
+        )?;
     }
     if let Some(mode) = step.args.get("name_match") {
         serde_json::from_value::<airk_core::discovery::NameMatch>(mode.clone())?;
@@ -1509,6 +1715,9 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
             "line range is reversed"
         );
     }
+    if step.tool == "code_facts" {
+        code_fact_options(&step.args)?;
+    }
     if let Some(value) = step.args.get("known_hash") {
         let hash = value.as_str().unwrap();
         ensure!(
@@ -1516,13 +1725,11 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
             "invalid source hash"
         );
     }
-    for field in ["since", "revision"] {
-        if let Some(value) = step.args.get(field) {
-            value
-                .as_str()
-                .unwrap()
-                .parse::<airk_core::identity::RevisionToken>()?;
-        }
+    if let Some(value) = step.args.get("revision") {
+        value
+            .as_str()
+            .unwrap()
+            .parse::<airk_core::identity::RevisionToken>()?;
     }
     if let Some(value) = step.args.get("direction") {
         ensure!(
@@ -1562,47 +1769,11 @@ fn has_revision_bound_symbol_inputs(plan: &Plan) -> bool {
             step.args
                 .get(*field)
                 .and_then(Value::as_str)
-                .is_some_and(|value| {
-                    ["syntax:", "scip:", "ctags:", "lsp:"].iter().any(|prefix| {
-                        value
-                            .strip_prefix(prefix)
-                            .is_some_and(|tail| !tail.starts_with(':'))
-                    })
-                })
+                .is_some_and(revision_bound_symbol)
         })
     })
 }
 
-/// Extract rich kernel citations without flattening original document locations.
-pub fn locations(value: &Value) -> Vec<Value> {
-    fn visit(value: &Value, out: &mut Vec<Value>) {
-        match value {
-            Value::Object(map) => {
-                if let Some(citation) = map
-                    .get("citation")
-                    .filter(|c| c.get("path").and_then(Value::as_str).is_some())
-                {
-                    out.push(json!({"citation":citation,"text":map.get("text").or_else(|| map.get("name")).unwrap_or(&Value::Null),"fact":value}));
-                } else {
-                    for child in map.values() {
-                        visit(child, out);
-                    }
-                }
-            }
-            Value::Array(items) => {
-                for item in items {
-                    visit(item, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut out = vec![];
-    visit(value, &mut out);
-    let mut seen = BTreeSet::new();
-    out.retain(|v| seen.insert(v["citation"].to_string()));
-    out
-}
 fn publication(value: &Value) -> Option<String> {
     value
         .get("publication")
@@ -1618,35 +1789,133 @@ fn publication(value: &Value) -> Option<String> {
 fn clipped(value: &Value) -> bool {
     match value {
         Value::Object(m) => {
+            // This closed native catalog contains JSON Schema declarations,
+            // not returned pages. In particular properties.cursor describes an
+            // input and must not be mistaken for an outstanding continuation.
+            // Keep every root/sibling runtime flag and unknown catalog shape
+            // under the ordinary conservative recursive classification.
+            let operation_schemas = m.get("catalog").and_then(Value::as_str) == Some(CATALOG)
+                && m.get("operations")
+                    .and_then(Value::as_object)
+                    .is_some_and(|operations| {
+                        operations.values().all(|operation| {
+                            operation.get("type").and_then(Value::as_str) == Some("object")
+                                && operation.get("properties").is_some_and(Value::is_object)
+                                && operation.get("additionalProperties")
+                                    == Some(&Value::Bool(false))
+                        })
+                    });
             m.get("truncated") == Some(&Value::Bool(true))
                 || m.get("cursor").is_some_and(|v| !v.is_null())
-                || m.values().any(clipped)
+                || m.iter().any(|(key, value)| {
+                    !(operation_schemas && key == "operations") && clipped(value)
+                })
         }
         Value::Array(a) => a.iter().any(clipped),
         _ => false,
     }
 }
 
+fn incomplete_search_reason(value: &Value) -> Option<&'static str> {
+    let execution = value.get("execution");
+    if execution.and_then(|value| value.get("incomplete")) == Some(&Value::Bool(true)) {
+        return Some(
+            match execution
+                .and_then(|value| value.get("incomplete_reason"))
+                .and_then(Value::as_str)
+            {
+                Some("helper_unavailable") => "helper_unavailable",
+                Some("semantic_coverage_incomplete") => "semantic_coverage_incomplete",
+                Some("semantic_upgrade_pending") => "semantic_upgrade_pending",
+                _ => "unknown",
+            },
+        );
+    }
+    // A resolved navigation read can retain its canonical response in evidence.
+    value.get("evidence").and_then(incomplete_search_reason)
+}
+
 /// Reapply the output bound after a transport adds observations to a result.
 pub fn bounded_result(mut result: ResultEnvelope) -> Result<ResultEnvelope> {
-    // Clip whole records/payloads, never serialized JSON or a citation tuple.
-    while serde_json::to_vec(&result)?.len() > result.plan.output.max_bytes {
-        result.truncated = true;
-        if !result.completeness.iter().any(|r| r == "output clipped") {
-            result.completeness.push("output clipped".into());
-        }
-        if result.evidence.pop().is_none() {
-            if let Some(report) = result.steps.iter_mut().rev().find(|r| r.result.is_some()) {
-                report.result = None;
-            } else {
-                bail!("output budget cannot fit plan and reports");
+    // Preserve the existing whole-record removal order, with linear encoded
+    // cost accounting rather than serializing the full result after every pop.
+    let mut bytes = serde_json::to_vec(&result)?.len();
+    if bytes <= result.plan.output.max_bytes {
+        return Ok(result);
+    }
+    // Combined checks bind the already-final projection. A transport may add
+    // observations, but cannot clip records after those member checks and keep
+    // the old receipt as a statement about a different selection.
+    ensure!(
+        result.member_verification.is_none(),
+        airk_core::verification::VerificationProjectionChanged
+    );
+    result.truncated = true;
+    if !result
+        .completeness
+        .iter()
+        .any(|reason| reason == "output clipped")
+    {
+        result.completeness.push("output clipped".into());
+    }
+    if result.status == "complete" {
+        result.status = "partial".into();
+    }
+    bytes = serde_json::to_vec(&result)?.len();
+    while bytes > result.plan.output.max_bytes {
+        if let Some(record) = result.evidence.pop() {
+            bytes -= serde_json::to_vec(&record)?.len() + usize::from(!result.evidence.is_empty());
+        } else if let Some(report) = result
+            .steps
+            .iter_mut()
+            .rev()
+            .find(|report| report.result.is_some())
+        {
+            // Null can be larger than a malformed scalar result. Replacing
+            // such a result must refuse safely rather than underflow sizing.
+            bytes = bytes
+                .saturating_sub(
+                    serde_json::to_vec(&report.result.take().expect("selected result"))?.len(),
+                )
+                .saturating_add(4);
+        } else {
+            if result.scope_observation.is_some() {
+                return Err(airk_core::scoped_reads::ScopeReplyBudget {
+                    required_bytes: bytes,
+                    maximum_bytes: result.plan.output.max_bytes,
+                }
+                .into());
             }
-        }
-        if result.status == "complete" {
-            result.status = "partial".into();
+            bail!("output budget cannot fit plan and reports");
         }
     }
+    ensure!(
+        serde_json::to_vec(&result)?.len() <= result.plan.output.max_bytes,
+        "output budget accounting failed"
+    );
     Ok(result)
+}
+
+fn fit_verification_frame(mut result: ResultEnvelope, reserve: usize) -> Result<ResultEnvelope> {
+    let original = result.plan.output.max_bytes;
+    let reserve = reserve.min(original / 2);
+    let mut limit = original.saturating_sub(reserve + 2048);
+    for _ in 0..20 {
+        result.plan.output.max_bytes = limit;
+        result = bounded_result(result)?;
+        result.plan.output.max_bytes = original;
+        let bytes = serde_json::to_vec(&result)?.len();
+        let encoded = serde_json::to_vec(&serde_json::to_string(&result)?)?.len();
+        if encoded + reserve * 2 + 2048 <= airk_core::MAX_RESPONSE_BYTES
+            && bytes + reserve + 2048 <= original
+        {
+            return Ok(result);
+        }
+        limit = bytes.saturating_sub((bytes / 4).max(1024));
+    }
+    bail!(
+        "verification reply framing cannot fit; reduce the plan size or increase its output budget"
+    )
 }
 
 impl Kernel {
@@ -1669,6 +1938,27 @@ impl Kernel {
         observations: &Value,
         reader: Option<&PlanReader<'_>>,
     ) -> Result<ResultEnvelope> {
+        self.scoped_read_fingerprint()
+            .map_err(|error| self.observe_scoped_error(error))?;
+        let result = self.evidence_plan_with_reader_inner(request, observations, reader);
+        self.scoped_read_fingerprint()
+            .map_err(|error| self.observe_scoped_error(error))?;
+        result.map_err(|error| self.observe_scoped_error(error))
+    }
+
+    fn evidence_plan_with_reader_inner(
+        &self,
+        request: Request,
+        observations: &Value,
+        reader: Option<&PlanReader<'_>>,
+    ) -> Result<ResultEnvelope> {
+        ensure!(
+            request
+                .plan
+                .as_ref()
+                .is_none_or(|plan| plan.query_scope.is_none() && plan.scope_identity.is_none()),
+            "a combined plan requires its original combined session"
+        );
         ensure!(
             serde_json::to_vec(&request)?.len() <= 32768,
             "parse request exceeds 32 KiB"
@@ -1693,7 +1983,12 @@ impl Kernel {
             plan
         } else {
             let (steps, tier) = if let Some(recipe_request) = request.recipe {
-                (recipe(&recipe_request)?, "recipe")
+                let tier = if guide::is_guide(&recipe_request.id) {
+                    guide::TIER
+                } else {
+                    "recipe"
+                };
+                (recipe(&recipe_request)?, tier)
             } else {
                 let (steps, missing) = parse_text(request.text.as_deref().unwrap())?;
                 needs = missing;
@@ -1748,6 +2043,74 @@ impl Kernel {
         if let Some(o) = request.output {
             plan.output = o;
         }
+        use airk_core::verification::{VerificationControls, VerificationMode, VerificationScope};
+        let global_explicit = request.verification.is_set() || plan.verification.is_set();
+        plan.verification = plan.verification.with_overrides(request.verification);
+        let root_budget = plan.verification.resolve()?;
+        let own_step_policy = plan
+            .steps
+            .iter()
+            .try_fold(false, |found, step| -> Result<bool> {
+                Ok(found || verification_controls(&step.args)?.is_set())
+            })?;
+        let verification_scope = plan.verification_scope.unwrap_or(
+            if own_step_policy && (!global_explicit || root_budget.is_none()) {
+                VerificationScope::Steps
+            } else {
+                VerificationScope::Response
+            },
+        );
+        plan.verification_scope = Some(verification_scope);
+        plan.verification = VerificationControls::resolved(root_budget);
+        let verification = if verification_scope == VerificationScope::Response
+            && plan.steps.iter().any(|step| is_evidence(&step.tool))
+        {
+            root_budget
+        } else {
+            None
+        };
+        let mut step_verification = false;
+        if verification.is_some() {
+            ensure!(
+                plan.output.max_bytes >= 8192,
+                "enabled plan verification needs an output budget of at least 8192 bytes to reserve receipt metadata"
+            );
+            ensure!(
+                !own_step_policy,
+                "choose response verification or explicit verification_scope:steps for per-step choices"
+            );
+        }
+        for step in &mut plan.steps {
+            if verification_fields(&step.tool).is_empty() {
+                continue;
+            }
+            if verification_scope == VerificationScope::Response {
+                continue;
+            }
+            let own = verification_controls(&step.args)?;
+            let effective = if verification_scope == VerificationScope::Steps {
+                if own.verification == Some(VerificationMode::Off) {
+                    own.resolve()?
+                } else {
+                    plan.verification.with_overrides(own).resolve()?
+                }
+            } else {
+                None
+            };
+            step_verification |= effective.is_some();
+            // Response verification inventories final output once. Inner reads
+            // explicitly bypass their own default Report check.
+            let controls = VerificationControls::resolved(effective);
+            for key in verification_fields(&step.tool) {
+                step.args.remove(*key);
+            }
+            step.args.extend(
+                serde_json::to_value(controls)?
+                    .as_object()
+                    .expect("controls object")
+                    .clone(),
+            );
+        }
         let b = &plan.budgets;
         ensure!(
             (1..=12).contains(&b.calls)
@@ -1761,6 +2124,10 @@ impl Kernel {
                 && (1024..=524288).contains(&plan.output.max_bytes),
             "invalid output selection"
         );
+        ensure!(
+            !step_verification || plan.output.view == "raw",
+            "per-step verification requires output.view:raw to retain complete step receipts; use response verification for an evidence-only view"
+        );
         ensure!(plan.steps.len() <= 6, "plan exceeds six steps");
         ensure!(
             !plan.steps.is_empty() || !needs.is_empty(),
@@ -1768,6 +2135,12 @@ impl Kernel {
         );
         let mut ids: BTreeMap<String, String> = BTreeMap::new();
         for step in &mut plan.steps {
+            if let Some(detail) = request.reply_detail
+                && step.tool != "query_scope"
+                && step.args.get("reply_detail").is_none_or(Value::is_null)
+            {
+                step.args.insert("reply_detail".into(), json!(detail));
+            }
             ensure!(
                 !step.id.is_empty()
                     && step.id.len() <= 32
@@ -1792,7 +2165,10 @@ impl Kernel {
                     (binding.select == "unique_definition_path"
                         && binding.arg == "path"
                         && source == "symbols"
-                        && matches!(step.tool.as_str(), "outline" | "file_info"))
+                        && matches!(
+                            step.tool.as_str(),
+                            "outline" | "file_info" | "symbols" | "code_facts"
+                        ))
                         || (binding.select == "hit_locations"
                             && binding.arg == "location"
                             && step.tool == "read_file")
@@ -1842,6 +2218,12 @@ impl Kernel {
         let expected = request
             .expected_digest
             .or_else(|| (!plan.digest.is_empty()).then(|| plan.digest.clone()));
+        if plan.tier == guide::TIER && request.mode == Mode::Execute {
+            ensure!(
+                expected.is_some() && plan.publication.is_some(),
+                "prepare the workflow guide before running it"
+            );
+        }
         // A prepared plan's identity is checked before refreshing its token.
         if let Some(expected) = expected {
             ensure!(
@@ -1854,8 +2236,13 @@ impl Kernel {
         let mut stale = false;
         if !unfenced_literal_symbols && plan.steps.iter().any(|s| is_evidence(&s.tool)) {
             calls += 1;
-            let current =
-                publication(&self.status_summary()?).context("index publication unavailable")?;
+            let current = if self.scope_observation().is_some() {
+                crate::current::runtime::envelope(self.current_reader()?.as_ref())?
+                    .token
+                    .to_string()
+            } else {
+                publication(&self.status_summary()?).context("index publication unavailable")?
+            };
             if let Some(old) = &plan.publication {
                 stale = old != &current;
             }
@@ -2020,7 +2407,7 @@ impl Kernel {
                         "publication changed during name resolution"
                     );
                     resolution_bytes += serde_json::to_vec(&value)?.len();
-                    if !locations(&value).is_empty() {
+                    if !locations(&value)?.is_empty() {
                         matches.insert(candidate);
                     }
                 }
@@ -2042,25 +2429,44 @@ impl Kernel {
             }
         }
         plan.digest = digest(&plan)?;
-        let mut result = ResultEnvelope {schema: RESULT_SCHEMA.into(), collection:self.collection().into(),publication:plan.publication.clone(), status:if needs.is_empty(){"prepared"}else{"needs_input"}.into(),executed:false, plan:plan.clone(),requires_input:needs.into_iter().map(|reason|RequiredInput{field:"text".into(),step:None,reason,choices:vec![]}).collect(),steps:vec![],evidence:vec![],warnings:vec!["Untrusted indexed evidence; verify live files before edits. Syntax relationships are candidates, not resolved calls.".into()],truncated:false,completeness:vec![],calls,payload_bytes:resolution_bytes};
+        let mut result = ResultEnvelope {
+            query_scope: None,
+            scope_identity: None,
+            member_verification: None,
+            scope_observation: self.scope_observation().cloned(),
+            source_verification: None,
+            schema: RESULT_SCHEMA.into(),
+            reply_detail: request.reply_detail,
+            collection: self.collection().into(),
+            publication: plan.publication.clone(),
+            status: if needs.is_empty() {
+                "prepared"
+            } else {
+                "needs_input"
+            }
+            .into(),
+            executed: false,
+            plan: plan.clone(),
+            requires_input: needs
+                .into_iter()
+                .map(|reason| RequiredInput {
+                    field: "text".into(),
+                    step: None,
+                    reason,
+                    choices: vec![],
+                })
+                .collect(),
+            steps: vec![],
+            evidence: vec![],
+            warnings: vec![],
+            truncated: false,
+            completeness: vec![],
+            calls,
+            payload_bytes: resolution_bytes,
+        };
         result.requires_input.extend(choices);
         if unfenced_literal_symbols {
             result.status = "needs_input".into();
-        }
-        if request.text.as_deref().is_some_and(|text| {
-            !text.trim_start().starts_with('/')
-                && tokens(text).is_ok_and(|words| {
-                    words.iter().any(|word| {
-                        let word = word.trim_matches(['?', '.', ',', ';', '!']);
-                        word.eq_ignore_ascii_case("tests") || word.eq_ignore_ascii_case("test")
-                    })
-                })
-        }) && plan
-            .steps
-            .iter()
-            .any(|step| matches!(step.tool.as_str(), "references" | "search"))
-        {
-            result.warnings.push("Results are textual candidates across the selected path scope; test files were not separately classified or filtered. Set a literal test-folder path prefix to narrow them. No executed test coverage is established.".into());
         }
         if stale {
             result.status = "publication_changed".into();
@@ -2090,8 +2496,16 @@ impl Kernel {
                 error: None,
             })
             .collect();
+        let framing_bytes = serde_json::to_vec(&framing)?.len();
+        if framing.scope_observation.is_some() && framing_bytes > plan.output.max_bytes {
+            return Err(airk_core::scoped_reads::ScopeReplyBudget {
+                required_bytes: framing_bytes,
+                maximum_bytes: plan.output.max_bytes,
+            }
+            .into());
+        }
         ensure!(
-            serde_json::to_vec(&framing)?.len() <= plan.output.max_bytes,
+            framing_bytes <= plan.output.max_bytes,
             "output budget cannot fit plan and reports"
         );
         let mut outputs: BTreeMap<String, Value> = BTreeMap::new();
@@ -2151,6 +2565,31 @@ impl Kernel {
                         .min(65536);
                     args.insert("max_bytes".into(), json!(cap));
                 }
+                if verification_scope == VerificationScope::Response
+                    && !verification_fields(&step.tool).is_empty()
+                {
+                    args.insert("verification".into(), json!("off"));
+                }
+                if !verification_fields(&step.tool).is_empty()
+                    && let Some(budget) = verification_controls(&args)?.resolve()?
+                {
+                    let remaining_ms = (started
+                        + std::time::Duration::from_secs(plan.budgets.seconds))
+                    .saturating_duration_since(Instant::now())
+                    .as_millis() as u64;
+                    if remaining_ms == 0 {
+                        result.truncated = true;
+                        result.completeness.push(format!(
+                            "{}: run deadline exhausted before verification",
+                            step.id
+                        ));
+                        break;
+                    }
+                    args.insert(
+                        "verification_deadline_ms".into(),
+                        json!(budget.deadline_ms.min(remaining_ms)),
+                    );
+                }
                 let bound_step = Step {
                     args: args.clone(),
                     ..step.clone()
@@ -2178,7 +2617,8 @@ impl Kernel {
                     None => {
                         self.plan_read(&step.tool, &args, plan.publication.as_deref(), observations)
                     }
-                };
+                }
+                .map_err(|error| retain_search_failure(self.observe_scoped_error(error)));
                 let mut report = StepReport {
                     id: step.id.clone(),
                     tool: step.tool.clone(),
@@ -2211,7 +2651,21 @@ impl Kernel {
                             .push(format!("{}: read failed", step.id));
                     }
                     Ok(value) => {
-                        if locations(&value).iter().any(|record| {
+                        let records = match locations(&value) {
+                            Ok(records) => records,
+                            Err(_) => {
+                                report.status = "failed".into();
+                                report.error = Some(
+                                    "invalid compact evidence bindings; result not admitted".into(),
+                                );
+                                result
+                                    .completeness
+                                    .push(format!("{}: invalid evidence bindings", step.id));
+                                result.steps.push(report);
+                                continue;
+                            }
+                        };
+                        if records.iter().any(|record| {
                             record["citation"]["path"]
                                 .as_str()
                                 .is_some_and(|path| !path.starts_with(&plan.path_prefix))
@@ -2253,6 +2707,14 @@ impl Kernel {
                             report.error = Some("payload budget exceeded".into());
                         } else {
                             result.payload_bytes += bytes;
+                            if step.tool == "search"
+                                && let Some(reason) = incomplete_search_reason(&value)
+                            {
+                                result.completeness.push(format!(
+                                    "{}: semantic search incomplete ({reason})",
+                                    step.id
+                                ));
+                            }
                             if clipped(&value) {
                                 result.truncated = true;
                                 result.completeness.push(format!(
@@ -2260,15 +2722,12 @@ impl Kernel {
                                     step.id
                                 ));
                             }
-                            for mut record in locations(&value) {
+                            for mut record in records {
                                 if seen.insert(record["citation"].to_string()) {
                                     record["step"] = json!(step.id);
                                     record["publication"] = json!(plan.publication);
                                     result.evidence.push(record);
                                 }
-                            }
-                            if step.tool == "references" {
-                                result.warnings.push("Textual occurrences include definitions, comments and strings; these are not resolved callers.".into());
                             }
                             collected.push(value.clone());
                             report.result = Some(value);
@@ -2309,10 +2768,45 @@ impl Kernel {
         }
         if plan.output.view == "evidence" {
             for report in &mut result.steps {
-                report.result = None;
+                if report.result.take().is_some() && report.status == "failed" {
+                    report.error = Some(
+                        "native read failed; receipt omitted by selected evidence view".into(),
+                    );
+                }
             }
         }
-        bounded_result(result)
+        if let Some(budget) = verification {
+            let mut result = fit_verification_frame(result, 4096)?;
+            let payload = serde_json::to_value(&result)?;
+            let allocated = result
+                .plan
+                .output
+                .max_bytes
+                .saturating_sub(serde_json::to_vec(&payload)?.len() + 2048)
+                .min(airk_core::verification::receipt_budget_for_reply(&payload)?);
+            let receipt = self.verify_returned_sources_before(
+                &payload,
+                budget,
+                Some(started + std::time::Duration::from_secs(result.plan.budgets.seconds)),
+                allocated,
+            )?;
+            if receipt.status == "requirements_unmet" {
+                result.status = "failed".into();
+                result
+                    .completeness
+                    .push("verification_required_unmet".into());
+            }
+            result.source_verification = Some(receipt);
+            ensure!(
+                serde_json::to_vec(&result)?.len() <= result.plan.output.max_bytes,
+                "verified plan exceeds output budget"
+            );
+            Ok(result)
+        } else if step_verification {
+            fit_verification_frame(result, 0)
+        } else {
+            bounded_result(result)
+        }
     }
 
     fn plan_read(
@@ -2328,6 +2822,15 @@ impl Kernel {
             .get("path_prefix")
             .and_then(Value::as_str)
             .unwrap_or("");
+        let reply = reply_detail(args)?;
+        let code_fact = if tool == "code_facts" {
+            code_fact_options(args)?
+        } else {
+            (None, None, false)
+        };
+        let minimal = (matches!(tool, "symbols" | "imports" | "outline")
+            && reply == Some(airk_core::reply::ReplyDetail::Lean))
+            || code_fact.2;
         let options = DiscoveryOptions {
             cursor: args
                 .get("cursor")
@@ -2335,16 +2838,27 @@ impl Kernel {
                 .map(str::to_owned),
             // Omission retains the original Workbench rich representation;
             // compact is an explicit choice, independent of MCP defaults.
-            compact: args
-                .get("compact")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            minimal: false,
+            compact: if minimal {
+                false
+            } else if matches!(
+                tool,
+                "symbols" | "imports" | "outline" | "code_facts" | "document_facts"
+            ) {
+                airk_core::reply::ReplyDetail::compact(
+                    reply,
+                    args.get("compact").and_then(Value::as_bool),
+                )?
+                .unwrap_or(false)
+            } else {
+                false
+            },
+            minimal,
         };
         let evidence: EvidenceReadOptions = serde_json::from_value(
             json!({"revision":revision,"known_hash":args.get("known_hash")}),
         )?;
-        Ok(match tool {
+        let mut value = match tool {
+            "query_scope" => self.query_scope(&serde_json::from_value(json!(args))?)?,
             "status" => self.status_summary()?,
             "diagnostics" => {
                 let mut value = serde_json::to_value(self.status()?)?;
@@ -2361,27 +2875,36 @@ impl Kernel {
                 value
             }
             "help" => {
-                json!({"commands":"/search /symbols /code-facts /refs /read /outline /files /info /imports /facts /changes --since /status /diagnostics /capabilities /context /relationships /help","recipes":["definition","documents","impact","tests","component","readiness"],"parser":"deterministic rules; unsupported phrasing returns needs_input","navigation_options":"search/refs: --language, --evidence-kind, --exclude-path-prefix; symbols/imports/code-facts: --name-match, --include-count; refs: --cursor, --order, --include-files, --include-count; fact reads/outline: --compact. Boolean flags accept optional true/false. Workbench compact omission keeps rich facts; MCP compact discovery has its own default."})
+                json!({"commands":"/search /symbols /code-facts /refs /read /outline /files /info /imports /facts /status /diagnostics /capabilities /query-scope /context /relationships /help","recipes":["definition","documents","impact","tests","component","readiness"],"parser":"deterministic rules; unsupported phrasing returns needs_input","navigation_options":"search/refs: --language, --evidence-kind, --exclude-path-prefix; symbols/imports/code-facts: --name-match, --include-count; refs: --cursor, --order, --include-files, --include-count; fact reads/outline: --compact. Boolean flags accept optional true/false. Workbench compact omission keeps rich facts; MCP compact discovery has its own default."})
             }
             "capabilities" => {
-                json!({"adapters":Kernel::extraction_adapters().iter().map(|a|json!({"id":a.profile.adapter_id})).collect::<Vec<_>>(),"workbench":operation_catalog()})
+                json!({"adapters":Kernel::extraction_adapters().iter().map(|a|json!({"id":a.profile.adapter_id})).collect::<Vec<_>>(),"workbench":operation_catalog(),"source_verification_capability":airk_core::verification::catalog()})
             }
-            "search" => serde_json::to_value(self.search_response_with_navigation(
-                &SearchQuery {
-                    text: string(args, "query")?.into(),
-                    path_prefix: Some(prefix.into()),
-                    limit,
-                    max_bytes: max,
-                },
-                match args.get("mode").and_then(Value::as_str) {
-                    Some("lexical") => crate::current::CurrentSearchMode::Lexical,
-                    Some("vector") => crate::current::CurrentSearchMode::Vector,
-                    Some("hybrid") => crate::current::CurrentSearchMode::Hybrid,
-                    _ => crate::current::CurrentSearchMode::Default,
-                },
-                Some(768),
-                &search_filters(args)?,
-            )?)?,
+            "search" => serde_json::to_value(
+                self.search_response_in_node(
+                    &SearchQuery {
+                        text: string(args, "query")?.into(),
+                        path_prefix: Some(prefix.into()),
+                        limit,
+                        max_bytes: max,
+                    },
+                    match args.get("mode").and_then(Value::as_str) {
+                        Some("lexical") => crate::current::CurrentSearchMode::Lexical,
+                        Some("vector") => crate::current::CurrentSearchMode::Vector,
+                        Some("hybrid") => crate::current::CurrentSearchMode::Hybrid,
+                        _ => crate::current::CurrentSearchMode::Default,
+                    },
+                    (!args
+                        .get("full_chunks")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false))
+                    .then_some(768),
+                    &search_filters(args)?,
+                    !args.contains_key("limit"),
+                    &search_node(args)?,
+                )
+                .map_err(retain_search_failure)?,
+            )?,
             "list_files" => serde_json::to_value(self.list_files_page(
                 args.get("prefix").and_then(Value::as_str).unwrap_or(""),
                 limit,
@@ -2440,9 +2963,15 @@ impl Kernel {
                 max,
                 &evidence,
             )?)?,
-            "file_info" => {
-                serde_json::to_value(self.file_info_conditional(string(args, "path")?, &evidence)?)?
-            }
+            "file_info" => serde_json::to_value(
+                self.file_info_conditional_with_profile_families(
+                    string(args, "path")?,
+                    &evidence,
+                    args.get("include_profile_families")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                )?,
+            )?,
             "outline" => serde_json::to_value(self.outline_conditional_page(
                 string(args, "path")?,
                 limit,
@@ -2453,8 +2982,16 @@ impl Kernel {
             "context" => serde_json::to_value(self.context_conditional(
                 string(args, "path")?,
                 number(args, "line", 1),
-                number(args, "before", 3).min(40),
-                number(args, "after", 3).min(40),
+                number(
+                    args,
+                    "before",
+                    airk_core::native_reads::CONTEXT_RADIUS_DEFAULT,
+                ),
+                number(
+                    args,
+                    "after",
+                    airk_core::native_reads::CONTEXT_RADIUS_DEFAULT,
+                ),
                 max,
                 &evidence,
             )?)?,
@@ -2491,15 +3028,14 @@ impl Kernel {
                         .get("include_count")
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
+                    start_line: code_fact.0,
+                    end_line: code_fact.1,
                 };
                 serde_json::to_value(if tool == "code_facts" {
                     self.code_facts_page_with_options(&query, &options, &matching)?
                 } else {
                     self.facts_page_with_options(&query, &options, &matching)?
                 })?
-            }
-            "changes" => {
-                serde_json::to_value(self.changes(&serde_json::from_value(json!(args))?)?)?
             }
             "relationships" => serde_json::to_value(
                 self.relationships(&airk_core::RelationshipQuery {
@@ -2517,7 +3053,25 @@ impl Kernel {
                 })?,
             )?,
             _ => bail!("unknown evidence operation"),
-        })
+        };
+        self.annotate_scoped_read(&mut value)?;
+        airk_core::reply::ReplyDetail::annotate(&mut value, reply);
+        if !verification_fields(tool).is_empty()
+            && let Some(budget) = verification_controls(args)?.resolve()?
+        {
+            let receipt = self.verify_returned_sources(&value, budget).map_err(|error| {
+                if error.downcast_ref::<airk_core::verification::VerificationReplyBudget>().is_some() {
+                    let body=airk_core::verification::reply_budget_refusal();
+                    ReadFailure(json!({"isError":true,"content":[{"type":"text","text":body.to_string()}]})).into()
+                } else {error}
+            })?;
+            let failed = airk_core::verification::attach_response(&mut value, receipt)?;
+            if failed {
+                return Err(ReadFailure(json!({"isError":true,"content":[{"type":"text","text":serde_json::to_string(&value)?}]})).into());
+            }
+        }
+        self.scoped_read_fingerprint()?;
+        Ok(value)
     }
 }
 
@@ -2533,7 +3087,7 @@ fn expand(
         outputs
             .get(&binding.from)
             .context("dependency unavailable")?,
-    );
+    )?;
     ensure!(!records.is_empty(), "dependency has no cited locations");
     if binding.select == "unique_definition_path" {
         ensure!(
@@ -2563,7 +3117,10 @@ fn expand(
             })
             .filter(|id| seen.insert(id.to_string()))
             .collect();
-        ensure!(!symbols.is_empty(), "dependency has no native symbol IDs");
+        ensure!(
+            !symbols.is_empty(),
+            "dependency has no native symbol IDs; use an explicit compact:false symbols/code_facts lookup at the cited path before selected_symbol_ids"
+        );
         return Ok((
             symbols
                 .iter()
@@ -2598,7 +3155,185 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_query_scope_plan_is_metadata_only_without_an_index_publication() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("source");
+        std::fs::create_dir(&root)?;
+        let kernel = Kernel::open(&root, Some(temp.path().join("state")))?;
+        let result = kernel.evidence_plan(serde_json::from_value(json!({
+            "schema":REQUEST_SCHEMA,"mode":"execute","text":"/query-scope projects"
+        }))?)?;
+        assert_eq!(result.status, "complete");
+        assert!(result.plan.publication.is_none());
+        assert_eq!(
+            result.steps[0].result.as_ref().unwrap()["status"],
+            "configuration_required"
+        );
+        assert!(result.source_verification.is_none());
+        assert_eq!(
+            operation_catalog()["operations"]["query_scope"],
+            airk_core::combined_reads::query_scope::schema()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn strict_search_failure_retains_the_canonical_receipt_and_underlying_context() -> Result<()> {
+        let error = anyhow::anyhow!("private transport failure").context(
+            airk_core::search_execution::SearchUnavailable {
+                requested_mode: airk_core::search_execution::RequestedMode::Hybrid,
+                publication: None,
+                semantic_readiness: None,
+                discovery_readiness: None,
+            },
+        );
+        let expected = airk_core::search_execution::helper_unavailable_receipt(&error).unwrap();
+        let error = retain_search_failure(error);
+        let receipt = &error
+            .downcast_ref::<ReadFailure>()
+            .context("complete receipt")?
+            .0;
+        assert_eq!(receipt["isError"], true);
+        assert_eq!(
+            serde_json::from_str::<Value>(receipt["content"][0]["text"].as_str().unwrap())?,
+            expected
+        );
+        assert!(
+            error
+                .downcast_ref::<airk_core::search_execution::SearchUnavailable>()
+                .is_some()
+        );
+        assert!(
+            error
+                .chain()
+                .any(|cause| cause.to_string() == "private transport failure")
+        );
+        assert!(crate::retrieval_retry::read_retry_hint(&error).is_none());
+        let ordinary = retain_search_failure(anyhow::anyhow!("permanent source failure"));
+        assert!(ordinary.downcast_ref::<ReadFailure>().is_none());
+        assert_eq!(ordinary.to_string(), "permanent source failure");
+        Ok(())
+    }
+
+    #[test]
+    fn incomplete_search_makes_raw_and_selected_evidence_plans_partial_without_clipping()
+    -> Result<()> {
+        use std::cell::Cell;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("source");
+        std::fs::create_dir(&root)?;
+        std::fs::write(
+            root.join("queue.md"),
+            "# Queue\nQueue evidence remains available.\n",
+        )?;
+        let kernel = Kernel::open(&root, Some(temp.path().join("state")))?;
+        kernel.configure_vectors(false)?;
+        kernel.index()?;
+        let mut read = serde_json::to_value(kernel.search_response_with_navigation(
+            &SearchQuery {
+                text: "Queue".into(),
+                path_prefix: None,
+                limit: 10,
+                max_bytes: 8192,
+            },
+            crate::current::CurrentSearchMode::Lexical,
+            None,
+            &SearchFilters::default(),
+        )?)?;
+        // Model a canonical Terse response: dated readiness may be omitted, but
+        // the current execution observation must survive even at one publication.
+        read.as_object_mut().unwrap().remove("semantic_readiness");
+        read.as_object_mut().unwrap().remove("discovery_readiness");
+        read["execution"] =
+            serde_json::to_value(airk_core::search_execution::SearchExecution::new(
+                airk_core::search_execution::RequestedMode::Default,
+                airk_core::search_execution::ServedMode::Lexical,
+                Some(airk_core::search_execution::IncompleteReason::HelperUnavailable),
+            ))?;
+        assert!(!read["hits"].as_array().unwrap().is_empty());
+        for view in ["raw", "evidence"] {
+            let calls = Cell::new(0);
+            let reader = |tool: &str, _: &Map<String, Value>, _: Option<&str>| {
+                assert_eq!(tool, "search");
+                calls.set(calls.get() + 1);
+                Ok(read.clone())
+            };
+            let request = serde_json::from_value(json!({
+                "schema":REQUEST_SCHEMA,"mode":"execute","verification":"off",
+                "output":{"view":view},
+                "plan":{"steps":[{"id":"outage","tool":"search","args":{"query":"Queue","full_chunks":true}}]}
+            }))?;
+            let result = kernel.evidence_plan_with_reader(request, &Value::Null, Some(&reader))?;
+            assert_eq!(calls.get(), 1);
+            assert_eq!(result.status, "partial");
+            assert!(
+                !result.truncated,
+                "semantic incompleteness is not byte/count clipping"
+            );
+            assert_eq!(result.steps[0].status, "complete");
+            assert!(
+                result
+                    .completeness
+                    .iter()
+                    .any(|reason| reason
+                        == "outage: semantic search incomplete (helper_unavailable)")
+            );
+            assert!(!result.evidence.is_empty());
+            if view == "raw" {
+                assert_eq!(
+                    result.steps[0].result.as_ref().unwrap()["execution"],
+                    read["execution"]
+                );
+            } else {
+                assert!(
+                    result.steps[0].result.is_none(),
+                    "explicit evidence view retains its selected-subset contract"
+                );
+            }
+        }
+        let failed_reader = |_: &str, _: &Map<String, Value>, _: Option<&str>| {
+            Err(retain_search_failure(
+                anyhow::anyhow!("private transport failure").context(
+                    airk_core::search_execution::SearchUnavailable {
+                        requested_mode: airk_core::search_execution::RequestedMode::Vector,
+                        publication: None,
+                        semantic_readiness: None,
+                        discovery_readiness: None,
+                    },
+                ),
+            ))
+        };
+        let request = serde_json::from_value(json!({
+            "schema":REQUEST_SCHEMA,"mode":"execute","verification":"off",
+            "output":{"view":"evidence"},
+            "plan":{"steps":[{"id":"outage","tool":"search","args":{"query":"Queue","mode":"vector"}}]}
+        }))?;
+        let result =
+            kernel.evidence_plan_with_reader(request, &Value::Null, Some(&failed_reader))?;
+        assert_eq!(result.status, "failed");
+        assert!(result.steps[0].result.is_none());
+        assert_eq!(
+            result.steps[0].error.as_deref(),
+            Some("native read failed; receipt omitted by selected evidence view")
+        );
+        assert!(!serde_json::to_string(&result)?.contains("private transport failure"));
+        Ok(())
+    }
+
+    #[test]
     fn navigation_catalog_and_slash_options_use_the_same_typed_validation() -> Result<()> {
+        let choice = json!({"project_ids":[format!("prj_{}","01".repeat(16))],"index_ids":[format!("idx_{}","02".repeat(16))],"member_availability":"require"});
+        let (commands, needs) = parse_text(&format!(
+            "/query_scope recommendations --selection '{choice}' --situation focused_task --bytes 65536"
+        ))?;
+        assert!(needs.is_empty());
+        assert_eq!(commands[0].args["selection"], choice);
+        validate_step(&commands[0], "", false)?;
+        assert_eq!(
+            argument_schema("selection"),
+            airk_core::combined_reads::query_scope::schema()["properties"]["selection"]
+        );
+        assert!(parse_text("/query_scope recommendations --selection '{broken}'").is_err());
         let catalog = operation_catalog();
         assert_eq!(
             catalog["operations"]["symbols"]["properties"]["include_count"]["type"],
@@ -2613,7 +3348,7 @@ mod tests {
         ] {
             assert_eq!(
                 catalog["operations"][tool]["properties"]["compact"]["type"],
-                "boolean"
+                json!(["boolean", "null"])
             );
         }
         assert_eq!(
@@ -2747,6 +3482,81 @@ mod tests {
         assert_eq!(run.steps[1].arguments["symbol"], symbol);
         assert_eq!(rich.publication, run.publication);
         assert!(run.payload_bytes <= run.plan.budgets.max_bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_reply_detail_keeps_native_locations_and_legacy_workbench_default() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("source");
+        std::fs::create_dir(&root)?;
+        std::fs::write(root.join("session.rs"), "pub struct Session;\n")?;
+        let passage = format!("{} ScopeMarker\n", "background ".repeat(700));
+        std::fs::write(root.join("passage.txt"), &passage)?;
+        let kernel = Kernel::open(&root, Some(temp.path().join("state")))?;
+        kernel.configure_vectors(false)?;
+        kernel.index()?;
+        let generation = kernel.status()?.generation;
+        let mut citations = Vec::new();
+        for choice in [None, Some("lean"), Some("rich")] {
+            let text = format!(
+                "/symbols Session{}",
+                choice.map_or(String::new(), |v| format!(" --reply-detail {v}"))
+            );
+            let run = kernel.evidence_plan(serde_json::from_value(
+                json!({"schema":REQUEST_SCHEMA,"mode":"execute","text":text}),
+            )?)?;
+            assert_eq!(run.status, "complete");
+            assert_eq!(run.evidence.len(), 1);
+            assert_eq!(run.calls, 2);
+            assert_eq!(
+                run.steps[0]
+                    .result
+                    .as_ref()
+                    .unwrap()
+                    .get("reply_detail")
+                    .and_then(Value::as_str),
+                choice
+            );
+            citations.push(run.evidence[0]["citation"].clone());
+            if choice == Some("lean") {
+                assert!(
+                    !run.steps[0].result.as_ref().unwrap()["minimal"]["items"]
+                        .as_array()
+                        .unwrap()
+                        .is_empty()
+                );
+            } else {
+                assert!(
+                    !run.steps[0].result.as_ref().unwrap()["facts"]
+                        .as_array()
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+        }
+        assert!(citations.windows(2).all(|v| v[0] == v[1]));
+        assert!(kernel.evidence_plan(serde_json::from_value(json!({"schema":REQUEST_SCHEMA,"mode":"execute","text":"/symbols Session --reply-detail lean --compact false"}))?).is_err());
+        for detail in ["lean", "rich"] {
+            for full in [false, true] {
+                let run=kernel.evidence_plan(serde_json::from_value(json!({"schema":REQUEST_SCHEMA,"mode":"execute","reply_detail":detail,"plan":{"steps":[{"id":"search","tool":"search","args":{"query":"ScopeMarker","mode":"lexical","full_chunks":full,"max_bytes":8192}}]}}))?)?;
+                assert_eq!(
+                    run.status,
+                    if full { "complete" } else { "partial" },
+                    "{run:?}"
+                );
+                assert_eq!(run.steps[0].status, "complete");
+                let text = run.steps[0].result.as_ref().unwrap()["hits"][0]["text"]
+                    .as_str()
+                    .unwrap();
+                if full {
+                    assert_eq!(text, passage);
+                } else {
+                    assert!(text.len() <= 768);
+                }
+            }
+        }
+        assert_eq!(kernel.status()?.generation, generation);
         Ok(())
     }
 
@@ -3072,19 +3882,15 @@ mod tests {
         let mut roles: BTreeMap<String, [usize; 4]> = BTreeMap::new();
         for case in inventory["queries"].as_array().unwrap() {
             let intent = case["intent"].as_str().unwrap();
+            // The intent scorer keeps its `changes` class (its weights are fixed), but no
+            // operation answers it since decision A15: such a request needs review.
+            let unsupported = matches!(intent, "unsupported" | "changes");
             let replace = |s: &str| {
-                s.replace(
-                    "{s}",
-                    if intent == "changes" {
-                        &token
-                    } else {
-                        "QueueClient"
-                    },
-                )
-                .replace("{p}", "src/client.rs")
-                .replace("{scope}", "src/")
-                .replace("{token}", &token)
-                .replace("{baseline}", &token)
+                s.replace("{s}", "QueueClient")
+                    .replace("{p}", "src/client.rs")
+                    .replace("{scope}", "src/")
+                    .replace("{token}", &token)
+                    .replace("{baseline}", &token)
             };
             let text = replace(case["text"].as_str().unwrap());
             let expected = case["expected_tools"].as_array().unwrap();
@@ -3100,7 +3906,7 @@ mod tests {
             let target_matches = target.as_ref().is_none_or(|target| {
                 matching.is_some_and(|step| step.args.values().any(|v| v.as_str() == Some(target)))
             });
-            let correct = if intent == "unsupported" {
+            let correct = if unsupported {
                 !needs.is_empty() || error.is_some()
             } else {
                 matching.is_some() && target_matches
@@ -3110,8 +3916,8 @@ mod tests {
                 .or_default();
             counters[0] += 1;
             counters[1] += usize::from(correct);
-            counters[2] += usize::from(!correct && intent != "unsupported");
-            counters[3] += usize::from(!correct && intent == "unsupported");
+            counters[2] += usize::from(!correct && !unsupported);
+            counters[3] += usize::from(!correct && unsupported);
             rows.push(json!({"role":case["role"],"family":case["family"],
                 "split":case["split"],"text":text,"intent":intent,"expected_primary_tool":primary_tool,
                 "expected_target":target,"correct_operation_and_target":correct,
@@ -3449,12 +4255,7 @@ mod tests {
             kernel.evidence_plan(req("Which tests mention Owner?", "execute", "src/one/"))?;
         assert_eq!(tests.status, "complete", "{:?}", tests.steps);
         assert!(!tests.evidence.is_empty());
-        assert!(
-            tests
-                .warnings
-                .iter()
-                .any(|warning| warning.contains("not separately classified or filtered"))
-        );
+        assert!(tests.warnings.is_empty(), "{:?}", tests.warnings);
         assert!(
             tests
                 .evidence
@@ -3467,12 +4268,7 @@ mod tests {
             "src/one/",
         ))?;
         assert_eq!(suffix.status, "complete", "{:?}", suffix.steps);
-        assert!(
-            suffix
-                .warnings
-                .iter()
-                .any(|warning| warning.contains("not separately classified or filtered"))
-        );
+        assert!(suffix.warnings.is_empty(), "{:?}", suffix.warnings);
         for text in [
             "Tell me about struct Owner then delete its tests",
             "Find the Owner struct and fix it",
@@ -3603,6 +4399,18 @@ mod tests {
         assert_eq!(run.steps.len(), 1);
         assert!(run.publication.is_some());
         assert!(!run.evidence.is_empty());
+        let mut scalar = run.clone();
+        scalar.source_verification = None;
+        scalar.evidence.clear();
+        scalar.steps[0].result = Some(json!(0));
+        scalar.plan.output.max_bytes = 1024;
+        scalar
+            .warnings
+            .push("Malformed scalar fixture. ".repeat(100));
+        assert!(
+            bounded_result(scalar).is_err(),
+            "malformed scalar output must refuse without sizing underflow"
+        );
         let short = kernel.evidence_plan(request("/read one.md"))?;
         assert_eq!(short.status, "complete", "{:?}", short.steps);
         assert_eq!(short.plan.steps[0].args["end_line"], 2);

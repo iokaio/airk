@@ -7,7 +7,352 @@ use std::{
     path::{Component, Path},
 };
 
+#[derive(Debug)]
+struct PrivateArchive;
+impl std::fmt::Display for PrivateArchive {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("private retained agent-edit input is excluded")
+    }
+}
+impl std::error::Error for PrivateArchive {}
+
+/// Observe names only, never substitute a resolved spelling for authorized
+/// no-follow traversal. Repeat after opening/pinning directories, before bytes.
+fn require_nonarchive(path: &Path) -> Result<()> {
+    let check = |path: &Path| -> Result<()> {
+        ensure!(
+            !airk_core::source_policy::retained_agent_edit_path(&path.to_string_lossy()),
+            PrivateArchive
+        );
+        Ok(())
+    };
+    check(path)?;
+    check(&path.canonicalize()?)
+}
+
+/// Read only a `.git` marker at the selected root or one direct child, using
+/// protected no-follow traversal. At most 4097 bytes are returned; the extra byte
+/// reports truncation and must never be parsed as a complete gitdir reference.
+/// This starts no discovery, extraction, model, writer or indexing operation.
+pub fn read_git_marker(root: &Path, relative: &Path) -> Result<Vec<u8>> {
+    ensure!(
+        root.is_absolute() && relative.as_os_str().len() <= 4096,
+        "invalid repository marker root or locator size"
+    );
+    let components = relative.components().take(3).collect::<Vec<_>>();
+    ensure!(
+        (1..=2).contains(&components.len())
+            && components
+                .iter()
+                .all(|part| matches!(part, Component::Normal(_)))
+            && relative.file_name().is_some_and(|name| name == ".git"),
+        "invalid repository marker locator"
+    );
+    read(root, &root.join(relative), 4096, 4097)
+}
+
+/// Hash a complete saved source without discovery, extraction or publication work.
+/// The caller supplies current authorized roots/policy and retains its read permit
+/// until this cooperative operation returns, even when a filesystem call blocks.
+pub fn verify_saved_source(
+    root: &Path,
+    relative: &Path,
+    expected: airk_core::identity::Sha256Digest,
+    max_bytes: u64,
+    deadline: std::time::Instant,
+    cancelled: &dyn Fn() -> bool,
+) -> airk_core::verification::SourceCheck {
+    use airk_core::verification::{STREAM_BYTES, SourceCheck, SourceCheckState as State};
+    use sha2::{Digest, Sha256};
+    let Some(logical) = relative.to_str() else {
+        return SourceCheck::unchecked(State::Unsupported, 0, "non_utf8_locator");
+    };
+    if !root.is_absolute()
+        || logical.is_empty()
+        || logical.contains(['\\', ':', '\0'])
+        || logical
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+        || !relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return SourceCheck::unchecked(State::OutOfScope, 0, "invalid_source_locator");
+    }
+    let stopped = || cancelled() || std::time::Instant::now() >= deadline;
+    if stopped() {
+        return SourceCheck::unchecked(State::BudgetExhausted, 0, "deadline_or_cancellation");
+    }
+    let mut bytes_read = 0;
+    let attempt = (|| -> Result<SourceCheck> {
+        require_nonarchive(&root.join(relative))?;
+        let mut held = open(root, relative)?;
+        require_nonarchive(&root.join(relative))?;
+        let before = held.file.metadata()?;
+        ensure!(before.is_file(), "source is not a regular file");
+        let original_identity = identity(&held.file)?;
+        // Reserve one possible byte for an EOF probe. It consumes no raw-byte
+        // budget at EOF, but a growing/pseudo file must never exceed the limit
+        // or be certified merely because metadata reported the old length.
+        if before.len() >= max_bytes {
+            return Ok(SourceCheck::unchecked(
+                State::BudgetExhausted,
+                0,
+                "aggregate_byte_budget_including_eof_probe",
+            ));
+        }
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; STREAM_BYTES];
+        while bytes_read < before.len() {
+            if stopped() {
+                return Ok(SourceCheck::unchecked(
+                    State::BudgetExhausted,
+                    bytes_read,
+                    "deadline_or_cancellation",
+                ));
+            }
+            let count = usize::try_from((before.len() - bytes_read).min(STREAM_BYTES as u64))?;
+            let n = match held.file.read(&mut buffer[..count]) {
+                Ok(n) => n,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if n == 0 {
+                return Ok(SourceCheck::unchecked(
+                    State::ChangedDuringCheck,
+                    bytes_read,
+                    "source_length_changed",
+                ));
+            }
+            bytes_read += n as u64;
+            hasher.update(&buffer[..n]);
+        }
+        loop {
+            if stopped() {
+                return Ok(SourceCheck::unchecked(
+                    State::BudgetExhausted,
+                    bytes_read,
+                    "deadline_or_cancellation",
+                ));
+            }
+            match held.file.read(&mut buffer[..1]) {
+                Ok(0) => break,
+                Ok(n) => {
+                    return Ok(SourceCheck::unchecked(
+                        State::ChangedDuringCheck,
+                        bytes_read + n as u64,
+                        "source_length_changed",
+                    ));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if stopped() {
+            return Ok(SourceCheck::unchecked(
+                State::BudgetExhausted,
+                bytes_read,
+                "deadline_or_cancellation",
+            ));
+        }
+        let after = held.file.metadata()?;
+        if before.len() != after.len()
+            || before.modified()? != after.modified()?
+            || !unchanged(&before, &after)
+            || original_identity != identity(&held.file)?
+        {
+            return Ok(SourceCheck::unchecked(
+                State::ChangedDuringCheck,
+                bytes_read,
+                "source_metadata_changed",
+            ));
+        }
+        let current = match open(root, relative) {
+            Ok(current) => current,
+            Err(_) => {
+                return Ok(SourceCheck::unchecked(
+                    State::ChangedDuringCheck,
+                    bytes_read,
+                    "source_binding_changed",
+                ));
+            }
+        };
+        if original_identity != identity(&current.file)?
+            || held._directories.len() != current._directories.len()
+            || held
+                ._directories
+                .iter()
+                .zip(&current._directories)
+                .any(|(before, after)| {
+                    identity(before)
+                        .ok()
+                        .zip(identity(after).ok())
+                        .is_none_or(|(before, after)| before != after)
+                })
+        {
+            return Ok(SourceCheck::unchecked(
+                State::ChangedDuringCheck,
+                bytes_read,
+                "source_binding_changed",
+            ));
+        }
+        // Reopened handles still pin the binding. A second observation catches
+        // detectable writes during pathname validation on platforms permitting them.
+        let final_metadata = current.file.metadata()?;
+        if after.len() != final_metadata.len()
+            || after.modified()? != final_metadata.modified()?
+            || !unchanged(&after, &final_metadata)
+        {
+            return Ok(SourceCheck::unchecked(
+                State::ChangedDuringCheck,
+                bytes_read,
+                "source_metadata_changed",
+            ));
+        }
+        if stopped() {
+            return Ok(SourceCheck::unchecked(
+                State::BudgetExhausted,
+                bytes_read,
+                "deadline_or_cancellation",
+            ));
+        }
+        let observed = airk_core::identity::Sha256Digest::from_bytes(hasher.finalize().into());
+        Ok(SourceCheck {
+            state: if observed == expected {
+                State::Matched
+            } else {
+                State::Mismatch
+            },
+            observed_hash: Some(observed),
+            bytes_read,
+            reason: None,
+        })
+    })();
+    attempt.unwrap_or_else(|error| {
+        if error.is::<PrivateArchive>() {
+            return SourceCheck::unchecked(
+                State::OutOfScope,
+                bytes_read,
+                "private_archive_excluded",
+            );
+        }
+        let state = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+            .map_or(State::Unsupported, |cause| {
+                if cause.kind() == std::io::ErrorKind::NotFound {
+                    State::Missing
+                } else {
+                    State::Unreadable
+                }
+            });
+        SourceCheck::unchecked(state, bytes_read, "protected_source_capture_failed")
+    })
+}
+
+/// Read one live source file under a registered root, read-only and no-follow, for live
+/// confirmation of a location (`agent_assist/CONTRACT.md` decision A10). The locator rules are
+/// `verify_saved_source`'s; a file longer than `limit` is refused, never cut.
+pub fn read_live_source(root: &Path, relative: &Path, limit: usize) -> Result<Vec<u8>> {
+    let logical = relative.to_str().context("non-UTF-8 source locator")?;
+    ensure!(
+        root.is_absolute()
+            && !logical.is_empty()
+            && !logical.contains(['\\', ':', '\0'])
+            && !logical
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+            && relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_))),
+        "invalid source locator"
+    );
+    let path = root.join(relative);
+    require_nonarchive(&path)?;
+    let bytes = read(root, &path, limit, limit.saturating_add(1))?;
+    ensure!(bytes.len() <= limit, "live source exceeds byte limit");
+    Ok(bytes)
+}
+
+/// Capture an explicit administrative input using one authorized canonical path.
+/// Authorization runs before resolution and again on the exact resolved path
+/// passed to protected traversal; no subsequent resolution may redirect capture.
+pub fn capture_input(
+    path: &Path,
+    limit: usize,
+    require_single_link: bool,
+    authorize: &dyn Fn(&Path) -> Result<()>,
+) -> Result<(std::path::PathBuf, Vec<u8>)> {
+    ensure!(path.is_absolute(), "administrative input must be absolute");
+    authorize(path)?;
+    require_nonarchive(path)?;
+    let canonical = path.canonicalize()?;
+    authorize(&canonical)?;
+    let bytes = read_protected_path(&canonical, limit, require_single_link)?;
+    Ok((canonical, bytes))
+}
+
+/// Read an already selected absolute path without resolving any redirects.
+/// Callers authorize this exact spelling; every component is opened no-follow.
+pub fn read_protected_path(
+    path: &Path,
+    limit: usize,
+    require_single_link: bool,
+) -> Result<Vec<u8>> {
+    ensure!(path.is_absolute(), "protected input must be absolute");
+    require_nonarchive(path)?;
+    let parent = path.parent().context("input has no parent")?;
+    let bytes = read_with_alias_policy(
+        parent,
+        path,
+        limit,
+        limit.saturating_add(1),
+        require_single_link,
+    )?;
+    ensure!(
+        bytes.len() <= limit,
+        "administrative input exceeds byte limit"
+    );
+    Ok(bytes)
+}
+
+/// Observe absence through the same no-follow pinned traversal as source
+/// capture. Permission/type/redirect errors are uncertainty, never absence.
+/// Does not enumerate directories or read bytes from an existing file.
+pub(crate) fn missing_protected_path(path: &Path) -> Result<bool> {
+    ensure!(
+        path.is_absolute(),
+        "protected missing locator must be absolute"
+    );
+    let root = path
+        .ancestors()
+        .last()
+        .context("protected missing locator has no root")?;
+    let relative = path.strip_prefix(root)?;
+    match open(root, relative) {
+        Ok(_) => Ok(false),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn read(root: &Path, path: &Path, limit: usize, remaining: usize) -> Result<Vec<u8>> {
+    read_with_alias_policy(root, path, limit, remaining, false)
+}
+
+fn read_with_alias_policy(
+    root: &Path,
+    path: &Path,
+    limit: usize,
+    remaining: usize,
+    require_single_link: bool,
+) -> Result<Vec<u8>> {
     let relative = path
         .strip_prefix(root)
         .context("source escaped workspace")?;
@@ -17,13 +362,34 @@ pub(crate) fn read(root: &Path, path: &Path, limit: usize, remaining: usize) -> 
             .all(|part| matches!(part, Component::Normal(_))),
         "invalid source path"
     );
-    let mut held = open(root, relative)?;
+    read_opened(
+        open(root, relative)?,
+        path,
+        limit,
+        remaining,
+        require_single_link,
+        || open(root, relative),
+    )
+}
+
+fn read_opened(
+    mut held: Opened,
+    path: &Path,
+    limit: usize,
+    remaining: usize,
+    require_single_link: bool,
+    reopen: impl Fn() -> Result<Opened>,
+) -> Result<Vec<u8>> {
+    require_nonarchive(path)?;
     let before = held.file.metadata()?;
     ensure!(before.is_file(), "source is not a regular file");
+    if require_single_link {
+        require_unaliased(&held.file)?;
+    }
     let mut bytes = Vec::new();
     held.file
         .by_ref()
-        .take((limit + 1).min(remaining) as u64)
+        .take(limit.saturating_add(1).min(remaining) as u64)
         .read_to_end(&mut bytes)?;
     let after = held.file.metadata()?;
     ensure!(
@@ -33,7 +399,7 @@ pub(crate) fn read(root: &Path, path: &Path, limit: usize, remaining: usize) -> 
         "source changed during scan; retry indexing"
     );
     // Check the pathname still names the held file, using the same protected traversal.
-    let current = open(root, relative)?;
+    let current = reopen()?;
     ensure!(
         identity(&held.file)? == identity(&current.file)?,
         "source replaced during scan; retry indexing"
@@ -43,6 +409,101 @@ pub(crate) fn read(root: &Path, path: &Path, limit: usize, remaining: usize) -> 
         "workspace raw source read budget exhausted; previous generation retained"
     );
     Ok(bytes)
+}
+
+/// Only the fixed control owner supplies this already-validated directory FD.
+/// Ordinary source/admin callers retain their root-to-leaf no-follow traversal.
+#[cfg(target_os = "macos")]
+pub(crate) fn read_control_at(
+    directory: &File,
+    relative: &Path,
+    original: &Path,
+    limit: usize,
+    remaining: usize,
+) -> Result<Vec<u8>> {
+    read_opened(
+        open_control_at(directory, relative)?,
+        original,
+        limit,
+        remaining,
+        false,
+        || open_control_at(directory, relative),
+    )
+}
+#[cfg(target_os = "macos")]
+fn open_control_at(directory: &File, relative: &Path) -> Result<Opened> {
+    use std::{
+        ffi::CString,
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::ffi::OsStrExt,
+        },
+    };
+    let components: Vec<_> = relative.components().collect();
+    ensure!(
+        !components.is_empty() && components.len() <= 256 && relative.as_os_str().len() <= 4096,
+        "invalid control suffix"
+    );
+    let mut directories = vec![directory.try_clone()?];
+    for (index, component) in components.iter().enumerate() {
+        let Component::Normal(name) = component else {
+            anyhow::bail!("invalid control suffix");
+        };
+        let name = CString::new(name.as_bytes())?;
+        let is_directory = index + 1 != components.len();
+        let flags = libc::O_RDONLY
+            | libc::O_NOFOLLOW
+            | libc::O_CLOEXEC
+            | libc::O_NONBLOCK
+            | if is_directory { libc::O_DIRECTORY } else { 0 };
+        // SAFETY: parent and component remain live; fresh successful FD has one owner.
+        let fd = unsafe {
+            libc::openat(
+                directories.last().unwrap().as_raw_fd(),
+                name.as_ptr(),
+                flags,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error())
+                .context("open control suffix without links");
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        if is_directory {
+            crate::native_name_boundary::qualify_directory_handle(&file)?;
+            directories.push(file);
+        } else {
+            return Ok(Opened {
+                file,
+                _directories: directories,
+            });
+        }
+    }
+    anyhow::bail!("empty control suffix")
+}
+
+#[cfg(unix)]
+fn require_unaliased(file: &File) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    ensure!(file.metadata()?.nlink() == 1, "aliased runtime file");
+    Ok(())
+}
+
+#[cfg(windows)]
+fn require_unaliased(file: &File) -> Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    // SAFETY: this native output structure admits zero initialization.
+    let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the owned file handle and initialized output outlive the call.
+    ensure!(
+        unsafe { GetFileInformationByHandle(file.as_raw_handle().cast(), &mut information) } != 0,
+        "cannot inspect runtime file aliases"
+    );
+    ensure!(information.nNumberOfLinks == 1, "aliased runtime file");
+    Ok(())
 }
 
 struct Opened {
@@ -92,11 +553,10 @@ fn open(root: &Path, relative: &Path) -> Result<Opened> {
                 flags,
             )
         };
-        ensure!(
-            fd >= 0,
-            "open source without following links: {}",
-            std::io::Error::last_os_error()
-        );
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error())
+                .context("open source without following links");
+        }
         let file = unsafe { File::from_raw_fd(fd) };
         if directory {
             directories.push(file);
@@ -211,6 +671,301 @@ mod tests {
     use super::*;
 
     #[test]
+    fn administrative_capture_keeps_exact_identity_bounds_and_link_policy() -> Result<()> {
+        use std::cell::RefCell;
+        let owner = tempfile::tempdir()?;
+        let root = owner.path().canonicalize()?;
+        let path = root.join("input.json");
+        std::fs::write(&path, b"original input")?;
+        let admitted = RefCell::new(Vec::new());
+        let (canonical, bytes) = capture_input(&path, 14, true, &|candidate| {
+            admitted.borrow_mut().push(candidate.to_path_buf());
+            Ok(())
+        })?;
+        assert_eq!(canonical, path);
+        assert_eq!(bytes, b"original input");
+        assert_eq!(admitted.into_inner(), vec![path.clone(), path.clone()]);
+        assert!(capture_input(&path, 13, true, &|_| Ok(())).is_err());
+        let alias = root.join("alias.json");
+        std::fs::hard_link(&path, &alias)?;
+        assert!(capture_input(&path, 14, true, &|_| Ok(())).is_err());
+        assert_eq!(read_protected_path(&path, 14, false)?, b"original input");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn administrative_capture_refuses_redirects_installed_after_canonical_admission() -> Result<()>
+    {
+        use std::{cell::Cell, os::unix::fs::symlink};
+        for replace_parent in [false, true] {
+            let owner = tempfile::tempdir()?;
+            let root = owner.path().canonicalize()?;
+            let allowed = root.join("allowed");
+            let denied = root.join("denied");
+            std::fs::create_dir(&allowed)?;
+            std::fs::create_dir(&denied)?;
+            let input = allowed.join("input.json");
+            std::fs::write(&input, b"allowed input")?;
+            std::fs::write(denied.join("input.json"), b"denied content")?;
+            let checks = Cell::new(0);
+            let result = capture_input(&input, 100, false, &|candidate| {
+                ensure!(!candidate.starts_with(&denied), "denied input");
+                checks.set(checks.get() + 1);
+                if checks.get() == 2 {
+                    if replace_parent {
+                        std::fs::rename(&allowed, root.join("retained-allowed"))?;
+                        symlink(&denied, &allowed)?;
+                    } else {
+                        std::fs::remove_file(&input)?;
+                        symlink(denied.join("input.json"), &input)?;
+                    }
+                }
+                Ok(())
+            });
+            assert!(result.is_err(), "redirected parent={replace_parent}");
+            assert_eq!(checks.get(), 2);
+            assert_eq!(std::fs::read(denied.join("input.json"))?, b"denied content");
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn administrative_capture_checks_resolved_target_before_reading() -> Result<()> {
+        use std::{cell::Cell, os::unix::fs::symlink};
+        let owner = tempfile::tempdir()?;
+        let root = owner.path().canonicalize()?;
+        let denied = root.join("denied.json");
+        let allowed = root.join("allowed.json");
+        std::fs::write(&denied, b"denied content")?;
+        symlink(&denied, &allowed)?;
+        let checks = Cell::new(0);
+        assert!(
+            capture_input(&allowed, 100, false, &|candidate| {
+                checks.set(checks.get() + 1);
+                ensure!(candidate != denied.as_path(), "denied input");
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(checks.get(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn repository_marker_reads_are_fixed_name_shallow_and_bounded() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let root = owner.path().canonicalize()?;
+        std::fs::create_dir(root.join("child"))?;
+        std::fs::write(root.join(".git"), "gitdir: outside\n")?;
+        std::fs::write(root.join("child/.git"), vec![b'x'; 9000])?;
+        assert_eq!(
+            read_git_marker(&root, Path::new(".git"))?,
+            b"gitdir: outside\n"
+        );
+        assert_eq!(read_git_marker(&root, Path::new("child/.git"))?.len(), 4097);
+        for invalid in ["secret.txt", "../.git", "child/deeper/.git"] {
+            assert!(read_git_marker(&root, Path::new(invalid)).is_err());
+        }
+        assert!(read_git_marker(&root, &root.join(".git")).is_err());
+        assert_eq!(std::fs::metadata(root.join("child/.git"))?.len(), 9000);
+        Ok(())
+    }
+
+    #[test]
+    fn verification_hashes_complete_raw_sources_and_keeps_failures_unchecked() -> Result<()> {
+        use airk_core::{identity::Sha256Digest, verification::SourceCheckState as State};
+        use sha2::{Digest, Sha256};
+        use std::time::{Duration, Instant};
+        let source = tempfile::tempdir()?;
+        let root = source.path().canonicalize()?;
+        // Raw binary across several streaming buffers; no parser or text normalization.
+        let bytes: Vec<u8> = (0..196_619).map(|n| (n % 251) as u8).collect();
+        let expected = Sha256Digest::from_bytes(Sha256::digest(&bytes).into());
+        std::fs::write(root.join("raw.bin"), &bytes)?;
+        let deadline = || Instant::now() + Duration::from_secs(30);
+        let matched = verify_saved_source(
+            &root,
+            Path::new("raw.bin"),
+            expected,
+            bytes.len() as u64 + 1,
+            deadline(),
+            &|| false,
+        );
+        assert_eq!(matched.state, State::Matched);
+        assert_eq!(matched.observed_hash, Some(expected));
+        assert_eq!(matched.bytes_read, bytes.len() as u64);
+        let mismatch = verify_saved_source(
+            &root,
+            Path::new("raw.bin"),
+            Sha256Digest::from_bytes([0; 32]),
+            bytes.len() as u64 + 1,
+            deadline(),
+            &|| false,
+        );
+        assert_eq!(mismatch.state, State::Mismatch);
+        assert_eq!(mismatch.observed_hash, Some(expected));
+        let bounded = verify_saved_source(
+            &root,
+            Path::new("raw.bin"),
+            expected,
+            bytes.len() as u64 - 1,
+            deadline(),
+            &|| false,
+        );
+        assert_eq!(bounded.state, State::BudgetExhausted);
+        assert_eq!(bounded.bytes_read, 0);
+        assert!(bounded.observed_hash.is_none());
+        let exact = verify_saved_source(
+            &root,
+            Path::new("raw.bin"),
+            expected,
+            bytes.len() as u64,
+            deadline(),
+            &|| false,
+        );
+        assert_eq!(
+            exact.state,
+            State::BudgetExhausted,
+            "full EOF evidence needs one byte of prospective headroom"
+        );
+        assert_eq!(exact.bytes_read, 0);
+        std::fs::write(root.join("empty.bin"), b"")?;
+        let empty_hash = Sha256Digest::from_bytes(Sha256::digest(b"").into());
+        let empty = verify_saved_source(
+            &root,
+            Path::new("empty.bin"),
+            empty_hash,
+            1,
+            deadline(),
+            &|| false,
+        );
+        assert_eq!(empty.state, State::Matched);
+        assert_eq!(empty.bytes_read, 0);
+        let missing = verify_saved_source(
+            &root,
+            Path::new("missing.bin"),
+            expected,
+            10,
+            deadline(),
+            &|| false,
+        );
+        assert_eq!(missing.state, State::Missing);
+        let expired = verify_saved_source(
+            &root,
+            Path::new("raw.bin"),
+            expected,
+            u64::MAX,
+            Instant::now(),
+            &|| false,
+        );
+        assert_eq!(expired.state, State::BudgetExhausted);
+        assert_eq!(expired.bytes_read, 0);
+        for path in [
+            "../outside.bin",
+            "/outside.bin",
+            "a//b",
+            "a/./b",
+            "a/../b",
+            "raw.bin:stream",
+            "a\\b",
+            "raw.bin/",
+        ] {
+            let result = verify_saved_source(
+                &root,
+                Path::new(path),
+                expected,
+                u64::MAX,
+                deadline(),
+                &|| false,
+            );
+            assert_eq!(result.state, State::OutOfScope, "{path}");
+            assert_eq!(result.bytes_read, 0);
+        }
+        assert_eq!(std::fs::read(root.join("raw.bin"))?, bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn verification_cancellation_stops_between_buffers_without_a_partial_hash() -> Result<()> {
+        use airk_core::{
+            identity::Sha256Digest,
+            verification::{STREAM_BYTES, SourceCheckState as State},
+        };
+        use std::{
+            cell::Cell,
+            time::{Duration, Instant},
+        };
+        let source = tempfile::tempdir()?;
+        let root = source.path().canonicalize()?;
+        std::fs::write(root.join("large.bin"), vec![1; STREAM_BYTES * 3])?;
+        let checks = Cell::new(0);
+        let result = verify_saved_source(
+            &root,
+            Path::new("large.bin"),
+            Sha256Digest::from_bytes([0; 32]),
+            u64::MAX,
+            Instant::now() + Duration::from_secs(30),
+            &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= 3
+            },
+        );
+        assert_eq!(result.state, State::BudgetExhausted);
+        assert_eq!(result.bytes_read, STREAM_BYTES as u64);
+        assert_eq!(result.observed_hash, None);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verification_rejects_links_and_detects_writes_during_a_check() -> Result<()> {
+        use airk_core::{
+            identity::Sha256Digest,
+            verification::{STREAM_BYTES, SourceCheckState as State},
+        };
+        use std::{
+            cell::Cell,
+            time::{Duration, Instant},
+        };
+        let source = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let root = source.path().canonicalize()?;
+        std::fs::write(outside.path().join("secret.bin"), b"outside")?;
+        std::os::unix::fs::symlink(outside.path(), root.join("redirect"))?;
+        let no_link = verify_saved_source(
+            &root,
+            Path::new("redirect/secret.bin"),
+            Sha256Digest::from_bytes([0; 32]),
+            u64::MAX,
+            Instant::now() + Duration::from_secs(30),
+            &|| false,
+        );
+        assert!(!matches!(no_link.state, State::Matched | State::Mismatch));
+        assert_eq!(no_link.bytes_read, 0);
+        std::fs::write(root.join("large.bin"), vec![1; STREAM_BYTES * 3])?;
+        let checks = Cell::new(0);
+        let raced = verify_saved_source(
+            &root,
+            Path::new("large.bin"),
+            Sha256Digest::from_bytes([0; 32]),
+            u64::MAX,
+            Instant::now() + Duration::from_secs(30),
+            &|| {
+                checks.set(checks.get() + 1);
+                if checks.get() == 3 {
+                    std::fs::write(root.join("large.bin"), b"short").unwrap();
+                }
+                false
+            },
+        );
+        assert_eq!(raced.state, State::ChangedDuringCheck);
+        assert!(raced.observed_hash.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn regular_sources_are_bounded_and_ancestors_cannot_redirect_reads() -> Result<()> {
         let source = tempfile::tempdir()?;
         let outside = tempfile::tempdir()?;
@@ -251,6 +1006,26 @@ mod tests {
         assert!(std::fs::rename(root.join("nested"), root.join("replaced")).is_err());
         drop(held);
         std::fs::write(root.join("nested/source.txt"), b"changed")?;
+        use std::os::windows::fs::OpenOptionsExt;
+        let writer = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(root.join("nested/source.txt"))?;
+        let check = verify_saved_source(
+            &root,
+            Path::new("nested/source.txt"),
+            airk_core::identity::Sha256Digest::from_bytes([0; 32]),
+            1024,
+            std::time::Instant::now() + std::time::Duration::from_secs(1),
+            &|| false,
+        );
+        assert_eq!(
+            check.state,
+            airk_core::verification::SourceCheckState::Unreadable
+        );
+        assert_eq!(check.bytes_read, 0);
+        drop(writer);
         Ok(())
     }
 

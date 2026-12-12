@@ -15,14 +15,14 @@ fn selected_policy_preview_is_read_only_and_guarded_configuration_requests_publi
     let source = root.path().join("original.rs");
     let original = b"pub fn original_fixture() -> u32 { 7 }\n";
     fs::write(&source, original)?;
-    let service = common::Service::start(root.path(), state.path(), "default");
+    let service = common::Service::reviewed(root.path(), state.path(), "default");
     service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     common::call(root.path(), state.path(), "default", &["index"])?;
     let before = common::call(
         root.path(),
         state.path(),
         "default",
-        &["settings", "extraction_policy"],
+        &["settings", "project", "extraction_policy"],
     )?;
     let policy = input.path().join("policy.json");
     fs::write(&policy, json!({"version":1,"rules":[{"selector":{"kind":"exact","path":"original.rs"},"case_sensitive":true,"adapter_id":"text"}]}).to_string())?;
@@ -32,6 +32,7 @@ fn selected_policy_preview_is_read_only_and_guarded_configuration_requests_publi
         "default",
         &[
             "settings",
+            "project",
             "extraction_policy",
             "--validate-file",
             policy.to_str().unwrap(),
@@ -43,7 +44,7 @@ fn selected_policy_preview_is_read_only_and_guarded_configuration_requests_publi
             root.path(),
             state.path(),
             "default",
-            &["settings", "extraction_policy"]
+            &["settings", "project", "extraction_policy"]
         )?["digest"],
         before["digest"]
     );
@@ -63,7 +64,7 @@ fn selected_policy_preview_is_read_only_and_guarded_configuration_requests_publi
         root.path(),
         state.path(),
         "default",
-        &["settings", "extraction_policy"],
+        &["settings", "project", "extraction_policy"],
     )?;
     assert_eq!(applied["digest"], preview["digest"]);
     assert_eq!(applied["applied_digest"], preview["digest"]);
@@ -78,14 +79,14 @@ fn invalid_bounded_policy_files_and_foreign_bindings_preserve_configuration() ->
     let state = tempfile::tempdir()?;
     let input = tempfile::tempdir()?;
     fs::write(root.path().join("original.rs"), "fn original() {}\n")?;
-    let service = common::Service::start(root.path(), state.path(), "default");
+    let service = common::Service::reviewed(root.path(), state.path(), "default");
     service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     common::call(root.path(), state.path(), "default", &["index"])?;
     let before = common::call(
         root.path(),
         state.path(),
         "default",
-        &["settings", "extraction_policy"],
+        &["settings", "project", "extraction_policy"],
     )?;
     let policy = input.path().join("policy.json");
     for invalid in [
@@ -98,7 +99,12 @@ fn invalid_bounded_policy_files_and_foreign_bindings_preserve_configuration() ->
         fs::write(&policy, invalid)?;
         assert!(
             !common::command(root.path(), state.path(), "default")
-                .args(["settings", "extraction_policy", "--validate-file"])
+                .args([
+                    "settings",
+                    "project",
+                    "extraction_policy",
+                    "--validate-file"
+                ])
                 .arg(&policy)
                 .output()?
                 .status
@@ -117,7 +123,7 @@ fn invalid_bounded_policy_files_and_foreign_bindings_preserve_configuration() ->
                 root.path(),
                 state.path(),
                 "default",
-                &["settings", "extraction_policy"]
+                &["settings", "project", "extraction_policy"]
             )?["digest"],
             before["digest"]
         );
@@ -141,10 +147,17 @@ fn invalid_bounded_policy_files_and_foreign_bindings_preserve_configuration() ->
             .success()
     );
     let wrong = "ef".repeat(32);
-    let output = common::native_command()
+    let output = common::ctl::Ctl::new()
+        .with_fixture_discovery(service.fixture_discovery())
         .arg("--service-runtime-dir")
         .arg(&service.control)
-        .args(["--service-project", &wrong, "settings", "extraction_policy"])
+        .args([
+            "--service-project",
+            &wrong,
+            "settings",
+            "project",
+            "extraction_policy",
+        ])
         .output()?;
     assert!(!output.status.success());
     assert_eq!(

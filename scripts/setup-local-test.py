@@ -1,25 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Prepare this checkout's Codex connection from one verified local build.
+"""Connect this checkout's Codex project file to the running AIRK service.
 
-Preserve existing collection/storage and tool policies. No agent execution,
-publication, private-state export, or modification of user-level configuration.
+Verify one explicitly approved runtime pair, read the service's endpoint and the
+exact manual entry through the pair's `airk`, smoke-test the loopback HTTP endpoint
+with an explicit per-call read scope and, only with --apply-config, ask
+`airk agents connect` to write the project entry. The entry names the live
+endpoint URL only; configuration edits belong to the airk client's safe writer, never
+to this script. No index, default, enrollment, agent execution, publication,
+private-state export or user-level configuration change.
 """
 import argparse
-import copy
 import hashlib
+import importlib.util
 import json
-import os
+import platform
 from pathlib import Path
-import queue
 import re
 import subprocess
 import sys
-import threading
-import time
-import tomllib
-import uuid
 
 LIMIT = 1_048_576
+FIRST_OPEN_READ_VERSION = (1, 8, 206)
 
 
 def require(condition, message):
@@ -27,8 +28,19 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def local_module(name, filename):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(filename))
+    value = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(value)
+    return value
+
+
+def process_options():
+    return {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
+
+
 def regular(path):
-    """Reject redirected configuration paths and multiply linked files."""
+    """Reject redirected paths and multiply linked files."""
     for item in (path, *path.parents):
         if item.exists() or item.is_symlink():
             info = item.lstat()
@@ -48,402 +60,228 @@ def read_config(path):
     return value
 
 
-def binding(args):
-    require(isinstance(args, list) and len(args) == 7 and args[-1] == 'mcp',
-            'Expected a direct AIRK stdio launch with root, data directory and collection')
-    values = {}
-    for flag, value in zip(args[0:6:2], args[1:6:2]):
-        require(flag in ('--root', '--data-dir', '--collection') and flag not in values
-                and isinstance(value, str) and value, 'Ambiguous AIRK launch arguments')
-        values[flag] = value
-    require(Path(values['--root']).is_absolute() and Path(values['--data-dir']).is_absolute(),
-            'AIRK root and storage must be absolute paths')
-    return values
+def native_json(binary, arguments):
+    """Read-only native metadata: bounded size, fixed failure text."""
+    result = subprocess.run([str(binary), *map(str, arguments)], capture_output=True,
+                            text=True, encoding='utf-8', timeout=120, **process_options())
+    require(result.returncode == 0, 'Verified native command refused')
+    require(len(result.stdout.encode()) <= LIMIT, 'Native command returned an invalid metadata response')
+    return json.loads(result.stdout)
 
 
-def replace_scalar(source, table, key, value):
-    """Edit only simple generated tables; semantic comparison guards the result."""
-    header = re.compile(r'^\[' + re.escape(table) + r'\][ \t]*(?:#[^\r\n]*)?\r?$', re.M)
-    headers = list(header.finditer(source))
-    require(len(headers) <= 1, 'Ambiguous Codex table')
-    newline = '\r\n' if '\r\n' in source else '\n'
-    assignment = f'{key} = {json.dumps(value)}{newline}'
-    if not headers:
-        return source + (newline if source and not source.endswith('\n') else '') + f'[{table}]{newline}' + assignment
-    start = source.find('\n', headers[0].start())
-    if start == -1:
-        return source + newline + assignment
-    start += 1
-    following = re.search(r'^\[', source[start:], re.M)
-    end = start + following.start() if following else len(source)
-    body = source[start:end]
-    pattern = re.compile(r'^([ \t]*' + re.escape(key) + r'[ \t]*=[ \t]*)(?:"(?:[^"\\\r\n]|\\.)*"|\x27[^\x27\r\n]*\x27)([ \t]*(?:#[^\r\n]*)?)(\r?\n|$)', re.M)
-    matches = list(pattern.finditer(body))
-    require(len(matches) <= 1, 'Ambiguous Codex setting')
-    if matches:
-        match = matches[0]
-        body = body[:match.start()] + match[1] + json.dumps(value) + match[2] + match[3] + body[match.end():]
-    else:
-        body = assignment + body
-    return source[:start] + body + source[end:]
-
-
-def prepare_config(before, root, helper, data_dir=None, new_data_dir=None):
-    source = (before or b'').decode('utf-8')
-    parsed = tomllib.loads(source)
-    servers = parsed.get('mcp_servers', {})
-    require(isinstance(servers, dict), 'Invalid MCP server table')
-    candidates = []
-    for name, server in servers.items():
-        if name.startswith('airk-') or name == 'airk':
-            require(isinstance(server, dict), 'Invalid AIRK configuration')
-            scope = binding(server.get('args'))
-            if Path(scope['--root']).resolve() == root:
-                candidates.append((name, server))
-    require(len(candidates) <= 1, 'Multiple AIRK servers target this workspace; resolve duplicates first')
-    expected = copy.deepcopy(parsed)
-    if candidates:
-        name, server = candidates[0]
-        require(re.fullmatch(r'[A-Za-z0-9_-]+', name), 'Unsupported AIRK server name')
-        require('url' not in server and server.get('enabled', True) is True,
-                'AIRK is disabled or uses a different transport; existing policy was preserved')
-        require(Path(server.get('command', '')).name.lower() in ('airk', 'airk.exe'),
-                'Custom AIRK launch wrapper was preserved; configure it manually')
-        scope = binding(server['args'])
-        require(data_dir is None or Path(scope['--data-dir']).resolve() == data_dir.resolve(),
-                'Requested storage differs from the existing collection; storage was preserved')
-        env = server.get('env', {})
-        require(isinstance(env, dict) and all(isinstance(v, str) for v in env.values()), 'Invalid AIRK environment')
-        source = replace_scalar(source, f'mcp_servers.{name}', 'command', str(helper))
-        source = replace_scalar(source, f'mcp_servers.{name}.env', 'AIRK_CLIENT', 'codex')
-        expected['mcp_servers'][name]['command'] = str(helper)
-        expected['mcp_servers'][name].setdefault('env', {})['AIRK_CLIENT'] = 'codex'
-    else:
-        data_dir = data_dir or new_data_dir
-        require(data_dir is not None, 'New configuration requires --data-dir matching the VS Code collection')
-        require(data_dir.is_absolute(), 'New storage directory must be absolute')
-        identity = str(root).lower() if os.name == 'nt' else str(root)
-        collection = 'project-' + hashlib.sha256(identity.encode()).hexdigest()[:24]
-        name = 'airk'
-        require(name not in servers, 'AIRK server name belongs to another root')
-        server = {'command': str(helper), 'args': ['--root', str(root), '--data-dir', str(data_dir),
-                                                  '--collection', collection, 'mcp'],
-                  'env': {'AIRK_CLIENT': 'codex'}}
-        newline = '\r\n' if '\r\n' in source else '\n'
-        source += (newline if source and not source.endswith('\n') else '')
-        source += f'[mcp_servers.{name}]{newline}command = {json.dumps(str(helper))}{newline}'
-        source += f'args = {json.dumps(server["args"])}{newline}[mcp_servers.{name}.env]{newline}AIRK_CLIENT = "codex"{newline}'
-        expected.setdefault('mcp_servers', {})[name] = server
-    require(tomllib.loads(source) == expected,
-            'Unsupported TOML layout; unrelated settings were preserved. Use a standard AIRK table')
-    server = expected['mcp_servers'][name]
-    required = {'status', 'search', 'read_file'}
-    normalize = lambda names: {name.removeprefix('airk_') for name in names}
-    require(not required.intersection(normalize(server.get('disabled_tools', [])))
-            and ('enabled_tools' not in server or required.issubset(normalize(server['enabled_tools']))),
-            'Existing tool policy disables local smoke-test tools; policy was preserved')
-    return source.encode('utf-8'), name, server
-
-
-def write_config(path, before, after):
-    require(read_config(path) == before, 'Configuration changed during setup; nothing was replaced')
-    require(before is None or path.stat().st_mode & 0o200, 'Configuration is read-only; nothing was replaced')
-    path.parent.mkdir(parents=True, exist_ok=True)
-    regular(path)
-    temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
+def native_outcome(binary, arguments):
+    """Keep a native command's complete structured outcome, including uncertainty."""
     try:
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, 'wb') as stream:
-            stream.write(after)
-            stream.flush()
-            os.fsync(stream.fileno())
-        if before is not None:
-            os.chmod(temporary, path.stat().st_mode & 0o777)
-        require(read_config(path) == before, 'Configuration changed during setup; nothing was replaced')
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def process_options():
-    return {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
-
-
-def run_setup_step(label, command, *, timeout, wait_for_writer=False, **options):
-    """Capture diagnostics explicitly: hidden Windows children lack a console."""
-    deadline = time.monotonic() + timeout
-    next_notice = 0
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise RuntimeError(f'{label} timed out after {timeout} seconds waiting for the collection writer. '
-                               'The existing writer was left running; retry setup after it finishes.')
-        try:
-            return run_setup_attempt(label, command, timeout=remaining, **options)
-        except subprocess.CalledProcessError as error:
-            stderr = error.stderr or ''
-            lines = [line.strip() for line in stderr.splitlines()]
-            # This exact native error is raised before the writer lock is acquired
-            # and before indexing mutates the collection. Never retry other failures.
-            busy = ('Error: index writer locked' in lines
-                    and 'lock acquisition failed because the operation would block' in lines)
-            if wait_for_writer and busy:
-                now = time.monotonic()
-                if now >= deadline:
-                    continue
-                if now >= next_notice:
-                    print(f'{label}: another AIRK process is writing this collection; '
-                          f'waiting and retrying ({max(1, round(deadline - now))} seconds remaining)...', flush=True)
-                    next_notice = now + 30
-                time.sleep(min(5, deadline - now))
-                continue
-            details = '\n'.join(value.strip() for value in (error.stdout, error.stderr) if value and value.strip())
-            raise RuntimeError(f'{label} failed (exit {error.returncode}):\n'
-                               f'{details[-16384:] or "The helper returned no diagnostic output."}') from None
-
-
-def run_setup_attempt(label, command, **options):
-    try:
-        return subprocess.run(command, check=True, capture_output=True, text=True,
-                              encoding='utf-8', errors='replace', **options).stdout
+        result = subprocess.run([str(binary), *map(str, arguments)], capture_output=True,
+                                text=True, encoding='utf-8', timeout=125, **process_options())
     except subprocess.TimeoutExpired as error:
-        # TimeoutExpired retains bytes even when text=True.
-        details = error.stderr or error.stdout or b''
-        if isinstance(details, bytes):
-            details = details.decode('utf-8', errors='replace')
-        raise RuntimeError(f'{label} timed out after {error.timeout} seconds.\n{details[-16384:]}') from None
-
-
-def prepare_vectors(server, root):
-    """Honor collection opt-out; install missing assets through native quota checks."""
-    command = [server['command'], *server['args'][:-1]]
-    env = {**os.environ, **server.get('env', {}), 'AIRK_CLIENT': 'cli'}
-    options = dict(cwd=root, env=env, **process_options())
-    status = json.loads(subprocess.check_output(
-        [*command, 'collections', 'vectors', 'show'], text=True, timeout=60, **options))
-    if not status['enabled']:
-        print('Vector search is opted out for this collection; preserving lexical search.', flush=True)
-        return
-    local = Path(binding(server['args'])['--data-dir']) / 'models' / 'local'
-    if local.exists() or local.is_symlink():
-        # Never overwrite custom or incomplete models. Indexing validates all assets.
-        regular(local / 'model.json')
-        require((local / 'model.json').is_file(), 'Existing local model is incomplete; repair it before retrying')
-        return
-    print('Installing the embedded local vector model offline...', flush=True)
-    run_setup_step('Native bundled model installation', [*command, 'collections', 'vectors', 'install-bundled'],
-                   timeout=300, wait_for_writer=True, **options)
-
-
-def smoke(server, version, root):
-    """Check the actual configured launch through MCP, including cited live bytes."""
-    scope = binding(server['args'])
-    env = {**os.environ, **server.get('env', {}), 'AIRK_USAGE_MODE': 'disabled'}
-    child = subprocess.Popen([server['command'], *server['args']], cwd=root, env=env,
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                             **process_options())
-    responses = queue.Queue()
-
-    def receive():
-        try:
-            total = 0
-            while True:
-                line = child.stdout.readline(LIMIT + 1)
-                total += len(line)
-                require(total <= 2 * LIMIT and len(line) <= LIMIT, 'MCP response exceeded budget')
-                require(line, 'MCP helper exited before verification finished')
-                responses.put(json.loads(line))
-        except Exception as error:
-            responses.put(error)
-
-    reader = threading.Thread(target=receive, daemon=True)
-    reader.start()
-    deadline = time.monotonic() + 45
-
-    def send(message):
-        child.stdin.write(json.dumps(message).encode() + b'\n')
-        child.stdin.flush()
-
-    def request(number, method, params):
-        send({'jsonrpc': '2.0', 'id': number, 'method': method, 'params': params})
-        while True:
-            remaining = deadline - time.monotonic()
-            require(remaining > 0, 'MCP verification timed out')
-            result = responses.get(timeout=remaining)
-            if isinstance(result, Exception):
-                raise result
-            if result.get('id') == number:
-                require('error' not in result, f'MCP {method} failed')
-                return result['result']
-
-    def call(number, name, arguments):
-        name = name.removeprefix('airk_') if name.removeprefix('airk_') in names else name
-        result = request(number, 'tools/call', {'name': name, 'arguments': arguments})
-        require(not result.get('isError'), f'MCP {name} failed; check helper/index compatibility')
-        return json.loads(result['content'][0]['text'])
-
+        def partial(value):
+            raw = value if isinstance(value, bytes) else (value or '').encode('utf-8')
+            return {'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+        return {'exit_code': None, 'transport_outcome': 'uncertain', 'timeout_seconds': error.timeout,
+                'partial_stdout': partial(error.stdout), 'partial_stderr': partial(error.stderr)}
+    raw = result.stdout if result.returncode == 0 else result.stderr
     try:
-        init = request(1, 'initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
-                                        'clientInfo': {'name': 'airk-local-build-check', 'version': '1'}})
-        require(init.get('serverInfo', {}).get('version') == version, 'MCP helper version differs from the installed candidate')
-        send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
-        names = {tool['name'] for tool in request(2, 'tools/list', {})['tools']}
-        require({'status', 'search', 'read_file'} <= {name.removeprefix('airk_') for name in names}, 'Required MCP tools are missing')
-        status = call(3, 'airk_status', {})
-        require(status.get('index_state') == 'available' and status.get('collection') == scope['--collection']
-                and type(status.get('files')) is int and status['files'] > 0,
-                'MCP did not provide the expected publication snapshot; refresh status before verifying indexed evidence')
-        token = status['publication']['token']
+        if len(raw.encode()) > LIMIT:
+            raise ValueError('invalid native response')
+        value = json.loads(raw)
+        if not isinstance(value, dict):
+            raise ValueError('invalid native response')
+    except ValueError:
+        # A completed process with unreadable output does not prove whether its
+        # admitted edit committed. Keep a typed transport outcome; never retry.
+        return {'exit_code': result.returncode, 'transport_outcome': 'uncertain',
+                'response_failure': 'invalid_native_response', 'response_bytes': len(raw.encode()),
+                'response_sha256': hashlib.sha256(raw.encode()).hexdigest()}
+    return {'exit_code': result.returncode, 'result': value}
+
+
+def verify_runtime(runtime, approved):
+    """Verify the approved inventory and return the matched pair's identities.
+
+    Every listed file must match its sealed digest and no unlisted file may
+    exist. Only a current schema-4 airksvc/airk pair for this host is accepted.
+    """
+    runtime = runtime.resolve(strict=True)
+    require(re.fullmatch(r'[a-f0-9]{64}', approved or '') is not None, 'Explicit approved runtime SHA-256 required')
+    raw = read_config(runtime / 'airk-install.json')
+    require(raw is not None and hashlib.sha256(raw).hexdigest() == approved, 'Runtime inventory approval differs')
+    manifest = json.loads(raw)
+    require(manifest.get('schema') == 2 and isinstance(manifest.get('files'), dict)
+            and 1 <= len(manifest['files']) <= 2048, 'Invalid runtime inventory')
+    for name, expected in manifest['files'].items():
+        require(isinstance(name, str) and name and '\\' not in name and ':' not in name
+                and all(part not in ('', '.', '..') for part in name.split('/'))
+                and not name.startswith('/') and re.fullmatch(r'[a-f0-9]{64}', expected or ''), 'Unsafe runtime inventory')
+        item = runtime / name
+        regular(item)
+        require(item.is_file() and item.resolve().is_relative_to(runtime), 'Runtime payload path differs')
+        with item.open('rb') as stream:
+            require(hashlib.file_digest(stream, 'sha256').hexdigest() == expected, 'Runtime payload seal differs')
+    actual = {item.relative_to(runtime).as_posix() for item in runtime.rglob('*') if item.is_file()}
+    require(actual == set(manifest['files']) | {'airk-install.json'}, 'Unlisted runtime files preserved; approval refused')
+    pair = json.loads(read_config(runtime / 'airk-runtime.json'))
+    require(pair.get('schema') == 4, 'A current matched airksvc/airk runtime pair is required')
+    clients = local_module('local_setup_pair_contract', 'check-service-clients.py')
+    require(clients.classify_runtime(runtime)['topology'] == 'split_pair', 'Invalid matched runtime pair')
+    require(pair['version'] == manifest['version'] and pair['os'] == manifest['os']
+            and pair['arch'] == manifest['arch'], 'Runtime metadata identity differs')
+    require(re.fullmatch(r'\d+\.\d+\.\d+', pair['version']) is not None
+            and tuple(map(int, pair['version'].split('.'))) >= FIRST_OPEN_READ_VERSION,
+            'Setup requires a current matched airksvc/airk pair')
+    host_os = {'win32': 'windows', 'darwin': 'macos', 'linux': 'linux'}.get(sys.platform)
+    host_arch = {'amd64': 'x86_64', 'x86_64': 'x86_64', 'arm64': 'aarch64', 'aarch64': 'aarch64'}.get(platform.machine().lower())
+    require(pair['os'] == host_os and pair['arch'] == host_arch, 'Selected runtime does not match this client host')
+    suffix = '.exe' if pair['os'] == 'windows' else ''
+    prefix = 'AIRK.app/Contents/MacOS/' if pair['os'] == 'macos' else ''
+    require(manifest['files'].get(prefix + 'airksvc' + suffix) == pair['airk_sha256'], 'Main executable identity differs')
+    require(manifest['files'].get(prefix + 'airk' + suffix) == pair['airkctl_sha256'], 'Matched airk executable identity differs')
+    forbidden = {'airk-embed' + suffix, 'airk-launcher' + suffix, 'airk-service' + suffix, 'airk-index' + suffix,
+                 'airk-source' + suffix}
+    require(not any(Path(name).name in forbidden or Path(name).suffix in {'.dll', '.so', '.dylib'} for name in manifest['files']), 'Payload contains an obsolete runtime role')
+    return {'cli': runtime / (prefix + 'airk' + suffix), 'cli_sha256': pair['airkctl_sha256'],
+            'version': pair['version'], 'main_sha256': pair['airk_sha256']}
+
+
+def http_smoke(connection, control, version, root, collection=None, *, scope=None):
+    """Generic real loopback HTTP/MCP verification; this does not execute the Codex client."""
+    http = local_module('local_setup_http', 'http_fixture.py')
+    client = http.McpClient(connection, control, 125, scope=scope)
+    sequence = 0
+    def request(method, params):
+        nonlocal sequence
+        sequence += 1
+        client.send({'jsonrpc': '2.0', 'id': sequence, 'method': method, 'params': params})
+        reply = client.receive(sequence)
+        require('error' not in reply, 'HTTP MCP protocol refused verification')
+        return reply['result']
+    def call(name, arguments):
+        result = request('tools/call', {'name': name, 'arguments': arguments})
+        require(result.get('isError') is not True, 'HTTP evidence read refused; index/scope remains unchanged')
+        text = next((block['text'] for block in result.get('content', []) if block.get('type') == 'text'), None)
+        require(isinstance(text, str), 'Missing complete HTTP evidence result')
+        return json.loads(text)
+    try:
+        initialized = request('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
+                                             'clientInfo': {'name': 'airk-local-build-check', 'version': '1'}})
+        require(initialized.get('serverInfo', {}).get('version') == version, 'HTTP service version differs from the selected build')
+        client.send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
+        tools = request('tools/list', {})['tools']
+        require({'status', 'search', 'read_file'} <= {tool['name'] for tool in tools}, 'Required HTTP tools missing')
+        status = call('status', {'response_mode': 'full'})
+        require(status.get('index_state') == 'available' and status.get('files', 0) > 0
+                and (collection is None or status.get('collection') == collection), 'Expected saved publication unavailable')
         source = (root / 'README.md').read_bytes()
-        end_line = min(8, len(source.splitlines()))
-        require(end_line > 0, 'README is empty; no source evidence to verify')
-        result = call(4, 'airk_read_file', {'path': 'README.md', 'start_line': 1, 'end_line': end_line,
-                                         'revision': token, 'max_bytes': 4096})
-        hits = result.get('hits', [])
         digest = hashlib.sha256(source).hexdigest()
-        require(hits and all(hit['citation']['path'] == 'README.md'
-                            and hit['citation']['content_hash'] == digest for hit in hits),
-                'MCP README evidence does not match the current source; index and retry')
-        words = re.findall(r'[A-Za-z]{5,}', hits[0]['text'])
-        require(words, 'README has no suitable smoke-test search term')
-        found = call(5, 'airk_search', {'mode': 'lexical', 'query': words[0], 'path_prefix': 'README.md',
-                                      'limit': 1, 'max_bytes': 2048})
-        require(found.get('collection') == scope['--collection'] and any(
-                    hit.get('citation', {}).get('path') == 'README.md'
-                    and hit['citation'].get('content_hash') == digest for hit in found.get('hits', [])),
-                'MCP lexical retrieval did not return the known README term')
-        enabled = status.get('vectors_enabled')
-        require(isinstance(enabled, bool), 'MCP helper did not report the vector policy')
-        if enabled:
-            require(status.get('local_model_ready') and status.get('indexed_vectors', 0) > 0
-                    and 'diskann' in status.get('vector_backend', '').lower(),
-                    'Vector search is enabled but the model/DiskANN index is not ready; rerun setup without --skip-index')
-        for number, mode in ((6, None), (7, 'vector')):
-            if mode == 'vector' and not enabled:
-                continue
-            arguments = {'query': hits[0]['text'][:512] if enabled else words[0],
-                         'path_prefix': 'README.md', 'limit': 1, 'max_bytes': 4096}
-            if mode:
-                arguments['mode'] = mode
-            found = call(number, 'airk_search', arguments)
-            require(found.get('publication', {}).get('token') == token and any(
-                hit.get('citation', {}).get('path') == 'README.md'
-                and hit['citation'].get('content_hash') == digest for hit in found.get('hits', [])),
-                f'MCP {mode or "default"} retrieval did not return revision-matched README evidence')
-        return {'helper_version': version, 'collection': scope['--collection'], 'generation': status['generation'],
-                'tool_count': len(names), 'status': 'passed', 'read': 'passed', 'search': 'passed',
-                'default_search': 'passed', 'vector_search': 'passed' if enabled else 'opted_out',
-                'indexed_vectors': status.get('indexed_vectors', 0),
-                'agent_session': 'restart_required', 'probe_recording': 'disabled'}
+        end = min(8, len(source.splitlines()))
+        require(end > 0, 'README evidence is empty')
+        read = call('read_file', {'path': 'README.md', 'start_line': 1, 'end_line': end,
+                                 'revision': status['publication']['token'], 'max_bytes': 4096,
+                                 'verification': 'require', 'response_mode': 'full'})
+        require(read.get('hits') and all(hit['citation']['path'] == 'README.md'
+                and hit['citation']['content_hash'] == digest for hit in read['hits']), 'HTTP README differs from saved local evidence')
+        words = re.findall(r'[A-Za-z]{5,}', read['hits'][0]['text'])
+        require(words, 'README evidence has no suitable lexical term')
+        search = call('search', {'query': words[0], 'mode': 'lexical', 'path_prefix': 'README.md',
+                                 'limit': 1, 'max_bytes': 2048, 'verification': 'require', 'response_mode': 'full'})
+        require(any(hit.get('citation', {}).get('path') == 'README.md' and hit['citation'].get('content_hash') == digest
+                    for hit in search.get('hits', [])), 'HTTP search did not retain the verified source identity')
+        require((root / 'README.md').read_bytes() == source, 'Source changed during HTTP verification')
+        return {'transport': 'http', 'service_version': version, 'collection': status.get('collection'),
+                'publication': status['publication'], 'tool_count': len(tools), 'status': 'passed',
+                'tool_catalog': tools,
+                'read': 'passed', 'search': 'passed', 'source_sha256': digest,
+                'codex_client_execution': 'not_run', 'codex_environment': 'not_configured_by_probe'}
     finally:
-        child.stdin.close()
-        try:
-            child.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            child.terminate()
-            child.wait(timeout=5)
-        reader.join(timeout=1)
-        child.stdout.close()
+        client.close()
 
+def setup(runtime, approved, control, root, *, scope, apply_config=False, report=None):
+    """Connect this checkout's Codex project file through `airk agents connect`.
 
-def setup(build_record, root, data_dir=None, skip_index=False, new_data_dir=None):
-    root = root.resolve()
-    run = build_record.resolve()
-    require(run.is_relative_to(root / 'artifacts' / 'local'), 'Build record must be inside artifacts/local')
-    (run / 'local-agent-setup.json').unlink(missing_ok=True)
-    build = json.loads((run / 'result.json').read_bytes())
-    installed = json.loads((run / 'local-install.json').read_bytes())
-    native = json.loads((run / 'native' / 'publish' / 'manifest.json').read_bytes())
-    helper = run / 'native' / 'stage' / 'airk.exe'
-    regular(helper)
-    version = native['version']
-    require(build['schema'] == 'airk-local-build/1' and installed['schema'] == 'airk-local-install/1'
-            and native['schema'] == 'airk-native-candidate/1' and native['target'] == 'x86_64-pc-windows-msvc'
-            and installed['version'] == version and installed['vsix'] == build['vsix'], 'Local build/install identity differs')
-    require(hashlib.sha256(helper.read_bytes()).hexdigest() == native['payload']['airk.exe'], 'Candidate helper digest differs')
-    require(subprocess.check_output([str(helper), '--version'], text=True, **process_options()).strip() == f'airk {version}',
-            'Candidate helper version differs')
+    Explicit index/set scope or the existing workspace default is required; this
+    creates no index, default or credential, and Python never edits configuration.
+    """
+    root = root.resolve(strict=True)
+    require(control.is_absolute(), 'Explicit absolute control directory required')
+    control = control.resolve(strict=True)
+    if report is not None:
+        report = report.resolve()
+        require(report.is_relative_to(root / 'artifacts' / 'local'), 'Setup evidence must remain under checkout artifacts/local')
+        regular(report)
+        require(not report.exists(), 'Setup report already exists; nothing changed')
+    require(root != Path.home().resolve(), 'User-level Codex configuration must not be modified')
+    http = local_module('local_setup_open_http', 'http_fixture.py')
+    scope = http.scope_value(**scope)
+    require(scope, 'Explicit index, index-set, or existing workspace-default scope required')
+    identity = verify_runtime(runtime, approved)
+    cli = identity['cli']
+    with cli.open('rb') as stream:
+        require(hashlib.file_digest(stream, 'sha256').hexdigest() == identity['cli_sha256'], 'Matched airk identity differs')
+    version = identity['version']
+    prefix = ['--output', 'json', '--service-runtime-dir', control]
+    endpoint_view = native_json(cli, [*prefix, 'agents', 'endpoint'])
+    endpoint = {key: value for key, value in endpoint_view.items() if key != 'manual'}
+    require(endpoint == http.read_endpoint(control) and endpoint['executable_sha256'] == identity['main_sha256'],
+            'Native endpoint differs from the approved running image or persisted endpoint')
+    manual = native_json(cli, [*prefix, 'agents', 'manual', '--client', 'codex', '--project-folder', root])
+    require(manual.get('client') == 'codex' and manual.get('scope') == 'project'
+            and manual.get('format') == 'toml' and Path(manual.get('file', '')) == root / '.codex' / 'config.toml'
+            and isinstance(manual.get('text'), str), 'Native manual entry target differs')
     config = root / '.codex' / 'config.toml'
     before = read_config(config)
-    after, name, server = prepare_config(before, root, helper, data_dir, new_data_dir)
-    index_measurements = None
-    if not skip_index:
-        prepare_vectors(server, root)
-        print('Indexing the existing workspace collection with the verified candidate...', flush=True)
-        index_started = time.monotonic()
-        index_report = json.loads(run_setup_step('Workspace indexing', [server['command'], *server['args'][:-1], 'index'], cwd=root,
-                       env={**os.environ, **server.get('env', {}), 'AIRK_CLIENT': 'cli'},
-                       timeout=3600, wait_for_writer=True, **process_options()))
-        index_measurements = indexing_measurements(index_report, time.monotonic() - index_started)
-    smoke(server, version, root)
-    if before != after:
-        write_config(config, before, after)
-    saved = tomllib.loads(read_config(config).decode())['mcp_servers'][name]
-    require(saved == server, 'Saved AIRK configuration differs from the tested launch')
-    result = smoke(saved, version, root)
-    require(read_config(config) == after, 'Configuration changed during verification; no success receipt was written')
-    receipt = {'schema': 'airk-local-agent-setup/1', 'client': 'codex', 'config': str(config),
-               'helper': str(helper), 'indexed': not skip_index, 'verification': result}
-    if index_measurements is not None:
-        receipt['index_measurements'] = index_measurements
-    (run / 'local-agent-setup.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
-    print(f'Codex configured and MCP retrieval verified: AIRK {version}, collection {result["collection"]}.')
-    print('Restart existing Codex sessions to load the updated configuration. Keep this build directory while it is configured.')
+    verification = http_smoke(endpoint, control, version, root, scope=scope)
+    require(read_config(config) == before, 'Configuration changed during verification; no edit requested')
+    outcome = None
+    status = 'manual_configuration_ready'
+    if apply_config:
+        outcome = native_outcome(cli, [*prefix, 'agents', 'connect', '--client', 'codex', '--project-folder', root])
+        if outcome.get('transport_outcome') == 'uncertain':
+            status = 'configuration_outcome_unknown'
+        elif outcome['exit_code'] == 0:
+            status = 'configuration_saved'
+        else:
+            reason = (outcome['result'].get('native') or {}).get('reason')
+            status = {'automatic_policy': 'manual_configuration_required',
+                      'conflict_retained': 'configuration_conflict_retained',
+                      'outcome_unknown': 'configuration_outcome_unknown'}.get(reason, 'native_setup_failed')
+    receipt = {'schema': 'airk-local-agent-setup/3', 'client': 'codex', 'config': str(config),
+               'selected_runtime_sha256': approved, 'endpoint': endpoint, 'read_scope': scope,
+               'manual': manual, 'native_edit': outcome, 'status': status, 'indexed': False,
+               'configuration_preimage_sha256': hashlib.sha256(before or b'').hexdigest(),
+               'client_environment_loaded': False, 'verification': verification,
+               'limitations': ['The actual Codex client was not executed.',
+                               'Manual text uses the current port; regenerate after a service port change.',
+                               'Other client configurations are neither inspected nor changed.']}
+    if report is not None:
+        report.parent.mkdir(parents=True, exist_ok=True)
+        with report.open('x', encoding='utf-8') as destination:
+            destination.write(json.dumps(receipt, indent=2) + '\n')
     return receipt
-
-
-def indexing_measurements(report, elapsed_seconds):
-    """Only aggregate counters/timings, never source paths or skipped-file diagnostics."""
-    fields = ('generation', 'indexed', 'reused', 'removed', 'source_bytes', 'scan_extract_us', 'publish_us',
-              'extraction_workers_requested',
-              'extraction_worker_limit',
-              'extraction_workers_spawned',
-              'extraction_parallel_jobs',
-              'extraction_serial_jobs',
-              'extraction_work_us',
-              'extraction_wait_us',
-              'extraction_source_peak_bytes',
-              'extraction_coordinator_source_peak_bytes',
-              'extraction_result_bound_bytes',
-              'embedding_cache_hits', 'embedding_cache_misses', 'embedding_inferences', 'embedding_no_vector',
-              'embedding_inputs', 'embedding_blank_inputs', 'embedding_duplicate_inputs', 'embedding_actual_forwards',
-              'embedding_tokenized_inputs', 'embedding_input_tokens', 'embedding_embedded_tokens',
-              'embedding_padding_tokens', 'embedding_truncated_inputs', 'embedding_plan_compilations',
-              'embedding_plan_compile_us', 'embedding_plan_cache_peak_bytes',
-              'vector_eligible_artifacts', 'vector_excluded_artifacts', 'vector_reused_inputs', 'vector_graph_nodes',
-              'vector_registry_rows', 'vector_registry_bytes',
-              'embedding_cache_file_opens',
-              'embedding_cache_read_bytes',
-              'embedding_cache_written_bytes',
-              'embedding_cache_record_verification_bytes',
-              'embedding_cache_index_verification_bytes',
-              'embedding_cache_full_pack_verification_bytes',
-              'embedding_cache_syncs',
-              'embedding_cache_index_hits',
-              'embedding_cache_index_peak_bytes',
-              'embedding_cache_packs_written',
-              'embedding_cache_packs_reused',
-              'embedding_cache_compacted_records',
-              'embedding_cache_finalize_us',
-              'vector_units', 'vector_body_bytes', 'vector_planning_us',
-              'embedding_model_load_us', 'embedding_cache_lookup_us', 'embedding_cache_store_us',
-              'embedding_inference_us', 'vector_graph_insert_us', 'embedding_workers', 'embedding_batches')
-    measured = {name: report[name] for name in fields if name in report}
-    require(all(type(value) is int and value >= 0 for value in measured.values()), 'Invalid indexing measurement')
-    return {'wall_ms': round(elapsed_seconds * 1000, 3), **measured}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--build-record', type=Path, required=True)
+    parser.add_argument('--runtime-dir', type=Path, required=True, help='Explicit verified runtime distribution (current matched airksvc/airk pair)')
+    parser.add_argument('--approved-sha256', required=True, help='Externally approved exact airk-install.json SHA-256')
+    parser.add_argument('--control-dir', type=Path, required=True, help='Existing control directory of the running service')
+    parser.add_argument('--index', action='append', dest='index_ids', help='Exact Index id/name; repeat for a union')
+    parser.add_argument('--index-set', action='append', dest='index_set_ids', help='Exact Index set id/name')
+    parser.add_argument('--workspace-default', action='store_true', help='Use the root folder existing default instead of named indexes/sets; creates no default')
+    parser.add_argument('--apply-config', action='store_true', help='Run airk agents connect for the project Codex file; otherwise print the manual entry without editing')
+    parser.add_argument('--report', type=Path, help='Optional new evidence file under checkout artifacts/local')
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument('--data-dir', type=Path, help='Required for first setup; must match existing storage when provided')
-    parser.add_argument('--new-data-dir', type=Path, help='Fallback storage for first setup only; existing bindings win')
-    parser.add_argument('--skip-index', action='store_true', help='Verify an already current index; stale evidence fails')
     args = parser.parse_args()
     try:
-        setup(args.build_record, args.root, args.data_dir, args.skip_index, args.new_data_dir)
-    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        require(not args.workspace_default or not (args.index_ids or args.index_set_ids),
+                'Choose named indexes/sets or the existing workspace default')
+        read_scope = ({'workspace': str(args.root.resolve())} if args.workspace_default else
+                      {key: value for key, value in (('index_ids', args.index_ids), ('index_set_ids', args.index_set_ids)) if value})
+        receipt = setup(args.runtime_dir, args.approved_sha256, args.control_dir, args.root,
+                        scope=read_scope, apply_config=args.apply_config, report=args.report)
+        print(json.dumps(receipt, indent=2))
+        if receipt['status'] not in ('manual_configuration_ready', 'configuration_saved'):
+            parser.exit(1, 'Native setup did not save configuration; use the retained typed outcome and manual entry.\n')
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
         parser.exit(1, f'Local agent setup failed: {error}\n')
 
 

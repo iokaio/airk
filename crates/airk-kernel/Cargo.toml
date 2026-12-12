@@ -13,6 +13,8 @@ publish.workspace = true
 default = ["local-inference"]
 local-inference = ["airk-retrieval/local-inference", "dep:tokenizers"]
 
+test-support = ["airk-retrieval/test-support", "airk-store/test-support"]
+
 [dependencies]
 airk-core.workspace = true
 airk-ingest.workspace = true
@@ -31,9 +33,10 @@ tempfile.workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_SystemInformation"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_SystemInformation"] }
 
 [dev-dependencies]
+airk-ipc = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
 tempfile.workspace = true
 scip.workspace = true

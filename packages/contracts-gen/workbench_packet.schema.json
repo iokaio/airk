@@ -1,0 +1,332 @@
+{
+  "$defs": {
+    "BlockReason": {
+      "enum": [
+        "stale_preview",
+        "invalid_draft",
+        "oversized_pins",
+        "request_too_large"
+      ],
+      "type": "string"
+    },
+    "HistoryEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/HistoryRole"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "text"
+      ],
+      "type": "object"
+    },
+    "HistoryRole": {
+      "enum": [
+        "user",
+        "assistant"
+      ],
+      "type": "string"
+    },
+    "Incarnation": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "Omission": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "reason": {
+          "$ref": "#/$defs/OmissionReason"
+        },
+        "secret_rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "item_id",
+        "reason",
+        "secret_rule"
+      ],
+      "type": "object"
+    },
+    "OmissionReason": {
+      "enum": [
+        "user_removed",
+        "secret_redaction",
+        "budget"
+      ],
+      "type": "string"
+    },
+    "PacketReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "attachment_budget_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "attachment_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "context_enabled": {
+          "type": "boolean"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "draft_revision": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "included_item_ids": {
+          "items": {
+            "$ref": "#/$defs/Incarnation"
+          },
+          "type": "array"
+        },
+        "omissions": {
+          "items": {
+            "$ref": "#/$defs/Omission"
+          },
+          "type": "array"
+        },
+        "packet_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "packet_sha256": {
+          "$ref": "#/$defs/Sha256Digest"
+        }
+      },
+      "required": [
+        "packet_id",
+        "draft_revision",
+        "destination",
+        "packet_sha256",
+        "attachment_bytes",
+        "attachment_budget_bytes",
+        "context_enabled",
+        "included_item_ids",
+        "omissions"
+      ],
+      "type": "object"
+    },
+    "RequestSchema": {
+      "enum": [
+        "airk.workbench.turn-request/1"
+      ],
+      "type": "string"
+    },
+    "ResultSchema": {
+      "enum": [
+        "airk.workbench.turn-result/1"
+      ],
+      "type": "string"
+    },
+    "SecretRule": {
+      "enum": [
+        "sensitive_path",
+        "private_key_marker",
+        "credential_key",
+        "credential_prefix"
+      ],
+      "type": "string"
+    },
+    "Sha256Digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "TurnOutcome": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "receipt": {
+              "$ref": "#/$defs/PacketReceipt"
+            },
+            "request": {
+              "$ref": "#/$defs/TurnRequest"
+            },
+            "status": {
+              "const": "ready",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "request",
+            "receipt"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "attachment_budget_bytes": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "omissions": {
+              "items": {
+                "$ref": "#/$defs/Omission"
+              },
+              "type": "array"
+            },
+            "pin_ids": {
+              "items": {
+                "$ref": "#/$defs/Incarnation"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "$ref": "#/$defs/BlockReason"
+            },
+            "required_bytes": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "status": {
+              "const": "blocked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "reason",
+            "pin_ids",
+            "required_bytes",
+            "attachment_budget_bytes",
+            "omissions"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TurnRequest": {
+      "additionalProperties": false,
+      "description": "This exact value is supplied to the private host. The digest is over the\nattachment bytes only. Click reconciliation compares the entire request.",
+      "properties": {
+        "attachment_budget_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "attachment_utf8": {
+          "type": "string"
+        },
+        "context_enabled": {
+          "type": "boolean"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/$defs/HistoryEntry"
+          },
+          "type": "array"
+        },
+        "packet_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "packet_sha256": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "read_scope_id": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "schema": {
+          "$ref": "#/$defs/RequestSchema"
+        },
+        "skill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VisibleSkill"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schema",
+        "packet_id",
+        "read_scope_id",
+        "destination",
+        "prompt",
+        "history",
+        "skill",
+        "context_enabled",
+        "attachment_budget_bytes",
+        "attachment_utf8",
+        "packet_sha256"
+      ],
+      "type": "object"
+    },
+    "TurnResult": {
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/TurnOutcome"
+        },
+        "schema": {
+          "$ref": "#/$defs/ResultSchema"
+        }
+      },
+      "required": [
+        "schema",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "VisibleSkill": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "roots": [
+    "TurnRequest",
+    "TurnResult"
+  ],
+  "title": "AIRK Workbench turn packet",
+  "workbench_packet_contract": 1
+}

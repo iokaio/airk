@@ -4,7 +4,7 @@ mod common;
 use airk_core::service::{ControlMethod, ControlResponse, JobKind};
 use anyhow::{Context, Result, ensure};
 use common::read_retry::{self, ReadRetry};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     fs,
     time::{Duration, Instant},
@@ -12,6 +12,224 @@ use std::{
 
 fn envelope(hint: Value) -> Value {
     json!({"isError":true,"content":[{"type":"text","text":hint.to_string()}]})
+}
+
+fn single_required_retry(hint: Value) -> Value {
+    let index = format!("idx_{}", "01".repeat(16));
+    let mut value = json!({"schema":"airk.combined-read/1",
+        "selection":{"project_ids":[format!("prj_{}","02".repeat(16))],"index_ids":[index],
+            "selection":{"owner":"window","scope_identity":"03".repeat(32),"catalog_revision":7},
+            "member_availability":"require","identity":"04".repeat(32)},
+        "publication_vector":{"authority":"05".repeat(32),"observed_from_unix_ms":1,"observed_to_unix_ms":2,
+            "members":[{"index_id":index,"publication":null}]},
+        "members":[{"index_id":index,"is_error":true,"outcome":"failed",
+            "allocation":{"index_id":index,"limit":1,"max_bytes":4096,"deadline_ms":2000,
+                "verification_max_sources":1,"verification_max_bytes":4096,"verification_deadline_ms":2000},
+            "result":hint}],"ranking":[],"partial":true,"truncated":false,
+        "error":{"code":"member_unavailable","retryable":false,"failed_members":[index]}});
+    value["read_retry"] = serde_json::to_value(
+        airk_core::combined_reads::read_retry::proposed_retry(&value).expect("safe fixture hint"),
+    )
+    .unwrap();
+    value
+}
+
+/// A window selection and the grant observation its reads report.
+fn original_window_selection() -> (
+    airk_core::service::WindowScopeSelection,
+    airk_core::scoped_reads::ScopeSelectionObservation,
+) {
+    (
+        serde_json::from_value(json!({"namespace":"02".repeat(16),"expected_catalog_revision":7,
+            "index_ids":[format!("idx_{}","04".repeat(16))],"project_ids":[format!("prj_{}","05".repeat(16))]}))
+        .unwrap(),
+        serde_json::from_value(
+            json!({"owner":"window","scope_identity":"06".repeat(32),"catalog_revision":7}),
+        )
+        .unwrap(),
+    )
+}
+fn selection_setup_hint(
+    expected: &airk_core::service::WindowScopeSelection,
+    source: &airk_core::scoped_reads::ScopeSelectionObservation,
+) -> Value {
+    json!({"error":{"code":"scoped_status_prepare_timeout","query_submitted":false,"retryable":true,
+        "fresh_brokerage_required":true,"retry_after_ms":1},"requested_scope":{"confirmed":false,
+        "selection":{"window_scope_selection":expected,"scope_identity":source.scope_identity}}})
+}
+fn scoped_setup_envelope(body: Value) -> Value {
+    let mut result = envelope(body.clone());
+    result["structuredContent"] = body;
+    result
+}
+
+#[test]
+fn combined_replay_requires_exact_outer_single_member_metadata_and_keeps_the_failure() {
+    let hint = json!({"status":"retry","code":"selection_busy","retryable":true,
+        "action":"repeat_same_request","retry_after_ms":25});
+    let combined = single_required_retry(hint.clone());
+    assert!(read_retry::classify(&envelope(combined.clone())).is_some());
+    let mut framed = envelope(combined.clone());
+    framed["structuredContent"] = combined.clone();
+    assert!(read_retry::classify(&framed).is_some());
+    framed["structuredContent"]["selection"]["identity"] = json!("09".repeat(32));
+    assert!(
+        read_retry::classify(&framed).is_none(),
+        "contradictory outer representations cannot authorize combined replay"
+    );
+    let mut leaf = envelope(hint.clone());
+    leaf["structuredContent"] = json!({"status":"complete"});
+    assert!(
+        read_retry::classify(&leaf).is_none(),
+        "the same representation check applies to standalone retry hints"
+    );
+    assert_eq!(combined["members"][0]["result"], hint);
+    let mut forged_legacy_fallback = combined.clone();
+    forged_legacy_fallback["read_retry"]["selection_identity"] = json!("09".repeat(32));
+    for (key, value) in hint.as_object().unwrap() {
+        forged_legacy_fallback[key] = value.clone();
+    }
+    assert!(
+        read_retry::classify(&envelope(forged_legacy_fallback)).is_none(),
+        "an invalid composite cannot fall through to unrelated standalone retry fields"
+    );
+    for (pointer, replacement) in [
+        ("/selection/member_availability", json!("report")),
+        ("/read_retry/selection_identity", json!("09".repeat(32))),
+        ("/members/0/result/retry_after_ms", json!(0)),
+        ("/members/0/result/action", json!("review_required")),
+    ] {
+        let mut invalid = combined.clone();
+        *invalid.pointer_mut(pointer).unwrap() = replacement;
+        assert!(
+            read_retry::classify(&envelope(invalid)).is_none(),
+            "{pointer}"
+        );
+    }
+    let mut undeclared = combined.clone();
+    undeclared.as_object_mut().unwrap().remove("read_retry");
+    assert!(read_retry::classify(&envelope(undeclared)).is_none());
+    for (field, value) in [
+        ("future_detail", json!({"preserved":true})),
+        ("index_state", json!("available")),
+        ("chunks", json!(1)),
+        ("symbols", json!([])),
+    ] {
+        let mut mixed = combined.clone();
+        mixed["members"][0]["result"][field] = value;
+        assert!(read_retry::classify(&envelope(mixed)).is_none(), "{field}");
+    }
+    let mut multiple = combined.clone();
+    multiple["members"]
+        .as_array_mut()
+        .unwrap()
+        .push(combined["members"][0].clone());
+    assert!(read_retry::classify(&envelope(multiple)).is_none());
+}
+
+fn readiness_pair() -> Result<(Value, Value)> {
+    use airk_core::{identity::Sha256Digest, verification::*};
+    let mut available = json!({
+        "request_id":"one", "items":["x".repeat(4096)],
+        "discovery_readiness":{"version":1,"state":"ready","epoch":"00".repeat(16),
+            "processed_artifacts":2,"committed_artifacts":2,"total_artifacts":2,"failure":null},
+        "semantic_readiness":{"version":1,"state":"disabled","default_search_policy":"partial_hybrid",
+            "selected_artifacts":0,"completed_artifacts":0,"selected_units":null,"completed_units":0,
+            "first_ready_unix_ms":null,"fully_ready_unix_ms":null,
+            "selection_digest":airk_core::vector_selection::VectorSelectionPolicy::default().digest()?,
+            "pipeline_digest":null,"failure":null}
+    });
+    let mut unavailable = available.clone();
+    let fields = unavailable.as_object_mut().unwrap();
+    fields.remove("discovery_readiness");
+    fields.remove("semantic_readiness");
+    fields.insert(
+        "discovery_observation".into(),
+        json!("unavailable_after_read"),
+    );
+    fields.insert("request_id".into(), json!("two"));
+    for value in [&mut available, &mut unavailable] {
+        let mut limits: VerificationLimits =
+            VerificationControls::default().resolve()?.unwrap().into();
+        limits.receipt_bytes_budget = receipt_budget_for_reply(value)?;
+        value["source_verification"] = serde_json::to_value(VerificationReceipt {
+            schema: "airk.saved-source-verification/1".into(),
+            method: "sha256-full-saved-source/1".into(),
+            mode: VerificationMode::Report,
+            status: "verified".into(),
+            scope_digest: Sha256Digest::from_bytes([1; 32]),
+            selection_digest: Sha256Digest::from_bytes([2; 32]),
+            observed_from_unix_ms: 1,
+            observed_to_unix_ms: 2,
+            publication_fence: "current".into(),
+            inventory_complete: true,
+            all_references_accounted: true,
+            source_rows_omitted: 0,
+            requirements_satisfied: Some(true),
+            counts: VerificationCounts::default(),
+            limits,
+            origins: vec![],
+            sources: vec![],
+            references: vec![],
+            qualifications: vec![],
+            error: None,
+        })?;
+    }
+    Ok((available, unavailable))
+}
+
+#[test]
+fn optional_readiness_normalization_checks_original_headroom_and_fixture_state() -> Result<()> {
+    let (mut available, mut unavailable) = readiness_pair()?;
+    assert_ne!(
+        available["source_verification"]["limits"]["receipt_bytes_budget"],
+        unavailable["source_verification"]["limits"]["receipt_bytes_budget"]
+    );
+    read_retry::normalize_dated_readiness_pair(&mut available, &mut unavailable, 2)?;
+    read_retry::evidence_for_comparison(&mut available)?;
+    read_retry::evidence_for_comparison(&mut unavailable)?;
+    assert_eq!(available, unavailable);
+    for (pointer, value) in [
+        ("/source_verification/limits/receipt_bytes_budget", json!(1)),
+        ("/discovery_readiness/committed_artifacts", json!(3)),
+        ("/discovery_readiness/state", json!("partial")),
+        ("/semantic_readiness/state", json!("ready")),
+    ] {
+        let (mut a, mut b) = readiness_pair()?;
+        *a.pointer_mut(pointer).unwrap() = value;
+        let original = (a.clone(), b.clone());
+        assert!(read_retry::normalize_dated_readiness_pair(&mut a, &mut b, 2).is_err());
+        assert_eq!((a, b), original, "failed validation mutated the inputs");
+    }
+    let (mut a, mut b) = readiness_pair()?;
+    a["semantic_readiness"]["unexpected"] = json!(true);
+    assert!(read_retry::normalize_dated_readiness_pair(&mut a, &mut b, 2).is_err());
+    let (mut a, mut b) = readiness_pair()?;
+    b["discovery_readiness"] = a["discovery_readiness"].clone();
+    assert!(read_retry::normalize_dated_readiness_pair(&mut a, &mut b, 2).is_err());
+    Ok(())
+}
+
+#[test]
+fn optional_readiness_normalization_retains_evidence_and_work_budget_differences() -> Result<()> {
+    for (pointer, value) in [
+        ("/source_verification/limits/max_sources", json!(7)),
+        ("/source_verification/scope_digest", json!("03".repeat(32))),
+        ("/source_verification/counts/checked_sources", json!(1)),
+    ] {
+        let (mut a, mut b) = readiness_pair()?;
+        *b.pointer_mut(pointer).unwrap() = value;
+        read_retry::normalize_dated_readiness_pair(&mut a, &mut b, 2)?;
+        read_retry::evidence_for_comparison(&mut a)?;
+        read_retry::evidence_for_comparison(&mut b)?;
+        assert_ne!(a, b);
+    }
+    let (mut a, _) = readiness_pair()?;
+    let mut b = a.clone();
+    b["discovery_readiness"]["epoch"] = json!("01".repeat(16));
+    read_retry::normalize_dated_readiness_pair(&mut a, &mut b, 2)?;
+    assert_ne!(a, b, "two available observations must compare exactly");
+    Ok(())
 }
 
 #[test]
@@ -54,6 +272,346 @@ fn only_complete_typed_read_rejections_authorize_replay() {
     }
 }
 
+/// Reviewed top-level envelope cases shared with `readRetry.ts`
+/// (`fixtures/wire/read_retry_envelopes.py`). `expected` is written
+/// independently of both consumers; it is never computed by them.
+fn envelope_fixture() -> Value {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/wire/read_retry_envelopes.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        fixture["schema"],
+        "airk.wire-fixture.read-retry-envelopes/1"
+    );
+    assert!(
+        !fixture["cases"].as_array().unwrap().is_empty(),
+        "zero selected envelope cases"
+    );
+    fixture
+}
+
+#[test]
+fn shared_envelope_cases_match_the_native_decision() {
+    for case in envelope_fixture()["cases"].as_array().unwrap() {
+        let envelope = &case["envelope"];
+        let decision = if case["expected_scope"].is_null() {
+            read_retry::classify(envelope)
+        } else if case["expected_scope"]
+            .get("window_scope_selection")
+            .is_some()
+        {
+            let selection =
+                serde_json::from_value(case["expected_scope"]["window_scope_selection"].clone())
+                    .unwrap();
+            let identity =
+                serde_json::from_value(case["expected_scope"]["scope_identity"].clone()).unwrap();
+            read_retry::classify_for_selection(envelope, &selection, identity)
+        } else {
+            panic!("unreviewed expected scope in {}", case["name"]);
+        };
+        let observed = decision.map_or(Value::Null, |retry| {
+            json!({"retry_after_ms": u64::try_from(retry.delay.as_millis()).unwrap(),
+                "fresh_brokerage_required": retry.fresh_brokerage})
+        });
+        assert_eq!(
+            observed, case["expected"],
+            "{}: {}",
+            case["name"], case["rule"]
+        );
+    }
+}
+
+fn caller_binding_case(name: &str) -> Value {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/wire/read_retry_decisions.json"
+    ))
+    .unwrap();
+    fixture["binding_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["name"] == name)
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn native_scope_helpers_bind_all_shared_caller_cases_without_standalone_fallback() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/wire/read_retry_decisions.json"
+    ))
+    .unwrap();
+    let cases = fixture["binding_cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 19, "reviewed caller-binding inventory");
+    for case in cases {
+        let reply = envelope(case["input"].clone());
+        let retained = reply.clone();
+        let args = case["arguments"].as_object().unwrap();
+        let actual = match case["kind"].as_str().unwrap() {
+            "selection" => {
+                let expected = serde_json::from_value(case["expected_scope"].clone()).unwrap();
+                let source: airk_core::scoped_reads::ScopeSelectionObservation =
+                    serde_json::from_value(case["expected_selection"].clone()).unwrap();
+                assert_eq!(
+                    read_retry::classify_for_selection(&reply, &expected, source.scope_identity),
+                    None,
+                    "no original args is not permission to replay"
+                );
+                read_retry::classify_for_selection_with_arguments(&reply, &expected, &source, args)
+            }
+            kind => panic!("unreviewed source {kind}"),
+        };
+        let observed = actual
+            .map(|retry| json!({"delay":retry.delay.as_millis(),"fresh":retry.fresh_brokerage}));
+        let expected = (!case["expected"].is_null()).then(|| json!({"delay":case["expected"]["retry_after_ms"],"fresh":case["expected"]["fresh_brokerage_required"]}));
+        assert_eq!(observed, expected, "{}", case["name"]);
+        assert_eq!(
+            reply, retained,
+            "the complete original response is immutable"
+        );
+    }
+}
+
+#[test]
+fn window_routed_cli_argv_binds_original_required_arguments_before_any_generic_retry() -> Result<()>
+{
+    use std::{
+        cell::RefCell,
+        collections::VecDeque,
+        ffi::{OsStr, OsString},
+        process::{ExitStatus, Output},
+    };
+    type WindowScope = (
+        airk_core::service::WindowScopeSelection,
+        airk_core::scoped_reads::ScopeSelectionObservation,
+    );
+    struct Transcript {
+        args: Vec<OsString>,
+        window: WindowScope,
+        replies: RefCell<VecDeque<Output>>,
+        calls: RefCell<Vec<Vec<OsString>>>,
+    }
+    impl read_retry::Invocation for Transcript {
+        fn invocation_args(&self) -> Vec<&OsStr> {
+            self.args.iter().map(OsString::as_os_str).collect()
+        }
+        fn run_until(&self, deadline: Instant) -> std::io::Result<Output> {
+            assert!(Instant::now() < deadline);
+            self.calls.borrow_mut().push(self.args.clone());
+            Ok(self
+                .replies
+                .borrow_mut()
+                .pop_front()
+                .expect("unauthorized CLI replay"))
+        }
+        fn window_scope(&self) -> Option<WindowScope> {
+            Some(self.window.clone())
+        }
+    }
+    fn output(code: u32, value: &Value) -> Output {
+        #[cfg(windows)]
+        let status = {
+            use std::os::windows::process::ExitStatusExt;
+            ExitStatus::from_raw(code)
+        };
+        #[cfg(unix)]
+        let status = {
+            use std::os::unix::process::ExitStatusExt;
+            ExitStatus::from_raw((code as i32) << 8)
+        };
+        Output {
+            status,
+            stdout: serde_json::to_vec(value).unwrap(),
+            stderr: vec![],
+        }
+    }
+    for (name, prefix, tool, repeat) in [
+        ("active_window", vec![], "airk_symbols", true),
+        (
+            "coherent_stale_scope_identity",
+            vec![],
+            "airk_symbols",
+            false,
+        ),
+        // A mutation, or a read naming its own selection, is not the
+        // session's evidence read.
+        ("active_window", vec![], "airk_draft_plan", false),
+        (
+            "active_window",
+            vec!["--service-project", "airk-project"],
+            "airk_symbols",
+            false,
+        ),
+    ] {
+        let case = caller_binding_case(name);
+        let refusal = envelope(case["input"].clone());
+        let success = json!({"isError":false,"content":[{"type":"text","text":"{}"}]});
+        let args = prefix
+            .iter()
+            .map(|value| (*value).to_owned())
+            .chain([
+                "--service-runtime-dir".to_owned(),
+                "owned-control".into(),
+                "tools".into(),
+                "call".into(),
+                tool.into(),
+                "--args".into(),
+                case["arguments"].to_string(),
+            ])
+            .map(OsString::from)
+            .collect::<Vec<_>>();
+        let mut transcript = Transcript {
+            args: args.clone(),
+            window: (
+                serde_json::from_value(case["expected_scope"].clone())?,
+                serde_json::from_value(case["expected_selection"].clone())?,
+            ),
+            replies: RefCell::new([output(1, &refusal), output(0, &success)].into()),
+            calls: RefCell::new(vec![]),
+        };
+        assert_eq!(
+            read_retry::original_cli_arguments(&transcript),
+            Some(case["arguments"].as_object().unwrap().clone())
+        );
+        let returned =
+            read_retry::output_until(&mut transcript, Instant::now() + Duration::from_secs(5))?;
+        let actual: Value = serde_json::from_slice(&returned.stdout)?;
+        assert_eq!(
+            actual,
+            if repeat { success } else { refusal },
+            "{name} {tool} {prefix:?}"
+        );
+        let calls = transcript.calls.borrow();
+        assert_eq!(calls.len(), if repeat { 2 } else { 1 }, "{name} {tool}");
+        assert!(
+            calls.iter().all(|call| call == &args),
+            "retry keeps actual original argv exactly"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn selection_backend_combined_retries_bind_original_args_and_never_replay_stale_coherent_receipts()
+-> Result<()> {
+    use airk_mcp::remote::{RemoteFuture, RemoteTools};
+    use std::{collections::VecDeque, sync::Mutex};
+    struct Selected {
+        replies: Mutex<VecDeque<Value>>,
+        calls: Mutex<Vec<(String, Map<String, Value>)>>,
+    }
+    impl RemoteTools for Selected {
+        fn call(&self, name: String, args: Map<String, Value>) -> RemoteFuture<'_> {
+            Box::pin(async move {
+                self.calls.lock().unwrap().push((name, args));
+                Ok(self
+                    .replies
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("unauthorized backend replay"))
+            })
+        }
+    }
+    for (name, repeats) in [
+        ("active_window", true),
+        ("coherent_stale_scope_identity", false),
+    ] {
+        let case = caller_binding_case(name);
+        let refusal = envelope(case["input"].clone());
+        let success = json!({"isError":false,"content":[{"type":"text","text":"{}"}]});
+        let args = case["arguments"].as_object().unwrap().clone();
+        let backend = Selected {
+            replies: Mutex::new([refusal.clone(), success.clone()].into()),
+            calls: Mutex::new(vec![]),
+        };
+        let expected: airk_core::service::WindowScopeSelection =
+            serde_json::from_value(case["expected_scope"].clone())?;
+        let source: airk_core::scoped_reads::ScopeSelectionObservation =
+            serde_json::from_value(case["expected_selection"].clone())?;
+        let mut rejected = vec![];
+        let returned = read_retry::backend_for_selection(
+            &backend,
+            "airk_symbols",
+            &args,
+            &expected,
+            &source,
+            Instant::now() + Duration::from_secs(5),
+            |reply| rejected.push(reply.clone()),
+        )
+        .await?;
+        assert_eq!(returned, if repeats { success } else { refusal.clone() });
+        assert_eq!(rejected, if repeats { vec![refusal] } else { vec![] });
+        let calls = backend.calls.lock().unwrap();
+        assert_eq!(calls.len(), if repeats { 2 } else { 1 });
+        assert!(
+            calls
+                .iter()
+                .all(|(name, actual)| name == "airk_symbols" && actual == &args)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn envelope_emitters_produce_the_reviewed_fixture_envelopes() {
+    let mut emitted = 0;
+    for case in envelope_fixture()["cases"].as_array().unwrap() {
+        let Some(emitter) = case.get("emitter") else {
+            continue;
+        };
+        let expected = &case["envelope"];
+        let actual = match emitter["function"].as_str().unwrap() {
+            "airk_mcp::remote::scoped_scope_setup_failure" => {
+                let requested = &expected["structuredContent"]["requested_scope"]["selection"];
+                let scope = airk_mcp::remote::ScopedScope::Selection {
+                    window_scope_selection: serde_json::from_value(
+                        requested["window_scope_selection"].clone(),
+                    )
+                    .unwrap(),
+                    scope_identity: serde_json::from_value(requested["scope_identity"].clone())
+                        .unwrap(),
+                };
+                airk_mcp::remote::scoped_scope_setup_failure(
+                    &scope,
+                    emitter["code"].as_str().unwrap(),
+                    emitter["retryable"].as_bool().unwrap(),
+                    None,
+                )
+            }
+            "airk_mcp::response::typed_error_result" => {
+                let error = match emitter["error"].as_str().unwrap() {
+                    "selection_contention" => {
+                        anyhow::Error::new(airk_store::service::collection::SelectionContention)
+                    }
+                    "current_read_contention" => {
+                        anyhow::Error::new(airk_store::current::CurrentReadContention)
+                    }
+                    other => panic!("unreviewed emitter error {other}"),
+                };
+                let result = serde_json::to_value(
+                    airk_mcp::response::typed_error_result(&error).expect("typed read retry"),
+                )
+                .unwrap();
+                // Compare the fields hosts read; the MCP result also carries its
+                // own transport framing (for example `resultType`).
+                json!({"isError": result["isError"], "content": result["content"]})
+            }
+            other => panic!("unreviewed emitter {other}"),
+        };
+        assert_eq!(
+            actual["content"][0]["text"].as_str(),
+            expected["content"][0]["text"].as_str(),
+            "{}: exact text bytes",
+            case["name"]
+        );
+        assert_eq!(&actual, expected, "{}", case["name"]);
+        emitted += 1;
+    }
+    assert!(emitted > 0, "zero selected emitter cases");
+}
+
 #[tokio::test]
 async fn backend_retries_keep_arguments_and_never_replay_submitted_or_unknown_errors() -> Result<()>
 {
@@ -86,6 +644,18 @@ async fn backend_retries_keep_arguments_and_never_replay_submitted_or_unknown_er
         .clone();
     let success = json!({"isError":false,"content":[{"type":"text","text":"{}"}]});
     for (hint, repeats) in [
+        (
+            single_required_retry(
+                json!({"status":"retry","code":"selection_busy","retryable":true,
+                "action":"repeat_same_request","retry_after_ms":1}),
+            ),
+            false, // A coherent composition alone is not the caller's original authority.
+        ),
+        (
+            single_required_retry(json!({"error":{"code":"direct_query_setup","reason":"busy",
+                "query_submitted":false,"retryable":true,"fresh_brokerage_required":true,"retry_after_ms":1}})),
+            false, // This synthetic backend supplies no captured scope or required-member request.
+        ),
         (
             json!({"status":"retry","code":"selection_busy","retryable":true,"action":"repeat_same_request","retry_after_ms":1}),
             true,
@@ -134,6 +704,71 @@ async fn backend_retries_keep_arguments_and_never_replay_submitted_or_unknown_er
                 .all(|(name, args)| name == "airk_symbols" && args == &arguments)
         );
     }
+    let (expected, source) = original_window_selection();
+    for (crossed, tool, repeats) in [
+        (false, "airk_symbols", true),
+        (true, "airk_symbols", false),
+        (false, "airk_draft_plan", false),
+    ] {
+        let mut refusal = selection_setup_hint(&expected, &source);
+        if crossed {
+            refusal["requested_scope"]["selection"]["window_scope_selection"]["project_ids"] =
+                json!([format!("prj_{}", "09".repeat(16))]);
+        }
+        let refusal = scoped_setup_envelope(refusal);
+        let backend = Backend {
+            replies: Mutex::new([refusal.clone(), success.clone()].into()),
+            calls: Mutex::new(Vec::new()),
+        };
+        let mut observed = Vec::new();
+        let result = read_retry::backend_for_selection(
+            &backend,
+            tool,
+            &arguments,
+            &expected,
+            &source,
+            Instant::now() + Duration::from_secs(5),
+            |reply| observed.push(reply.clone()),
+        )
+        .await?;
+        assert_eq!(
+            result,
+            if repeats {
+                success.clone()
+            } else {
+                refusal.clone()
+            }
+        );
+        assert_eq!(observed, if repeats { vec![refusal] } else { vec![] });
+        let calls = backend.calls.lock().unwrap();
+        assert_eq!(calls.len(), if repeats { 2 } else { 1 });
+        assert!(
+            calls
+                .iter()
+                .all(|(name, args)| name == tool && args == &arguments)
+        );
+    }
+    let backend = Backend {
+        replies: Mutex::new([success].into()),
+        calls: Mutex::new(Vec::new()),
+    };
+    assert!(
+        read_retry::backend_for_selection(
+            &backend,
+            "airk_status",
+            &arguments,
+            &expected,
+            &source,
+            Instant::now(),
+            |_| {}
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        backend.calls.lock().unwrap().is_empty(),
+        "an exhausted original deadline cannot dispatch another read"
+    );
     Ok(())
 }
 
@@ -161,6 +796,10 @@ fn body(reply: Value) -> Result<Value> {
 }
 
 #[test]
+#[cfg_attr(
+    all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))),
+    ignore = "Windows needs the debug test-i4-fixture build; Linux and macOS CI run this"
+)]
 fn publication_retries_keep_exact_cursor_revision_and_retained_bytes() -> Result<()> {
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
@@ -192,15 +831,14 @@ fn publication_retries_keep_exact_cursor_revision_and_retained_bytes() -> Result
         .join(directory.file_name().unwrap());
     tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
         let mut connection = airk_cli::project_client::Connection::connect(&service.control, service.project.binding).await?;
-        let arguments = json!({"selectors":[{"kind":"path","path":"one.txt"},
-            {"kind":"path","path":"two.txt"},{"kind":"path","path":"three.txt"}],"limit":1,"response_mode":"full"});
-        let first = body(connection.read_retry("airk_changes".into(), arguments.as_object().unwrap().clone()).await?)?;
-        let token = first["to"].as_str().context("missing publication")?;
+        let arguments = json!({"limit":1,"response_mode":"full"});
+        let first = body(connection.read_retry("airk_list_files".into(), arguments.as_object().unwrap().clone()).await?)?;
+        let token = first["publication"]["token"].as_str().context("missing publication")?;
         let cursor = first["cursor"].as_str().context("fixture must have another page")?;
         let mut next = arguments.clone(); next["cursor"] = json!(cursor);
         let read = json!({"path":"one.txt","start_line":1,"end_line":1,"revision":token,"response_mode":"full"});
         fs::write(root.path().join("one.txt"), "LIVE_UNINDEXED_SENTINEL\n")?;
-        for (name, arguments) in [("airk_changes", next), ("airk_read_file", read)] {
+        for (name, arguments) in [("airk_list_files", next), ("airk_read_file", read)] {
             let mut held = Some(hold_gate(&gate)?);
             let mut rejections = 0;
             let reply = read_retry::direct(&mut connection, name, arguments.as_object().unwrap(),
@@ -213,8 +851,8 @@ fn publication_retries_keep_exact_cursor_revision_and_retained_bytes() -> Result
             assert_eq!(rejections, 1, "fixture did not exercise one actual publication rejection: {name}: {reply}");
             let result = body(reply)?;
             assert_eq!(result["publication"]["token"], token);
-            if name == "airk_changes" {
-                assert_eq!(result["validations"][0]["ordinal"], 1, "retry discarded the cursor");
+            if name == "airk_list_files" {
+                assert_ne!(result["paths"][0], first["paths"][0], "retry discarded the cursor");
             } else {
                 assert_eq!(result["hits"][0]["text"], original);
             }
@@ -282,8 +920,10 @@ fn bounded_cli_read_never_starts_after_the_observation_deadline() -> Result<()> 
             .kind(),
         std::io::ErrorKind::TimedOut
     );
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_airk"));
-    command.arg("--version");
+    // A leaf that exits at once (`airk --version` is a user-style argument
+    // after the split): this test's own idle child entry.
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command.args(["--exact", "bounded_cli_timeout_child", "--nocapture"]);
     assert!(
         read_retry::once_until(&command, Instant::now() + Duration::from_secs(10))?
             .status
@@ -312,5 +952,116 @@ fn bounded_cli_timeout_terminates_its_owned_leaf_client() -> Result<()> {
         started.elapsed() < Duration::from_secs(10),
         "timeout failed to reap the owned client"
     );
+    Ok(())
+}
+
+#[cfg(unix)]
+fn unix_leaf_command(mode: &str, directory: &std::path::Path) -> std::process::Command {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "bounded_cli_unix_fixture", "--nocapture"])
+        .env("AIRK_TEST_UNIX_LEAF", mode)
+        .env("AIRK_TEST_UNIX_DIRECTORY", directory)
+        .env_remove("PATH")
+        .current_dir(directory);
+    command
+}
+
+#[cfg(unix)]
+#[test]
+fn bounded_cli_unix_fixture() -> Result<()> {
+    use std::io::Write;
+    let Some(mode) = std::env::var_os("AIRK_TEST_UNIX_LEAF") else {
+        return Ok(()); // Re-exec entry point, invoked by the owning tests below.
+    };
+    let directory = std::path::PathBuf::from(std::env::var_os("AIRK_TEST_UNIX_DIRECTORY").unwrap());
+    assert_eq!(
+        fs::canonicalize(std::env::current_dir()?)?,
+        fs::canonicalize(&directory)?
+    );
+    assert!(std::env::var_os("PATH").is_none());
+    if mode == "streams" {
+        let stderr = std::thread::spawn(|| {
+            std::io::stderr().write_all(&vec![0xb2; 262_144]).unwrap();
+        });
+        std::io::stdout().write_all(&vec![0xa1; 262_144])?;
+        stderr.join().unwrap();
+    } else if mode == "holder" {
+        fs::write(directory.join("holder-ready"), b"ready")?;
+        std::thread::sleep(Duration::from_secs(30));
+    } else {
+        assert!(mode == "exited-leader" || mode == "timeout-tree");
+        // Deliberately inherit the owned leaf group and both output pipes.
+        let mut descendant = unix_leaf_command("holder", &directory).spawn()?;
+        let ready_deadline = Instant::now() + Duration::from_secs(5);
+        while !directory.join("holder-ready").exists() {
+            ensure!(Instant::now() < ready_deadline, "descendant did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if mode == "exited-leader" {
+            std::process::exit(0);
+        }
+        std::thread::sleep(Duration::from_secs(30));
+        descendant.wait()?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn bounded_cli_unix_preserves_all_output_and_native_child_ownership() -> Result<()> {
+    airk_process::child_group::require_waitable_children()?;
+    let directory = tempfile::tempdir()?;
+    let output = read_retry::once_until(
+        &unix_leaf_command("streams", directory.path()),
+        Instant::now() + Duration::from_secs(10),
+    )?;
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout.iter().filter(|&&byte| byte == 0xa1).count(),
+        262_144
+    );
+    assert_eq!(
+        output.stderr.iter().filter(|&&byte| byte == 0xb2).count(),
+        262_144
+    );
+    // A Tokio process driver would leave a global SIGCHLD handler here and
+    // prevent the next real native GroupChild from acquiring its child.
+    airk_process::child_group::require_waitable_children()?;
+    let mut sibling =
+        airk_process::GroupChild::spawn(&mut unix_leaf_command("holder", directory.path()))?;
+    assert!(sibling.try_wait()?.is_none());
+    sibling.terminate_and_wait(Duration::from_secs(2))?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn bounded_cli_unix_drains_inherited_pipes_after_exit_and_timeout() -> Result<()> {
+    for mode in ["exited-leader", "timeout-tree"] {
+        let directory = tempfile::tempdir()?;
+        let sibling_directory = tempfile::tempdir()?;
+        let mut sibling = airk_process::GroupChild::spawn(&mut unix_leaf_command(
+            "holder",
+            sibling_directory.path(),
+        ))?;
+        let started = Instant::now();
+        let output = read_retry::once_until(
+            &unix_leaf_command(mode, directory.path()),
+            started + Duration::from_secs(2),
+        );
+        assert!(directory.path().join("holder-ready").exists());
+        if mode == "exited-leader" {
+            assert!(output?.status.success());
+        } else {
+            assert_eq!(output.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        }
+        // The descendant holds both pipes for30s; a reader join before group
+        // drain would hang. A separately owned service group must survive.
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(sibling.try_wait()?.is_none());
+        sibling.terminate_and_wait(Duration::from_secs(2))?;
+        airk_process::child_group::require_waitable_children()?;
+    }
     Ok(())
 }

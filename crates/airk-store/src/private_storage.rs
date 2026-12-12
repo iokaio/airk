@@ -145,6 +145,25 @@ fn platform(file: &File, kind: Kind) -> Result<std::result::Result<Evidence, Unk
     }))
 }
 
+/// Owner check for an authenticated regular leaf opened by a managed writer.
+pub(crate) fn require_file_owner(file: &File) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid only reads the effective identity.
+        anyhow::ensure!(
+            file.metadata()?.uid() == unsafe { libc::geteuid() },
+            "managed file has a foreign owner"
+        );
+    }
+    #[cfg(windows)]
+    anyhow::ensure!(
+        airk_process::windows_owner::file_owned_by_current_token(file)?,
+        "managed file has a foreign owner"
+    );
+    Ok(())
+}
+
 #[cfg(windows)]
 #[path = "private_storage_windows.rs"]
 mod windows;
@@ -162,6 +181,37 @@ pub(crate) fn same_volume(left: &File, right: &File) -> bool {
     match (windows::local_volume(left), windows::local_volume(right)) {
         (Some(left), Some(right)) => left == right,
         _ => false,
+    }
+}
+
+/// Durable registry WAL uses native local shared-memory and file locking.
+pub(crate) fn local_registry_volume(
+    #[cfg(windows)] file: &File,
+    #[cfg(not(windows))] path: &std::path::Path,
+) -> Result<bool> {
+    #[cfg(windows)]
+    return Ok(windows::local_volume(file).is_some());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+        let mut filesystem = std::mem::MaybeUninit::<libc::statfs>::uninit();
+        // SAFETY: the local path and output are valid for the native call.
+        if unsafe { libc::statfs(path.as_ptr(), filesystem.as_mut_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let filesystem = unsafe { filesystem.assume_init() };
+        #[cfg(target_os = "linux")]
+        return Ok(
+            [0xef53, 0x58465342, 0x9123683e, 0x01021994].contains(&i128::from(filesystem.f_type))
+        );
+        #[cfg(target_os = "macos")]
+        return Ok(filesystem.f_flags & libc::MNT_LOCAL as u32 != 0);
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = path;
+        Ok(false)
     }
 }
 

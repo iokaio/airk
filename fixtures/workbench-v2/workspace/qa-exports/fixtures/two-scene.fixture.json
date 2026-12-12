@@ -1,0 +1,7 @@
+{
+  "name": "two-scene",
+  "scenes": [
+    {"title": "BLUE HARBOR", "mark": "Active"},
+    {"title": "AMBER LANTERN", "mark": "Cut"}
+  ]
+}

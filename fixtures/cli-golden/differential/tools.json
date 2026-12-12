@@ -1,0 +1,713 @@
+{
+  "schema": "airk-differential-cases/1",
+  "note": "Split step 3a.1: pre-split `airk tools list|help` (offline) against `airk tools list|help` served by M2 from the live fixture service. Error cases are excluded: I2 error lines differ by design and are covered by airkctl tests.",
+  "service": true,
+  "replace": [
+    {
+      "old": "airk tools ",
+      "new": "airk tools "
+    }
+  ],
+  "cases": [
+    {
+      "id": "list-text",
+      "old": [
+        "tools",
+        "list"
+      ],
+      "new": [
+        "tools",
+        "list",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "list-json",
+      "old": [
+        "tools",
+        "list",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "list",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-capabilities",
+      "old": [
+        "tools",
+        "help",
+        "capabilities"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "capabilities",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-capabilities-json",
+      "old": [
+        "tools",
+        "help",
+        "capabilities",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "capabilities",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-changes",
+      "old": [
+        "tools",
+        "help",
+        "changes"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "changes",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-changes-json",
+      "old": [
+        "tools",
+        "help",
+        "changes",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "changes",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-code_facts",
+      "old": [
+        "tools",
+        "help",
+        "code_facts"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "code_facts",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-code_facts-json",
+      "old": [
+        "tools",
+        "help",
+        "code_facts",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "code_facts",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-context",
+      "old": [
+        "tools",
+        "help",
+        "context"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "context",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-context-json",
+      "old": [
+        "tools",
+        "help",
+        "context",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "context",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-diagnostics",
+      "old": [
+        "tools",
+        "help",
+        "diagnostics"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "diagnostics",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-diagnostics-json",
+      "old": [
+        "tools",
+        "help",
+        "diagnostics",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "diagnostics",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-document_facts",
+      "old": [
+        "tools",
+        "help",
+        "document_facts"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "document_facts",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-document_facts-json",
+      "old": [
+        "tools",
+        "help",
+        "document_facts",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "document_facts",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-file_info",
+      "old": [
+        "tools",
+        "help",
+        "file_info"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "file_info",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-file_info-json",
+      "old": [
+        "tools",
+        "help",
+        "file_info",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "file_info",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-help",
+      "old": [
+        "tools",
+        "help",
+        "help"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "help",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-help-json",
+      "old": [
+        "tools",
+        "help",
+        "help",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "help",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-imports",
+      "old": [
+        "tools",
+        "help",
+        "imports"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "imports",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-imports-json",
+      "old": [
+        "tools",
+        "help",
+        "imports",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "imports",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-list_files",
+      "old": [
+        "tools",
+        "help",
+        "list_files"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "list_files",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-list_files-json",
+      "old": [
+        "tools",
+        "help",
+        "list_files",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "list_files",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-outline",
+      "old": [
+        "tools",
+        "help",
+        "outline"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "outline",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-outline-json",
+      "old": [
+        "tools",
+        "help",
+        "outline",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "outline",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-parse",
+      "old": [
+        "tools",
+        "help",
+        "parse"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "parse",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-parse-json",
+      "old": [
+        "tools",
+        "help",
+        "parse",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "parse",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-query_scope",
+      "old": [
+        "tools",
+        "help",
+        "query_scope"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "query_scope",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-query_scope-json",
+      "old": [
+        "tools",
+        "help",
+        "query_scope",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "query_scope",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-read_file",
+      "old": [
+        "tools",
+        "help",
+        "read_file"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "read_file",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-read_file-json",
+      "old": [
+        "tools",
+        "help",
+        "read_file",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "read_file",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-references",
+      "old": [
+        "tools",
+        "help",
+        "references"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "references",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-references-json",
+      "old": [
+        "tools",
+        "help",
+        "references",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "references",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-relationships",
+      "old": [
+        "tools",
+        "help",
+        "relationships"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "relationships",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-relationships-json",
+      "old": [
+        "tools",
+        "help",
+        "relationships",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "relationships",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-search",
+      "old": [
+        "tools",
+        "help",
+        "search"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "search",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-search-json",
+      "old": [
+        "tools",
+        "help",
+        "search",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "search",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-status",
+      "old": [
+        "tools",
+        "help",
+        "status"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "status",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-status-json",
+      "old": [
+        "tools",
+        "help",
+        "status",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "status",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-symbols",
+      "old": [
+        "tools",
+        "help",
+        "symbols"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "symbols",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-symbols-json",
+      "old": [
+        "tools",
+        "help",
+        "symbols",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "symbols",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-projects",
+      "old": [
+        "tools",
+        "help",
+        "projects"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "projects",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-projects-json",
+      "old": [
+        "tools",
+        "help",
+        "projects",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "projects",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-airk_search-prefixed",
+      "old": [
+        "tools",
+        "help",
+        "airk_search"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "airk_search",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    },
+    {
+      "id": "help-airk_status-prefixed-json",
+      "old": [
+        "tools",
+        "help",
+        "airk_status",
+        "--json"
+      ],
+      "new": [
+        "tools",
+        "help",
+        "airk_status",
+        "--json",
+        "--service-runtime-dir",
+        "{control}"
+      ]
+    }
+  ]
+}

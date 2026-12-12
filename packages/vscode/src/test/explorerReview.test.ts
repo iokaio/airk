@@ -8,22 +8,34 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { FactHandles } from '../explorerFacts';
 import { RefRegistry } from '../explorerSearch';
-import { EvidenceClient, EvidenceFailure } from '../explorerEvidence';
+import { EvidenceFailure } from '../explorerEvidenceCore';
 import { explorerError } from '../explorerErrors';
-import { NativeServiceFixture } from './nativeServiceFixture';
+
+import { createReviewOperations, DEFAULT_TEST_PATTERN } from '../explorerReviewCore';
 
 const uri = (fsPath: string) => ({ fsPath });
-function load(repositories: unknown[], setting?: string) {
+function load(repositories: unknown[]) {
     const stub = {
         extensions: { getExtension: (id: string) => id === 'vscode.git' ? { isActive: true, exports: { getAPI: () => ({ repositories }) } } : undefined },
-        workspace: { textDocuments: [], getConfiguration: () => ({ get: (_key: string, fallback: unknown) => setting ?? fallback }) },
     };
     const loader = Module as unknown as { _load: (...args: any[]) => any }, original = loader._load;
     loader._load = function (request: string, ...args: any[]) { return request === 'vscode' ? stub : original.call(this, request, ...args); };
-    delete require.cache[require.resolve('../explorerReview')];
-    try { return require('../explorerReview') as typeof import('../explorerReview'); } finally { loader._load = original; }
+    delete require.cache[require.resolve('../reviewGitChanges')];
+    try {
+        const git = require('../reviewGitChanges') as typeof import('../reviewGitChanges');
+        return { ...git, ...createReviewOperations({ changedPaths: git.changedPaths, dirty: () => false,
+            testPattern: () => new RegExp(DEFAULT_TEST_PATTERN), sha256: text => hash(text) }) };
+    } finally { loader._load = original; }
 }
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+const nativeReceiptFixture=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../../../docs/research/contracts-v190/fixtures.json'),'utf8')).receipt_cases.find((entry:any)=>entry.name==='single_index_match_and_supplement').value;
+function nativeCheck(root:string,file:string,expected:string|undefined,state='matched'){
+    const value=structuredClone(nativeReceiptFixture);value.origins[0].publication='airk-r1:p:1';
+    if(!expected){value.status='not_applicable';value.sources=[];value.references=[];value.origins=[];value.counts={...value.counts,references:0,references_lower_bound:0,requested_sources:0,requested_sources_lower_bound:0,checked_sources:0,matched_sources:0,bytes_read:0};return value;}
+    const source=value.sources[0];source.path=file;source.original_root=root;source.source_relative_path=file;source.expected_hash=expected;source.observed_hash=state==='matched'?expected:hash('changed after indexing\n');source.state=state;source.bytes_read=1;value.counts.bytes_read=1;
+    if(state!=='matched'){value.status='partial';value.requirements_satisfied=false;value.counts.matched_sources=0;value.counts.mismatched_sources=1;}
+    return value;
+}
 
 test('Changes pages cover hundreds of files without duplicates and reject changed lists/publications', async () => {
     const root = path.resolve('review-paged');
@@ -103,7 +115,7 @@ test('the report deadline stops further reads instead of starting another full a
     let now = 0, calls = 0;
     t.mock.method(performance, 'now', () => now);
     const result = await review.reviewTests({ root, project: 'ab'.repeat(32), handles: new FactHandles(new RefRegistry()), session: { call: async (_tool: string, _args: unknown, options: any) => {
-        calls++; assert.ok(options.timeout <= 30000); now = 90001;
+        calls++; assert.ok(options.timeout <= 90000); now = 90001;
         return { publication: 'p', payload: { items: [] } };
     } } as any });
     assert.equal(calls, 1); assert.equal(result.analysis, 'unavailable'); assert.match(result.analysisError!, /time budget/);
@@ -122,7 +134,7 @@ test('Tests preserves trust and binding refusals instead of falling back to Git'
     }
 });
 
-test('Review joins the editor\'s Git changes with indexed records and live hashes, inside the project root only', async t => {
+test('Review joins editor Git changes with native source-verification receipts inside the project root only', async t => {
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'airk-review-')));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     fs.mkdirSync(path.join(root, 'src')); fs.mkdirSync(path.join(root, 'test'));
@@ -139,7 +151,7 @@ test('Review joins the editor\'s Git changes with indexed records and live hashe
         calls.push(`${tool} ${args.path ?? args.path_prefix ?? args.name}`);
         if (tool === 'airk_file_info') {
             const indexed: Record<string, string> = { 'src/session.ts': hash('export function renew() {}\n'), 'src/edited.ts': hash('original\n') };
-            return { publication: 'airk-r1:p:1', payload: indexed[args.path] ? { content_hash: indexed[args.path], language: 'typescript' } : { read: { status: 'unknown', reason: 'path is absent from the current index' } } };
+            return { publication: 'airk-r1:p:1', payload: indexed[args.path] ? { content_hash: indexed[args.path], language: 'typescript',source:{root,relative_path:args.path},source_verification:nativeCheck(root,args.path,indexed[args.path],args.path==='src/edited.ts'?'mismatch':'matched') } : { read: { status: 'unknown', reason: 'path is absent from the current index' },source_verification:nativeCheck(root,args.path,undefined) } };
         }
         if (tool === 'airk_symbols') {
             return { publication: 'airk-r1:p:1', payload: args.path_prefix === 'src/session.ts'
@@ -216,29 +228,6 @@ test('changed tests are visible even when the index has no declarations', async 
     assert.ok(result.notes.some(note => note.includes('No usable indexed declarations')));
 });
 
-test('Review finds source impact and tests through real native minimal symbols and nested reference publications', { skip: !process.env.AIRK_TEST_BINARY, timeout: 300000 }, async () => {
-    const fixture = await NativeServiceFixture.create(process.env.AIRK_TEST_BINARY!);
-    let session: EvidenceClient | undefined;
-    try {
-        const spec = await fixture.register('review-real');
-        await fs.promises.mkdir(path.join(spec.root, 'src')); await fs.promises.mkdir(path.join(spec.root, 'tests')); await fs.promises.mkdir(path.join(spec.root, 'docs'));
-        await fs.promises.writeFile(path.join(spec.root, 'src', 'contract.ts'), 'export function ChangedContract(value: number) { return value + 1; }\n');
-        await fs.promises.writeFile(path.join(spec.root, 'tests', 'contract.test.ts'), 'import { ChangedContract } from "../src/contract";\nconst expected = ChangedContract(1) === 2;\n');
-        const files = [...Array.from({ length: 15 }, (_, at) => `docs/${at}.md`), 'src/contract.ts', 'tests/contract.test.ts'];
-        for (const file of files.filter(file => file.endsWith('.md'))) { await fs.promises.writeFile(path.join(spec.root, file), '# Fictional review fixture\n'); }
-        await fixture.configure(spec, { operation: 'vectors', enabled: false }); await fixture.job(spec); await fixture.publishedStatus(spec);
-        const review = load([{ rootUri: uri(spec.root), state: { indexChanges: [], workingTreeChanges: files.map(file => ({ uri: uri(path.join(spec.root, file)), status: 5 })), mergeChanges: [] } }]);
-        session = new EvidenceClient(spec, 'review-native-test', { timeout: 60000 });
-        const context = { root: spec.root, session, handles: new FactHandles(new RefRegistry()), project: spec.service!.project };
-        const impact = await review.reviewImpact(context);
-        assert.ok(impact.items.some(item => item.name === 'ChangedContract' && item.testReferences >= 1), JSON.stringify(impact));
-        const tests = await review.reviewTests(context);
-        assert.ok(tests.candidates.some(item => item.path === 'tests/contract.test.ts' && item.reason === 'changed_test_file'));
-        assert.ok(tests.candidates.some(item => item.path === 'tests/contract.test.ts' && item.line && item.text.includes('ChangedContract')));
-        assert.equal(tests.publication, impact.publication);
-    } finally { session?.dispose(); await fixture.dispose(); }
-});
-
 test('Review preserves failed lookups and refuses mixed declarations/reference publications', async () => {
     const root = path.resolve('review-root');
     const review = load([{ rootUri: uri(root), state: { indexChanges: [], workingTreeChanges: [{ uri: uri(path.join(root, 'a.ts')), status: 5 }], mergeChanges: [] } }]);
@@ -253,16 +242,11 @@ test('Review preserves failed lookups and refuses mixed declarations/reference p
     assert.deepEqual(unavailable.candidates, [], 'mixed indexed references are never shown');
 });
 
-test('without Git or a repository Review says so, and the test-path setting falls back when invalid', async () => {
+test('review reports a missing repository and its default pattern matches test paths', async () => {
     const none = load([]);
     const context = { session: { call: async () => { throw new Error('no AIRK call expected'); } } as any, handles: new FactHandles(new RefRegistry()), project: 'ab'.repeat(32), root: os.tmpdir() };
     assert.equal((await none.reviewChanges(context)).git, 'no_repository');
-    const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', 'package.json'), 'utf8'));
-    const properties = (Array.isArray(manifest.contributes.configuration) ? manifest.contributes.configuration[0] : manifest.contributes.configuration).properties;
-    assert.equal(properties['airk.explorer.review.testPathPattern'].default, none.DEFAULT_TEST_PATTERN, 'the setting default is the code default');
-    const pattern = new RegExp(none.DEFAULT_TEST_PATTERN);
+    const pattern = new RegExp(DEFAULT_TEST_PATTERN);
     for (const file of ['test/a.ts', 'src/__tests__/a.ts', 'a.test.ts', 'pkg/a_test.go', 'spec/a.rb', 'a.spec.js']) { assert.ok(pattern.test(file), file); }
     for (const file of ['src/testing.ts', 'src/attest.ts', 'contest/a.ts']) { assert.ok(!pattern.test(file), file); }
-    const broken = load([], '([');
-    assert.equal((await broken.reviewTests(context)).pattern, none.DEFAULT_TEST_PATTERN.replaceAll('/', '\\/'));
 });

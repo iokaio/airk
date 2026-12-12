@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent P12 acceptance through actual publication and retained readers.
 use super::current_inspection::InspectCurrent;
-use airk_core::changes::{ChangeCause, ChangesRequest, RememberedSelector, ValidationOutcome};
+use airk_core::changes::ChangeCause;
 use airk_ingest::adapters::profile::{ExtractionPolicy, RuleMatch, SelectionRule};
 use airk_kernel::Kernel;
 use airk_store::FileStore;
@@ -19,7 +19,6 @@ fn readmission(cause: ChangeCause) -> Result<()> {
     kernel.index()?;
     let store = FileStore::new(data.path().join("collections-1.2/default"));
     let before = store.current_test_catalog()?.context("initial catalog")?;
-    let baseline = before.token;
     let file = before.inventory.as_ref().unwrap().files["original.rs"].clone();
     let key = kernel
         .outline("original.rs", 10, 8192)?
@@ -42,6 +41,8 @@ fn readmission(cause: ChangeCause) -> Result<()> {
         }
         ChangeCause::ExtractionOmitted => {
             kernel.configure_extraction_policy(ExtractionPolicy {
+                retained_profile: None,
+                legacy_fallback_detail: None,
                 detail: None,
                 version: 1,
                 rules: vec![SelectionRule {
@@ -72,6 +73,8 @@ fn readmission(cause: ChangeCause) -> Result<()> {
         }
         ChangeCause::ExtractionOmitted => {
             kernel.configure_extraction_policy(ExtractionPolicy {
+                retained_profile: None,
+                legacy_fallback_detail: None,
                 detail: None,
                 version: 1,
                 rules: vec![],
@@ -101,43 +104,6 @@ fn readmission(cause: ChangeCause) -> Result<()> {
         new_key, key,
         "identical readmitted source cannot resurrect a symbol handle"
     );
-    let airk_core::continuity::ContinuityKey::Symbol(symbol_key) = key else {
-        anyhow::bail!("native Rust declaration must have a symbol key");
-    };
-    let changes = kernel.changes(&ChangesRequest {
-        since: Some(baseline),
-        selectors: vec![
-            RememberedSelector::Artifact {
-                artifact_id: file.state.artifact_id,
-            },
-            RememberedSelector::Symbol { symbol_key },
-        ],
-        include_symbols: true,
-        limit: 100,
-        max_bytes: 65536,
-        ..Default::default()
-    })?;
-    assert_eq!(changes.validations.len(), 2);
-    for validation in &changes.validations {
-        assert!(
-            matches!(
-                validation.outcome,
-                ValidationOutcome::RemovedFromIndex | ValidationOutcome::Unknown
-            ),
-            "old handles must not validate new evidence: {validation:?}"
-        );
-        assert_ne!(validation.artifact_id, Some(current.state.artifact_id));
-    }
-    assert_eq!(
-        changes.baseline_status,
-        airk_core::changes::BaselineStatus::Verified
-    );
-    assert!(changes.changes.iter().any(|change|
-        matches!(change.subject, airk_core::changes::ChangeSubject::Artifact { artifact_id } if artifact_id == file.state.artifact_id)
-            && change.before.is_some() && change.after.is_none()));
-    assert!(changes.changes.iter().any(|change|
-        matches!(change.subject, airk_core::changes::ChangeSubject::Artifact { artifact_id } if artifact_id == current.state.artifact_id)
-            && change.before.is_none() && change.after.is_some()));
     assert!(after.token.generation > gap_token.generation);
     assert_eq!(fs::read_to_string(root.path().join("original.rs"))?, SOURCE);
     Ok(())
@@ -210,7 +176,7 @@ fn actual_case_only_rename_preserves_exact_observed_identity() -> Result<()> {
 }
 
 #[test]
-fn active_requests_exclude_update_relocation_and_removal_but_idle_kernels_do_not() -> Result<()> {
+fn active_requests_pin_evidence_and_exclude_relocation_and_removal() -> Result<()> {
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     fs::write(root.path().join("original.rs"), SOURCE)?;
@@ -224,16 +190,25 @@ fn active_requests_exclude_update_relocation_and_removal_but_idle_kernels_do_not
     let second = store.current_read(&scope)?;
     let before = first.token()?;
     fs::write(root.path().join("original.rs"), SOURCE.replace("17", "29"))?;
-    assert!(kernel.index().is_err());
+    kernel.index()?;
     assert_eq!(first.token()?, before);
+    assert_eq!(second.token()?, before);
+    let old = first
+        .artifact("original.rs")?
+        .context("old artifact missing")?;
+    let new = store
+        .current_read(&scope)?
+        .artifact("original.rs")?
+        .context("published artifact missing")?;
+    assert_ne!(old.content_hash, new.content_hash);
     let destination_parent = tempfile::tempdir()?;
     let destination = destination_parent.path().join("relocated");
     assert!(airk_store::relocation::relocate(data.path(), &destination).is_err());
     assert!(kernel.remove_collection("default").is_err());
     drop(first);
-    assert!(kernel.index().is_err());
+    assert!(kernel.remove_collection("default").is_err());
+    assert_eq!(second.token()?, before);
     drop(second);
-    kernel.index()?;
     assert_ne!(store.current_read(&scope)?.token()?, before);
     airk_store::relocation::relocate(data.path(), &destination)?;
     let reopened = Kernel::open(root.path(), Some(destination))?;

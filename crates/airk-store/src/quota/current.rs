@@ -86,7 +86,7 @@ impl CurrentGrant {
         self.require_current()?;
         let directory = self.quota.control_path().join("current-grants");
         fs::remove_file(directory.join(self.record.filename()))?;
-        crate::maintenance::sync_parent(&directory)?;
+        crate::store_fs::sync_parent(&directory)?;
         Ok(())
     }
 
@@ -161,8 +161,8 @@ impl Quota {
         let control = quota.control_path();
         ensure!(control.is_dir(), "existing quota control directory missing");
         unlinked(&control)?;
-        let _ledger = crate::service::acquire_existing_file(&control, "ledger.lock")?;
-        let record = read_record(&control.join("current-grants").join(scope.filename()))?;
+        let _ledger = crate::store_fs::acquire_existing_file(&control, "ledger.lock")?;
+        let record = allowance_record(&quota, scope)?;
         ensure!(
             record.scope == *scope && record.bytes >= minimum,
             "missing or insufficient service WAL recovery allowance"
@@ -170,24 +170,6 @@ impl Quota {
         Ok(record.bytes)
     }
 
-    pub(crate) fn verify_current_allowance(
-        &self,
-        scope: &CurrentGrantScope,
-        minimum: u64,
-    ) -> Result<u64> {
-        let _lock = self.lock()?;
-        let record = read_record(
-            &self
-                .control_path()
-                .join("current-grants")
-                .join(scope.filename()),
-        )?;
-        ensure!(
-            record.scope == *scope && record.bytes >= minimum,
-            "missing or insufficient service WAL recovery allowance"
-        );
-        Ok(record.bytes)
-    }
     /// Call under lifecycle -> collection writer -> exclusive current gate. The
     /// ledger lock is released before callers start any SQLite transaction.
     pub fn reserve_current(
@@ -276,18 +258,35 @@ impl Quota {
         let collection = managed.collection;
         validate_writer(self, writer, collection)?;
         let _lock = self.lock()?;
-        Ok(read_records(self, true, None)?
+        let grants = read_records(self, true, None)?
             .into_iter()
             .filter(|record| record.scope.collection == collection)
             .map(|record| CurrentGrant {
                 quota: self.clone(),
                 record,
             })
-            .collect())
+            .collect::<Vec<_>>();
+        Ok(grants)
     }
 }
 
-fn validate_writer(quota: &Quota, writer: &crate::WriterLock, collection: &str) -> Result<()> {
+fn allowance_record(quota: &Quota, scope: &CurrentGrantScope) -> Result<DurableRecord> {
+    let standalone = read_records(quota, false, None)?
+        .into_iter()
+        .filter(|record| &record.scope == scope)
+        .collect::<Vec<_>>();
+    ensure!(
+        standalone.len() == 1,
+        "current recovery allowance missing or duplicated"
+    );
+    Ok(standalone.into_iter().next().unwrap())
+}
+
+pub(super) fn validate_writer(
+    quota: &Quota,
+    writer: &crate::WriterLock,
+    collection: &str,
+) -> Result<()> {
     crate::validate_collection(collection)?;
     let directory = writer.path.parent().context("writer directory missing")?;
     let store = crate::FileStore::new(directory);
@@ -308,7 +307,12 @@ fn validate_writer(quota: &Quota, writer: &crate::WriterLock, collection: &str) 
     Ok(())
 }
 
-fn admit(quota: &Quota, collection: &str, additional: u64, new_record: bool) -> Result<()> {
+pub(super) fn admit(
+    quota: &Quota,
+    collection: &str,
+    additional: u64,
+    new_record: bool,
+) -> Result<()> {
     let records = quota.live_records()?;
     ensure!(
         !new_record || records.len() < MAX_RESERVATIONS,
@@ -350,7 +354,20 @@ fn read_record(path: &Path) -> Result<DurableRecord> {
         path.parent()
             .context("current quota grant has no directory")?,
     )?;
-    let record: DurableRecord = json_read(path, RECORD_MAX)?;
+    unlinked(path)?;
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(RECORD_MAX + 1)
+        .read_to_end(&mut bytes)?;
+    decode_record(path.file_name(), &bytes)
+}
+
+fn decode_record(name: Option<&std::ffi::OsStr>, bytes: &[u8]) -> Result<DurableRecord> {
+    ensure!(
+        bytes.len() as u64 <= RECORD_MAX,
+        "quota metadata exceeds bounded size"
+    );
+    let record: DurableRecord = serde_json::from_slice(bytes)?;
     crate::validate_collection(&record.scope.collection)?;
     ensure!(
         ((record.version == 1 && record.allocation.is_none())
@@ -363,10 +380,25 @@ fn read_record(path: &Path) -> Result<DurableRecord> {
                             && allocation.incarnation == record.scope.incarnation
                     )))
             && record.bytes > 0
-            && path.file_name().and_then(|name| name.to_str()) == Some(record.filename().as_str()),
+            && name.and_then(|name| name.to_str()) == Some(record.filename().as_str()),
         "invalid durable current quota grant"
     );
     Ok(record)
+}
+
+#[cfg(any(unix, windows))]
+pub(super) fn decode_inventory_record(name: &std::ffi::OsStr, bytes: &[u8]) -> Result<LiveRecord> {
+    let record = decode_record(Some(name), bytes)?;
+    Ok(LiveRecord {
+        record: Record {
+            collection: record.scope.collection,
+            bytes: record.bytes,
+        },
+    })
+}
+
+pub(super) fn is_scratch(name: &str) -> bool {
+    scratch_name(name, "grant-")
 }
 
 fn read_records(
@@ -397,7 +429,7 @@ fn read_records(
         );
         let name = entry.file_name();
         let name = name.to_str().context("invalid current quota grant name")?;
-        if name.starts_with("grant-") && name.len() <= 128 {
+        if is_scratch(name) {
             // Atomic-write scratch exists only under this ledger lock. A leftover
             // cannot own a pending transaction: its grant was never published.
             ensure!(
@@ -438,7 +470,7 @@ fn persist(quota: &Quota, record: &DurableRecord, create: bool) -> Result<()> {
     let directory = quota.control_path().join("current-grants");
     fs::create_dir_all(&directory)?;
     unlinked(&directory)?;
-    crate::maintenance::sync_parent(&quota.control_path())?;
+    crate::store_fs::sync_parent(&quota.control_path())?;
     let path = directory.join(record.filename());
     if create {
         ensure!(!path.try_exists()?, "current quota grant already exists");
@@ -456,8 +488,51 @@ fn persist(quota: &Quota, record: &DurableRecord, create: bool) -> Result<()> {
         .tempfile_in(&directory)?;
     temporary.write_all(&bytes)?;
     crate::durability::persist_synced(temporary, &path)?;
-    crate::maintenance::sync_parent(&directory)?;
+    crate::store_fs::sync_parent(&directory)?;
     Ok(())
+}
+
+// Caller retains the actual ledger lock and positive complete-collection
+// absence proof. Inventory is read-only; no recovery of another collection.
+pub(super) fn retired_inventory(
+    directory: &crate::store_fs::SetupDirectory,
+    collection: &str,
+) -> Result<Vec<(std::ffi::OsString, File)>> {
+    use crate::store_fs::SetupFileMode;
+    let mut selected = Vec::new();
+    let mut records = 0;
+    for (visited, entry) in directory.entries()?.enumerate() {
+        ensure!(
+            visited < MAX_RESERVATIONS * 2 + 2,
+            "excessive current quota grant state"
+        );
+        let name = entry?;
+        let text = name.to_str().context("invalid current quota grant name")?;
+        let file = directory.open_file(&name, SetupFileMode::Read)?;
+        ensure!(
+            file.metadata()?.len() <= RECORD_MAX,
+            "oversized current quota grant"
+        );
+        if is_scratch(text) {
+            // Unpublished atomic-write scratch cannot own a transaction.
+            // Its collection is not authenticated; preserve it without deletion.
+            continue;
+        }
+        let mut bytes = Vec::new();
+        file.try_clone()?
+            .take(RECORD_MAX + 1)
+            .read_to_end(&mut bytes)?;
+        let record = decode_record(Some(&name), &bytes)?;
+        records += 1;
+        ensure!(
+            records <= MAX_RESERVATIONS,
+            "current quota grant count exhausted"
+        );
+        if record.scope.collection == collection {
+            selected.push((name, file));
+        }
+    }
+    Ok(selected)
 }
 
 #[cfg(test)]

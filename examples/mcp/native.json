@@ -1,8 +1,11 @@
 {
   "mcpServers": {
     "airk": {
-      "command": "airk",
-      "args": ["--root", "/absolute/path/to/project-a", "--data-dir", "/absolute/path/to/user/airk-state", "--collection", "project-a", "mcp"]
+      "type": "http",
+      "url": "REPLACE_WITH_NATIVE_ENDPOINT_URL",
+      "headers": {
+        "X-AIRK-Response-Mode": "terse"
+      }
     }
   }
 }

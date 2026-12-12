@@ -22,6 +22,7 @@ impl std::error::Error for InspectionChanged {}
 
 impl Kernel {
     pub fn service_storage_summary(&self) -> Result<airk_core::service_inspection::StorageSummary> {
+        self.require_unrestricted_read()?;
         let quota = self.collection_quota()?;
         let status = quota.status()?;
         let collection = status.collections.get(&self.collection);
@@ -57,6 +58,7 @@ impl Kernel {
     }
 
     pub fn inspect_service(&self, project: ProjectBinding) -> Result<InspectionSnapshot> {
+        self.require_unrestricted_read()?;
         crate::service_execution::checkpoint()?;
         ensure!(
             self.service_collection.is_some(),
@@ -92,6 +94,8 @@ impl Kernel {
         );
         crate::service_execution::progress_verified(1);
         let mut snapshot = InspectionSnapshot {
+            configured_retained_profile: None,
+            published_retained_profile: None,
             project,
             incarnation,
             publication: None,
@@ -121,17 +125,26 @@ impl Kernel {
             semantic: None,
             discovery: None,
             failure: Some(InspectionFailure::IndexObservationFailed),
+            vector_engine_error: None,
             storage: selected.service_storage_summary().ok(),
         };
+        let refusal = status
+            .as_ref()
+            .err()
+            .and_then(|error| {
+                error.downcast_ref::<airk_core::readiness::VectorEngineReindexRequired>()
+            })
+            .cloned();
         if let Ok(status) = status {
             snapshot.publication = status.publication.map(|revision| revision.token);
             snapshot.indexed_files = Some(status.files.try_into()?);
             snapshot.indexed_vectors = Some(status.indexed_vectors.try_into()?);
             snapshot.vectors_enabled = Some(status.vectors_enabled);
-            snapshot.index_detail = selected
-                .extraction_policy()
-                .ok()
-                .map(|policy| policy.configured_detail);
+            if let Ok(policy) = selected.extraction_policy() {
+                snapshot.index_detail = Some(policy.configured_detail);
+                snapshot.configured_retained_profile = policy.configured_retained_profile;
+                snapshot.published_retained_profile = policy.published_retained_profile;
+            }
             snapshot.semantic = Some(SemanticSummary {
                 state: status.semantic_readiness.state,
                 selected_artifacts: status.semantic_readiness.selected_artifacts,
@@ -153,11 +166,20 @@ impl Kernel {
                 IndexState::Empty
             };
             snapshot.failure = None;
+        } else if let Some(error) = refusal {
+            snapshot.publication = Some(error.indexed_revision);
+            snapshot.failure = Some(InspectionFailure::VectorEngineReindexRequired);
+            snapshot.vector_engine_error = Some(error);
         } else if snapshot.recovery_required == Some(true) {
             snapshot.index_state = IndexState::RecoveryRequired;
             snapshot.failure = Some(InspectionFailure::IndexRequiresRecovery);
         }
-        if settings.is_err() || recovery.is_err() {
+        if settings.is_err()
+            || recovery.as_ref().is_err_and(|error| {
+                !error.is::<airk_core::readiness::VectorEngineReindexRequired>()
+            })
+        {
+            snapshot.vector_engine_error = None;
             snapshot.index_state = IndexState::Unavailable;
             snapshot.failure = Some(if settings.is_err() {
                 InspectionFailure::SettingsObservationFailed

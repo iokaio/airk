@@ -1,0 +1,417 @@
+{
+  "schema": "airk.split-fixture.view-messages/1",
+  "contract": "docs/split/contracts.md section 6 (C9)",
+  "note": "Reviewed classification of every WEBVIEW_MESSAGES type: ui = shared view event (packages/ui, both shells), editor = VS Code shell only, admin = admin pages only (management leaves the extension, U6). capability names the flag a shell must provide; a UI control without its capability is hidden. U97: the read-only index library read (library.read) and the AIRK Admin opener (admin.open) are editor-only; the Explorer's management messages were removed with their UI. U103: the Explorer's index status actions, usage and activity (work.action, work.usage, work.activity) run through the editor's airk session and are editor-only; manage.* stays admin. U104: the search scope's Save as index set (indexing.scope.saveSet) and Management › Agents (agents.read, agents.connect, agents.disconnect) run through the editor's airk session and are editor-only. U105: description editing in the search scope (indexing.scope.describe) runs through the editor's airk session and is editor-only; Step 5.2 (back-to-rust.md section 10.4): the agent facts for people (agent.tests, agent.related, agent.map: covering tests, what belongs together and the session map, read through the editor's airk session like every evidence read) and the tracked client sessions (work.sessions, `airk agents sessions`, read only) are editor-only. U110 removed the Agents screen's choice switch and follow setting (agents.choice, agents.follow). Current shared-presentation adapters: admin.session/admin.call/admin.close are editor-only native management bridge messages owned by adminUiContract and ExplorerController; browser management uses I3 directly. pilot.read is the editor-only postMessage read-pilot bridge owned by uiPilotContract; browser pilot uses its own adapter. These transports grant no authority and retain native admission.",
+  "counts": {
+    "ui": 23,
+    "editor": 52,
+    "admin": 6
+  },
+  "messages": [
+    {
+      "type": "ready",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "nav.go",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "help.openExternal",
+      "side": "ui",
+      "capability": "openExternal"
+    },
+    {
+      "type": "project.select",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "status.refresh",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "extension.reload",
+      "side": "editor",
+      "capability": "extensionReload"
+    },
+    {
+      "type": "notice.dismiss",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "workspace.manageTrust",
+      "side": "editor",
+      "capability": "workspaceTrust"
+    },
+    {
+      "type": "workbench.focus",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "workbench.toggle",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "details.copy",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "search.page",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "search.form",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "search.run",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "evidence.expand",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "source.open",
+      "side": "editor",
+      "capability": "openSource"
+    },
+    {
+      "type": "code.symbols",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "code.facts",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "code.references",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "code.relationships",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "code.outline",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "list.more",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "help.engine",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "evidence.inspect",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "evidence.check",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "docs.facts",
+      "side": "ui",
+      "capability": null
+    },
+    {
+      "type": "indexing.recommendations",
+      "side": "admin",
+      "capability": null
+    },
+    {
+      "type": "indexing.recommendations.dismiss",
+      "side": "admin",
+      "capability": null
+    },
+    {
+      "type": "indexing.recommendations.copy",
+      "side": "admin",
+      "capability": null
+    },
+    {
+      "type": "indexing.recommendations.use",
+      "side": "admin",
+      "capability": null
+    },
+    {
+      "type": "indexing.scope.read",
+      "side": "ui",
+      "capability": "scopeSelect"
+    },
+    {
+      "type": "indexing.scope.apply",
+      "side": "ui",
+      "capability": "scopeSelect"
+    },
+    {
+      "type": "manage.command",
+      "side": "admin",
+      "capability": null
+    },
+    {
+      "type": "manage.observe",
+      "side": "admin",
+      "capability": null
+    },
+    {
+      "type": "strategy.run",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "strategy.run.export",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "strategy.export",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "studio.save",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "strategy.import",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "clipboard.write",
+      "side": "ui",
+      "capability": "copyToClipboard"
+    },
+    {
+      "type": "planner.openDraft",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "planner.import",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "source.choose",
+      "side": "editor",
+      "capability": "workspaceFiles"
+    },
+    {
+      "type": "help.choose",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "files.list",
+      "side": "editor",
+      "capability": "workspaceFiles"
+    },
+    {
+      "type": "files.load",
+      "side": "editor",
+      "capability": "workspaceFiles"
+    },
+    {
+      "type": "recipes.export",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "recipes.import",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "planner.exportJSON",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "planner.saveInWorkspace",
+      "side": "editor",
+      "capability": "workspaceFiles"
+    },
+    {
+      "type": "review.changes",
+      "side": "editor",
+      "capability": "gitReview"
+    },
+    {
+      "type": "review.impact",
+      "side": "editor",
+      "capability": "gitReview"
+    },
+    {
+      "type": "review.tests",
+      "side": "editor",
+      "capability": "gitReview"
+    },
+    {
+      "type": "recipes.list",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "suggestions.get",
+      "side": "editor",
+      "capability": "suggestionsInbox"
+    },
+    {
+      "type": "suggestions.resolve",
+      "side": "editor",
+      "capability": "suggestionsInbox"
+    },
+    {
+      "type": "suggestions.discardAll",
+      "side": "editor",
+      "capability": "suggestionsInbox"
+    },
+    {
+      "type": "suggestions.revisions",
+      "side": "editor",
+      "capability": "suggestionsInbox"
+    },
+    {
+      "type": "suggestions.applied",
+      "side": "editor",
+      "capability": "suggestionsInbox"
+    },
+    {
+      "type": "handoff.share",
+      "side": "editor",
+      "capability": "handoffShare"
+    },
+    {
+      "type": "recipes.save",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "recipes.delete",
+      "side": "editor",
+      "capability": "planner"
+    },
+    {
+      "type": "library.read",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "admin.open",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "work.action",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "work.usage",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "work.activity",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "indexing.scope.saveSet",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "agent.tests",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "agent.related",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "agent.map",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "work.sessions",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "agents.read",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "agents.connect",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "agents.disconnect",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "indexing.scope.describe",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "admin.session",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "admin.catalogExport",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "admin.call",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "admin.close",
+      "side": "editor",
+      "capability": null
+    },
+    {
+      "type": "pilot.read",
+      "side": "editor",
+      "capability": null
+    }
+  ]
+}

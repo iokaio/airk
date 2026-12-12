@@ -90,7 +90,8 @@ impl FileStore {
         writer.invalidate_census_before_mutation()?;
         let reservation = quota.reserve(collection, bytes.len() as u64)?;
         reservation.charge(bytes.len() as u64)?;
-        let mut temporary = tempfile::NamedTempFile::new_in(&directory)?;
+        // Exact reservation staging remains discoverable after abrupt worker death.
+        let mut temporary = tempfile::NamedTempFile::new_in(reservation.staging_directory()?)?;
         temporary.write_all(&bytes)?;
         temporary.as_file().sync_all()?;
         temporary.persist(directory.join("extraction-policy.json"))?;

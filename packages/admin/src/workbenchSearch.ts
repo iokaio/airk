@@ -1,0 +1,507 @@
+// SPDX-License-Identifier: Apache-2.0
+// Browser Workbench reads use explicit per-request scope for the bookmarked project.
+import type { QualifiedOrigin, WorkbenchSearchScoring } from '../../contracts-gen/i3';
+import { combinedRows, projectScoredCode, scoredSearch, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
+import { citationRead, defaultCodeSearch, selectedEvidenceIndexes, type EvidenceRequest, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
+import { watchLabel, type TreeFile, type TreeSearch } from './browserProjectTree';
+import { call, callProject, type CallResult } from './api';
+import { composerIndexes, projectSelection } from './projectSpace';
+import type { KnownSpace } from './recordBrowser';
+import { browse, parentOf } from './folderPicker';
+import { itemOf } from './catalogRequests';
+import { body, isCatalogId, OPS } from './operations';
+import { returnedSearchScopeMatches, sameIds, searchBody, type ReturnedScopeBinding } from './SearchScreen';
+import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
+import {
+  absoluteRoot, array, browseChild, citedText, directFolderPath, enrichPassageOutlines, fields, outlineHeadings, passageTitle, projectCode, projectDocuments, projectPassages,
+  relativePath, rootContains, rootKey, string, workerStartRefusal,
+  type SearchCitation, type SearchCoverage, type SearchIndex, type SourceFolder, type SourceScope,
+} from '../../ui/src/workbench/search';
+
+type BrowserPort = typeof call;
+type CheckCurrent = () => void;
+type FolderCandidate = NonNullable<ReturnType<typeof browseChild>>;
+type WorkbenchScope = {
+  indexes: SearchIndex[];
+  registered: string[];
+  excluded: SearchCoverage[];
+};
+
+function fileMatchesBranch(file: TreeFile, project: string, index: string, root: string | undefined): boolean {
+  const origin = file.origin;
+  return origin.index_id === index && origin.project_ids.length === 1 && origin.project_ids[0] === project
+    && root !== undefined && origin.source_root_id === root && !!relativePath(file.path) && file.path === origin.source_relative_path
+    && !!relativePath(file.indexedPath);
+}
+
+function failure(result: CallResult): string {
+  switch (result.kind) {
+    case 'failed': {
+      const error = result.envelope.error, native = fields(error.native);
+      return workerStartRefusal(native.error ?? native) ?? workerStartRefusal(error) ?? error.code;
+    }
+    case 'transport': return result.message;
+    case 'no_session': return 'The project view has changed.';
+    case 'ok': return 'The service returned an unexpected response.';
+  }
+}
+
+function resultOf(result: CallResult) {
+  if (result.kind !== 'ok') throw Error(failure(result));
+  return fields(result.envelope.result);
+}
+
+const itemKinds = { memberships: 'membership', sources: 'source' } as const;
+
+async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurrent, selectedIndex?: string): Promise<WorkbenchScope> {
+  const { namespace, revision } = project;
+  if (revision === null) throw Error('The project catalog revision is unavailable.');
+  const list = async (kind: keyof typeof itemKinds, indexId?: string) => {
+    const rows = [], seen = new Set<string>();
+    let after: unknown = null;
+    for (let n = 0; n < 128; n++) {
+      check();
+      const reply = await port(OPS.catalogPage, body.catalogPage(kind, kind === 'sources' ? { indexId } : { projectId: project.id }, after, revision));
+      check();
+      const page = fields(resultOf(reply).page);
+      if (page.namespace !== namespace || page.revision !== revision || !Array.isArray(page.items)) {
+        throw Error('The index catalog changed. Reload this project and search again.');
+      }
+      for (const value of page.items) {
+        const item = itemOf(value);
+        if (!item || item.kind !== itemKinds[kind]) throw Error('The catalog returned an unexpected item.');
+        rows.push(item.value);
+      }
+      if (page.continuation === null) return rows;
+      const cursor = fields(page.continuation), key = JSON.stringify(cursor);
+      if (cursor.namespace !== namespace || cursor.revision !== revision || seen.has(key)) {
+        throw Error('The index catalog returned an invalid continuation.');
+      }
+      seen.add(key);
+      after = cursor;
+    }
+    throw Error('The index catalog exceeded the page limit. Global coverage is unavailable.');
+  };
+
+  const memberships = await list('memberships');
+  const registered = project.members.flatMap(member => member.roots.map(root => root.path)), indexes: SearchIndex[] = [];
+  const excluded: SearchCoverage[] = [];
+  if (memberships.some(row => row.project_id !== project.id)) throw Error('The service returned a different project membership.');
+
+  if (selectedIndex && !project.members.some(member => member.id === selectedIndex)) {
+    throw Error('The selected index is no longer in this project. Choose a read scope again.');
+  }
+  for (const member of project.members) {
+    const indexId = member.id;
+    if (selectedIndex && indexId !== selectedIndex) continue;
+    const exclude = (reason: string) => excluded.push({ indexId, name: member.name, kind: 'Scope', state: 'unqueried', reasons: [reason] });
+    if (member.state === 'unindexed' || !member.roots.length) {
+      exclude(member.state === 'missing' ? 'Index is missing' : 'Source setup incomplete');
+      continue;
+    }
+    check();
+    const reply = await port(OPS.catalogDetail, body.catalogDetail({ kind: 'index', id: indexId }, revision));
+    check();
+    const detail = fields(resultOf(reply).detail), item = itemOf(detail.item);
+    if (detail.namespace !== namespace || detail.revision !== revision || item?.kind !== 'index'
+        || item.value.id !== indexId || item.value.tombstone !== false) {
+      throw Error('The index catalog changed. Reload this project and search again.');
+    }
+    const value = item.value, name = string(value.name) || member.name, backing = fields(value.backing);
+    const primaryRoot = absoluteRoot(backing.root), collection = string(backing.collection);
+    if (!primaryRoot || !collection) {
+      exclude('Index root could not be verified');
+      continue;
+    }
+    const memberRows = memberships.filter(row => row.index_id === indexId && array(row.scope).length > 0);
+    const roots = new Map<string, SourceFolder>(), aliases = new Set<string>();
+    for (const source of await list('sources', indexId)) {
+      if (source.enabled !== true) continue;
+      const rootId = string(source.id), path = absoluteRoot(source.canonical_path);
+      const observedRoot = member.roots.find(root => root.id === rootId);
+      if (!observedRoot) continue;
+      const sourceAliases = array(source.aliases).map(string);
+      if (!isCatalogId('src_', rootId) || source.index_id !== indexId || !path || rootKey(path) !== rootKey(observedRoot.path) || roots.has(rootId)
+          || typeof source.owner !== 'boolean' || (source.owner && rootKey(path) !== rootKey(primaryRoot))
+          || !Array.isArray(source.aliases) || (source.owner && sourceAliases.length > 0)
+          || sourceAliases.some(alias => !/^[a-z0-9_-]{1,32}$/.test(alias) || aliases.has(alias))
+          || new Set(sourceAliases).size !== sourceAliases.length) {
+        throw Error('The service returned an invalid source roster.');
+      }
+      roots.set(rootId, { path, primary: source.owner, aliases: sourceAliases });
+      sourceAliases.forEach(alias => aliases.add(alias));
+    }
+    if (value.source_import !== 'complete' || roots.size !== member.roots.length) {
+      exclude('Source setup incomplete');
+      continue;
+    }
+    const scope = new Map<string, readonly SourceScope[]>();
+    for (const member of memberRows) {
+      const project = string(member.project_id);
+      if (scope.has(project)) throw Error('The service returned a duplicate index set membership.');
+      const atoms = array(member.scope).map(raw => {
+        const atom = fields(raw), root = string(atom.source_root_id), kind = atom.kind;
+        const path = kind === 'subtree' && atom.path === '' ? '' : relativePath(atom.path);
+        if (!roots.has(root) || (kind !== 'exact' && kind !== 'subtree') || path === undefined) {
+          throw Error('An index set returned an invalid source scope.');
+        }
+        return { root, kind, path } as const;
+      });
+      scope.set(project, atoms);
+    }
+    if (scope.size > 0) indexes.push({ id: indexId, name, collection, roots, projects: scope });
+    else exclude('Index has no readable index set');
+  }
+  return { indexes, registered, excluded };
+}
+
+/** Browse navigation stays inside the server's confirmed folder observation. */
+export const browseWorkbenchFolders: typeof browse = async (requested, showHidden, after) => {
+  const path = absoluteRoot(requested);
+  const error = { error: 'The service did not confirm this workspace folder.' };
+  if (requested !== null && !path) return error;
+  const response = await browse(path ?? null, showHidden, after);
+  if ('error' in response) return response;
+  const listing = response.listing, observed = absoluteRoot(listing?.path);
+  if (!listing || !Array.isArray(listing.entries) || !Array.isArray(listing.breadcrumb)
+      || (path ? !observed || rootKey(observed) !== rootKey(path) : listing.path !== undefined)) return error;
+  const marks = (value: typeof listing.indexes) => Array.isArray(value) ? value.filter(mark =>
+    mark && typeof mark.index === 'string' && ['indexed_root', 'index_data'].includes(mark.use)) : [];
+  const entries = listing.entries.flatMap(entry => {
+    const candidate = observed ? directFolderPath(observed, string(entry?.name), entry?.path) : absoluteRoot(entry?.path);
+    return candidate && (entry?.kind === 'folder' || entry?.kind === 'link')
+      ? [{ ...entry, path: candidate, indexes: marks(entry.indexes) }] : [];
+  });
+  const breadcrumb = listing.breadcrumb.flatMap(entry => {
+    const candidate = absoluteRoot(entry?.path);
+    return candidate && observed && rootContains(candidate, observed) ? [{ ...entry, path: candidate }] : [];
+  });
+  const parent = absoluteRoot(listing.parent);
+  const continuation = typeof listing.continuation === 'string' && listing.continuation.length <= 4096
+    && !/[\u0000-\u001f\u007f\\/]/.test(listing.continuation) ? listing.continuation : undefined;
+  return { listing: { ...listing, path: observed, entries, breadcrumb, continuation,
+    indexes: marks(listing.indexes),
+    parent: parent && observed && rootKey(parent) === rootKey(parentOf(observed)) ? parent : undefined } };
+};
+
+async function missingFolders(port: BrowserPort, workspace: string, registered: string[], check: CheckCurrent) {
+  const missing = new Map<string, FolderCandidate>(), cursors = new Set<string>();
+  let next: string | null = null, partial = false;
+  for (let page = 0; page < 128; page++) {
+    check();
+    const result = resultOf(await port(OPS.filesBrowse, body.folderBrowse(workspace, false, next)));
+    check();
+    const listing = fields(result.listing), root = absoluteRoot(listing.path);
+    if (!root || rootKey(root) !== rootKey(workspace) || !Array.isArray(listing.entries)) {
+      throw Error('The service did not confirm the workspace folder.');
+    }
+    partial ||= listing.truncated !== false || listing.marks_complete !== true;
+    for (const entry of listing.entries) {
+      const child = browseChild(root, entry);
+      if (child && !registered.some(path => rootContains(path, child.path) || rootContains(child.path, path))) {
+        missing.set(rootKey(child.path), child);
+      }
+    }
+    if (listing.continuation === undefined) return { missing: [...missing.values()], partial };
+    next = string(listing.continuation);
+    if (!next || next.length > 4096 || /[\u0000-\u001f\u007f\\/]/.test(next) || cursors.has(next)) {
+      throw Error('The folder listing returned an invalid continuation.');
+    }
+    cursors.add(next);
+  }
+  return { missing: [...missing.values()], partial: true };
+}
+
+function contextOrigin(raw: ReturnType<typeof fields>, citation: Pick<SearchCitation,'indexId'|'revision'|'rootId'|'relative'|'projects'>): QualifiedOrigin | undefined {
+  const entry = fields(array(fields(raw.publication_vector).members)[0]);
+  const publication = fields(entry.publication);
+  const observed = /^airk-r1:([a-f0-9]{32}):(0|[1-9][0-9]{0,19}):([a-f0-9]{64})$/.exec(citation.revision);
+  if (entry.state !== undefined && entry.state !== 'published' || !observed || entry.index_id !== citation.indexId || publication.token !== citation.revision ||
+      publication.incarnation !== observed[1] || publication.revision !== observed[3] ||
+      !Number.isSafeInteger(publication.generation) || String(publication.generation) !== observed[2] ||
+      typeof publication.collection !== 'string' || !publication.collection) return undefined;
+  return {
+    index_id: citation.indexId,
+    source_root_id: citation.rootId,
+    source_relative_path: citation.relative,
+    project_ids: [...citation.projects],
+    publication: {
+      collection: publication.collection, token: citation.revision, incarnation: observed[1],
+      revision: observed[3], generation: Number(publication.generation),
+    },
+  };
+}
+
+type Selection = ReturnType<typeof projectSelection>;
+export type NativePacket = { operation: string; request: unknown; response: CallResult };
+
+export type WorkbenchSearchResult = {
+  query: string;
+  citations: SearchCitation[];
+  coverage: SearchCoverage[];
+  missing: FolderCandidate[];
+  partial: boolean;
+  notices: string[];
+  titleReads?: NativePacket[];
+  outlineEntries?: ReturnType<typeof outlineHeadings>;
+  native: NativePacket[];
+  selection?: Selection;
+  scoring?: WorkbenchSearchScoring;
+  scoredCodeIds?: readonly string[];
+};
+
+export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = call, scoped: typeof callProject = callProject) {
+  let metadata: ReturnType<typeof createBrowserNativeMetadataCodec> | undefined;
+
+  const read = async (selection: Selection, tool: string, args: Record<string, unknown>,
+      check: CheckCurrent, retain: (packet: NativePacket) => void,
+      scoring?: (value: WorkbenchSearchScoring | undefined) => void, materialized = false) => {
+    check();
+    // Explicit subset fields keep singleton reads on the combined owner too.
+    const arguments_ = tool === 'airk_query_scope'
+      ? args : { ...args, project_ids: selection.project_ids, index_ids: selection.index_ids, member_availability: 'report' };
+    const method = body.searchCall(tool, arguments_, 'full');
+    const request = { selection, method };
+    const reply = await scoped(project.id, 'search.call', request);
+    check();
+    if (reply.kind === 'failed') retain({ operation: tool, request, response: reply });
+    const original = resultOf(reply);
+    const raw = searchBody(original), observation = fields(fields(raw.selection).selection);
+    if (fields(original.result).isError === true && !Array.isArray(raw.members)) {
+      retain({ operation: tool, request, response: reply });
+      throw Error(workerStartRefusal(raw.error) ?? (string(fields(raw.error).code) || 'The native evidence request was refused.'));
+    }
+    const binding: ReturnedScopeBinding = {
+      scopeIdentity: string(observation.scope_identity), catalogRevision: selection.expected_catalog_revision,
+      indexIds: selection.index_ids, projectIds: selection.project_ids,
+    };
+    if (tool === 'airk_query_scope') {
+      const selected=fields(raw.selection);
+      if (raw.schema !== 'airk.query-scope/1' || observation.owner !== 'admin'
+          || !/^[0-9a-f]{64}$/.test(string(observation.scope_identity))
+          || !/^[0-9a-f]{64}$/.test(string(raw.scope_identity)) || !/^[0-9a-f]{64}$/.test(string(selected.identity))
+          || !sameIds(selected.project_ids,selection.project_ids,'prj_') || !sameIds(selected.index_ids,selection.index_ids,'idx_')
+          || raw.catalog_revision !== selection.expected_catalog_revision || observation.catalog_revision !== selection.expected_catalog_revision) {
+        throw Error('The native query scope does not match the bookmarked project revision.');
+      }
+      retain({ operation: tool, request, response: reply });
+      return raw;
+    }
+    if (!returnedSearchScopeMatches(original, binding)) {
+      throw Error(workerStartRefusal(raw.error) ?? (string(fields(raw.error).code) || 'The result did not match the bookmarked project scope.'));
+    }
+    metadata ??= createBrowserNativeMetadataCodec();
+    const verified = await metadata.materializeNativeMetadata(searchBody(original), check);
+    check();
+    if (!returnedSearchScopeMatches(verified, binding, true)) throw Error('A member result did not match the admitted search scope.');
+    if (scoring) {
+      const envelope = original.status === 'tool_result' ? fields(original.result) : original;
+      scoring(scoredSearch(fields(envelope._meta)[SEARCH_SCORING_META], verified, {
+        owner: 'admin', identity: binding.scopeIdentity, revision: binding.catalogRevision,
+        indexes: binding.indexIds, projects: binding.projectIds,
+      }));
+    }
+    retain({ operation: tool, request, response: reply });
+    // Project the original native JSON so that agent pointers and publication
+    // references address exactly the bytes delivered by the service.
+    return materialized ? verified : raw;
+  };
+
+  return {
+    async treeWatch(check:CheckCurrent) {
+      const ids=composerIndexes(project).map(row=>row.id).sort();
+      const states: Record<string,string>={};
+      if(!ids.length)return states;
+      const selection=projectSelection(project,ids), cursors=new Set<string>();
+      let cursor:string|undefined, identity:string|undefined;
+      for(let n=0;n<128;n++) {
+        const raw=await read(selection,'airk_query_scope',{view:'indexes',project_id:project.id,include_watch:true,
+          limit:32,max_bytes:32768,...(cursor && {cursor})},check,()=>{});
+        const selected=fields(raw.selection);
+        const observed=JSON.stringify([raw.scope_identity,selected.identity,fields(selected.selection).scope_identity]);
+        if(raw.view!=='indexes' || !Array.isArray(raw.items) || (identity && identity!==observed))
+          throw Error('The project watch observation changed. Refresh the tree.');
+        identity=observed;
+        for(const value of raw.items) {
+          const row=fields(value), index=string(row.index_id), member=fields(fields(row.membership).membership);
+          const label=watchLabel(row.watch_state);
+          if(!ids.includes(index) || member.index_id!==index || member.project_id!==project.id || Object.hasOwn(states,index) || !label)
+            throw Error('The service returned an unrelated or invalid watch observation.');
+          states[index]=label;
+        }
+        if(raw.truncated===false && raw.cursor===null) {
+          if(Object.keys(states).length!==ids.length)throw Error('The service omitted a selected index watch state.');
+          return states;
+        }
+        cursor=string(raw.cursor);
+        if(!cursor || cursors.has(cursor))throw Error('Watch status is incomplete. Refresh the tree.');
+        cursors.add(cursor);
+      }
+      throw Error('The project watch listing exceeded its page limit.');
+    },
+    async captureEvidence(check: CheckCurrent) {
+      const scope = await catalog(port, project, check);
+      if (!scope.indexes.length) throw Error('No readable indexes are available in this project.');
+      const indexes = scope.indexes.map(({ id, name }) => ({ id, name }));
+      const readEvidence = async (input: EvidenceRequest, current: CheckCurrent, retain: (packet: NativePacket) => void, materialized = false): Promise<VerifiedRead> => {
+        let packet: NativePacket | undefined;
+        const selection = projectSelection(project, selectedEvidenceIndexes(input, indexes.map(index => index.id)).sort());
+        const { index_ids: _selected, ...arguments_ } = input.arguments;
+        const payload = await read(selection, input.tool, arguments_, current, observed => {
+          packet = observed;
+          retain(observed);
+        }, undefined, materialized);
+        if (!packet) throw Error('The service omitted the read receipt.');
+        return { payload, observation: packet };
+      };
+      return { indexes, read: readEvidence };
+    },
+
+    async search(query: string, workspace: string | undefined, check: CheckCurrent, selectedIndex?: string,
+      kind: 'code' | 'documents' | 'passages' = 'code', tree?: TreeSearch,
+      showPassages?: (snapshot: WorkbenchSearchResult) => void): Promise<WorkbenchSearchResult> {
+      if(tree && (tree.index!==selectedIndex || kind!=='passages')) throw Error('Select the tree item again.');
+      if (tree?.file && !fileMatchesBranch(tree.file, project.id, tree.index, tree.root)) {
+        throw Error('The listed file does not belong to the selected tree item. Refresh the tree.');
+      }
+      const scope = await catalog(port, project, check, selectedIndex);
+      if (tree?.root && scope.indexes.length && !scope.indexes.find(index => index.id === tree.index)?.roots.has(tree.root)) {
+        throw Error('The selected source root is unavailable. Refresh the tree.');
+      }
+      const result: WorkbenchSearchResult = {
+        query, citations: [], coverage: [...scope.excluded], missing: [], native: [], notices: [],
+        partial: project.state === 'partial' || project.truncated || scope.excluded.length > 0,
+      };
+      if (selectedIndex) result.notices.push('Search is limited to the selected index.');
+      if (workspace) {
+        try {
+          const folders = await missingFolders(port, workspace, scope.registered, check);
+          result.missing = folders.missing;
+          if (folders.partial) result.notices.push('Some workspace folders or index marks could not be checked.');
+          result.partial ||= folders.partial || folders.missing.length > 0;
+        } catch (error) {
+          check();
+          result.notices.push(error instanceof Error ? error.message : 'Workspace folder coverage is unavailable.');
+          result.partial = true;
+        }
+      }
+      if (!scope.indexes.length) {
+        result.notices.push('No readable indexes are available. Set up an index or add it to an index set.');
+        result.partial = true;
+        return result;
+      }
+      const discloseLimits = (raw: Record<string,unknown>) => {
+        const rows = [raw,...array(raw.members).flatMap(value=>{ const member=fields(value);return [member,fields(fields(member.result).structuredContent ?? member.result)]; })];
+        if (rows.some(row=>row.truncated === true || row.cutoff || row.cursor != null || fields(row.page).cursor != null || row.continuation_unavailable)) {
+          result.partial = true;
+          result.notices.push(raw.cursor || fields(raw.page).cursor ? 'Truncated · more results available' : 'Truncated · results are incomplete');
+        }
+      };
+      const selection = projectSelection(project, scope.indexes.map(index => index.id).sort());
+      result.selection = selection;
+      if (kind === 'passages') {
+        const raw = await read(selection, 'airk_search', {query, limit:32, max_bytes:65536,
+          ...(tree?.root && {source_root_id:tree.root}),
+          ...(tree?.file && {exact_path:tree.file.indexedPath,origin_publication:tree.file.origin.publication.token})}, check,
+          packet => result.native.push(packet), scoring => { result.scoring = scoring; });
+        discloseLimits(raw);
+        const projected = projectPassages(raw, scope.indexes, query);
+        if(tree && projected.citations.some(hit=>hit.indexId!==tree.index || hit.projects.length!==1 || hit.projects[0]!==project.id
+          || tree.root && hit.rootId!==tree.root || tree.file && (hit.path!==tree.file.indexedPath
+          || hit.relative!==tree.file.path || hit.revision!==tree.file.origin.publication.token))){
+          throw Error('A passage belongs to a different tree item or publication. Refresh the listing.');
+        }
+        result.citations = projected.citations.map(hit => ({ ...hit, title: passageTitle(hit, []) }));
+        result.coverage.push(...projected.coverage);
+        result.partial ||= projected.partial;
+        if (result.citations.length === 0) return result;
+
+        // The validated passages are usable while optional same-publication titles load.
+        showPassages?.(result);
+        let enriched = result;
+        const current = () => {
+          try { check(); return true; } catch { return false; }
+        };
+        await enrichPassageOutlines<NativePacket>(result.citations, async (hit, retain) => {
+          const index = scope.indexes.find(index => index.id === hit.indexId)!;
+          const outline = await read(projectSelection(project, [index.id]), 'airk_outline', {
+            path: hit.path, origin_publication: hit.revision, compact: false, limit: 100, max_bytes: 16384,
+          }, check, retain);
+          return projectDocuments(outline, [index]);
+        }, current, ({ titles, outlineEntries, outlineNotes, titleReads }) => {
+          enriched = { ...result, citations: result.citations.map((hit, i) => ({ ...hit, title: titles[i] })),
+            notices: [...result.notices, ...outlineNotes], titleReads, outlineEntries };
+          showPassages?.(enriched);
+        });
+        return enriched;
+      }
+      const input = kind === 'code' ? defaultCodeSearch(query)
+        : { tool: 'airk_document_facts', arguments: { name: query, limit: 32, max_bytes: 65536, compact: false } };
+      const projectResults = kind === 'code' ? projectCode : projectDocuments;
+      try {
+        let annotation: WorkbenchSearchScoring | undefined;
+        const raw = await read(selection, input.tool, input.arguments, check, packet => result.native.push(packet),
+          kind === 'code' ? value => { annotation = value; } : undefined);
+        discloseLimits(raw);
+        const projected = projectResults(raw, scope.indexes);
+        const citations = [...new Map(projected.citations.map(citation => [citation.key, citation])).values()];
+        if (annotation) {
+          const mapped = projectScoredCode(raw, citations.map(row => ({ id: row.key, indexId: row.indexId, resultPointer: row.resultPointer })), annotation);
+          result.scoredCodeIds = mapped.scoredCodeIds;
+          result.scoring = annotation;
+        }
+        result.citations = citations;
+        result.coverage.push(...projected.coverage);
+        result.partial ||= projected.partial;
+      } catch (error) {
+        check();
+        const reason = error instanceof Error ? error.message : 'Search could not be completed.';
+        result.coverage.push(...scope.indexes.map(index => ({
+          indexId: index.id, name: index.name, kind: kind === 'code' ? 'Code' as const : 'Documents' as const, state: 'unavailable' as const, reasons: [reason],
+        })));
+        result.partial = true;
+      }
+      return result;
+    },
+
+    async treeExcerpt(file:TreeFile, check:CheckCurrent) {
+      const {origin}=file;
+      const member = project.members.find(item => item.id === origin.index_id);
+      if (!fileMatchesBranch(file, project.id, origin.index_id, origin.source_root_id)
+        || !member?.roots.some(root => !root.missing && root.id === origin.source_root_id)) {
+        throw Error('The listed file is outside this project. Refresh the tree.');
+      }
+      const citation={indexId:origin.index_id,rootId:origin.source_root_id,path:file.indexedPath,relative:file.path,
+        revision:origin.publication.token,projects:origin.project_ids,range:{start:1,end:1}};
+      const input=citationRead({path:citation.path,revision:citation.revision,start:1,end:1});
+      const raw=await read(projectSelection(project,[citation.indexId]),input.tool,
+        {...input.arguments,origin_publication:citation.revision},check,()=>{},undefined,true);
+      const rows=combinedRows(raw);
+      const hit=rows?.length===1 ? rows[0] : undefined;
+      if(!hit || hit.origin.index_id!==citation.indexId || hit.origin.project_ids.length!==1 || hit.origin.project_ids[0]!==project.id
+        || hit.origin.source_root_id!==citation.rootId || hit.origin.source_relative_path!==citation.relative
+        || hit.origin.publication.token!==citation.revision)throw Error('The first line did not match the listed file. Refresh the project.');
+      const content=citedText(raw,citation), verified=contextOrigin(raw,citation);
+      if(!verified || !content || content.truncated)throw Error('The indexed first line is unavailable at this publication. Refresh the project.');
+      const sourceHash=string(fields(hit.row.citation).content_hash);
+      return {origin:verified,text:content.text,sourceHash:/^[a-f0-9]{64}$/.test(sourceHash)?sourceHash:undefined};
+    },
+    async open(result: WorkbenchSearchResult, citation: SearchCitation, check: CheckCurrent) {
+      if (!result.selection || !result.citations.includes(citation)) throw Error('Search again to open this citation.');
+      const selection = projectSelection(project, [citation.indexId]);
+      let native: NativePacket | undefined;
+      const input = citationRead({ path: citation.path, revision: citation.revision, hash: citation.hash,
+        start: citation.range.start, end: citation.range.end });
+      try {
+        const raw = await read(selection, input.tool, input.arguments, check, packet => { native = packet; });
+        const content = citedText(raw, citation);
+        const origin = content && !content.truncated ? contextOrigin(raw, citation) : undefined;
+        return { content, native, origin, error: content ? undefined : 'The indexed text for this exact citation is unavailable. Search again to find the current publication.' };
+      } catch (error) {
+        check();
+        if (!native) throw error;
+        return { native, error: error instanceof Error ? error.message : 'The source read failed.' };
+      }
+    },
+  };
+}

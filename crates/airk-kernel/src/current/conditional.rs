@@ -23,6 +23,7 @@ impl Kernel {
             path.len() <= 8192 && !path.contains('\0'),
             "invalid indexed path"
         );
+        read.require_path(path)?;
         let token = revision(read.token()?);
         ensure!(
             options.revision.is_none_or(|expected| expected == token),
@@ -37,6 +38,7 @@ impl Kernel {
                 if options.follow_moves
                     && let Some(candidate) = owned
                 {
+                    read.require_path(&candidate)?;
                     let file = read
                         .file_metadata(&self.store, &candidate)?
                         .context("current artifact metadata missing")?;
@@ -137,6 +139,14 @@ impl Kernel {
         path: &str,
         options: &EvidenceReadOptions,
     ) -> Result<ConditionalRead<FileInfo>> {
+        self.file_info_conditional_with_profile_families(path, options, false)
+    }
+    pub fn file_info_conditional_with_profile_families(
+        &self,
+        path: &str,
+        options: &EvidenceReadOptions,
+        include_profile_families: bool,
+    ) -> Result<ConditionalRead<FileInfo>> {
         let pinned = self.current_reader()?;
         let read = self.current_resolve(&pinned, path, options)?;
         if read.resolved_path.is_none() {
@@ -149,8 +159,19 @@ impl Kernel {
             .resolved_path
             .clone()
             .context("resolved path missing")?;
-        let payload = self.current_file_info(&pinned, &path)?;
-        self.current_conditional(&pinned, read, options, "file_info/1", payload)
+        let payload =
+            self.current_file_info_with_profile_families(&pinned, &path, include_profile_families)?;
+        if include_profile_families {
+            self.current_conditional(
+                &pinned,
+                read,
+                options,
+                ("file_info/profile_families/1", true),
+                payload,
+            )
+        } else {
+            self.current_conditional(&pinned, read, options, "file_info/1", payload)
+        }
     }
 
     pub fn read_file_conditional(
@@ -201,7 +222,9 @@ impl Kernel {
     ) -> Result<ConditionalRead<SearchResponse>> {
         airk_core::validate_budget(1, max_bytes)?;
         ensure!(
-            before <= 100 && after <= 100 && line > 0,
+            before <= airk_core::native_reads::CONTEXT_RADIUS_MAX
+                && after <= airk_core::native_reads::CONTEXT_RADIUS_MAX
+                && line > 0,
             "invalid context bounds"
         );
         let pinned = self.current_reader()?;

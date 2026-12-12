@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { strict as assert } from 'node:assert';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { test } from 'node:test';
-import { scalarWithRetainedDetails, headline, indexContents, semanticExplanation, sourceWorkExplanation, statusSummary, workProgressDisplay } from '../explorerStatus';
+import { scalarWithRetainedDetails, headline, headlineWork, indexContents, semanticExplanation, sourceWorkExplanation, statusSummary, workProgressDisplay } from '../explorerStatus';
 import type { ProjectSummary, ProjectWorkView } from '../explorerContracts';
 
 test('airk_status maps to separate readiness, freshness and semantic observations', () => {
@@ -14,12 +16,39 @@ test('airk_status maps to separate readiness, freshness and semantic observation
         runtime: { versions_match: null }, work: { project_paused: false, progress: { phase: 'extract' } },
     }, 5);
     assert.deepEqual(summary, { indexState: 'available', semantic: 'partial', freshness: 'idle', observedAt: 5, publication: 'airk-r1:tok',
-        files: 12, chunks: 40, semanticCompleted: 4, semanticSelected: 12, liveSourceVerified: false, vectorsEnabled: true,
-        localModelReady: true, versionsMatch: null, workPhase: 'extract', workPaused: false });
+        files: 12, chunks: 40, semanticReadiness: { state: 'partial', completed_artifacts: 4, selected_artifacts: 12 }, semanticCompleted: 4, semanticSelected: 12, liveSourceVerified: false, vectorsEnabled: true,
+        localModelReady: true, versionsMatch: null, workPhase: 'extract', workPaused: false,
+        work: { project_paused: false, progress: { phase: 'extract' } } });
     const unavailable = statusSummary({ index_state: 'unavailable', index_error: { code: 'index_unavailable', message: 'private detail' }, files: null, publication: null }, 1);
     assert.deepEqual(unavailable, { indexState: 'unavailable', semantic: 'unknown', freshness: 'unknown', observedAt: 1, indexError: 'index_unavailable' });
     assert.equal(unavailable.files, undefined, 'null counts stay unknown, never zero');
     assert.equal(statusSummary({ index_state: 'odd', semantic_readiness: { state: 'bogus' }, freshness: { state: 'great' } }).semantic, 'unknown');
+});
+
+test('combined status aggregates bounded readable members without inventing scalar publication or unique counts', () => {
+    const member = (number: number, files: unknown) => ({ index_id: `idx_${String(number).repeat(32)}`, outcome: 'complete', result: {
+        index_state: 'available', files, chunks: 4, indexed_vectors: 3, observed_unix_ms: 5,
+        publication: { token: `member-${number}` }, semantic_readiness: { state: 'ready' }, freshness: { state: 'idle', live_source_verified: false }, vectors_enabled: true,
+    } });
+    const payload = { schema: 'airk.combined-read/1', partial: false, members: [member(1, 5), member(2, 5)], publication_vector: { authority: 'a'.repeat(64), members: [] } };
+    const summary = statusSummary(payload, 10);
+    assert.equal(summary.indexState, 'available'); assert.equal(summary.files, 10);
+    assert.equal(summary.semantic, 'ready'); assert.equal(summary.freshness, 'idle');
+    assert.equal(summary.vectorsEnabled, true); assert.equal(summary.publication, undefined);
+    assert.equal(summary.liveSourceVerified, false);
+    assert.equal(summary.combined?.available, 2); assert.equal(summary.combined?.total, 2); assert.equal(summary.combined?.partial, false);
+    assert.match(summary.combined!.countsQualifier, /not unique sources/);
+    assert.deepEqual(summary.combined!.nativeResult, payload);
+    assert.deepEqual(summary.combined!.members.map(member => member.status.observedAt), [5, 5]);
+    const failed = { index_id: 'idx_' + '3'.repeat(32), outcome: 'failed', is_error: true, result: { error: { code: 'helper_unavailable', retryable: true, retry: { complete: true } } } };
+    const partial = statusSummary({ ...payload, partial: true, members: [member(1, 5), failed] }, 10);
+    assert.equal(partial.indexState, 'available', 'one usable member stays searchable');
+    assert.equal(partial.files, 5); assert.equal(partial.semantic, 'partial');
+    assert.equal(partial.combined?.partial, true); assert.equal(partial.vectorsEnabled, undefined);
+    assert.deepEqual(headline('ready', partial, 1), { word: 'partial indexes', severity: 'warn' });
+    assert.deepEqual(partial.combined!.nativeResult.members, [member(1, 5), failed]);
+    assert.equal(statusSummary({ ...payload, members: [member(1, null)] }, 10).files, undefined);
+    assert.equal(statusSummary({ schema: 'airk.combined-read/1', members: [] }).indexState, 'unknown');
 });
 
 test('the headline reports the worst condition and never merges states into OK', () => {
@@ -117,4 +146,51 @@ test('scalar observations retain scoped details with independent ages without in
     assert.equal(unavailable.observedAt,300);assert.equal(unavailable.detailsObservedAt,100);
     assert.equal(scalarWithRetainedDetails(scalar),scalar);
     assert.equal(details.files,99);assert.equal(details.observedAt,100);
+});
+
+
+test('unavailable saved semantic pipelines retain native metadata without becoming an opt-out or ready',()=>{
+    const semantic={state:'unavailable',failure:'legacy_saved_semantic_conversion_unavailable',future:{reason:'preserved'}},adoption={compatibility:{semantic:'unavailable'},future:['original']};
+    const summary=statusSummary({index_state:'available',vectors_enabled:false,semantic_readiness:semantic,legacy_adoption:adoption});
+    assert.equal(summary.semantic,'unavailable');assert.deepEqual(summary.semanticReadiness,semantic);assert.deepEqual(summary.legacyAdoption,adoption);
+    assert.deepEqual(headline('ready',summary,1),{word:'semantic unavailable',severity:'warn'});
+    assert.match(semanticExplanation(summary).title,/unavailable/);assert.match(semanticExplanation(summary).detail,/not a saved vector opt-out/);
+    assert.notEqual(summary.semanticReadiness,semantic);
+    const member=(state:string)=>({outcome:'complete',index_id:'idx_'+(state==='ready'?'b':'a').repeat(32),result:{index_state:'available',semantic_readiness:{state}}});
+    assert.equal(statusSummary({schema:'airk.combined-read/1',members:[member('unavailable')]}).semantic,'unavailable');
+    assert.equal(statusSummary({schema:'airk.combined-read/1',members:[member('unavailable'),member('ready')]}).semantic,'partial');
+});
+
+test('a scoped memory wait takes precedence over retained work until readiness is observed', () => {
+    const waiting = statusSummary({ index_state: 'unknown', publication: null, files: null,
+        index_error: { code: 'memory_budget', stage: 'setup', message: 'Waiting for memory', retryable: true } });
+    assert.equal(waiting.files, undefined);
+    assert.equal(waiting.publication, undefined);
+    const retained = { jobState: 'running', paused: true, route: { state: 'not_readable' } } as const;
+    assert.deepEqual(headline('ready', waiting, 1, retained), { word: 'Waiting for memory', severity: 'info' });
+    assert.deepEqual(headline('ready', statusSummary({ index_state: 'available' }), 1), { word: 'ready', severity: 'ok' });
+});
+
+test('a service_starting status reads as starting, from the shared fixture', () => {
+    const shared = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../fixtures/wire/service_starting_status.json'), 'utf8'));
+    const starting = shared.cases.filter((entry: { expected: { outcome: string } }) => entry.expected.outcome === 'starting');
+    assert.ok(starting.length > 0);
+    for (const entry of starting) {
+        const summary = statusSummary(entry.expected.body);
+        assert.equal(summary.indexState, 'unknown', entry.name);
+        assert.equal(summary.publication, undefined, entry.name);
+        assert.deepEqual(headline('ready', summary, 1), entry.expected.headline, entry.name);
+        // The status-bar caller's retained work and route never replace it.
+        for (const project of [
+            { jobState: 'running', pendingJobState: 'pending', paused: true, committedChanges: 3, capturedFiles: 9 },
+            { jobState: 'running', committedChanges: 3, capturedFiles: 9 },
+            { paused: true },
+        ]) {
+            const work = headlineWork(project, { state: 'not_readable' as const });
+            assert.deepEqual(headline('ready', { ...summary, freshness: 'running', workPaused: true, workJobState: 'running' }, 1, work), entry.expected.headline, entry.name);
+            assert.deepEqual(headline('degraded', summary, 1, work), entry.expected.headline, entry.name);
+        }
+    }
+    // Another unobserved status keeps its not-readable warning.
+    assert.equal(headline('ready', statusSummary({ index_state: 'unknown', index_error: { code: 'status_timeout' } }), 1).severity, 'warn');
 });

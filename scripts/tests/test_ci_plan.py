@@ -1,218 +1,101 @@
 # SPDX-License-Identifier: Apache-2.0
+"""Required CI selection and hosted runner placement."""
 import importlib.util
-import json
 from pathlib import Path
-import tempfile
+import re
 import unittest
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location("ci_plan", Path(__file__).parents[1] / "ci-plan.py")
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("ci_plan", ROOT / "scripts/ci-plan.py")
 plan = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plan)
 
 
 class PlanTests(unittest.TestCase):
-    def test_only_verified_pinned_repair_can_skip_rebuilding_on_main(self):
-        with patch.object(plan, "repair_scope", return_value={}) as verified:
-            for event in ("pull_request", "push"):
-                self.assertEqual(plan.pinned_repair_plan(event),
-                                 dict(native=False, container=False, extension=False, contracts=True))
-            self.assertEqual(verified.call_count, 2)
-            for event in ("workflow_dispatch", "workflow_call"):
-                self.assertIsNone(plan.pinned_repair_plan(event))
-            self.assertEqual(verified.call_count, 2)
-        for failure in (ValueError("changed inputs"), FileNotFoundError("removed repair"),
-                        plan.subprocess.CalledProcessError(1, ["git", "merge-base"])):
-            with self.subTest(failure=failure), patch.object(plan, "repair_scope", side_effect=failure):
-                self.assertIsNone(plan.pinned_repair_plan("push"))
+    def test_only_complete_prose_diffs_skip_code(self):
+        self.assertTrue(plan.docs_only(["docs/roadmap/cleanup.md", "CONTRIBUTING.md"]))
+        for changes in ([], ["docs/guide.md", "src/old.rs"], ["crates/airk-core/README.md"],
+                        ["packages/vscode/README.md"], ["docs/screenshots/airk.png"], ["THIRD_PARTY_NOTICES.md"],
+                        ["NEW-PACKAGE.md"], ["docs/releases/release-1.9.0.md"]):
+            with self.subTest(changes=changes):
+                self.assertFalse(plan.docs_only(changes))
 
-    def test_docs_and_extension_content(self):
-        self.assertFalse(any(plan.classify(["docs/a.md", "README.md"], "pull_request").values()))
-        self.assertEqual(plan.classify(["packages/vscode/README.md"], "pull_request"),
-                         dict(native=False, container=False, extension=True, contracts=False))
-
-    def test_unknown_deleted_and_renamed_code_requires_full_validation(self):
-        for paths in (["Cargo.lock"], ["new-file"], ["crates/old.rs", "docs/new.md"],
-                      [".github/workflows/ci.yml"], ["Dockerfile"], [], ["scripts/package-native.py"]):
-            with self.subTest(paths=paths):
-                self.assertTrue(all(plan.classify(paths, "pull_request").values()))
-
-    def test_main_and_manual_build_full_candidates(self):
+    def test_the_pr_base_and_head_include_both_sides_of_a_rename(self):
+        base, head = "a" * 40, "b" * 40
+        event = {"pull_request": {"base": {"sha": base}, "head": {"sha": head}}}
+        with patch.object(plan.subprocess, "check_output", return_value=b"crate.rs\0docs/guide.md\0") as diff:
+            self.assertTrue(plan.code_required("pull_request", event))
+        diff.assert_called_once_with(["git", "diff", "--no-renames", "--name-only", "-z", base + "..." + head, "--"])
         for event in ("push", "workflow_dispatch", "workflow_call"):
-            self.assertTrue(all(plan.classify(["docs/a.md"], event).values()))
+            self.assertTrue(plan.code_required(event, {}))
 
-    def test_typescript_requires_real_adapter(self):
-        self.assertTrue(plan.classify(["packages/vscode/src/native.ts"], "pull_request")["native"])
+    def test_gate_rejects_missing_extra_failed_cancelled_and_unexpected_skips(self):
+        for code, outcome in (("true", "success"), ("false", "skipped")):
+            jobs = {name: {"result": outcome} for name in ("cli", "fixtures", "contracts", "extension")}
+            jobs["quick"] = {"outputs": {"code": code}, "result": "success"}
+            plan.require_results(jobs)
+            for name in jobs:
+                for bad in {"failure", "cancelled", "success", "skipped"} - {jobs[name]["result"]}:
+                    with self.subTest(name=name, bad=bad, code=code), self.assertRaises(ValueError):
+                        plan.require_results({**jobs, name: {**jobs[name], "result": bad}})
+            for bad in ({k: v for k, v in jobs.items() if k != "fixtures"},
+                        {**jobs, "unexpected": {"result": "success"}},
+                        {**jobs, "quick": {"result": "success", "outputs": {}}}):
+                with self.assertRaises(ValueError):
+                    plan.require_results(bad)
 
-    def test_gate_accepts_only_the_exact_planned_results(self):
-        selected = plan.classify(["docs/a.md"], "pull_request")
-        results = {"plan": "success", "quick": "success", **dict.fromkeys(selected, "skipped")}
-        plan.require_results(selected, results)
-        for name in results:
-            for wrong in ("failure", "cancelled", "unexpected"):
-                with self.subTest(name=name, wrong=wrong), self.assertRaises(ValueError):
-                    plan.require_results(selected, {**results, name: wrong})
-        full = dict.fromkeys(selected, True)
-        with self.assertRaises(ValueError):
-            plan.require_results(full, results)
+    def test_pr_main_and_manual_have_only_free_feedback(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertEqual(set(re.findall(r"^  ([\w-]+):$", workflow.split("jobs:\n")[1], re.M)),
+                         {"quick", "cli", "fixtures", "contracts", "extension", "required"})
+        self.assertEqual(set(re.findall(r"^    runs-on: (.+)$", workflow, re.M)),
+                         {"ubuntu-24.04", "${{ matrix.os }}"})
+        self.assertIn("os: [ubuntu-24.04, windows-2025, macos-15, macos-15-intel]", workflow)
+        self.assertIn("- os: windows-2025", workflow)
+        self.assertIn("- os: macos-15\n", workflow)
+        self.assertIn("cargo run --locked --timings -p airkctl --bin airk --no-default-features -- --version", workflow)
+        self.assertIn("--no-tests fail", workflow)
+        self.assertIn("name: Required checks\n    if: ${{ always() }}", workflow)
+        self.assertIn("needs: [quick, contracts, extension, cli, fixtures]", workflow)
+        self.assertIn("signed-off:", (ROOT / ".github/workflows/dco.yml").read_text())
+        for retired in ("build-service-runtime.py", "docker/build-push-action", "--profile release",
+                        "airk-linux-8", "airk-windows-8", "macos-15-xlarge", "macos-15-large"):
+            self.assertNotIn(retired, workflow)
 
-    def test_required_gate_preserves_pr_and_feature_refs_and_skips_only_main_cancellation(self):
-        workflow = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        required = workflow.split("\n  required:\n", 1)[1]
-        condition = next(line.strip() for line in required.splitlines() if line.startswith("    if:"))
-        # A skipped required job can satisfy branch protection. Preserve the
-        # original always() behavior for PRs, even when their work is canceled.
-        self.assertEqual(condition,
-                         "if: ${{ always() && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main' || !cancelled()) }}")
-        self.assertIn("needs: [plan, quick, contracts, extension, native, container]", required)
-        self.assertIn("run: python scripts/ci-plan.py gate", required)
-        self.assertNotIn("continue-on-error", required)
-        protected_event = condition.split("github.event_name == '", 1)[1].split("'", 1)[0]
-        cancellation_ref = condition.split("github.ref != '", 1)[1].split("'", 1)[0]
-        results = {"plan": "success", "quick": "success", "native": "success",
-                   "container": "skipped", "extension": "skipped", "contracts": "skipped"}
-        for event, ref, cancelled, native, runs, accepts in (
-                ("pull_request", "refs/pull/54/merge", True, "cancelled", True, False),
-                ("pull_request", "refs/pull/54/merge", True, "failure", True, False),
-                ("pull_request", "refs/pull/54/merge", False, "failure", True, False),
-                ("pull_request", "refs/pull/54/merge", False, "success", True, True),
-                ("push", "refs/heads/main", True, "cancelled", False, False),
-                ("push", "refs/heads/main", False, "cancelled", True, False),
-                ("push", "refs/heads/main", False, "failure", True, False),
-                ("push", "refs/heads/main", False, "success", True, True),
-                ("workflow_dispatch", "refs/heads/main", True, "cancelled", False, False),
-                ("workflow_dispatch", "refs/heads/feature", True, "cancelled", True, False),
-                ("workflow_dispatch", "refs/heads/feature", False, "success", True, True)):
-            with self.subTest(event=event, ref=ref, cancelled=cancelled, native=native), \
-                    patch.object(plan, "require_results", wraps=plan.require_results) as gate:
-                should_run = event == protected_event or ref != cancellation_ref or not cancelled
-                self.assertEqual(should_run, runs)
-                if should_run:
-                    observed = {**results, "native": native}
-                    if accepts:
-                        gate(plan.promoted_plan(), observed)
-                    else:
-                        with self.assertRaises(ValueError):
-                            gate(plan.promoted_plan(), observed)
-                    gate.assert_called_once()
-                else:
-                    gate.assert_not_called()
-
-    def test_promoted_gate_still_rejects_interrupted_missing_and_failed_work(self):
-        selected = plan.promoted_plan()
-        results = {"plan": "success", "quick": "success", "native": "success",
-                   "container": "skipped", "extension": "skipped", "contracts": "skipped"}
-        for name in ("plan", "quick", "native"):
-            for wrong in ("failure", "cancelled", "skipped", "", None):
-                with self.subTest(name=name, wrong=wrong), self.assertRaises(ValueError):
-                    plan.require_results(selected, {**results, name: wrong})
-        for name in results:
-            missing = {key: value for key, value in results.items() if key != name}
-            with self.subTest(missing=name), self.assertRaises(ValueError):
-                plan.require_results(selected, missing)
-        with self.assertRaises(ValueError):
-            plan.require_results(selected, {**results, "unexpected_job": "success"})
-
-    def test_manually_invoked_gate_never_accepts_cancelled_native_as_success(self):
-        selected = plan.promoted_plan()
-        results = {"plan": "success", "quick": "success", "native": "cancelled",
-                   "container": "skipped", "extension": "skipped", "contracts": "skipped"}
-        needs = {name: {"result": result} for name, result in results.items()}
-        needs["plan"]["outputs"] = {"plan": json.dumps(selected)}
-        with patch.dict(plan.os.environ, {"AIRK_NEEDS": json.dumps(needs)}, clear=True), \
-                patch("sys.argv", ["ci-plan.py", "gate"]), \
-                self.assertRaisesRegex(ValueError, "Required check results differ"):
-            plan.main()
-
-    def test_native_matrix_gates_three_hosts_on_prs_and_intel_only_after_promotion(self):
-        targets = lambda *args: [row["target"] for row in plan.native_matrix(plan.native_targets(*args))["include"]]
-        every = [row["target"] for row in plan.NATIVE_ROWS]
-        self.assertEqual(targets("pull_request", False), ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"])
-        self.assertEqual(targets("push", True), ["x86_64-apple-darwin"])
-        self.assertEqual(targets("push", False), every)
-        for event in ("workflow_dispatch", "workflow_call"):
-            self.assertEqual(targets(event, False), every)
-        self.assertEqual(targets("pull_request", False, True), every, "qualification always covers all hosts")
-        self.assertEqual(plan.NATIVE_ROWS[3]["timeout_minutes"], 120)
-        with self.assertRaises(ValueError):
-            plan.native_matrix(("unknown-target",))
-
-    def test_dependency_toolchain_and_ci_changes_rebuild_every_target_on_main(self):
-        for paths in ([], ["Cargo.lock"], ["crates/airk-core/Cargo.toml"], ["rust-toolchain.toml"], [".cargo/config.toml"],
-                      ["Dockerfile"], ["scripts/ci-prune-target.py"], [".github/workflows/ci.yml"], [".config/nextest.toml"],
-                      ["crates/airk-core/src/lib.rs", "Cargo.lock"]):
-            with self.subTest(paths=paths):
-                self.assertTrue(plan.requires_full_main(paths))
-        for paths in (["crates/airk-core/src/lib.rs"], ["docs/a.md"], ["packages/vscode/src/native.ts", "scripts/ci-plan.py"]):
-            with self.subTest(paths=paths):
-                self.assertFalse(plan.requires_full_main(paths))
-
-    def test_promoted_main_requires_only_the_intel_native_job(self):
-        promoted = plan.promoted_plan()
-        plan.require_results(promoted, {"plan": "success", "quick": "success", "native": "success",
-                                        "container": "skipped", "extension": "skipped", "contracts": "skipped"})
-        with self.assertRaises(ValueError):
-            plan.require_results(promoted, {"plan": "success", "quick": "success", "native": "skipped",
-                                            "container": "skipped", "extension": "skipped", "contracts": "skipped"})
-
-    def run_push_plan(self, diff, promote=True):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "event.json").write_text(json.dumps({"before": "b" * 40, "after": "a" * 40}), encoding="utf-8")
-            environment = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "a" * 40,
-                           "GITHUB_EVENT_PATH": str(root / "event.json"), "GITHUB_OUTPUT": str(root / "output")}
-            def check_output(command, *args, **kwargs):
-                if command[:2] == ["git", "diff"]:
-                    if isinstance(diff, Exception):
-                        raise diff
-                    return "\0".join(diff).encode()
-                raise AssertionError(command)
-            with patch.dict(plan.os.environ, environment), patch("sys.argv", ["ci-plan.py", "plan", "--promotion", str(root / "promotion")]), \
-                    patch.object(plan.subprocess, "check_output", side_effect=check_output), \
-                    patch.object(plan, "pinned_repair_plan", return_value=None), \
-                    patch.object(plan, "try_promotion", return_value=promote) as attempted:
-                plan.main()
-            outputs = dict(line.split("=", 1) for line in (root / "output").read_text(encoding="utf-8").splitlines())
-            return outputs, attempted
-
-    def test_push_plans_promote_code_changes_and_rebuild_everything_otherwise(self):
-        outputs, attempted = self.run_push_plan(["crates/airk-core/src/lib.rs"])
-        attempted.assert_called_once()
-        self.assertEqual((outputs["promoted"], json.loads(outputs["plan"])), ("true", plan.promoted_plan()))
-        self.assertEqual([row["target"] for row in json.loads(outputs["native_matrix"])["include"]], list(plan.MAIN_TARGETS))
-        for diff in (["Cargo.lock"], plan.subprocess.CalledProcessError(128, ["git", "diff"])):
-            with self.subTest(diff=diff):
-                outputs, attempted = self.run_push_plan(diff)
-                attempted.assert_not_called()
-                self.assertEqual(outputs["promoted"], "false")
-                self.assertTrue(all(json.loads(outputs["plan"]).values()))
-                self.assertEqual(len(json.loads(outputs["native_matrix"])["include"]), 4)
-        outputs, _ = self.run_push_plan(["crates/airk-core/src/lib.rs"], promote=False)
-        self.assertEqual((outputs["promoted"], len(json.loads(outputs["native_matrix"])["include"])), ("false", 4))
-
-    def test_any_promotion_doubt_falls_back_to_the_complete_build(self):
-        commit = "a" * 40
-        def checkout(command, text):
-            return commit if command[-1] == "HEAD" else "c" * 40
-        for failure in (ValueError("tree differs"), RuntimeError("API unavailable"), KeyError("artifacts")):
-            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temporary, \
-                    patch.object(plan.subprocess, "check_output", side_effect=checkout), \
-                    patch.object(plan, "candidates") as module:
-                module.return_value.promote.side_effect = failure
-                self.assertFalse(plan.try_promotion(commit, Path(temporary) / "promotion"))
-                self.assertFalse((Path(temporary) / "promotion").exists())
-        with tempfile.TemporaryDirectory() as temporary, \
-                patch.object(plan.subprocess, "check_output", side_effect=lambda command, text: "b" * 40), \
-                patch.object(plan, "candidates") as module:
-            self.assertFalse(plan.try_promotion(commit, Path(temporary) / "promotion"), "another checkout never promotes")
-            module.return_value.promote.assert_not_called()
-        record = dict(schema="airk-ci-promotion/1", pull_request=5, producer=dict(run_id="777"))
-        with tempfile.TemporaryDirectory() as temporary, \
-                patch.object(plan.subprocess, "check_output", side_effect=checkout), \
-                patch.object(plan, "candidates") as module:
-            module.return_value.promote.return_value = record
-            self.assertTrue(plan.try_promotion(commit, Path(temporary) / "promotion"))
-            self.assertEqual(json.loads((Path(temporary) / "promotion/promotion.json").read_text(encoding="utf-8")), record)
+    def test_candidate_builds_on_four_standard_native_hosts_and_checks_before_upload(self):
+        workflow = (ROOT / ".github/workflows/github-release.yml").read_text()
+        header, jobs = workflow.split("\njobs:\n", 1)
+        self.assertEqual(re.findall(r"^  ([\w-]+):$", header, re.M), ["workflow_dispatch"])
+        self.assertRegex(header, r"publish:\n(?:        [^\n]+\n){2}        default: false")
+        self.assertIn('test "$GITHUB_REF_PROTECTED" = true', jobs)
+        self.assertIn('test "$NOMINATED_SHA" = "$GITHUB_SHA"', jobs)
+        self.assertEqual(set(re.findall(r"^  ([\w-]+):$", jobs, re.M)), {
+            "nominate", "native", "extension", "container", "preflight", "sign",
+            "package-linux", "assemble", "publish_qualified", "downloads"})
+        native = jobs.split("\n  native:\n")[1].split("\n  extension:\n")[0]
+        self.assertEqual(re.findall(r"- os: ([\w.-]+)\n            target: ([\w-]+)", native), [
+            ("ubuntu-24.04", "x86_64-unknown-linux-gnu"), ("windows-2025", "x86_64-pc-windows-msvc"),
+            ("macos-15", "aarch64-apple-darwin"), ("macos-15-intel", "x86_64-apple-darwin")])
+        commands = ("build-service-runtime.py --profile release", "check-service-install.py --runtime",
+                    "check-transformer-model.py --binary", "check-publication-faults.py --binary",
+                    "package-native.py --target", "name: airk-native-", "windows-staging-diagnostics.py")
+        self.assertEqual([native.count(command) for command in commands], [1] * len(commands))
+        positions = [native.index(command) for command in commands]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("--preserve-pair-metadata --attempts 1", native)
+        self.assertIn("fail-fast: false", native)
+        self.assertIn("!inputs.publish", native)
+        self.assertNotIn("secrets.", native)
+        self.assertEqual(workflow.count("build-service-runtime.py --profile release"), 1)
+        self.assertEqual(workflow.count("uses: docker/build-push-action"), 1)
+        self.assertIn("scripts/check-container.py --image airk:candidate", workflow)
+        signing = jobs.split("\n  sign:\n")[1].split("\n  package-linux:\n")[0]
+        self.assertIn("environment: native-signing", signing)
+        self.assertIn("environment: macos-signing", signing)
+        self.assertGreater(signing.index("windows-staging-diagnostics.py"), signing.rindex("uses: actions/upload-artifact"))
+        for paid in ("airk-linux-8", "airk-windows-8", "macos-15-xlarge", "macos-15-large"):
+            self.assertNotIn(paid, workflow)
 
 
 if __name__ == "__main__":

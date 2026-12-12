@@ -1,0 +1,222 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+@import './browserComposer.css';
+
+.wb-project-coverage ul {
+  padding-inline-start: 1rem;
+}
+
+.wb-lookup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.wb-lookup label {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.wb-lookup input,
+.wb-lookup select {
+  max-width: 100%;
+}
+
+.wb-records :is(form, .wb-actions, .wb-lookup) { gap: var(--airk-gap); }
+.wb-records :is(form, .wb-actions, .wb-lookup) > label { display: inline-grid; gap: 2px; }
+.wb-records :is(input, select) { min-height: var(--airk-control-height); }
+
+.wb-records > h2 { font-size: var(--airk-panel-heading-size); }
+.wb-recipe-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: var(--airk-gap); }
+.wb-recipe-fields label, .wb-recipe-folder { display: grid; gap: 2px; }
+.wb-recipe-folder { width: fit-content; max-width: 100%; }
+.wb-recipe-fields input { min-width: 0; width: 100%; }
+.wb-guide-outcome :is(ol, ul) { padding-inline-start: 1.25rem; }
+.wb-guide-outcome li p { margin-block: 2px; }
+.wb-transfer-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px var(--airk-gap); }
+.wb-transfer-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+.wb-list-detail {
+  display: grid;
+  grid-template-columns: minmax(11rem, 1fr) minmax(0, 2fr);
+  gap: var(--airk-gap);
+}
+
+.wb-list-detail > section {
+  min-width: 0;
+  border: 1px solid var(--airk-border);
+  padding: var(--airk-gap);
+}
+
+@media (max-width: 42rem) {
+  .wb-list-detail { grid-template-columns: minmax(0, 1fr); }
+}
+
+.wb-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.wb-record-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wb-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--airk-gap);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wb-records :is(input, select, textarea),
+.wb-records :is(.wb-actions, .wb-lookup) > label {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.wb-search h1,
+.wb-search h2,
+.wb-search h3,
+.wb-search p,
+.wb-search pre {
+  margin-block: 0;
+}
+
+.wb-search h2,
+.wb-search h3 {
+  font-size: var(--airk-panel-heading-size);
+}
+
+.wb-agent-command {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.wb-agent-command code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.wb-search .wb-activities,
+.wb-project-coverage .wb-actions,
+.wb-search .wb-actions,
+.wb-search-input {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.wb-search .wb-activities {
+  border-block-end: 1px solid var(--airk-border);
+  padding-block-end: 0.75rem;
+}
+
+.wb-search .wb-form,
+.wb-coverage,
+.wb-scope {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.wb-search .wb-form > label {
+  font-weight: 650;
+}
+
+.wb-search-input input {
+  flex: 1 1 12rem;
+  min-width: 0;
+  padding: 0.5rem;
+}
+
+.wb-search .wb-status:empty {
+  display: none;
+}
+
+.wb-search .wb-status {
+  font-weight: 650;
+}
+
+.wb-search .wb-guides,
+.wb-search .wb-citation,
+.wb-search .wb-viewer {
+  background: var(--airk-surface);
+  border: 1px solid var(--airk-border);
+  padding: var(--airk-gap);
+}
+
+.wb-guides ul,
+.wb-citations {
+  display: grid;
+  gap: var(--airk-gap);
+  padding-inline: 0;
+  list-style: none;
+}
+
+.wb-guides ul {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
+.wb-search :is(.wb-guides li, .wb-citation, .wb-viewer) > * + * {
+  margin-block-start: 0.5rem;
+}
+
+.wb-search .wb-viewer-header,
+.wb-search .wb-coverage section li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.wb-search .wb-coverage section li + li {
+  margin-block-start: 0.4rem;
+}
+
+.wb-search .wb-locator,
+.wb-search .wb-muted {
+  color: var(--airk-muted);
+}
+
+.wb-search .wb-viewer pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wb-search button[aria-pressed='true'] {
+  border-color: var(--airk-accent);
+  border-width: 2px;
+}
+
+.wb-search :focus-visible,
+.wb-search :is(h1, h2)[tabindex]:focus {
+  outline: 2px solid var(--airk-accent);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .wb-search :is(.wb-guides, .wb-citation, .wb-viewer, .wb-activities) {
+    border-color: CanvasText;
+  }
+
+  .wb-search :is(.wb-locator, .wb-muted) {
+    color: CanvasText;
+  }
+
+  .wb-search :focus-visible,
+  .wb-search :is(h1, h2)[tabindex]:focus {
+    outline-color: Highlight;
+  }
+
+  .wb-search button[aria-current='page'],
+  .wb-search button[aria-pressed='true'] {
+    border: 2px solid Highlight;
+  }
+}

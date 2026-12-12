@@ -450,40 +450,6 @@ fn with_scope(mut args: Value, scope: Option<String>) -> Value {
     args
 }
 
-fn revision_steps(words: &[String]) -> Option<Vec<Step>> {
-    let baseline: Vec<_> = words
-        .iter()
-        .filter(|word| word.starts_with("airk-r1:"))
-        .collect();
-    if baseline.len() != 1
-        || baseline[0]
-            .parse::<airk_core::identity::RevisionToken>()
-            .is_err()
-    {
-        return None;
-    }
-    let mut remaining = words.to_vec();
-    let mut scope = None;
-    if let Some(at) = remaining
-        .iter()
-        .position(|word| atom(word, "under|beneath|within"))
-    {
-        let path = remaining.get(at + 1)?;
-        if path.is_empty() || !safe_path(path) {
-            return None;
-        }
-        scope = Some(path.clone());
-        remaining.drain(at..at + 2);
-    }
-    if remaining.iter().all(|word| word == baseline[0] || atom(word,
-        "what|which|show|find|check|validate|compare|the|my|exact|saved|remembered|retained|observed|indexed|source-bound|evidence|documents|facts|files|changes|changed|since|after|against|with|relative|to|from|baseline|publication|token|in|index"))
-        && remaining.iter().any(|word| atom(word, "changes|changed|validate|compare"))
-    {
-        return Some(one("changes", with_scope(json!({"since":baseline[0]}), scope)));
-    }
-    None
-}
-
 pub(super) fn explicit_steps(text: &str) -> Result<Option<Vec<Step>>> {
     if text.trim_start().starts_with('/') || text.len() > 4096 {
         return Ok(None);
@@ -494,9 +460,6 @@ pub(super) fn explicit_steps(text: &str) -> Result<Option<Vec<Step>>> {
     remove_prefix(&mut words, &["please"]);
     if words.is_empty() {
         return Ok(None);
-    }
-    if let Some(steps) = revision_steps(&words) {
-        return Ok(Some(steps));
     }
 
     if complete(

@@ -5,7 +5,6 @@ import importlib.util
 import json
 from pathlib import Path
 import platform
-import tempfile
 import time
 
 spec = importlib.util.spec_from_file_location("airk_service_fixture", Path(__file__).with_name("check-service-clients.py"))
@@ -16,6 +15,7 @@ spec.loader.exec_module(clients)
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True, help="Main executable in the verified runtime pair")
+    parser.add_argument("--airkctl", type=Path, help="A split pair's own airkctl (verified; derived from the pair when omitted)")
     parser.add_argument("--files", type=int, default=64)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -23,16 +23,16 @@ def main():
         parser.error("files must be 2..2048")
     binary = args.binary.resolve(strict=True)
     observations = []
-    with tempfile.TemporaryDirectory(prefix="airk-native-code-") as temporary:
+    with clients.owned_client_fixture() as temporary:
         base = Path(temporary).resolve(strict=True)
-        root, state = base / "sources", base / "state"
+        root, state = base / "sources", base / "index-data"
         root.mkdir()
         state.mkdir()
         for number in range(args.files):
             (root / f"module_{number:04}.ts").write_text(
                 f"export class Service{number} {{\n  perform{number}(input: string): string {{\n"
                 "    db.query(input);\n    return input;\n  }\n}\n", encoding="utf-8")
-        fixture = clients.Fixture(binary.parent, base)
+        fixture = clients.Fixture(binary.parent, base, cli=args.airkctl)
         assert fixture.binary == binary
         def measured(label, operation):
             started = time.perf_counter_ns()

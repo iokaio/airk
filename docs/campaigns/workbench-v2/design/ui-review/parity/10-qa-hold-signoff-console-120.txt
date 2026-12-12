@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                                                                  No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ▌ Review decision
+  Codex   Ask before editing   Recording idle   Requests 0
+  Save hold decision in QA exports · 2 citations · Recorded by QA reviewer
+  Decision 0d94e231 · F2 confirms this save. Esc returns to the draft.
+
+  ┌─ Hold sign-off ────────────────────────────────────────────┐  ┌─ Indexed sources and turn ──────────────────────┐
+  │ Two-scene export · patched build c41d7a0                   │  │ runs/qa-17.md @ b855e712                        │
+  │                                                            │  │ runs/retest-exit-zero.md @ b855e712             │
+  │ Reported outcome                                           │  │ Sent with this turn · 2 items · qa-17.md,       │
+  │ The report says BLUE HARBOR is present and AMBER LANTERN   │  │ retest-exit-zero.md (from the packet receipt)   │
+  │ is absent.                                                 │  │ Recorded tool activity                          │
+  │                                                            │  │ Revision unavailable for this turn              │
+  │ Observed evidence                                          │  │  Workbench  Command started                     │
+  │ The indexed report records exit 0 and a read. Neither      │  │  Client reported  Agent statement recorded      │
+  │ sentinel has an attached observation.                      │  │  Workbench  Command exited with code 0          │
+  │                                                            │  └─────────────────────────────────────────────────┘
+  │ Basis                                                      │
+  │ Hold sign-off until the generated output, build, fixture   │
+  │ and both checks are witnessed.                             │
+  └────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   F2  Confirm save   Esc  Back   F3  Full details   F1  Actions   PgUp/PgDn

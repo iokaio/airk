@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+import { describe, indexes, namespace, project, query, respond, revision, scopeIdentity, workspace } from '../../ui/test/fixtures/workbenchSearch.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const compiled = await build({ absWorkingDir: root,
+  stdin: { contents: "export {browserWorkbenchSearch} from './src/workbenchSearch'; export {projectObservation} from './src/projectSpace';", resolveDir: root },
+  bundle: true, write: false, platform: 'node', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact' });
+const { browserWorkbenchSearch, projectObservation } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'));
+const unchanged = () => {};
+const ok = (operation, result) => ({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', operation, ok: true, result } });
+
+test('a scoped singleton uses the combined owner and keeps its complete I3 evidence', async () => {
+  const reads = [];
+  const port = browserWorkbenchSearch(projectObservation(describe([indexes[0]]), project), async (operation, request) => {
+    assert.notEqual(operation, 'search.select_scope');
+    return ok(operation, respond(operation, request));
+  }, async (id, operation, request) => {
+    assert.equal(id, project);
+    const reply = ok(operation, respond(operation, request));
+    reads.push({ request, reply });
+    return reply;
+  });
+  const result = await port.search(query, undefined, unchanged);
+  assert.equal(result.partial, false);
+  assert.equal(result.citations[0].title, 'write_payout_row');
+  const selection = { namespace, expected_catalog_revision: revision, index_ids: [indexes[0].id], project_ids: [project] };
+  assert.deepEqual(reads.map(read => read.request.selection), [selection]);
+  assert.deepEqual(reads.map(read => read.request.method.tools_call.arguments), [{
+    query, limit: 32, max_bytes: 65536, detail: true,
+    project_ids: [project], index_ids: [indexes[0].id], member_availability: 'report',
+  }]);
+  assert.deepEqual(result.native.map(packet => packet.response), reads.map(read => read.reply));
+});
+
+test('Workbench retains an I3 worker refusal and presents the original restart guidance', async () => {
+  const error = { code: 'worker_start_exhausted',
+    message: 'Review the project worker startup log, then use Restart project to retry.',
+    retryable: false, query_submitted: false };
+  const response = ok('search.call', { status: 'tool_result',
+    result: { isError: true, structuredContent: { error }, content: [{ type: 'text', text: JSON.stringify({ error }) }] } });
+  const port = browserWorkbenchSearch(projectObservation(describe([indexes[0]]), project),
+    async (operation, request) => ok(operation, respond(operation, request)), async () => response);
+  const result = await port.search(query, undefined, unchanged);
+  assert.equal(result.partial, true);
+  assert.deepEqual(result.citations, []);
+  assert.deepEqual(result.native.map(packet => packet.response), [response]);
+  assert.deepEqual(result.coverage[0].reasons,
+    ['worker_start_exhausted — Review the project worker startup log, then use Restart project to retry.']);
+});
+
+test('Code search binds scores to their native locations and discloses ordinary fallback', async () => {
+  const scope = { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision };
+  const metadata = { state: 'scored', scope, availability: 'verified', profile_sha256: '09'.repeat(32),
+    ordinary_count: 2, eligible_count: 2, scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.6 }] };
+  let annotation = metadata;
+  const port = browserWorkbenchSearch(projectObservation(describe(), project),
+    async (operation, request) => ok(operation, respond(operation, request)),
+    async (_id, operation, request) => {
+      const value = respond(operation, request), body = value.result.structuredContent;
+      body.ranking = indexes.slice(0, 2).map((index, position) => {
+        const member = body.members[position].result.structuredContent.scope_observation.members[0];
+        member.source_root_ids = [index.rootId];
+        member.memberships = [{ project_id: project }];
+        return { index_id: index.id, result_pointer: '/members/' + position + '/result/structuredContent/results/0',
+          origin: { index_id: index.id, project_ids: [project], source_root_id: index.rootId,
+            source_relative_path: ['src/csv.rs', 'tests/payout.rs'][position], publication: index.publication } };
+      });
+      value.result._meta = { 'airk.workbench.search-scoring/1': annotation };
+      return ok(operation, value);
+    });
+  const rated = await port.search(query, undefined, unchanged);
+  assert.deepEqual(rated.scoring, metadata);
+  assert.deepEqual(rated.scoredCodeIds.map(id => rated.citations.find(row => row.key === id)?.title),
+    ['reads_v1_payout', 'write_payout_row']);
+  assert.equal(rated.citations.length, 4, 'the two supporting locations remain in ordinary order');
+  annotation = { state: 'ordinary', scope, reason: 'timed_out' };
+  const fallback = await port.search(query, undefined, unchanged);
+  assert.deepEqual(fallback.scoring, annotation);
+  assert.deepEqual(fallback.citations, rated.citations);
+  assert.equal(fallback.scoredCodeIds, undefined);
+});
+
+test('an unrelated project reply cannot surface in the bookmark or dispatch a stale follow-up', async () => {
+  let calls = [];
+  const port = browserWorkbenchSearch(projectObservation(describe(), project), async (operation, request) => {
+    calls.push(operation);
+    return ok(operation, respond(operation, request));
+  }, async (id, operation, request) => {
+    assert.equal(id, project);
+    calls.push(operation);
+    const value = respond(operation, request);
+    if (request.method.tools_call.tool === 'airk_find_code') {
+      value.result.structuredContent.selection.project_ids = ['prj_' + 'fe'.repeat(16)];
+    }
+    return ok(operation, value);
+  });
+  const result = await port.search(query, workspace, unchanged);
+  assert.equal(result.partial, true);
+  assert.deepEqual(result.missing.map(folder => folder.name), ['payments']);
+  assert.equal(result.citations.length, 0);
+  assert.equal(result.native.length, 0);
+  assert.ok(result.coverage.some(row => row.kind === 'Code' && row.state === 'unavailable'));
+
+  calls = [];
+  await assert.rejects(port.search(query, workspace, () => {
+    if (calls.length) throw Error('View changed');
+  }), /View changed/);
+  assert.deepEqual(calls, ['catalog.page']);
+});
+
+test('an explicit index sends only its project-bound selection and never widens on a missing choice', async () => {
+  const requests = [];
+  const port = browserWorkbenchSearch(projectObservation(describe(), project),
+    async (operation, request) => ok(operation, respond(operation, request)),
+    async (id, operation, request) => {
+      assert.equal(id, project);
+      requests.push(request);
+      return ok(operation, respond(operation, request));
+    });
+  const selected = indexes[1].id;
+  const result = await port.search(query, undefined, unchanged, selected);
+  const selection = { namespace, expected_catalog_revision: revision, index_ids: [selected], project_ids: [project] };
+  assert.deepEqual(result.selection, selection);
+  assert.equal(requests.length, 1);
+  for (const request of requests) {
+    assert.deepEqual(request.selection, selection);
+    assert.deepEqual(request.method.tools_call.arguments.index_ids, [selected]);
+    assert.deepEqual(request.method.tools_call.arguments.project_ids, [project]);
+  }
+  await assert.rejects(port.search(query, undefined, unchanged, 'idx_' + 'fe'.repeat(16)), /no longer in this project/);
+  assert.equal(requests.length, 1);
+});
+
+test('the browser evidence port retains the exact scoped document fact request and reply', async () => {
+  const reads = [];
+  const port = browserWorkbenchSearch(projectObservation(describe([indexes[0]]), project), async (operation, request) =>
+    ok(operation, respond(operation, request)), async (id, operation, request) => {
+    assert.equal(id, project);
+    const response = ok(operation, respond(operation, request));
+    reads.push({ operation: request.method.tools_call.tool, request, response });
+    return response;
+  });
+  const capture = await port.captureEvidence(unchanged);
+  const retained = [];
+  const arguments_ = { kind: 'requirement', name: query, path_prefix: 'docs/', limit: 7, compact: false };
+  const result = await capture.read({ tool: 'airk_document_facts', arguments: arguments_ }, unchanged, receipt => retained.push(receipt));
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].operation, 'airk_document_facts');
+  assert.deepEqual(reads[0].request.method.tools_call.arguments, { ...arguments_, project_ids: [project],
+    index_ids: [indexes[0].id], member_availability: 'report' });
+  assert.deepEqual(result.observation, reads[0]);
+  assert.deepEqual(retained, reads);
+});
+
+test('Passages keeps the native order and host-memory fallback inside the bookmarked root grant', async () => {
+  const used = [];
+  let crossedRoot = false, stale = false;
+  const port = browserWorkbenchSearch(projectObservation(describe(), project),
+    async (operation, request) => ok(operation, respond(operation, request)),
+    async (id, operation, request) => {
+      assert.equal(id, project);
+      assert.equal(request.method.tools_call.tool, 'airk_search');
+      const value = respond(operation, request);
+      const body = value.result.structuredContent;
+      body.ranking = indexes.slice(0, 2).map((index, position) => {
+        const member = body.members[position].result.structuredContent;
+        member.scope_observation.members[0].source_root_ids = [index.rootId];
+        member.scope_observation.members[0].memberships = [{ project_id: project }];
+        body.members[position].result.content = [{ type: 'text', text: JSON.stringify(member) }];
+        return { index_id: index.id, result_pointer: '/members/' + position + '/result/structuredContent/hits/0',
+          origin: { index_id: index.id, source_root_id: crossedRoot ? 'src_' + 'ed'.repeat(16) : index.rootId,
+            project_ids: [project], source_relative_path: member.hits[0].citation.path, publication_ref: { member: position } } };
+      });
+      value.result._meta = { 'airk.workbench.search-scoring/1': {
+        state: 'ordinary', reason: 'insufficient_host_memory', scope: body.selection.selection,
+      } };
+      used.push(request.selection);
+      return ok(operation, value);
+    });
+  const visible = await port.search(query, undefined, unchanged, undefined, 'passages');
+  assert.deepEqual(visible.citations.map(item => item.indexId), indexes.slice(0, 2).map(index => index.id));
+  assert.equal(visible.scoring.reason, 'insufficient_host_memory');
+  assert.deepEqual(used[0].project_ids, [project]);
+  crossedRoot = true;
+  await assert.rejects(port.search(query, undefined, unchanged, undefined, 'passages'), /scope|grant/);
+  crossedRoot = false;
+  await assert.rejects(port.search(query, undefined, () => {
+    if (used.length === 3) stale = true;
+    if (stale) throw Error('Selection superseded');
+  }, undefined, 'passages'), /Selection superseded/);
+});
+
+
+test('browser Workbench keeps four outline reads in flight and caps a 35-source reply at 32 reads', { timeout: 5000 }, async () => {
+  const index = indexes[0];
+  const files = Array.from({ length: 35 }, (_, offset) => 'docs/guide-' + (offset + 1) + '.md');
+  const outlineRequests = [];
+  const release = Promise.withResolvers();
+  const firstBatch = Promise.withResolvers();
+  const snapshots = [];
+  let active = 0, peak = 0, completed = 0;
+  const origin = file => ({ index_id: index.id, project_ids: [project], source_root_id: index.rootId,
+    source_relative_path: file, publication_ref: { member: 0 } });
+  const citation = file => ({ path: file, start_line: 8, end_line: 8, content_hash: '56'.repeat(32) });
+  const port = browserWorkbenchSearch(projectObservation(describe([index]), project),
+    async (operation, request) => ok(operation, respond(operation, request)),
+    async (id, operation, request) => {
+      assert.equal(id, project);
+      assert.deepEqual(request.selection.index_ids, [index.id]);
+      assert.deepEqual(request.selection.project_ids, [project]);
+      const { tool, arguments: args } = request.method.tools_call;
+      const reply = respond(operation, request);
+      const data = reply.result.structuredContent;
+      const member = data.members[0].result.structuredContent;
+      member.scope_observation.members[0].source_root_ids = [index.rootId];
+      member.scope_observation.members[0].memberships = [{ project_id: project }];
+      if (tool === 'airk_search') {
+        assert.equal(args.limit, 32);
+        member.hits = files.map((file, i) => ({ text: 'Indexed passage ' + (i + 1), citation: citation(file) }));
+        data.ranking = files.map((file, i) => ({ index_id: index.id, origin: origin(file),
+          result_pointer: '/members/0/result/structuredContent/hits/' + i }));
+      } else {
+        assert.equal(tool, 'airk_outline');
+        assert.equal(args.origin_publication, index.publication.token);
+        outlineRequests.push(args.path);
+        peak = Math.max(peak, ++active);
+        if (active === 4) firstBatch.resolve();
+        await release.promise;
+        active--;
+        completed++;
+        member.facts = [{ kind: 'heading', name: 'Reviewed ' + args.path, citation: citation(args.path) }];
+        data.ranking = [{ index_id: index.id, origin: origin(args.path), result_pointer: '/members/0/result/structuredContent/facts/0' }];
+      }
+      data.members[0].result.content = [{ type: 'text', text: JSON.stringify(member) }];
+      reply.result.content = [{ type: 'text', text: JSON.stringify(data) }];
+      return ok(operation, reply);
+    });
+
+  const search = port.search(query, undefined, unchanged, index.id, 'passages', undefined, snapshot => snapshots.push(snapshot));
+  try {
+    await Promise.race([firstBatch.promise, search]);
+    assert.deepEqual(outlineRequests, files.slice(0, 4));
+    assert.equal(completed, 0);
+    assert.equal(snapshots[0].citations.length, 35);
+    assert.equal(snapshots[0].citations[0].title, 'guide-1.md');
+  } finally {
+    release.resolve();
+    await search;
+  }
+  const result = await search;
+  assert.equal(peak, 4);
+  assert.deepEqual(outlineRequests, files.slice(0, 32));
+  assert.equal(result.titleReads.length, 32);
+  assert.equal(result.citations.length, 35);
+  assert.equal(result.citations[31].title, 'Reviewed docs/guide-32.md');
+  assert.equal(result.citations[32].title, 'guide-33.md');
+  assert.match(result.notices.join(' '), /Some sources were left with their original passage titles/);
+});
+
+test('the browser tree reads watch state only for selected indexes and validates each page', async () => {
+  const space=projectObservation(describe(),project), identity='5a'.repeat(32);
+  const [first,second]=indexes, requests=[];
+  const row=(index,watch_state)=>({index_id:index.id,membership:{membership:{project_id:project,index_id:index.id}},watch_state});
+  let fault;
+  const port=browserWorkbenchSearch(space,async ()=>{throw Error('Unexpected unscoped read');},async (id,operation,request)=>{
+    assert.equal(id,project);
+    assert.deepEqual(request.selection.index_ids,[first.id,second.id]);
+    assert.deepEqual(request.selection.project_ids,[project]);
+    const {tool,arguments:args}=request.method.tools_call;
+    assert.equal(tool,'airk_query_scope');
+    assert.equal(args.include_watch,true);
+    assert.equal(args.project_id,project);
+    requests.push(args.cursor ?? null);
+    const firstPage=!args.cursor;
+    const body={schema:'airk.query-scope/1',view:'indexes',catalog_revision:revision,scope_identity:'98'.repeat(32),
+      selection:{selection:{owner:'admin',catalog_revision:revision,scope_identity:identity},identity:'73'.repeat(32),
+        project_ids:[project],index_ids:[first.id,second.id]},
+      items:[firstPage?row(first,'paused'):row(fault==='index'?indexes[2]:second,'not_watching')],cursor:firstPage?'next':null,truncated:firstPage};
+    if(fault==='selection')body.selection.project_ids=['prj_'+'fc'.repeat(16)];
+    if(fault==='generation' && !firstPage)body.selection.identity='fc'.repeat(32);
+    return ok(operation,{status:'tool_result',result:{structuredContent:body}});
+  });
+  assert.deepEqual(await port.treeWatch(unchanged),{[first.id]:'Watch paused',[second.id]:'Not watching'});
+  assert.deepEqual(requests,[null,'next']);
+  fault='index';
+  await assert.rejects(port.treeWatch(unchanged),/unrelated or invalid watch/);
+  fault='selection';
+  await assert.rejects(port.treeWatch(unchanged),/does not match the bookmarked project/);
+  fault='generation';
+  await assert.rejects(port.treeWatch(unchanged),/watch observation changed/);
+});
+
+test('a file search keeps the index, root, path and issuing publication on the native request',async ()=>{
+  const index=indexes[0],space=projectObservation(describe([index]),project),reads=[];
+  const origin={index_id:index.id,source_root_id:index.rootId,source_relative_path:'src/csv.rs',project_ids:[project],publication:index.publication};
+  const tree={label:'CSV writer',index:index.id,root:index.rootId,file:{path:'src/csv.rs',indexedPath:'src/csv.rs',origin}};
+  const port=browserWorkbenchSearch(space,async (operation,request)=>ok(operation,respond(operation,request)),async (id,operation,request)=>{
+    assert.equal(id,project);
+    reads.push(request);
+    return ok(operation,respond(operation,request));
+  });
+  await port.search('date',undefined,unchanged,index.id,'passages',tree);
+  assert.equal(reads.length,1);
+  assert.deepEqual(reads[0].selection.index_ids,[index.id]);
+  const args=reads[0].method.tools_call.arguments;
+  assert.equal(args.exact_path,'src/csv.rs');
+  assert.equal(args.source_root_id,index.rootId);
+  assert.equal(args.origin_publication,index.publication.token);
+  await assert.rejects(port.search('date',undefined,unchanged,indexes[1].id,'passages',tree),/Select the tree item again/);
+  const search = selection => port.search('date', undefined, unchanged, index.id, 'passages', selection);
+  await assert.rejects(search({ ...tree, file: undefined, root: indexes[1].rootId }), /source root is unavailable/);
+  for (const change of [{ index_id: indexes[1].id }, { source_root_id: indexes[1].rootId },
+    { project_ids: [] }, { source_relative_path: 'another.rs' }]) {
+    await assert.rejects(search({ ...tree, file: { ...tree.file, origin: { ...origin, ...change } } }), /does not belong/);
+  }
+  assert.equal(reads.length,1);
+});
+
+
+test('a tree excerpt requires the same file, root and publication as the listing', async ()=>{
+  const index=indexes[0], space=projectObservation(describe([index]),project);
+  const origin={index_id:index.id,source_root_id:index.rootId,source_relative_path:'src/csv.rs',project_ids:[project],publication:index.publication};
+  const file={path:'src/csv.rs',indexedPath:'src/csv.rs',origin};
+  let relative=file.path;
+  const port=browserWorkbenchSearch(space,async ()=>{throw Error('Unexpected unscoped read');},async (id,operation,request)=>{
+    assert.equal(id,project);
+    assert.equal(request.method.tools_call.tool,'airk_read_file');
+    assert.deepEqual(request.selection.index_ids,[index.id]);
+    const args=request.method.tools_call.arguments;
+    assert.equal(args.start_line,1);assert.equal(args.end_line,1);
+    assert.equal(args.origin_publication,file.origin.publication.token);
+    const reply=respond(operation,request);
+    const packet=reply.result.structuredContent;
+    packet.members[0].result.structuredContent.hits[0].text='Verified first line';
+    packet.ranking=[{index_id:index.id,result_pointer:'/members/0/result/structuredContent/hits/0',
+      origin:{index_id:index.id,project_ids:[project],source_relative_path:relative,source_root_id:index.rootId,publication_ref:{member:0}}}];
+    return ok(operation,reply);
+  });
+  const noRead = browserWorkbenchSearch(space, async () => assert.fail('unexpected catalog read'),
+    async () => assert.fail('unexpected citation read'));
+  await assert.rejects(noRead.treeExcerpt({ ...file, origin: { ...origin, project_ids: [project, 'prj_' + 'ab'.repeat(16)] } }, unchanged), /outside this project/);
+  await assert.rejects(noRead.treeExcerpt({ ...file, origin: { ...origin, source_root_id: indexes[1].rootId } }, unchanged), /outside this project/);
+  const excerpt=await port.treeExcerpt(file,unchanged);
+  assert.equal(excerpt.text,'Verified first line');
+  assert.deepEqual(excerpt.origin,origin);
+  relative='other.rs';
+  await assert.rejects(port.treeExcerpt(file,unchanged),/did not match the listed file/);
+  relative=file.path;
+  const stale={...file,origin:{...origin,publication:indexes[1].publication}};
+  file.origin=stale.origin;
+  await assert.rejects(port.treeExcerpt(file,unchanged),/did not match the listed file/);
+});

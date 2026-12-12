@@ -10,11 +10,11 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct VectorPolicy {
+#[serde(deny_unknown_fields, bound(deserialize = "M: Deserialize<'de>"))]
+struct VectorPolicy<M = airk_core::model_objects::ModelObjectSet> {
     enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    model: Option<airk_core::model_objects::ModelObjectSet>,
+    model: Option<M>,
     // Saved user configuration survives derived-index rebuilds. Absence means
     // no explicit exclusions, preserving an existing collection's enable switch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,6 +130,17 @@ impl Kernel {
         source: &std::path::Path,
         expected: Option<Sha256Digest>,
     ) -> Result<VectorStatus> {
+        self.require_unrestricted_read()?;
+        self.require_source_policy_directory_capture_path(source)?;
+        // Service setup already pinned a canonical manifest/directory during
+        // native preparation. Keep that spelling across the worker handoff;
+        // direct explicit setup resolves its input once before authorization.
+        let source = if expected.is_some() {
+            source.to_path_buf()
+        } else {
+            source.canonicalize()?
+        };
+        self.require_source_policy_directory_capture_path(&source)?;
         let _writer = self.store.lock()?;
         anyhow::ensure!(
             self.vectors_enabled()?,
@@ -141,8 +152,8 @@ impl Kernel {
             "index storage must not contain its source root"
         );
         if self.store.shared_model_runtime().is_some() {
-            let objects = airk_retrieval::embedding_worker::connector()?
-                .provision_model(&source.canonicalize()?)?;
+            let objects =
+                airk_retrieval::embedding_worker::connector()?.provision_model(&source)?;
             anyhow::ensure!(
                 expected.is_none_or(|expected| objects
                     .assets
@@ -153,6 +164,9 @@ impl Kernel {
             self.store.installed_model(&objects)?;
             let mut policy = self.vector_policy()?;
             policy.model = Some(objects);
+            if let Some(objects) = &policy.model {
+                self.require_embedded_default_write(objects)?;
+            }
             self.store.configure_vector_policy_bytes(
                 &_writer,
                 &quota,
@@ -161,8 +175,14 @@ impl Kernel {
             )?;
             return self.vector_status();
         }
-        let set = airk_retrieval::model::inspect_object_plan(source)?;
-        airk_store::model_objects::install_input_model(source, &set, &quota, &self.collection)?;
+        let source = crate::service_configuration::ProtectedModelInput(&source);
+        let set = source.inspect_plan()?;
+        airk_store::model_objects::install_input_model_assets(
+            &source,
+            &set,
+            &quota,
+            &self.collection,
+        )?;
         self.vector_status()
     }
 
@@ -186,9 +206,12 @@ impl Kernel {
                     .is_some_and(|default| *default == objects.local_set()),
             "shared helper default model differs from paired metadata"
         );
-        self.store.installed_model(&objects)?;
+        self.store.validate_model_reference(&objects, 0)?;
         let mut policy = self.vector_policy()?;
         policy.model = Some(objects);
+        if let Some(objects) = &policy.model {
+            self.require_embedded_default_write(objects)?;
+        }
         self.store.configure_vector_policy_bytes(
             &writer,
             &self.collection_quota()?,
@@ -203,7 +226,40 @@ impl Kernel {
         self.current_scope()?;
         let bytes = self.store.vector_policy_bytes(&self.root_id())?;
         let policy = match bytes {
-            Some(bytes) => serde_json::from_slice::<VectorPolicy>(&bytes)?,
+            Some(bytes) => {
+                use airk_core::model_objects::RecordedModelSet;
+                let saved: VectorPolicy<Box<serde_json::value::RawValue>> =
+                    serde_json::from_slice(&bytes)?;
+                let model = match saved
+                    .model
+                    .as_deref()
+                    .map(|model| RecordedModelSet::decode(model.get().as_bytes(), false))
+                    .transpose()?
+                {
+                    Some(RecordedModelSet::Current(model)) => Some(model),
+                    Some(RecordedModelSet::Previous(previous)) => {
+                        let runtime = self
+                            .store
+                            .shared_model_runtime()
+                            .context("unbound shared model policy")?;
+                        let reference = previous
+                            .shared
+                            .context("selected model policy lacks a service owner")?;
+                        anyhow::ensure!(
+                            reference.owner
+                                == airk_store::service::model_files::model_scope(runtime)?,
+                            "shared model belongs to another runtime"
+                        );
+                        None
+                    }
+                    None => None,
+                };
+                VectorPolicy {
+                    enabled: saved.enabled,
+                    model,
+                    selection: saved.selection,
+                }
+            }
             None => VectorPolicy {
                 enabled: true,
                 model: None,
@@ -232,6 +288,9 @@ impl Kernel {
         let writer = self.store.lock()?;
         let mut policy = self.vector_policy()?;
         policy.model = None;
+        if let Some(objects) = &policy.model {
+            self.require_embedded_default_write(objects)?;
+        }
         self.store.configure_vector_policy_bytes(
             &writer,
             &self.collection_quota()?,
@@ -246,6 +305,10 @@ impl Kernel {
 
     /// Saved policy used for the next publication; does not interpret old indexes.
     pub fn vector_selection(&self) -> Result<VectorSelectionPolicy> {
+        self.require_unrestricted_read()?;
+        self.vector_selection_metadata()
+    }
+    fn vector_selection_metadata(&self) -> Result<VectorSelectionPolicy> {
         self.vector_policy()?
             .selection
             .map(Ok)
@@ -273,6 +336,11 @@ impl Kernel {
     }
 
     pub fn vector_status(&self) -> Result<VectorStatus> {
+        self.require_unrestricted_read()?;
+        self.index_vector_status()
+    }
+    /// Canonical body shared with the closed, fully scoped metadata adapter.
+    pub(crate) fn index_vector_status(&self) -> Result<VectorStatus> {
         self.status_for_vector_policy(self.vector_policy()?)
     }
 
@@ -285,18 +353,17 @@ impl Kernel {
             .digest()?;
         let status = self.published_vector_status()?;
         let published = status.as_ref().is_some_and(|s| s.local_model_ready);
-        let model_pending_reindex = if self.store.shared_model_runtime().is_some() {
-            let applied = if self.current_scope()?.is_some() {
-                self.current_reader()?
-                    .collection_state()?
-                    .and_then(|s| s.configuration.model)
-            } else {
-                None
-            };
-            applied != self.configured_model_objects(false)?
+        let applied = if self.current_scope()?.is_some() {
+            self.current_reader()?
+                .collection_state()?
+                .and_then(|s| s.configuration.model)
         } else {
-            false
+            None
         };
+        let model_pending_reindex =
+            crate::shared_models::semantic_upgrade_pending(&self.store, applied.as_ref())?
+                || (self.store.shared_model_runtime().is_some()
+                    && applied != self.configured_model_objects(false)?);
         let applied_selection_digest = status.as_ref().and_then(|s| s.vector_selection_digest);
         let selection_pending_reindex = applied_selection_digest != Some(selection_digest);
         Ok(VectorStatus {
@@ -346,6 +413,9 @@ impl Kernel {
             model: policy.model.clone(),
             selection: policy.selection.clone(),
         })?;
+        if let Some(objects) = &policy.model {
+            self.require_embedded_default_write(objects)?;
+        }
         self.store.configure_vector_policy_bytes(
             &writer,
             &self.collection_quota()?,
@@ -356,6 +426,11 @@ impl Kernel {
     }
 
     pub fn vector_selection_status(&self) -> Result<VectorSelectionStatus> {
+        self.require_unrestricted_read()?;
+        self.index_vector_selection_status()
+    }
+    /// Canonical body; its published status read retains the installed scope.
+    pub(crate) fn index_vector_selection_status(&self) -> Result<VectorSelectionStatus> {
         let policy = self.vector_policy()?;
         let origin = if policy.selection.is_some() {
             "explicit"
@@ -464,6 +539,9 @@ impl Kernel {
         let mut policy = self.vector_policy()?;
         policy.selection = Some(selection.clone());
         let status = self.selection_status(selection, "explicit")?;
+        if let Some(objects) = &policy.model {
+            self.require_embedded_default_write(objects)?;
+        }
         self.store.configure_vector_policy_bytes(
             &writer,
             &self.collection_quota()?,
@@ -475,10 +553,6 @@ impl Kernel {
 
     /// Reads never provision assets or silently downgrade an enabled collection.
     pub fn default_search(&self, query: &SearchQuery) -> Result<SearchResponse> {
-        if self.vectors_enabled()? {
-            self.current_search(query, crate::current::CurrentSearchMode::Default)
-        } else {
-            self.search(query)
-        }
+        self.current_search(query, crate::current::CurrentSearchMode::Default)
     }
 }

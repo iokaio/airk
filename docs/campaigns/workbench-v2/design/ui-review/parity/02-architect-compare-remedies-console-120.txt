@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                                                                  No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ▌ Review decision
+  Codex   Ask before editing   Recording idle   Requests 0
+  Local review draft
+
+  ┌─ Recommendation ───────────────────────────────────────────┐  ┌─ Indexed sources and turn ──────────────────────┐
+  │ How should Manuscript DOCX handle Cut scenes?              │  │ export-contract.docx @ 5a2609d6                 │
+  │  Recommended  Restore omission. Filter Cut scenes and      │  │ src/docx_writer.rs @ 0ac8b56d                   │
+  │ verify the patched writer against the two-scene fixture.   │  │ runs/qa-17.md @ 7820d35a                        │
+  │  Alternative  Revise the contract to permit inclusion.     │  │ out/manuscript-old.docx @ 7820d35a              │
+  │ This needs product-owner approval.                         │  │ Sent with this turn · 2 items ·                 │
+  │  Decision pending  Awaiting owner. The current contract    │  │ export-contract.docx, docx_writer.rs (from the  │
+  │ governs. QA-17 documents the earlier discrepancy.          │  │ packet receipt)                                 │
+  │  Awaiting owner  Owner approval required                   │  │ Recorded tool activity                          │
+  └────────────────────────────────────────────────────────────┘  │ Revision unavailable for this turn              │
+                                                                  │  Workbench  Command started                     │
+                                                                  │  Client reported  Agent statement recorded      │
+                                                                  │  Workbench  Command exited with code 0          │
+                                                                  └─────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   S  Save decision   F2  Run   F3  Full details   F1  Actions   PgUp/PgDn

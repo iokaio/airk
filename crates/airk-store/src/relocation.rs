@@ -209,7 +209,9 @@ fn validate_workspace_boundaries(
 ) -> Result<()> {
     for name in names {
         let directory = source.join("collections-1.2").join(name);
-        if directory.join("current-owner.json").try_exists()? {
+        if directory.join("current-owner.json").try_exists()?
+            || directory.join("current.sqlite3").try_exists()?
+        {
             for root in crate::current::frozen_roots(&directory)?.values() {
                 let root = Path::new(root);
                 ensure!(
@@ -225,6 +227,10 @@ fn validate_workspace_boundaries(
             "relocation requires current SQLite collection metadata"
         );
         plain(&database)?;
+        ensure!(
+            crate::index::is_legacy_database(&database)?,
+            crate::index::IncompatibleIndex
+        );
         let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let version: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         ensure!(
@@ -777,6 +783,215 @@ mod tests {
         store.save(&snapshot)?;
         Ok(root)
     }
+    fn plain_fixture(
+        root: &Path,
+        workspace: &Path,
+        published_roots: BTreeMap<String, String>,
+    ) -> Result<(crate::FileStore, crate::current::CurrentScope)> {
+        use crate::current::{CurrentScope, collection::CollectionConfiguration};
+        use airk_core::{
+            extraction::IndexDetail,
+            identity::{Incarnation, Sha256Digest},
+        };
+        let store = crate::FileStore::new(root.join("collections-1.2/default"));
+        let scope = CurrentScope {
+            root: workspace
+                .canonicalize()?
+                .to_str()
+                .context("fixture source is not UTF-8")?
+                .into(),
+            collection: "default".into(),
+            incarnation: Incarnation::from_bytes([43; 16]),
+        };
+        let writer = store.lock()?;
+        store.plain_create(
+            &writer,
+            &scope,
+            &CollectionConfiguration {
+                retained_profile: None,
+                source_policy_digest: None,
+                roots: published_roots,
+                extractor_version: "relocation-fixture/1".into(),
+                extraction_policy_digest: Sha256Digest::from_bytes([44; 32]),
+                index_detail: IndexDetail::Balanced,
+                vector_selection: Default::default(),
+                model: None,
+            },
+        )?;
+        drop(writer);
+        Ok((store, scope))
+    }
+
+    #[test]
+    fn plain_relocation_refuses_a_foreign_committed_scope() -> Result<()> {
+        let base = tempfile::tempdir()?;
+        let workspace = base.path().join("workspace");
+        fs::create_dir(&workspace)?;
+        let state = base.path().join("state");
+        let destination = base.path().join("moved");
+        let (store, mut foreign) = plain_fixture(&state, &workspace, BTreeMap::new())?;
+        foreign.incarnation = airk_core::identity::Incarnation::from_bytes([45; 16]);
+        let connection = Connection::open_with_flags(
+            store.directory().join("index.sqlite3"),
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?;
+        assert_eq!(
+            connection.execute(
+                "UPDATE meta SET value=?1 WHERE key='scope'",
+                [serde_json::to_vec(&foreign)?]
+            )?,
+            1
+        );
+        drop(connection);
+        let error = plan(&state, &destination).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("foreign or noncanonical current head"),
+            "{error:#}"
+        );
+        assert!(!state.join(PROGRESS).exists());
+        assert!(!destination.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn plain_relocation_protects_a_committed_root_absent_from_pending_settings() -> Result<()> {
+        let base = tempfile::tempdir()?;
+        let workspace = base.path().join("workspace");
+        fs::create_dir(&workspace)?;
+        let state = base.path().join("state");
+        let protected = state.join("published");
+        fs::create_dir_all(&protected)?;
+        fs::write(protected.join("memo.txt"), b"source bytes stay in place")?;
+        let root = protected
+            .canonicalize()?
+            .to_str()
+            .context("fixture root is not UTF-8")?
+            .to_owned();
+        plain_fixture(
+            &state,
+            &workspace,
+            BTreeMap::from([("published".into(), root)]),
+        )?;
+        let destination = base.path().join("moved");
+        let error = plan(&state, &destination).unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .contains("data relocation target must not contain a source workspace"),
+            "{error:#}"
+        );
+        assert_eq!(
+            fs::read(protected.join("memo.txt"))?,
+            b"source bytes stay in place"
+        );
+        assert!(!state.join(PROGRESS).exists());
+        assert!(!destination.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn plain_relocation_refuses_mixed_storage_with_a_root_only_in_the_retired_head() -> Result<()> {
+        use crate::current::{CurrentHead, lexical::LexicalManifest, map};
+        use airk_core::{
+            graph_storage::{GraphHead, GraphScope},
+            identity::Sha256Digest,
+        };
+
+        let base = airk_ipc::test_support::PrivateTempDir::new()?;
+        let workspace = base.path().join("workspace");
+        let state = base.path().join("state");
+        let protected = state.join("retired-source");
+        fs::create_dir(&workspace)?;
+        fs::create_dir_all(&protected)?;
+        let protected_file = protected.join("source.txt");
+        fs::write(
+            &protected_file,
+            b"retired publication still protects this source",
+        )?;
+        let (store, mut retired_scope) = plain_fixture(&state, &workspace, BTreeMap::new())?;
+        retired_scope.root = protected
+            .canonicalize()?
+            .to_str()
+            .context("fixture root is not UTF-8")?
+            .into();
+
+        let staging = base.path().join("legacy");
+        let retired = crate::FileStore::new(staging.join("collections-1.2/default"));
+        let quota = crate::quota::Quota::open(&staging)?;
+        let lexical = LexicalManifest::empty()?;
+        let head = CurrentHead {
+            version: 2,
+            scope: retired_scope.clone(),
+            sequence: 0,
+            artifact_root: map::empty_root(&retired_scope)?,
+            lexical_sequence: 0,
+            lexical_commit: lexical.digest()?,
+            graph_head: GraphHead::empty(GraphScope {
+                root: retired_scope.root.clone(),
+                collection: retired_scope.collection.clone(),
+                incarnation: retired_scope.incarnation,
+                graph_instance: retired_scope.incarnation,
+                specification: Sha256Digest::from_bytes([45; 32]),
+                record_bytes: 16,
+            })?,
+        };
+        {
+            let writer = retired.lock()?;
+            let mut current = retired.current_write(&writer, &quota, &retired_scope, 8 << 20)?;
+            current.initialize(head.clone())?;
+            current
+                .install_initial_lexical_manifest(&head.token()?, &lexical.canonical_bytes()?)?;
+        }
+        let legacy = store.directory().join("current.sqlite3");
+        fs::copy(retired.directory().join("current.sqlite3"), &legacy)?;
+        let legacy_bytes = fs::read(&legacy)?;
+        let destination = base.path().join("moved");
+        let error = plan(&state, &destination).unwrap_err();
+        assert!(error.is::<crate::index::IncompatibleIndex>(), "{error:#}");
+        assert_eq!(fs::read(&legacy)?, legacy_bytes);
+        assert_eq!(
+            fs::read(&protected_file)?,
+            b"retired publication still protects this source"
+        );
+        assert!(!state.join(PROGRESS).exists());
+        assert!(!destination.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn plain_relocation_refuses_a_missing_owner_before_the_predecessor_query() -> Result<()> {
+        let base = tempfile::tempdir()?;
+        let workspace = base.path().join("workspace");
+        fs::create_dir(&workspace)?;
+        let state = base.path().join("state");
+        let (store, _) = plain_fixture(&state, &workspace, BTreeMap::new())?;
+        let database = store.directory().join(crate::index::DATABASE_FILE);
+        let before = fs::read(&database)?;
+        fs::remove_file(store.directory().join("current-owner.json"))?;
+        let destination = base.path().join("moved");
+        let error = plan(&state, &destination).unwrap_err();
+        assert!(error.is::<crate::index::IncompatibleIndex>(), "{error:#}");
+        assert_eq!(fs::read(&database)?, before);
+        assert!(!state.join(PROGRESS).exists());
+        assert!(!destination.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn relocation_refuses_a_retired_current_database_with_the_format_error() -> Result<()> {
+        let base = tempfile::tempdir()?;
+        let state = base.path().join("state");
+        let collection = state.join("collections-1.2/default");
+        fs::create_dir_all(&collection)?;
+        let legacy = collection.join("current.sqlite3");
+        fs::write(&legacy, b"retired current fixture")?;
+        let destination = base.path().join("moved");
+        let error = plan(&state, &destination).unwrap_err();
+        assert!(error.is::<crate::index::IncompatibleIndex>(), "{error:#}");
+        assert_eq!(fs::read(&legacy)?, b"retired current fixture");
+        assert!(!destination.exists());
+        Ok(())
+    }
+
     #[test]
     fn collection_workers_block_relocation_and_lock_files_are_not_copied() -> Result<()> {
         let base = tempfile::tempdir()?;

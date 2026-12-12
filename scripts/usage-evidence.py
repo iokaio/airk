@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Convert explicit content-free usage counters and compare matched task measurements.
 
-No log discovery, credentials, network requests or agent execution. See docs/usage-evaluation.md.
+No log discovery, credentials, network requests or agent execution. See docs/product/usage/usage-evaluation.md.
 """
 import argparse
 import json

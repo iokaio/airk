@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Per-call routing view; never creates authority, workers or retry credit.
+use super::*;
+use crate::{read_attempt::ReadAttemptContext, remote::ReadyFuture};
+
+pub(super) fn bind(owner: &Unified, limit: usize, context: ReadAttemptContext) -> Unified {
+    Unified {
+        projects: owner
+            .projects
+            .iter()
+            .map(|(key, project)| {
+                (
+                    key.clone(),
+                    Project {
+                        binding: project.binding.clone(),
+                        name: project.name.clone(),
+                        collection: project.collection.clone(),
+                        backend: Arc::new(BoundNative {
+                            backend: project.backend.clone(),
+                            context: context.clone(),
+                            limit,
+                        }),
+                    },
+                )
+            })
+            .collect(),
+        default: owner.default.clone(),
+    }
+}
+struct BoundNative {
+    backend: Arc<dyn RemoteTools>,
+    context: ReadAttemptContext,
+    limit: usize,
+}
+impl RemoteTools for BoundNative {
+    fn scoped_scope(&self) -> Option<crate::remote::ScopedScope> {
+        self.backend.scoped_scope()
+    }
+    fn combined_scope(&self) -> Option<crate::remote::CombinedScope> {
+        self.backend.combined_scope()
+    }
+    fn query_concurrency(&self) -> usize {
+        self.limit
+    }
+    fn catalog(&self) -> Vec<Tool> {
+        self.backend.catalog()
+    }
+    fn guidance(&self) -> &'static str {
+        self.backend.guidance()
+    }
+    fn local_help(&self) -> bool {
+        self.backend.local_help()
+    }
+    fn uses_response_mode(&self, tool: &str) -> bool {
+        self.backend.uses_response_mode(tool)
+    }
+    fn client(&self, client: airk_core::usage::ClientFamily) {
+        self.backend.client(client);
+    }
+    /// A health probe, not a read: it does not draw on the read attempt.
+    fn service_startup(
+        &self,
+        instance: airk_core::identity::Incarnation,
+    ) -> crate::remote::StartupFuture<'_> {
+        self.backend.service_startup(instance)
+    }
+    fn prepare(&self) -> ReadyFuture<'_> {
+        Box::pin(async move {
+            self.context.require_live()?;
+            tokio::select! {
+                biased;
+                _ = self.context.cancellation().cancelled() => Err(crate::read_attempt::ReadAttemptClosed.into()),
+                _ = tokio::time::sleep_until(tokio::time::Instant::from_std(self.context.deadline())) => Err(crate::remote::PreparationExpired.into()),
+                result = self.backend.prepare() => result,
+            }
+        })
+    }
+    fn call(&self, tool: String, arguments: Map<String, Value>) -> RemoteFuture<'_> {
+        self.call_with_capacity(tool, arguments, self.limit)
+    }
+    fn call_with_capacity(
+        &self,
+        tool: String,
+        arguments: Map<String, Value>,
+        limit: usize,
+    ) -> RemoteFuture<'_> {
+        Box::pin(async move {
+            self.context.require_live()?;
+            self.backend
+                .call_with_read_context(tool, arguments, limit, self.context.clone())
+                .await
+        })
+    }
+    fn call_with_read_context(
+        &self,
+        tool: String,
+        arguments: Map<String, Value>,
+        limit: usize,
+        context: ReadAttemptContext,
+    ) -> RemoteFuture<'_> {
+        Box::pin(async move {
+            context.require_live()?;
+            self.context.require_live()?;
+            self.backend
+                .call_with_read_context(
+                    tool,
+                    arguments,
+                    limit,
+                    self.context.narrowed(context.deadline()),
+                )
+                .await
+        })
+    }
+}

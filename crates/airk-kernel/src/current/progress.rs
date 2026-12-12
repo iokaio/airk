@@ -6,7 +6,10 @@ use airk_core::{
 };
 use airk_store::{
     FileStore,
-    current::{CurrentRead, collection::CollectionState, resources::ResourceChange},
+    current::{
+        CurrentRead, collection::CollectionState, plain_writer::PlainRead,
+        resources::ResourceChange,
+    },
     quota::Reservation,
 };
 use anyhow::{Result, ensure};
@@ -183,15 +186,57 @@ fn ready(total: u64) -> DiscoveryReadiness {
 }
 
 pub(super) fn read_work(read: &CurrentRead, store: &FileStore) -> Result<Option<ScanWork>> {
-    read.resource(store, KEY)?
-        .map(|bytes| {
-            let work: ScanWork = serde_json::from_slice(&bytes)?;
-            work.validate()?;
-            ensure!(
-                serde_json::to_vec(&work)? == bytes,
-                "noncanonical scan work"
+    read.resource(store, KEY)?.map(decode_work).transpose()
+}
+
+fn decode_work(bytes: Vec<u8>) -> Result<ScanWork> {
+    let work: ScanWork = serde_json::from_slice(&bytes)?;
+    work.validate()?;
+    ensure!(
+        serde_json::to_vec(&work)? == bytes,
+        "noncanonical scan work"
+    );
+    Ok(work)
+}
+
+/// The scan work stored in the plain index, for the write side.
+pub(super) fn read_plain_work(read: &PlainRead) -> Result<Option<ScanWork>> {
+    read.resource(KEY)?.map(decode_work).transpose()
+}
+
+pub(super) fn plain_readiness(read: &PlainRead) -> Result<DiscoveryReadiness> {
+    if let Some(work) = read_plain_work(read)? {
+        return Ok(work.readiness());
+    }
+    let total = read
+        .collection_state()?
+        .map_or(0, |state| state.counts.files);
+    Ok(ready(total))
+}
+
+pub(crate) fn trim_work_resource(
+    read: &CurrentRead,
+    store: &FileStore,
+    writer: &airk_store::WriterLock,
+    reservation: &Reservation,
+    retained_files: u64,
+) -> Result<Option<ResourceChange>> {
+    let Some(mut work) = read_work(read, store)? else {
+        return Ok(None);
+    };
+    if work.complete() {
+        work.adjust_complete_inventory(retained_files)?;
+    } else {
+        // Existing partial coverage cannot become complete merely because its
+        // already committed subset was trimmed. Retain pause/failure history.
+        work.processed_artifacts = retained_files;
+        work.committed_artifacts = retained_files;
+        if work.failure.is_none() && !work.paused {
+            work.failure = Some(
+                "source policy changed an incomplete inventory; a source scan remains required"
+                    .into(),
             );
-            Ok(work)
-        })
-        .transpose()
+        }
+    }
+    Ok(Some(work.resource_change(store, writer, reservation)?))
 }

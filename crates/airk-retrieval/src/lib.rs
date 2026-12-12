@@ -4,18 +4,23 @@ pub mod bounded;
 pub mod embedding_batch;
 pub mod embedding_worker;
 pub mod intent;
-#[cfg(any(test, all(feature = "local-inference", target_os = "macos")))]
+#[cfg(test)]
 mod macho_identity;
+#[cfg(feature = "local-inference")]
+mod minilm;
 pub mod model;
 pub mod model_catalog;
 #[cfg(feature = "local-inference")]
-mod onnx;
+pub mod native_inference;
 #[cfg(not(feature = "local-inference"))]
-#[path = "remote_onnx.rs"]
-mod onnx;
+mod remote_minilm;
+#[cfg(not(feature = "local-inference"))]
+use remote_minilm as minilm;
 pub mod remote_model;
 pub mod vector;
 pub mod vector_units;
+#[cfg(feature = "local-inference")]
+pub mod workbench_scoring;
 use airk_core::{Citation, Hit, SearchQuery, SearchResponse, Snapshot};
 use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,6 +64,7 @@ impl LexicalIndex {
             }
         }
         let mut response = SearchResponse {
+            execution: None,
             publication: None,
             semantic_readiness: None,
             discovery_readiness: None,
@@ -120,6 +126,29 @@ pub fn focus_span(text: &str, query: &str, allowance: usize) -> airk_core::locat
             start: 0,
             end: text.len(),
         };
+    }
+    // Focus a selected chunk on its contiguous query spelling when available.
+    // This changes only the excerpt, never AND matching or candidate ordering.
+    let literal = query.trim();
+    let literal = literal
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .filter(|value| !value.is_empty())
+        .unwrap_or(literal);
+    if allowance > 0
+        && !literal.is_empty()
+        && let Some(found) = text.find(literal)
+    {
+        let before = allowance.saturating_sub(literal.len()).min(allowance / 4);
+        let mut start = found.saturating_sub(before);
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        let mut end = text.len().min(start.saturating_add(allowance));
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        return ByteSpan { start, end };
     }
     let query = terms(query);
     let mut selected = None;
