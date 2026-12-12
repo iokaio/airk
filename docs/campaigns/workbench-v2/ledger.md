@@ -13312,3 +13312,47 @@ The signed default install exited 7 in 27.329 seconds. Native planning would ado
 The coordinator authorized an exception for that one stale key. I exported it to `uninstall-key.reg` in the owner backup, verified its exact identity and all 23 value names, and removed only the original key. The signed default reinstall then exited 0 in 98.978 seconds and recreated its registration, Start-menu shortcut and PATH component. The verified 1.8.232 service ran as PID 58100. Munarium's same generation-54 publication was ready on the first installed status check with 1,441 files, 6,331 chunks, 47,141 vectors and 1,436 of 1,436 semantic artifacts. No reindex ran. The post-restore `code --install-extension` also exited 0 and verified `iokaio.airk@1.8.232`.
 
 One guarded seed attempt with the restored owner installation present failed at [the default-install guard](../../../scripts/integrated-suite/SuiteBinding.ps1#L16) with `disposable_install_pointer_mismatch: the active per-user slot must belong to the named non-default fixture.` It created no fixture or suite receipt directory. The owner service and index remained ready after the refusal. The active setup record belongs to the successful default reinstall, and no further owner files or custody records were removed. The suite remains blocked pending an independent, authorized Windows slot.
+
+### 11 December 2026 — Windows 1.8.233 release-qualification candidate
+
+Built Windows x64 candidate **1.8.233** from `aaa0ebccb4f756427e1a93fab74a2da128e5238b` on `onnx/integrate`. Fresh setup at separate locations can proceed after a settled Keep uninstall. Setup at the original locations can still adopt the kept indexes. The Inno sharing violation remains a [known issue](known-issues.md). The DCO-signed bump on `prep/build-1.8.233` is `511743008969c8cbb8bd86859329e0ef781d7663`, tree `43a80b4841737b9a437f769d36891917255ccd29`. Native, Admin and VS Code versions and lockfiles passed the synchronized version check.
+
+The first installer attempt refused the gte notices under the 1.9.0-only version gate. The bump carries the predecessor's reviewed notice fix `45dc908e61923560b16a52a7613f79c0a9e4e77a`, with a 1.8.233 regression. The compiled input seal and both native image digests matched when the corrected packager revalidated the runtime compiled at `4d7b6cecaa564a979aa93e456b800a98a428cb63`.
+
+The fetcher verified six publisher files at MiniLM revision `10dbd2f06a8baf40ad285b037edda610c1b9a57c` and gte revision `f7481e6055501a30fb19d090657df9ec1f79ab2c`. The converted MiniLM FP16 SHA-256 is `e0d20df3bf952fe167a1d822e435f1d8d7a63f13e1f8c33cc3881ae1d707dfb0`. The gte FP16 SHA-256 is `901033a8ca704cbed3c715a6011d8b474380cd110534445d6d51cf11dd85ddd1`. All input and converted file digests are in the build receipt.
+
+The split runtime builder used Rust 1.100.1, 16 offline Cargo jobs, incremental compilation disabled and `artifacts/windows-1.8.233/cargo-target`. Elapsed time through runtime staging was 1,508.20 seconds. The native input seal covered 2656 files at SHA-256 `b752b138839820be10ea0264e9c487ea1f289fec777b4dca024250be12768699`. The receipt retains both Cargo timing reports and exact commands. The clean extension build passed 113 tests with one skipped. Admin passed 39 tests, including the browser check for a single appearance switch in the title bar. Six native package controls, 57 execution guard controls, the generated contract check, repository and whitespace checks passed. The publisher fetch tests passed 11 checks with one Windows symlink control skipped.
+
+The built service's `airksvc --verify-model-smoke` returned `candle-cpu`, Candle 0.11.1, 384 dimensions, `repeat_equal: true` and a finite gte logit of `3.26459670066833`. Both signed pairs bind the same smoke and the same sealed Admin inventory. All three manifest-listed Admin assets matched byte for byte inside both signed service images. The Admin manifest SHA-256 is `6393281e92053be029ee1aa80af071899fe5961cd425c7da728c3c243927354e`, inventory `a9d3e092009a622b9bad3518f0eac214a569652d1ed997607d75433952aeca32` and bundle `e891752bf7d706a7e8a290fd8c6bfb93aea2aad4e9f05d6adc0646021325c1d6`.
+
+Inno 6.7.1 compiled and signed the installer in 206.19 seconds including package checks. SignTool and Windows Authenticode verified seven timestamped C10 signatures. All seven product versions read 1.8.233 after trimming Inno padding, and the five native images also expose file version 1.8.233 and numeric file and product versions 1.8.233.0. Both schema-4 pair records bind the signed images to the Admin inventory.
+
+The census matched 777 installer program entries and 2 bootstrap entries, 776 native ZIP entries, 785 portable ZIP entries and 111 VSIX entries. The portable ZIP contains the verified VSIX byte for byte. The prohibited payload count was zero for ONNX, ORT, gte model sidecars, vendor DLLs and live registry, WAL and SHM files. The VSIX contains no model payload.
+
+| Artifact | Workspace path | Bytes | Delta from 1.8.232 | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| C10-signed Inno installer | `artifacts/local-service-installer/20261211-203028/airk-service-1.8.233-x86_64-pc-windows-msvc-installer.exe` | 348,947,688 | +19,776 | `5c632cdf618e2e5f09f9792f4271962551cfaeb6d442a8da4578ba375297dc84` |
+| Portable Windows ZIP | `artifacts/windows-1.8.233/portable/publish/airk-1.8.233-x86_64-pc-windows-msvc-portable.zip` | 382,275,495 | +3,209 | `0bc99e95ace441d4be67747248bdc6a64e6207ad817bdd7ba04928044867968e` |
+| Universal VSIX | `artifacts/windows-1.8.233/extension/publish/airk-1.8.233.vsix` | 1,229,629 | +2 | `5b6befb6d16160363a3885153ab6d84159e68c2577479d1010bfbdd0d72f502d` |
+| Signed native ZIP | `artifacts/windows-1.8.233/native/publish/airk-1.8.233-x86_64-pc-windows-msvc.zip` | 380,986,047 | +3,223 | `4e6c50fd2a5c5fae9ba5181558d2721334328a69904d202061458249cc621506` |
+
+The 1.8.232 baseline installer measured 348,927,912 bytes. Its consolidated receipt at `artifacts/windows-1.8.232/build-receipt.json` has SHA-256 `8c55c22ac73f9b1c2846af43ed87a3f0e43b5efd19752b1240038d1f8b8b955c`.
+
+| Signed payload image | SHA-256 |
+| --- | --- |
+| uninstaller | `41dda2551d2aa957a9399fadccdb13b07b48626ce1330ed8024c9c004da6a523` |
+| setup | `557b9bab1023ae76ab5fd59abce1f2351dd630b5b1cea82b458f07c799a71959` |
+| installer service | `557b9bab1023ae76ab5fd59abce1f2351dd630b5b1cea82b458f07c799a71959` |
+| installer cli | `72d6dd1b64ff91a20a6e6128948ae9038ce6769d4e9958ea3d172a8483899803` |
+| portable service | `797dc38de2a0084ec96b2f19535218ecf9e4745bf7dd3a8dd6ce64dc6a786c34` |
+| portable cli | `9eff5798a67b2940631d01b72b0186b5c0c2cb02ab7dcdbd99bf2fc1f5d01a39` |
+
+The consolidated receipt `artifacts/windows-1.8.233/build-receipt.json` has SHA-256 `b646a43d4e3b62a38e31f8cee4c3f80a2a567a5a468cbc6685dca1124a3a712c`. It indexes 157 evidence files by SHA-256, including signing, version resources, package inventories, Cargo timings and copy readback.
+
+The installer, portable ZIP and VSIX were copied to `D:/airkinstallers/Windows/1.8.233`. All three destination sizes and SHA-256 values match the table.
+
+The effective account, token default owner and interactive Explorer owner were `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Minimum observed free bytes were 516,016,103,424 on C: and 1,940,290,953,216 on D:, above their 100 GiB and 200 GiB floors. AIRK MCP tools were unavailable.
+
+The Cargo writers exited and the candidate incremental cache was cleared.
+
+Installed suite execution remains pending.
