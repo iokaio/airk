@@ -42,7 +42,7 @@ and both retained entry definitions on non-macOS hosts. Native macOS observation
 GUI-domain/absence proof, approved bundle scope and command bounds are unchanged;
 actual macOS checks remain required for those platform effects.
 
-## Label queries (12 December 2026)
+## Label queries and the split service image (12 December 2026)
 
 The launchd observation asks about one label with
 `launchctl print gui/<uid>/<label>`. launchd names a missing service only
@@ -52,3 +52,11 @@ above the 64 KiB native command bound, and every caller failed.
 `service_manager::mac_label` classifies the reply as present, absent, domain
 missing or unknown for this module and for the legacy removal role's domain
 check. The refusal messages are unchanged.
+
+`bundle` accepts the split pair's service image named by
+`InstallManifest::split_service_path`, and `native` passes the bridge its split
+flag for that image. In a split bundle the legacy main name is the CLI and is
+refused. A single-image bundle keeps the legacy main name. This change covers
+the bundle check and the bridge flag only. Job scope verification for a
+registered split job and the complete login journey on a Mac remain separate
+platform checks.
