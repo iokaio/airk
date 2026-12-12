@@ -13748,3 +13748,13 @@ Billed job time in this run, from job start and end times (GitHub bills each job
 | `macos-15-xlarge` | Apple Silicon native build 17 min 42 s | 17 min 42 s |
 
 The coordinator merged `816b17f9b` into `onnx/integrate` (`7c1848742`) for the next batch push. Next action: when the coordinator dispatches the next run, the worker watches it under the cost rule.
+
+Billing check for the same run, read at about 06:20 UTC from the organization billing usage API for 12 December (UTC), repository `airk`. These are the only billed-runner minutes on that date, so they belong to run 48935009874. They match the job times above rounded up per job.
+
+| SKU | Minutes | Price per minute (USD) | Gross (USD) |
+| --- | ---: | ---: | ---: |
+| Actions Linux 8-core | 65 | 0.022 | 1.43 |
+| Actions Windows 8-core | 13 | 0.042 | 0.546 |
+| Actions macOS XLarge | 18 | 0.102 | 1.836 |
+
+That is 3.81 USD gross for a run that was cancelled after about 51 minutes with three failed jobs; it is not the cost of a passing run. The API reported a net amount of 0 for every row at the time of the read, including these three. The worker has not established why, so the gross figures are the ones to plan with. The standard-runner rows for the same date were 31 Linux minutes, 12 Windows minutes and 70 macOS 3-core minutes, which also include the earlier cancelled run 48932593624.
