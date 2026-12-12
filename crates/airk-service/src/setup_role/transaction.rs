@@ -444,6 +444,131 @@ fn retain_settled(authority: &OpenedDirectory, active: &ActiveSetup, bytes: &[u8
     Ok(())
 }
 
+/// Retain a settled removal for a separate install without relying on
+/// the original roots or their receipts.
+pub(super) struct DetachedRemoval {
+    active: ActiveSetup,
+    bytes: Vec<u8>,
+    authority: OpenedDirectory,
+}
+
+impl DetachedRemoval {
+    pub(super) fn find(pointer: &Path, operation: &SetupOperation) -> Result<Option<Self>> {
+        use airk_core::install_record::OperationKind;
+        if operation.kind != OperationKind::Install
+            || optional(pointer, MAX_POINTER_BYTES)?.is_some()
+        {
+            return Ok(None);
+        }
+        let Some((active, bytes)) = read_active(pointer)? else {
+            return Ok(None);
+        };
+        if active.stage != Stage::Settled
+            || !matches!(active.target, Target::Remove { .. })
+            || active.operation.operation_id == operation.operation_id
+        {
+            return Ok(None);
+        }
+        let original = &active.operation.locations;
+        let uses_removal = if plan::purges(active.operation.kind, &active.operation.options) {
+            // Reusing a purged program folder can require proof from the
+            // original receipt to clear the Inno handoff and directories.
+            original.program == operation.locations.program
+        } else {
+            original.retained_paths() == operation.locations.retained_paths()
+        };
+        if uses_removal {
+            return Ok(None);
+        }
+        let authority = OpenedDirectory::open(pointer.parent().context("install pointer parent")?)?;
+        airk_ipc::endpoint::require_private_directory_handle(authority.as_file())?;
+        ensure!(
+            native(&authority)? == active.authority_root,
+            "setup_owner_refused: authority changed"
+        );
+        Ok(Some(Self {
+            active,
+            bytes,
+            authority,
+        }))
+    }
+
+    pub(super) fn kept_locations(&self) -> Option<&Locations> {
+        (!plan::purges(self.active.operation.kind, &self.active.operation.options))
+            .then_some(&self.active.operation.locations)
+    }
+
+    pub(super) fn protect_kept_roots(&self, locations: &Locations) -> Result<()> {
+        let Some(kept) = self.kept_locations() else {
+            return Ok(());
+        };
+        let canonical = airk_process::user_folders::canonical_location;
+        let kept = kept.retained_paths().map(|path| {
+            let path = Path::new(path);
+            (path, canonical(path).ok())
+        });
+        for (role, path) in plan::roles(locations) {
+            let resolved = canonical(&path).ok();
+            for (original, original_resolved) in &kept {
+                ensure!(
+                    !plan::related(&path, original, cfg!(windows))
+                        && !resolved
+                            .as_ref()
+                            .zip(original_resolved.as_ref())
+                            .is_some_and(|(selected, original)| plan::related(
+                                selected,
+                                original,
+                                cfg!(windows)
+                            )),
+                    "location_refused: {role} location {} overlaps the kept folder {}; choose separate locations to start fresh",
+                    path.display(),
+                    original.display()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Flush history while the settled removal still protects its roots.
+    pub(super) fn retain_for_admission(&self, pointer: &Path) -> Result<()> {
+        ensure!(
+            optional(pointer, MAX_POINTER_BYTES)?.is_none(),
+            "setup_owner_refused: an installation appeared before admission"
+        );
+        ensure!(
+            airk_ipc::private_record::read_private_at(
+                &self.authority,
+                ACTIVE_FILE,
+                MAX_RECOVERY_BYTES,
+            )?
+            .as_deref()
+                == Some(self.bytes.as_slice()),
+            "setup_owner_refused: settled removal changed before admission"
+        );
+        retain_settled(&self.authority, &self.active, &self.bytes)?;
+        self.authority.sync_all()?;
+        Ok(())
+    }
+}
+
+pub(super) enum RemovalAdmission<'a> {
+    Adopt(&'a Owner),
+    Separate(&'a DetachedRemoval),
+}
+
+fn read_active(pointer: &Path) -> Result<Option<(ActiveSetup, Vec<u8>)>> {
+    let Some(bytes) = optional(&pointer.with_file_name(ACTIVE_FILE), MAX_RECOVERY_BYTES)? else {
+        return Ok(None);
+    };
+    let active: ActiveSetup = serde_json::from_slice(&bytes)?;
+    validate_active(&active)?;
+    ensure!(
+        canonical(&active) == bytes,
+        "setup_owner_refused: noncanonical active owner"
+    );
+    Ok(Some((active, bytes)))
+}
+
 pub(super) struct Owner {
     pub active: ActiveSetup,
     authority: OpenedDirectory,
@@ -483,10 +608,12 @@ impl Owner {
         }
         let Some(owner) = Self::observe_where(pointer, |active| {
             active.kept_installation().is_some_and(|kept| {
-                matches!(
-                    kept.installation.record.installed_by.installer,
-                    Installer::Inno | Installer::Portable
-                )
+                kept.installation.record.locations.retained_paths()
+                    == operation.locations.retained_paths()
+                    && matches!(
+                        kept.installation.record.installed_by.installer,
+                        Installer::Inno | Installer::Portable
+                    )
             })
         })
         .context("kept_data_unverified: the settled uninstall or its original roots changed")?
@@ -509,27 +636,8 @@ impl Owner {
             old.contracts.state,
             super::STATE_CONTRACT
         );
-        let selected = &operation.locations;
-        ensure!(
-            [
-                &selected.data,
-                &selected.state,
-                &selected.cache,
-                &selected.logs
-            ] == [
-                &old.locations.data,
-                &old.locations.state,
-                &old.locations.cache,
-                &old.locations.logs
-            ],
-            "kept_data_locations_mismatch: use the kept data {}, state {}, cache {} and logs {} locations",
-            old.locations.data,
-            old.locations.state,
-            old.locations.cache,
-            old.locations.logs
-        );
         owner.require_kept_program_clean()?;
-        super::in_place::verify_kept_state(Path::new(&selected.state))?;
+        super::in_place::verify_kept_state(Path::new(&operation.locations.state))?;
         Ok(Some(owner))
     }
 
@@ -557,15 +665,9 @@ impl Owner {
         select: impl FnOnce(&ActiveSetup) -> bool,
     ) -> Result<Option<Self>> {
         let folder = pointer.parent().context("install pointer parent")?;
-        let Some(bytes) = optional(&folder.join(ACTIVE_FILE), MAX_RECOVERY_BYTES)? else {
+        let Some((active, _)) = read_active(pointer)? else {
             return Ok(None);
         };
-        let active: ActiveSetup = serde_json::from_slice(&bytes)?;
-        validate_active(&active)?;
-        ensure!(
-            canonical(&active) == bytes,
-            "setup_owner_refused: noncanonical active owner"
-        );
         if !select(&active) {
             return Ok(None);
         }
@@ -607,7 +709,7 @@ impl Owner {
         prior: Option<&Installed>,
         candidate: Option<InstallationImage>,
         expected_roots: Option<&RootSnapshot>,
-        kept: Option<&Self>,
+        removal: Option<RemovalAdmission<'_>>,
     ) -> Result<Self> {
         let folder = pointer
             .parent()
@@ -665,23 +767,35 @@ impl Owner {
             folder,
             held,
         };
-        if let Some(kept) = kept {
-            let retained = kept
-                .active
-                .kept_installation()
-                .context("keep-data owner missing")?;
-            ensure!(
-                kept.active.authority_root == owner.active.authority_root
-                    && retained.roots == selected.retained
-                    && optional(&owner.folder.join(ACTIVE_FILE), MAX_RECOVERY_BYTES)?.as_deref()
-                        == Some(canonical(&kept.active).as_slice()),
-                "kept_data_unverified: the original removal or its roots changed before admission"
-            );
-            kept.settled_receipt(pointer)?;
-            kept.require_kept_program_clean()?;
-            retain_settled(&owner.authority, &kept.active, &canonical(&kept.active))?;
+        let replace = removal.is_some();
+        match removal {
+            Some(RemovalAdmission::Adopt(kept)) => {
+                let retained = kept
+                    .active
+                    .kept_installation()
+                    .context("keep-data owner missing")?;
+                ensure!(
+                    kept.active.authority_root == owner.active.authority_root
+                        && retained.roots == selected.retained
+                        && optional(&owner.folder.join(ACTIVE_FILE), MAX_RECOVERY_BYTES)?
+                            .as_deref()
+                            == Some(canonical(&kept.active).as_slice()),
+                    "kept_data_unverified: the original removal or its roots changed before admission"
+                );
+                kept.settled_receipt(pointer)?;
+                kept.require_kept_program_clean()?;
+                retain_settled(&owner.authority, &kept.active, &canonical(&kept.active))?;
+            }
+            Some(RemovalAdmission::Separate(detached)) => {
+                ensure!(
+                    detached.active.authority_root == owner.active.authority_root,
+                    "setup_owner_refused: authority changed before admission"
+                );
+                detached.retain_for_admission(pointer)?;
+            }
+            None => {}
         }
-        owner.save(kept.is_some())?;
+        owner.save(replace)?;
         Ok(owner)
     }
 

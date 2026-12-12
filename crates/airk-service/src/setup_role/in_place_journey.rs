@@ -602,18 +602,16 @@ impl ReinstallJourney {
 
     async fn install(&self, operation: &SetupOperation) -> Result<Installed> {
         self.run(operation, SetupMode::Prepare).await?;
+        let program = Path::new(&operation.locations.program);
         package(
-            self.program(),
+            program,
             &self.fixture.original.record,
             VERSION,
             b"fixture service",
             &[],
         )?;
-        write(&self.program().join("unins000.exe"), b"fixture uninstaller")?;
-        write(
-            &self.program().join("unins000.dat"),
-            b"fixture uninstall log",
-        )?;
+        write(&program.join("unins000.exe"), b"fixture uninstaller")?;
+        write(&program.join("unins000.dat"), b"fixture uninstall log")?;
         self.run(operation, SetupMode::Complete).await?;
         self.run(operation, SetupMode::SealInno).await?;
         files::read_installation()?.context("installed fixture")
@@ -1152,6 +1150,7 @@ async fn keep_adoption_journey(origin: Installer, destination: Installer) -> Res
     );
     assert!(!journey.fixture.pointer.try_exists()?);
     retained.assert_preserved()?;
+    let settled = fs::read(&active_path)?;
 
     let adopted = if destination == Installer::Inno {
         write(&inno_folder.join(INVENTORY_FILE), &journey.payload)?;
@@ -1176,6 +1175,17 @@ async fn keep_adoption_journey(origin: Installer, destination: Installer) -> Res
         files::read_installation()?.context("adopted portable fixture")?
     };
     assert_eq!(adopted.record.installed_by.installer, destination);
+    let active: airk_core::install_record::setup_recovery::active::ActiveSetup =
+        serde_json::from_slice(&fs::read(&active_path)?)?;
+    assert_eq!(
+        active.operation.operation_id,
+        adopted.record.installed_by.operation_id
+    );
+    assert_eq!(active.stage, Stage::Settled);
+    let archived = active_path
+        .with_file_name("setup-history")
+        .join(format!("{}.json", keep.operation_id));
+    assert_eq!(fs::read(archived)?, settled);
     assert_ne!(adopted.record.install_id, installed.record.install_id);
     let receipt = files::read_receipt(
         Path::new(&adopted.record.locations.state),
@@ -1205,6 +1215,205 @@ async fn portable_keep_then_portable_adopts() -> Result<()> {
 #[tokio::test]
 async fn portable_keep_then_installer_adopts() -> Result<()> {
     keep_adoption_journey(Installer::Portable, Installer::Inno).await
+}
+
+async fn fresh_install_after_removal(destination: Installer, keep_data: bool) -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(71, OperationKind::Install))
+        .await?;
+    let remove = if keep_data {
+        drop(seed_retained(&journey.fixture)?);
+        let remove = journey.operation(72, OperationKind::Uninstall);
+        journey.run(&remove, SetupMode::Complete).await?;
+        remove
+    } else {
+        journey.purge(72).await?
+    };
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    journey.remove_tracked_files()?;
+
+    let pointer = &journey.fixture.pointer;
+    let active_path = pointer.with_file_name(transaction::ACTIVE_FILE);
+    let settled = fs::read(&active_path)?;
+    let archived = active_path
+        .with_file_name("setup-history")
+        .join(format!("{}.json", remove.operation_id));
+    assert!(!pointer.try_exists()?);
+    assert!(!archived.try_exists()?);
+
+    // A retired record may outlive its disk or original receipt. A fresh
+    // installation does not depend on the old receipt or reinterpret its data.
+    if !keep_data || destination == Installer::Portable {
+        fs::remove_file(files_receipt_path(
+            Path::new(&remove.locations.state),
+            remove.operation_id,
+        ))?;
+        if keep_data {
+            let adopt = journey.operation(74, OperationKind::Install);
+            let error = journey.run(&adopt, SetupMode::Prepare).await.unwrap_err();
+            assert!(
+                format!("{error:#}").contains("settled setup receipt is missing"),
+                "{error:#}"
+            );
+            assert_eq!(fs::read(&active_path)?, settled);
+        }
+    }
+    let saved = [
+        &remove.locations.data,
+        &remove.locations.state,
+        &remove.locations.cache,
+        &remove.locations.logs,
+    ]
+    .map(PathBuf::from);
+    let snapshot = |root: &Path| -> Result<_> {
+        let (names, directories) = files::list_program(root)?;
+        let mut contents = names
+            .into_iter()
+            .map(|name| Ok((name.clone(), fs::read(root.join(name))?)))
+            .collect::<Result<Vec<_>>>()?;
+        contents.sort();
+        let identity = airk_process::directory::OpenedDirectory::open(root)?.identity()?;
+        Ok((identity, directories, contents))
+    };
+    let before = saved
+        .iter()
+        .map(|root| snapshot(root))
+        .collect::<Result<Vec<_>>>()?;
+
+    let mut fresh = if destination == Installer::Inno {
+        journey.operation(73, OperationKind::Install)
+    } else {
+        let portable = portable_package(&journey, 73, false)?;
+        let program = Path::new(&portable.locations.program);
+        use_payload(
+            program.join("runtime/airksvc.exe"),
+            &program.join(INVENTORY_FILE),
+            &journey.request,
+        )?;
+        portable
+    };
+    let new_location = |path: &str, name: &str| {
+        Path::new(path)
+            .with_file_name(name)
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    if destination == Installer::Inno {
+        fresh.locations.program = new_location(&remove.locations.program, "fresh-program");
+    }
+    fresh.locations.data = new_location(&remove.locations.data, "fresh-data");
+    fresh.locations.state = new_location(&remove.locations.state, "fresh-state");
+    fresh.locations.cache = new_location(&remove.locations.cache, "fresh-cache");
+    fresh.locations.logs = new_location(&remove.locations.logs, "fresh-logs");
+
+    journey.run(&fresh, SetupMode::Plan).await?;
+    let plan: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    assert_eq!(plan["location_problems"], json!([]));
+    assert_eq!(plan["blockers"], json!([]));
+    assert_eq!(fs::read(&active_path)?, settled);
+    assert!(!archived.try_exists()?);
+
+    if keep_data && destination == Installer::Inno {
+        // Stop after archiving, before admitting a placing owner. The retry
+        // enters setup again after the previous lock and handles have dropped.
+        let _lock = files::lock()?;
+        let original = transaction::DetachedRemoval::find(pointer, &fresh)?
+            .context("settled removal missing before the interruption")?;
+        original.retain_for_admission(pointer)?;
+        assert_eq!(fs::read(&archived)?, settled);
+    }
+    if keep_data {
+        let mode = if destination == Installer::Inno {
+            SetupMode::Prepare
+        } else {
+            SetupMode::Complete
+        };
+        let data = &remove.locations.data;
+        let case_variant = data.to_ascii_uppercase();
+        assert_ne!(&case_variant, data);
+        let ancestor = Path::new(data)
+            .parent()
+            .context("kept data has no parent")?
+            .display()
+            .to_string();
+        for path in [format!("{data}/child"), case_variant, ancestor] {
+            let mut overlapping = fresh.clone();
+            overlapping.locations.data = path.clone();
+            let error = journey.run(&overlapping, mode).await.unwrap_err();
+            assert!(
+                format!("{error:#}").contains("overlaps the kept folder"),
+                "{mode:?} allowed or misclassified {path}: {error:#}"
+            );
+            assert_eq!(fs::read(&active_path)?, settled);
+            assert!(!pointer.try_exists()?);
+        }
+    }
+
+    let installed = if destination == Installer::Inno {
+        journey
+            .run(
+                &fresh,
+                SetupMode::RecoveryField(recovery::RecoveryField::PlacementRequired),
+            )
+            .await?;
+        let placement = fs::read_to_string(
+            journey
+                .request
+                .with_file_name("recovery-placement-required.txt"),
+        )?;
+        assert_eq!(placement.trim(), "true");
+        journey.install(&fresh).await?
+    } else {
+        journey.run(&fresh, SetupMode::Complete).await?;
+        files::read_installation()?.context("fresh portable installation missing")?
+    };
+    assert_eq!(installed.record.locations, fresh.locations);
+    assert_eq!(
+        installed.record.installed_by.operation_id,
+        fresh.operation_id
+    );
+    let receipt = files::read_receipt(Path::new(&fresh.locations.state), &fresh.operation_id)?
+        .context("fresh setup receipt missing")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    if keep_data {
+        for path in &saved {
+            assert!(
+                receipt
+                    .leftovers
+                    .iter()
+                    .any(|item| item.item == path.to_str().unwrap() && !item.restarts_old_service)
+            );
+        }
+    }
+    assert_eq!(fs::read(archived)?, settled);
+    let active: Value = serde_json::from_slice(&fs::read(active_path)?)?;
+    assert_eq!(
+        active["operation"]["operation_id"],
+        json!(fresh.operation_id)
+    );
+    assert_eq!(active["stage"], "settled");
+    for (root, expected) in saved.iter().zip(before) {
+        assert_eq!(snapshot(root)?, expected, "changed {}", root.display());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_keep_archive_interruption_preserves_kept_roots_and_overlap_guards() -> Result<()> {
+    fresh_install_after_removal(Installer::Inno, true).await
+}
+
+#[tokio::test]
+async fn inno_keep_then_portable_at_different_locations_preserves_the_kept_roots() -> Result<()> {
+    fresh_install_after_removal(Installer::Portable, true).await
+}
+
+#[tokio::test]
+async fn fresh_inno_install_does_not_require_a_retired_purge_receipt() -> Result<()> {
+    fresh_install_after_removal(Installer::Inno, false).await
 }
 
 #[tokio::test]

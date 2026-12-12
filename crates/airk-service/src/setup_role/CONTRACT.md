@@ -298,12 +298,26 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   empty owned directories before placement and can reuse the empty root.
   Prepare or complete checks under the installation lock and refuses an
   answering service at the kept state location.
-  The selected roots must match the kept paths. Setup checks the record's state
-  contract and uses the store's read-only service registry, catalog and index
-  format checks. Unreadable or incompatible formats refuse before admission,
-  with root and receipt ownership kept intact. Admission archives the old owner
+  Adoption requires the original data, state, cache and logs paths. Setup
+  checks the record's state contract and uses the store's read-only service
+  registry, catalog and index format checks. Unreadable or incompatible
+  formats refuse before admission. Admission archives the settled removal
   before atomically replacing its fixed record. The new install ID reuses the
   kept catalog and publications without reindexing.
+
+  A fresh install with separate locations verifies the current private setup
+  authority and flushes the canonical settled removal under
+  `setup-history/<operation_id>.json`. The settled removal stays active
+  until admission atomically replaces it with the new owner. If setup
+  stops after archival, the next attempt still checks for overlap against
+  the active removal. The archive names the original locations. The fresh
+  setup receipt lists the four kept folders as leftovers. Setup leaves their
+  paths and contents
+  untouched, independently of whether the original receipt and data still
+  exist. A selected folder that overlaps any kept folder refuses placement.
+  The original receipt and root checks still apply when adopting kept data
+  or clearing a retired Inno program folder for reuse. An unsettled removal
+  retains custody of its original operation.
 
   The receipts are owner-private custody records. A process running as the
   same user can already modify that user's AIRK data and is outside the

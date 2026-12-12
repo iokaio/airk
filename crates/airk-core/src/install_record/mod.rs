@@ -144,6 +144,13 @@ pub struct Locations {
     pub logs: String,
 }
 
+impl Locations {
+    /// The four locations retained by a keep-data uninstall.
+    pub fn retained_paths(&self) -> [&str; 4] {
+        [&self.data, &self.state, &self.cache, &self.logs]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "platform", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Signing {

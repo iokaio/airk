@@ -317,7 +317,7 @@ fn folded(path: &Path, fold_case: bool) -> PathBuf {
     }
 }
 
-fn related(left: &Path, right: &Path, fold_case: bool) -> bool {
+pub(super) fn related(left: &Path, right: &Path, fold_case: bool) -> bool {
     let (left, right) = (folded(left, fold_case), folded(right, fold_case));
     left.starts_with(&right) || right.starts_with(&left)
 }

@@ -84,9 +84,11 @@ catalog. After a keep-data uninstall, Windows Setup and portable setup can
 reuse the selected kept data, state, cache and logs roots. Native setup
 validates the removal receipt, existing native formats and root identities
 before using the stored catalog and index publications without reindexing.
-Choose the original data and cache locations if you previously customized
-them. A live installation of the other kind blocks setup until it is
-uninstalled.
+Choose the original data, state, cache and logs locations to reuse them.
+Choose separate locations to start fresh and preserve the old folders.
+Native setup archives the settled removal under the install pointer's
+`setup-history` directory, with the original paths. A live installation of
+the other kind must be uninstalled before setup can proceed.
 [Native setup contract](../crates/airk-service/src/setup_role/CONTRACT.md) · [Workbench install inventory](../docs/campaigns/workbench-v2/install-clean-break.md)
 
 ## Original-operation wrapper recovery

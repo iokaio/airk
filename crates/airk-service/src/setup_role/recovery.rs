@@ -85,7 +85,9 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
     // over by this operation's own `--prepare` under the lock (setup_role
     // CONTRACT "Abandoned setup takeover"); its projections proceed as if no
     // owner existed, without re-validating the abandoned owner's live roots.
-    let mut owner = if transaction::abandoned_owner(&pointer, &preview, clock())?.is_some() {
+    let mut owner = if transaction::abandoned_owner(&pointer, &preview, clock())?.is_some()
+        || transaction::DetachedRemoval::find(&pointer, &preview)?.is_some()
+    {
         None
     } else {
         transaction::Owner::observe(&pointer)?

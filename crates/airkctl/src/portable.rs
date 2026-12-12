@@ -128,6 +128,19 @@ fn locations(options: &Options, existing: Option<&Locations>) -> Result<Location
     })
 }
 
+fn setup_locations(
+    options: &Options,
+    current: Option<&Locations>,
+    kept: Option<&Locations>,
+) -> Result<(Locations, bool)> {
+    let selected = locations(options, current.or(kept))?;
+    match kept {
+        Some(old) if selected.retained_paths() == old.retained_paths() => Ok((selected, true)),
+        Some(_) => Ok((locations(options, None)?, false)),
+        None => Ok((selected, false)),
+    }
+}
+
 fn operation(
     locations: Locations,
     id: Incarnation,
@@ -453,13 +466,10 @@ pub(crate) fn setup(
             None
         };
         let selected = existing.as_ref().map(|image| &image.record.locations);
-        let locations = locations(&options, selected.or(kept.as_ref()))?;
+        let (locations, adopting) = setup_locations(&options, selected, kept.as_ref())?;
         if let Some(current) = &existing {
             ensure!(
-                locations.data == current.record.locations.data
-                    && locations.state == current.record.locations.state
-                    && locations.cache == current.record.locations.cache
-                    && locations.logs == current.record.locations.logs,
+                locations.retained_paths() == current.record.locations.retained_paths(),
                 "portable repair preserves the existing data, state, cache and logs locations"
             );
         }
@@ -475,7 +485,7 @@ pub(crate) fn setup(
             now,
             options.skip_path_alias_check,
         );
-        request.options.start = kept.is_some();
+        request.options.start = adopting;
         original = Some(request.clone());
         SetupOperation::decode(&canonical(&request), now)
             .map_err(|error| anyhow::anyhow!("{}", error.code()))?;
@@ -704,13 +714,36 @@ fn observe_locations(
     })
 }
 
+fn resume_owner(
+    bytes: &[u8],
+    operation: &SetupOperation,
+    pointer: &Path,
+) -> Result<Option<ActiveSetup>> {
+    use airk_core::install_record::setup_recovery::active::{Stage, Target};
+    let observed: ActiveSetup = serde_json::from_slice(bytes).context("malformed setup owner")?;
+    // A request interrupted before admission can still be behind the old
+    // removal. Native setup will check and retire it under the setup lock.
+    if observed.operation.operation_id != operation.operation_id
+        && observed.stage == Stage::Settled
+        && matches!(observed.target, Target::Remove { .. })
+        && !pointer.try_exists()?
+    {
+        ActiveSetup::decode(bytes, &observed.operation)
+            .map_err(|error| anyhow::anyhow!("unverified settled removal: {}", error.code()))?;
+        return Ok(None);
+    }
+    ActiveSetup::decode(bytes, operation)
+        .map(Some)
+        .map_err(|error| anyhow::anyhow!("changed or competing setup owner: {}", error.code()))
+}
+
 fn resume(
     path: &Path,
     effects_possible: &mut bool,
     pid: &mut Option<u32>,
     original: &mut Option<SetupOperation>,
 ) -> Result<SetupReceiptObservation> {
-    use airk_core::install_record::setup_recovery::active::{ActiveSetup, Stage, Target};
+    use airk_core::install_record::setup_recovery::active::{Stage, Target};
     ensure!(
         path.is_absolute(),
         "--resume must name an absolute original private operation"
@@ -743,11 +776,9 @@ fn resume(
         "active-setup.json",
         airk_core::install_record::setup_recovery::MAX_RECOVERY_BYTES,
     )?
-    .map(|bytes| {
-        ActiveSetup::decode(&bytes, &preview)
-            .map_err(|error| anyhow::anyhow!("changed or competing setup owner: {}", error.code()))
-    })
-    .transpose()?;
+    .map(|bytes| resume_owner(&bytes, &preview, &pointer))
+    .transpose()?
+    .flatten();
     let mut pins = Vec::new();
     if let Some(owner) = &active {
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]

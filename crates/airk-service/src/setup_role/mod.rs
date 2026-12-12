@@ -327,8 +327,17 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     } else {
         transaction::supersede_abandoned(&pointer_path, &operation, clock())?
     };
+    let detached = if predecessor.is_none() {
+        transaction::DetachedRemoval::find(&pointer_path, &operation)?
+    } else {
+        None
+    };
+    if let Some(removal) = &detached {
+        removal.protect_kept_roots(&operation.locations)?;
+    }
     #[cfg(windows)]
     let retired_removal = if predecessor.is_none()
+        && detached.is_none()
         && operation.requested_by == "inno"
         && operation.kind == airk_core::install_record::OperationKind::Install
         && matches!(request.mode, SetupMode::Plan | SetupMode::Prepare)
@@ -353,7 +362,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         (retired_removal.is_some(), retired_program.is_some());
     #[cfg(not(windows))]
     let (has_retired_removal, reusable_program) = (false, false);
-    let kept = if predecessor.is_none() {
+    let kept = if predecessor.is_none() && detached.is_none() {
         transaction::Owner::kept_removal(&pointer_path, &operation)?
     } else {
         None
@@ -369,7 +378,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     {
         bail!("{}", uninstall_first(&installed));
     }
-    let owner = if read_only || has_retired_removal || kept.is_some() {
+    let owner = if read_only || has_retired_removal || kept.is_some() || detached.is_some() {
         None
     } else {
         transaction::Owner::load(&pointer_path, &operation)?
@@ -474,7 +483,12 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         if setup.operation.requested_by == "airkctl-portable" {
             setup.verify_payload()?;
         }
-        return setup.plan_report(predecessor.as_ref(), reusable_program, kept.is_some());
+        return setup.plan_report(
+            predecessor.as_ref(),
+            reusable_program,
+            kept.is_some(),
+            detached.is_some(),
+        );
     }
     if setup.owner.is_none() && !plan::removes(setup.operation.kind) {
         if setup.operation.requested_by == "airkctl-portable" {
@@ -601,6 +615,20 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         } else {
             Some(setup.candidate_image()?)
         };
+        let removal = if let Some(removal) = &detached {
+            if let Some(locations) = removal.kept_locations() {
+                for path in locations.retained_paths() {
+                    setup.leave(
+                        path,
+                        "kept after uninstall and left in place by fresh setup",
+                        false,
+                    );
+                }
+            }
+            Some(transaction::RemovalAdmission::Separate(removal))
+        } else {
+            kept.as_ref().map(transaction::RemovalAdmission::Adopt)
+        };
         setup.owner = Some(transaction::Owner::admit(
             &pointer_path,
             &setup.operation,
@@ -608,9 +636,10 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             setup.existing.as_ref(),
             candidate,
             Some(&admission_roots),
-            kept.as_ref(),
+            removal,
         )?);
     }
+    drop(detached);
     drop(kept);
     setup
         .owner
@@ -2458,6 +2487,7 @@ impl Setup {
         reset: Option<&predecessor_reset::Predecessor>,
         reusable_program: bool,
         adopting_kept_data: bool,
+        separate_from_removal: bool,
     ) -> Result<()> {
         let candidate = self.operation.payload_inventory_sha256.to_string();
         let operation = effects::retirement_operation(self.operation.operation_id);
@@ -2492,7 +2522,9 @@ impl Setup {
                 .collect()
         };
         if !plan::removes(self.operation.kind) && reset.is_none() {
-            if let Some(removal) = transaction::pending_removal(&files::pointer_path()?)? {
+            if !separate_from_removal
+                && let Some(removal) = transaction::pending_removal(&files::pointer_path()?)?
+            {
                 blockers.push(format!("clean_break_removal_incomplete: resume the original removal {removal} before installing again."));
             } else if let Err(problem) = placement {
                 blockers.push(format!("{problem:#}"));
