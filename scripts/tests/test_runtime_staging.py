@@ -104,11 +104,11 @@ class LocalStagingTests(unittest.TestCase):
             def seal(staging, *args):
                 (staging / "notices").mkdir()
                 (staging / "notices/fixture-LICENSE").write_text("retained dependency notice")
-                (staging / "airk-install.json").write_text("sealed fixture")
                 if drift == "seal-admin":
                     observations["admin"]["bundle_sha256"] = "f" * 64
                 elif drift == "seal-image":
                     (staging / "airksvc.exe").write_bytes(b"changed during sealing")
+                return "sealed fixture"
             def embedded(*args):
                 calls.append(("embedded",))
                 if drift == "source":
@@ -331,7 +331,7 @@ class ContainerDriverTests(unittest.TestCase):
                 self.assertEqual(command[-1], "--version")
                 return Path(command[0]).stem + " 1.8.35"
             def seal(staging, *args):
-                (staging / "airk-install.json").write_text("fixed approved inventory fixture")
+                return "fixed approved inventory fixture"
             def model_smoke(staging, *args):
                 metadata = json.loads((staging / "airk-runtime.json").read_text())
                 self.assertEqual(metadata["schema"], 4)

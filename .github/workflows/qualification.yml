@@ -56,7 +56,7 @@ jobs:
         with:
           node-version: '24.15.0'
           package-manager-cache: false
-      # Build order (split §10.5.3), as in ci.yml: admin bundle check/seal before any native
+      # Build order (split §10.5.3), as in github-release.yml: admin bundle check/seal before any native
       # compilation; `airk` embeds crates/airk-cli/admin-assets and a stale bundle must stop the build.
       - name: Check the locked admin bundle before the native build
         run: python scripts/build-admin-assets.py --output artifacts/admin/admin-assets.json

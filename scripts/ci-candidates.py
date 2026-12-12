@@ -17,7 +17,7 @@ import zipfile
 
 REPOSITORY = "iokaio/airk"
 TARGETS = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin")
-# PR CI gates and produces these; main push builds only the remaining target.
+# Historical /2 receipts combine three PR packages with a main Intel package.
 PR_TARGETS = TARGETS[:3]
 MAIN_TARGETS = TARGETS[3:]
 CONTRACT_HOSTS = ("ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel")
@@ -168,47 +168,38 @@ def attest_pull_request(run_id, head_sha, head_ref, *, version=None):
                 head_sha=head_sha, head_ref=head_ref, source_commit=source, artifacts=selected)
 
 
-def promote(commit, tree, scratch, *, version=None):
-    """Select the merged PR's tested candidate; a mismatch leaves main to build everything."""
-    catalog_args(version)
-    if not re.fullmatch(r"[0-9a-f]{40}", commit) or not re.fullmatch(r"[0-9a-f]{40}", tree or ""):
-        raise ValueError("Expected full main commit and tree")
-    pulls = [p for p in api(f"commits/{commit}/pulls") if p.get("merged_at") and p.get("merge_commit_sha") == commit
-             and p.get("base", {}).get("ref") == "main"]
-    if len(pulls) != 1:
-        raise ValueError("Main commit is not exactly one merged PR")
-    pull = pulls[0]
-    head = pull.get("head", {})
-    if head.get("repo", {}).get("full_name") != REPOSITORY:
-        raise ValueError("Forked PR artifacts are never promoted")
-    head_sha, head_ref = head.get("sha", ""), head.get("ref", "")
-    pages = api(f"actions/workflows/ci.yml/runs?head_sha={head_sha}&event=pull_request&status=success&per_page=100", True)
-    for run in sorted((r for page in pages for r in page["workflow_runs"]), key=lambda r: r["id"], reverse=True):
-        try:
-            producer = attest_pull_request(run["id"], head_sha, head_ref, **catalog_args(version))
-            for target in PR_TARGETS:
-                name = f"airk-native-{target}-{producer['source_commit']}-{producer['run_id']}-{producer['attempt']}"
-                destination = scratch / name
-                download(producer["artifacts"][name], destination)
-                receipt = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
-                if (receipt.get("commit") != producer["source_commit"] or receipt.get("tree") != tree
-                        or receipt.get("dirty_checkout") is not False or receipt.get("target") != target
-                        or receipt.get("schema") != contract.NATIVE_CANDIDATE
-                        or version is not None and receipt.get("version") != version):
-                    raise ValueError("PR candidate source tree differs from main")
-            # The universal VSIX is promoted with the PR targets; its receipt binds the same tree.
-            name = universal_artifact(producer)
-            download(producer["artifacts"][name], scratch / name)
-            receipt = json.loads((scratch / name / "manifest.json").read_text(encoding="utf-8"))
-            if (receipt.get("commit") != producer["source_commit"] or receipt.get("tree") != tree
-                    or receipt.get("schema") != contract.VSIX or receipt.get("target") != "universal"
-                    or version is not None and receipt.get("version") != version):
-                raise ValueError("PR universal VSIX source tree differs from main")
-            return dict(schema="airk-ci-promotion/1", repository=REPOSITORY, commit=commit, tree=tree,
-                        pull_request=positive(pull["number"]), producer=producer)
-        except ValueError as error:
-            print(f"PR producer {run['id']} unavailable: {error}")
-    raise ValueError("No eligible PR candidate; main builds every target")
+def release_candidate(run_id, commit):
+    """Authenticate the five inputs from one protected-main candidate attempt."""
+    run_id = positive(run_id)
+    run = api(f"actions/runs/{run_id}")
+    if run.get("status") == "in_progress":
+        # Only this release may consume its still-running producer. A later
+        # publication, Marketplace or tag reader requires a successful run.
+        authority.manual_context(os.environ, "github-release.yml")
+        if (nominated_branch() != "main" or str(run_id) != os.environ.get("GITHUB_RUN_ID")
+                or commit != os.environ.get("GITHUB_SHA")):
+            raise ValueError("Another unfinished candidate cannot be consumed")
+        authority.verify_active_release(api, run_id, os.environ["GITHUB_RUN_ATTEMPT"], commit, branch="main")
+    else:
+        verify_run(run, commit, "github-release.yml", ("workflow_dispatch",))
+    owner = api("actions/workflows/github-release.yml")
+    if run.get("id") != run_id or run.get("workflow_id") != positive(owner["id"]):
+        raise ValueError("Release-candidate workflow identity differs")
+
+    artifacts = run_artifacts(run_id)
+    # A failed-signing-only retry can still use the earlier complete build.
+    # If any build was repeated, require a complete set from that attempt.
+    pattern = re.compile(rf"airk-native-(?:{'|'.join(map(re.escape, TARGETS))})-{commit}-{run_id}-([1-9][0-9]*)")
+    attempts = [int(match[1]) for artifact in artifacts if (match := pattern.fullmatch(artifact.get("name", "")))]
+    if not attempts or max(attempts) > positive(run["run_attempt"]):
+        raise ValueError("No authentic release-candidate attempt")
+    attempt = max(attempts)
+    require_jobs(run_id, attempt, {"nominate", "extension", "container", *(f"Candidate / {t}" for t in TARGETS)})
+    record = dict(schema="airk-ci-producer/1", repository=REPOSITORY, workflow_id=owner["id"],
+                  commit=commit, run_id=str(run_id), attempt=str(attempt), event="workflow_dispatch",
+                  artifacts=select_artifacts(artifacts, commit, run_id, attempt))
+    validate_record(record, commit)
+    return record
 
 
 def attest(run_id, commit, allow_manual=False, *, version=None, branch="main"):
@@ -228,6 +219,8 @@ def attest(run_id, commit, allow_manual=False, *, version=None, branch="main"):
                     attempt=str(attempt), event="workflow_dispatch", artifacts=selected)
     authority.branch_identity(branch, commit)
     run = api(f"actions/runs/{positive(run_id)}")
+    if allow_manual and run.get("path") == ".github/workflows/github-release.yml":
+        return release_candidate(run_id, commit)
     verify_run(run, commit, "ci.yml", ("push", "workflow_dispatch") if allow_manual else ("push",))
     workflow_id = ci_workflow(run)
     attempt = positive(run["run_attempt"])
@@ -449,9 +442,16 @@ def download_signed_release(record, commit, destination, version, channel, *, tr
         raise ValueError("Signed release destination must be fresh")
     if attest_signed_release(record["run_id"], commit, **origin) != record:
         raise ValueError("Signed release attempt or artifact changed after preflight")
-    with tempfile.TemporaryDirectory(prefix="airk-signed-release-") as temporary:
+    # A full bundle uses a same-volume handoff after all checks. The owner
+    # supplies a fresh path, so the publisher need not store a second copy.
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="airk-signed-release-", dir=destination.parent) as temporary:
         bundle = Path(temporary) / "bundle"
-        download(record["artifact"], bundle)
+        if publication.current(version, channel):
+            names = publication.catalog_names(version, channel, commit, record, record)[2] | publication.record_files(version)
+            download(record["artifact"], bundle, expected_names=names)
+        else:
+            download(record["artifact"], bundle)
         if attest_signed_release(record["run_id"], commit, **origin) != record:
             raise ValueError("Signed release changed during download")
         spec = importlib.util.spec_from_file_location("signed_release", Path(__file__).with_name("github-release.py"))
@@ -464,25 +464,36 @@ def download_signed_release(record, commit, destination, version, channel, *, tr
             if branch != "main" and authority.record_branch(document["producer"]) != branch:
                 raise ValueError("Signed campaign bundle substitutes another producer branch")
             verify_record(document["producer"], commit, **catalog_args(version))
-            shutil.copytree(bundle, destination)
-            release.verify_bundle(destination, commit, version, release.identity(version), record["run_id"], record["attempt"])
             if attest_signed_release(record["run_id"], commit, **origin) != record:
                 raise ValueError("Signed release changed before completed bundle handoff")
+            # This handoff carries signed archives/installers on the Linux
+            # publisher. It never moves a freshly built Windows runtime.
+            bundle.rename(destination)
         else:
             release.stage_marketplace_bundle(bundle, destination, commit, version, channel,
                                              record["run_id"], record["attempt"], tree=tree,
                                              published_only=published_only)
 
 
-def unpack_artifact(archive, destination):
+def unpack_artifact(archive, destination, *, expected_names=None):
     if destination.exists():
         raise ValueError("Artifact destination must be fresh")
     with zipfile.ZipFile(archive) as zipped:
         entries = zipped.infolist()
         names = [entry.filename for entry in entries]
-        if (len(names) != len(set(names)) or not names or len(names) > 30
-                or sum(entry.file_size for entry in entries) > 2_147_483_648):
-            raise ValueError("Artifact archive exceeds verification bounds or contains duplicates")
+        total_bytes = sum(entry.file_size for entry in entries)
+        if len(names) != len(set(names)) or not names:
+            raise ValueError("Artifact archive is empty or contains duplicates")
+        if expected_names is None:
+            if len(names) > 30 or total_bytes > 2_147_483_648:
+                raise ValueError("Candidate archive exceeds verification bounds")
+        else:
+            # The signed bundle is uploaded at compression level zero. Its
+            # exact catalog can exceed the small per-candidate envelope, but
+            # extraction must not expand beyond the authenticated ZIP size.
+            if (set(names) != expected_names or total_bytes > archive.stat().st_size
+                    or any(entry.file_size > 2_147_483_648 for entry in entries)):
+                raise ValueError("Signed bundle differs from its catalog or stored size budget")
         for entry in entries:
             if (entry.is_dir() or stat.S_ISLNK(entry.external_attr >> 16)
                     or not re.fullmatch(r"[A-Za-z0-9_.-]+", entry.filename)
@@ -494,15 +505,19 @@ def unpack_artifact(archive, destination):
                 shutil.copyfileobj(source, output)
 
 
-def download(artifact, destination):
+def download(artifact, destination, *, expected_names=None):
     with tempfile.TemporaryDirectory(prefix="airk-artifact-") as temporary:
         archive = Path(temporary) / "artifact.zip"
-        reads.get(f"repos/{REPOSITORY}/actions/artifacts/{positive(artifact['id'])}/zip", output=archive)
+        path = f"repos/{REPOSITORY}/actions/artifacts/{positive(artifact['id'])}/zip"
+        if expected_names is None:
+            reads.get(path, output=archive)
+        else:
+            reads.get(path, output=archive, signed_bundle=True)
         with archive.open("rb") as stream:
             actual = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
         if actual != artifact["digest"]:
             raise ValueError("Downloaded GitHub artifact digest differs from authenticated metadata")
-        unpack_artifact(archive, destination)
+        unpack_artifact(archive, destination, expected_names=expected_names)
 
 
 def release_input_names(commit, run_id, *, version=None):
@@ -619,7 +634,7 @@ def download_names(record, kind, target=None, *, version=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("resolve", "download", "bundle", "tag", "promote", "release-inputs", "signed-release", "signed-release-download"))
+    parser.add_argument("command", choices=("resolve", "download", "bundle", "tag", "candidate", "release-inputs", "signed-release", "signed-release-download"))
     parser.add_argument("--record", type=Path, default=Path("artifacts/producer.json"))
     parser.add_argument("--target", choices=TARGETS)
     parser.add_argument("--kind", choices=("native", "vsix"), default="native")
@@ -639,19 +654,11 @@ def main():
     origin_args = {"branch": branch} if branch != "main" else {}
     # Every command runs on the exact commit's checkout; its version selects the catalog.
     catalog = catalog_args(checkout_version())
-    if args.command == "promote":
-        if branch != "main":
-            raise ValueError("Campaign CI and release cannot use PR promotion")
-        if args.output is None:
-            parser.error("promote requires --output")
-        if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != commit:
-            raise ValueError("Promotion requires the exact main checkout")
-        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
-        with tempfile.TemporaryDirectory(prefix="airk-promote-") as temporary:
-            record = promote(commit, tree, Path(temporary), **catalog)
-        args.output.mkdir(parents=True, exist_ok=False)
-        (args.output / "promotion.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-        print(f"Promoted PR #{record['pull_request']} CI {record['producer']['run_id']} for main tree {tree}")
+    if args.command == "candidate":
+        record = release_candidate(positive(args.run_id), commit)
+        args.record.parent.mkdir(parents=True, exist_ok=True)
+        args.record.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        print(f"Verified release candidate {record['run_id']}, attempt {record['attempt']}")
     elif args.command == "signed-release":
         version = checkout_version()
         record = attest_signed_release(args.run_id, commit, **origin_args)

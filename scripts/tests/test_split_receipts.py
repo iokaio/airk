@@ -201,19 +201,6 @@ class PreSplitDecoderTests(unittest.TestCase):
             signer.read_verified_pair(self.root / "pair", self.root / "missing", pair["target"],
                                       pair["commit"], pair["cargo_lock_sha256"])
 
-    def test_ci_runtime_restore_refuses_transfer_schema_2(self):
-        transfer_module = load("ci-runtime")
-        receipt = fixture("ci_runtime_2.json")["base"]
-        identity = {key: receipt[key] for key in ("commit", "tree", "run_id", "target", "qualification")}
-        transfer = self.root / "transfer"
-        self.write(transfer, "runtime.zip", b"PK\x05\x06" + bytes(18))
-        self.write(transfer, "transfer.json", receipt)
-        # A pre-split decoder: pinned, so the case does not follow the checkout's version.
-        with patch.object(transfer_module, "identity", return_value=identity), \
-                patch.object(transfer_module, "current_version", return_value="1.8.23"):
-            with self.assertRaisesRegex(ValueError, "Runtime transfer belongs to another source"):
-                transfer_module.restore(transfer, self.root / "runtime", receipt["target"])
-
     def test_release_assembly_refuses_split_candidate_and_local_installer(self):
         release = load("github-release")
         candidate = fixture("native_candidate_4.json")["base"]

@@ -45,8 +45,9 @@ def file_users(path):
         kernel.CloseHandle(handle)
 
 
-def snapshot(staging, destination):
-    paths = [staging, *staging.rglob("*")]
+def snapshot(staging, destination, *, images_only=False):
+    entries = staging.rglob("*.exe" if images_only else "*")
+    paths = [staging, *entries]
     files_by_pid, unavailable = {}, {}
     for path in paths:
         relative = str(path.relative_to(staging))
@@ -85,4 +86,17 @@ def snapshot(staging, destination):
                                or (row["ExecutablePath"] and Path(row["ExecutablePath"]).is_relative_to(staging))]
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         result["process_query_error"] = str(error)
+    if images_only:
+        # Release logs must not expose command-line credentials.
+        for row in result.get("processes", []):
+            row.pop("CommandLine", None)
     return result
+
+
+if __name__ == "__main__":
+    import sys
+
+    for argument in sys.argv[1:]:
+        root = Path(argument).resolve()
+        if root.is_dir():
+            print(json.dumps(snapshot(root, root, images_only=True)))

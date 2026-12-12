@@ -214,13 +214,7 @@ separate checks.
 
 ## CI, upgrades and installed-client acceptance
 
-Routine CI builds Linux, Windows and Apple Silicon on PRs; main builds Intel and
-may promote authenticated identical-tree candidates. Each Mac's selected CLI
-regressions use shipping `local-inference` features, with a separate no-feature
-component compile. Static input provisioning, release-main build, managed HTTPS
-client/model/Stop checks and native/VSIX verification remain required. Full
-workspace and extended campaigns retain their documented opt-in scope. See
-[CI selection](ci-and-builds.md#checks-selected-by-the-change).
+PRs and main run Python contracts on both Mac architectures and a small Apple Silicon process fixture on code changes. The release rehearsal builds each native Mac pair once, verifies installation, model search and abrupt-kill recovery, and supplies the tested archive to its respective signer. [CI selection](ci-and-builds.md#checks-selected-by-the-change)
 
 Hosted signing imports the protected `macos-signing` identity into a temporary
 keychain, validates its exact public leaf and matching identity, preserves the

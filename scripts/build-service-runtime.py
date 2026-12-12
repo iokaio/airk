@@ -15,7 +15,6 @@ import secrets
 import shutil
 import subprocess
 import tempfile
-import time
 import tomllib
 
 
@@ -376,31 +375,44 @@ def runtime_staging(destination, private_parent=None):
             shutil.rmtree(path)
 
 
-def publish_staging(staging, destination):
-    # A just-executed Windows image can briefly retain a scan/share handle. Retry
-    # only this owned staging rename; persistent permission/policy failures stay errors.
-    deadline = time.monotonic() + 5
-    while True:
-        try:
+@contextlib.contextmanager
+def runtime_output(destination, private_parent=None, *, diagnose=False):
+    """Reserve the final Windows path before writing any executable."""
+    if os.name != "nt":
+        with runtime_staging(destination, private_parent) as staging:
+            yield staging
             os.rename(staging, destination)
-            return
-        except OSError as error:
-            if os.name != "nt" or error.winerror not in (5, 32, 33) or time.monotonic() >= deadline:
-                raise
-            time.sleep(0.1)
+        return
 
-
-def publish_staging_with_diagnostics(staging, destination):
+    if private_parent is None:
+        destination.mkdir(mode=0o700)
+    else:
+        # Carry the explicitly selected private DACL across on an EMPTY directory.
+        # No executable has been written or launched when this reservation happens.
+        with runtime_staging(destination, private_parent) as empty:
+            os.rename(empty, destination)
     try:
-        publish_staging(staging, destination)
-    except OSError as error:
-        if os.name == "nt" and error.winerror in (5, 32, 33):
+        yield destination
+    except Exception as error:
+        if diagnose:
             try:
-                details = load_script("windows-staging-diagnostics").snapshot(staging, destination)
-                error.add_note(json.dumps(details))
+                evidence = load_script("windows-staging-diagnostics").snapshot(destination, destination)
+                error.add_note(json.dumps(evidence))
             except Exception as diagnostic_error:
-                error.add_note(f"Could not collect Windows staging diagnostics: {diagnostic_error}")
+                error.add_note(f"Windows file-user diagnostic failed: {diagnostic_error}")
+        # A scanner may still have these files open. Leave the incomplete output
+        # for inspection. Packaging requires the final install manifest.
         raise
+
+
+def publish_install_manifest(directory, contents):
+    """Commit a new inventory or restore its exact archived bytes, metadata last."""
+    if isinstance(contents, str):
+        contents = contents.replace("\n", os.linesep).encode("utf-8")
+    pending = directory / ".airk-install.pending"
+    with pending.open("xb") as stream:
+        stream.write(contents)
+    pending.replace(directory / "airk-install.json")
 
 
 def seal_install_payload(staging, version, operating_system, architecture):
@@ -417,7 +429,7 @@ def seal_install_payload(staging, version, operating_system, architecture):
     schema = split_receipts().INSTALL_MANIFEST if split_pair_version(version) else 1
     manifest = {"schema": schema, "version": version, "os": operating_system,
                 "arch": architecture, "files": files}
-    (staging / "airk-install.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return json.dumps(manifest, indent=2) + "\n"
 
 
 def write_pair_metadata(staging, version, operating_system, architecture, admin_inventory_sha256=None):
@@ -666,13 +678,14 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     (staging / "airk-build.json").write_text(receipt_text, encoding="utf-8")
     if before_seal is not None:
         before_seal(receipt)
-    seal_install_payload(staging, version, operating_system, architecture)
+    install_manifest = seal_install_payload(staging, version, operating_system, architecture)
     if observe_source() != source:
         raise RuntimeError("Native source changed during offline payload staging")
     if split and load_script("build-admin-assets").block_from_inventory(admin_inventory) != admin_block:
         raise RuntimeError("Admin inputs changed during offline payload staging")
     if any(digest(staging / name) != expected for name, expected in images.items()):
         raise RuntimeError("Staged runtime images changed during offline payload staging")
+    publish_install_manifest(staging, install_manifest)
     return receipt
 
 
@@ -680,7 +693,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--diagnose-publish", action="store_true",
-                        help="On a Windows publish failure, report staged file users before cleanup")
+                        help="On a Windows publish failure, report file holders at the final runtime path")
     parser.add_argument("--staging-parent", type=Path,
                         help="Dedicated, access-checked private directory under the destination parent")
     parser.add_argument("--profile", choices=["debug", "release", "release-local"], default="debug")
@@ -714,7 +727,7 @@ def main():
         check_lightweight_dependencies()
     source = source_identity()
     load_script("model-policy").catalog()
-    with runtime_staging(destination, args.staging_parent) as staging:
+    with runtime_output(destination, args.staging_parent, diagnose=args.diagnose_publish) as staging:
         main_binary = cargo_binary("airksvc", args.profile, "local-inference")
         shutil.copy2(main_binary, staging / main_binary.name)
         if split:
@@ -729,11 +742,6 @@ def main():
         qualify_staged_runtime(staging, version, operating_system, architecture, args.profile,
                                source, admin_inventory if split else None, admin_block,
                                development_macos_signing=True)
-        # The final directory is created only after both artifacts and identities verify.
-        if args.diagnose_publish and os.name == "nt":
-            publish_staging_with_diagnostics(staging, destination)
-        else:
-            publish_staging(staging, destination)
     print(f"Staged {version} {args.profile} runtime: {destination}")
 
 

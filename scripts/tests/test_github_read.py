@@ -39,6 +39,16 @@ class ReadRetries(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
             sleep.assert_not_called()
 
+    def test_signed_bundle_has_one_bounded_bulk_transfer(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "release.zip"
+            with patch.object(reads.time, "monotonic", return_value=1), patch.object(
+                    reads.subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 600)) as run:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    reads.get("repos/iokaio/airk/actions/artifacts/7/zip", output=output, signed_bundle=True)
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(run.call_args.kwargs["timeout"], 600)
+
     def test_partial_download_is_truncated_before_retry(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "artifact.zip"

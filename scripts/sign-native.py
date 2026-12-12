@@ -265,9 +265,12 @@ def prepare_pair(source, output, target):
     runtime = output / "runtime"
     runtime.mkdir()
     for name in files:
+        if name == "airk-install.json":
+            continue
         destination = runtime / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / name, destination)
+    package.runtime_builder().publish_install_manifest(runtime, (source / "airk-install.json").read_bytes())
     if package.inventory(runtime) != files:
         raise ValueError("Runtime source changed while staging signing copies")
     (output / "pair-signing.pending.json").write_text(json.dumps({"schema": 1, "source": str(source), "target": target,
@@ -288,8 +291,8 @@ def write_signed_pair_metadata(runtime, build, install, executables, payload):
         path = runtime / name
         path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         install_files[name] = digest(path)
-    (runtime / "airk-install.json").write_text(json.dumps({**install, "files": install_files}, indent=2) + "\n",
-                                                encoding="utf-8")
+    pair_package().runtime_builder().publish_install_manifest(
+        runtime, json.dumps({**install, "files": install_files}, indent=2) + "\n")
 
 
 def finish_pair(source, output, target, components, commit, lock_digest, signtool="signtool", *, local=False):

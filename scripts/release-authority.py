@@ -121,9 +121,9 @@ def verify_campaign_ci(api, run_id, commit):
     return run
 
 
-def verify_campaign_publisher(api, run_id, attempt, commit):
-    """Authenticate the actual active publisher; environment values only nominate it."""
-    commit_id(commit)
+def verify_active_release(api, run_id, attempt, commit, *, branch):
+    """Authenticate an active release job on its nominated branch and attempt."""
+    branch_identity(branch, commit, commit if branch == CAMPAIGN_BRANCH else None)
     run_id, attempt = positive(run_id), positive(attempt)
     run = api(f"actions/runs/{run_id}")
     workflow = api("actions/workflows/github-release.yml")
@@ -132,7 +132,7 @@ def verify_campaign_publisher(api, run_id, attempt, commit):
     if (not isinstance(run, dict) or not isinstance(workflow, dict)
             or run.get("id") != run_id or positive(run.get("run_attempt")) != attempt
             or run.get("workflow_id") != positive(workflow.get("id"))
-            or run.get("head_sha") != commit or run.get("head_branch") != CAMPAIGN_BRANCH
+            or run.get("head_sha") != commit or run.get("head_branch") != branch
             or run.get("path") != ".github/workflows/github-release.yml"
             or run.get("event") != "workflow_dispatch" or run.get("status") != "in_progress"
             or run.get("conclusion") is not None

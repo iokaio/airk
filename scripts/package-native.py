@@ -126,20 +126,6 @@ def write_archive(stage, archive, expected, executable):
     verify_archive(archive, expected, executable)
 
 
-def write_runtime_archive(runtime, output, archive, files, executables):
-    stage = output / "stage"
-    stage.mkdir()
-    for name in files:
-        destination = stage / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(runtime / name, destination)
-    for name in executables:
-        (stage / name).chmod(0o755)
-    if inventory(stage) != files:
-        raise SystemExit("Runtime payload changed during staging")
-    write_archive(stage, archive, files, executables)
-
-
 def validate_install_manifest(install):
     if not isinstance(install, dict) or set(install) != {"schema", "version", "os", "arch", "files"}:
         raise ValueError("Runtime install manifest fields differ from the current package contract")
@@ -308,7 +294,9 @@ def main():
     publish = output / "publish"
     publish.mkdir()
     archive = publish / ("airk-" + version + "-" + args.target + ".zip")
-    write_runtime_archive(runtime, output, archive, files, executables)
+    # Stream the approved bytes in place. write_archive verifies every digest
+    # before the separate extraction and archived smoke tests below.
+    write_archive(runtime, archive, files, executables)
     smoke = output / "smoke"
     smoke.mkdir()
     with zipfile.ZipFile(archive) as zipped:

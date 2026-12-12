@@ -247,7 +247,7 @@ class WindowsInstallerContracts(unittest.TestCase):
 
     def test_attestations_bind_final_validated_bytes_without_changing_release_asset_inventory(self):
         workflow = (windows.ROOT / ".github/workflows/github-release.yml").read_text(encoding="utf-8")
-        assemble = workflow.split("\n  assemble:\n", 1)[1].split("\n  publish:\n", 1)[0]
+        assemble = workflow.split("\n  assemble:\n", 1)[1].split("\n  publish_qualified:\n", 1)[0]
         header, *steps = assemble.split("\n      - ")
         permissions = header.split("\n    permissions:\n", 1)[1].split("\n    steps:", 1)[0]
         self.assertCountEqual(permissions.splitlines(), [
