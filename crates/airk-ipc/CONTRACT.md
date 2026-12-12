@@ -244,10 +244,12 @@ current-image/C10, mutation, process or cleanup authority. R10 requires this
 proof and exact raw digest before copying full runtime inventory. Missing proof
 preserves legacy artifacts and reports original/manual removal guidance.
 
-For Keep adoption, `install_reader::archived_keep` selects owner-private
-canonical settled removal metadata for the exact data, state, cache and logs
-paths. It checks the archive filename and installation authority, orders
-matches by admission time, and refuses a tie at the latest time. The setup
+For Keep adoption, `install_reader::matching_keep` orders matching active
+and archived settlements by admission time. It compares the data, state,
+cache and logs paths case-insensitively on Windows. It returns a Keep removal
+only when it is the latest matching settlement and refuses a tie that could
+affect adoption. The reader checks the archive filename and installation
+authority. The setup
 role uses the pinned history directory and rechecks the record bytes at
 admission. The portable CLI uses the result to set the request's startup
 option. The setup role verifies removal completion and live roots before

@@ -30,6 +30,7 @@ struct FixturePlatform {
     version: Cell<&'static str>,
     signing: Signing,
     starts: Cell<usize>,
+    reinstall_time: Cell<u64>,
 }
 
 thread_local! {
@@ -59,6 +60,7 @@ pub(super) fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope
             version: Cell::new(VERSION),
             signing: fixture.original.record.signing.clone(),
             starts: Cell::new(0),
+            reinstall_time: Cell::new(clock()),
         });
     });
     FixtureScope
@@ -435,7 +437,7 @@ impl Journey {
                 cli_alias: None,
                 cli_alias_search_path: None,
             },
-            clock,
+            || PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().reinstall_time.get()),
         )
         .await
         .with_context(|| format!("fixture setup mode {mode:?}"))
@@ -583,6 +585,11 @@ impl ReinstallJourney {
     }
 
     async fn run(&self, operation: &SetupOperation, mode: SetupMode) -> Result<()> {
+        // Keep archive ordering deterministic even when a fixture runs quickly.
+        PLATFORM.with_borrow(|platform| {
+            let time = &platform.as_ref().unwrap().reinstall_time;
+            time.set(time.get() + 10);
+        });
         write(&self.request, &canonical(operation))?;
         run_with(
             SetupRequest {
@@ -593,7 +600,7 @@ impl ReinstallJourney {
                 cli_alias: None,
                 cli_alias_search_path: None,
             },
-            clock,
+            || PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().reinstall_time.get()),
         )
         .await
         .with_context(|| format!("fixture setup mode {mode:?}"))
@@ -601,6 +608,40 @@ impl ReinstallJourney {
 
     fn program(&self) -> &Path {
         Path::new(&self.fixture.operation.locations.program)
+    }
+
+    fn use_wrapper(&mut self, label: &str) -> Result<()> {
+        let wrapper = self.program().with_file_name(format!("{label}-wrapper"));
+        airk_ipc::endpoint::prepare_root(&wrapper)?;
+        write(&wrapper.join(INVENTORY_FILE), &self.payload)?;
+        self.request = wrapper.join("operation-request.json");
+        Ok(())
+    }
+
+    fn elsewhere(&self, id: u8, label: &str) -> SetupOperation {
+        let mut operation = self.operation(id, OperationKind::Install);
+        for (role, path) in [
+            ("program", &mut operation.locations.program),
+            ("data", &mut operation.locations.data),
+            ("state", &mut operation.locations.state),
+            ("cache", &mut operation.locations.cache),
+            ("logs", &mut operation.locations.logs),
+        ] {
+            *path = Path::new(path)
+                .with_file_name(format!("{label}-{role}"))
+                .into_os_string()
+                .into_string()
+                .unwrap();
+        }
+        operation
+    }
+
+    async fn finish_removal(&self, operation: &SetupOperation) -> Result<()> {
+        self.run(operation, SetupMode::FinishInnoRemoval).await?;
+        for name in ["unins000.exe", "unins000.dat"] {
+            fs::remove_file(Path::new(&operation.locations.program).join(name))?;
+        }
+        Ok(())
     }
 
     async fn install(&self, operation: &SetupOperation) -> Result<Installed> {
@@ -1426,30 +1467,33 @@ async fn inno_reinstall_adopts_archived_keep_after_disposable_uninstall() -> Res
     journey.run(&keep, SetupMode::FinishInnoRemoval).await?;
     journey.remove_tracked_files()?;
 
-    let pointer = &journey.fixture.pointer;
+    let pointer = journey.fixture.pointer.clone();
     let active = pointer.with_file_name(transaction::ACTIVE_FILE);
     let history = pointer.with_file_name("setup-history");
     let original_removal = fs::read(&active)?;
 
-    let original_request = journey.request.clone();
-    let disposable_wrapper = original_request.with_file_name("disposable-wrapper");
-    airk_ipc::endpoint::prepare_root(&disposable_wrapper)?;
-    write(&disposable_wrapper.join(INVENTORY_FILE), &journey.payload)?;
-    journey.request = disposable_wrapper.join("operation-request.json");
-    let mut disposable = journey.operation(82, OperationKind::Install);
-    for (role, path) in [
-        ("program", &mut disposable.locations.program),
-        ("data", &mut disposable.locations.data),
-        ("state", &mut disposable.locations.state),
-        ("cache", &mut disposable.locations.cache),
-        ("logs", &mut disposable.locations.logs),
+    let mut case_variant = journey.operation(84, OperationKind::Install);
+    for path in [
+        &mut case_variant.locations.data,
+        &mut case_variant.locations.state,
+        &mut case_variant.locations.cache,
+        &mut case_variant.locations.logs,
     ] {
-        *path = Path::new(path)
-            .with_file_name(format!("disposable-{role}"))
-            .into_os_string()
-            .into_string()
-            .unwrap();
+        *path = path.to_uppercase();
     }
+    assert_ne!(
+        case_variant.locations.retained_paths(),
+        keep.locations.retained_paths()
+    );
+    journey.run(&case_variant, SetupMode::Plan).await?;
+    assert!(
+        fs::read_to_string(journey.request.with_file_name("plan.txt"))?
+            .contains("Setup will use the kept indexes")
+    );
+
+    let original_request = journey.request.clone();
+    journey.use_wrapper("disposable")?;
+    let disposable = journey.elsewhere(82, "disposable");
     journey.install(&disposable).await?;
     let archive = history.join(format!("{}.json", keep.operation_id));
     assert_eq!(fs::read(&archive)?, original_removal);
@@ -1458,15 +1502,18 @@ async fn inno_reinstall_adopts_archived_keep_after_disposable_uninstall() -> Res
     let mut removal = journey.operation(83, OperationKind::Uninstall);
     removal.locations = disposable.locations;
     journey.run(&removal, SetupMode::Complete).await?;
-    journey.run(&removal, SetupMode::FinishInnoRemoval).await?;
-    for name in ["unins000.exe", "unins000.dat"] {
-        fs::remove_file(Path::new(&removal.locations.program).join(name))?;
-    }
+    journey.finish_removal(&removal).await?;
     assert!(!pointer.try_exists()?);
     let disposable_removal = fs::read(&active)?;
     assert_ne!(disposable_removal, original_removal);
 
     journey.request = original_request;
+    journey.run(&case_variant, SetupMode::Plan).await?;
+    assert!(
+        fs::read_to_string(journey.request.with_file_name("plan.txt"))?
+            .contains("Setup will use the kept indexes")
+    );
+
     let reinstall = journey.operation(84, OperationKind::Install);
     journey.run(&reinstall, SetupMode::Plan).await?;
     let plan: Value =
@@ -1516,6 +1563,77 @@ async fn inno_reinstall_adopts_archived_keep_after_disposable_uninstall() -> Res
         disposable_removal
     );
     retained.assert_preserved()
+}
+
+#[tokio::test]
+async fn inno_delete_supersedes_an_archived_keep_after_adoption() -> Result<()> {
+    let mut journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(90, OperationKind::Install))
+        .await?;
+    let keep = journey.operation(91, OperationKind::Uninstall);
+    let canary = Path::new(&keep.locations.state).join("retained-workbench");
+    write(&canary, b"data kept through adoption")?;
+    journey.run(&keep, SetupMode::Complete).await?;
+    journey.finish_removal(&keep).await?;
+
+    let history = journey.fixture.pointer.with_file_name("setup-history");
+    let active = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let original_removal = fs::read(&active)?;
+    let archived_keep = history.join(format!("{}.json", keep.operation_id));
+
+    journey.use_wrapper("disposable-b")?;
+    let disposable_b = journey.elsewhere(92, "disposable-b");
+    journey.install(&disposable_b).await?;
+    let mut remove_b = journey.operation(93, OperationKind::Uninstall);
+    remove_b.locations = disposable_b.locations;
+    journey.run(&remove_b, SetupMode::Complete).await?;
+    journey.finish_removal(&remove_b).await?;
+    assert_eq!(fs::read(&archived_keep)?, original_removal);
+
+    journey.use_wrapper("adopted-a")?;
+    journey
+        .install(&journey.operation(94, OperationKind::Install))
+        .await?;
+    assert_eq!(fs::read(&canary)?, b"data kept through adoption");
+    let delete_a = journey.purge(95).await?;
+    journey.finish_removal(&delete_a).await?;
+    assert!(!canary.try_exists()?);
+    let deleted = fs::read(&active)?;
+
+    let reinstall = journey.operation(98, OperationKind::Install);
+    let plan = journey.run(&reinstall, SetupMode::Plan).await;
+    let active_purge_plan = plan.and_then(|()| {
+        fs::read_to_string(journey.request.with_file_name("plan.txt")).map_err(Into::into)
+    });
+
+    journey.use_wrapper("disposable-c")?;
+    let disposable_c = journey.elsewhere(96, "disposable-c");
+    journey.install(&disposable_c).await?;
+    let mut remove_c = journey.operation(97, OperationKind::Uninstall);
+    remove_c.locations = disposable_c.locations;
+    journey.run(&remove_c, SetupMode::Complete).await?;
+    journey.finish_removal(&remove_c).await?;
+    assert_eq!(
+        fs::read(history.join(format!("{}.json", delete_a.operation_id)))?,
+        deleted
+    );
+
+    journey.use_wrapper("fresh-a")?;
+    journey.run(&reinstall, SetupMode::Plan).await?;
+    let plan: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    assert_eq!(plan["location_problems"], json!([]));
+    assert_eq!(plan["blockers"], json!([]));
+    const ADOPTION: &str = "Setup will use the kept indexes";
+    assert!(!fs::read_to_string(journey.request.with_file_name("plan.txt"))?.contains(ADOPTION));
+    assert!(!active_purge_plan?.contains(ADOPTION));
+    journey.install(&reinstall).await?;
+    assert_eq!(fs::read(&archived_keep)?, original_removal);
+    Ok(())
 }
 
 #[tokio::test]

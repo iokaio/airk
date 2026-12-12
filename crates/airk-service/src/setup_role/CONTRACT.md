@@ -285,12 +285,13 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   The private receipts in the state root stay available for custody and do
   not block a fresh install. Decision 77 lets Windows Setup and portable setup
   adopt roots from a settled current-format Inno or portable keep-data removal.
-  Setup checks the matching active settled Keep owner first. If the active
-  removal is unrelated or absent, setup searches private
-  `setup-history/<operation_id>.json` for the exact four selected paths. It
-  selects the matching Keep record with the latest admission time and refuses
-  a tie at that time. Active and archived adoption both require Core's retained
-  installation proof. Setup checks the closed uninstall receipt, exact
+  Setup compares the active settlement and private
+  `setup-history/<operation_id>.json` records for the four selected paths,
+  ignoring path case on Windows. Only the latest matching settlement can
+  authorize adoption. A later install or Delete uninstall supersedes an older
+  Keep removal. A tie between distinct latest records refuses if one could
+  authorize adoption. Active and archived adoption both require Core's
+  retained installation proof. Setup checks the closed uninstall receipt, exact
   original I4 image, absence of its pointer and record, and the original
   private data, state, cache and logs identities. A settled native receipt cannot establish that the outer Inno
   cleanup finished. A keep-data uninstall with an owned program file left

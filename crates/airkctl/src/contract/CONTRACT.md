@@ -864,9 +864,9 @@ Unlisted program files are refused. Existing canonical I4 metadata can identify 
 damaged installation for repair without manufacturing a `Verified` discovery.
 The native owner admits the exact inventory/root proofs and publishes its copy of
 the inventory under the setup lock. The source is `airkctl-portable`. The CLI
-can default to the four kept roots from the active settled Keep owner. When
-the selected four paths match that removal or the newest matching archived
-Keep removal, the CLI requests a start after adoption. The setup role
+can default to the four kept roots from the active settled Keep owner. The CLI
+requests a start after adoption when the latest active or archived settlement
+for the four selected paths is a Keep removal. The setup role
 independently verifies that proof and the native formats. Fresh portable setup requires an explicit service
 start. Portable setup grants no OS login registration. Predecessor removal and
 index reset require their separate supported review flow. Success returns the

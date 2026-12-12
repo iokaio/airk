@@ -13540,3 +13540,63 @@ worktree alongside the retained receipts.
 This source validation used isolated fixtures and a schedule-only harness.
 The worker self-reviewed the diff. The coordinator owns independent
 review and signed installed confirmation.
+
+### 11 December 2026 — Let a later settlement supersede Keep
+
+The follow-up on `fix/adopt-archived-keep` starts from `713b7a1d6`, which
+`29063ca34` integrated into `onnx/integrate`. Setup now considers the latest
+settlement for the four retained locations before evaluating Keep eligibility.
+A newer placement or Delete uninstall supersedes a matching stale Keep
+record in either custody slot. Windows comparisons fold path case for all
+four roles. The portable CLI uses the same selection to set the startup
+option. The release notes describe returning to kept locations after an
+intervening installation.
+
+On the prior code,
+`inno_delete_supersedes_an_archived_keep_after_adoption` completed Keep
+uninstall A, disposable install and uninstall B, adoption at A, Delete
+uninstall A, and disposable install and uninstall C. The last Plan at A
+incorrectly offered to reuse the earlier Keep record. The red run took
+29.840 seconds with one selected test and 1,167 filtered. On corrected
+code, the test confirms fresh planning with the Delete record active and
+again after archival, then completes a fresh install at A. The earlier
+reinstall test also verifies case-variant adoption from active and archived
+Keep. The portable test verifies the startup hint for a case-variant Keep
+and its absence after Delete, with the Delete record active or archived.
+
+Windows fixture validation used the same verified human SID and default
+owner as the preceding dispatch, Rust 1.100.1, Nextest 0.9.148, locked offline
+inputs, 16 Cargo jobs and `CARGO_INCREMENTAL=1`. The same isolated target
+and fixture roots were reused.
+
+| Check | Result |
+| --- | --- |
+| Setup role | 119 passed, 1,049 filtered |
+| Portable CLI | 7 passed, 481 filtered |
+| Shared I4 history | 1 passed, 47 filtered |
+| Keep harness | 35 checks passed |
+| Scoped Clippy | Passed with warnings denied in 19.484 s |
+| Formatting and version agreement | Passed, version 1.9.0 |
+
+Nextest took 62.627 seconds elapsed and 15.013 seconds in test execution.
+The checked logs, test enumeration and timings are in
+`temp/adopt-archived-keep/supersession`. The copied JUnit SHA-256 is
+`3251541252aec599740e0ebc9488c2bd7c65be803e451fac2392723246526344`.
+The repository check receipt is in the same folder.
+
+```powershell
+cargo nextest run --target-dir "$env:CARGO_TARGET_DIR" --profile ci -p airk-service -p airkctl -p airk-ipc --lib --offline --locked --timings -E 'package(airk-service) & test(inno_delete_supersedes_an_archived_keep_after_adoption)'
+cargo nextest run --target-dir "$env:CARGO_TARGET_DIR" --profile ci -p airk-service -p airkctl -p airk-ipc --lib --offline --locked --timings -E '(package(airk-service) & test(setup_role::)) | (package(airkctl) & test(portable::tests::)) | (package(airk-ipc) & test(install_reader::history::tests::))'
+cargo clippy -p airk-service -p airkctl -p airk-ipc --all-targets --no-default-features --offline --locked --timings -- -D warnings
+pwsh -NoProfile -File scripts/integrated-suite/Test-KeepDataSuite.ps1
+pwsh -NoProfile -File scripts/check-repo.ps1
+git diff --check
+```
+
+The warm target used a 20 GiB additional reservation. Before the batch C:
+had 458,545,176,576 free bytes and D: had 1,939,913,740,288. The final
+ownership audit found 19,546 outputs and 11,990,215,321 logical file bytes
+with no remaining build or fixture writers. C: then had 444,720,959,488
+free bytes and D: had 1,939,907,559,424. The previous cleanup policy
+rejection covers the same retained target. The coordinator owns integration
+and signed installed confirmation.

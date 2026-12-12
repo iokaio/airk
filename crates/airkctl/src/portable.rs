@@ -128,23 +128,28 @@ fn locations(options: &Options, existing: Option<&Locations>) -> Result<Location
     })
 }
 
-fn setup_locations(
+fn selected_locations(
     options: &Options,
     current: Option<&Locations>,
     kept: Option<&Locations>,
+) -> Result<Locations> {
+    let selected = locations(options, current.or(kept))?;
+    if kept.is_some_and(|old| !airk_ipc::install_reader::same_retained_locations(&selected, old)) {
+        return locations(options, None);
+    }
+    Ok(selected)
+}
+
+fn setup_locations(
+    options: &Options,
+    current: Option<&Locations>,
+    active: Option<&ActiveSetup>,
     pointer: &Path,
 ) -> Result<(Locations, bool)> {
-    let selected = locations(options, current.or(kept))?;
-    if kept.is_some_and(|old| selected.retained_paths() == old.retained_paths()) {
-        return Ok((selected, true));
-    }
-    let selected = if kept.is_some() {
-        locations(options, None)?
-    } else {
-        selected
-    };
-    let adopting =
-        current.is_none() && airk_ipc::install_reader::archived_keep(pointer, &selected)?.is_some();
+    use airk_ipc::install_reader::{keep_locations, matching_keep};
+    let kept = active.and_then(keep_locations);
+    let selected = selected_locations(options, current, kept.as_ref())?;
+    let adopting = current.is_none() && matching_keep(pointer, &selected, active)?.is_some();
     Ok((selected, adopting))
 }
 
@@ -403,7 +408,7 @@ fn invoke_plan(airk: &Path, operation: &Path) -> Result<()> {
 
 // This is a location and startup hint for the operation request. The setup
 // role independently checks the receipt, live roots and formats under its lock.
-fn kept_locations(pointer: &Path) -> Result<Option<Locations>> {
+fn active_setup(pointer: &Path) -> Result<Option<ActiveSetup>> {
     let authority = pointer.parent().context("pointer parent missing")?;
     let name = "active-setup.json";
     if !authority.join(name).try_exists()? {
@@ -417,7 +422,7 @@ fn kept_locations(pointer: &Path) -> Result<Option<Locations>> {
         .context("cannot read the airk-active-setup/1 kept installation metadata")?;
     let active = ActiveSetup::decode(&bytes, &active.operation)
         .map_err(|error| anyhow::anyhow!("airk-active-setup/1: {}", error.code()))?;
-    Ok(airk_ipc::install_reader::keep_locations(&active))
+    Ok(Some(active))
 }
 
 pub(crate) fn setup(
@@ -460,13 +465,13 @@ pub(crate) fn setup(
             &allowed,
             &inventory_path,
         )?;
-        let kept = if existing.is_none() {
-            kept_locations(&pointer)?
+        let active = if existing.is_none() {
+            active_setup(&pointer)?
         } else {
             None
         };
         let selected = existing.as_ref().map(|image| &image.record.locations);
-        let (locations, adopting) = setup_locations(&options, selected, kept.as_ref(), &pointer)?;
+        let (locations, adopting) = setup_locations(&options, selected, active.as_ref(), &pointer)?;
         if let Some(current) = &existing {
             ensure!(
                 locations.retained_paths() == current.record.locations.retained_paths(),

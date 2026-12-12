@@ -137,6 +137,8 @@ Windows uninstall asks whether to **Keep my indexes and settings (recommended)**
 
 A later installer setup or copy-only (portable) setup under the same account can adopt kept data at its original locations, in either direction, after its format checks pass. Choose separate locations to start fresh and leave the kept data in place. If an index contains vectors from the previous engine, open Management and choose **Reindex** to search it again. Data in a format this build cannot read is refused with a clear message, and is never reset without your consent. [Keep indexes when uninstalling](../product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
 
+Setup can recover a Keep uninstall from setup history after an intervening install elsewhere, provided Keep is the latest recorded operation at the original locations.
+
 Copy-only setup runs AIRK from an extracted archive. Point setup at the archive root. The programs live under `runtime/`, and the service contains both models on every platform. [Portable package contract](../../installers/CONTRACT.md#portable-packages)
 
 ### Record browsing and multi-index transfer (portable v3)
