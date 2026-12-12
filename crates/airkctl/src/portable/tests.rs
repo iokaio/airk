@@ -75,10 +75,7 @@ fn portable_location_changes_select_a_fresh_setup() {
         logs: None,
         skip_path_alias_check: false,
     };
-    let root = airk_ipc::test_support::PrivateTempDir::new().unwrap();
-    let pointer = root.path().join("current.json");
-    let (adopted, adopting) = setup_locations(&options, None, Some(&kept), &pointer).unwrap();
-    assert!(adopting);
+    let adopted = selected_locations(&options, None, Some(&kept)).unwrap();
     assert_eq!(adopted.data, kept.data);
     assert_eq!(adopted.state, kept.state);
     assert_eq!(adopted.cache, kept.cache);
@@ -86,15 +83,13 @@ fn portable_location_changes_select_a_fresh_setup() {
     assert_ne!(adopted.program, kept.program);
 
     options.data = Some(PathBuf::from(&kept.data));
-    assert!(
-        setup_locations(&options, None, Some(&kept), &pointer)
-            .unwrap()
-            .1
+    assert_eq!(
+        selected_locations(&options, None, Some(&kept)).unwrap(),
+        adopted
     );
 
     options.data = Some(PathBuf::from(format!("{base}/new-data")));
-    let (fresh, adopting) = setup_locations(&options, None, Some(&kept), &pointer).unwrap();
-    assert!(!adopting);
+    let fresh = selected_locations(&options, None, Some(&kept)).unwrap();
     assert_eq!(fresh.data, format!("{base}/new-data"));
     assert_ne!(fresh.state, kept.state);
     assert_ne!(fresh.cache, kept.cache);
@@ -130,24 +125,44 @@ fn portable_explicit_locations_can_select_an_archived_keep() {
         false,
     )
     .unwrap();
-    let original = archived.operation.locations;
-    let mut other = original.clone();
-    other.data.push_str("-disposable");
+    let original = archived.operation.locations.clone();
     let mut options = Options {
         program: Some(root.path().join("new-program")),
-        data: Some(PathBuf::from(&original.data)),
+        data: Some(PathBuf::from(original.data.to_uppercase())),
         state: Some(PathBuf::from(&original.state)),
         cache: Some(PathBuf::from(&original.cache)),
         logs: Some(PathBuf::from(&original.logs)),
         resume: None,
         skip_path_alias_check: false,
     };
-    let (selected, adopting) = setup_locations(&options, None, Some(&other), &pointer).unwrap();
+    let (selected, adopting) = setup_locations(&options, None, None, &pointer).unwrap();
     assert!(adopting);
-    assert_eq!(selected.retained_paths(), original.retained_paths());
+    assert_ne!(selected.data, original.data);
+    assert_eq!(selected.data, original.data.to_uppercase());
+
+    let mut delete = archived;
+    delete.operation.operation_id = Incarnation::from_bytes([120; 16]);
+    delete.operation.acknowledgements.index_reset = true;
+    delete.operation.options.delete_indexes = IndexDeletion::Purge;
+    delete.operation_sha256 = digest(&canonical(&delete.operation));
+    delete.admitted_unix_ms += 1;
+    assert!(
+        !setup_locations(&options, None, Some(&delete), &pointer)
+            .unwrap()
+            .1
+    );
+    airk_ipc::private_record::write_private_at(
+        &history,
+        &format!("{}.json", delete.operation.operation_id),
+        &canonical(&delete),
+        MAX_RECOVERY_BYTES,
+        false,
+    )
+    .unwrap();
+    assert!(!setup_locations(&options, None, None, &pointer).unwrap().1);
 
     options.logs = Some(PathBuf::from(format!("{}-different", original.logs)));
-    let (selected, adopting) = setup_locations(&options, None, Some(&other), &pointer).unwrap();
+    let (selected, adopting) = setup_locations(&options, None, None, &pointer).unwrap();
     assert!(!adopting);
     assert_ne!(selected.retained_paths(), original.retained_paths());
 }

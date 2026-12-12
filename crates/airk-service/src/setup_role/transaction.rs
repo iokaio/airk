@@ -475,7 +475,7 @@ impl DetachedRemoval {
             // original receipt to clear the Inno handoff and directories.
             original.program == operation.locations.program
         } else {
-            original.retained_paths() == operation.locations.retained_paths()
+            airk_ipc::install_reader::same_retained_locations(original, &operation.locations)
         };
         if uses_removal {
             return Ok(None);
@@ -558,12 +558,12 @@ pub(super) struct RemovalAdmission<'a> {
 
 pub(super) struct KeptRemoval {
     pub owner: Owner,
-    archive: Option<airk_ipc::install_reader::ArchivedKeep>,
+    record: airk_ipc::install_reader::KeepRecord,
 }
 
 impl KeptRemoval {
     pub(super) fn is_active(&self) -> bool {
-        self.archive.is_none()
+        self.record.is_active()
     }
 
     fn verify_for_admission(
@@ -578,29 +578,18 @@ impl KeptRemoval {
             .kept_installation()
             .context("keep-data owner missing")?;
         ensure!(
-            self.owner.active.authority_root == native(authority)?
-                && kept.roots == selected.retained,
+            kept.roots == selected.retained,
             "kept_data_unverified: the original removal or its roots changed before admission"
         );
-        let bytes = canonical(&self.owner.active);
-        if let Some(archive) = &self.archive {
-            archive.verify(authority)?;
-        } else {
-            ensure!(
-                airk_ipc::private_record::read_private_at(
-                    authority,
-                    ACTIVE_FILE,
-                    MAX_RECOVERY_BYTES
-                )?
-                .as_deref()
-                    == Some(bytes.as_slice()),
-                "kept_data_unverified: the active removal changed before admission"
-            );
-        }
+        self.record.verify(authority)?;
         self.owner.settled_receipt(pointer)?;
         self.owner.require_kept_program_clean()?;
         if self.is_active() {
-            retain_settled(authority, &self.owner.active, &bytes)?;
+            retain_settled(
+                authority,
+                &self.owner.active,
+                &canonical(&self.owner.active),
+            )?;
         }
         Ok(())
     }
@@ -649,7 +638,7 @@ impl Owner {
 
     pub fn kept_removal(pointer: &Path, operation: &SetupOperation) -> Result<Option<KeptRemoval>> {
         use airk_core::install_record::{IndexDeletion, OperationKind, RECORD_SCHEMA};
-        use airk_ipc::install_reader::{archived_keep, keep_locations};
+        use airk_ipc::install_reader::matching_keep;
         if operation.kind != OperationKind::Install
             || operation.options.delete_indexes != IndexDeletion::Keep
             || !matches!(operation.requested_by.as_str(), "airkctl-portable" | "inno")
@@ -658,33 +647,20 @@ impl Owner {
             return Ok(None);
         }
         let active = read_active(pointer)?.map(|(active, _)| active);
-        let (active, archive) = match active {
-            Some(active)
-                if keep_locations(&active).is_some_and(|locations| {
-                    locations.retained_paths() == operation.locations.retained_paths()
-                }) =>
-            {
-                (active, None)
-            }
-            Some(active)
-                if active.stage != Stage::Settled
-                    || !matches!(active.target, Target::Remove { .. })
-                    || active.operation.operation_id == operation.operation_id =>
-            {
-                return Ok(None);
-            }
-            _ => {
-                let Some(archive) = archived_keep(pointer, &operation.locations)? else {
-                    return Ok(None);
-                };
-                ensure!(
-                    archive.active.operation.operation_id != operation.operation_id,
-                    "kept_data_unverified: setup reuses an archived removal operation ID"
-                );
-                (archive.active.clone(), Some(archive))
-            }
+        if active
+            .as_ref()
+            .is_some_and(|owner| owner.operation.operation_id == operation.operation_id)
+        {
+            return Ok(None);
+        }
+        let Some(record) = matching_keep(pointer, &operation.locations, active.as_ref())? else {
+            return Ok(None);
         };
-        let owner = Self::observe_record(pointer, active)
+        ensure!(
+            record.active.operation.operation_id != operation.operation_id,
+            "kept_data_unverified: setup reuses an archived removal operation ID"
+        );
+        let owner = Self::observe_record(pointer, record.active.clone())
             .context("kept_data_unverified: the settled uninstall or its original roots changed")?;
         let kept = owner
             .active
@@ -704,7 +680,7 @@ impl Owner {
         );
         owner.require_kept_program_clean()?;
         super::in_place::verify_kept_state(Path::new(&operation.locations.state))?;
-        Ok(Some(KeptRemoval { owner, archive }))
+        Ok(Some(KeptRemoval { owner, record }))
     }
 
     fn require_kept_program_clean(&self) -> Result<()> {

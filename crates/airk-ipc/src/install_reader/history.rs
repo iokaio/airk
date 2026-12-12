@@ -41,35 +41,68 @@ pub fn keep_locations(active: &ActiveSetup) -> Option<Locations> {
     .then_some(record.locations)
 }
 
-/// A selected record and the private history directory from which it was read.
-pub struct ArchivedKeep {
-    pub active: ActiveSetup,
-    history: OpenedDirectory,
+/// Match all four retained roles, folding Windows paths like the setup location checks.
+pub fn same_retained_locations(left: &Locations, right: &Locations) -> bool {
+    left.retained_paths()
+        .into_iter()
+        .zip(right.retained_paths())
+        .all(|(left, right)| {
+            left == right || (cfg!(windows) && left.to_lowercase() == right.to_lowercase())
+        })
 }
 
-impl ArchivedKeep {
-    /// Recheck the exact canonical bytes and archive identity before admission.
+/// A selected Keep record and its custody at the active slot or in history.
+pub struct KeepRecord {
+    pub active: ActiveSetup,
+    history: Option<OpenedDirectory>,
+}
+
+impl KeepRecord {
+    pub fn is_active(&self) -> bool {
+        self.history.is_none()
+    }
+
+    /// Recheck the exact canonical bytes and custody before admission.
     pub fn verify(&self, authority: &OpenedDirectory) -> Result<()> {
-        let named = authority.open_child(OsStr::new(HISTORY))?;
         ensure!(
-            self.active.authority_root == authority_identity(authority)?
-                && named.identity()? == self.history.identity()?,
-            "kept_data_unverified: setup history authority changed"
+            self.active.authority_root == authority_identity(authority)?,
+            "kept_data_unverified: setup authority changed"
         );
-        let name = format!("{}.json", self.active.operation.operation_id);
+        let (directory, name) = if let Some(history) = &self.history {
+            let named = authority.open_child(OsStr::new(HISTORY))?;
+            ensure!(
+                named.identity()? == history.identity()?,
+                "kept_data_unverified: setup history authority changed"
+            );
+            (
+                history,
+                format!("{}.json", self.active.operation.operation_id),
+            )
+        } else {
+            (authority, "active-setup.json".into())
+        };
         ensure!(
-            crate::private_record::read_private_at(&self.history, &name, MAX_RECOVERY_BYTES)?
+            crate::private_record::read_private_at(directory, &name, MAX_RECOVERY_BYTES)?
                 .as_deref()
                 == Some(canonical(&self.active).as_slice()),
-            "kept_data_unverified: archived uninstall changed"
+            "kept_data_unverified: settled uninstall changed"
         );
         Ok(())
     }
 }
 
-/// Select the most recently admitted archived Keep removal for these exact four
-/// roots. An equal newest admission time cannot establish their order.
-pub fn archived_keep(pointer: &Path, locations: &Locations) -> Result<Option<ArchivedKeep>> {
+/// Only the newest matching settlement can establish Keep custody. A later
+/// placement or Delete removal supersedes older Keep records for the same roots.
+pub fn matching_keep(
+    pointer: &Path,
+    locations: &Locations,
+    active: Option<&ActiveSetup>,
+) -> Result<Option<KeepRecord>> {
+    if active.is_some_and(|record| {
+        record.stage != Stage::Settled || !matches!(record.target, Target::Remove { .. })
+    }) {
+        return Ok(None);
+    }
     let folder = pointer
         .parent()
         .context("install authority parent missing")?;
@@ -80,62 +113,78 @@ pub fn archived_keep(pointer: &Path, locations: &Locations) -> Result<Option<Arc
     };
     crate::endpoint::require_private_directory_handle(authority.as_file())?;
     let history = match authority.open_child(OsStr::new(HISTORY)) {
-        Ok(history) => history,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(history) => Some(history),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.into()),
     };
-    crate::endpoint::require_private_directory_handle(history.as_file())?;
     let authority_id = authority_identity(&authority)?;
-    let mut newest: Option<ActiveSetup> = None;
+    let current =
+        active.filter(|record| same_retained_locations(&record.operation.locations, locations));
+    let mut newest = current.cloned().map(|record| (record, false));
     let mut tied = false;
-    for entry in std::fs::read_dir(folder.join(HISTORY))? {
-        let name = entry?.file_name();
-        let Some((name, id)) = name.to_str().and_then(|name| {
-            let id = name.strip_suffix(".json")?.parse::<Incarnation>().ok()?;
-            Some((name, id))
-        }) else {
-            continue;
-        };
-        let bytes = crate::private_record::read_private_at(&history, name, MAX_RECOVERY_BYTES)?
-            .context("private history entry vanished")?;
-        let preview: ActiveSetup = serde_json::from_slice(&bytes)
-            .with_context(|| format!("malformed private history record {name}"))?;
-        if preview.operation.locations.retained_paths() != locations.retained_paths()
-            || keep_locations(&preview).is_none()
-        {
-            continue;
-        }
-        let active = ActiveSetup::decode(&bytes, &preview.operation)
-            .map_err(|error| anyhow::anyhow!("private history record {name}: {}", error.code()))?;
-        ensure!(
-            active.operation.operation_id == id && active.authority_root == authority_id,
-            "kept_data_unverified: archived uninstall filename or authority differs"
-        );
-        match newest
-            .as_ref()
-            .map(|old| active.admitted_unix_ms.cmp(&old.admitted_unix_ms))
-        {
-            None | Some(std::cmp::Ordering::Greater) => {
-                newest = Some(active);
-                tied = false;
+    if let Some(history) = &history {
+        crate::endpoint::require_private_directory_handle(history.as_file())?;
+        for entry in std::fs::read_dir(folder.join(HISTORY))? {
+            let name = entry?.file_name();
+            let Some((name, id)) = name.to_str().and_then(|name| {
+                let id = name.strip_suffix(".json")?.parse::<Incarnation>().ok()?;
+                Some((name, id))
+            }) else {
+                continue;
+            };
+            let bytes = crate::private_record::read_private_at(history, name, MAX_RECOVERY_BYTES)?
+                .context("private history entry vanished")?;
+            let preview: ActiveSetup = serde_json::from_slice(&bytes)
+                .with_context(|| format!("malformed private history record {name}"))?;
+            if !same_retained_locations(&preview.operation.locations, locations) {
+                continue;
             }
-            Some(std::cmp::Ordering::Equal) => tied = true,
-            Some(std::cmp::Ordering::Less) => {}
+            let active = ActiveSetup::decode(&bytes, &preview.operation).map_err(|error| {
+                anyhow::anyhow!("private history record {name}: {}", error.code())
+            })?;
+            ensure!(
+                active.stage == Stage::Settled
+                    && active.operation.operation_id == id
+                    && active.authority_root == authority_id,
+                "kept_data_unverified: archived settlement, filename or authority differs"
+            );
+            if let Some(current) = current.filter(|current| current.operation.operation_id == id) {
+                ensure!(
+                    *current == active,
+                    "kept_data_unverified: active and archived settlement differ"
+                );
+                continue;
+            }
+            match &newest {
+                Some((old, _)) if active.admitted_unix_ms < old.admitted_unix_ms => {}
+                Some((old, _)) if active.admitted_unix_ms == old.admitted_unix_ms => {
+                    tied |= keep_locations(&active).is_some() || keep_locations(old).is_some();
+                }
+                _ => {
+                    newest = Some((active, true));
+                    tied = false;
+                }
+            }
         }
+        ensure!(
+            history.identity()? == OpenedDirectory::open(&folder.join(HISTORY))?.identity()?,
+            "kept_data_unverified: setup history directory changed"
+        );
     }
-    ensure!(
-        history.identity()? == OpenedDirectory::open(&folder.join(HISTORY))?.identity()?,
-        "kept_data_unverified: setup history directory changed"
-    );
     ensure!(
         !tied,
-        "kept_data_ambiguous: multiple archived uninstalls match the locations at the newest admission time"
+        "kept_data_ambiguous: multiple settlements match the locations at the newest admission time"
     );
-    let selected = newest.map(|active| ArchivedKeep { active, history });
-    if let Some(archive) = &selected {
-        archive.verify(&authority)?;
-    }
-    Ok(selected)
+    let Some((active, archived)) = newest.filter(|(record, _)| keep_locations(record).is_some())
+    else {
+        return Ok(None);
+    };
+    let result = KeepRecord {
+        active,
+        history: history.filter(|_| archived),
+    };
+    result.verify(&authority)?;
+    Ok(Some(result))
 }
 
 pub fn completed_inventory(
