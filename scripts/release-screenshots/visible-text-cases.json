@@ -1,0 +1,22 @@
+{
+  "safe": [
+    "AIRK\nC:\\Users\\demo\\payout",
+    "https://airk.example/docs",
+    "Project payout · File payout_export.py",
+    "Folder: C:/Users/demo/payout."
+  ],
+  "unsafe": [
+    "D:\\code\\Github\\airk",
+    "c:/USERS/person/secret",
+    "% evidence (E:\\private folder\\work)",
+    "file:///C:/Users/alex/profile",
+    "\\\\server\\share\\private",
+    "/home/alex/work",
+    "/Users/alex/work",
+    "C:\\Users\\demo\\payout-private",
+    "C:\\Users\\demo\\payout\\private",
+    "C:\\",
+    "D:\\\\workspace\\\\real",
+    "Another catalog name"
+  ]
+}

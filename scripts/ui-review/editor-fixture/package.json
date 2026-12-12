@@ -1,0 +1,11 @@
+{
+  "name": "airk-review-fixture",
+  "displayName": "AIRK isolated Workbench review",
+  "publisher": "iokaio",
+  "version": "0.0.1",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": { "vscode": "^1.140.0" },
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.cjs"
+}

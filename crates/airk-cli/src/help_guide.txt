@@ -2,10 +2,16 @@ HOW AIRK WORKS
   AIRK indexes local source code and documents and answers bounded, cited,
   read-only queries. One native service per control directory owns a registry
   of projects, a durable job queue and resource admission. The service starts
-  project workers (indexing and queries), a source watcher and the embedding
-  helper (airk-embed) itself; you start only the service, CLI commands and MCP
-  frontends. Every command prints JSON on stdout. Errors exit non-zero with a
+  project workers (indexing and queries) and a source watcher itself, and runs
+  offline MiniLM inference in-process; you start only the service, CLI
+  commands and MCP frontends. Every command prints JSON on stdout. Errors exit non-zero with a
   message on stderr; set AIRK_ERROR_FORMAT=json for a structured error.
+
+VERIFYING THE EMBEDDED MODELS
+  airksvc --verify-model-smoke runs MiniLM and gte locally. Its JSON report
+  identifies the candle-cpu engine, Candle version, model and pipeline.
+  MiniLM returns 384 dimensions and repeats the same result on fixed text.
+  The scorer report includes its model revision and a raw logit.
 
 SELECTING A SERVICE AND PROJECT
   A project is (--root, --data-dir, --collection). Its canonical form has a
@@ -38,11 +44,8 @@ LEARNING THE TOOLS
   airk tools call airk_help        the engine's own topic guide
   airk <command> --help            arguments of any command below
 
-PROJECTS AND EXPLORER ASSISTANCE
+PROJECTS
   airk projects [--runtime-dir <control>]           registered projects and their bindings
-  airk explorer <tool> --args '<json>' --output <new file>
-                                                   draft/template/validation tools; results go
-                                                   to the file, never to an Explorer Inbox
 
 MANAGEMENT WITHOUT VS CODE
   pause / resume / watch on|off / inspect / setup-model   project work

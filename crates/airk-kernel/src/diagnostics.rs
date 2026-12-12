@@ -16,6 +16,23 @@ impl std::fmt::Display for IndexFailureStage {
 }
 impl std::error::Error for IndexFailureStage {}
 
+/// The owner-private raw log sink needs native open diagnostics without
+/// changing public error Display/source or adding a dependency back to Ingest.
+/// Never return this detail through a read/control/error wire response.
+pub fn private_native_name_boundary_detail(
+    cause: &(dyn std::error::Error + 'static),
+) -> Option<String> {
+    cause
+        .downcast_ref::<airk_ingest::native_name_boundary::NativeNameBoundaryUnavailable>()?
+        .private_open_detail()
+}
+
+pub(crate) use airk_store::diagnostics::index_maintenance_error;
+use airk_store::diagnostics::record_private_index_error;
+pub use airk_store::diagnostics::{
+    INDEX_MAINTENANCE_ERROR_CODE, with_private_index_maintenance_log,
+};
+
 pub fn indexing_failure_code(error: &anyhow::Error) -> Option<String> {
     let cause = airk_store::diagnostics::failure_code(error).or_else(|| {
         if error.is::<airk_store::blobs::MissingRetainedObject>() {
@@ -93,6 +110,7 @@ pub struct IntegrityReport {
 
 impl IntegrityReport {
     fn failure(&mut self, path: &str, component: &'static str, error: &anyhow::Error) {
+        record_private_index_error(error);
         self.failed_objects += 1;
         if self.failures.len() < 8 {
             self.failures.push(IntegrityFailure {
@@ -205,14 +223,21 @@ impl Kernel {
             report.checked_files += 1;
             visited += 1;
             report.next_after = Some(path.clone());
-            match self.store.verify_retained_source(&artifact) {
+            // A utf8 file's stored source is hashed; other files keep no
+            // source (Q5), so only the record's source hash is checked.
+            let source = if read.retained_source_available(&artifact) {
+                read.read_retained_source(&artifact).map(|_| ())
+            } else {
+                read.verify_retained_source(&artifact)
+            };
+            match source {
                 Ok(()) => {
                     report.verified_sources += 1;
                     report.checked_source_bytes += artifact.bytes as u64;
                 }
                 Err(error) => report.failure(path, "source", &error),
             }
-            match self.store.load_retained_bounded(&artifact, max_bytes) {
+            match read.load_retained_bounded(&artifact, max_bytes) {
                 Ok(_) => {
                     report.verified_extractions += 1;
                     report.checked_extraction_bytes += reference.object_bytes as u64;
@@ -232,6 +257,261 @@ impl Kernel {
 }
 
 impl Kernel {
+    /// Attach the outer transport's cooperative check for a single Search.
+    pub fn with_lexical_nomination_checkpoint(
+        mut self,
+        checkpoint: impl Fn() -> Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.lexical_nomination_checkpoint = Some(std::sync::Arc::new(checkpoint));
+        self
+    }
+
+    /// Wake the existing registry-owning Verify lane after a Search nomination.
+    /// The callback signals work only. It must never perform registry I/O.
+    pub fn with_lexical_audit_wake(mut self, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        self.lexical_audit_wake = Some(std::sync::Arc::new(wake));
+        self
+    }
+
+    /// Observed repair and canonical lookup times for this exact publication.
+    pub fn observed_lexical_repair_times(
+        &self,
+    ) -> Option<(
+        airk_store::current::CurrentToken,
+        airk_core::identity::Sha256Digest,
+        std::time::Duration,
+        std::time::Duration,
+    )> {
+        let state = self.lexical_repair_timing.try_lock().ok()?;
+        let observed = state.as_ref()?;
+        Some((
+            observed.publication,
+            observed.settings,
+            observed.repair,
+            observed.replay?,
+        ))
+    }
+
+    pub(crate) fn observe_lexical_replay_time(
+        &self,
+        query: &airk_core::SearchQuery,
+        filters: &airk_core::SearchFilters,
+        response: &airk_core::SearchResponse,
+        elapsed: std::time::Duration,
+    ) {
+        use airk_core::search_execution::{RequestedMode, ServedMode};
+
+        let [hit] = response.hits.as_slice() else {
+            return;
+        };
+        if elapsed.is_zero()
+            || response.truncated
+            || hit.truncated
+            || *filters != airk_core::SearchFilters::default()
+            || query.path_prefix.as_deref() != Some(hit.citation.path.as_str())
+            || !response.execution.as_ref().is_some_and(|execution| {
+                execution.requested_mode == RequestedMode::Lexical
+                    && execution.served_mode == ServedMode::Lexical
+                    && !execution.incomplete
+            })
+        {
+            return;
+        }
+        if let Some(publication) = response.publication.as_ref()
+            && let Ok(mut state) = self.lexical_repair_timing.try_lock()
+            && let Some(observed) = state.as_mut()
+            && (
+                publication.incarnation,
+                publication.generation,
+                publication.revision,
+            ) == (
+                observed.publication.incarnation,
+                observed.publication.sequence,
+                observed.publication.digest,
+            )
+        {
+            observed.replay = Some(
+                observed
+                    .replay
+                    .map_or(elapsed, |previous| previous.max(elapsed)),
+            );
+        }
+    }
+
+    /// Attach a bounded waiter to an admitted external Search only.
+    pub fn with_lexical_repair_waiter(
+        mut self,
+        publication: airk_store::current::CurrentToken,
+        deadline: std::time::Instant,
+        callback: impl FnOnce(airk_store::service::collection::integrity::VerifiedLexicalRepair)
+        + Send
+        + 'static,
+    ) -> (Self, crate::LexicalRepairReservation) {
+        let reservation = crate::LexicalRepairReservation(std::sync::Arc::new(
+            std::sync::Mutex::new(crate::LexicalRepairRegistration {
+                publication,
+                deadline,
+                callback: Some(Box::new(callback)),
+                waiter: None,
+            }),
+        ));
+        self.lexical_repair_reservation = Some(reservation.clone());
+        (self, reservation)
+    }
+
+    /// Replay once on the expected successor and require the verified cited span.
+    pub fn replay_verified_lexical_repair(
+        &self,
+        notice: airk_store::service::collection::integrity::VerifiedLexicalRepair,
+        original: &airk_core::SearchResponse,
+        query: &airk_core::SearchQuery,
+        snippet_bytes: Option<usize>,
+        filters: &airk_core::SearchFilters,
+        automatic_limit: bool,
+    ) -> Result<Option<crate::current::SearchWithDefinitionsResponse>> {
+        use sha2::{Digest, Sha256};
+        let Some(old) = original.publication.as_ref() else {
+            return Ok(None);
+        };
+        if (old.incarnation, old.generation, old.revision)
+            != (
+                notice.old.incarnation,
+                notice.old.sequence,
+                notice.old.digest,
+            )
+            || notice.old.incarnation != notice.new.incarnation
+        {
+            return Ok(None);
+        }
+        let mut selected = self.refresh_service_snapshot()?;
+        selected.lexical_nomination_checkpoint = None;
+        selected.lexical_repair_reservation = None;
+        let reply = selected.search_response_with_adaptive_limit(
+            query,
+            crate::current::CurrentSearchMode::Lexical,
+            snippet_bytes,
+            filters,
+            automatic_limit,
+        )?;
+        let Some(new) = reply.evidence.publication.as_ref() else {
+            return Ok(None);
+        };
+        if (new.incarnation, new.generation, new.revision)
+            != (
+                notice.new.incarnation,
+                notice.new.sequence,
+                notice.new.digest,
+            )
+        {
+            return Ok(None);
+        }
+        for hit in &reply.evidence.hits {
+            let digest = airk_core::identity::Sha256Digest::from_bytes(
+                Sha256::digest(serde_json::to_vec(&hit.citation)?).into(),
+            );
+            if digest == notice.citation_sha256 {
+                return Ok(Some(reply));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn nominate_lexical_search_miss(
+        &self,
+        read: &airk_store::current::CurrentRead,
+        query: &airk_core::SearchQuery,
+        filters: &airk_core::SearchFilters,
+        response: &airk_core::SearchResponse,
+    ) -> Result<bool> {
+        use airk_core::search_execution::{RequestedMode, ServedMode};
+        use airk_store::service::collection::integrity::LexicalAuditCursor;
+        let Some(outer) = self.lexical_nomination_checkpoint.as_ref() else {
+            return Ok(false);
+        };
+        if self.service_selection.is_none()
+            || query.path_prefix.as_ref().is_none_or(String::is_empty)
+            || *filters != airk_core::SearchFilters::default()
+            || !response.hits.is_empty()
+            || response.truncated
+            || !response.execution.as_ref().is_some_and(|execution| {
+                execution.requested_mode == RequestedMode::Lexical
+                    && execution.served_mode == ServedMode::Lexical
+                    && !execution.incomplete
+            })
+        {
+            return Ok(false);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(20);
+        let checkpoint = || {
+            outer()?;
+            ensure!(
+                std::time::Instant::now() < deadline,
+                "lexical nomination window elapsed"
+            );
+            Ok(())
+        };
+        checkpoint()?;
+        let candidate = LexicalAuditCursor::prove_exact_search_miss(read, query, checkpoint)?;
+        if let Some(candidate) = candidate
+            && let Ok(mut cursor) = self.lexical_audit.try_lock()
+        {
+            checkpoint()?;
+            let accepted = if let Some(reservation) = self.lexical_repair_reservation.as_ref()
+                && let Ok(mut state) = reservation.0.try_lock()
+                && read.token()? == state.publication
+                && let Some(callback) = state.callback.take()
+            {
+                state.waiter =
+                    cursor.note_search_miss_with_waiter(candidate, state.deadline, callback);
+                state.waiter.is_some()
+            } else {
+                cursor.note_search_miss(candidate)
+            };
+            let pending = cursor.pending_search_arm().is_some();
+            drop(cursor);
+            if pending && let Some(wake) = &self.lexical_audit_wake {
+                wake();
+            }
+            return Ok(accepted);
+        }
+        Ok(false)
+    }
+    /// The actual worker owns the registry and project lease. The query path
+    /// only creates an in-memory nomination.
+    pub fn arm_pending_lexical_audit(
+        &self,
+        registry: &mut airk_store::service::registry::ServiceRegistry,
+        lease: &airk_store::service::ProjectLease,
+    ) -> Result<()> {
+        self.arm_pending_lexical_audit_at(registry, lease, None)
+    }
+
+    pub(crate) fn arm_pending_lexical_audit_at(
+        &self,
+        registry: &mut airk_store::service::registry::ServiceRegistry,
+        lease: &airk_store::service::ProjectLease,
+        observed_ms: Option<u64>,
+    ) -> Result<()> {
+        let head = self
+            .lexical_audit
+            .try_lock()
+            .ok()
+            .and_then(|cursor| cursor.pending_search_arm());
+        let Some(head) = head else { return Ok(()) };
+        let now = match observed_ms {
+            Some(value) => value,
+            None => std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis()
+                .try_into()?,
+        };
+        let disposition = registry.arm_existing_lexical_audit(lease, head, now)?;
+        if let Ok(mut cursor) = self.lexical_audit.try_lock() {
+            cursor.settle_search_arm(head, disposition);
+        }
+        Ok(())
+    }
+
     /// Observe only an existing retained index for the native maintenance owner.
     /// Empty registrations never create an audit or initialize an index here.
     pub fn observe_service_audit_index(
@@ -298,7 +578,7 @@ impl Kernel {
         job: airk_core::identity::Sha256Digest,
         max_bytes: u64,
     ) -> Result<airk_store::service::collection::integrity::verify::VerifyTurn> {
-        self.verify_service_turn_inner(registry, lease, bound, job, max_bytes, None)
+        self.verify_service_turn_inner(registry, lease, bound, job, max_bytes, None, None)
     }
 
     pub fn begin_service_native_recovery(
@@ -340,11 +620,19 @@ impl Kernel {
         epoch: &airk_store::service::collection::integrity::verify::RecoveryEpoch,
         max_bytes: u64,
     ) -> Result<airk_store::service::collection::integrity::verify::VerifyTurn> {
-        self.verify_service_turn_inner(registry, lease, bound, epoch.job(), max_bytes, Some(epoch))
+        self.verify_service_turn_inner(
+            registry,
+            lease,
+            bound,
+            epoch.job(),
+            max_bytes,
+            Some(epoch),
+            None,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn verify_service_turn_inner(
+    pub(crate) fn verify_service_turn_inner(
         &self,
         registry: &airk_store::service::registry::ServiceRegistry,
         lease: &airk_store::service::ProjectLease,
@@ -352,6 +640,7 @@ impl Kernel {
         job: airk_core::identity::Sha256Digest,
         max_bytes: u64,
         recovery: Option<&airk_store::service::collection::integrity::verify::RecoveryEpoch>,
+        observed_ms: Option<u64>,
     ) -> Result<airk_store::service::collection::integrity::verify::VerifyTurn> {
         ensure!(
             (64 << 20..=512 << 20).contains(&max_bytes),
@@ -362,6 +651,37 @@ impl Kernel {
             .as_ref()
             .context("Verify requires service collection")?;
         let owner = collection.integrity_owner(registry, lease, bound)?;
+        let automatic = if recovery.is_none() {
+            registry.automatic_audit_context(lease, job)?
+        } else {
+            None
+        };
+        if let Some(context) = automatic.as_ref()
+            && let Ok(mut cursor) = self.lexical_audit.try_lock()
+        {
+            owner.check_automatic_lexical_turn(
+                context,
+                &mut cursor,
+                |read| self.attach_source_policy_read(read),
+                crate::service_execution::checkpoint,
+            )?;
+            let delivery = cursor.take_verified_search_completion();
+            drop(cursor);
+            if let Some(delivery) = delivery {
+                let notice = delivery.notice();
+                if !notice.elapsed.is_zero()
+                    && let Ok(mut timing) = self.lexical_repair_timing.try_lock()
+                {
+                    *timing = Some(crate::LexicalRepairTiming {
+                        publication: notice.new,
+                        settings: notice.settings_sha256,
+                        repair: notice.elapsed,
+                        replay: None,
+                    });
+                }
+                delivery.notify();
+            }
+        }
         let selected = collection.selected_store()?;
         let mut writer = selected.lock()?;
         {
@@ -377,10 +697,13 @@ impl Kernel {
                 owner.anchor(&read)?;
             }
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_millis()
-            .try_into()?;
+        let now = match observed_ms {
+            Some(value) => value,
+            None => std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis()
+                .try_into()?,
+        };
         let mut turn = if let Some(epoch) = recovery {
             owner.verify_recovery_turn(
                 &mut writer,
@@ -390,7 +713,7 @@ impl Kernel {
                 now,
                 crate::service_execution::checkpoint,
             )?
-        } else if let Some(context) = registry.automatic_audit_context(lease, job)? {
+        } else if let Some(context) = automatic {
             owner.verify_automatic_turn(
                 &mut writer,
                 &context,
@@ -504,10 +827,7 @@ mod tests {
         let kernel = Kernel::open(&root, Some(directory.path().join("state")))?;
         kernel.configure_vectors(false)?;
         kernel.index()?;
-        let read = kernel.current_reader()?;
-        let artifact = read.artifact("a.txt")?.unwrap();
-        let extraction = artifact.retained.as_ref().unwrap().object.clone();
-        drop(read);
+
         let first = kernel.diagnose_current(None, None, 1, 1 << 20)?;
         assert!(!first.complete);
         assert_eq!(first.checked_files, 1);
@@ -549,159 +869,64 @@ mod tests {
         );
         let current = kernel.status()?.publication.unwrap();
 
-        let source = kernel
-            .store
-            .directory()
-            .join("objects")
-            .join("sources")
-            .join(&artifact.content_hash);
-        let payload = kernel
-            .store
-            .directory()
-            .join("objects")
-            .join("artifacts")
-            .join(&extraction);
-        fs::remove_file(&source)?;
-        let missing = kernel.diagnose_current(None, None, 128, 1 << 20)?;
+        let database = kernel.store.directory().join("index.sqlite3");
+        let db = rusqlite::Connection::open(database)?;
+        let (digest, encoding, raw_bytes, body): (Vec<u8>, u8, i64, Vec<u8>) = db.query_row(
+            "SELECT p.digest,p.encoding,p.raw_bytes,p.body FROM payloads p JOIN files f ON p.digest=f.payload WHERE f.path='a.txt'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        db.execute("DELETE FROM payloads WHERE digest=?1", [&digest])?;
+        let errors = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let diagnose = || {
+            let observed = errors.clone();
+            with_private_index_maintenance_log(
+                move |error| observed.borrow_mut().push(format!("{error:#}")),
+                || kernel.diagnose_current(None, None, 128, 1 << 20),
+            )
+        };
+        let missing = diagnose()?;
+        assert_eq!(missing.failed_objects, 2);
         assert!(
             missing
                 .failures
                 .iter()
-                .any(|failure| failure.path == "a.txt"
-                    && failure.component == "source"
-                    && failure.kind == "missing")
+                .all(|failure| failure.path == "a.txt" && failure.kind == "invalid")
         );
-        fs::write(&payload, b"corrupt")?;
-        let corrupt = kernel.diagnose_current(None, None, 128, 1 << 20)?;
         assert!(
-            corrupt
-                .failures
+            errors
+                .borrow()
                 .iter()
-                .any(|failure| failure.component == "extraction" && failure.kind == "invalid")
+                .all(|error| error.contains("index payload row is missing"))
         );
-        fs::remove_file(&payload)?;
-        assert!(
-            kernel
-                .diagnose_current(None, None, 128, 1 << 20)?
-                .failures
-                .iter()
-                .any(|failure| failure.component == "extraction" && failure.kind == "missing")
-        );
-        assert_eq!(kernel.status()?.publication.unwrap(), current);
-        Ok(())
-    }
+        assert_eq!(errors.borrow().len(), 2);
+        errors.borrow_mut().clear();
 
-    #[test]
-    fn diagnostic_open_preserves_an_interrupted_applying_journal() -> Result<()> {
-        use crate::current::{CurrentUpdateStage, CurrentUpdater};
-        use airk_store::{
-            current::{ArtifactChange, CapturedInput, TransactionPhase},
-            quota::Quota,
-        };
-
-        fn retained_state(
-            root: &std::path::Path,
-        ) -> Result<std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>> {
-            let mut files = std::collections::BTreeMap::new();
-            let mut pending = vec![root.to_owned()];
-            while let Some(directory) = pending.pop() {
-                for entry in fs::read_dir(directory)? {
-                    let entry = entry?;
-                    if entry.file_type()?.is_dir() {
-                        pending.push(entry.path());
-                    } else {
-                        files.insert(
-                            entry.path().strip_prefix(root)?.to_owned(),
-                            fs::read(entry.path())?,
-                        );
-                    }
-                }
-            }
-            Ok(files)
-        }
-
-        let directory = tempfile::tempdir()?;
-        let root = directory.path().join("source");
-        let data = directory.path().join("state");
-        fs::create_dir(&root)?;
-        let source = root.join("alpha.txt");
-        fs::write(&source, "original captured evidence\n")?;
-        let kernel = Kernel::open(&root, Some(data.clone()))?;
-        kernel.configure_vectors(false)?;
-        kernel.index()?;
-        let read = kernel.current_reader()?;
-        let artifact = read.artifact("alpha.txt")?.unwrap();
-        let original_hash = artifact.content_hash.clone();
-        drop(read);
-        let scope = kernel.current_scope()?.unwrap();
-        let quota = Quota::open(&data)?;
-        let writer = kernel.store.lock()?;
-        let reservation = kernel.publication_reservation()?;
-        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            CurrentUpdater {
-                store: &kernel.store,
-                quota: &quota,
-                scope: &scope,
-                writer: &writer,
-                reservation: &reservation,
-                configuration: None,
-            }
-            .apply_observed(
-                &[ArtifactChange::Upsert(Box::new(CapturedInput::new(
-                    artifact,
-                )))],
-                None,
-                &mut |stage| {
-                    if stage == CurrentUpdateStage::Applying {
-                        panic!("injected interruption before captured journal replay");
-                    }
-                },
-            )
-        }));
-        assert!(interrupted.is_err());
-        drop(reservation);
-        let capacity = kernel.store.current_database_capacity(&scope)?;
-        let current = kernel
-            .store
-            .current_write(&writer, &quota, &scope, capacity)?;
-        assert_eq!(current.phase()?, TransactionPhase::Applying);
-        let pending = current.pending()?.unwrap();
-        drop(current);
-        drop(writer);
-        drop(kernel);
-        fs::write(&source, "changed live bytes must not enter diagnostics\n")?;
-        let before = retained_state(&data)?;
-
-        let diagnostic =
-            Kernel::open_collection_for_diagnostics(&root, Some(data.clone()), "default")?;
-        let error = diagnostic
-            .diagnose_current(None, None, 128, 1 << 20)
-            .unwrap_err();
-        assert!(
-            format!("{error:#}").contains("requires writer recovery before reads"),
-            "{error:#}"
-        );
-        assert_eq!(retained_state(&data)?, before);
-        let writer = diagnostic.store.lock()?;
-        let current = diagnostic
-            .store
-            .current_write(&writer, &quota, &scope, capacity)?;
-        assert_eq!(current.phase()?, TransactionPhase::Applying);
-        assert_eq!(current.pending()?.as_ref(), Some(&pending));
-        drop(current);
-        drop(writer);
-        drop(diagnostic);
-
-        // This journal is recoverable. Ordinary open would have replayed it,
-        // while the diagnostic constructor must leave that choice explicit.
-        let recovered = Kernel::open(&root, Some(data))?;
-        let evidence = recovered.read_file("alpha.txt", 1, 1, 4096)?;
-        assert_eq!(evidence.hits[0].text, "original captured evidence\n");
-        assert_eq!(evidence.hits[0].citation.content_hash, original_hash);
+        let wrong = vec![b'x'; usize::try_from(raw_bytes)?];
+        db.execute(
+            "INSERT INTO payloads(digest,encoding,raw_bytes,body) VALUES(?1,0,?2,?3)",
+            rusqlite::params![digest, raw_bytes, wrong],
+        )?;
+        let corrupt = diagnose()?;
+        assert_eq!(corrupt.failed_objects, 2);
         assert_eq!(
-            fs::read_to_string(source)?,
-            "changed live bytes must not enter diagnostics\n"
+            serde_json::to_value(&corrupt.failures)?,
+            serde_json::to_value(&missing.failures)?
         );
+        assert!(
+            errors
+                .borrow()
+                .iter()
+                .all(|error| error.contains("index payload does not match its digest"))
+        );
+        assert_eq!(errors.borrow().len(), 2);
+        assert!(!serde_json::to_string(&corrupt)?.contains("does not match its digest"));
+        db.execute(
+            "UPDATE payloads SET encoding=?1,body=?2 WHERE digest=?3",
+            rusqlite::params![encoding, body, digest],
+        )?;
+        assert_eq!(diagnose()?.failed_objects, 0);
+        assert_eq!(kernel.status()?.publication.unwrap(), current);
         Ok(())
     }
 }

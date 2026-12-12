@@ -76,9 +76,67 @@ pub fn available_memory() -> Option<u64> {
 }
 #[cfg(target_os = "macos")]
 pub fn available_memory() -> Option<u64> {
-    // A capacity value is not an observation of free memory. Keep unavailable until
-    // a native pressure adapter supplies it; RSS admission remains active.
-    None
+    unsafe extern "C" {
+        fn host_page_size(
+            host: libc::mach_port_t,
+            bytes: *mut libc::vm_size_t,
+        ) -> libc::kern_return_t;
+        fn mach_port_deallocate(
+            task: libc::mach_port_t,
+            name: libc::mach_port_t,
+        ) -> libc::kern_return_t;
+    }
+
+    let mut count = libc::HOST_VM_INFO64_COUNT;
+    let mut page_size = 0;
+    // SAFETY: the statistics structure consists of integers, and both output
+    // buffers have Mach's required layout. The count is in integer_t units.
+    // The host send right is released on either result.
+    // libc deprecates these Mach bindings in favor of a separate crate.
+    #[allow(deprecated)]
+    let (stats, size_status, stats_status) = unsafe {
+        let mut stats: libc::vm_statistics64_data_t = std::mem::zeroed();
+        let host = libc::mach_host_self();
+        let size_status = host_page_size(host, &mut page_size);
+        let stats_status = libc::host_statistics64(
+            host,
+            libc::HOST_VM_INFO64,
+            (&mut stats as *mut libc::vm_statistics64_data_t).cast(),
+            &mut count,
+        );
+        mach_port_deallocate(libc::mach_task_self(), host);
+        (stats, size_status, stats_status)
+    };
+    let required_bytes = std::mem::offset_of!(libc::vm_statistics64_data_t, external_page_count)
+        + std::mem::size_of::<libc::natural_t>();
+    if size_status != libc::KERN_SUCCESS
+        || stats_status != libc::KERN_SUCCESS
+        || count as usize * std::mem::size_of::<libc::integer_t>() < required_bytes
+    {
+        return None;
+    }
+    macos_available_bytes(
+        page_size as u64,
+        stats.free_count,
+        stats.speculative_count,
+        stats.external_page_count,
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_available_bytes(
+    page_size: u64,
+    free: u32,
+    speculative: u32,
+    file_backed: u32,
+) -> Option<u64> {
+    // XNU includes speculative pages in both free and pageable file-backed
+    // counts. Count them once, and exclude anonymous and compressed pages.
+    if page_size == 0 {
+        return None;
+    }
+    let pages = u64::from(free.checked_sub(speculative)?) + u64::from(file_backed);
+    pages.checked_mul(page_size)
 }
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn rss(_pid: u32) -> Option<u64> {
@@ -87,6 +145,22 @@ pub fn rss(_pid: u32) -> Option<u64> {
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn available_memory() -> Option<u64> {
     None
+}
+
+#[cfg(test)]
+#[test]
+fn macos_available_memory_counts_file_cache_and_uses_the_host_page_size() {
+    assert_eq!(
+        macos_available_bytes(16_384, 8_192, 4_096, 65_536),
+        Some(1088 << 20)
+    );
+    assert_eq!(
+        macos_available_bytes(4_096, 8_192, 4_096, 65_536),
+        Some(272 << 20)
+    );
+    assert_eq!(macos_available_bytes(16_384, 0, 0, 0), Some(0));
+    assert_eq!(macos_available_bytes(16_384, 1, 2, 3), None);
+    assert_eq!(macos_available_bytes(0, 8_192, 4_096, 65_536), None);
 }
 
 #[cfg(any(target_os = "linux", test))]

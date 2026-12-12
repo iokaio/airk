@@ -1,0 +1,51 @@
+{
+  "renderer": "Version: ImageMagick 7.1.2-17 Q16-HDRI x64 3f2f629:20260315 https://imagemagick.org",
+  "font": "Segoe UI (fallback: DejaVu Sans, sans-serif)",
+  "body_font_pixels": 44,
+  "command": "python docs/architecture/render_diagrams.py",
+  "scale": "192dpi, 2x CSS pixels; fixed landscape layout",
+  "images": [
+    {
+      "png": "images/01-product-interaction.png",
+      "svg": "images/sources/01-product-interaction.svg",
+      "dimensions": "3200x2100",
+      "png_sha256": "e2ed577f732071279e308645b102d7c9b26025b562eeb233bcb27e2a1a78c4ed",
+      "svg_sha256": "d2eb249d67160f0cc2032bf55824d2f1139594a3368d95865fd452f3707113dd"
+    },
+    {
+      "png": "images/02-processes-and-planes.png",
+      "svg": "images/sources/02-processes-and-planes.svg",
+      "dimensions": "3200x2100",
+      "png_sha256": "0600d0484653613c65a58ba9147f12b3e4973356b68a6b6755007b9a78ceee46",
+      "svg_sha256": "8bbbab97d0508d733f1e212d5fc0bcde06a9627463789d21fc2717c956e3edc8"
+    },
+    {
+      "png": "images/03-native-ownership.png",
+      "svg": "images/sources/03-native-ownership.svg",
+      "dimensions": "3200x2100",
+      "png_sha256": "032b10e3043c07c709d4bd985ce182ef00612f6f18bec7c60be801a1e77df6d3",
+      "svg_sha256": "932160fc1f48f419caf24ebce095faf73ba3798474bb13cbfd15c10ea7f67b39"
+    },
+    {
+      "png": "images/04-source-and-publication.png",
+      "svg": "images/sources/04-source-and-publication.svg",
+      "dimensions": "3200x2100",
+      "png_sha256": "7c039d55cdddf20333b38e76e006c9bc1977dea22e4fe49d9aa5789761ab71b8",
+      "svg_sha256": "7a59111b8b461a941408e40ffb738ce6b76f788fc2f6ff9a268c7315c8820342"
+    },
+    {
+      "png": "images/05-query-and-answer.png",
+      "svg": "images/sources/05-query-and-answer.svg",
+      "dimensions": "3200x2100",
+      "png_sha256": "7b11f39dcfb6ec1333beadafe34ee356b58742352b3aa8a5d9eebbf60116b3e9",
+      "svg_sha256": "90c6ed09af90c714f7fb36f10d18025e6c2fda46c07c6437803cdfdba87ddc7d"
+    },
+    {
+      "png": "images/06-scope-and-trust.png",
+      "svg": "images/sources/06-scope-and-trust.svg",
+      "dimensions": "3200x2100",
+      "png_sha256": "780b03e50dd103e3e6c807357ac94ca037962efae6d6577a6ab015dd9bb18527",
+      "svg_sha256": "5d6fc41ae5ad408e969787d606f4c7fced8a15d32daf525841397a3faa435681"
+    }
+  ]
+}

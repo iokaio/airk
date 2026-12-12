@@ -1,0 +1,41 @@
+{
+  "request": {
+    "view": "list",
+    "project_id": "prj_00000000000000000000000000000002",
+    "classes": ["decision"],
+    "retention": "until_removed",
+    "limit": 2,
+    "max_bytes": 4096
+  },
+  "browser_page": {
+    "schema": "airk.workbench.read-work-list/1",
+    "result": {
+      "project_id": "prj_00000000000000000000000000000002",
+      "index_id": "idx_0000000000000000000000000000000a",
+      "disclosure": "titles_only",
+      "records": [
+        {
+          "ref": {"class": "decision", "id": "00000000000000000000000000000014"},
+          "status": "found",
+          "owner": "Release owner",
+          "record": {
+            "title": "Decision",
+            "decision_owner": "Release owner",
+            "citations": [],
+            "locator": null,
+            "full_text": null
+          }
+        }
+      ],
+      "next_cursor": null
+    }
+  },
+  "invalid": [
+    {"view":"list","project_id":"prj_00000000000000000000000000000002","classes":["conversation"]},
+    {"view":"list","project_id":"prj_00000000000000000000000000000002","classes":["decision","decision"]},
+    {"view":"list","project_id":"prj_00000000000000000000000000000002","classes":[]},
+    {"view":"list","project_id":"prj_00000000000000000000000000000002","retention":"forever"},
+    {"view":"list","project_id":"prj_00000000000000000000000000000002","ref":{"class":"decision","id":"00000000000000000000000000000014"}},
+    {"view":"list","project_id":"prj_00000000000000000000000000000002","full_text":true}
+  ]
+}

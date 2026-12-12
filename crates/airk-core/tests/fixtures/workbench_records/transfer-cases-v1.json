@@ -1,0 +1,545 @@
+{
+  "report_digest": "119fa7eef3c92e8a94f9d355c4f43dc44706f9b9852def2b2b2da96e77db5981",
+  "manifest_digest": "e5e54f713ebabc7dd931b914f19cc07cdd14f32224df91bef6f55136f06a09a2",
+  "source_utf8": "# Archive procedure\n\nBefore approval:\nThe export requires a separate archive check.\n",
+  "source_digest": "a90488bf56694609b63e5049c8328dfe8713d463132625590015ff0b360a8d08",
+  "archive_excerpt": "The export requires a separate archive check.",
+  "apply_at_ms": 1796150200000,
+  "expires_at_ms": 1803926000000,
+  "scope_inputs": {
+    "A": {
+      "catalog_namespace": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "native_index_incarnation": "0000000000000000000000000000000a",
+      "native_root_incarnation": "0000000000000000000000000000000c",
+      "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+      "root_scope": "03b5c57454a08ba22013ebe1bbf461cc949de3c1777a0036650d11f0e78c899d"
+    },
+    "B": {
+      "catalog_namespace": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "native_index_incarnation": "0000000000000000000000000000000b",
+      "native_root_incarnation": "0000000000000000000000000000000d",
+      "origin_scope": "b0948bfe33c4f1641d079bdb80b317aa58c8e114c56a8d2716f3e8349b95141f",
+      "root_scope": "e1fa2b6d6fe3b311e8a46521b038af7ffd9c7fd905d6f09999b1bc74c290a91d"
+    }
+  },
+  "cases": [
+    {
+      "case": "six_questions",
+      "expected": {
+        "ordered_fields": [
+          "requested",
+          "decided_by",
+          "rationale",
+          "changes",
+          "evidence",
+          "remaining"
+        ],
+        "basis": [
+          "stated_rationale",
+          "stated_rationale",
+          "stated_rationale",
+          "observed_result",
+          "observed_result",
+          "observed_result",
+          "inferred_risk",
+          "open_question"
+        ],
+        "decision_authority": "unverified",
+        "local_output_witness_verification": "local_admitted"
+      }
+    },
+    {
+      "case": "report_reopen_after_excerpt_expiry",
+      "report": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000017"
+      },
+      "excerpt": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000025"
+      },
+      "expected": {
+        "report": "found",
+        "basis": "observed_result",
+        "linked_excerpt": "expired",
+        "evidence_supported": false
+      }
+    },
+    {
+      "case": "archive_without_source_index",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000025"
+      },
+      "expected": {
+        "apply": "imported",
+        "reopen": "found",
+        "locator": "unresolved",
+        "source_reason": "index_absent"
+      }
+    },
+    {
+      "case": "archive_matching_bytes_new_publication",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000025"
+      },
+      "expected": {
+        "reopen": "found",
+        "locator": "matching_bytes",
+        "original_revision_preserved": true
+      }
+    },
+    {
+      "case": "archive_hash_mismatch",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000025"
+      },
+      "expected": {
+        "reopen": "found",
+        "locator": "unresolved",
+        "source_reason": "hash_mismatch"
+      }
+    },
+    {
+      "case": "imported_digest_valid_output_assertion",
+      "report": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000017"
+      },
+      "activity": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000018"
+      },
+      "witness": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "trail_event",
+        "id": "00000000000000000000000000000004"
+      },
+      "expected": {
+        "bundle_integrity": "verified",
+        "basis": "observed_result",
+        "archived_status": "observed",
+        "archived_witness": "typed_receipt",
+        "reported_outcome": "passed",
+        "witness_verification": "imported_unverified",
+        "evidence_supported": false
+      }
+    },
+    {
+      "case": "same_id_in_distinct_origins",
+      "items": [
+        {
+          "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+          "kind": "record",
+          "id": "00000000000000000000000000000025"
+        },
+        {
+          "origin_scope": "b0948bfe33c4f1641d079bdb80b317aa58c8e114c56a8d2716f3e8349b95141f",
+          "kind": "record",
+          "id": "00000000000000000000000000000025"
+        }
+      ],
+      "selected_classes": [
+        "selected_evidence"
+      ],
+      "expected": {
+        "apply": [
+          "imported",
+          "imported"
+        ],
+        "archive_item_rows": 2,
+        "same_labels": true
+      }
+    },
+    {
+      "case": "repeat_after_rename",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000025"
+      },
+      "renamed_exported_at_ms": 1796150110000,
+      "renamed_origin": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "workspace": "Release Operations",
+        "index": "Documentation v2",
+        "roots": [
+          {
+            "root_scope": "03b5c57454a08ba22013ebe1bbf461cc949de3c1777a0036650d11f0e78c899d",
+            "name": "Source checkout"
+          }
+        ]
+      },
+      "renamed_manifest_digest": "dffd111a97b947db1134aac5a930c34abd2de2dbe053f50925ef70cc5a782154",
+      "expected": {
+        "apply": "already_imported",
+        "new_identity": false,
+        "item_digest": "aa6224c5ba8580f0f32f7cbb2c49a94fd0fc1e03e5edadf3a90c2db3514ad9a5",
+        "retained_workspace": "Release QA",
+        "retained_index": "Documentation",
+        "retained_root": "Repository"
+      }
+    },
+    {
+      "case": "two_item_interruption_and_retry",
+      "items": [
+        {
+          "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+          "kind": "record",
+          "id": "00000000000000000000000000000025"
+        },
+        {
+          "origin_scope": "b0948bfe33c4f1641d079bdb80b317aa58c8e114c56a8d2716f3e8349b95141f",
+          "kind": "record",
+          "id": "00000000000000000000000000000025"
+        }
+      ],
+      "selected_classes": [
+        "selected_evidence"
+      ],
+      "interrupt_after_tentative_insert": 1,
+      "expected": {
+        "committed_rows_before_retry": 0,
+        "committed_origins_before_retry": 0,
+        "apply": [
+          "imported",
+          "imported"
+        ],
+        "committed_rows_after_retry": 2
+      }
+    },
+    {
+      "case": "duplicate_after_lost_reply",
+      "items": [
+        {
+          "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+          "kind": "record",
+          "id": "00000000000000000000000000000025"
+        },
+        {
+          "origin_scope": "b0948bfe33c4f1641d079bdb80b317aa58c8e114c56a8d2716f3e8349b95141f",
+          "kind": "record",
+          "id": "00000000000000000000000000000025"
+        }
+      ],
+      "selected_classes": [
+        "selected_evidence"
+      ],
+      "expected": {
+        "apply": [
+          "already_imported",
+          "already_imported"
+        ],
+        "archive_item_rows": 2,
+        "expiry_changed": false
+      }
+    },
+    {
+      "case": "same_key_changed_payload_with_valid_manifest",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000025"
+      },
+      "expected": {
+        "apply": "identity_conflict",
+        "stored_payload_changed": false
+      }
+    },
+    {
+      "case": "local_removal_then_changed_retry",
+      "remove": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000025"
+      },
+      "other": {
+        "origin_scope": "b0948bfe33c4f1641d079bdb80b317aa58c8e114c56a8d2716f3e8349b95141f",
+        "kind": "record",
+        "id": "00000000000000000000000000000025"
+      },
+      "change": {
+        "excerpt": "The reviewer edited the retained passage.",
+        "excerpt_state": "edited_excerpt"
+      },
+      "expected": {
+        "apply": {
+          "removed_origin": "removed",
+          "other_origin": "already_imported"
+        },
+        "archive_item_rows": 1,
+        "archive_removed_rows": 1,
+        "other_origin_reopens": true
+      }
+    },
+    {
+      "case": "class_off",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000025"
+      },
+      "expected": {
+        "apply": "recording_off",
+        "archive_item_rows": 0,
+        "archive_removed_rows": 0,
+        "archive_origin_rows": 0
+      }
+    },
+    {
+      "case": "exact_retry_after_class_off",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000025"
+      },
+      "expected": {
+        "apply": "recording_off",
+        "accepted_payload_changed": false,
+        "expiry_changed": false
+      }
+    },
+    {
+      "case": "exact_retry_at_expiry_with_class_off",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000025"
+      },
+      "at_ms": 1803926000000,
+      "expected": {
+        "apply": "expired",
+        "new_rows": 0
+      }
+    },
+    {
+      "case": "outline_conversation_nulls",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000031"
+      },
+      "conversation_capture": "outline",
+      "expected": {
+        "export": "included",
+        "apply": "imported",
+        "prompt": null,
+        "reply": null,
+        "attachment": null,
+        "attachment_sha256": null
+      }
+    },
+    {
+      "case": "outline_conversation_nonnull_field",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000031"
+      },
+      "variants": [
+        "prompt",
+        "reply",
+        "sent_packet.attachment",
+        "sent_packet.attachment_sha256"
+      ],
+      "expected": {
+        "refusal": "bundle_malformed",
+        "archive_item_rows": 0
+      }
+    },
+    {
+      "case": "full_conversation_to_outline",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000032"
+      },
+      "conversation_capture": "outline",
+      "activity_capture": "full_text",
+      "expected": {
+        "preview": "capture_refused",
+        "apply": "capture_refused",
+        "archive_item_rows": 0,
+        "archive_origin_rows": 0,
+        "prompt_or_attachment_written": false
+      }
+    },
+    {
+      "case": "full_activity_to_outline",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "trail_event",
+        "id": "0000000000000000000000000000000a"
+      },
+      "conversation_capture": "full_text",
+      "activity_capture": "outline",
+      "expected": {
+        "preview": "capture_refused",
+        "apply": "capture_refused",
+        "archive_item_rows": 0
+      }
+    },
+    {
+      "case": "retained_full_text_reexport_under_outline",
+      "items": [
+        {
+          "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+          "kind": "record",
+          "id": "00000000000000000000000000000032"
+        },
+        {
+          "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+          "kind": "trail_event",
+          "id": "0000000000000000000000000000000a"
+        }
+      ],
+      "expected": {
+        "export": "capture_excluded",
+        "item_count": 0,
+        "projected_items": 0
+      }
+    },
+    {
+      "case": "exact_full_text_retry_after_capture_narrows",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000032"
+      },
+      "conversation_capture": "outline",
+      "expected": {
+        "apply": "capture_refused",
+        "old_item_unchanged": true
+      }
+    },
+    {
+      "case": "full_text_retained_bytes",
+      "item": {
+        "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+        "kind": "record",
+        "id": "00000000000000000000000000000032"
+      },
+      "conversation_capture": "full_text",
+      "expected": {
+        "apply": "imported",
+        "reexport_bytes": "identical",
+        "attachment_sha256": "8d27af174f08b5262e5f68579a642c6b1e9ceb0e235fa427b52a706cbf9d327a"
+      }
+    },
+    {
+      "case": "browser_class_preview_without_record_approval",
+      "expected": {
+        "body_count": 0,
+        "prefetch_count": 0
+      }
+    },
+    {
+      "case": "browser_download_with_one_approved_record",
+      "approved": [
+        {
+          "origin_scope": "3bee6e20c7ea901de56a8eae94085fe698b3a2899165d7bc3ac80f020e192df4",
+          "kind": "record",
+          "id": "00000000000000000000000000000017"
+        }
+      ],
+      "selected_classes": [
+        "activity",
+        "change_report",
+        "selected_evidence"
+      ],
+      "expected": {
+        "body_count": 1,
+        "implicit_reference_body_count": 0,
+        "prefetch_count": 0
+      }
+    },
+    {
+      "case": "predecessor_database_input",
+      "expected": {
+        "refusal": "bundle_unrecognized"
+      }
+    },
+    {
+      "case": "unknown_bundle_version",
+      "expected": {
+        "refusal": "unsupported_bundle_version"
+      }
+    },
+    {
+      "case": "unknown_nested_version",
+      "expected": {
+        "refusal": "unsupported_payload_version"
+      }
+    },
+    {
+      "case": "duplicate_object_member",
+      "expected": {
+        "refusal": "bundle_malformed"
+      }
+    },
+    {
+      "case": "duplicate_item_identity",
+      "expected": {
+        "refusal": "duplicate_identity"
+      }
+    },
+    {
+      "case": "tampered_item",
+      "expected": {
+        "refusal": "manifest_mismatch"
+      }
+    },
+    {
+      "case": "parent_relative_locator",
+      "expected": {
+        "refusal": "bundle_malformed"
+      }
+    },
+    {
+      "case": "first_exceeded_bound",
+      "variants": [
+        {
+          "file_bytes": 33554433
+        },
+        {
+          "item_count": 513
+        },
+        {
+          "nested_depth": 33
+        },
+        {
+          "record_byte_count": 1048577
+        },
+        {
+          "trail_event_byte_count": 65537
+        },
+        {
+          "origin_count": 513
+        },
+        {
+          "root_count": 2049
+        }
+      ],
+      "expected": {
+        "refusal": "bundle_limit",
+        "archive_item_rows": 0
+      }
+    },
+    {
+      "case": "changed_manifest_after_preview",
+      "expected": {
+        "refusal": "preview_changed",
+        "archive_item_rows": 0
+      }
+    }
+  ]
+}

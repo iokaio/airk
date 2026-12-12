@@ -1,0 +1,347 @@
+[
+  {
+    "file": "01-architect-open-conflict",
+    "copy": "33-conflict-inbox-quiet"
+  },
+  {
+    "file": "02-architect-compare-remedies",
+    "copy": "35-architect-contract-direct"
+  },
+  {
+    "file": "03-architect-record-recommendation",
+    "role": "Architect",
+    "id": 35,
+    "area": "Conflicts",
+    "title": "Record the recommendation for Maya",
+    "subtitle": "A later implementation changed the output. The contract still names the expected behavior.",
+    "section": "Decision D17",
+    "subject": "How should Manuscript DOCX handle Cut scenes?",
+    "kind": "compare",
+    "panels": [
+      [
+        "Restore omission",
+        "Recommended",
+        "Filter scenes marked Cut in the DOCX writer. Keep §4 as written. Verify the patched export against the two-scene fixture."
+      ],
+      [
+        "Change the contract",
+        "Alternative",
+        "Document inclusion as a product change. Maya must approve the new behavior and the guide will need a revision."
+      ]
+    ],
+    "detail": [
+      "Authority",
+      "Maya · Manuscript product owner",
+      "Decision pending",
+      "No owner response attached. An agent's recommendation cannot approve a contract change."
+    ],
+    "source": [
+      "Export contract §4",
+      "Contracts · export-contract.docx · page 3 · r-22c7",
+      "Open governing passage"
+    ],
+    "action": "Save recommendation",
+    "status": "Awaiting owner",
+    "agent": "Codex",
+    "root": "Manuscript",
+    "conversation": [
+      [
+        "You",
+        "Compare the remedies and identify who can decide."
+      ],
+      [
+        "Codex · agent statement",
+        "I recommend restoring omission. The later writer includes every scene, and I found no approval for changing the contract."
+      ],
+      [
+        "Workbench · decision draft",
+        "Maya is listed as owner. Approval is still open."
+      ]
+    ],
+    "prompt": "Ask about the governing passage…"
+  },
+  {
+    "file": "04-developer-search-selection",
+    "role": "Developer",
+    "id": 56,
+    "area": "Search",
+    "title": "Find the definition behind the selected code",
+    "subtitle": "The editor selection starts a local search. Results say which workspace folders were covered.",
+    "section": "Editor selection",
+    "subject": "Where does settlement date come from?",
+    "kind": "entry",
+    "source": [
+      "Selected code",
+      "Exporter · src/csv.rs · write_payout_row · r-4f2a",
+      "Open in editor"
+    ],
+    "action": "Index Payments spec",
+    "status": "2 of 3 roots searched",
+    "agent": "Claude Code",
+    "root": "Exporter",
+    "conversation": [
+      [
+        "Workbench · local search",
+        "Opened from Search the editor selection. No agent has run."
+      ],
+      [
+        "Search coverage",
+        "Exporter and Importer are ready. Payments spec has no index yet."
+      ],
+      [
+        "After indexing",
+        "Resume “settlement date” with the same selection. The workbook cell can then appear beside the code."
+      ]
+    ],
+    "prompt": "Ask about settlement date…"
+  },
+  {
+    "file": "05-developer-find-posting-date",
+    "copy": "56-context-developer-search"
+  },
+  {
+    "file": "06-developer-preview-send",
+    "role": "Developer",
+    "id": 56,
+    "area": "Search",
+    "title": "Review the evidence going to the agent",
+    "subtitle": "The preview contains the complete evidence attachment. The local omission record stays on this workstation.",
+    "section": "Next turn",
+    "subject": "Use the bank posting date in v2",
+    "kind": "packet",
+    "source": [
+      "Local omission record",
+      "Importer · tests/payout.rs:23–41 · r-81d0",
+      "Restore removed item"
+    ],
+    "action": "Edit selection",
+    "status": "2 items kept",
+    "agent": "Claude Code",
+    "root": "Exporter",
+    "conversation": [
+      [
+        "You · message draft",
+        "Add a v2 writer using the bank posting date. Keep v1 at three columns."
+      ],
+      [
+        "Agent destination",
+        "Anthropic · claude CLI in Exporter · billing unknown. Activating Send sends the message and evidence to the configured account."
+      ],
+      [
+        "Workbench · session",
+        "Fresh CLI session. Curated history is empty for this turn."
+      ]
+    ],
+    "prompt": "Add a v2 writer using the bank posting date. Keep v1 at three columns."
+  },
+  {
+    "file": "07-developer-review-patch",
+    "role": "Developer",
+    "id": 56,
+    "area": "Reports",
+    "title": "Decide which part of the change is ready",
+    "subtitle": "The exporter's receipt covers its own tests. The downstream importer still has a compatibility question.",
+    "section": "Patch review",
+    "subject": "Payout CSV · writer v2",
+    "kind": "compare",
+    "panels": [
+      [
+        "Agent report",
+        "Agent statement",
+        "“I added a v2 writer using the bank posting date. v1 still writes three columns.”"
+      ],
+      [
+        "Recorded activity",
+        "Typed receipt",
+        "Exporter at f42bc80 · cargo test csv · 6 passed, exit 0. The run contains no Importer test result."
+      ]
+    ],
+    "detail": [
+      "Developer disposition",
+      "Send the exporter patch for review",
+      "Consumer check open",
+      "Run reads_v1_payout against the changed exporter output. Keep cross-repository compatibility open until the result is recorded."
+    ],
+    "source": [
+      "Governing definition",
+      "Payments spec · Payments.xlsx · Payouts!D18 · r-22c7",
+      "Open workbook cell"
+    ],
+    "action": "Save review note",
+    "status": "Ready for code review",
+    "agent": "Claude Code",
+    "root": "Exporter",
+    "conversation": [
+      [
+        "You",
+        "Use the workbook definition and preserve the v1 shape."
+      ],
+      [
+        "Client reported · edit",
+        "Exporter · src/csv.rs · write_payout_row_v2 added."
+      ],
+      [
+        "Agent statement",
+        "I did not run the importer’s tests."
+      ]
+    ],
+    "prompt": "Ask about the consumer check…"
+  },
+  {
+    "file": "08-qa-reopen-old-run",
+    "copy": "36-qa-witness-direct"
+  },
+  {
+    "file": "09-qa-select-retest-evidence",
+    "copy": "58-context-qa-search"
+  },
+  {
+    "file": "10-qa-hold-signoff",
+    "role": "QA",
+    "id": 58,
+    "area": "Activity",
+    "title": "Decide whether the patched export was verified",
+    "subtitle": "The command completed. Its recorded exit status does not say which scenes reached the exported file.",
+    "section": "Report beside record",
+    "subject": "Two-scene export · patched build c41d7a0",
+    "kind": "compare",
+    "panels": [
+      [
+        "Agent report",
+        "Agent statement",
+        "“BLUE HARBOR is present. AMBER LANTERN is absent.” The agent reports inspecting the DOCX."
+      ],
+      [
+        "Recorded activity",
+        "Client reported",
+        "The export command exited 0 and the client reported a read of out/manuscript.docx. No sentinel observations are attached."
+      ]
+    ],
+    "detail": [
+      "QA disposition",
+      "Hold sign-off on c41d7a0",
+      "Verification pending",
+      "Request a check of both strings in the produced DOCX, tied to this build and fixture. QA-17 describes b83e219."
+    ],
+    "source": [
+      "Earlier worksheet",
+      "QA exports · runs/qa-17.md:3–11 · b83e219",
+      "Open earlier worksheet"
+    ],
+    "action": "Save hold decision",
+    "status": "Sentinel evidence missing",
+    "agent": "Codex",
+    "root": "QA exports",
+    "conversation": [
+      [
+        "You",
+        "Run the two-scene export on c41d7a0 and check both sentinels."
+      ],
+      [
+        "Codex · agent statement",
+        "The patched export omits the Cut scene."
+      ],
+      [
+        "Draft follow-up · unsent",
+        "Capture the build, fixture and both sentinel observations from the generated DOCX."
+      ]
+    ],
+    "prompt": "Capture the build, fixture and both observations from the generated DOCX."
+  },
+  {
+    "file": "11-qa-reopen-receipt",
+    "role": "QA",
+    "id": 58,
+    "area": "Reports",
+    "title": "Reopen the receipt and sign off the tested case",
+    "subtitle": "A second reader opens the evidence from the review note and can repeat the disposition.",
+    "section": "Review note · QA-18",
+    "subject": "Manuscript DOCX · two-scene fixture",
+    "kind": "receipt",
+    "source": [
+      "Receipt QA-18",
+      "QA exports · runs/qa-18.md · c41d7a0 · two-scene fixture",
+      "Open receipt"
+    ],
+    "action": "Accept this case",
+    "status": "Both observations recorded",
+    "agent": "Codex",
+    "root": "QA exports",
+    "conversation": [
+      [
+        "You · separate turn",
+        "Capture the observations from the generated DOCX and retain the receipt."
+      ],
+      [
+        "Typed receipt · QA-18",
+        "Build c41d7a0, fixture r-81d0. Both assertions ran against out/manuscript.docx."
+      ],
+      [
+        "Review note",
+        "Scope is Manuscript DOCX with this fixture and build. Archive remains open."
+      ]
+    ],
+    "prompt": "Ask about this receipt…"
+  },
+  {
+    "file": "12-writer-find-governing-passage",
+    "copy": "57-context-writer-search"
+  },
+  {
+    "file": "13-writer-redline-guide",
+    "copy": "34-writer-redline-direct"
+  },
+  {
+    "file": "14-writer-approve-wording",
+    "role": "Writer",
+    "id": 34,
+    "area": "Reports",
+    "title": "Approve a sentence a reader can verify",
+    "subtitle": "The guide states the contract. A linked QA note describes the build and fixture that were actually tested.",
+    "section": "Editorial review",
+    "subject": "Compatibility guide · §2",
+    "kind": "compare",
+    "panels": [
+      [
+        "Earlier guide",
+        "Replace",
+        "“All exports omit scenes marked Cut.” This also makes a claim about Archive."
+      ],
+      [
+        "Proposed wording",
+        "Contract §4",
+        "“The Manuscript DOCX contract requires exports to omit scenes marked Cut.”"
+      ]
+    ],
+    "detail": [
+      "Evidence note",
+      "QA-18 · c41d7a0 · two-scene fixture",
+      "Archive open",
+      "The recorded run checks Manuscript DOCX only. Keep Archive out of the release wording until its own source and test are available."
+    ],
+    "source": [
+      "Citation behind the sentence",
+      "Contracts · export-contract.docx · page 3 · r-22c7",
+      "Open cited passage"
+    ],
+    "action": "Accept wording",
+    "status": "Ready for editorial approval",
+    "agent": "Claude Code",
+    "root": "Manuscript",
+    "conversation": [
+      [
+        "You",
+        "Revise the guide’s claim and show its source."
+      ],
+      [
+        "Client reported · edit",
+        "Manuscript · docs/compatibility.md. The writer reviews the wording before acceptance."
+      ],
+      [
+        "Workbench · cited evidence",
+        "Contract §4 establishes policy. QA-18 records the result for one build and fixture."
+      ]
+    ],
+    "prompt": "Ask about a citation…"
+  }
+]

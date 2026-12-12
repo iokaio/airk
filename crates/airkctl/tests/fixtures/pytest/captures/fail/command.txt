@@ -1,0 +1,1 @@
+pytest --color=no -p no:cacheprovider -k "not slow and not huge"

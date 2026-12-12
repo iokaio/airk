@@ -24,6 +24,8 @@ pub struct RequestSpan {
     event_id: [u8; 16],
     disk_before: Option<u64>,
     resources: Option<crate::resources::ResourceSpan>,
+    /// Unrecorded requests still share the service's process-wide counters.
+    _unmeasured: Option<crate::resources::UnmeasuredWork>,
 }
 
 impl RequestSpan {
@@ -73,6 +75,13 @@ impl crate::Kernel {
     }
 
     pub fn usage_policy(&self) -> Result<UsagePolicy> {
+        self.require_unrestricted_read()?;
+        self.recording_usage_policy()
+    }
+
+    // Internal content-free accounting must honor the actual policy even when
+    // the caller cannot inspect collection-wide policy or usage aggregates.
+    fn recording_usage_policy(&self) -> Result<UsagePolicy> {
         if std::env::var_os("AIRK_USAGE_MODE").is_some_and(|s| s == "disabled") {
             return Ok(UsagePolicy {
                 mode: RecordingMode::Disabled,
@@ -114,6 +123,7 @@ impl crate::Kernel {
     }
 
     pub fn usage_report(&self, days: u16) -> Result<UsageView> {
+        self.require_unrestricted_read()?;
         ensure!((1..=30).contains(&days), "usage report days must be 1..30");
         if self.usage_directory().exists() {
             airk_store::usage::validate_binding(
@@ -174,7 +184,7 @@ impl crate::Kernel {
                 .ok()
                 .map_or(client, |label| ClientFamily::from_label(&label))
         };
-        let policy = self.usage_policy();
+        let policy = self.recording_usage_policy();
         // A corrupt/unreadable policy is a dropped observation, not an implicit opt-out.
         // Only an explicit disabled policy (or environment override) bypasses accounting.
         let enabled = match &policy {
@@ -206,6 +216,7 @@ impl crate::Kernel {
             enabled,
             event_id: new_event_id(),
             resources: enabled.then(crate::resources::ResourceSpan::start),
+            _unmeasured: (!enabled).then(crate::resources::UnmeasuredWork::start),
             disk_before: if enabled
                 && matches!(operation, UsageOperation::Index | UsageOperation::Reindex)
             {
@@ -243,7 +254,7 @@ impl crate::Kernel {
                 store = UsageStore::open_best_effort(
                     &self.usage_directory(),
                     &self.usage_scope(),
-                    &self.usage_policy()?,
+                    &self.recording_usage_policy()?,
                 )?;
             }
             let Some(store) = store else {
@@ -621,20 +632,7 @@ pub fn render_report(view: &UsageView, format: &str) -> Result<String> {
 
 /// Reads are bounded even if a file grows between metadata lookup and reading.
 pub fn read_usage_input(path: &std::path::Path, maximum: usize) -> Result<Vec<u8>> {
-    use std::io::Read;
-    ensure!(
-        std::fs::metadata(path)?.is_file(),
-        "usage input must be a regular file"
-    );
-    let file = std::fs::File::open(path)?;
-    ensure!(
-        file.metadata()?.is_file(),
-        "usage input must be a regular file"
-    );
-    let mut bytes = Vec::new();
-    file.take(maximum as u64 + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= maximum, "usage input exceeds bounded size");
-    Ok(bytes)
+    airk_ingest::read_protected_path(&std::path::absolute(path)?, maximum, false)
 }
 
 /// Logical managed index sizes, not physical disk allocation or bytes actually read.
@@ -699,6 +697,7 @@ enum CalibrationTokenizer {
     Local(crate::tokenization::LocalTokenizer),
 }
 impl CalibrationTokenizer {
+    #[cfg(test)]
     fn open(shared: bool, path: &std::path::Path) -> Result<Self> {
         #[cfg(feature = "local-inference")]
         if !shared {
@@ -710,6 +709,20 @@ impl CalibrationTokenizer {
         let _ = shared;
         Ok(Self::Shared(
             crate::remote_tokenization::LocalTokenizer::open(path)?,
+        ))
+    }
+
+    fn open_captured(shared: bool, path: &std::path::Path, bytes: Vec<u8>) -> Result<Self> {
+        #[cfg(feature = "local-inference")]
+        if !shared {
+            return Ok(Self::Local(
+                crate::tokenization::LocalTokenizer::open_captured(path, bytes)?,
+            ));
+        }
+        #[cfg(not(feature = "local-inference"))]
+        let _ = shared;
+        Ok(Self::Shared(
+            crate::remote_tokenization::LocalTokenizer::open_captured(path, bytes, None)?,
         ))
     }
     fn identity(&self) -> &TokenizerIdentity {
@@ -790,8 +803,17 @@ impl crate::Kernel {
                 "usage recording is disabled"
             );
         }
-        let baseline = String::from_utf8(read_usage_input(request.baseline, 262_144)?)?;
-        let returned = String::from_utf8(read_usage_input(request.returned, 262_144)?)?;
+        let baseline = String::from_utf8(self.capture_source_input(request.baseline, 262_144)?)?;
+        let returned = String::from_utf8(self.capture_source_input(request.returned, 262_144)?)?;
+        let (tokenizer_path, tokenizer_definition) =
+            self.capture_source_input_with_path(request.tokenizer, 1_048_576)?;
+        if serde_json::from_slice::<Value>(&tokenizer_definition)?["schema"].as_u64() == Some(2) {
+            self.require_source_policy_directory_capture_path(
+                tokenizer_path
+                    .parent()
+                    .context("tokenizer definition has no parent")?,
+            )?;
+        }
         if let Some(hashes) = hashes {
             ensure!(
                 airk_core::identity::Sha256Digest::from_bytes(
@@ -804,14 +826,16 @@ impl crate::Kernel {
             );
         }
         let tokenizer = if let Some(hashes) = hashes {
-            CalibrationTokenizer::Shared(crate::remote_tokenization::LocalTokenizer::open_checked(
-                request.tokenizer,
+            CalibrationTokenizer::Shared(crate::remote_tokenization::LocalTokenizer::open_captured(
+                &tokenizer_path,
+                tokenizer_definition,
                 Some(hashes[0]),
             )?)
         } else {
-            CalibrationTokenizer::open(
+            CalibrationTokenizer::open_captured(
                 self.store.shared_model_runtime().is_some(),
-                request.tokenizer,
+                &tokenizer_path,
+                tokenizer_definition,
             )?
         };
         // The explicit inputs are logical JSON results; framing cannot be silently mixed.
@@ -1060,6 +1084,101 @@ impl LocalByteBpe {
 mod tests {
     use super::*;
 
+    #[test]
+    fn scoped_read_recording_honors_enabled_and_disabled_policies() -> Result<()> {
+        use airk_core::{identity::Incarnation, index_catalog::*, scoped_reads::SourceDescriptor};
+        let root = tempfile::tempdir()?;
+        let kernel = crate::Kernel::open(root.path(), None)?;
+        kernel.configure_vectors(false)?;
+        kernel.configure_usage(RecordingMode::AggregatesOnly)?;
+        let project = QueryProjectId::from_identity(Incarnation::from_bytes([1; 16]));
+        let index = IndexId::from_identity(Incarnation::from_bytes([2; 16]));
+        let source = SourceRootId::from_identity(Incarnation::from_bytes([3; 16]));
+        let scoped = kernel.with_selection_reads(crate::scoped_reads::SelectionReadAuthority {
+            schema: 1,
+            backing: airk_core::service::ProjectRegistration::new(
+                kernel.root_id(),
+                kernel.data_root.to_str().unwrap().into(),
+                kernel.collection.clone(),
+            )?
+            .binding,
+            index_id: index,
+            project_ids: vec![project],
+            selection: airk_core::scoped_reads::SelectionScopeRef {
+                owner: airk_core::scoped_reads::SelectionOwnerKind::Window,
+                grant_nonce: airk_core::identity::Incarnation::from_bytes([10; 16]),
+                service_instance: airk_core::identity::Incarnation::from_bytes([11; 16]),
+                scope_identity: airk_core::identity::Sha256Digest::from_bytes([12; 32]),
+                catalog_revision: airk_core::index_catalog::CatalogRevision::try_from(5_u64)
+                    .unwrap(),
+            },
+            atoms: vec![ScopeAtom {
+                source_root_id: source,
+                kind: PathScope::Subtree,
+                path: "public".into(),
+            }]
+            .into_iter()
+            .map(|atom| (project, atom))
+            .collect(),
+            sources: vec![SourceDescriptor {
+                source_root_id: source,
+                original_root: kernel.root_id(),
+            }],
+            membership_revisions: vec![(
+                project,
+                airk_core::index_catalog::CatalogRevision::INITIAL,
+            )],
+            source_revision: airk_core::index_catalog::CatalogRevision::INITIAL,
+            policy_epoch: 0,
+            policy_digest: None,
+        })?;
+        let environment_disabled =
+            std::env::var_os("AIRK_USAGE_MODE").is_some_and(|mode| mode == "disabled");
+        for mode in [RecordingMode::AggregatesOnly, RecordingMode::Disabled] {
+            kernel.configure_usage(mode)?;
+            let expected_enabled = mode != RecordingMode::Disabled && !environment_disabled;
+            assert_eq!(
+                scoped.recording_usage_policy()?.mode,
+                if environment_disabled {
+                    RecordingMode::Disabled
+                } else {
+                    mode
+                }
+            );
+            assert!(
+                scoped
+                    .usage_policy()
+                    .unwrap_err()
+                    .is::<airk_core::scoped_reads::ScopeReadRefused>()
+            );
+            assert!(scoped.usage_report(30).is_err());
+            let before = kernel.usage_report(30)?.report.calls;
+            let span = scoped.usage_span(UsageOperation::ListFiles, ClientFamily::Cli);
+            assert_eq!(span.enabled, expected_enabled);
+            assert_eq!(
+                span.store.is_some(),
+                expected_enabled,
+                "scoped policy refusal must not masquerade as recorder failure"
+            );
+            assert_eq!(span.request_id().is_some(), expected_enabled);
+            let response = scoped.list_files("", 10, 4096)?;
+            let logical = serde_json::to_value(response)?;
+            let bytes = serde_json::to_vec(&logical)?.len();
+            scoped.finish_usage(
+                span,
+                Some(&logical),
+                bytes,
+                false,
+                ResponseRepresentation::LogicalResultJson,
+            );
+            assert_eq!(
+                kernel.usage_report(30)?.report.calls,
+                before + u64::from(expected_enabled)
+            );
+        }
+        Ok(())
+    }
+
     fn strict_span(
         kernel: &crate::Kernel,
         operation: UsageOperation,
@@ -1127,6 +1246,65 @@ mod tests {
     }
 
     #[test]
+    fn source_measurements_are_small_and_refuse_invalid_retained_bytes() -> Result<()> {
+        use airk_store::current::map::MapDomain;
+        let source_text = format!("authenticate {}", "p".repeat(4083));
+        let source_hash = format!("{:x}", Sha256::digest(source_text.as_bytes()));
+        for files in [16, 256] {
+            let root = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
+            let data = tempfile::tempdir()?;
+            for index in 0..files {
+                std::fs::write(
+                    root.path().join(format!("file{index:03}.txt")),
+                    &source_text,
+                )?;
+            }
+            let kernel = crate::Kernel::open(root.path(), Some(data.path().into()))?;
+            kernel.configure_vectors(false)?;
+            kernel.index()?;
+            let read = kernel.current_reader()?;
+            let raw = read
+                .map_get(MapDomain::SourceMeasurement, b"file000.txt")?
+                .context("source measurement missing")?;
+            assert!(raw.len() < 1024);
+            let size: SourceContextSize = serde_json::from_slice(&raw)?;
+            assert_eq!(size.source_hash, source_hash);
+            let generation = read.head().sequence;
+            drop(read);
+
+            let response = kernel.read_file("file000.txt", 1, 1, 16)?;
+            assert_eq!(response.hits[0].text, &source_text[..16]);
+            let value = serde_json::to_value(&response)?;
+            let representation = ResponseRepresentation::LogicalResultJson;
+            let (before, _) = kernel
+                .usage_baseline(&value, Some(generation), representation)
+                .map_err(|reason| {
+                    anyhow::anyhow!("baseline refused original measurement: {reason:?}")
+                })?;
+            assert_eq!(before.unique_sources, 1);
+
+            let db = rusqlite::Connection::open_with_flags(
+                kernel.store.directory().join("index.sqlite3"),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+            )?;
+            assert_eq!(
+                db.execute(
+                    "UPDATE resources SET body=x'00' WHERE key=?1",
+                    ["source-measurement/file000.txt"]
+                )?,
+                1
+            );
+            assert!(matches!(
+                kernel.usage_baseline(&value, Some(generation), representation),
+                Err(airk_core::usage::BaselineUnavailable::MeasurementError)
+            ));
+            let after = kernel.read_file("file000.txt", 1, 1, 16)?;
+            assert_eq!(serde_json::to_value(&after)?, value);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn source_measurements_match_full_json_with_escaping_documents_and_duplicate_citations()
     -> Result<()> {
         let root = tempfile::tempdir()?;
@@ -1154,6 +1332,7 @@ mod tests {
             })
             .collect();
         let baseline = airk_core::SearchResponse {
+            execution: None,
             publication: None,
             semantic_readiness: None,
             discovery_readiness: None,
@@ -1285,7 +1464,9 @@ mod tests {
 
     #[test]
     fn shared_calibration_uses_helper_even_with_local_inference_compiled() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        // The private helper takes an already selected canonical path. macOS
+        // commonly exposes its default temporary directory through /var.
+        let directory = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
         let bytes = serde_json::to_vec(
             &serde_json::json!({"version":"1.0","truncation":null,"padding":null,
             "added_tokens":[],"normalizer":null,"pre_tokenizer":{"type":"Whitespace"},
@@ -1310,7 +1491,10 @@ mod tests {
             Ok(_) => anyhow::bail!("service bypassed absent helper"),
             Err(error) => error,
         };
-        assert!(format!("{error:#}").contains("native adapter not installed"));
+        assert!(
+            format!("{error:#}").contains("native adapter not installed"),
+            "{error:#}"
+        );
         Ok(())
     }
 
@@ -1325,11 +1509,15 @@ mod tests {
         // Rich metadata keeps this regression fixture above the historical 8 MiB limit.
         kernel.configure_index_detail(airk_core::extraction::IndexDetail::Balanced)?;
         kernel.index()?;
-        let metadata_bytes = std::fs::read_dir(kernel.store.directory().join("current-metadata"))?
-            .map(|entry| entry?.metadata().map(|m| m.len()))
-            .collect::<std::io::Result<Vec<_>>>()?
-            .into_iter()
-            .sum::<u64>();
+        // The plain index (3f3baa75a) keeps each file's inventory metadata in
+        // `files.metadata` instead of one `current-metadata` file per source.
+        let metadata_bytes: u64 = rusqlite::Connection::open_with_flags(
+            kernel.store.directory().join("index.sqlite3"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?
+        .query_row("SELECT total(length(metadata)) FROM files", [], |row| {
+            row.get::<_, f64>(0)
+        })? as u64;
         assert!(
             metadata_bytes > 8_388_608,
             "fixture must exceed the former inventory comparison limit"
@@ -1357,7 +1545,6 @@ mod tests {
         )?;
         let kernel = crate::Kernel::open(root.path(), None)?;
         kernel.initialize()?;
-        let mut source_bytes = 0;
         for attempt in 0..3 {
             let writer = (attempt == 2).then(|| kernel.store.lock()).transpose()?;
             let span = strict_span(
@@ -1370,16 +1557,16 @@ mod tests {
                 let error = result.as_ref().unwrap_err();
                 assert_eq!(
                     error
-                        .downcast_ref::<crate::current::RecoveryFailure>()
+                        .downcast_ref::<crate::diagnostics::IndexFailureStage>()
                         .map(|stage| stage.0),
-                    Some("recovery_writer_lock")
+                    Some("writer_admission")
                 );
                 assert!(
                     matches!(
                         error.downcast_ref::<std::fs::TryLockError>(),
                         Some(std::fs::TryLockError::WouldBlock)
                     ),
-                    "recovery must retain the native writer-lock cause"
+                    "writer admission must retain the native lock cause"
                 );
             } else {
                 let report = result.as_ref().unwrap();
@@ -1387,7 +1574,7 @@ mod tests {
                     (report.indexed, report.reused),
                     if attempt == 0 { (1, 0) } else { (0, 1) }
                 );
-                source_bytes += report.source_bytes as u128;
+                assert_eq!(report.source_bytes, 27);
             }
             let logical = result.as_ref().ok().map(serde_json::to_value).transpose()?;
             let bytes = logical
@@ -1410,7 +1597,7 @@ mod tests {
         let work = &report.report.operations[&UsageOperation::Index];
         assert_eq!((work.successful, work.failed, work.empty), (2, 1, 0));
         assert_eq!((work.index_work.indexed, work.index_work.reused), (1, 1));
-        assert_eq!(work.index_work.processed_source_bytes, source_bytes);
+        assert_eq!(work.index_work.processed_source_bytes, 54);
         assert!(report.report.comparisons.is_empty());
         Ok(())
     }

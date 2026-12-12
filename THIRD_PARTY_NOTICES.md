@@ -2,13 +2,24 @@
 
 AIRK includes no vendored source from Munarium, VCP or `temp/`. The [inspiration record](docs/inspiration.md) describes the design inputs.
 
-Runtime/build dependencies are resolved by [Cargo.lock](Cargo.lock). Important direct families include Serde, Clap, Tokio, the official MCP Rust SDK, Tree-sitter/native grammars, Ignore, SHA-2, Tempfile, Quick-XML, Zip, PDF-Extract, CSV, Pulldown-Cmark and Regex. The exact catalog uses Rusqlite with bundled SQLite, pinned as described below; SCIP 0.10.0 and Protobuf 3.7.2 provide official format bindings, and URL normalizes project file URIs. Lexical retrieval uses FTS5 in the same bundled SQLite engine. Vector retrieval uses Microsoft's MIT-licensed DiskANN 0.59.0; AIRK supplies its own portable disk provider. Tantivy and dependencies used exclusively by its adapter are removed from the 1.3.0 dependency graph. Each dependency retains its own license terms. No external code-graph engine is bundled. AIRK 1.6.0 redistributes two INT8 exports of the sentence-transformers/all-MiniLM-L6-v2 ONNX weights and tokenizer at revision `10dbd2f06a8baf40ad285b037edda610c1b9a57c`, under the model publisher's Apache-2.0 declaration. The pinned catalog records asset digests and source provenance. The model license is retained in [third_party/models/minilm-LICENSE.txt](third_party/models/minilm-LICENSE.txt), embedded in the helper and included with catalog provenance in generated distribution notices. Custom models require their own recorded license and digest.
+AIRK uses three Candle 0.11.1 crates from Hugging Face, `candle-core`, `candle-nn` and `candle-transformers`. Each offers MIT or Apache License 2.0. AIRK distributes them under Apache License 2.0. The same upstream Apache license text covers all three crates. The `safetensors` 0.8.0 crate uses Apache License 2.0. [Dependency and license review](supply-chain/reviews/candle-cpu-2026-12-10.md)
+
+Both embedded checkpoints use Apache License 2.0.
+
+- Sentence Transformers published `all-MiniLM-L6-v2` at revision `10dbd2f06a8baf40ad285b037edda610c1b9a57c`. [Publisher checkpoint](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/10dbd2f06a8baf40ad285b037edda610c1b9a57c) · [MiniLM catalog](crates/airk-retrieval/src/model_catalog.json)
+- Alibaba-NLP published `gte-reranker-modernbert-base` at revision `f7481e6055501a30fb19d090657df9ec1f79ab2c`. [Publisher checkpoint](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base/tree/f7481e6055501a30fb19d090657df9ec1f79ab2c) · [gte catalog](scripts/workbench-scoring/gte-catalog.json)
+
+AIRK verifies the publisher files and reproducibly converts their FP32 learned weights to FP16 safetensors. The service verifies the converted weights against the catalog digests and widens them to FP32 when loading each model on CPU.
+
+Native packages and the extension carry the model licenses and catalog records under `notices/all-MiniLM-L6-v2/` and `notices/gte-reranker-modernbert-base/`. The gte notice credits the publisher and the ModernBERT authors.
 
 Rusqlite and libsqlite3-sys use upstream commit [`2a71e35d94b2a02f7dd4a0c4cfd59c339370e747`](https://github.com/rusqlite/rusqlite/commit/2a71e35d94b2a02f7dd4a0c4cfd59c339370e747), whose package versions are 0.40.1 and 0.38.1, with SQLite 3.53.3. The registry 0.40.2/0.38.2 pair bundles SQLite 3.53.2 and lacks the [extended-local-path Windows WAL locking fix](https://github.com/sqlite/sqlite/commit/2429af2e0ce2e4c643786f8d2533f79d974e3270). This exact source pin retains upstream MIT license texts and SQLite's public-domain notice; no upstream source is copied into AIRK. Replace the pin only with a bundle containing that fix and rerun the canonical long-path concurrency regression.
 
 **Registry review, 2026-10-21 ([issue #32](https://github.com/iokaio/airk/issues/32)):** crates.io still lists 0.40.2 and 0.38.2 as the latest stable releases. The published `libsqlite3-sys` archive's SHA-256 is `f1d20bef17f513b9b3004532233187769cd072d790971f4e4da0e346eb6401e8`; its bundled source identifies SQLite 3.53.2. A registry-only replacement containing the required fix is therefore unavailable at this review date. The Git source remains pinned in both the manifest and lockfile pending a suitable published release; this finding is not recorded as fixed in 1.2.5.
 
-Native filesystem events use Notify 8.2.0 (`CC0-1.0`) with Notify-Types 2.1.0 (`MIT OR Apache-2.0`), Linux Inotify 0.11.5 (`ISC`) and macOS FSEvent-Sys 4.1.0 (`MIT`) where applicable. Local ONNX inference uses the `ort` 2.0.0-rc.10 Rust adapter (`MIT OR Apache-2.0`) and Microsoft ONNX Runtime 1.22.1 CPU libraries (MIT). The runtime archive and every redistributed library/notice are pinned in `ort_runtime_catalog.json`; its original LICENSE and ThirdPartyNotices travel beside the helper. Hugging Face Tokenizers 0.23.2 (`Apache-2.0`) supplies local tokenizer processing. Their transitive dependency notices remain in the generated inventory, including native code notices shipped by tokenizer packages. Optional externally installed language servers, compiler providers and OCR executables are not bundled by these Rust dependencies and require their own distribution/license review if a distributor adds them.
+Native filesystem events use Notify 8.2.0 (`CC0-1.0`) with Notify-Types 2.1.0 (`MIT OR Apache-2.0`), Linux Inotify 0.11.5 (`ISC`) and macOS FSEvent-Sys 4.1.0 (`MIT`) where applicable. AIRK uses Candle under Apache License 2.0 and Hugging Face Tokenizers 0.23.2 under Apache License 2.0. The release inventory includes the notices for the resolved dependencies.
+
+The 1.9.0 advisory repair updates the locked Serde, URL and MCP SDK dependencies. The SDK now uses Jiff 1.1.1 for timestamp formatting. Its archives provide MIT terms, and the SDK and its Unicode category dependency provide Apache-2.0 terms. The release inventory takes those texts from the locked archives. [Dependency source and notice review](supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md)
 
 [scripts/license-notices.py](scripts/license-notices.py) produces a locked dependency inventory with package/version/license/source and copies dependency license/notice files into a release bundle. The Docker build includes that bundle alongside AIRK's LICENSE and NOTICE. Native release packages must do the same. This Markdown page is an overview, not a substitute for third-party license text.
 
@@ -19,6 +30,8 @@ Composite extraction adds Cortexkit-Tree-Sitter-SCSS 1.0.1 and Tree-Sitter-Razor
 The bundle also includes `bom.cdx.json`, a CycloneDX 1.6 SBOM of Cargo's resolved graph, including workspace, development, build and conditional-platform packages. It records package URLs, declared license expressions and dependency edges. It is not an inventory derived from a linked executable, an attestation, a vulnerability scan or a complete container/base-OS inventory.
 
 Some registry packages omit standalone license texts. Pinned upstream texts and their exact URLs/digests are recorded under [third_party/licenses](third_party/licenses). The refresh script retrieves only legal records, not implementation source. The r-efi records include its pinned AUTHORS files, which contain MIT permission and copyright notices. The rsqlite-vfs text comes from its VCS-pinned parent workspace. WinAPI 0.4.0 target texts come from publication commit `9497609ef44cc9bcd16cd2411c0ee6ccaf5483aa`; all 1,389 i686 and 1,418 x86_64 distributed payload files match that commit's Git blob hashes, with package/version manifests matching too.
+
+The Rust Sigstore verifier dependencies at 0.17.0 carry the pinned upstream workspace Apache-2.0 text. RustCrypto CMS 0.2.3 is offered under Apache-2.0 or MIT. AIRK includes the Apache-2.0 text linked by its pinned publisher README. The published archive checksums, revisions, declarations and notice hashes are recorded in [sources.json](third_party/licenses/sources.json).
 
 Where upstream supplies no separate text, the bundle preserves the publisher's package license/author declaration. Each such package also needs a dated maintainer release disposition for its exact version and pinned revision. Sealed runtime payloads run `license-notices.py --release`, which fails for any package without a matching disposition, so a changed dependency is reviewed again rather than inheriting an older approval.
 
@@ -32,7 +45,9 @@ The extension ships Microsoft’s MIT-licensed [jsonc-parser 3.3.1](https://gith
 
 The AIRK Explorer webview bundle `out/explorerWebview.js` includes [Preact](https://github.com/preactjs/preact) 10.29.8 (MIT, Copyright (c) 2015-present Jason Miller). The build places Preact's complete license text in that bundle's leading comment, and packaging refuses a bundle whose notice does not name the pinned version.
 
-The VSIX also embeds the native helper's Rust dependency notice bundle and AIRK legal files.
+The explicit service bootstrap bundles Apache-2.0 [Sigstore JavaScript](https://github.com/sigstore/sigstore-js) verification packages `@sigstore/verify` 3.1.1, `@sigstore/bundle` 4.0.0, `@sigstore/core` 3.2.1 and `@sigstore/protobuf-specs` 0.5.0, plus MIT-licensed [SnappyJS](https://github.com/zhipeng-jia/snappyjs) 0.7.0 (Copyright (c) 2016 Zhipeng Jia). Their complete license texts and original source notices are retained in the sealed `out/airkctl/bootstrap/provenance.js` bundle. It includes public Sigstore certificate/key material exported with TUF verification; it downloads no runtime trust root and includes no native addon or end-user developer tool.
+
+The universal VSIX includes AIRK's license, publisher notices for both models and their provenance. The native service contains the weights.
 
 Review the generated inventory for missing/custom licenses and distribution obligations before publishing. Regenerate it when dependencies change. Compiler/system libraries and base-image packages are separate distribution inputs requiring an SBOM/license review at release qualification.
 
@@ -64,3 +79,5 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The explicit native Arbiter asset downloader uses Rustls' Mozilla root bundle through webpki-roots 1.0.9 (CDLA-Permissive-2.0). Its exact Cargo.lock identity and dependency license text are included in native dependency notices; model downloads do not invoke a browser, Python, curl or another executable.

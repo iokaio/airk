@@ -3,7 +3,7 @@
 use crate::{
     identity::{Incarnation, RevisionToken, Sha256Digest, framed_digest},
     readiness::{DiscoveryState, SemanticState},
-    service::{ProjectBinding, WorkerIdentity},
+    service_records::{ProjectBinding, WorkerIdentity},
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,7 @@ pub enum SourceState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InspectionFailure {
+    VectorEngineReindexRequired,
     IndexObservationFailed,
     IndexRequiresRecovery,
     SettingsObservationFailed,
@@ -86,9 +87,15 @@ pub struct InspectionSnapshot {
     pub vectors_enabled: Option<bool>,
     #[serde(default)]
     pub index_detail: Option<crate::extraction::IndexDetail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configured_retained_profile: Option<crate::retention::RetainedProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_retained_profile: Option<crate::retention::RetainedProfile>,
     pub semantic: Option<SemanticSummary>,
     pub discovery: Option<DiscoverySummary>,
     pub failure: Option<InspectionFailure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector_engine_error: Option<crate::readiness::VectorEngineReindexRequired>,
     #[serde(default)]
     pub storage: Option<StorageSummary>,
 }
@@ -99,6 +106,19 @@ impl InspectionSnapshot {
                 .is_none_or(|token| token.incarnation == self.incarnation),
             "inspection publication differs from incarnation"
         );
+        ensure!(
+            self.vector_engine_error.is_some()
+                == (self.failure == Some(InspectionFailure::VectorEngineReindexRequired)),
+            "inspection refusal differs from reported failure"
+        );
+        if let Some(error) = &self.vector_engine_error {
+            error.validate()?;
+            ensure!(
+                self.index_state == IndexState::Unavailable
+                    && self.publication == Some(error.indexed_revision),
+                "inspection refusal differs from publication"
+            );
+        }
         ensure!(
             match self.index_state {
                 IndexState::Empty =>

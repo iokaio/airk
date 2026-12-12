@@ -1,31 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Qualifies real DiskANN algorithms across the authenticated store/journal boundary.
 use airk_core::{
-    Artifact, DocumentLocation, SearchQuery,
-    graph_storage::{GraphHead, GraphRecordReader, GraphScope, PreparedGraphDelta},
+    SearchQuery,
+    graph_storage::{GraphHead, GraphScope, PreparedGraphDelta},
     identity::{Incarnation, Sha256Digest, framed_digest},
 };
-use airk_retrieval::vector::mutable::{self, MutableDiskIndex, SearchLimits};
+use airk_retrieval::vector::mutable::{self, MutableDiskIndex};
 use airk_store::{
     FileStore,
     current::lexical::LexicalManifest,
     current::{
-        ArtifactChange, CapturedInput, CurrentHead, CurrentScope, PendingTransaction,
+        CurrentHead, CurrentScope, PendingTransaction,
         graph::{GraphOverlay, GraphOverlayLimits, SealedGraph},
     },
     quota::{Quota, Reservation},
 };
-use anyhow::{Context, Result, ensure};
-use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, sync::Arc, time::Instant};
+use anyhow::{Context, Result};
+use std::{sync::Arc, time::Instant};
 
 const DIMENSIONS: usize = 8;
 const CAPACITY: u64 = 16 * 1024 * 1024;
 
 #[path = "current_foundation/update.rs"]
 mod current_update;
-#[path = "current_foundation/grants.rs"]
-mod grants;
 
 fn pipeline() -> Sha256Digest {
     framed_digest(b"current-foundation-original-fixture/1", &[])
@@ -49,21 +46,6 @@ fn vector(id: u32) -> Vec<f32> {
     }
     vector
 }
-fn neighbors(query: &[f32], ids: impl Iterator<Item = u32>) -> Vec<u32> {
-    let mut distances: Vec<_> = ids
-        .map(|id| {
-            let distance = query
-                .iter()
-                .zip(vector(id))
-                .map(|(a, b)| (a - b) * (a - b))
-                .sum::<f32>();
-            (id, distance)
-        })
-        .collect();
-    distances.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-    distances.into_iter().map(|(id, _)| id).collect()
-}
-
 struct Fixture {
     _directory: tempfile::TempDir,
     quota: Quota,
@@ -173,486 +155,32 @@ impl Fixture {
     }
 }
 
-fn retained_lexical_artifact(
-    fixture: &Fixture,
-    path: &str,
-    text: &str,
-) -> Result<(Artifact, CapturedInput)> {
-    use airk_core::extraction::{ExtractionPayload, ExtractionProfile, LocalChunk, LocalSpan};
-    let profile = ExtractionProfile {
-        contract_version: 1,
-        adapter_id: "text".into(),
-        adapter_version: "current-kernel-test/1".into(),
-        language: "text".into(),
-        dialect: None,
-        grammar_identity: None,
-        mapping_version: 1,
-        chunk_version: 3,
-        options: std::collections::BTreeMap::from([("index_detail".into(), "balanced".into())]),
-        configuration_inputs: Default::default(),
-    };
-    let payload = ExtractionPayload {
-        semantic_projection: airk_core::extraction::SemanticProjection {
-            version: 1,
-            boundaries: vec![airk_core::extraction::SemanticBoundary {
-                region: None,
-                span: LocalSpan {
-                    start: 0,
-                    end: text.len(),
-                },
-                group: 0,
-                context: None,
-                split_context: None,
-            }],
-        },
-        continuity_coverage: Default::default(),
-        contract_version: 1,
-        extraction_method: "utf8".into(),
-        parse_status: "plain".into(),
-        provenance: vec![],
-        text: text.into(),
-        facts: vec![],
-        syntax_identities: vec![],
-        chunks: vec![LocalChunk {
-            span: LocalSpan {
-                start: 0,
-                end: text.len(),
-            },
-            start_line: 1,
-            end_line: 1,
-            location: DocumentLocation::Lines { start: 1, end: 1 },
-            region: None,
-        }],
-        regions: vec![],
-        relationships: vec![],
-        continuity: vec![],
-        diagnostics: vec![],
-        partial: false,
-    };
-    let artifact = airk_core::binding::bind_payload(
-        &payload,
-        &profile,
-        airk_core::binding::ArtifactBinding {
-            path,
-            source_hash: Sha256Digest::from_bytes(Sha256::digest(text.as_bytes()).into()),
-            source_bytes: text.len(),
-        },
-    )?;
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 1024 * 1024)?;
-    let compact = fixture.store.retain_payload_with_budget(
-        &artifact,
-        &payload,
-        &profile,
-        Some(text.as_bytes()),
-        Some(&reservation),
-    )?;
-    Ok((artifact, CapturedInput::new(compact)))
-}
-
 fn unlinked_tempdir() -> Result<tempfile::TempDir> {
     // Model guards require real ancestors; macOS exposes temporary paths through /var.
     Ok(tempfile::Builder::new().tempdir_in(std::env::temp_dir().canonicalize()?)?)
 }
 
 #[test]
-fn current_store_commits_verified_fts_with_graph_in_one_head() -> Result<()> {
+fn current_reader_refuses_the_legacy_graph_store_without_modifying_it() -> Result<()> {
     let fixture = Fixture::new()?;
-    let before = fixture.store.current_read(&fixture.scope)?;
-    let old_head = before.head().clone();
-    let old_bytes = before.lexical_manifest()?;
-    before.verify_lexical()?;
-    drop(before);
-    let (artifact, compact) =
-        retained_lexical_artifact(&fixture, "docs/a.md", "new searchable evidence")?;
-    let (_reservation, head, overlay) = fixture.candidate()?;
-    assert_eq!(head, old_head);
-    let mut graph = MutableDiskIndex::create(overlay.clone(), DIMENSIONS, pipeline())?;
-    assert_eq!(graph.insert(key(1), &vector(1))?, 1);
-    drop(graph);
-    let sealed = Fixture::seal(overlay)?;
-    let mut target = head.clone();
-    target.sequence += 1;
-    target.graph_head = sealed.descriptor().target.clone();
-    let lock = fixture.store.lock()?;
-    let mut current =
-        fixture
+    let legacy = fixture.store.directory().join("current.sqlite3");
+    let owner = fixture.store.directory().join("current-owner.json");
+    let original_db = std::fs::read(&legacy)?;
+    let original_owner = std::fs::read(&owner)?;
+    let quota = fixture.quota.status()?.reserved_bytes;
+
+    for _ in 0..2 {
+        let error = fixture
             .store
-            .current_write(&lock, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let (pending, _) = current.prepare_artifacts_with_fts(
-        &head.token()?,
-        target,
-        &sealed,
-        airk_store::current::ArtifactVectorChanges {
-            artifacts: &[ArtifactChange::Upsert(Box::new(compact))],
-            vector_inputs: None,
-            occurrences: &[],
-            configuration: None,
-        },
-        None,
-        &[],
-        &[],
-    )?;
-    drop(current);
-    drop(lock);
-    assert_eq!(
-        fixture
-            .store
-            .current_read(&fixture.scope)?
-            .lexical_manifest()?,
-        old_bytes
-    );
-    let recovered =
-        airk_kernel::current::recover_current(&fixture.store, &fixture.quota, &fixture.scope)?;
-    assert_eq!(
-        recovered.action,
-        airk_kernel::current::CurrentRecoveryAction::Applied
-    );
-    assert_eq!(recovered.token, pending.target.token()?);
-    assert_eq!(
-        airk_kernel::current::recover_current(&fixture.store, &fixture.quota, &fixture.scope)?
-            .action,
-        airk_kernel::current::CurrentRecoveryAction::AlreadyReady
-    );
-
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.head(), &pending.target);
-    assert_eq!(read.read(1)?.embedding_key, Some(key(1)));
-    read.verify_lexical()?;
-    assert_ne!(read.lexical_manifest()?, old_bytes);
-    let lexical = airk_kernel::current::open_selected_lexical(&fixture.store, &read)?;
-    let candidates = lexical.search(&SearchQuery {
-        text: "searchable evidence".into(),
-        path_prefix: Some("docs/".into()),
-        limit: 2,
-        max_bytes: 1024,
-    })?;
-    assert_eq!(candidates.values.len(), 1);
-    assert_eq!(
-        candidates.values[0].citation.content_hash,
-        artifact.content_hash
-    );
-    assert!(!candidates.incomplete);
-    let mut old_component = candidates.clone();
-    old_component.manifest_digest = old_head.lexical_commit;
-    assert!(
-        airk_kernel::current::materialize_lexical(
-            &fixture.store,
-            &read,
-            &SearchQuery {
-                text: "searchable evidence".into(),
-                path_prefix: Some("docs/".into()),
-                limit: 2,
-                max_bytes: 1024,
-            },
-            old_component,
-        )
-        .is_err()
-    );
-    let mut changed_payload = candidates.clone();
-    changed_payload.values[0].citation.start_line += 1;
-    assert!(
-        airk_kernel::current::materialize_lexical(
-            &fixture.store,
-            &read,
-            &SearchQuery {
-                text: "searchable evidence".into(),
-                path_prefix: Some("docs/".into()),
-                limit: 2,
-                max_bytes: 1024,
-            },
-            changed_payload,
-        )
-        .is_err()
-    );
-    let evidence = airk_kernel::current::materialize_lexical(
-        &fixture.store,
-        &read,
-        &SearchQuery {
-            text: "searchable evidence".into(),
-            path_prefix: Some("docs/".into()),
-            limit: 2,
-            max_bytes: 1024,
-        },
-        candidates,
-    )?;
-    assert_eq!(evidence.token, read.token()?);
-    assert_eq!(evidence.hits.len(), 1);
-    assert_eq!(evidence.hits[0].text, "new searchable evidence");
-    assert!(!evidence.truncated);
-    let short = airk_kernel::current::materialize_lexical(
-        &fixture.store,
-        &read,
-        &SearchQuery {
-            text: "searchable evidence".into(),
-            path_prefix: Some("docs/".into()),
-            limit: 2,
-            max_bytes: 3,
-        },
-        lexical.search(&SearchQuery {
-            text: "searchable evidence".into(),
-            path_prefix: Some("docs/".into()),
-            limit: 2,
-            max_bytes: 3,
-        })?,
-    )?;
-    assert_eq!(short.hits[0].text, "new");
-    assert!(short.truncated && short.hits[0].truncated);
-    drop(read);
-    assert!(!fixture.store.directory().join("lexical-0").exists());
-    assert!(!fixture.store.directory().join("lexical-1").exists());
-    let connection = rusqlite::Connection::open(fixture.store.directory().join("current.sqlite3"))?;
-    connection.execute("UPDATE current_fts_data SET block=zeroblob(length(block)) WHERE id=(SELECT max(id) FROM current_fts_data)", [])?;
-    drop(connection);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert!(
-        read.lexical_search(&SearchQuery {
-            text: "absent".into(),
-            path_prefix: None,
-            limit: 2,
-            max_bytes: 1024
-        })
-        .is_err(),
-        "corruption cannot become an empty answer"
-    );
-    Ok(())
-}
-
-#[test]
-fn restart_verifies_captured_fts_before_replay_or_prepared_abort() -> Result<()> {
-    for (applying, remove_target) in [(false, true), (true, false), (true, true)] {
-        let fixture = Fixture::new()?;
-        let read = fixture.store.current_read(&fixture.scope)?;
-        let head = read.head().clone();
-        let base_bytes = read.lexical_manifest()?;
-        read.verify_lexical()?;
-        drop(read);
-        let (_, captured) =
-            retained_lexical_artifact(&fixture, "docs/next.md", "captured replacement")?;
-        let (_reservation, candidate_head, overlay) = fixture.candidate()?;
-        assert_eq!(candidate_head, head);
-        let sealed = Fixture::seal(overlay)?;
-        let mut target = head.clone();
-        target.sequence += 1;
-        target.graph_head = sealed.descriptor().target.clone();
-        let lock = fixture.store.lock()?;
-        let mut current =
-            fixture
-                .store
-                .current_write(&lock, &fixture.quota, &fixture.scope, CAPACITY)?;
-        let (pending, _) = current.prepare_artifacts_with_fts(
-            &head.token()?,
-            target,
-            &sealed,
-            airk_store::current::ArtifactVectorChanges {
-                artifacts: &[ArtifactChange::Upsert(Box::new(captured))],
-                vector_inputs: None,
-                occurrences: &[],
-                configuration: None,
-            },
-            None,
-            &[],
-            &[],
-        )?;
-        let replacement_bytes = current.pending_lexical_manifest(&pending)?.unwrap();
-        if applying {
-            current.mark_applying(&pending)?;
-        }
-        drop(current);
-        drop(lock);
-        if remove_target {
-            let connection =
-                rusqlite::Connection::open(fixture.store.directory().join("current.sqlite3"))?;
-            connection.execute("DELETE FROM current_pending_fts", [])?;
-        }
-        let recovered =
-            airk_kernel::current::recover_current(&fixture.store, &fixture.quota, &fixture.scope);
-        match (applying, remove_target) {
-            (false, true) => {
-                let result = recovered?;
-                assert_eq!(
-                    result.action,
-                    airk_kernel::current::CurrentRecoveryAction::AbortedPrepared
-                );
-                assert!(result.aborted_reason.is_some());
-                assert_eq!(result.token, head.token()?);
-                assert_eq!(
-                    fixture
-                        .store
-                        .current_read(&fixture.scope)?
-                        .lexical_manifest()?,
-                    base_bytes
-                );
-            }
-            (true, false) => {
-                let result = recovered?;
-                assert_eq!(
-                    result.action,
-                    airk_kernel::current::CurrentRecoveryAction::Applied
-                );
-                assert_eq!(result.token, pending.target.token()?);
-                assert_eq!(
-                    fixture
-                        .store
-                        .current_read(&fixture.scope)?
-                        .lexical_manifest()?,
-                    replacement_bytes
-                );
-            }
-            (true, true) => {
-                assert!(recovered.is_err());
-                assert!(fixture.store.current_read(&fixture.scope).is_err());
-            }
-            _ => unreachable!(),
-        }
+            .current_read(&fixture.scope)
+            .err()
+            .context("the old DiskANN store was exposed as a current snapshot")?;
+        assert!(error.is::<airk_store::index::IncompatibleIndex>());
+        assert!(!fixture.store.plain_index_present()?);
+        assert_eq!(std::fs::read(&legacy)?, original_db);
+        assert_eq!(std::fs::read(&owner)?, original_owner);
+        assert_eq!(fixture.quota.status()?.reserved_bytes, quota);
     }
-    Ok(())
-}
-
-#[test]
-fn real_diskann_reopens_appends_and_changes_one_record_without_copying_the_graph() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let first = fixture.populate(96)?;
-    assert_eq!(first.lexical_sequence, 0);
-    let (_reservation, head, overlay) = fixture.candidate()?;
-    assert_eq!(head, first);
-    let mut graph = MutableDiskIndex::open_overlay(overlay.clone(), DIMENSIONS, pipeline())?;
-    for id in 97..=106 {
-        assert_eq!(graph.insert(key(id), &vector(id))?, id);
-    }
-    drop(graph);
-    let sealed = Fixture::seal(overlay)?;
-    let second = fixture.publish(&head, &sealed)?;
-    assert_eq!(second.lexical_sequence, 0);
-    drop(sealed);
-    drop(_reservation);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert!(read.require_token(&first.token()?).is_err());
-    for id in 1..=106 {
-        assert_eq!(read.read(id)?.embedding_key, Some(key(id)));
-    }
-    let graph = MutableDiskIndex::open(read.clone(), DIMENSIONS, pipeline())?;
-    for id in [3, 27, 74] {
-        let query = vector(id);
-        let wanted: BTreeSet<_> = neighbors(&query, 1..=106).into_iter().take(10).collect();
-        let found = graph.search(&query, 10)?;
-        assert!(!found.partial);
-        assert!(
-            found
-                .hits
-                .iter()
-                .filter(|(id, _)| wanted.contains(id))
-                .count()
-                >= 9
-        );
-    }
-    let partial = graph.search_with_limits(
-        &vector(3),
-        10,
-        SearchLimits {
-            record_reads: 3,
-            candidates: 64,
-        },
-    )?;
-    assert!(partial.partial && partial.record_reads <= 3);
-    drop(graph);
-    drop(read);
-
-    let (_reservation, head, overlay) = fixture.candidate()?;
-    assert_eq!(head, second);
-    let mut graph = MutableDiskIndex::open_overlay(overlay.clone(), DIMENSIONS, pipeline())?;
-    graph.set_live(3, key(3), false)?;
-    drop(graph);
-    let sealed = Fixture::seal(overlay)?;
-    assert_eq!(sealed.descriptor().record_count, 1);
-    assert_eq!(sealed.descriptor().node_count, 33);
-    assert_eq!(sealed.descriptor().target.allocated_count, 107);
-    assert_eq!(sealed.descriptor().target.live_nodes, 105);
-    fixture.publish(&head, &sealed)?;
-    let read = fixture.store.current_read(&fixture.scope)?;
-    let graph = MutableDiskIndex::open(read, DIMENSIONS, pipeline())?;
-    assert!(
-        graph
-            .search(&vector(3), 10)?
-            .hits
-            .iter()
-            .all(|(id, _)| *id != 3)
-    );
-    Ok(())
-}
-
-#[test]
-fn captured_diskann_afterimages_recover_after_private_state_is_gone() -> Result<()> {
-    let fixture = Fixture::new()?;
-    fixture.populate(96)?;
-    let (reservation, head, overlay) = fixture.candidate()?;
-    let mut graph = MutableDiskIndex::open_overlay(overlay.clone(), DIMENSIONS, pipeline())?;
-    for id in 97..=106 {
-        assert_eq!(graph.insert(key(id), &vector(id))?, id);
-    }
-    let query = vector(3);
-    let dead: BTreeSet<_> = neighbors(&query, 1..=106).into_iter().take(80).collect();
-    for &id in &dead {
-        graph.set_live(id, key(id), false)?;
-    }
-    drop(graph);
-    let sealed = Fixture::seal(overlay)?;
-    let expected_graph = sealed.descriptor().target.clone();
-    let pending = fixture.prepare(&head, &sealed)?;
-    drop(sealed);
-    drop(reservation);
-    assert_eq!(fixture.store.current_read(&fixture.scope)?.head(), &head);
-    {
-        let lock = fixture.store.lock()?;
-        let mut current =
-            fixture
-                .store
-                .current_write(&lock, &fixture.quota, &fixture.scope, CAPACITY)?;
-        current.mark_applying(&pending)?;
-    }
-    assert!(fixture.store.current_read(&fixture.scope).is_err());
-    // Reopen with no private candidate or DiskANN writer. Recovery copies exactly
-    // the captured afterimages; a second attempt cannot allocate duplicate IDs.
-    {
-        let lock = fixture.store.lock()?;
-        let mut current =
-            fixture
-                .store
-                .current_write(&lock, &fixture.quota, &fixture.scope, CAPACITY)?;
-        let recovered = current.pending()?.context("lost prepared graph")?;
-        assert_eq!(recovered, pending);
-        current.mark_applying(&recovered)?;
-        current.commit(&recovered, recovered.target.lexical_commit)?;
-        assert!(current.pending()?.is_none());
-        assert!(
-            current
-                .commit(&recovered, recovered.target.lexical_commit)
-                .is_err()
-        );
-    }
-    assert_eq!(fixture.quota.status()?.reserved_bytes, 0);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.head().graph_head, expected_graph);
-    let graph = MutableDiskIndex::open(read.clone(), DIMENSIONS, pipeline())?;
-    let found = graph.search(&query, 10)?;
-    ensure!(
-        !found.partial && found.hits.len() == 10 && found.passes > 1,
-        "live refill failed: {found:?}"
-    );
-    assert!(found.hits.iter().all(|(id, _)| !dead.contains(id)));
-    drop(graph);
-    drop(read);
-
-    let (_reservation, head, overlay) = fixture.candidate()?;
-    let mut graph = MutableDiskIndex::open_overlay(overlay.clone(), DIMENSIONS, pipeline())?;
-    graph.set_live(3, key(3), true)?;
-    drop(graph);
-    fixture.publish(&head, &Fixture::seal(overlay)?)?;
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.counts()?.allocated_count, 107);
-    let graph = MutableDiskIndex::open(read, DIMENSIONS, pipeline())?;
-    assert_eq!(graph.search(&query, 1)?.hits[0].0, 3);
     Ok(())
 }
 

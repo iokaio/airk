@@ -2,7 +2,7 @@
 //! Immutable collection-local model assets. Mutations require the collection writer.
 use airk_core::{
     identity::Sha256Digest,
-    model_objects::{ModelObjectRef, ModelObjectSet},
+    model_objects::{ModelAssetSource, ModelObjectRef, ModelObjectSet},
 };
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
@@ -69,6 +69,37 @@ impl ModelObjects {
             verify_file(&self.path(reference.sha256)?, reference)?;
         }
         Ok(references)
+    }
+
+    /// Authenticate the retained manifest without opening the retired weight object.
+    pub(crate) fn verify_previous_manifest(
+        &self,
+        set: &airk_core::model_objects::PreviousModelSet,
+    ) -> Result<()> {
+        let path = self.path(set.manifest.sha256)?;
+        let mut bytes = Vec::new();
+        File::open(path)?
+            .take(set.manifest.bytes + 1)
+            .read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() as u64 == set.manifest.bytes
+                && Sha256Digest::from_bytes(Sha256::digest(&bytes).into()) == set.manifest.sha256,
+            "predecessor model manifest failed verification"
+        );
+        #[derive(serde::Deserialize)]
+        struct Hashes {
+            model_sha256: Sha256Digest,
+            tokenizer_sha256: Sha256Digest,
+            license_sha256: Sha256Digest,
+        }
+        let manifest: Hashes = serde_json::from_slice(&bytes)?;
+        ensure!(
+            manifest.model_sha256 == set.weights.sha256
+                && manifest.tokenizer_sha256 == set.tokenizer.sha256
+                && manifest.license_sha256 == set.license.sha256,
+            "predecessor manifest differs from the model reference"
+        );
+        Ok(())
     }
 
     /// Copies fixed user-provisioned assets only; never resolves paths from model
@@ -189,7 +220,23 @@ pub fn install_input_model(
     quota: &crate::quota::Quota,
     collection: &str,
 ) -> Result<()> {
-    install_input_model_inner(source, set, quota, collection, false).map(|_| ())
+    install_input_model_inner(InputModel::Directory(source), set, quota, collection, false)
+        .map(|_| ())
+}
+
+/// Install from the owning adapter's protected, bounded asset captures.
+pub fn install_input_model_assets(
+    source: &dyn ModelAssetSource,
+    set: &ModelObjectSet,
+    quota: &crate::quota::Quota,
+    collection: &str,
+) -> Result<()> {
+    install_input_model_inner(InputModel::Assets(source), set, quota, collection, false).map(|_| ())
+}
+
+enum InputModel<'a> {
+    Directory(&'a Path),
+    Assets(&'a dyn ModelAssetSource),
 }
 
 /// Idempotent default setup. The caller validates preserved custom inputs.
@@ -199,18 +246,20 @@ pub fn install_input_model_if_missing(
     quota: &crate::quota::Quota,
     collection: &str,
 ) -> Result<bool> {
-    install_input_model_inner(source, set, quota, collection, true)
+    install_input_model_inner(InputModel::Directory(source), set, quota, collection, true)
 }
 
 fn install_input_model_inner(
-    source: &Path,
+    source: InputModel<'_>,
     set: &ModelObjectSet,
     quota: &crate::quota::Quota,
     collection: &str,
     preserve_existing: bool,
 ) -> Result<bool> {
     set.validate()?;
-    directory_ancestors(source, false)?;
+    if let InputModel::Directory(directory) = &source {
+        directory_ancestors(directory, false)?;
+    }
     let parent = quota.root().join("models");
     directory_ancestors(&parent, true)?;
     let bytes = set.assets.values().map(|reference| reference.bytes).sum();
@@ -256,15 +305,23 @@ fn install_input_model_inner(
     let reservation = quota.reserve(collection, bytes)?;
     let staging = tempfile::tempdir_in(reservation.staging_directory()?)?;
     for (name, reference) in &set.assets {
-        let input_path = source.join(name.filename());
-        verify_file(&input_path, reference)?;
+        let input: Box<dyn Read> = match &source {
+            InputModel::Directory(directory) => {
+                let input_path = directory.join(name.filename());
+                verify_file(&input_path, reference)?;
+                Box::new(File::open(input_path)?)
+            }
+            InputModel::Assets(source) => Box::new(std::io::Cursor::new(
+                source.read_asset(*name, reference.bytes)?,
+            )),
+        };
         reservation.charge(reference.bytes)?;
         let target = staging.path().join(name.filename());
         let mut output = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&target)?;
-        let mut input = File::open(input_path)?.take(reference.bytes);
+        let mut input = input.take(reference.bytes);
         ensure!(
             std::io::copy(&mut input, &mut output)? == reference.bytes,
             "model input shortened during install"
@@ -367,6 +424,7 @@ mod tests {
         }
         Ok(ModelObjectSet {
             version: 1,
+            engine_id: String::new(),
             shared: None,
             pipeline_digest: Sha256Digest::from_bytes([1; 32]),
             legacy_identity: Sha256Digest::from_bytes([2; 32]).to_string(),

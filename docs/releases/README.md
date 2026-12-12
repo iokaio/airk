@@ -1,8 +1,55 @@
 # Release records
 
+The Workbench installer release notes cover multi-index record transfer and the one-way private archive upgrade. [Workbench installer release notes](workbench-v2-installer.md)
+
+**Current source version: 1.9.0.** See its release notes for publication status and the installed gate.
+
+- [1.9.0 release notes](release-1.9.0.md): Workbench and its four role flows, per-turn AIRK tools, five agent CLIs, appearance switching, multi-index Records, offline CPU scoring with the embedded gte model and the registry upgrade to WAL. The notes preserve the earlier candidate record under Development history.
+- [1.8.219 Workbench source candidate](release-1.8.219.md) fixes implicit CLI scope and Windows reinstall after uninstall.
+- [1.8.218 Workbench source candidate](release-1.8.218.md) covers Windows predecessor reset, in-place upgrades and catalog JSON output.
+- [1.8.217 Workbench source candidate](release-1.8.217.md) improves setup notices, Help and catalog scope, index setup refusals, and installed build health.
+- [1.8.216 Workbench source candidate](release-1.8.216.md) updates source change recovery, portable removal custody and CLI output.
+- [1.8.215 Workbench source candidate](release-1.8.215.md) fixes portable purge and runtime health evidence.
+- [1.8.214 Workbench source candidate](release-1.8.214.md) bundles the offline gte scorer and adds portable setup.
+- [1.8.213 local source candidate](release-1.8.213.md) fixes Windows setup when an alias PATH entry is inaccessible.
+- [1.8.212 local source candidate](release-1.8.212.md) brings the Claude Code hook route fixes and console readers to a Windows installer candidate.
+- [1.8.211 local source candidate](release-1.8.211.md) restores upgrade compatibility with older setup receipts.
+- [1.8.210 local source candidate](release-1.8.210.md) prepares the version-matched service and extension for the Bearing study.
+- [1.8.209 local source candidate](release-1.8.209.md): the unified Explorer, Admin and Workbench UI ported onto loopback HTTP, on top of 1.8.208. Installed and platform qualification remain separately recorded.
+- [1.8.208 local source candidate](release-1.8.208.md): local trust simplification (plain HTTP on loopback, no credentials or grants, fences as consistency checks, automatic migration of https installs with CA removal), operation-record pruning and service-owned Answer jobs. Installed and platform qualification remain separately recorded.
+- [1.8.207 local source candidate](release-1.8.207.md): canonical manual agent setup, open-read and Workbench repairs, shared 8192-token/120-second defaults, Service/Agents navigation and additive qualification contracts. Artifact, installed and model qualification remain separately recorded.
+
+The following notices retain historical candidate status.
+
+The 1.8.23 manual installation reported an HTTP cleanup refusal. Its subsequent
+native fix is an untested source checkpoint; no replacement installer was built.
+Repair and qualification stopped at the user's direction on 10 November 2026.
+
+- [1.8.35 split candidate](release-1.8.35.md): open agent connections (default scope stored by the service; agent choice off by default, narrowing only inside the assigned set; `list_indexes` and any index when on), one-click agent connection from the Explorer that follows the window's search scope, union search scope, index and index-set descriptions, `limit_per_index` and concurrent member reads with `index_name`/`elapsed_ms`, Workbench named-index reads, `airkctl agents connect --open`, `agents default`, `tools call --index/--set/--connection`, `library describe` (U104–U109). Manifests synchronized at 1.8.35.
+- [1.8.34 split candidate](release-1.8.34.md): a new index is readable at once (setup creates its index set; **Make readable** for older indexes), live indexing progress in AIRK Admin and the Explorer, the Explorer's index actions, usage and activity (U103), `airkctl progress`/`jobs`, and a session relay that follows the operation table. Manifests synchronized at 1.8.34.
+- [1.8.33 split candidate](release-1.8.33.md): index setup works on a new installation (data and cache folders created; setup refusals named), the M24 folder dialog, a data root default, and readable Agents (manual MCP configuration), Usage, Activity and Help pages. Manifests synchronized at 1.8.33.
+- [1.8.32 split candidate](release-1.8.32.md): the installed service creates its index catalog on first start (1.8.31 never did, so no index could be created and AIRK Admin had no listener); `airkctl` commands find the installed service without `--service-runtime-dir`. Manifests synchronized at 1.8.32; the four U102 items move to a later candidate.
+- [1.8.31 split candidate](release-1.8.31.md): index creation completed: admin Index library and Usage pages, `airkctl library` and service management, typed confirmation (U98), Storage cleanup, Windows sign-in startup, window search scopes, read-only Explorer Indexing with Open AIRK Admin (U97); `airk-cli` split into ten crates. Manifests synchronized at 1.8.31; four planned items moved to 1.8.32 (U102).
+- [1.8.30 split candidate](release-1.8.30.md): 1.8.29 plus upgrades with VS Code open (I4 replacement notice), a setup process scan that tolerates exiting processes, cleanup of pre-split stdio agent entries and the downloads link. Manifests synchronized at 1.8.30; installed and platform qualification pending.
+- [1.8.29 split candidate](release-1.8.29.md): 1.8.27 plus setup taking over a pre-split retirement that stopped before moving anything, and a progress page while the installer checks data locations. Manifests synchronized at 1.8.29 (1.8.28 unused); installed and platform qualification pending.
+- [1.8.27 split candidate](release-1.8.27.md): 1.8.26 plus a version line on every Management tab that names the installed extension version even when no AIRK Service is found. Manifests synchronized at 1.8.27; installed and platform qualification pending.
+- [1.8.26 split candidate](release-1.8.26.md): 1.8.25 plus setup's refusal while a pre-split AIRK extension runs and a Windows process scan that no longer refuses upgrades. Manifests synchronized at 1.8.26; installed and platform qualification pending.
+- [1.8.25 split candidate](release-1.8.25.md): 1.8.24 plus the pre-split retirement fix and the installer's report of anything setup leaves behind. Manifests synchronized at 1.8.25; installed and platform qualification pending.
+- [1.8.24 first split candidate](release-1.8.24.md): `airk` service only, `airkctl` client, UI-only universal VSIX, admin pages, locally signed Windows AIRK Service installer. Manifests synchronized at 1.8.24; installed and platform qualification pending.
+- [1.8.23 Windows debug manual-test candidate](release-1.8.23.md): full owned uninstall through 1.9.0 inclusive, including the same build; empty successor without automatic indexing; ordinary reopen reconnects; Reconnect uses existing reviewed single/combined scopes. Source manifests and lockfiles are synchronized at 1.8.23; the Windows debug native package and VSIX are built and package-verified. Installed-editor and platform qualification remain pending.
+- [1.8.22 local VSIX candidate](release-1.8.22.md) (failed manual-test artifact; corrected source prepared for 1.8.23): one resident `airk.exe` (the service), with workers inside it; one session per VS Code window; direct HTTPS agents and credential helper. Reconnect created an index before failing its scope check. Original artifact identity and evidence are retained.
+- [1.8.20 local VSIX candidate](release-1.8.20.md) (dated history, corrected by 1.8.22): a fresh install registers login startup, so the service keeps running and starts again after a reboot; Explorer restarts an idle-exited service and flags agent configurations that name a removed launcher.
+- [1.8.19 local VSIX candidate](release-1.8.19.md) (dated history; its "agent configurations outside VS Code are not edited" is reversed in 1.8.22): until 1.9.0, installing over an earlier version stops and removes it and installs fresh; no index is created until you add one.
+- [1.8.18 local VSIX candidate](release-1.8.18.md): focused simplification closeout, unchanged state baseline and explicit qualification evidence for Windows manual testing.
+- [1.8.16 clean-break baseline](release-1.8.16.md): persisted `airk-state/1` baseline and retained failed installed-editor acceptance.
+- [1.8.14 implementation record](release-1.8.14.md): unpublished One AIRK implementation in progress; C0 source metadata and later acceptance evidence remain distinct.
+- [1.8.12 manual-test working build](release-1.8.12.md): persistent Explorer notice dismissal, automatic AIRK extension replacement and current local qualification.
+- [1.8.11 manual-test working build](release-1.8.11.md): simplified Indexing, index deletion and its original Windows package evidence.
+- [1.8.8 manual-test checkpoint](release-1.8.8.md): retained phase identities and validation before later manual acceptance and promotion.
+- [1.9.0](release-1.9.0.md): the release notes, followed by the original development checkpoints and performance/relevance controls; historical tested identities remain unchanged.
 - [1.8.7](release-1.8.7.md): all unpublished 1.8.0-1.8.6 changes, complete CLI/MCP/Workbench read results, configured concurrency and dated validation.
 
-Versioned release notes and dated release evidence live here. Each record retains its original version, date and qualification limits; a record alone does not establish publication. Current release procedures remain in the [release workflow](../release-workflow.md).
+Versioned release notes and dated release evidence live here. Each record retains its original version, date and qualification limits; a record alone does not establish publication. Current release procedures remain in the [release workflow](../development/release-workflow.md).
 
 ## Versions
 

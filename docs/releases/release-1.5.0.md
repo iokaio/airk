@@ -2,7 +2,7 @@
 
 October 26, 2026 — source candidate on `feat/airkexplorer`; not yet merged or published. Publication remains controlled by protected-main CI and the release workflows.
 
-1.5.0 adds the **AIRK Explorer**, an editor workbench that replaces the Service Console, and **Explorer Assistance**, a separate extension-owned MCP server that helps coding agents use it. The design is [AIRK Explorer: Final Design](../explorer/AIRK_Explorer_Final_Design.md); user-facing behavior is in the [extension guide](../vscode-extension.md#airk-explorer-150).
+1.5.0 adds the **AIRK Explorer**, an editor workbench that replaces the Service Console, and **Explorer Assistance**, a separate extension-owned MCP server that helps coding agents use it. The design is [AIRK Explorer: Final Design](../history/campaigns/explorer/AIRK_Explorer_Final_Design.md); user-facing behavior is in the [extension guide](../product/setup/vscode-extension.md#airk-explorer-150).
 
 ## What changed
 
@@ -41,7 +41,7 @@ How agents reach it:
 
 **Native.**
 - Version-free universal launcher with a pointer file, published by `runtime ensure` and reported by `runtime inspect` as `universal_launcher`.
-- New hidden subcommand `explorer-assistance --descriptor` ([service installation](../service-installation.md)).
+- New hidden subcommand `explorer-assistance --descriptor` ([service installation](../product/setup/service-installation.md)).
 - New `explorer` client family (`airk-explorer`) in usage reports.
 - No new MCP tools: AIRK Retrieval still exposes exactly sixteen.
 
@@ -66,7 +66,7 @@ How agents reach it:
 - **Upgrade.** Activation upgrades an installed 1.4.x runtime to the bundled 1.5.0 runtime automatically, as it did for 1.4 patches; downgrades still need an explicit, reviewed transition.
 - **Rolling back to 1.4.** A 1.5 extension refuses a reviewed rollback to a 1.4 runtime, because rollback and resume require the same major.minor. To return to 1.4, install the 1.4 extension.
 - **Usage after rollback.** The usage store records client families by name, and a 1.4.x runtime does not know the new `explorer` family. After Explorer use, a 1.4.x runtime may fail to read or may drop those usage records. This was not tested.
-- **Universal launcher.** Agent configurations no longer name the versioned install root. For the native default installation, `runtime ensure` publishes a version-free universal launcher (`…/AIRK/launcher/airk-launcher`) with an `airk-launcher.json` pointer to the current install root. It reads the pointer on every launch and hands off to that installation's own verified launcher, so a future installation only rewrites the pointer. See [service installation](../service-installation.md).
+- **Universal launcher.** Agent configurations no longer name the versioned install root. For the native default installation, `runtime ensure` publishes a version-free universal launcher (`…/AIRK/launcher/airk-launcher`) with an `airk-launcher.json` pointer to the current install root. It reads the pointer on every launch and hands off to that installation's own verified launcher, so a future installation only rewrites the pointer. See [service installation](../product/setup/service-installation.md).
 - **Agent configurations.** Existing configurations keep working. On Install or Repair CLI and trusted activation, recognized entries for this installation, including 1.4 per-installation launcher entries, are moved to the universal launcher, and so are `airk_explorer` entries this extension wrote. Unrecognized entries are left untouched. The `airk_explorer` connection is added only when a user installs it from Connect a Coding Agent.
 
 ## Design differences recorded during implementation
@@ -134,4 +134,4 @@ The subsequent local follow-up expands Explorer Assistance to fourteen tools (te
 
 This local 1.5.0 candidate implements the eleven findings in the Explorer action plan and the code improvements for Changes pagination, deletion/rename review, bounded transport queues, project selection and keyboard focus. Save checks reject redirected/linked targets and concurrent review changes; remote plan saves use Open as draft and the editor Save command. Studio discards old-run completions, invalidates generated prompts after edits and refuses truncated Planner snapshots. Review and Checker require consistent publications and preserve unavailable failures. Proposals are authorized before changing local drafts. Budgets measure serialized UTF-8 bytes.
 
-The earlier validation and independent-review paragraphs above describe the earlier branch checkpoint. Current follow-up results and remaining cross-platform, remote, real-agent and upgrade/rollback qualification are recorded in docs/explorer/code-review-action-plan.md. The version remains 1.5.0 for the requested local installer; nothing is published by this build.
+The earlier validation and independent-review paragraphs above describe the earlier branch checkpoint. Current follow-up results and remaining cross-platform, remote, real-agent and upgrade/rollback qualification are recorded in docs/history/campaigns/explorer/code-review-action-plan.md. The version remains 1.5.0 for the requested local installer; nothing is published by this build.

@@ -1,0 +1,503 @@
+{
+  "schema": "airk-boundary-exceptions/1",
+  "note": "Reviewed expectations for scripts/dev/boundary_check.py. Changing any entry is a reviewed diff; never edit it to make a check pass without review. Identities are line-independent.",
+  "crate_edges": {
+    "note": "Allowed normal (non-dev, non-build) dependencies between workspace crates, seeded from the edges present when the gate was introduced. Adding an edge is a reviewed diff against docs/architecture/architecture.md and docs/history/campaigns/simplify/simplify-plan.md section 4.1.",
+    "allowed": {
+      "airk-catalog-control": [
+        "airk-core",
+        "airk-endpoint",
+        "airk-host",
+        "airk-inference",
+        "airk-ipc",
+        "airk-kernel",
+        "airk-mcp",
+        "airk-process",
+        "airk-retrieval",
+        "airk-store"
+      ],
+      "airk-cli": [
+        "airk-catalog-control",
+        "airk-core",
+        "airk-endpoint",
+        "airk-frontend",
+        "airk-host",
+        "airk-https",
+        "airk-inference",
+        "airk-installer",
+        "airk-ipc",
+        "airk-kernel",
+        "airk-mcp",
+        "airk-process",
+        "airk-retrieval",
+        "airk-service",
+        "airk-store",
+        "airk-supervisor"
+      ],
+      "airk-core": [],
+      "airk-endpoint": [
+        "airk-core",
+        "airk-host",
+        "airk-ipc",
+        "airk-kernel",
+        "airk-mcp",
+        "airk-process",
+        "airk-retrieval",
+        "airk-store"
+      ],
+      "airk-frontend": [
+        "airk-catalog-control",
+        "airk-core",
+        "airk-endpoint",
+        "airk-host",
+        "airk-inference",
+        "airk-installer",
+        "airk-ipc",
+        "airk-kernel",
+        "airk-mcp",
+        "airk-process",
+        "airk-retrieval",
+        "airk-store",
+        "airk-supervisor"
+      ],
+      "airk-host": [
+        "airk-core",
+        "airk-ipc",
+        "airk-kernel",
+        "airk-mcp",
+        "airk-process",
+        "airk-retrieval",
+        "airk-store"
+      ],
+      "airk-https": [
+        "airk-catalog-control",
+        "airk-core",
+        "airk-endpoint",
+        "airk-frontend",
+        "airk-host",
+        "airk-inference",
+        "airk-installer",
+        "airk-ipc",
+        "airk-kernel",
+        "airk-mcp",
+        "airk-process",
+        "airk-retrieval",
+        "airk-store",
+        "airk-supervisor"
+      ],
+      "airk-inference": [
+        "airk-core",
+        "airk-endpoint",
+        "airk-host",
+        "airk-ipc",
+        "airk-kernel",
+        "airk-mcp",
+        "airk-process",
+        "airk-retrieval",
+        "airk-store"
+      ],
+      "airk-ingest": [
+        "airk-core",
+        "airk-process"
+      ],
+      "airk-installer": [
+        "airk-catalog-control",
+        "airk-core",
+        "airk-endpoint",
+        "airk-host",
+        "airk-inference",
+        "airk-ipc",
+        "airk-kernel",
+        "airk-mcp",
+        "airk-process",
+        "airk-retrieval",
+        "airk-store"
+      ],
+      "airk-ipc": [
+        "airk-core",
+        "airk-process"
+      ],
+      "airk-kernel": [
+        "airk-core",
+        "airk-ingest",
+        "airk-retrieval",
+        "airk-store"
+      ],
+      "airk-mcp": [
+        "airk-core",
+        "airk-kernel"
+      ],
+      "airk-process": [],
+      "airk-retrieval": [
+        "airk-core",
+        "airk-process"
+      ],
+      "airk-service": [
+        "airk-catalog-control",
+        "airk-core",
+        "airk-endpoint",
+        "airk-frontend",
+        "airk-host",
+        "airk-https",
+        "airk-inference",
+        "airk-installer",
+        "airk-ipc",
+        "airk-kernel",
+        "airk-mcp",
+        "airk-process",
+        "airk-retrieval",
+        "airk-store",
+        "airk-supervisor"
+      ],
+      "airk-store": [
+        "airk-core",
+        "airk-process"
+      ],
+      "airk-supervisor": [
+        "airk-catalog-control",
+        "airk-core",
+        "airk-endpoint",
+        "airk-host",
+        "airk-inference",
+        "airk-installer",
+        "airk-ipc",
+        "airk-kernel",
+        "airk-mcp",
+        "airk-process",
+        "airk-retrieval",
+        "airk-store"
+      ],
+      "airkctl": [
+        "airk-core",
+        "airk-ipc",
+        "airk-process"
+      ]
+    }
+  },
+  "module_cycles": {
+    "note": "Ratchet baseline of top-level module cycles per library crate. A module may leave a cycle without review; joining a cycle, a new cycle or a merge of cycles fails.",
+    "airk-catalog-control": [
+      [
+        "catalog_admission",
+        "catalog_coordinator"
+      ]
+    ],
+    "airk-cli": [],
+    "airk-core": [
+      [
+        "binding",
+        "mapped_binding"
+      ],
+      [
+        "catalog_fences",
+        "catalog_host",
+        "catalog_legacy_adoption",
+        "catalog_legacy_authority",
+        "catalog_management",
+        "catalog_policy",
+        "catalog_refresh",
+        "catalog_setup",
+        "catalog_source_change",
+        "catalog_source_draft",
+        "combined_reads",
+        "grant_provenance",
+        "native_reads",
+        "scoped_reads",
+        "service",
+        "service_configuration",
+        "service_http",
+        "verification"
+      ],
+      [
+        "changes",
+        "evidence"
+      ],
+      [
+        "continuity",
+        "extraction",
+        "location",
+        "retention"
+      ]
+    ],
+    "airk-endpoint": [],
+    "airk-frontend": [
+      [
+        "project_client",
+        "usage_client"
+      ]
+    ],
+    "airk-host": [
+      [
+        "process_roles",
+        "runtime_pair"
+      ]
+    ],
+    "airk-https": [],
+    "airk-inference": [
+      [
+        "embedding_pool_bootstrap",
+        "embedding_pool_process",
+        "unix_guardian"
+      ]
+    ],
+    "airk-ingest": [
+      [
+        "actions",
+        "adapters",
+        "build_cmake",
+        "build_facts",
+        "build_make",
+        "compose",
+        "composite",
+        "continuity",
+        "documents",
+        "header_context",
+        "host_components",
+        "host_html",
+        "host_prose",
+        "languages_a",
+        "languages_b_data",
+        "languages_b_functional",
+        "languages_b_r_perl_groovy",
+        "msbuild",
+        "notebook",
+        "ocr",
+        "pdf_worker",
+        "project_build",
+        "project_schemas",
+        "providers",
+        "razor",
+        "repository_binding",
+        "retention",
+        "scss",
+        "shader_and_kernel_sources",
+        "specialist_business",
+        "specialist_hardware",
+        "specialist_vendor",
+        "spreadsheets",
+        "structured_view",
+        "structured_yaml",
+        "syntax",
+        "syntax_repairs",
+        "tables"
+      ],
+      [
+        "permanent_policy",
+        "policy_ignore"
+      ]
+    ],
+    "airk-installer": [
+      [
+        "control_client",
+        "runtime_install",
+        "service_manager",
+        "universal_launcher"
+      ]
+    ],
+    "airk-ipc": [],
+    "airk-kernel": [
+      [
+        "continuity",
+        "current",
+        "diagnostics",
+        "extraction"
+      ],
+      [
+        "execution",
+        "limits",
+        "service_execution"
+      ],
+      [
+        "remote_tokenization",
+        "tokenization",
+        "usage"
+      ]
+    ],
+    "airk-mcp": [
+      [
+        "combined",
+        "unified"
+      ]
+    ],
+    "airk-process": [],
+    "airk-retrieval": [
+      [
+        "embedding_batch",
+        "embedding_worker",
+        "model",
+        "model_catalog",
+        "minilm",
+        "remote_model",
+        "vector"
+      ]
+    ],
+    "airk-service": [
+      [
+        "service_runtime",
+        "setup_role"
+      ]
+    ],
+    "airk-store": [
+      [
+        "blobs",
+        "checkpoints",
+        "compression",
+        "current",
+        "diagnostics",
+        "extraction_policy",
+        "history",
+        "history_policy",
+        "index",
+        "maintenance",
+        "model_objects",
+        "quota",
+        "reset",
+        "retention",
+        "scheduler",
+        "service",
+        "sqlite",
+        "usage",
+        "vector_cache"
+      ]
+    ],
+    "airk-supervisor": [],
+    "airkctl": []
+  },
+  "module_honesty": [
+    {
+      "kind": "path",
+      "file": "crates/airk-cli/tests/combined_reads.rs",
+      "value": "combined_reads/open_read_support.rs",
+      "reason_class": "integration-test-root-child",
+      "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-cli/tests/combined_reads.rs",
+      "value": "combined_reads/permanent_trim.rs",
+      "reason_class": "integration-test-root-child",
+      "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-cli/tests/combined_reads.rs",
+      "value": "combined_reads/profile_families.rs",
+      "reason_class": "integration-test-root-child",
+      "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-cli/tests/combined_reads.rs",
+      "value": "combined_reads/reference_refresh.rs",
+      "reason_class": "integration-test-root-child",
+      "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-cli/tests/combined_reads.rs",
+      "value": "combined_reads/retention.rs",
+      "reason_class": "integration-test-root-child",
+      "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-cli/tests/combined_reads.rs",
+      "value": "combined_reads/single_member_retry.rs",
+      "reason_class": "integration-test-root-child",
+      "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-cli/tests/combined_reads/permanent_trim.rs",
+      "value": "deleted_source_recovery.rs",
+      "reason_class": "kept-mount-child",
+      "reason": "Declared by a file that is itself loaded through a kept #[path] mount."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-cli/tests/helper_outage_reads.rs",
+      "value": "mcp/source_runtime.rs",
+      "reason_class": "multi-declaration",
+      "reason": "The file is reached from more than one module declaration, so it has no single canonical location."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-cli/tests/mcp.rs",
+      "value": "mcp/source_runtime.rs",
+      "reason_class": "multi-declaration",
+      "reason": "The file is reached from more than one module declaration, so it has no single canonical location."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-cli/tests/mcp.rs",
+      "value": "support/current_recovery.rs",
+      "reason_class": "integration-test-root-child",
+      "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-cli/tests/service_runtime.rs",
+      "value": "common/mod.rs",
+      "reason_class": "multi-declaration",
+      "reason": "The file is reached from more than one module declaration, so it has no single canonical location."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-kernel/tests/current_foundation.rs",
+      "value": "current_foundation/grants.rs",
+      "reason_class": "integration-test-root-child",
+      "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-kernel/tests/current_foundation.rs",
+      "value": "current_foundation/update.rs",
+      "reason_class": "integration-test-root-child",
+      "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-kernel/tests/integration/file_continuity_v2.rs",
+      "value": "../../src/reconciliation.rs",
+      "reason_class": "parent-dir-mount",
+      "reason": "A ../ mount that leaves its directory or Cargo target (shared test protocol or source)."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-process/src/child_job_named.rs",
+      "value": "child_job_named_tests.rs",
+      "reason_class": "platform-switch-child",
+      "reason": "Declared by a file loaded through a kept platform-switch mount; its canonical location follows the switch, so it moves only with that switch."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-store/src/service/registry/catalog/service_catalog_setup_storage_windows.rs",
+      "value": "service_catalog_setup_storage_windows_tests.rs",
+      "reason_class": "platform-switch-child",
+      "reason": "Declared by a file loaded through a kept platform-switch mount; its canonical location follows the switch, so it moves only with that switch."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-store/src/service/service_data_scope_clean_break.rs",
+      "value": "service_data_scope_clean_break_tests.rs",
+      "reason_class": "platform-switch-child",
+      "reason": "Declared by a file loaded through a kept platform-switch mount; its canonical location follows the switch, so it moves only with that switch."
+    },
+    {
+      "kind": "path",
+      "file": "crates/airk-store/src/service/service_data_scope_clean_break_tests.rs",
+      "value": "service_data_scope_clean_break_replay_tests.rs",
+      "reason_class": "platform-switch-child",
+      "reason": "Declared by a file loaded through a kept platform-switch mount; its canonical location follows the switch, so it moves only with that switch."
+    }
+  ],
+  "reason_classes": {
+    "integration-test-root-child": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target.",
+    "platform-switch-child": "Declared by a file loaded through a kept platform-switch mount; its canonical location follows the switch, so it moves only with that switch.",
+    "kept-mount-child": "Declared by a file that is itself loaded through a kept #[path] mount.",
+    "multi-declaration": "The file is reached from more than one module declaration, so it has no single canonical location.",
+    "parent-dir-mount": "A ../ mount that leaves its directory or Cargo target (shared test protocol or source).",
+    "feature-switched-alternative": "A feature-switched alternative module; the canonical location is occupied by the other alternative.",
+    "embed-pool-include": "Part of the embed-pool include! scheme; replacing it needs feature-build checks (docs/history/campaigns/simplify/simplify-plan.md S4)."
+  }
+}

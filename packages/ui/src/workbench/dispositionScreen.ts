@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest, SourceLocator } from '../../../contracts-gen/i3';
+import { dispositionEvidence, type ContextItem } from './composeDraft';
+import { dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
+import { saveProjectReview, type ReviewHost } from './reviewHost';
+import { indexedVersion } from './search';
+import { presentationComponents } from '../presentation';
+
+type DecisionChoice = { id: string; title: string };
+type ChoicePage = { rows: DecisionChoice[]; next: string | null; omitted?: number; technical?: unknown };
+type Summary = Extract<ProjectDispositionOutcome, {
+    status: 'found';
+}>;
+function problem(error: unknown): string {
+    return dispositionMessage(error instanceof Error ? error.message : 'The request was not confirmed.');
+}
+type SavedDecision = Extract<ProjectDispositionOutcome, { status: 'saved' }>;
+
+function citationLocation(path: string, lines: SourceLocator['lines']): string {
+    if (!lines) return path;
+    return path + (lines.first === lines.last ? ' · line ' + lines.first : ' · lines ' + lines.first + '–' + lines.last);
+}
+
+export function savedDecisionOutcome<N>(h: ReviewHost<N, { id: string }>['h'], receipt: SavedDecision): N {
+    return h("section", { "aria-label": "Saved decision outcome" },
+        h("p", { role: "status" }, receipt.evidence.length === 0 ? "Decision saved."
+            : "Decision saved with " + receipt.evidence.length + (receipt.evidence.length === 1 ? " citation." : " citations."),
+            receipt.evidence_omitted ? " Recording settings omitted the selected citations." : ""),
+        receipt.evidence.length > 0 && h("ul", null, receipt.evidence.map(({ id, locator }) => {
+            if (!locator) return h("li", { key: id }, "Saved citation · Source location unavailable");
+            return h("li", { key: id }, citationLocation(locator.source_relative_path, locator.lines),
+                " · ", indexedVersion(locator.publication));
+        })));
+}
+
+export function createProjectDispositions<N, Project extends {
+    id: string;
+}>(host: ReviewHost<N, Project>) {
+    const { h, fragment, component, composerIndexes, projectSelection, projectDisposition } = host;
+    const ui = presentationComponents<N>((tag, attrs, ...children) => h(tag as keyof HTMLElementTagNameMap, attrs, ...children));
+    const { useLayoutEffect, useRef, useState } = host.hooks;
+    function CitationDetail({ id, label, read }: {
+        id: string;
+        label: string;
+        read: (id: string) => Promise<ProjectDispositionOutcome>;
+    }): N {
+        const generation = useRef(0);
+        const [visible, setVisible] = useState(false);
+        const [text, setText] = useState('');
+        const [notice, setNotice] = useState<string>();
+        function collapse() {
+            generation.current++;
+            setVisible(false);
+            setText('');
+            setNotice(undefined);
+        }
+        useLayoutEffect(() => {
+            window.addEventListener('pagehide', collapse);
+            return () => {
+                generation.current++;
+                window.removeEventListener('pagehide', collapse);
+            };
+        }, []);
+        async function toggle(checked: boolean) {
+            if (!checked) {
+                collapse();
+                return;
+            }
+            const ticket = ++generation.current;
+            setVisible(true);
+            setText('Reading…');
+            try {
+                const detail = await read(id);
+                if (ticket !== generation.current)
+                    return;
+                if (detail.status === 'note_detail')
+                    setText(detail.text);
+                else if (detail.status === 'evidence_detail') {
+                    setText(detail.excerpt ?? 'Only the source location was recorded.');
+                    setNotice(snapshotNotice(detail.snapshot_status));
+                }
+                else
+                    setText('The saved detail is unavailable.');
+            }
+            catch (error) {
+                if (ticket === generation.current)
+                    setText(problem(error));
+            }
+        }
+        return h("div", null,
+            h("label", null,
+                h("input", { type: "checkbox", checked: visible, onChange: event => void toggle(event.currentTarget.checked) }),
+                " ",
+                label),
+            visible && h("p", null, text),
+            visible && notice && h("span", { role: "status" }, notice));
+    }
+    function ProjectDispositions({ project, items, list }: {
+        project: Project;
+        items: readonly ContextItem[];
+        list?(index: string, cursor?: string): Promise<ChoicePage>;
+    }): N {
+        const members = composerIndexes(project);
+        const [index, setIndex] = useState(members[0]?.id ?? '');
+        const [kind, setKind] = useState<Disposition>('request_owner_approval');
+        const [author, setAuthor] = useState('');
+        const [note, setNote] = useState('');
+        const [record, setRecord] = useState('');
+        const [choiceList, setChoiceList] = useState<DecisionChoice[]>([]);
+        const [saved, setSaved] = useState<{ index: string; id: string; title: string }>();
+        const [cursor, setCursor] = useState<string>();
+        const [listPages, setListPages] = useState<ChoicePage[]>([]);
+        const [busy, setBusy] = useState(false);
+        const [message, setMessage] = useState('');
+        const [summary, setSummary] = useState<Summary>();
+        const [savedEvidence, setSavedEvidence] = useState<SavedDecision>();
+        const activeItems = items.filter(item => !item.evidence.removed);
+        const attempt = useRef<{
+            content: string;
+            id: string;
+        }>();
+        const generation = useRef(0);
+        function clear() {
+            generation.current++;
+            setBusy(false);
+            setMessage('');
+            setSummary(undefined);
+            setSavedEvidence(undefined);
+        }
+        useLayoutEffect(() => {
+            window.addEventListener('pagehide', clear);
+            return () => {
+                generation.current++;
+                window.removeEventListener('pagehide', clear);
+            };
+        }, []);
+        function submit(id: string, request: ProjectDispositionRequest['request']) {
+            const selection = projectSelection(project, members.map(member => member.id));
+            return projectDisposition(project.id, { selection, id, index_id: index, request });
+        }
+        async function invoke(action: 'save' | 'reopen') {
+            if (busy || !index)
+                return;
+            clear();
+            const ticket = generation.current;
+            setBusy(true);
+            try {
+                let result: ProjectDispositionOutcome;
+                if (action === 'save') {
+                    const selection = projectSelection(project, members.map(member => member.id));
+                    result = await saveProjectReview(host, project, index, { action, disposition: kind, author: author.trim(), text: note.trim(),
+                        evidence: dispositionEvidence(items, selection) }, attempt);
+                }
+                else {
+                    if (!recordId(record))
+                        throw Error('Choose a saved decision.');
+                    result = await submit(record, { action });
+                }
+                if (ticket !== generation.current)
+                    return;
+                switch (result.status) {
+                    case 'saved':
+                        setRecord(result.id);
+                        setSaved({ index, id: result.id, title: note.trim().split('\n')[0].slice(0, 80) });
+                        setSavedEvidence(result);
+                        break;
+                    case 'found':
+                        setSummary(result);
+                        break;
+                    case 'recording_off':
+                        setMessage('Recording is off for review notes.');
+                        break;
+                    case 'missing':
+                    case 'expired':
+                        setMessage(`The record is ${result.status}.`);
+                        break;
+                }
+            }
+            catch (error) {
+                if (ticket === generation.current)
+                    setMessage(problem(error));
+            }
+            finally {
+                if (ticket === generation.current)
+                    setBusy(false);
+            }
+        }
+        async function load(next?: string) {
+            if (!list || busy || !index) return;
+            const ticket = ++generation.current;
+            setBusy(true); setMessage('');
+            try {
+                const page = await list(index, next);
+                if (ticket !== generation.current) return;
+                setChoiceList(prior => next ? [...prior, ...page.rows] : page.rows);
+                setCursor(page.next ?? undefined);
+                setListPages(prior => next ? [...prior, page] : [page]);
+                if (!page.rows.length) setMessage('No saved decisions on this page.');
+            } catch {
+                if (ticket === generation.current) setMessage('Could not list saved decisions. Check the folder and try again.');
+            } finally {
+                if (ticket === generation.current) setBusy(false);
+            }
+        }
+        const choices = saved?.index === index ? [saved, ...choiceList.filter(row => row.id !== saved.id)] : choiceList;
+        const read = (id: string) => submit(record, { action: 'read_detail', record_id: id });
+        return h("section", { class: "wk-decision-records", "aria-label": "Review decisions" },
+            h("h2", null, "Review decisions"),
+            h("label", null,
+                "Folder ",
+                h("select", { value: index, onChange: event => { clear(); setRecord(''); setChoiceList([]); setListPages([]); setCursor(undefined); setIndex(event.currentTarget.value); } }, members.map(member => h("option", { key: member.id, value: member.id }, member.name)))),
+            h("form", { onSubmit: event => { event.preventDefault(); void invoke('save'); } },
+                h("label", null,
+                    "Disposition ",
+                    h("select", { value: kind, onChange: event => setKind(event.currentTarget.value as Disposition) }, Object.entries(dispositionLabels).map(([id, label]) => h("option", { key: id, value: id }, label)))),
+                h("label", null,
+                    "Reviewer ",
+                    h("input", { required: true, value: author, onInput: event => setAuthor(event.currentTarget.value) })),
+                h("label", null,
+                    "Review note ",
+                    h("textarea", { required: true, value: note, onInput: event => setNote(event.currentTarget.value) })),
+                activeItems.length ? h("section", { "aria-label": "Citations selected for this decision" },
+                    h("p", null, activeItems.length === 1 ? "1 selected citation" : activeItems.length + " selected citations"),
+                    h("ul", null, activeItems.map(({ key, title, evidence }) => {
+                        const { origin, lines } = evidence;
+                        if (!('index_id' in origin)) return h("li", { key }, title + " · Select its indexed source to save this citation.");
+                        const folder = members.find(member => member.id === origin.index_id)?.name;
+                        if (!folder || !origin.project_ids.includes(project.id)) return h("li", { key }, "Selected citation · Outside the selected folders.");
+                        return h("li", { key }, citationLocation(origin.source_relative_path, lines),
+                            " · " + folder + " · ", indexedVersion(origin.publication.token));
+                    }))) : h("p", null, "0 selected citations from this project"),
+                h("button", { disabled: busy || !index || !note.trim() || !author.trim() }, dispositionLabels[kind])),
+            savedEvidence && savedDecisionOutcome(h, savedEvidence),
+            list && h("button", { type: "button", disabled: busy || !index, onClick: () => void load() }, "Find saved decisions"),
+            cursor && h("button", { type: "button", disabled: busy, onClick: () => void load(cursor) }, "Show more decisions"),
+            choices.length > 0 && h("label", null, "Saved decision",
+                h("select", { value: record, onChange: event => { clear(); setRecord(event.currentTarget.value); } },
+                    h("option", { value: "" }, "Choose a saved decision"),
+                    choices.map(row => h("option", { key: row.id, value: row.id }, row.title)))),
+            choices.length > 0 && h("button", { type: "button", disabled: busy || !recordId(record),
+                onClick: () => void invoke('reopen') }, "Open saved decision"),
+            listPages.some(page => page.omitted) && h("p", null, "Some records are outside the selected folders or could not be verified."),
+            listPages.some(page => page.technical) && ui.TechnicalDetails({
+                value: listPages.map(page => page.technical), filename: "airk-saved-decisions.json",
+            }),
+            summary && h("div", null,
+                h("h3", null,
+                    dispositionLabels[summary.disposition],
+                    " \u00B7 ",
+                    summary.author),
+                component(CitationDetail, { id: summary.id, label: "Show note text", read: read }),
+                h("ul", null, summary.citations.map(citation => h("li", { key: citation.id }, citation.status === 'available'
+                    ? fragment(citation.locator.source_relative_path,
+                        " \u00B7 ",
+                        indexedVersion(citation.locator.publication),
+                        snapshotNotice(citation.snapshot_status) && h("span", { role: "status" }, snapshotNotice(citation.snapshot_status)),
+                        component(CitationDetail, { id: citation.id, label: "Show citation details", read: read }),
+                        host.openCitation && h("button", { type: "button", onClick: () => {
+                            const ticket = generation.current;
+                            void host.openCitation!(index, summary.id, citation.id).catch(error => {
+                                if (ticket === generation.current) setMessage(problem(error));
+                            });
+                        } }, "Open source"))
+                    : fragment("Citation unavailable in the current folder."))))),
+            message && h("p", { role: "status" }, message));
+    }
+    return ProjectDispositions;
+}

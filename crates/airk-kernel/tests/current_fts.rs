@@ -2,12 +2,12 @@
 //! Production FTS5 query semantics and the explicit rebuild boundary.
 use airk_core::SearchQuery;
 use airk_kernel::Kernel;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::fs;
 
 #[test]
-fn warm_search_rejects_changed_postings_even_for_an_empty_result() -> Result<()> {
-    let root = tempfile::tempdir()?;
+fn verify_rejects_missing_plain_fts_even_when_query_returns_no_match() -> Result<()> {
+    let root = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
     let state = tempfile::tempdir()?;
     fs::write(root.path().join("source.md"), "VerifiedNeedle evidence")?;
     let kernel = Kernel::open(root.path(), Some(state.path().into()))?;
@@ -20,19 +20,26 @@ fn warm_search_rejects_changed_postings_even_for_an_empty_result() -> Result<()>
         max_bytes: 4096,
     };
     assert_eq!(kernel.search(&query)?.hits.len(), 1);
-    assert_eq!(kernel.search(&query)?.hits.len(), 1);
-    let database = state.path().join("collections-1.2/default/current.sqlite3");
-    let connection = rusqlite::Connection::open(database)?;
-    connection.execute(
-        "INSERT INTO current_fts(current_fts) VALUES('delete-all')",
-        [],
-    )?;
-    drop(connection);
+    let store = airk_store::FileStore::new(state.path().join("collections-1.2/default"));
+    let root_id = root.path().canonicalize()?.to_string_lossy().into_owned();
+    let scope = store
+        .current_scope(&root_id, "default")?
+        .context("plain scope missing")?;
+    let database = store.directory().join("index.sqlite3");
+    let lock = store.lock()?;
+    let before = store.current_read(&scope)?;
+    assert_eq!(before.verify_plain_snapshot(&store, &lock)?, 0);
+    drop(before);
+    let db = rusqlite::Connection::open(database)?;
+    db.execute("INSERT INTO fts(fts) VALUES('delete-all')", [])?;
+    drop(db);
+
+    let damaged = store.current_read(&scope)?;
+    let error = damaged.verify_plain_snapshot(&store, &lock).unwrap_err();
     assert!(
-        kernel.search(&query).is_err(),
-        "Corruption must not become a trusted missing match"
+        error.is::<airk_store::current::PrivateIntegrityFailure>(),
+        "{error:#}"
     );
-    assert!(kernel.diagnose_current(None, None, 16, 1 << 20).is_err());
     Ok(())
 }
 
@@ -101,15 +108,18 @@ fn fts_preserves_identifiers_unicode_literal_scope_and_incremental_replacement()
         kernel.search(&query("NewIdentifier", None, 10))?.hits.len(),
         1
     );
-    let database = state.path().join("collections-1.2/default/current.sqlite3");
-    let connection = rusqlite::Connection::open(database)?;
+    let database = state.path().join("collections-1.2/default/index.sqlite3");
+    let connection = rusqlite::Connection::open_with_flags(
+        database,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
     connection.execute(
-        "INSERT INTO current_fts(current_fts,rank) VALUES('integrity-check',1)",
+        "INSERT INTO fts(fts, rank) VALUES('integrity-check', 0)",
         [],
     )?;
     assert_eq!(
         connection.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        126
+        2
     );
     assert!(
         !state
@@ -121,8 +131,8 @@ fn fts_preserves_identifiers_unicode_literal_scope_and_incremental_replacement()
 }
 
 #[test]
-fn explicit_full_rebuild_replaces_tantivy_state_and_preserves_source_and_settings() -> Result<()> {
-    let root = tempfile::tempdir()?;
+fn explicit_full_rebuild_replaces_old_state_with_bound_empty_policy() -> Result<()> {
+    let root = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
     let state = tempfile::tempdir()?;
     fs::write(root.path().join("source.md"), "Current source evidence")?;
     let kernel = Kernel::open(root.path(), Some(state.path().into()))?;
@@ -130,24 +140,56 @@ fn explicit_full_rebuild_replaces_tantivy_state_and_preserves_source_and_setting
     kernel.index()?;
     let directory = state.path().join("collections-1.2/default");
     let owner = directory.join("current-owner.json");
-    let bytes =
-        String::from_utf8(fs::read(&owner)?)?.replacen("\"version\":126", "\"version\":120", 1);
-    fs::write(&owner, &bytes)?;
+    let bytes = fs::read(&owner)?;
+    let header: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let scope = serde_json::from_value(header["scope"].clone())?;
+    drop(kernel);
+    fs::remove_file(directory.join("index.sqlite3"))?;
+    let legacy = directory.join("current.sqlite3");
+    let connection = rusqlite::Connection::open(&legacy)?;
+    connection.execute_batch("CREATE TABLE captured(id INTEGER PRIMARY KEY);")?;
+    drop(connection);
+    let old_database_bytes = fs::read(&legacy)?;
     fs::create_dir(directory.join("lexical-0"))?;
     fs::write(
         directory.join("lexical-0/meta.json"),
         "old derived lexical state",
     )?;
     fs::write(directory.join("unrelated-settings.json"), "preserve me")?;
-    drop(kernel);
-    let error = match Kernel::open(root.path(), Some(state.path().into())) {
-        Ok(_) => panic!("obsolete owner accepted"),
-        Err(error) => error,
-    };
-    assert!(format!("{error:#}").contains("index --full"));
-    assert_eq!(fs::read(&owner)?, bytes.as_bytes());
+    let store = airk_store::FileStore::new(directory.clone());
+    assert!(
+        store
+            .current_read(&scope)
+            .err()
+            .is_some_and(|error| error.is::<airk_store::index::IncompatibleIndex>())
+    );
+    assert_eq!(fs::read(&owner)?, bytes);
+    assert_eq!(fs::read(&legacy)?, old_database_bytes);
     let rebuilding =
         Kernel::open_collection_for_diagnostics(root.path(), Some(state.path().into()), "default")?;
+    for error in [
+        rebuilding.prepare_full_rebuild().unwrap_err(),
+        rebuilding.reindex().unwrap_err(),
+        rebuilding.index().unwrap_err(),
+        rebuilding
+            .initialize()
+            .err()
+            .context("initialize accepted unknown authority")?,
+    ] {
+        assert!(
+            error.is::<airk_kernel::SourcePolicyReadUnavailable>(),
+            "{error:#}"
+        );
+    }
+    assert_eq!(fs::read(&owner)?, bytes);
+    assert_eq!(fs::read(&legacy)?, old_database_bytes);
+    assert_eq!(
+        fs::read_to_string(directory.join("lexical-0/meta.json"))?,
+        "old derived lexical state"
+    );
+    // The isolated fixture created an empty-policy index. Its native owner
+    // supplies that authority; damaged metadata alone cannot establish absence.
+    let rebuilding = rebuilding.with_expected_source_policy(None)?;
     assert!(rebuilding.prepare_full_rebuild()?);
     assert!(!rebuilding.vector_status()?.enabled);
     assert!(!rebuilding.prepare_full_rebuild()?);
@@ -156,6 +198,7 @@ fn explicit_full_rebuild_replaces_tantivy_state_and_preserves_source_and_setting
     assert_eq!(rebuilding.status()?.files, 1);
     assert!(!rebuilding.vectors_enabled()?);
     assert!(!directory.join("lexical-0").exists());
+    assert!(!legacy.exists());
     assert!(!directory.join("fts5-rebuild.json").exists());
     assert_eq!(
         fs::read_to_string(directory.join("unrelated-settings.json"))?,
@@ -170,11 +213,10 @@ fn explicit_full_rebuild_replaces_tantivy_state_and_preserves_source_and_setting
         126
     );
     // Native scheduled --full records the intent before the worker prepares it.
-    fs::write(
-        &owner,
-        String::from_utf8(fs::read(&owner)?)?.replacen("\"version\":126", "\"version\":120", 1),
-    )?;
+    fs::remove_file(directory.join("index.sqlite3"))?;
+    fs::write(&legacy, old_database_bytes)?;
     rebuilding.scheduled_index(true, false)?;
+    assert!(!legacy.exists());
     assert_eq!(rebuilding.status()?.files, 1);
     assert!(!rebuilding.vectors_enabled()?);
     Ok(())
@@ -220,6 +262,13 @@ fn interrupted_fts_rebuild_resumes_with_or_without_an_owner_header() -> Result<(
             Some(state.path().into()),
             "default",
         )?;
+        assert!(
+            rebuilding
+                .prepare_full_rebuild()
+                .unwrap_err()
+                .is::<airk_kernel::SourcePolicyReadUnavailable>()
+        );
+        let rebuilding = rebuilding.with_expected_source_policy(None)?;
         rebuilding.scheduled_index(true, false)?;
         assert_eq!(rebuilding.status()?.files, 1);
         assert!(!directory.join("fts5-rebuild.json").exists());
@@ -247,36 +296,75 @@ fn compatible_rebuild_preparation_does_not_take_the_reader_gate() -> Result<()> 
 }
 
 #[test]
-fn fts_preparation_grows_capacity_from_authenticated_input_sizes() -> Result<()> {
-    let root = tempfile::tempdir()?;
+fn plain_fts_grows_to_index_larger_retained_input() -> Result<()> {
+    let root = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
     let state = tempfile::tempdir()?;
     fs::write(root.path().join("small.txt"), "initial")?;
     let kernel = Kernel::open(root.path(), Some(state.path().into()))?;
     kernel.configure_vectors(false)?;
     kernel.index()?;
-    let directory = state.path().join("collections-1.2/default");
-    let capacity = || -> Result<u64> {
-        Ok(serde_json::from_slice::<serde_json::Value>(&fs::read(
-            directory.join("current-owner.json"),
-        )?)?["capacity"]
-            .as_u64()
-            .unwrap())
-    };
-    let before = capacity()?;
+    let connection = rusqlite::Connection::open_with_flags(
+        state.path().join("collections-1.2/default/index.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let file_pages = || connection.query_row("PRAGMA page_count", [], |row| row.get::<_, i64>(0));
+    let before = file_pages()?;
     let source = (0..16000).map(|i| format!("CapacityNeedle item{i} original evidence with enough retained text to grow admission.\n")).collect::<String>();
     fs::write(root.path().join("large.txt"), source)?;
     kernel.index()?;
-    assert!(capacity()? > before);
-    assert!(
-        !kernel
-            .search(&SearchQuery {
-                text: "CapacityNeedle".into(),
-                path_prefix: None,
-                limit: 1,
-                max_bytes: 1024
-            })?
-            .hits
-            .is_empty()
-    );
+    assert!(file_pages()? > before);
+    let hits = kernel.search(&SearchQuery {
+        text: "CapacityNeedle".into(),
+        path_prefix: None,
+        limit: 1,
+        max_bytes: 1024,
+    })?;
+    assert_eq!(hits.hits.len(), 1);
+    assert_eq!(hits.hits[0].citation.path, "large.txt");
+    assert!(hits.hits[0].text.contains("CapacityNeedle"));
+    Ok(())
+}
+
+#[test]
+fn retired_rollback_journal_requires_reset_and_preserves_files() -> Result<()> {
+    use airk_store::service::collection::Collection;
+
+    let owner = tempfile::tempdir()?;
+    let base = owner.path().canonicalize()?;
+    let source = base.join("source");
+    let data = base.join("data");
+    fs::create_dir(&source)?;
+    let original = b"captured immutable source\n";
+    fs::write(source.join("captured.txt"), original)?;
+    let kernel = Kernel::open_service_collection(&source, Some(data.clone()), "fixture")?;
+    kernel.configure_vectors(false)?;
+    kernel.index()?;
+    let collection =
+        Collection::existing(&data, source.to_str().context("source path")?, "fixture")?;
+    let store = collection.selected_store()?;
+    let database = store.directory().join("index.sqlite3");
+    let main_bytes = fs::read(&database)?;
+    let journal = store.directory().join("current.sqlite3-journal");
+    let legacy = [0x12u8; 512];
+    fs::write(&journal, legacy)?;
+    drop(kernel);
+
+    let diagnostic =
+        Kernel::open_service_collection_for_diagnostics(&source, Some(data), "fixture")?;
+    for error in [
+        diagnostic.service_recovery_required().unwrap_err(),
+        diagnostic.recover_service_publication().unwrap_err(),
+        diagnostic
+            .read_file("captured.txt", 1, 1, 4096)
+            .unwrap_err(),
+    ] {
+        assert!(
+            error.is::<airk_store::index::IncompatibleIndex>(),
+            "{error:#}"
+        );
+    }
+    assert_eq!(fs::read(&database)?, main_bytes);
+    assert_eq!(fs::read(&journal)?, legacy);
+    assert_eq!(fs::read(source.join("captured.txt"))?, original);
     Ok(())
 }

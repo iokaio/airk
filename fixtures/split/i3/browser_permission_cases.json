@@ -1,0 +1,86 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "ok": true,
+        "result": {
+          "permission_id": "04040404040404040404040404040404",
+          "status": "permission_relayed"
+        }
+      },
+      "name": "accept",
+      "request": {
+        "choice_id": "allow",
+        "click_id": "03030303030303030303030303030303",
+        "conversation_id": "02020202020202020202020202020202",
+        "owner_generation": "01010101010101010101010101010101",
+        "permission_id": "04040404040404040404040404040404"
+      }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "workbench_permission_stale"
+        },
+        "ok": false
+      },
+      "name": "duplicate",
+      "request": {
+        "choice_id": "allow",
+        "click_id": "03030303030303030303030303030303",
+        "conversation_id": "02020202020202020202020202020202",
+        "owner_generation": "01010101010101010101010101010101",
+        "permission_id": "04040404040404040404040404040404"
+      }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "workbench_permission_choice_refused"
+        },
+        "ok": false
+      },
+      "name": "wrong_option",
+      "request": {
+        "choice_id": "always_allow",
+        "click_id": "03030303030303030303030303030303",
+        "conversation_id": "02020202020202020202020202020202",
+        "owner_generation": "01010101010101010101010101010101",
+        "permission_id": "04040404040404040404040404040404"
+      }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "workbench_permission_stale"
+        },
+        "ok": false
+      },
+      "name": "expired",
+      "request": {
+        "choice_id": "allow",
+        "click_id": "03030303030303030303030303030303",
+        "conversation_id": "02020202020202020202020202020202",
+        "owner_generation": "01010101010101010101010101010101",
+        "permission_id": "04040404040404040404040404040404"
+      }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "workbench_permission_stale"
+        },
+        "ok": false
+      },
+      "name": "stopped",
+      "request": {
+        "choice_id": "allow",
+        "click_id": "03030303030303030303030303030303",
+        "conversation_id": "02020202020202020202020202020202",
+        "owner_generation": "01010101010101010101010101010101",
+        "permission_id": "04040404040404040404040404040404"
+      }
+    }
+  ],
+  "operation": "workbench.permission.decide"
+}

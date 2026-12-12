@@ -1,0 +1,434 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# AIRK Service @VERSION@ for Linux x86-64 (split plan section 9). Per user; no administrator rights.
+# This package is unsigned: integrity rests on the digests pinned below, the
+# release checksums and GitHub attestations, not on an OS code signature.
+#
+# The script verifies the package before any native program runs, places the
+# section 9.5 layout (bin/airk, service/airksvc, notices/, payload-inventory.json)
+# and hands every other step to the packaged airk's private setup role through
+# one airk-setup-operation/1 file: predecessor removal, login startup, the
+# install record and pointer, and the service start. When ~/.local/bin exists
+# it adds one receipt-owned airk link there. It never edits shell startup
+# files. Uninstall with "airk service uninstall --yes --purge-indexes".
+set -eu
+umask 077
+# Native images are verified; standard tools resolve only from OS-owned locations.
+invoking_path=${PATH-}
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+LC_ALL=C
+export LC_ALL
+
+version='@VERSION@'
+inventory_sha256='@INVENTORY_SHA256@'
+roster_sha256='@PAYLOAD_SUMS_SHA256@'
+airk_sha256='@AIRK_SHA256@'
+file_count='@PAYLOAD_FILE_COUNT@'
+
+fail() { printf 'AIRK installer: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    cat <<'EOF'
+Usage: ./install.sh [options]
+
+  --resume FILE       resume the original private operation; no option overrides
+  --program-dir DIR   program folder (default ~/.local/lib/airk-service)
+  --data-dir DIR      index data (default ~/.local/share/airk/indexes)
+  --state-dir DIR     service state (default ~/.local/state/airk/service)
+  --cache-dir DIR     cache (default ~/.cache/airk/service)
+  --logs-dir DIR      logs (default ~/.local/state/airk/service-logs)
+  --acknowledge-reset confirm that earlier AIRK installations and their
+                      indexes are removed (required unattended when found)
+  --silent            unattended: no prompts; take the options and defaults
+  --cli-alias NAME    choose an unoccupied CLI alias instead of automatic rk/rk1/...
+  --no-cli-alias      install no shortcut; keep canonical airk
+  --no-login-startup  do not start AIRK Service at login
+  --no-start          do not start AIRK Service after installing
+  --help              show this help
+A later install defaults to the locations already in use.
+EOF
+}
+
+program='' data='' state='' cache='' logs='' resume=''
+overrides=false
+alias_option=false alias_mode=auto alias_name=''
+acknowledged=false unattended=false login=true start=true
+while [ $# -gt 0 ]; do
+    case $1 in
+        --cli-alias)
+            overrides=true
+            [ "$alias_option" = false ] || fail 'choose only one CLI alias option.'
+            [ $# -ge 2 ] && [ -n "$2" ] || fail '--cli-alias needs a nonempty name.'
+            alias_option=true; alias_mode=name; alias_name=$2; shift 2; continue ;;
+        --no-cli-alias)
+            overrides=true
+            [ "$alias_option" = false ] || fail 'choose only one CLI alias option.'
+            alias_option=true; alias_mode=none; shift; continue ;;
+        --resume)
+            [ $# -ge 2 ] || fail "--resume needs the absolute original operation-request.json."
+            [ -z "$resume" ] || fail "--resume may be supplied only once."
+            resume=$2; shift 2; continue ;;
+        --program-dir|--data-dir|--state-dir|--cache-dir|--logs-dir)
+            overrides=true
+            [ $# -ge 2 ] || fail "$1 needs a folder."
+            name=${1#--}; name=${name%-dir}; value=$2; shift 2 ;;
+        --program-dir=*|--data-dir=*|--state-dir=*|--cache-dir=*|--logs-dir=*)
+            overrides=true
+            name=${1%%=*}; name=${name#--}; name=${name%-dir}; value=${1#*=}; shift ;;
+        --acknowledge-reset) overrides=true; acknowledged=true; shift; continue ;;
+        --silent|--yes) unattended=true; shift; continue ;;
+        --no-login-startup) overrides=true; login=false; shift; continue ;;
+        --no-start) overrides=true; start=false; shift; continue ;;
+        -h|--help) usage; exit 0 ;;
+        *) fail "unknown option $1 (see --help)." ;;
+    esac
+    case $name in
+        program) program=$value ;; data) data=$value ;; state) state=$value ;;
+        cache) cache=$value ;; logs) logs=$value ;;
+    esac
+done
+
+if [ -n "$resume" ]; then
+    [ "$overrides" = false ] || fail '--resume takes original options and locations; overrides are forbidden.'
+    case $resume in /?*) ;; *) fail '--resume requires an absolute original request path.' ;; esac
+    [ -f "$resume" ] && [ ! -L "$resume" ] || fail 'the original recovery request is missing or linked.'
+fi
+
+for tool in sha256sum find od tr sed head cut cp mv chmod mkdir mktemp date id uname wc readlink ln rm; do
+    command -v "$tool" >/dev/null 2>&1 || fail "$tool is required."
+done
+
+# ---------- Verify the package before the first native execution ----------
+package_dir=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd)
+cd -- "$package_dir"
+[ -f payload.sha256 ] && [ ! -L payload.sha256 ] \
+    || fail 'the payload checksum roster is missing or linked; extract the complete package again.'
+printf '%s  %s\n' "$roster_sha256" payload.sha256 | sha256sum --check --strict --status \
+    || fail 'the payload checksum roster changed. Download the complete package again.'
+[ -d payload ] && [ ! -L payload ] || fail 'the payload folder is missing or linked.'
+unsafe=$(find payload \( -type l -o \( ! -type f ! -type d \) -o \( -type f -links +1 \) \) -print | head -n 1)
+[ -z "$unsafe" ] || fail "the payload contains a linked or special file: $unsafe"
+count=$(find payload -type f -print | wc -l | tr -d '[:space:]')
+[ "$count" = "$file_count" ] || fail 'the payload file roster changed. Download the complete package again.'
+sha256sum --check --strict --status payload.sha256 \
+    || fail 'payload bytes differ from this installer. Download the complete package again.'
+printf '%s  %s\n' "$inventory_sha256" payload/payload-inventory.json | sha256sum --check --strict --status \
+    || fail 'the payload inventory differs from this installer.'
+printf '%s  %s\n' "$airk_sha256" payload/service/airksvc | sha256sum --check --strict --status \
+    || fail 'the packaged AIRK service image changed. Download the complete package again.'
+
+[ "$(uname -s)" = Linux ] || fail 'this package is for Linux x86-64.'
+case $(uname -m) in x86_64|amd64) ;; *) fail 'this package is for Linux x86-64.' ;; esac
+[ -x payload/service/airksvc ] && [ -x payload/bin/airk ] \
+    || fail 'the packaged executables lost their mode; extract the complete tar.gz package again.'
+
+# ---------- Locations (U39) ----------
+# Defaults follow HOME; the install pointer is at the account's passwd home
+# (docs/split/contracts.md section 5.2), as setup reads it.
+passwd_home=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || true)
+home=${HOME:-}
+case $home in /?*) ;; *) home=$passwd_home ;; esac
+case $home in /?*) ;; *) fail 'the home folder of this account could not be determined.' ;; esac
+xdg() { case ${1:-} in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$home" "$2" ;; esac; }
+work=$(mktemp -d "$home/.airk-setup-recovery.XXXXXXXXXX") || fail 'no temporary folder.'
+trap 'printf "AIRK setup recovery: %s\nOriginal request: %s\n" "$work" "${recovery_request:-${operation:-$resume}}" >&2' EXIT
+
+image="$work/airk-setup"
+cp -- payload/service/airksvc "$image"
+chmod 700 "$image"
+printf '%s  %s\n' "$airk_sha256" "$image" | sha256sum --check --strict --status || fail 'the retained setup image changed.'
+
+# Native validates canonical original custody, admitted ownership and actual roots.
+# Its scalar output is data, never shell code; the wrapper does not decode I4.
+recovery_field() {
+    "$image" __airk_role setup --operation "$resume" --recovery-field "$1" 2>"$work/setup.err"
+}
+# Command substitution removes trailing LF; a success-only suffix preserves
+# the native scalar exactly, including any suffix already present in a root.
+show_completion() { # operation folder, did native completion run
+    # Keep the structured result for redirected consumers and in setup.out.
+    if [ "$2" = true ] && [ ! -t 1 ]; then cat "$work/setup.out"; fi
+    if [ -s "$1/leftovers-summary.txt" ]; then
+        cat "$1/leftovers-summary.txt" >&2 || :
+    elif [ "$2" = true ] && [ -s "$work/setup.err" ]; then
+        cat "$work/setup.err" >&2 || :
+    fi
+}
+
+recovery_location() {
+    case $1 in program|data|state|cache|logs) ;; *) return 64 ;; esac
+    recovery_scalar=$(recovery_field "$1" && printf '.') || return "$?"
+    case $1 in
+        program) program=${recovery_scalar%.} ;;
+        data) data=${recovery_scalar%.} ;;
+        state) state=${recovery_scalar%.} ;;
+        cache) cache=${recovery_scalar%.} ;;
+        logs) logs=${recovery_scalar%.} ;;
+    esac
+}
+
+lease_wrapper() {
+    held=$("$image" __airk_role setup --operation "$1" --recovery-field wrapper-lease-held 2>"$work/setup.err") || fail 'the original wrapper lease could not be reviewed.'
+    case $held in
+        true) return 0 ;;
+        false)
+            fresh_choice=${2:-}
+            set -- "$image" __airk_role setup --operation "$1" --wrapper-lease-script "$package_dir/install.sh"
+            if [ "$fresh_choice" = fresh ]; then
+                case $alias_mode in
+                    auto) set -- "$@" --auto-cli-alias --cli-alias-search-path "$invoking_path" ;;
+                    name) set -- "$@" --cli-alias "$alias_name" --cli-alias-search-path "$invoking_path" ;;
+                    none) set -- "$@" --no-cli-alias ;;
+                    *) fail 'invalid CLI alias selection.' ;;
+                esac
+            fi
+            [ "$unattended" = false ] || set -- "$@" --wrapper-silent
+            exec "$@" ;;
+        *) fail 'invalid native wrapper lease observation.' ;;
+    esac
+}
+placement_required=true completion_required=true
+if [ -n "$resume" ]; then
+    recovery_kind=$(recovery_field kind) || fail 'original operation kind was refused.'
+    recovery_requester=$(recovery_field requested-by) || fail 'original operation requester was refused.'
+    case $recovery_kind in
+        install|repair|upgrade) [ "$recovery_requester" = "install-sh" ] || fail 'this request belongs to a different installer.' ;;
+        uninstall|purge) [ "$recovery_requester" = airkctl ] || fail 'removal belongs to a different native owner.' ;;
+        *) fail 'unsupported original operation kind.' ;;
+    esac
+    [ "$(recovery_field inventory-sha256)" = "$inventory_sha256" ] || fail 'resume requires the exact original installer payload.'
+    recovery_location program || fail 'original program custody was refused.'
+    recovery_location data || fail 'original data custody was refused.'
+    recovery_location state || fail 'original state custody was refused.'
+    recovery_location cache || fail 'original cache custody was refused.'
+    recovery_location logs || fail 'original logs custody was refused.'
+    case $recovery_kind in
+        uninstall|purge)
+            lease_wrapper "$resume"
+            completion_required=$(recovery_field completion-required) || fail 'original removal state could not be reconciled.'
+            case $completion_required in true|false) ;; *) fail 'invalid native removal observation.' ;; esac
+            if [ "$completion_required" = true ]; then
+                "$image" __airk_role setup --operation "$resume" >"$work/setup.out" 2>"$work/setup.err" || fail 'original removal did not complete; preserve the original request and recovery image.'
+            fi
+            show_completion "${resume%/*}" "$completion_required"
+            printf '%s\n' 'Original native removal completed; retained diagnostics are preserved.'
+            exit 0 ;;
+    esac
+    placement_required=$(recovery_field placement-required) || fail 'original operation state could not be reconciled.'
+    case $placement_required in true|false) ;; *) fail 'invalid native recovery observation.' ;; esac
+    completion_required=$(recovery_field completion-required) || fail 'original native completion could not be reconciled.'
+    case $completion_required in true|false) ;; *) fail 'invalid native completion observation.' ;; esac
+    [ "$placement_required" = false ] || [ "$completion_required" = true ] || fail 'native placement/completion observation conflicts.'
+    id=$(recovery_field operation-id) || fail 'original operation identity was refused.'
+fi
+
+d_program="$home/.local/lib/airk-service"
+d_data="$(xdg "${XDG_DATA_HOME:-}" .local/share)/airk/indexes"
+d_state="$(xdg "${XDG_STATE_HOME:-}" .local/state)/airk/service"
+d_cache="$(xdg "${XDG_CACHE_HOME:-}" .cache)/airk/service"
+d_logs="$(xdg "${XDG_STATE_HOME:-}" .local/state)/airk/service-logs"
+
+# A later install keeps the locations already in use (section 9.2). The
+# pointer and record are canonical one-line JSON written by setup; setup
+# verifies them again, so a value read here is only a default.
+pointer="${passwd_home:-$home}/.config/airk/install-pointer/current.json"
+field() { printf '%s\n' "$2" | sed -n 's/.*"'"$1"'":"\([^"\\]*\)".*/\1/p' | head -n 1; }
+if [ -f "$pointer" ] && [ ! -L "$pointer" ]; then
+    previous=$(field program "$(head -c 4096 -- "$pointer")")
+    record="$previous/install-record.json"
+    if [ -n "$previous" ] && [ -f "$record" ] && [ ! -L "$record" ]; then
+        located=$(head -c 65536 -- "$record" | sed -n 's/.*"locations":{\([^}]*\)}.*/\1/p')
+        if [ -n "$located" ]; then
+            d_program=$previous
+            for role in data state cache logs; do
+                found=$(field "$role" "$located")
+                [ -z "$found" ] || eval "d_$role=\$found"
+            done
+        fi
+    fi
+fi
+
+interactive=false
+if [ "$unattended" = false ] && [ -t 0 ]; then interactive=true; fi
+ask() {
+    answer=''
+    if [ "$interactive" = true ]; then
+        printf '%s [%s]: ' "$2" "$3" >&2
+        IFS= read -r answer || answer=''
+    fi
+    [ -n "$answer" ] || answer=$3
+    eval "$1=\$answer"
+}
+[ -n "$program" ] || ask program 'Program folder' "$d_program"
+[ -n "$data" ] || ask data 'Index data' "$d_data"
+[ -n "$state" ] || state=$d_state
+[ -n "$cache" ] || ask cache 'Cache' "$d_cache"
+[ -n "$logs" ] || ask logs 'Logs' "$d_logs"
+
+# Setup refuses anything but canonical JSON; these characters keep each path
+# a plain JSON string. Setup validates ownership, links and nesting (U39/U50).
+for role in program data state cache logs; do
+    eval "value=\$$role"
+    while [ "$value" != / ] && [ "${value%/}" != "$value" ]; do value=${value%/}; done
+    case $value in /?*) ;; *) fail "the $role location must be an absolute folder: $value" ;; esac
+    case $value in *[[:cntrl:]]*) fail "the $role location contains a control character: $value" ;; esac
+    eval "$role=\$value"
+done
+
+# ---------- Setup operations (airk-setup-operation/1) ----------
+
+# Keep ordinary UTF-8 literal; native Core rejects malformed Unicode.
+# Controls were refused above. Escape the two remaining JSON metacharacters.
+json_path() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+j_program=$(json_path "$program")
+j_data=$(json_path "$data")
+j_state=$(json_path "$state")
+j_cache=$(json_path "$cache")
+j_logs=$(json_path "$logs")
+sequence=0
+write_operation() { # kind acknowledged login start
+    sequence=$((sequence + 1))
+    folder="$work/operation-$sequence"
+    mkdir -m 700 -- "$folder"
+    cp -- payload/payload-inventory.json "$folder/payload-inventory.json"
+    id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    [ "${#id}" -eq 32 ] || fail 'could not create an operation identity.'
+    created=$(( $(date +%s) * 1000 ))
+    operation="$folder/operation.json"
+    printf '{"schema":"airk-setup-operation/1","operation_id":"%s","kind":"%s","created_unix_ms":%s,"expires_unix_ms":%s,"requested_by":"install-sh","acknowledgements":{"predecessor_removal":%s,"index_reset":%s},"locations":{"program":"%s","data":"%s","state":"%s","cache":"%s","logs":"%s"},"payload_inventory_sha256":"%s","options":{"login_startup":%s,"start":%s,"delete_indexes":"keep"}}\n' \
+        "$id" "$1" "$created" "$((created + 600000))" "$2" "$2" \
+        "$j_program" "$j_data" "$j_state" "$j_cache" "$j_logs" "$inventory_sha256" "$3" "$4" > "$operation"
+    cp -- "$operation" "$folder/operation-request.json"
+    recovery_request="$folder/operation-request.json"
+}
+setup_failure() {
+    if [ -s "$folder/error.txt" ]; then cat -- "$folder/error.txt" >&2; else cat -- "$work/setup.err" >&2; fi
+}
+run_setup() { # image [mode]
+    if "$1" __airk_role setup --operation "$operation" ${2:+"$2"} >"$work/setup.out" 2>"$work/setup.err"; then
+        return 0
+    fi
+    return 1
+}
+
+
+# Native owns name validation, PATH collision checks and saved operation intent.
+choose_cli_alias() {
+    [ "$alias_mode" != none ] || return 0
+    if [ "$alias_mode" = auto ]; then
+        [ "$interactive" = true ] || return 0
+        alias_name=rk
+    fi
+    while :; do
+        alias_status=$("$image" __airk_role setup --operation "$operation" --probe-cli-alias --cli-alias "$alias_name" --cli-alias-search-path "$invoking_path") \
+            || fail 'the CLI alias could not be reviewed.'
+        case $alias_status in
+            available|owned) alias_mode=name; return 0 ;;
+            collision)
+                [ "$alias_mode" = auto ] && [ "$interactive" = true ] \
+                    || fail 'the requested CLI alias is occupied; choose --cli-alias NAME or --no-cli-alias.'
+                printf 'Command %s already exists. Enter another alias (blank for no alias): ' "$alias_name" >&2
+                IFS= read -r alias_name || fail 'alias choice cancelled; nothing was installed.'
+                if [ -z "$alias_name" ]; then alias_mode=none; return 0; fi ;;
+            *) fail 'invalid native CLI alias observation.' ;;
+        esac
+    done
+}
+
+# U13 disclosure: setup --plan reports what it found; nothing changes.
+if [ -n "$resume" ]; then
+    operation=$resume
+    folder=$(dirname -- "$operation")
+    recovery_request="$folder/operation-request.json"
+    lease_wrapper "$operation"
+    if [ "$placement_required" = true ]; then
+        run_setup "$image" --prepare || { setup_failure; fail 'original setup could not resume preparation; nothing was placed.'; }
+    fi
+else
+write_operation install false false false
+run_setup "$image" --plan || { setup_failure; fail 'setup could not review this installation.'; }
+plan=$(cat -- "$folder/plan.json")
+tr -d '\r' < "$folder/plan.txt"
+case $plan in *'"location_problems":[]'*) ;; *) fail 'choose other locations (see above).' ;; esac
+case $plan in *'"blockers":[]'*) ;; *) fail 'resolve the native setup blockers before installation (see above).' ;; esac
+choose_cli_alias
+case $plan in *'"removed":true'*) needs_acknowledgement=true ;; *) needs_acknowledgement=false ;; esac
+printf 'AIRK Service %s will be installed in %s\n  index data %s\n  state %s\n  cache %s\n  logs %s\n' \
+    "$version" "$program" "$data" "$state" "$cache" "$logs"
+if [ "$needs_acknowledgement" = true ] && [ "$acknowledged" = false ]; then
+    [ "$interactive" = true ] \
+        || fail 'pass --acknowledge-reset to confirm that earlier AIRK installations and their indexes are removed.'
+    printf 'Type "yes" to remove the earlier AIRK installations and their indexes: ' >&2
+    IFS= read -r reply || reply=''
+    [ "$reply" = yes ] || fail 'cancelled; nothing was changed.'
+    acknowledged=true
+elif [ "$interactive" = true ]; then
+    printf 'Continue? [Y/n] ' >&2
+    IFS= read -r reply || reply=''
+    case $reply in ''|y|Y|yes) ;; *) fail 'cancelled; nothing was changed.' ;; esac
+fi
+
+# Retirement and the drain run before any file is replaced (section 9.6).
+write_operation install "$acknowledged" "$login" "$start"
+lease_wrapper "$operation" fresh
+run_setup "$image" --prepare || { setup_failure; fail 'setup did not prepare the installation; nothing was placed.'; }
+
+fi
+
+# ---------- Place the section 9.5 layout ----------
+place() {
+    umask 022
+    while read -r _ path; do
+        relative=${path#payload/}
+        target="$program/$relative"
+        mkdir -p -- "$(dirname -- "$target")"
+        case $relative in service/airksvc|bin/airk) mode=755 ;; *) mode=644 ;; esac
+        # A new name, then a rename: a running image is never written in place.
+        temporary=$(mktemp "$target.airk-new.XXXXXXXXXX") || return 1
+        cp -- "$path" "$temporary" && chmod "$mode" "$temporary" \
+            && mv -f -- "$temporary" "$target" \
+            || { rm -f -- "$temporary"; return 1; }
+    done < payload.sha256
+}
+if [ "$placement_required" = true ]; then
+place || fail "files could not be placed in $program; preserve the reported recovery folder and check service status before recovery."
+printf '%s  %s\n' "$airk_sha256" "$program/service/airksvc" | sha256sum --check --strict --status \
+    || fail 'the installed service image changed; its files were preserved.'
+
+# The same operation resumes from its receipt with the placed image.
+fi
+if [ "$completion_required" = true ]; then
+if ! run_setup "$image"; then
+    setup_failure
+    fail 'AIRK Service files are installed, but setup did not complete. Run "airk service status"; preserve the reported recovery folder and check service status before recovery.'
+fi
+fi
+show_completion "$folder" "$completion_required"
+
+# ---------- airk on PATH: one receipt-owned link, no shell startup edits ----------
+airkctl="$program/bin/airk"
+bin="$home/.local/bin"
+link="$bin/airk"
+receipt="$program/airkctl-link-owner.txt"
+if [ -d "$bin" ] && [ ! -L "$bin" ]; then
+    if [ -L "$link" ] && [ "$(readlink -- "$link")" = "$airkctl" ]; then
+        [ -f "$receipt" ] || printf '%s already links to %s; it is not claimed by this installation.\n' "$link" "$airkctl"
+    elif [ -e "$link" ] || [ -L "$link" ]; then
+        printf '%s exists and was left unchanged. airk is %s\n' "$link" "$airkctl"
+    else
+        printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" > "$receipt"
+        ln -s -- "$airkctl" "$link" || { rm -f -- "$receipt"; printf 'airk is %s\n' "$airkctl"; }
+    fi
+else
+    printf 'airk is %s (add its folder to PATH yourself; no shell startup file was changed).\n' "$airkctl"
+fi
+# Display the native completion note; it records the actual saved alias and
+# canonical absolute client path, including no-alias recovery.
+if [ -f "$program/airkctl-aliases.txt" ] && [ ! -L "$program/airkctl-aliases.txt" ]; then
+    cat "$program/airkctl-aliases.txt"
+fi
+printf 'Canonical CLI: %s\n' "$airkctl"
+printf 'If these commands are not found, add ~/.local/bin to PATH; no profile was edited.\n'
+printf '%s\n' 'For this shell: export PATH="$HOME/.local/bin:$PATH"'
+printf 'AIRK Service %s is installed. Use the canonical CLI path above with the open command\n' "$version"

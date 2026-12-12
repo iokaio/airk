@@ -9,30 +9,46 @@ use airk_ingest::IndexReport;
 pub use airk_ingest::pdf_worker::dispatch as dispatch_pdf_worker;
 pub use airk_store::current::CurrentGateContention;
 
+mod agent_assist;
+#[cfg(all(debug_assertions, feature = "test-support"))]
+pub use agent_assist::fixture_clock as agent_code_fixture_clock;
+/// Agent settings for one read (decision A14): `with_assist(resolved, caller, || ...)`.
+pub use agent_assist::{Caller as AssistCaller, with_assist};
+/// Decision 88: the Workbench turn change witness, owned by ingest.
+pub use airk_ingest::change_witness;
+pub use airk_ingest::syntax::rust_failure_link;
 pub mod analysis;
 pub mod changes;
+pub mod combined_reads;
 pub mod compression;
 mod continuity;
 pub mod coverage;
 pub mod current;
+pub use current::enrichment::EnrichmentResumeOutcome;
 pub mod diagnostics;
 mod discovery;
 mod execution;
 pub mod extraction;
 mod historical;
+pub mod inference_owner;
+mod profile_families;
 pub use historical::{HistoryAvailability, HistoryAvailabilityRequest};
 pub mod history_controls;
+pub mod legacy_adoption;
 pub mod limits;
 pub mod maintenance;
 /// Read-only native capability/catalog inspection; does not open collection state.
 pub use airk_retrieval::model_catalog::inspect_catalog as inspect_model_catalog;
 mod publication;
+mod rebuild_observation;
 mod references;
 mod remote_tokenization;
 mod resources;
+pub use resources::OwnerActivity;
 pub mod retrieval_retry;
 pub mod roots;
 pub mod scheduler;
+pub mod scoped_reads;
 pub mod service_broker;
 pub mod service_configuration;
 mod service_enrichment;
@@ -44,6 +60,9 @@ mod service_publication;
 pub mod service_resource_observations;
 pub mod service_resources;
 mod shared_models;
+pub mod source_observations;
+pub mod source_policy;
+pub use source_policy::SourcePolicyReadUnavailable;
 pub mod source_watch;
 pub mod storage;
 #[cfg(feature = "local-inference")]
@@ -51,8 +70,10 @@ mod tokenization;
 #[cfg(not(feature = "local-inference"))]
 use remote_tokenization as tokenization;
 pub mod usage;
-pub mod usage_page;
+/// Moved to `airk-core` (split plan C1); re-exported so existing paths resolve.
+pub use airk_core::usage_page;
 pub mod vectors;
+pub mod verification;
 pub mod watcher;
 pub mod workbench;
 use airk_retrieval::truncate_utf8;
@@ -62,6 +83,26 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// Release this process's verification seals, their change-notification
+/// handles and expired source-policy bindings for one collection. The service
+/// hosts every owner in one process; call this when a hosted owner of
+/// `collection` under `data_root` exits so these do not outlive it. Live
+/// bindings and requests held by another owner are never invalidated.
+pub fn release_collection_caches(data_root: &Path, collection: &str) {
+    let mut components = Path::new(collection).components();
+    if !matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    ) {
+        return; // Never widen release to a namespace or another collection.
+    }
+    for namespace in ["collections-1.4", "collections-1.2"] {
+        let directory = data_root.join(namespace).join(collection);
+        airk_store::current::release_collection_caches(&directory);
+        source_policy::release_expired_runtimes(&directory);
+    }
+}
+
 #[cfg(test)]
 fn unlinked_tempdir() -> Result<tempfile::TempDir> {
     // Strict model/registration fixtures use the same physical paths that
@@ -69,9 +110,19 @@ fn unlinked_tempdir() -> Result<tempfile::TempDir> {
     Ok(tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?)
 }
 
+const WORKSPACE_NOT_INDEXED: &str = "workspace is not indexed; run airk index first";
+
 #[derive(Clone)]
 pub struct Kernel {
+    source_policy: Arc<std::sync::Mutex<source_policy::PolicyRuntime>>,
+    read_scope: Option<Arc<scoped_reads::SessionScope>>,
+    request_publication: Option<Arc<current::runtime::RequestPublication>>,
+    verification_cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
+    lexical_nomination_checkpoint: Option<LexicalNominationCheckpoint>,
+    lexical_audit_wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    lexical_repair_reservation: Option<LexicalRepairReservation>,
     progress: Option<ProgressObserver>,
+    rebuild_observer: Option<Arc<rebuild_observation::RebuildObserver>>,
     root: PathBuf,
     collection: String,
     data_root: PathBuf,
@@ -79,6 +130,9 @@ pub struct Kernel {
     service_collection: Option<airk_store::service::collection::Collection>,
     service_selection: Option<Arc<airk_store::service::collection::Selection>>,
     service_freshness: Option<Arc<service_freshness::Cache>>,
+    lexical_repair_timing: Arc<std::sync::Mutex<Option<LexicalRepairTiming>>>,
+    lexical_audit:
+        Arc<std::sync::Mutex<airk_store::service::collection::integrity::LexicalAuditCursor>>,
     native_owner: Arc<
         std::sync::Mutex<
             Option<airk_store::service::collection::integrity::native_owner::NativeOwnerSession>,
@@ -87,6 +141,34 @@ pub struct Kernel {
 }
 
 type ProgressObserver = Arc<dyn Fn(&airk_core::readiness::IndexProgress) + Send + Sync>;
+type LexicalNominationCheckpoint = Arc<dyn Fn() -> Result<()> + Send + Sync>;
+
+type LexicalRepairCallback =
+    Box<dyn FnOnce(airk_store::service::collection::integrity::VerifiedLexicalRepair) + Send>;
+
+struct LexicalRepairTiming {
+    publication: airk_store::current::CurrentToken,
+    settings: airk_core::identity::Sha256Digest,
+    repair: std::time::Duration,
+    replay: Option<std::time::Duration>,
+}
+
+struct LexicalRepairRegistration {
+    publication: airk_store::current::CurrentToken,
+    deadline: std::time::Instant,
+    callback: Option<LexicalRepairCallback>,
+    waiter: Option<airk_store::service::collection::integrity::LexicalAuditWaiter>,
+}
+
+/// Request-owned observation of the maintenance owner's verified repair.
+#[derive(Clone)]
+pub struct LexicalRepairReservation(Arc<std::sync::Mutex<LexicalRepairRegistration>>);
+
+impl LexicalRepairReservation {
+    pub fn is_registered(&self) -> bool {
+        self.0.try_lock().is_ok_and(|state| state.waiter.is_some())
+    }
+}
 
 #[cfg(windows)]
 fn managed_data_path(path: PathBuf) -> Result<PathBuf> {
@@ -125,6 +207,14 @@ fn managed_data_path(path: PathBuf) -> Result<PathBuf> {
 #[derive(Serialize)]
 pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub rebuild: Option<airk_core::rebuild::RebuildObservation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rebuild_unavailable: Option<airk_core::rebuild::RebuildUnavailable>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legacy_adoption: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_policy: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_availability: Option<service_projects::SourceObservation>,
     pub execution: airk_core::execution::ExecutionPlan,
     pub indexing: airk_core::extraction::IndexCoverage,
@@ -146,12 +236,20 @@ pub struct Status {
     pub local_model_ready: bool,
     pub vectors_enabled: bool,
     pub indexed_vectors: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vector_identity: Option<airk_core::readiness::VectorIdentity>,
     pub vector_selection_digest: Option<airk_core::identity::Sha256Digest>,
     pub vector_eligible_artifacts: usize,
     pub vector_excluded_artifacts: usize,
+    #[serde(skip_serializing_if = "zero_unavailable_vectors")]
+    pub vector_unavailable_artifacts: usize,
     pub semantic_producer: Option<String>,
     pub imported_facts: usize,
     pub imported_relationships: usize,
+}
+
+fn zero_unavailable_vectors(value: &usize) -> bool {
+    *value == 0
 }
 
 #[derive(Serialize)]
@@ -167,6 +265,10 @@ pub struct FileList {
 
 #[derive(Serialize)]
 pub struct FileInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legacy_saved_evidence: Option<legacy_adoption::LegacySavedFileCompatibility>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_families: Option<airk_core::profile_families::ProfileFamilyReport>,
     pub publication: Option<airk_core::evidence::RevisionEnvelope>,
     pub source: airk_store::roots::SourceLocation,
     pub generation: u64,
@@ -309,12 +411,28 @@ impl Kernel {
             None
         };
         let store = if let Some(collection) = &service_collection {
-            collection.selected_store()?
+            if recover {
+                collection.selected_store()?
+            } else {
+                collection.select_for_diagnostics()?
+            }
         } else {
             FileStore::new(directory.join("collections-1.2").join(collection))
         };
         let kernel = Self {
+            source_policy: source_policy::PolicyRuntime::shared_load(if service {
+                directory.join("collections-1.4").join(collection)
+            } else {
+                store.directory().to_path_buf()
+            })?,
+            read_scope: None,
+            request_publication: None,
+            verification_cancellation: None,
+            lexical_nomination_checkpoint: None,
+            lexical_audit_wake: None,
+            lexical_repair_reservation: None,
             progress: None,
+            rebuild_observer: None,
             root,
             collection: collection.into(),
             data_root: directory.clone(),
@@ -322,9 +440,22 @@ impl Kernel {
             service_collection,
             service_selection: None,
             service_freshness: None,
+            lexical_audit: Arc::default(),
+            lexical_repair_timing: Arc::default(),
             native_owner: Arc::new(std::sync::Mutex::new(None)),
         };
         if recover {
+            if kernel.store.plain_index_present()? {
+                // A previous producer is an explicit Management action. Opening this
+                // collection cannot enter the ordinary bootstrap recovery branch.
+                let check = kernel.require_current_vector_engine();
+                if check.as_ref().is_err_and(|error| {
+                    error.is::<airk_core::readiness::VectorEngineReindexRequired>()
+                        || error.is::<airk_store::current::plain::SharedModelRuntimeRequired>()
+                }) {
+                    check?;
+                }
+            }
             kernel.recover_runtime_bootstrap()?;
             if let Some(scope) = kernel.current_scope()? {
                 let needs_recovery = match kernel
@@ -346,6 +477,49 @@ impl Kernel {
                 }
             }
         }
+        kernel.observe_retained_source_policy()?;
+        Ok(kernel)
+    }
+
+    /// Read existing native metadata without creation, bootstrap recovery,
+    /// replacement cleanup or model initialization. This grants no staged read
+    /// authority; it is also the base for exact native job admission.
+    pub fn open_existing_service_observer(
+        registration: &airk_core::service::ProjectRegistration,
+    ) -> Result<Self> {
+        service_projects::validate_retained(registration)?;
+        let collection = airk_store::service::collection::Collection::existing(
+            Path::new(&registration.data_root),
+            &registration.root,
+            &registration.collection,
+        )?;
+        let store = collection.select_for_diagnostics()?;
+        let kernel = Self {
+            source_policy: source_policy::PolicyRuntime::shared_load(
+                Path::new(&registration.data_root)
+                    .join("collections-1.4")
+                    .join(&registration.collection),
+            )?,
+            read_scope: None,
+            request_publication: None,
+            verification_cancellation: None,
+            lexical_nomination_checkpoint: None,
+            lexical_audit_wake: None,
+            lexical_repair_reservation: None,
+            progress: None,
+            rebuild_observer: None,
+            root: PathBuf::from(&registration.root),
+            collection: registration.collection.clone(),
+            data_root: PathBuf::from(&registration.data_root),
+            store,
+            service_collection: Some(collection),
+            service_selection: None,
+            service_freshness: None,
+            lexical_audit: Arc::default(),
+            lexical_repair_timing: Arc::default(),
+            native_owner: Arc::new(std::sync::Mutex::new(None)),
+        };
+        kernel.observe_retained_source_policy()?;
         Ok(kernel)
     }
 
@@ -368,6 +542,8 @@ impl Kernel {
     }
 
     pub fn require_service_sources(&self) -> Result<()> {
+        #[cfg(test)]
+        self.note_service_source_check();
         if self.service_collection.is_some() {
             service_projects::require_source(&self.root)?;
             let roots =
@@ -379,6 +555,12 @@ impl Kernel {
         Ok(())
     }
     fn service_source_observation(&self) -> Option<service_projects::SourceObservation> {
+        // A published-scope grant does not authorize mutable pending roots.
+        // Retain unknown availability until a separately scoped live check is
+        // available; never expand a status read through RootConfig.
+        if self.read_scope.is_some() {
+            return None;
+        }
         self.service_collection.as_ref()?;
         use service_projects::SourceState;
         let (state, reason) = match self.require_service_sources() {
@@ -419,6 +601,7 @@ impl Kernel {
         &self.collection
     }
     pub fn collections(&self) -> Result<Vec<CollectionUsage>> {
+        self.require_unrestricted_read()?;
         airk_store::list_collections(&self.data_root)
     }
     pub fn remove_collection(&self, id: &str) -> Result<CollectionUsage> {
@@ -438,16 +621,16 @@ impl Kernel {
     }
 
     fn load_optional(&self) -> Result<Option<Snapshot>> {
+        self.require_unrestricted_read()?;
         let Some(scope) = self.current_scope()? else {
             return Ok(None);
         };
-        let read = self.store.current_read(&scope)?;
+        let read = self.attach_private_read(self.store.current_read(&scope)?)?;
         self.current_scan_projection(&read).map(Some)
     }
 
     fn load(&self) -> Result<Snapshot> {
-        self.load_optional()?
-            .context("workspace is not indexed; run airk index first")
+        self.load_optional()?.context(WORKSPACE_NOT_INDEXED)
     }
 
     pub fn initialize(&self) -> Result<Status> {
@@ -484,10 +667,8 @@ impl Kernel {
     }
 
     fn vector_search(&self, query: &SearchQuery, hybrid: bool) -> Result<SearchResponse> {
-        ensure!(
-            self.vectors_enabled()?,
-            "vector search is disabled for this collection"
-        );
+        // The pinned current reader checks publication compatibility before the
+        // mode-specific vector policy, including a disabled selection.
         self.current_search(
             query,
             if hybrid {
@@ -526,12 +707,17 @@ impl Kernel {
         let quota = self.collection_quota()?;
         // The reservation includes temporary and retained bytes together. Each
         // provider charges before writes; exhausting it leaves the active pin intact.
+        let free = self.reservation_headroom(&quota)?;
+        quota.reserve_available(&self.collection, (free / 2).min(maximum))
+    }
+
+    fn reservation_headroom(&self, quota: &airk_store::quota::Quota) -> Result<u64> {
         let status = quota.status()?;
         let root_free = status
             .root_limit_bytes
             .saturating_sub(status.used_bytes)
             .saturating_sub(status.reserved_bytes);
-        let free = status
+        Ok(status
             .collections
             .get(&self.collection)
             .map_or(root_free, |c| {
@@ -539,8 +725,7 @@ impl Kernel {
                     .saturating_sub(c.used_bytes)
                     .saturating_sub(c.reserved_bytes)
             })
-            .min(root_free);
-        quota.reserve_available(&self.collection, (free / 2).min(maximum))
+            .min(root_free))
     }
 
     pub fn read_file(
@@ -591,10 +776,9 @@ impl Kernel {
                 .filter(|c| c.end_line >= start_line && c.start_line <= end_line)
                 .map(|c| &c.location);
             let location = locations.next().context("document location unavailable")?;
-            ensure!(
-                locations.all(|other| other == location),
-                "range crosses document locations; request one page/block/slide at a time"
-            );
+            if !locations.all(|other| other == location) {
+                return Err(airk_core::read_arguments::crossed_document_locations().into());
+            }
             location.clone()
         };
         Self::selected_lines_response(
@@ -628,23 +812,10 @@ impl Kernel {
         lines: impl Iterator<Item = (usize, &'a str)>,
         max_bytes: usize,
     ) -> Result<SearchResponse> {
-        let mut remaining = max_bytes;
-        let mut text = String::new();
-        let mut truncated = false;
-        for (number, line) in lines {
-            if number < start_line || number > end_line {
-                continue;
-            }
-            let (part, cut) = truncate_utf8(line, remaining);
-            remaining -= part.len();
-            text.push_str(&part);
-            if cut {
-                truncated = true;
-                break;
-            }
-        }
+        let (text, truncated) = Self::indexed_range_text(start_line, end_line, lines, max_bytes);
         Ok(SearchResponse {
             publication,
+            execution: None,
             semantic_readiness: None,
             discovery_readiness: None,
             generation: snapshot.generation,
@@ -664,21 +835,58 @@ impl Kernel {
         })
     }
 
+    /// Project the canonical indexed line range without changing its UTF-8 bytes.
+    fn indexed_range_text<'a>(
+        start_line: usize,
+        end_line: usize,
+        lines: impl Iterator<Item = (usize, &'a str)>,
+        max_bytes: usize,
+    ) -> (String, bool) {
+        let mut remaining = max_bytes;
+        let mut text = String::new();
+        for (number, line) in lines {
+            if number < start_line || number > end_line {
+                continue;
+            }
+            let (part, cut) = truncate_utf8(line, remaining);
+            remaining -= part.len();
+            text.push_str(&part);
+            if cut {
+                return (text, true);
+            }
+        }
+        (text, false)
+    }
+
     pub fn file_info(&self, path: &str) -> Result<FileInfo> {
-        self.current_file_info(self.current_reader()?.as_ref(), path)
+        self.file_info_with_profile_families(path, false)
+    }
+    pub fn file_info_with_profile_families(
+        &self,
+        path: &str,
+        include_profile_families: bool,
+    ) -> Result<FileInfo> {
+        self.current_file_info_with_profile_families(
+            self.current_reader()?.as_ref(),
+            path,
+            include_profile_families,
+        )
     }
 
     pub fn relationships(
         &self,
         query: &RelationshipQuery,
     ) -> Result<airk_core::RelationshipsResponse> {
+        query.validate_direction()?;
         let read = self.current_reader()?;
         let result = read.native_relationships(&self.store, query)?;
         let configuration = read
             .collection_state()?
             .context("current configuration missing")?;
         Ok(airk_core::RelationshipsResponse {
-            indexing: configuration.configuration.index_detail.into(),
+            truncation_reasons: result.truncation_reasons,
+            bounds: Some(result.bounds),
+            indexing: configuration.configuration.index_coverage(),
             publication: Some(current::runtime::envelope(&read)?),
             generation: read.head().sequence,
             collection: self.collection.clone(),
@@ -700,7 +908,8 @@ impl Kernel {
             !policy.pending_reindex,
             "index pending extraction policy before preparing provider analysis"
         );
-        let (current, _) = airk_ingest::scan_streaming_v2_with_budgets(
+        let permanent_policy = self.source_policy_for_work()?;
+        let (current, report, _) = airk_ingest::scan_payloads_with_execution_source_policy(
             &self.root,
             &self.data_root,
             snapshot,
@@ -708,7 +917,13 @@ impl Kernel {
             self.scan_limits()?,
             &policy.policy,
             false,
-            |path, hash, profile| {
+            airk_ingest::ExtractionExecution::default(),
+            None,
+            permanent_policy.as_deref(),
+            |request| {
+                let path = request.path;
+                let hash = request.source_hash;
+                let profile = request.profile;
                 Ok(snapshot
                     .artifacts
                     .get(path)
@@ -720,9 +935,13 @@ impl Kernel {
                                 .and_then(|r| r.profile.as_ref())
                                 .is_some_and(|p| p == profile)
                     })
-                    .cloned())
+                    .cloned()
+                    .map(|artifact| airk_ingest::observations::VerifiedReuse {
+                        artifact,
+                        basis: airk_ingest::observations::ReuseBasis::SamePath,
+                    }))
             },
-            |_, artifact, _| {
+            |_, artifact, _, _| {
                 // Verification needs identities, never a second in-memory corpus.
                 let mut metadata = artifact.clone();
                 metadata.chunks.clear();
@@ -730,6 +949,12 @@ impl Kernel {
                 Ok(metadata)
             },
         )?;
+        // A deferred PDF stands on its previous generation, so the inventory
+        // would compare equal although that source changed.
+        ensure!(
+            report.extraction_deferred == 0,
+            "index pending deferred PDF extraction before preparing provider analysis"
+        );
         Ok(current)
     }
 
@@ -752,10 +977,15 @@ impl Kernel {
                 && snapshot.extractor_version == airk_core::EXTRACTOR_VERSION,
             "reindex before preparing analysis"
         );
+        for input in build_inputs {
+            self.require_source_policy_source(&self.root_id(), input)?;
+        }
         airk_ingest::semantic::prepare(&self.root, &snapshot, producer, version, build_inputs)
     }
 
     pub fn import_scip(&self, index: &Path, manifest: &Path) -> Result<Status> {
+        self.require_source_policy_input(index)?;
+        self.require_source_policy_input(manifest)?;
         let writer = self.store.lock()?;
         let baseline = self.load()?;
         let source = airk_store::blobs::RetainedSource {
@@ -769,6 +999,9 @@ impl Kernel {
         );
         let binding: airk_core::AnalysisManifest =
             serde_json::from_slice(&airk_ingest::semantic::read_bounded(manifest, 8_388_608)?)?;
+        for input in binding.build_inputs.keys() {
+            self.require_source_policy_source(&self.root_id(), input)?;
+        }
         airk_ingest::semantic::validate_build_inputs(&self.root, &binding)?;
         let current = self.verify_source_inventory(&snapshot)?;
         ensure!(
@@ -827,7 +1060,8 @@ impl Kernel {
         max_bytes: usize,
     ) -> Result<SearchResponse> {
         ensure!(
-            before <= 100 && after <= 100,
+            before <= airk_core::native_reads::CONTEXT_RADIUS_MAX
+                && after <= airk_core::native_reads::CONTEXT_RADIUS_MAX,
             "context radius must be 0..100"
         );
         let read = self.current_reader()?;
@@ -851,6 +1085,15 @@ impl Kernel {
         limit: usize,
         max_bytes: usize,
     ) -> Result<ReferencesResponse> {
+        if self.read_scope.is_some() {
+            return self.references_page(
+                name,
+                path_prefix,
+                limit,
+                max_bytes,
+                &airk_core::references::ReferenceOptions::default(),
+            );
+        }
         validate_budget(limit, max_bytes)?;
         ensure!(
             !name.is_empty()
@@ -862,6 +1105,7 @@ impl Kernel {
         let read = self.current_reader()?;
         let snapshot = self.current_scan_projection(&read)?;
         let mut evidence = SearchResponse {
+            execution: None,
             publication: Some(current::runtime::envelope(&read)?),
             semantic_readiness: Some(current::enrichment::readiness(&read, &self.store)?),
             discovery_readiness: Some(current::progress::readiness(&read, &self.store)?),
@@ -966,6 +1210,21 @@ impl Kernel {
         &self,
         read: Arc<airk_store::current::CurrentRead>,
     ) -> Result<Arc<airk_store::current::CurrentRead>> {
+        self.attach_source_policy_read(&read)?;
+        // The index's source configuration, which can be ahead of its
+        // publication (change-log entry 67).
+        let configured = || -> Result<std::collections::BTreeMap<String, String>> {
+            Ok(airk_store::roots::RootConfig::load(self.store.directory(), &self.root_id())?.roots)
+        };
+        if read.head().sequence == 0 && read.collection_state()?.is_none() {
+            if let Some(scope) = &self.read_scope {
+                scope.require_bootstrap_authority(&read, &configured()?)?;
+            }
+            return Err(crate::retrieval_retry::BootstrapPublicationPending.into());
+        }
+        if let Some(scope) = &self.read_scope {
+            scope.attach(&read, configured)?;
+        }
         let slot = self
             .native_owner
             .lock()

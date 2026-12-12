@@ -3,6 +3,38 @@
 use crate::Artifact;
 use serde::{Deserialize, Serialize};
 
+/// Optional narrowing of a project search. Resolution belongs to the native
+/// owner of the selected reader and its published source map.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SearchNodeFilter {
+    /// Exact indexed path, including its published alias for an additional root.
+    #[serde(
+        default,
+        deserialize_with = "crate::verification::present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "String", length(min = 1, max = 4096), regex(pattern = r"\S"))]
+    pub exact_path: Option<String>,
+    /// Canonical source root in the selected scope.
+    #[serde(
+        default,
+        deserialize_with = "crate::verification::present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "String", regex(pattern = "^src_[0-9a-f]{32}$"))]
+    pub source_root_id: Option<crate::index_catalog::SourceRootId>,
+}
+
+impl SearchNodeFilter {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if let Some(path) = &self.exact_path {
+            anyhow::ensure!(!path.trim().is_empty(), "invalid exact indexed path");
+            crate::index_catalog::relative_path(path, false)?;
+        }
+        Ok(())
+    }
+}
+
 /// A deliberately conservative classification of the indexed adapter/language.
 /// Unknown includes mixed host documents and unrecognized future adapters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

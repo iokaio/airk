@@ -3,9 +3,22 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod agent_assist;
+pub mod agent_manual;
+pub mod agent_scope;
+pub mod agent_workspace;
 pub mod binding;
+pub mod catalog_fences;
+pub mod catalog_host;
+pub mod catalog_legacy_adoption;
+pub mod catalog_management;
+pub mod catalog_policy;
+pub mod catalog_setup;
+pub mod catalog_source_change;
+pub mod catalog_source_draft;
 pub mod changes;
 pub mod code;
+pub mod combined_reads;
 pub mod compression;
 pub mod continuity;
 pub mod discovery;
@@ -15,30 +28,60 @@ pub mod execution;
 pub mod extraction;
 pub mod graph_storage;
 pub mod identity;
+pub mod index_catalog;
+pub mod legacy_adoption;
 pub mod lexical;
 pub mod location;
 pub mod mapped_binding;
 pub mod model_objects;
+pub mod native_admin;
+pub mod native_reads;
+pub mod profile_families;
 pub mod publication;
+pub mod read_arguments;
+pub mod read_attempt;
+mod read_limits;
 pub mod readiness;
 pub mod references;
+pub mod reply;
+pub mod retention;
+pub mod runtime_metadata;
+mod scope_records;
+pub mod scoped_reads;
+pub mod search_execution;
 pub mod search_filters;
 pub mod service;
+pub mod service_checkpoint;
 pub mod service_cleanup;
 pub mod service_configuration;
 pub mod service_events;
+pub mod service_http;
+pub mod service_http_cleanup;
+pub mod service_http_credentials;
 pub mod service_inspection;
 pub mod service_logs;
 pub mod service_maintenance;
 pub mod service_progress;
+mod service_records;
 pub mod service_resources;
 pub mod service_watch;
+pub mod source_control;
+pub mod source_observations;
+pub mod source_policy;
+pub mod stage_timing;
+pub mod tool_names;
 pub mod usage;
 pub mod vector_evidence;
 pub mod vector_selection;
+pub mod verification;
 pub mod workbench;
+pub mod workbench_admission;
+pub mod workbench_owner;
+pub mod workbench_packet;
+pub mod workbench_scoring;
+pub mod workbench_skills;
 pub use code::*;
-pub use search_filters::{EvidenceKind, SearchFilters};
+pub use search_filters::{EvidenceKind, SearchFilters, SearchNodeFilter};
 
 pub const SCHEMA_VERSION: u32 = 3;
 pub const EXTRACTOR_VERSION: &str = "native-facts/10";
@@ -70,6 +113,8 @@ pub struct Artifact {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ArtifactRef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_origin: Option<legacy_adoption::LegacySavedOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_encoding: Option<compression::EncodedObject>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -194,6 +239,8 @@ pub struct Hit {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<search_execution::SearchExecution>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publication: Option<evidence::RevisionEnvelope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -408,6 +455,18 @@ pub trait EmbeddingProvider: Send + Sync {
     fn embed(&self, text: &[String]) -> anyhow::Result<Vec<Vec<f32>>>;
 }
 
+pub mod folder_browse;
 pub mod service_console;
 pub mod service_lifecycle;
+pub mod storage_admin;
 pub mod storage_format;
+
+pub mod inference_provider;
+pub mod install_record;
+pub mod rebuild;
+pub mod usage_page;
+pub mod workbench_export;
+pub mod workbench_records;
+
+#[cfg(test)]
+mod wire_fixture_tests;

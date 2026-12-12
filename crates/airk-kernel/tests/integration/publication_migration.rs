@@ -83,7 +83,9 @@ fn obsolete_json_ocr_is_rejected_without_migrating_derived_evidence() -> Result<
     let artifact = ocr_artifact("scan.png", source)?;
     let original_legacy_bytes = save_legacy(root.path(), &store, &artifact, source)?;
     let original_head = store.expected_head()?;
-    assert!(Kernel::open(root.path(), Some(data.path().into())).is_err());
+    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+    assert!(kernel.read_file("scan.png", 1, 1, 4096).is_err());
+    assert!(!store.directory().join("index.sqlite3").exists());
     assert_eq!(store.expected_head()?, original_head);
     assert_eq!(
         fs::read(store.directory().join("snapshot.json"))?,
@@ -119,7 +121,8 @@ fn malformed_legacy_ocr_and_corrupt_retained_output_never_advance_pointer() -> R
                 b"corrupt derived fixture",
             )?;
         }
-        assert!(Kernel::open(root.path(), Some(data.path().into())).is_err());
+        let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+        assert!(kernel.read_file("scan.png", 1, 1, 4096).is_err());
         assert_eq!(store.expected_head()?, head);
         assert_eq!(
             fs::read(store.directory().join("snapshot.json"))?,
@@ -145,13 +148,21 @@ fn obsolete_ocr_rejection_preserves_alias_configuration_and_original_source() ->
     let encoded = save_legacy(root.path(), &store, &artifact, source)?;
     let mut snapshot: Snapshot = serde_json::from_slice(&encoded)?;
     snapshot.roots = kernel.configured_roots()?;
-    fs::write(
-        store.directory().join("snapshot.json"),
-        serde_json::to_vec_pretty(&snapshot)?,
-    )?;
+    let legacy_bytes = serde_json::to_vec_pretty(&snapshot)?;
+    fs::write(store.directory().join("snapshot.json"), &legacy_bytes)?;
+    fs::write(alias.path().join("note.txt"), "Current aliased evidence")?;
     let config = fs::read(store.directory().join("roots.json"))?;
-    assert!(kernel.index().is_err());
     assert!(kernel.read_file("@docs/scan.png", 1, 1, 4096).is_err());
+    kernel.index()?;
+    assert_eq!(
+        kernel.read_file("@docs/note.txt", 1, 1, 4096)?.hits[0].text,
+        "Current aliased evidence"
+    );
+    assert!(kernel.read_file("@docs/scan.png", 1, 1, 4096).is_err());
+    assert_eq!(
+        fs::read(store.directory().join("snapshot.json"))?,
+        legacy_bytes
+    );
     assert_eq!(fs::read(store.directory().join("roots.json"))?, config);
     assert_eq!(
         kernel.configured_roots()?["docs"],

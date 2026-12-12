@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+:root {
+  --airk-body-size: 13px;
+  --airk-row-height: 26px;
+  --airk-heading-size: 19px;
+  --airk-panel-heading-size: 14px;
+  --airk-control-height: 26px;
+  --airk-gap: 6px;
+}

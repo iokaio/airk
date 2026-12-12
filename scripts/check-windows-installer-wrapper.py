@@ -1,0 +1,868 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Compile and execute actual Inno events with an inert payload and isolated roots.
+No native AIRK state, PATH, icons, uninstall registration or network is touched.
+"""
+import argparse
+import contextlib
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import uuid
+
+import time
+import re
+
+if __package__:
+    from . import inno_setup
+else:
+    import inno_setup
+
+ROOT = Path(__file__).resolve().parent.parent
+RUNS = []
+SOURCE = ROOT / "installers/windows/airk-service.iss"
+CSC = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
+
+STUB = r'''
+using System;
+using System.IO;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Web.Script.Serialization;
+class Stub {
+ [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+ [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr p,int c,IntPtr b,int n,out int r);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern IntPtr CreateMutex(IntPtr a,bool o,string n);
+ [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int a,bool i,int p);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool DuplicateHandle(IntPtr a,IntPtr b,IntPtr c,out IntPtr d,int e,bool f,int g);
+ [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+ static string Lease() {
+  IntPtr data=Marshal.AllocHGlobal(IntPtr.Size*6);int length;
+  if(NtQueryInformationProcess(GetCurrentProcess(),0,data,IntPtr.Size*6,out length)!=0) throw new Exception("inert ancestry unavailable");
+  int parent=Marshal.ReadIntPtr(data,IntPtr.Size*5).ToInt32();Marshal.FreeHGlobal(data);
+  IntPtr target=OpenProcess(0x40,false,parent),mutex=CreateMutex(IntPtr.Zero,false,"Local\\MUTEX_NAME"),result;
+  if(!DuplicateHandle(GetCurrentProcess(),mutex,target,out result,0,false,2)) throw new Exception("inert mutex duplication failed");
+  CloseHandle(target);CloseHandle(mutex);return result.ToInt64().ToString();
+ }
+ static string Scoped(string root, string candidate) {
+  string prefix=Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
+  string full=Path.GetFullPath(candidate);
+  if(!Path.IsPathRooted(candidate) || !full.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
+   throw new Exception("fixture observation falls outside its own root");
+  string cursor=prefix.TrimEnd(Path.DirectorySeparatorChar);
+  foreach(string part in full.Substring(prefix.Length).Split(Path.DirectorySeparatorChar)) {
+   cursor=Path.Combine(cursor,part);
+   try {
+    if((File.GetAttributes(cursor)&FileAttributes.ReparsePoint)!=0)
+     throw new Exception("fixture observation is redirected");
+   } catch(FileNotFoundException) { break; }
+     catch(DirectoryNotFoundException) { break; }
+  }
+  return full;
+ }
+ static IEnumerable<string> PrivateJson(string directory) {
+  foreach(string file in Directory.GetFiles(directory,"*.json"))
+   yield return Scoped(FIXTURE_ROOT,file);
+  foreach(string child in Directory.GetDirectories(directory))
+   foreach(string file in PrivateJson(Scoped(FIXTURE_ROOT,child)))
+    yield return file;
+ }
+ static Dictionary<string,object> Operation(string path) {
+  var value=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(Scoped(FIXTURE_ROOT,path)));
+  var locations=(Dictionary<string,object>)value["locations"];
+  foreach(string role in new[]{"program","data","state","cache","logs"})
+   Scoped(SCENARIO_ROOT,(string)locations[role]);
+  return value;
+ }
+ static string AuthorityFolder(Dictionary<string,object> value,string fallback) {
+  string key=(string)value["operation_id"];
+  foreach(string candidate in PrivateJson(FIXTURE_ROOT)) {
+   if(Path.GetFileName(Path.GetDirectoryName(candidate))=="recovery-projection") continue;
+   try {
+    var other=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(candidate));
+    if(other!=null && other.ContainsKey("operation_id") && (string)other["operation_id"]==key) return Path.GetDirectoryName(candidate);
+   } catch { }
+  }
+  return fallback;
+ }
+ static int Main(string[] args) {
+  try { return Dispatch(args); }
+  catch (Exception error) { Console.Error.WriteLine(error.Message); return 92; }
+ }
+ static int Dispatch(string[] args) {
+  if (args.Length < 4 || args[0] != "__airk_role") return 90;
+  string op=Scoped(FIXTURE_ROOT,args[3]), folder=Path.GetDirectoryName(op);
+  var value=Operation(op);
+  if (Array.IndexOf(args,"--recovery-field")>=0) {
+   string field=args[Array.IndexOf(args,"--recovery-field")+1];
+   string authority=AuthorityFolder(value,folder);
+   string projected;
+   if(field=="wrapper-lock-handle") projected=Lease();
+   else if(field=="completion-required") projected=File.Exists(Path.Combine(authority,"native-completed"))?"false":"true";
+   else if(field=="placement-required") projected=(File.Exists(Path.Combine(authority,"native-completed")) || File.Exists(Path.Combine(authority,"native-placed")))?"false":"true";
+   else if(field=="operation-id") projected=(string)value["operation_id"];
+   else if(field=="requested-by") projected=(string)value["requested_by"];
+   else if(field=="inventory-sha256") projected=(string)value["payload_inventory_sha256"];
+   else if(field=="kind") projected=(string)value["kind"];
+   else projected=(string)((Dictionary<string,object>)value["locations"])[field];
+   File.WriteAllText(Path.Combine(folder,"recovery-"+field+".txt"),projected,new UTF8Encoding(false));
+   Console.Write(projected); return 0;
+  }
+  if (Array.IndexOf(args,"--finish-inno-removal")>=0) {
+   var locations=(Dictionary<string,object>)value["locations"];
+   string program=Scoped(SCENARIO_ROOT,(string)locations["program"]);
+   if ((string)value["kind"]!="uninstall" || Directory.GetFiles(program,"unins*.dat").Length!=1) return 95;
+   if (File.Exists(Path.Combine(folder,"reject-program-cleanup"))) {
+    File.WriteAllText(Path.Combine(folder,"error.txt"),"inert program cleanup refused");
+    return 96;
+   }
+   File.Copy(op, Path.Combine(folder,"observed-program-cleanup.json"), true);
+   return 0;
+  }
+  File.AppendAllText(Path.Combine(folder,"phase-events.txt"),String.Join(" ",args)+"\n");
+  File.Copy(op, Path.Combine(folder,"observed-operation.json"), true);
+  string phase=Array.IndexOf(args,"--seal-inno")>=0?"seal":Array.IndexOf(args,"--prepare")>=0?"prepare":Array.IndexOf(args,"--plan")>=0?"plan":"complete";
+  File.Copy(op, Path.Combine(folder,"observed-"+phase+".json"), true);
+  if (Array.IndexOf(args,"--plan")>=0) {
+   var locations=(Dictionary<string,object>)value["locations"];
+   string index=Scoped(SCENARIO_ROOT,Path.Combine((string)locations["data"],"old-index"));
+   bool predecessor=File.Exists(index) && File.ReadAllText(index)=="predecessor index";
+   string blocker=predecessor?"clean_break_uninstall_required: complete the installed AIRK Service's owned uninstall":"";
+   string blockers=predecessor?"[\""+blocker+"\"]":"[]";
+   File.WriteAllText(Path.Combine(folder,"plan.json"),"{\"kind\":\"install\",\"location_problems\":[],\"blockers\":"+blockers+"}",new UTF8Encoding(false));
+   File.WriteAllText(Path.Combine(folder,"plan.txt"),predecessor?blocker:"Isolated inert fixture"); return 0;
+  }
+  if (Array.IndexOf(args,"--prepare")>=0) return 0;
+  if (Array.IndexOf(args,"--seal-inno")>=0) return SEAL_EXIT;
+  if ((string)value["kind"]=="uninstall") {
+   string backup=Path.Combine(folder,"operation-request.json");
+   if (!File.Exists(backup)) File.Copy(op,backup);
+   var options=(Dictionary<string,object>)value["options"];
+   if ((string)options["delete_indexes"]=="purge") {
+    var acknowledgements=(Dictionary<string,object>)value["acknowledgements"];
+    if (!(bool)acknowledgements["index_reset"]) return 93;
+    var locations=(Dictionary<string,object>)value["locations"];
+    string index=Scoped(SCENARIO_ROOT,Path.Combine((string)locations["data"],"old-index"));
+    string record=Scoped(SCENARIO_ROOT,Path.Combine((string)locations["state"],"old-record"));
+    if (File.ReadAllText(index)!="predecessor index" || File.ReadAllText(record)!="predecessor record") return 94;
+    File.Delete(index);
+    File.Delete(record);
+   }
+  }
+  if (MARK_PLACED) File.WriteAllText(Path.Combine(folder,"native-placed"),"placed");
+  File.WriteAllText(Path.Combine(folder,"error.txt"),"inert finalization refusal",new UTF8Encoding(false));
+  if (FINAL_EXIT==0 || File.Exists(Path.Combine(folder,"resume-allowed"))) {
+   File.WriteAllText(Path.Combine(folder,"native-completed"),"complete"); return 0;
+  }
+  return FINAL_EXIT;
+ }
+}
+'''
+
+def run(command, **kwargs):
+    arguments=[str(x) for x in command]
+    started=time.perf_counter()
+    try:
+        result=subprocess.run(arguments,stdin=subprocess.DEVNULL,capture_output=True,timeout=120,**kwargs)
+    except subprocess.TimeoutExpired:
+        RUNS.append({"command":arguments,"elapsed_seconds":time.perf_counter()-started,"timed_out":True})
+        raise
+    RUNS.append({"command":arguments,"elapsed_seconds":time.perf_counter()-started,"exit_code":result.returncode})
+    return result
+
+
+
+def fixture_path(root, candidate):
+    """Reject out-of-root names before observing the filesystem."""
+    candidate = Path(candidate)
+    if not candidate.is_absolute() or ".." in candidate.parts:
+        raise ValueError("fixture path is not an absolute contained path")
+    try:
+        relative = candidate.relative_to(root)
+    except ValueError as error:
+        raise ValueError("fixture path falls outside its own root") from error
+    path = root
+    for part in (None, *relative.parts):
+        if part is not None:
+            path /= part
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            break
+        if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT or stat.S_ISLNK(info.st_mode):
+            raise ValueError("fixture path traverses a redirected object")
+    return candidate
+
+
+SILENT_FLAGS = ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+JOB_OBJECT_UILIMIT_HANDLES = 0x01
+JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS = 0x08
+JOB_OBJECT_UILIMIT_GLOBALATOMS = 0x20
+JOB_OBJECT_UILIMIT_DESKTOP = 0x40
+JOB_OBJECT_UILIMIT_EXITWINDOWS = 0x80
+JOB_OBJECT_UI_RESTRICTIONS = (
+    JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS |
+    JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_EXITWINDOWS
+)
+PATH_ARGUMENTS = frozenset({"DIR", "DATA", "CACHE", "LOG", "AIRKOPERATION", "AIRKRECOVERYIMAGE"})
+FLAG_ARGUMENTS = frozenset({
+    "/ACKNOWLEDGE-RESET", "/ACKNOWLEDGE-RESET=1", "/PURGE=1", "/SKIPPATHALIASCHECK",
+})
+
+
+def fixture_command(root, image, arguments):
+    for argument in arguments:
+        name, separator, value = argument.partition("=")
+        if separator and name.removeprefix("/") in PATH_ARGUMENTS:
+            fixture_path(root, Path(value))
+        elif argument not in FLAG_ARGUMENTS:
+            raise ValueError(f"unexpected installer fixture argument {name}")
+    return [fixture_path(root, image), *SILENT_FLAGS, *arguments]
+
+
+@contextlib.contextmanager
+def private_desktop():
+    """Create a desktop without switching the user's input desktop."""
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.CreateDesktopW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p,
+                                      wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+    user32.CreateDesktopW.restype = wintypes.HANDLE
+    user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+    user32.CloseDesktop.restype = wintypes.BOOL
+    name = "AirkInstallerFixture-" + uuid.uuid4().hex
+    desktop = user32.CreateDesktopW(name, None, None, 0, 0x10000000, None)
+    if not desktop:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield name
+    finally:
+        if not user32.CloseDesktop(desktop):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+def run_on_desktop(command, desktop, cwd, timeout, environment=None):
+    """Bind the desktop and kill-on-close job before the child can execute."""
+    from ctypes import wintypes as w
+
+    class Startup(ctypes.Structure):
+        _fields_ = [
+            ("size", w.DWORD), ("reserved", w.LPWSTR), ("desktop", w.LPWSTR), ("title", w.LPWSTR),
+            *[(name, w.DWORD) for name in (
+                "x", "y", "width", "height", "cols", "rows", "fill", "flags")],
+            ("show", w.WORD), ("reserved_bytes", w.WORD), ("reserved_data", ctypes.c_void_p),
+            ("stdin", w.HANDLE), ("stdout", w.HANDLE), ("stderr", w.HANDLE),
+        ]
+
+    class Process(ctypes.Structure):
+        _fields_ = [("process", w.HANDLE), ("thread", w.HANDLE), ("pid", w.DWORD), ("tid", w.DWORD)]
+
+    class JobCompletionPort(ctypes.Structure):
+        _fields_ = [("key", ctypes.c_void_p), ("port", w.HANDLE)]
+
+    class BasicJobLimits(ctypes.Structure):
+        _fields_ = [
+            ("process_time", ctypes.c_longlong), ("job_time", ctypes.c_longlong), ("flags", w.DWORD),
+            ("min_working_set", ctypes.c_size_t), ("max_working_set", ctypes.c_size_t),
+            ("active_processes", w.DWORD), ("affinity", ctypes.c_size_t),
+            ("priority", w.DWORD), ("scheduling", w.DWORD),
+        ]
+
+    class JobLimits(ctypes.Structure):
+        _fields_ = [
+            ("basic", BasicJobLimits), ("io", ctypes.c_ulonglong * 6),
+            ("process_memory", ctypes.c_size_t), ("job_memory", ctypes.c_size_t),
+            ("peak_process", ctypes.c_size_t), ("peak_job", ctypes.c_size_t),
+        ]
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    signatures = {
+        "CreateProcessW": ([w.LPCWSTR, w.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, w.BOOL,
+                           w.DWORD, ctypes.c_void_p, w.LPCWSTR,
+                           ctypes.POINTER(Startup), ctypes.POINTER(Process)], w.BOOL),
+        "CreateJobObjectW": ([ctypes.c_void_p, w.LPCWSTR], w.HANDLE),
+        "CreateIoCompletionPort": ([w.HANDLE, w.HANDLE, ctypes.c_size_t, w.DWORD], w.HANDLE),
+        "GetQueuedCompletionStatus": ([w.HANDLE, ctypes.POINTER(w.DWORD), ctypes.POINTER(ctypes.c_size_t),
+                                       ctypes.POINTER(ctypes.c_void_p), w.DWORD], w.BOOL),
+        "SetInformationJobObject": ([w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD], w.BOOL),
+        "AssignProcessToJobObject": ([w.HANDLE, w.HANDLE], w.BOOL),
+        "ResumeThread": ([w.HANDLE], w.DWORD),
+        "WaitForSingleObject": ([w.HANDLE, w.DWORD], w.DWORD),
+        "GetExitCodeProcess": ([w.HANDLE, ctypes.POINTER(w.DWORD)], w.BOOL),
+        "TerminateProcess": ([w.HANDLE, w.UINT], w.BOOL),
+        "CloseHandle": ([w.HANDLE], w.BOOL),
+    }
+    for name, (arguments, result) in signatures.items():
+        function = getattr(k, name)
+        function.argtypes = arguments
+        function.restype = result
+
+    args = [str(item) for item in command]
+    command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
+    environment_block = None if environment is None else ctypes.create_unicode_buffer(
+        "\0".join(f"{key}={value}" for key, value in sorted(environment.items(), key=lambda pair: pair[0].upper()))
+        + "\0\0"
+    )
+    information = Process()
+    startup = Startup(size=ctypes.sizeof(Startup), desktop=desktop, flags=1, show=0)
+    limits = JobLimits()
+    limits.basic.flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    ui_restrictions = w.DWORD(JOB_OBJECT_UI_RESTRICTIONS)
+    job = k.CreateJobObjectW(None, None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    port = None
+    started = time.perf_counter()
+    try:
+        port = k.CreateIoCompletionPort(ctypes.c_void_p(-1), None, 0, 1)
+        if not port:
+            raise ctypes.WinError(ctypes.get_last_error())
+        connection = JobCompletionPort(1, port)
+        if not k.SetInformationJobObject(job, 7, ctypes.byref(connection), ctypes.sizeof(connection)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not k.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # JobObjectBasicUIRestrictions. Refuse to start even the probe if it
+        # cannot be bound to all five restrictions.
+        if not k.SetInformationJobObject(job, 4, ctypes.byref(ui_restrictions), ctypes.sizeof(ui_restrictions)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not k.CreateProcessW(args[0], command_line, None, None, False,
+                                subprocess.CREATE_NO_WINDOW | 0x400 | 4, environment_block, str(cwd),
+                                ctypes.byref(startup), ctypes.byref(information)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not k.AssignProcessToJobObject(job, information.process):
+            error = ctypes.get_last_error()
+            k.TerminateProcess(information.process, 1)
+            raise ctypes.WinError(error)
+        if k.ResumeThread(information.thread) == 0xFFFFFFFF:
+            raise ctypes.WinError(ctypes.get_last_error())
+        # Inno's outer uninstaller can exit before its child settles wrapper
+        # cleanup. Keep the job alive until it reports zero active processes.
+        deadline = started + timeout
+        message, key, detail = w.DWORD(), ctypes.c_size_t(), ctypes.c_void_p()
+        while True:
+            remaining = max(0, int((deadline - time.perf_counter()) * 1000))
+            if not k.GetQueuedCompletionStatus(port, ctypes.byref(message), ctypes.byref(key),
+                                               ctypes.byref(detail), remaining):
+                error = ctypes.get_last_error()
+                if error == 258:
+                    RUNS.append({"command": args, "elapsed_seconds": time.perf_counter() - started, "timed_out": True})
+                    raise subprocess.TimeoutExpired(args, timeout)
+                raise ctypes.WinError(error)
+            if key.value == 1 and message.value == 4:  # JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO
+                break
+        code = w.DWORD()
+        if not k.GetExitCodeProcess(information.process, ctypes.byref(code)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        RUNS.append({"command": args, "elapsed_seconds": time.perf_counter() - started, "exit_code": code.value})
+        return subprocess.CompletedProcess(args, code.value, b"", b"")
+    finally:
+        k.CloseHandle(job)
+        if port:
+            k.CloseHandle(port)
+        if information.thread:
+            k.CloseHandle(information.thread)
+        if information.process:
+            k.WaitForSingleObject(information.process, 5000)
+            k.CloseHandle(information.process)
+
+
+DESKTOP_PROBE = r"""
+import ctypes
+from ctypes import wintypes
+from pathlib import Path
+import sys
+u = ctypes.WinDLL("user32", use_last_error=True)
+k = ctypes.WinDLL("kernel32", use_last_error=True)
+k.GetCurrentThreadId.argtypes = []
+k.GetCurrentThreadId.restype = wintypes.DWORD
+u.GetThreadDesktop.argtypes = [wintypes.DWORD]
+u.GetThreadDesktop.restype = wintypes.HANDLE
+u.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                       wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+u.GetUserObjectInformationW.restype = wintypes.BOOL
+name = ctypes.create_unicode_buffer(256)
+used = wintypes.DWORD()
+if not u.GetUserObjectInformationW(u.GetThreadDesktop(k.GetCurrentThreadId()), 2,
+                                   name, ctypes.sizeof(name), ctypes.byref(used)):
+    raise ctypes.WinError(ctypes.get_last_error())
+if len(sys.argv) == 2:
+    with Path(sys.argv[1]).open("x", encoding="utf-8") as output:
+        output.write(name.value)
+else:
+    print(name.value)
+"""
+
+
+def run_installer(root, image, *arguments):
+    command = fixture_command(root, image, arguments)
+    scratch = fixture_path(root, root / "scratch")
+    scratch.mkdir(exist_ok=True)
+    environment = {**os.environ, "TEMP": str(scratch), "TMP": str(scratch)}
+    with private_desktop() as desktop:
+        observation = fixture_path(root, root / (desktop + ".txt"))
+        probe = run_on_desktop(
+            [sys.executable, "-B", "-c", DESKTOP_PROBE, observation], desktop, root, 10, environment,
+        )
+        if probe.returncode != 0 or observation.read_text(encoding="utf-8") != desktop:
+            raise RuntimeError("the child did not enter the private fixture desktop")
+        return run_on_desktop(command, desktop, root, 120, environment)
+
+
+def replace_routine(source, header, body):
+    start = source.index(header)
+    end = source.index("\nend;", start) + len("\nend;")
+    return source[:start] + header + "\nbegin\n" + body + "\nend;" + source[end:]
+
+
+def isolate_source(source, work, name):
+    """Keep installer reads, writes and discovery inside the scenario."""
+    if "'" in str(work) or "{" in str(work) or "}" in str(work):
+        raise ValueError("fixture path cannot be encoded as an Inno constant")
+    predecessor_app_id = "1A421FBD-1C33-47AD-9770-AE490F2737CF"
+    source = source.replace(predecessor_app_id, str(uuid.uuid4()).upper())
+    source = source.replace("[Setup]", "[Setup]\nUninstallable="+("yes" if name in ("uninstall-handoff", "uninstall-resume", "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags") else "no")+"\nCreateUninstallRegKey=no")
+    source = source[:source.index("[Icons]")] + source[source.index("[Code]"):]
+    source = source.replace("{localappdata}", str(work / "private"))
+    source = source.replace("UsePreviousAppDir=yes", "UsePreviousAppDir=no").replace("ChangesEnvironment=yes", "ChangesEnvironment=no")
+    source = re.sub(r"GetPreviousData\('(DataRoot|CacheRoot)', DefaultRoot\)", "DefaultRoot", source)
+    source = replace_routine(source, "function OriginalUninstallRegistrationPresent: Boolean;",
+                             "  Result := FileExists('" + str(work / "private/fixture-uninstall-registration") + "');")
+    registered_program_read = (
+        "  Result := RegQueryStringValue(HKCU, AppKey, "
+        "'Inno Setup: App Path', RegisteredProgram) and\n"
+    )
+    if source.count(registered_program_read) != 1:
+        raise ValueError("fixture source lost the registered program path lookup")
+    source = source.replace(
+        registered_program_read,
+        f"  RegisteredProgram := ReadText('{work / 'private/fixture-uninstall-app-path'}');\n"
+        "  Result := (RegisteredProgram <> '') and\n",
+    )
+    source = replace_routine(source, "function PreviousRoot(const Name: String): String;", "  Result := DefaultRoot;")
+    source = replace_routine(source, "procedure RegisterPreviousData(PreviousDataKey: Integer);", "  Log('Fixture leaves uninstall registration untouched');")
+    source = replace_routine(source, "function ReadUserPath(var HadValue: Boolean): String;", "  HadValue := False;\n  Result := '';")
+    source = replace_routine(source, "procedure WriteUserPath(const Expected: String; ExpectedExists: Boolean;\n  const After: String; DeleteEmpty: Boolean);", "  RaiseException('Fixture attempted to write the real PATH');")
+    source = replace_routine(source, "procedure MaintainHookEntries(const Action: String);", "  Log('Fixture leaves agent configuration untouched');")
+    if predecessor_app_id in source or re.search(r"\b(?:HKCU|HKLM|GetPreviousData|SetPreviousData|Reg[A-Z]\w+)\b|\[Registry\]", source):
+        raise ValueError("fixture source retains ambient registry access")
+    return source
+
+
+def replace_procedure(source, name, body):
+    start = source.index("procedure " + name + ";")
+    end = source.index("\nend;", start) + len("\nend;")
+    return source[:start] + "procedure " + name + ";\nbegin\n" + body + "\nend;" + source[end:]
+
+
+def populated_reinstall(work, program, install_args, original):
+    """Drive the same installer through a populated predecessor refusal and owned removal."""
+    previous = json.loads(original.read_bytes())
+    locations = previous["locations"]
+    index = fixture_path(work, Path(locations["data"]) / "old-index")
+    record = fixture_path(work, Path(locations["state"]) / "old-record")
+    source = work / "source.txt"
+    foreign = work / "unrelated-registration.txt"
+    canaries = {source: b"original source", foreign: b"foreign registration"}
+    for file, contents in {index: b"predecessor index", record: b"predecessor record", **canaries}.items():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(contents)
+    cli = program / "bin/airk.exe"
+    service = program / "service/airksvc.exe"
+    installed_images = (cli.read_bytes(), service.read_bytes())
+    before_prepare = set((work / "private").rglob("observed-prepare.json"))
+    before_plans = set((work / "private").rglob("plan.json"))
+    install_args = [argument for argument in install_args if not argument.startswith("/LOG=")]
+    refused = run_installer(work, work / "fixture.exe", *install_args, "/ACKNOWLEDGE-RESET",
+                            f"/LOG={work / 'populated-refusal.log'}")
+    plans = set((work / "private").rglob("plan.json")) - before_plans
+    if refused.returncode == 0 or len(plans) != 1:
+        raise AssertionError("populated predecessor did not block same-build setup")
+    if not json.loads(plans.pop().read_bytes())["blockers"][0].startswith("clean_break_uninstall_required:"):
+        raise AssertionError("unexpected populated-predecessor diagnosis")
+    if set((work / "private").rglob("observed-prepare.json")) != before_prepare:
+        raise AssertionError("populated-predecessor refusal executed native prepare")
+    if installed_images != (cli.read_bytes(), service.read_bytes()) or not index.is_file() or not record.is_file():
+        raise AssertionError("refused replacement changed the predecessor")
+
+    installed_uninstaller, = program.glob("unins*.exe")
+    removal = {
+        **previous,
+        "kind": "uninstall",
+        "operation_id": uuid.uuid4().hex,
+        "acknowledgements": {"predecessor_removal": False, "index_reset": True},
+        "options": {"login_startup": False, "start": False, "delete_indexes": "purge"},
+    }
+    request = work / "private/populated-removal.json"
+    raw = (json.dumps(removal, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    request.write_bytes(raw)
+    removed = run_installer(work, installed_uninstaller, f"/AIRKOPERATION={request}",
+                            f"/LOG={work / 'populated-removal.log'}")
+    if removed.returncode != 0 or index.exists() or record.exists() or service.exists():
+        raise AssertionError("original uninstall did not retire fixture state and payload")
+    if request.with_name("observed-complete.json").read_bytes() != raw:
+        raise AssertionError("original uninstaller substituted the purge request")
+    outcomes = list((work / "private").rglob("wrapper-outcome.txt"))
+    if not any(path.read_bytes().splitlines()[:1] == [b"complete"] and
+               hashlib.sha256(raw).hexdigest() in path.read_text(encoding="utf-8") for path in outcomes):
+        raise AssertionError("wrapper removal did not settle the original operation")
+
+    # Native removal has settled. A lingering wrapper registration must still
+    # block another install before prepare.
+    pending = work / "private/fixture-uninstall-registration"
+    pending.write_text("original wrapper registration", encoding="utf-8")
+    before_prepare = set((work / "private").rglob("observed-prepare.json"))
+    blocked = run_installer(work, work / "fixture.exe", *install_args, f"/LOG={work / 'pending-registration.log'}")
+    if blocked.returncode == 0 or set((work / "private").rglob("observed-prepare.json")) != before_prepare:
+        raise AssertionError("pending outer removal registration allowed placement")
+    if "Finish the original Windows uninstall" not in (work / "pending-registration.log").read_text(encoding="utf-8"):
+        raise AssertionError("pending outer removal registration was not disclosed")
+    pending.unlink()
+
+    reinstalled = run_installer(work, work / "fixture.exe", *install_args,
+                                f"/LOG={work / 'populated-successor.log'}")
+    if reinstalled.returncode != 0:
+        raise AssertionError(f"fresh replacement failed with {reinstalled.returncode}")
+    if installed_images != (cli.read_bytes(), service.read_bytes()):
+        raise AssertionError("replacement did not use the exact same installed images")
+    if index.exists() or record.exists() or any(file.read_bytes() != data for file, data in canaries.items()):
+        raise AssertionError("fresh setup replayed old state or changed a foreign file")
+    successor, = [
+        json.loads(path.read_bytes())
+        for path in (work / "private").rglob("observed-complete.json")
+        if path not in (original, request.with_name("observed-complete.json"))
+    ]
+    if successor["operation_id"] == previous["operation_id"] or successor["locations"] != locations:
+        raise AssertionError("replacement changed locations or replayed the predecessor setup")
+    if successor["payload_inventory_sha256"] != previous["payload_inventory_sha256"]:
+        raise AssertionError("replacement changed the payload inventory")
+    if len(list(program.glob("unins*.exe"))) != 1:
+        raise AssertionError("replacement left another uninstaller")
+    return {"predecessor_operation": previous["operation_id"], "removal_operation": removal["operation_id"],
+            "successor_operation": successor["operation_id"], "same_payload": True,
+            "source_and_foreign_sha256": [hashlib.sha256(value).hexdigest() for value in canaries.values()]}
+
+
+def uninstall_flag_journey(work, program, purge):
+    uninstaller, = program.glob("unins*.exe")
+    roots = work / "private/AIRK Service"
+    index = roots / "data/indexes/old-index"
+    state = roots / "state/service/old-record"
+    source = work / "source.txt"
+    canaries = {index: "predecessor index", state: "predecessor record", source: "source"}
+    for path, contents in canaries.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents, encoding="utf-8")
+    flag_pairs = []
+    if not purge:
+        for flag in ("/PURGE=1", "/ACKNOWLEDGE-RESET=1"):
+            log = work / (flag[1:].split("=")[0] + ".log")
+            result = run_installer(work, uninstaller, flag, f"/LOG={log}")
+            if result.returncode == 0 or not uninstaller.is_file():
+                raise AssertionError(f"uninstall accepted {flag} without its other flag")
+            if "Pass both /PURGE=1 and /ACKNOWLEDGE-RESET=1" not in log.read_text(encoding="utf-8"):
+                raise AssertionError(f"uninstall did not explain why it refused {flag}")
+            if any(path.read_text(encoding="utf-8") != contents for path, contents in canaries.items()):
+                raise AssertionError(f"uninstall changed fixture data with {flag} alone")
+            flag_pairs.append({"flags": [flag], "outcome": "refused"})
+    flags = ["/PURGE=1", "/ACKNOWLEDGE-RESET=1"] if purge else []
+    result = run_installer(work, uninstaller, *flags, f"/LOG={work / 'uninstall-flags.log'}")
+    if result.returncode != 0 or (program / "service/airksvc.exe").exists():
+        raise AssertionError("consistent uninstall flags did not remove the fixture program")
+    observed = [
+        request for path in (work / "private").rglob("observed-complete.json")
+        if (request := json.loads(path.read_bytes()))["kind"] == "uninstall"
+    ]
+    request, = observed
+    deletion = "purge" if purge else "keep"
+    if request["options"]["delete_indexes"] != deletion or request["acknowledgements"]["index_reset"] != purge:
+        raise AssertionError("uninstall did not bind the selected deletion scope to the native request")
+    for path, contents in canaries.items():
+        if purge and path != source:
+            if path.exists():
+                raise AssertionError("confirmed purge preserved fixture state")
+        elif path.read_text(encoding="utf-8") != contents:
+            raise AssertionError("uninstall changed kept data or the source")
+    return {"silent_uninstall_cases": flag_pairs + [{"flags": flags, "outcome": deletion}]}
+
+
+def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, compile_only=False):
+    source_path=source_path or SOURCE
+    source_bytes=source_path.read_bytes()
+    work = root / name
+    work.mkdir()
+    payload = work / "payload"
+    for item in ("service", "bin", "notices"):
+        (payload / item).mkdir(parents=True, exist_ok=True)
+    code = work / "stub.cs"
+    code.write_text(STUB.replace("FIXTURE_ROOT", json.dumps(str(work / "private"))).replace("MARK_PLACED", "true" if name=="resume-native-completion" else "false").replace("MUTEX_NAME", "AIRK.InertWrapper."+uuid.uuid4().hex).replace("FINAL_EXIT", str(native_exit)).replace("SEAL_EXIT", "8" if name=="seal-failure" else "0").replace("SCENARIO_ROOT", json.dumps(str(work))), encoding="utf-8")
+    result = run([CSC, "/nologo", "/r:System.Web.Extensions.dll", "/target:exe", "/out:" + str(payload / "service/airksvc.exe"), code])
+    if result.returncode: raise RuntimeError(result.stdout.decode(errors="replace"))
+    (payload / "bin/airk.exe").write_bytes((payload / "service/airksvc.exe").read_bytes())
+    (payload / "notices/LICENSE").write_text("Inert test fixture", encoding="utf-8")
+    (payload / "payload-inventory.json").write_text("{}", encoding="utf-8")
+    source = source_bytes.decode("utf-8").replace("\r\n", "\n")
+    source = isolate_source(source, work, name)
+    (work / "private").mkdir()
+    source = replace_procedure(source, "AddOwnedUserPath", "  if not FileExists(ExtractFileDir(SetupOperation) + '\\resume-allowed') then RaiseException('inert PATH refusal');" if path_failure else "  Log('fixture: PATH untouched');")
+    source = replace_procedure(source, "RemoveOwnedUserPath", "  if not FileExists(ExtractFileDir(ExpandConstant('{param:AIRKOPERATION|}')) + '\\wrapper-removal-allowed') then RaiseException('inert removal PATH refusal');" if name=="uninstall-resume" else "  Log('fixture: PATH untouched');")
+    if name in ("uninstall-handoff","uninstall-resume"):
+        destination=str(work).replace("'","''")
+        probe=("procedure CurStepChanged(CurStep: TSetupStep);\nvar\n  PairExe, PairData, PairEvent: String;\nbegin\n"
+               "  if (CurStep = ssPostInstall) or (CurStep = ssDone) then begin\n"
+               "    PairExe := ExpandConstant('{uninstallexe}');\n"
+               "    PairData := ChangeFileExt(PairExe, '.dat');\n"
+               "    if CurStep = ssPostInstall then PairEvent := 'post' else PairEvent := 'done';\n"
+               "    if not SaveStringToFile('"+destination+"\\pair-' + PairEvent + '.txt',\n"
+               "      GetSHA256OfFile(PairExe) + #10 + GetSHA256OfFile(PairData) + #10, False) then\n"
+               "      RaiseException('Cannot capture pair finalization proof.');\n"
+               "  end;\n")
+        source=source.replace("procedure CurStepChanged(CurStep: TSetupStep);\nbegin\n",probe)
+    script = work / "fixture.iss"
+    script.write_text(source, encoding="utf-8-sig")
+    digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+    command = [iscc, "/Qp", "/DAirkVersion=1.8.35", "/DAirkLegacyLayout=1", "/DAirkPayload="+str(payload),
+               "/DAirkOutput="+str(work), "/DAirkArtifact=fixture",
+               "/DAirkInventorySHA="+digest(payload / "payload-inventory.json"),
+               "/DAirkBinarySHA="+digest(payload / "service/airksvc.exe"),
+               "/DAirkCtlBinarySHA="+digest(payload / "bin/airk.exe"), script]
+    result = run(command)
+    (work / "compile.log").write_bytes(result.stdout + result.stderr)
+    if result.returncode: raise RuntimeError((work / "compile.log").read_text(errors="replace"))
+    if compile_only:
+        return {
+            "name": name, "exit": result.returncode, "fixture_sha256": digest(script),
+            "installer_sha256": digest(work / "fixture.exe"),
+        }
+    program = work / "program \u00e9 \u65e5\u672c\u8a9e \U0001f431"
+    flags = ["/SKIPPATHALIASCHECK"] if name == "skip-path-alias-check" else []
+    command = [*flags, "/DIR="+str(program),
+               "/DATA="+str(work / "data \u00e9"), "/CACHE="+str(work / "cache \u65e5\u672c\u8a9e"), "/LOG="+str(work / "setup.log")]
+    if name == "predecessor-removal-required":
+        canaries = {
+            program / "service/airksvc.exe": b"predecessor image",
+            work / "data \u00e9/data/indexes/old-index": b"predecessor index",
+            work / "source.txt": b"original source",
+        }
+        for file, contents in canaries.items():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(contents)
+        result = run_installer(work, work / "fixture.exe", "/ACKNOWLEDGE-RESET", *command)
+        plans = list((work / "private").rglob("plan.json"))
+        if result.returncode == 0 or len(plans) != 1:
+            raise AssertionError("fresh setup did not stop on the native removal blocker")
+        if "clean_break_uninstall_required" not in plans[0].read_text():
+            raise AssertionError("the native clean-break reason was lost")
+        if any(p.name in ("observed-prepare.json", "observed-complete.json", "observed-seal.json")
+               for p in (work / "private").rglob("observed-*.json")):
+            raise AssertionError("live predecessor admitted placement or finalization")
+        if any(file.read_bytes() != contents for file, contents in canaries.items()):
+            raise AssertionError("refused replacement modified the predecessor or source")
+        return {"name": name, "exit": result.returncode, "predecessor_preserved": True}
+    result = run_installer(work, work / "fixture.exe", *command)
+    expected = 11 if native_exit or path_failure or name=="seal-failure" else 0
+    if result.returncode != expected:
+        raise AssertionError(f"{name}: exit {result.returncode}, expected {expected}; {work / 'setup.log'}")
+    requests = list((work / "private").rglob("operation-request.json"))
+    if not requests: raise AssertionError("recovery requests missing")
+    initial_request_bytes={p:p.read_bytes() for p in requests}
+    for request in requests:
+        raw = request.read_bytes()
+        value = json.loads(raw)
+        canonical = (json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+        if raw != canonical: raise AssertionError("noncanonical UTF-8 operation")
+    pairs=0
+    for prepared in (work / "private").rglob("observed-prepare.json"):
+        completed=prepared.with_name("observed-complete.json")
+        if completed.exists():
+            if prepared.read_bytes()!=completed.read_bytes(): raise AssertionError("operation changed between prepare and completion")
+            pairs+=1
+    if pairs!=1: raise AssertionError("missing original operation phase continuity")
+    phase_events = "\n".join(p.read_text() for p in (work / "private").rglob("phase-events.txt"))
+    if "--probe-cli-alias" in phase_events:
+        raise AssertionError("silent setup ran the interactive alias preview")
+    if name == "skip-path-alias-check":
+        prepared = next((work / "private").rglob("observed-prepare.json"))
+        request = json.loads(prepared.read_bytes())
+        if request["requested_by"] != "inno" or request["options"] != {
+            "login_startup": True, "start": True, "delete_indexes": "keep",
+            "skip_path_alias_check": True,
+        }:
+            raise AssertionError("silent setup did not bind the alias opt-out to the original request")
+        if any(argument in phase_events for argument in (
+            "--auto-cli-alias", "--no-cli-alias", "--cli-alias ",
+            "--cli-alias-search-path",
+        )):
+            raise AssertionError("silent opt-out still passed an alias action to native setup")
+        if any(phase not in phase_events for phase in ("--plan", "--prepare", "--seal-inno")):
+            raise AssertionError("silent opt-out skipped an upgrade phase")
+    if name in ("resume-placement", "resume-finalization", "resume-native-completion"):
+        operations=list((work / "private").rglob("observed-complete.json"))
+        if len(operations)!=1: raise AssertionError("ambiguous original operation")
+        original=operations[0].with_name("operation-request.json")
+        retained=original.read_bytes()
+        events=original.with_name("phase-events.txt").read_text()
+        original.with_name("resume-allowed").write_text("resume original")
+        resumed=run_installer(work, work / "fixture.exe", "/AIRKOPERATION="+str(original), "/LOG="+str(work / "resume.log"))
+        if resumed.returncode!=0: raise AssertionError("original operation resume failed: "+str(resumed.returncode))
+        if original.read_bytes()!=retained: raise AssertionError("resume changed original request")
+        if {json.loads(p.read_bytes())["operation_id"] for p in (work / "private").rglob("operation-request.json")}!={json.loads(p.read_bytes())["operation_id"] for p in requests}: raise AssertionError("resume created a new operation key")
+        if any(p.read_bytes()!=raw for p,raw in initial_request_bytes.items()): raise AssertionError("resume changed an existing original or plan request")
+        if any(p.read_bytes()!=retained for p in (work / "private").rglob("operation-request.json") if p not in initial_request_bytes): raise AssertionError("new producer projection changed original operation bytes")
+        after=original.with_name("phase-events.txt").read_text()
+        added=after[len(events):]
+        if name=="resume-finalization" and ("--prepare" in added or " --seal-inno" not in added or added.count("__airk_role")!=1):
+            raise AssertionError("completed native operation was replayed instead of wrapper finalization")
+        if name=="resume-native-completion" and ("--prepare" in added or "--seal-inno" not in added or added.count("__airk_role")!=2):
+            raise AssertionError("placed candidate was overwritten or native completion was skipped")
+        if name=="resume-placement" and ("--prepare" not in added or "--seal-inno" not in added):
+            raise AssertionError("admitted original placement did not resume prepare/completion")
+        native_exit=0
+        path_failure=False
+    seals=list((work / "private").rglob("observed-seal.json"))
+    if native_exit or path_failure:
+        if seals: raise AssertionError("seal ran before successful native and PATH completion")
+    elif len(seals)!=1 or seals[0].read_bytes()!=seals[0].with_name("operation-request.json").read_bytes():
+        raise AssertionError("seal did not receive the retained original operation bytes")
+    if name in ("uninstall-handoff","uninstall-resume"):
+        pairs=list(program.glob("unins*.exe"))
+        if len(pairs)!=1:raise AssertionError("ambiguous finalized fixture pair")
+        final=(digest(pairs[0])+"\n"+digest(pairs[0].with_suffix(".dat"))+"\n").encode("ascii")
+        if (work / "pair-post.txt").read_bytes()!=final or (work / "pair-done.txt").read_bytes()!=final:
+            raise AssertionError("uninstall EXE/DAT changed after wrapper finalization event")
+        original=next((work / "private").rglob("observed-complete.json"))
+        request=json.loads(original.read_bytes())
+        request["kind"]="uninstall"
+        request["operation_id"]=uuid.uuid4().hex
+        request["options"]={"login_startup":False,"start":False,"delete_indexes":"keep"}
+        operation=work / "private/handoff-operation.json"
+        raw=(json.dumps(request,ensure_ascii=False,separators=(",",":"))+"\n").encode("utf-8")
+        operation.write_bytes(raw)
+        uninstallers=list(program.glob("unins*.exe"))
+        if len(uninstallers)!=1: raise AssertionError("ambiguous fixture uninstaller")
+        reject_cleanup = operation.with_name("reject-program-cleanup")
+        if name=="uninstall-handoff":
+            reject_cleanup.write_text("inert cleanup refusal")
+        removed=run_installer(work, uninstallers[0], "/AIRKOPERATION="+str(operation), "/LOG="+str(work / "uninstall.log"))
+        if name=="uninstall-handoff":
+            if removed.returncode==0 or not uninstallers[0].exists() or not (program / "service/airksvc.exe").exists():
+                raise AssertionError("native program cleanup refusal did not fail before tracked removal")
+            outcomes = [path.read_text() for path in (work / "private").rglob("wrapper-outcome.txt")]
+            if not any(text.startswith("failed\n") and "inert program cleanup refused" in text for text in outcomes):
+                raise AssertionError("native program cleanup refusal lost its recovery diagnostic")
+            if any(text.startswith("complete\n") and hashlib.sha256(raw).hexdigest() in text for text in outcomes):
+                raise AssertionError("native program cleanup refusal reported completion")
+            reject_cleanup.unlink()
+            retained_image = next(path for path in (work / "private").rglob("airk-setup.exe")
+                                  if "AIRK Service" not in path.parts
+                                  and (path.parent / "wrapper-outcome.txt").is_file()
+                                  and "inert program cleanup refused" in (path.parent / "wrapper-outcome.txt").read_text())
+            removed=run_installer(work, uninstallers[0], "/AIRKOPERATION="+str(operation),
+                                  "/AIRKRECOVERYIMAGE="+str(retained_image), "/LOG="+str(work / "uninstall-retry.log"))
+        if name=="uninstall-resume":
+            if removed.returncode==0 or not (program / "service/airksvc.exe").exists(): raise AssertionError("failed outer removal was not preserved")
+            retained_images=list((work / "private").rglob("airk-setup.exe"))
+            retained_image=next(path for path in retained_images if path.parent.name not in {original.parent.parent.name})
+            operation.with_name("wrapper-removal-allowed").write_text("finish original outer removal")
+            before=operation.with_name("phase-events.txt").read_bytes()
+            (program / "service/airksvc.exe").unlink()
+            removed=run_installer(work, uninstallers[0], "/AIRKOPERATION="+str(operation), "/AIRKRECOVERYIMAGE="+str(retained_image), "/LOG="+str(work / "uninstall-resume.log"))
+            if operation.with_name("phase-events.txt").read_bytes()!=before: raise AssertionError("successful original native removal was replayed")
+        if removed.returncode!=0 or (program / "service/airksvc.exe").exists(): raise AssertionError("fixture uninstall did not remove its payload")
+        if operation.with_name("observed-complete.json").read_bytes()!=raw: raise AssertionError("uninstaller recreated the handed-off operation")
+        if operation.with_name("observed-program-cleanup.json").read_bytes()!=raw:
+            raise AssertionError("native program cleanup did not precede tracked-file removal with the original operation")
+    journey = {}
+    if name == "populated-reinstall":
+        original, = (work / "private").rglob("observed-complete.json")
+        journey = populated_reinstall(work, program, command, original)
+    if name in ("uninstall-keep-flags", "uninstall-purge-flags"):
+        journey = uninstall_flag_journey(work, program, name == "uninstall-purge-flags")
+    images = list((work / "private").rglob("airk-setup.exe"))
+    if not images or any(digest(image) != digest(payload / "service/airksvc.exe") for image in images):
+        raise AssertionError("verified recovery image missing or changed")
+    if source_path.read_bytes()!=source_bytes: raise AssertionError("wrapper source changed during fixture execution")
+    logs = [work / "setup.log"]
+    relay_log = work / "setup.log.headless.log"
+    if relay_log.exists():
+        raise AssertionError("direct silent setup unexpectedly used the headless relay")
+    for log in logs:
+        text=log.read_text(encoding="utf-8",errors="strict")
+        if "Setup version: Inno Setup version 6.7.1" not in text: raise AssertionError("wrong Inno runtime version")
+        for temporary in re.findall(r"Created temporary directory: (.+)",text):
+            if Path(temporary.strip()).exists(): raise AssertionError("owned installer temporary directory survived completion")
+    return {"name":name,"exit":result.returncode,"requests":len(requests),"source_sha256":hashlib.sha256(source_bytes).hexdigest(),
+            "fixture_sha256":digest(script),"command":[str(x) for x in command], **journey}
+
+
+def emit_utf8_fixture(root, iscc):
+    """Compile the actual serializer with fixed clock/id and inert synthetic roots."""
+    source=SOURCE.read_text(encoding="utf-8")
+    source=source.replace('  FinalizationFailed: Boolean;','  FinalizationFailed: Boolean;\n  EmittingUtf8Fixture: Boolean;')
+    source=source.replace('  GetSystemTimeAsFileTime(Time);',"  if EmittingUtf8Fixture then begin Result := 1800000000000; Exit; end;\n  GetSystemTimeAsFileTime(Time);")
+    source=source.replace('function NewOperationId: String;\nbegin',"function NewOperationId: String;\nbegin\n  if EmittingUtf8Fixture then begin Result := '"+'0e'*16+"'; Exit; end;")
+    prefix='C:'+chr(92)+'Users'+chr(92)+'fixture-'+chr(0xe9)+'-'+''.join(map(chr,[0x65e5,0x672c,0x8a9e]))+'-'+chr(0x1f642)
+    destination=str(root/'wrapper_utf8_operation.json').replace("'","''")
+    procedure="procedure EmitUtf8OperationFixture;\nvar\n  Operation: String;\nbegin\n  EmittingUtf8Fixture := True;\n  try\n    Operation := WriteOperation('install', LocationsJson('"+prefix+"\\Programs\\AIRK', '"+prefix+"\\AIRK', '"+prefix+"\\AIRKCache'), '"+'5'*64+"', 'keep', False, False, False);\n    if not FileCopy(Operation, '"+destination+"', True) then RaiseException('Cannot retain UTF8 fixture');\n  finally\n    EmittingUtf8Fixture := False;\n  end;\nend;\n\n"
+    source=source.replace('procedure InitializeWizard;\nbegin',procedure+'procedure InitializeWizard;\nbegin\n  EmitUtf8OperationFixture;')
+    path=root/'utf8-source.iss';path.write_text(source,encoding='utf-8')
+    result=scenario(root,'unicode-emission',0,False,iscc,path)
+    raw=(root/'wrapper_utf8_operation.json').read_bytes()
+    value=json.loads(raw)
+    if value['locations']['program']!=prefix+'\\Programs\\AIRK':raise AssertionError('synthetic Unicode field changed')
+    if raw!=(json.dumps(value,ensure_ascii=False,separators=(',',':'))+'\n').encode('utf-8'):raise AssertionError('noncanonical synthetic operation')
+    result['case_sha256']=hashlib.sha256(raw).hexdigest()
+    return result
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--iscc", type=Path, required=True)
+    parser.add_argument("--compile-only", action="store_true", help="Compile fixtures without executing setup")
+    scenarios = ("native-failure", "path-failure", "seal-failure", "unicode-success",
+                 "uninstall-handoff", "resume-placement", "resume-finalization", "uninstall-resume",
+                 "resume-native-completion", "skip-path-alias-check", "predecessor-removal-required",
+                 "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags")
+    parser.add_argument("--scenario", action="append", choices=scenarios)
+    parser.add_argument("--emit-utf8",action="store_true",help="Also emit a stable inert canonical I4 operation from the compiled serializer")
+    args=parser.parse_args()
+    if args.compile_only and args.emit_utf8:
+        parser.error("--emit-utf8 requires executing the inert installer")
+    compiler = inno_setup.compiler_identity(args.iscc)
+    iscc = args.iscc.absolute()
+    output = fixture_path(ROOT, args.output.absolute())
+    if output == ROOT:
+        parser.error('the fixture output must be a fresh subdirectory')
+    output.mkdir(parents=True,exist_ok=False)
+    names = args.scenario or list(scenarios)
+    if len(names)!=len(set(names)):parser.error("Duplicate scenario")
+    selected=len(names)+int(args.emit_utf8)
+    results=[];started=time.perf_counter();failure=None
+    try:
+        for name in names:
+            results.append(scenario(
+                output, name,
+                7 if name in ("native-failure", "resume-placement", "resume-native-completion") else 0,
+                name in ("path-failure", "resume-finalization"), iscc, compile_only=args.compile_only,
+            ))
+        if args.emit_utf8:results.append(emit_utf8_fixture(output,iscc))
+    except Exception as error:
+        failure=str(error)
+        raise
+    finally:
+        scope = "compile only, setup never executed" if args.compile_only else "compiled inert wrapper only"
+        receipt={"scope":scope,"selected":selected,"passed":len(results),"failure":failure,
+            "elapsed_seconds":time.perf_counter()-started,"harness_sha256":hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            "product_source_sha256":hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
+            "compiler_sha256":compiler["sha256"],"compiler":compiler,"commands":RUNS,"results":results}
+        (output / "receipt.json").write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf-8")
+    print(json.dumps(results,indent=2))
+
+if __name__ == "__main__": main()

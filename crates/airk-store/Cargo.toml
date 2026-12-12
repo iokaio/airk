@@ -9,18 +9,28 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# Native observation helpers for downstream tests; absent from production defaults.
+test-support = []
+
 [dependencies]
 airk-core.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 serde.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["backup"] }
 sha2.workspace = true
 lz4_flex.workspace = true
+
+[dev-dependencies]
+airk-ipc = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["process"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_Globalization", "Win32_Security", "Win32_Security_Authorization"] }
+airk-process.workspace = true
+windows-sys = { workspace = true, features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_SystemServices", "Win32_System_IO", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_Globalization", "Win32_Security", "Win32_Security_Authorization"] }

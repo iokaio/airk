@@ -1,0 +1,595 @@
+{
+ "schema": "airk.split-fixture.i3-admission/1",
+ "contract": "docs/split/contracts.md \u00a74, \u00a74.11; docs/split/security-review-i3.md",
+ "generator": "fixtures/split/i3/admission_cases.py",
+ "port": 57421,
+ "limits": {
+  "max_sessions": 16,
+  "max_request_body_bytes": 65536,
+  "max_response_bytes": 33554432,
+  "max_streams_per_session": 2,
+  "max_streams": 16,
+  "stream_buffer_events": 256,
+  "stream_buffer_bytes": 1048576,
+  "stream_seconds": 120,
+  "max_asset_name_bytes": 128,
+  "max_operation_bytes": 64,
+  "secret_text_chars": 43,
+  "max_confirm_text_bytes": 256,
+  "max_reviews_per_session": 32
+ },
+ "conventions": [
+  "Decision 20 browser admission is covered by local_trust_cases.json.",
+  "Legacy cookie values exercise cross-plane refusal only."
+ ],
+ "paths": [
+  {
+   "target": "/admin",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "redirect"
+    }
+   }
+  },
+  {
+   "target": "/admin/",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "shell"
+    }
+   }
+  },
+  {
+   "target": "/admin/launch",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/assets/app.3f2a9c.js",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "asset",
+     "name": "app.3f2a9c.js"
+    }
+   }
+  },
+  {
+   "target": "/admin/assets/inter-latin_400.woff2",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "asset",
+     "name": "inter-latin_400.woff2"
+    }
+   }
+  },
+  {
+   "target": "/admin/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "asset",
+     "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   }
+  },
+  {
+   "target": "/admin/api/v1/session",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/session/logout",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/call/storage.purge",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "call",
+     "operation": "storage.purge"
+    }
+   }
+  },
+  {
+   "target": "/admin/api/v1/call/workbench.scoring_status",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "call",
+     "operation": "workbench.scoring_status"
+    }
+   }
+  },
+  {
+   "target": "/admin/api/v1/call/catalog.index_setup_draft",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "call",
+     "operation": "catalog.index_setup_draft"
+    }
+   }
+  },
+  {
+   "target": "/admin/api/v1/call/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "call",
+     "operation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+   }
+  },
+  {
+   "target": "/admin/api/v1/events",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "events"
+    }
+   }
+  },
+  {
+   "target": "/admin/api/v1/workbench/bootstrap",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/workbench/renew",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/workbench/bootstrap#synthetic",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/workbench/bootstrap/",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/workbench/renew?credential=synthetic",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin//",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/launch/",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/launch?c=x",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/launch#c=x",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/assets/",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/assets/../secret",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/assets/.hidden",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/assets/app.js.",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/assets/a..b.js",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/assets/App.js",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/assets/sub/app.js",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/assets/%2e%2e/x",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/%2e%2e/mcp",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/%2E%2E/mcp",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/%252e/x",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin\\launch",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/assets/app.js;v=1",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/launch\u0000",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/l\u0430unch",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/./launch",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/call/",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/call/stop",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/call/service..stop",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/call/service.stop.",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/call/1service.stop",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/call/service.Stop",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/call/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v2/session",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/API/v1/session",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/adminx",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin-x",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/session/",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/call/service.stop/extra",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/~/launch",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/mcp",
+   "expect": {
+    "match": "not_admin"
+   }
+  },
+  {
+   "target": "/api/v1/tools",
+   "expect": {
+    "match": "not_admin"
+   }
+  },
+  {
+   "target": "/",
+   "expect": {
+    "match": "not_admin"
+   }
+  },
+  {
+   "target": "*",
+   "expect": {
+    "match": "not_admin"
+   }
+  },
+  {
+   "target": "http://127.0.0.1:57421/admin/",
+   "expect": {
+    "match": "not_admin"
+   }
+  },
+  {
+   "target": "/ADMIN",
+   "expect": {
+    "match": "not_admin"
+   }
+  },
+  {
+   "target": "",
+   "expect": {
+    "match": "not_admin"
+   }
+  },
+  {
+   "target": "/Admin/",
+   "expect": {
+    "match": "not_admin"
+   }
+  }
+ ],
+ "cookies": [
+  {
+   "headers": [],
+   "admin_cookies": 0
+  },
+  {
+   "headers": [
+    "airk_admin=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+   ],
+   "admin_cookies": 1
+  },
+  {
+   "headers": [
+    "a=1; airk_admin=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8; b=2"
+   ],
+   "admin_cookies": 1
+  },
+  {
+   "headers": [
+    "airk_admin=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8; airk_admin=other"
+   ],
+   "admin_cookies": 2
+  },
+  {
+   "headers": [
+    "airk_admin=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "airk_admin=other"
+   ],
+   "admin_cookies": 2
+  },
+  {
+   "headers": [
+    "AIRK_ADMIN=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+   ],
+   "admin_cookies": 0
+  },
+  {
+   "headers": [
+    "__Host-airk_admin=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+   ],
+   "admin_cookies": 0
+  },
+  {
+   "headers": [
+    "airk_admin"
+   ],
+   "admin_cookies": 0
+  },
+  {
+   "headers": [
+    "airk_admin="
+   ],
+   "admin_cookies": 1
+  },
+  {
+   "headers": [
+    "  airk_admin =AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8;"
+   ],
+   "admin_cookies": 1
+  },
+  {
+   "headers": [
+    "x=airk_admin=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+   ],
+   "admin_cookies": 0
+  }
+ ],
+ "bearer_plane": [
+  {
+   "headers": [
+    "airk_admin=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+   ],
+   "expect": {
+    "status": 403,
+    "code": "cookie_on_bearer_plane"
+   }
+  },
+  {
+   "headers": [
+    "session=abc; theme=dark"
+   ],
+   "expect": null
+  },
+  {
+   "headers": [
+    "AIRK_ADMIN=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+   ],
+   "expect": null
+  },
+  {
+   "headers": [],
+   "expect": null
+  }
+ ],
+ "peers": [
+  {
+   "observation": {
+    "platform": "windows",
+    "service_sid": "S-1-5-21-1000-2000-3000-1001",
+    "peer_sid": "S-1-5-21-1000-2000-3000-1001"
+   },
+   "expect": "same_user"
+  },
+  {
+   "observation": {
+    "platform": "windows",
+    "service_sid": "S-1-5-21-1000-2000-3000-1001",
+    "peer_sid": "S-1-5-21-1000-2000-3000-1002"
+   },
+   "expect": "other_user"
+  },
+  {
+   "observation": {
+    "platform": "windows",
+    "service_sid": "S-1-5-21-1000-2000-3000-1001",
+    "peer_sid": null
+   },
+   "expect": "unavailable"
+  },
+  {
+   "observation": {
+    "platform": "linux",
+    "service_uid": 1000,
+    "peer_uid": 1000
+   },
+   "expect": "same_user"
+  },
+  {
+   "observation": {
+    "platform": "linux",
+    "service_uid": 1000,
+    "peer_uid": 0
+   },
+   "expect": "other_user"
+  },
+  {
+   "observation": {
+    "platform": "linux",
+    "service_uid": 1000,
+    "peer_uid": null
+   },
+   "expect": "unavailable"
+  },
+  {
+   "observation": {
+    "platform": "macos",
+    "found_among_service_user_sockets": true
+   },
+   "expect": "same_user"
+  },
+  {
+   "observation": {
+    "platform": "macos",
+    "found_among_service_user_sockets": false
+   },
+   "expect": "other_user"
+  },
+  {
+   "observation": {
+    "platform": "macos",
+    "found_among_service_user_sockets": null
+   },
+   "expect": "unavailable"
+  }
+ ]
+}

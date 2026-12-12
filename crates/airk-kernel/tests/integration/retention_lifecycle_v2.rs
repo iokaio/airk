@@ -26,13 +26,36 @@ fn two_hundred_current_edits_reach_object_and_database_plateau() -> Result<()> {
         fs::write(root.path().join("note.txt"), &text)?;
         kernel.index()?;
         assert_eq!(kernel.read_file("note.txt", 1, 1, 8192)?.hits[0].text, text);
+        // The plain index (3f3baa75a) holds sources, artifacts and metadata
+        // as rows of `index.sqlite3` and writes no object files for them.
         for objects in ["objects/sources", "objects/artifacts", "current-metadata"] {
-            assert_eq!(
-                fs::read_dir(directory.join(objects))?.count(),
-                1,
+            assert!(
+                !directory.join(objects).try_exists()?,
                 "{objects}, edit {index}"
             );
         }
+        let database = rusqlite::Connection::open_with_flags(
+            directory.join("index.sqlite3"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        for (rows, query, expected) in [
+            ("files", "SELECT count(*) FROM files", 1),
+            ("payloads", "SELECT count(*) FROM payloads", 1),
+            (
+                "chunk owners",
+                "SELECT count(DISTINCT file_id) FROM chunks",
+                1,
+            ),
+            (
+                "orphan chunks",
+                "SELECT count(*) FROM chunks WHERE file_id NOT IN (SELECT id FROM files)",
+                0,
+            ),
+        ] {
+            let count: i64 = database.query_row(query, [], |row| row.get(0))?;
+            assert_eq!(count, expected, "{rows}, edit {index}");
+        }
+        drop(database);
         assert_eq!(
             fs::read_dir(&directory)?
                 .filter_map(|e| e.ok())
@@ -40,7 +63,7 @@ fn two_hundred_current_edits_reach_object_and_database_plateau() -> Result<()> {
                 .count(),
             0
         );
-        let bytes = fs::metadata(directory.join("current.sqlite3"))?.len();
+        let bytes = fs::metadata(directory.join("index.sqlite3"))?.len();
         if index == 100 {
             steady_bytes = bytes;
         }
@@ -74,15 +97,37 @@ fn corrupt_live_ownership_refuses_cleanup_without_deleting_unowned_objects() -> 
     kernel.index()?;
     let store = FileStore::new(data.path().join("collections-1.2/default"));
     let observation = store.current_test_catalog()?.unwrap();
-    let path = store.directory().join("current-metadata");
-    let live = fs::read_dir(&path)?.next().unwrap()?.path();
-    let saved = fs::read(&live)?;
-    let orphan = path.join(format!("{}.json", "b".repeat(64)));
-    fs::write(&orphan, b"orphan fixture")?;
-    fs::write(&live, vec![b'x'; saved.len()])?;
-    assert!(kernel.maintain_current().is_err());
-    assert!(orphan.exists());
-    fs::write(live, saved)?;
+    let directory = store.directory().join("objects/models");
+    fs::create_dir_all(&directory)?;
+    let orphan = directory.join("b".repeat(64));
+    fs::write(&orphan, b"orphan model fixture")?;
+    let database = rusqlite::Connection::open_with_flags(
+        store.directory().join("index.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
+    let saved: Vec<u8> = database.query_row(
+        "SELECT value FROM meta WHERE key='collection_state'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        database.execute(
+            "UPDATE meta SET value=?1 WHERE key='collection_state'",
+            [b"{".as_slice()],
+        )?,
+        1
+    );
+    let failure = kernel.maintain_current().unwrap_err();
+    assert!(failure.is::<serde_json::Error>(), "{failure:#}");
+    assert_eq!(fs::read(&orphan)?, b"orphan model fixture");
+    assert_eq!(
+        database.execute(
+            "UPDATE meta SET value=?1 WHERE key='collection_state'",
+            [&saved],
+        )?,
+        1
+    );
+    drop(database);
     assert_eq!(
         read_current(&store)?.head().sequence,
         observation.token.generation

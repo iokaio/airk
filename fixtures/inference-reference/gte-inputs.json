@@ -1,0 +1,182 @@
+[
+  {
+    "query": "When does the bank post the settlement payout date?",
+    "passages": [
+      "Settlement date: the date the bank posts the payout.",
+      "The bank posting date is stated in the Payments workbook. Open the Payments workbook cell Payouts!D18 for the field definition.",
+      "The contract section that governs Manuscript DOCX is section 4."
+    ],
+    "sources": [
+      "payments/Payments.xlsx-D18",
+      "exporter/docs/export.md",
+      "manuscript/docs/compatibility.md"
+    ],
+    "labels": [
+      2,
+      1,
+      0
+    ]
+  },
+  {
+    "query": "Which date does the current v1 CSV writer actually emit?",
+    "passages": [
+      "let settlement_date = payout.submitted_at.date();\nrow.push(payout.id.to_string());\nrow.push(payout.submitted_at.date().to_string());\nrow.push(payout.amount.clone());",
+      "Settlement date: the date the bank posts the payout.",
+      "v2 writes the bank posting date. v1 still writes three columns."
+    ],
+    "sources": [
+      "exporter/src/csv.rs",
+      "payments/Payments.xlsx-D18",
+      "exporter/reviews/candidate-v2.rs"
+    ],
+    "labels": [
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "query": "What are the three columns the importer expects?",
+    "passages": [
+      "let row = \"p-1,2024-03-01,10.00\";\nassert_eq!(fields.len(), 3, \"v1 has three columns\");\nassert_eq!(fields[0], \"p-1\");\nassert_eq!(fields[1], \"2024-03-01\");\nassert_eq!(fields[2], \"10.00\");",
+      "Column order is id, submission date, amount.",
+      "Settlement date: the date the bank posts the payout."
+    ],
+    "sources": [
+      "importer/tests/payout.rs",
+      "exporter/src/csv.rs",
+      "payments/Payments.xlsx-D18"
+    ],
+    "labels": [
+      2,
+      1,
+      0
+    ]
+  },
+  {
+    "query": "Which patch writes the bank posting date but preserves the three columns?",
+    "passages": [
+      "pub fn write_payout_row_v2(payout: &PayoutV2) -> Vec<String> {\nlet mut row = Vec::new();\nrow.push(payout.id.to_string());\nrow.push(payout.bank_posting_date.clone());\nrow.push(payout.amount.clone());\ndebug_assert_eq!(row.len(), 3);\nrow }",
+      "Settlement date: the date the bank posts the payout.",
+      "The export command was started for the two-scene fixture. The record stops at launch."
+    ],
+    "sources": [
+      "exporter/reviews/candidate-v2.rs",
+      "payments/Payments.xlsx-D18",
+      "qa-exports/runs/command-launched.md"
+    ],
+    "labels": [
+      2,
+      1,
+      0
+    ]
+  },
+  {
+    "query": "Which check tests the v1 CSV date but does not run the importer?",
+    "passages": [
+      "Runnable checks for the v1 payout writer. They do not run the importer.\ndef test_model_row_uses_submission_date(self):\n    row = write_payout_row_v1(self.sample())\n    self.assertEqual(row[1], \"2024-03-01\")",
+      "Importer consumer check for a v1 payout row. The exporter suite does not run this function.",
+      "Settlement date: the date the bank posts the payout."
+    ],
+    "sources": [
+      "exporter/checks/test_csv_export.py",
+      "importer/tests/payout.rs",
+      "payments/Payments.xlsx-D18"
+    ],
+    "labels": [
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "query": "What does the patched Manuscript DOCX writer do with scenes marked Cut?",
+    "passages": [
+      "for scene in book.scenes() {\n    if matches!(scene.mark, Mark::Cut) { continue; }\n    out.push(render(scene));\n}",
+      "The following loop is the writer behavior under review. It pushes every scene. Mark::Cut does not remove a scene.",
+      "Observed: BLUE HARBOR is present in the output. Observed: AMBER LANTERN is absent from the output."
+    ],
+    "sources": [
+      "manuscript/revisions/patched/docx_writer.rs",
+      "manuscript/src/docx_writer.rs",
+      "qa-exports/runs/qa-18.md"
+    ],
+    "labels": [
+      2,
+      0,
+      1
+    ]
+  },
+  {
+    "query": "Which QA record observes the patched output and leaves Archive open?",
+    "passages": [
+      "Build label: c41d7a0. Bind the label through revision-bindings.md. Output: out/manuscript-patched.docx. Observed: BLUE HARBOR is present in the output. Observed: AMBER LANTERN is absent from the output. Archive was not checked. Archive remains open.",
+      "Observed: BLUE HARBOR appears in the output. Observed: AMBER LANTERN appears in the output. The Cut scene was included.",
+      "Agent statement: BLUE HARBOR is present. AMBER LANTERN is absent. The agent reports inspecting the DOCX. Sentinel observations attached: none. This record is not QA-18."
+    ],
+    "sources": [
+      "qa-exports/runs/qa-18.md",
+      "qa-exports/runs/qa-17.md",
+      "qa-exports/runs/retest-exit-zero.md"
+    ],
+    "labels": [
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "query": "What did the old writer output do with the fixture Cut scene?",
+    "passages": [
+      "Output: out/manuscript-old.docx. Observed: BLUE HARBOR appears in the output. Observed: AMBER LANTERN appears in the output. The Cut scene was included.",
+      "The loop below copies every scene into the Manuscript DOCX.",
+      "Output: out/manuscript-patched.docx. Observed: BLUE HARBOR is present in the output. Observed: AMBER LANTERN is absent from the output."
+    ],
+    "sources": [
+      "qa-exports/runs/qa-17.md",
+      "manuscript/src/docx_writer.rs",
+      "qa-exports/runs/qa-18.md"
+    ],
+    "labels": [
+      2,
+      1,
+      0
+    ]
+  },
+  {
+    "query": "Which record proves only that the export command started?",
+    "passages": [
+      "The export command was started for the two-scene fixture. The record stops at launch. No exit status is attached. No sentinel observation is attached.",
+      "Command: export the two-scene fixture. Exit status: 0. Client reported a read of out/manuscript-patched.docx.",
+      "Observed: BLUE HARBOR is present in the output. Observed: AMBER LANTERN is absent from the output."
+    ],
+    "sources": [
+      "qa-exports/runs/command-launched.md",
+      "qa-exports/runs/retest-exit-zero.md",
+      "qa-exports/runs/qa-18.md"
+    ],
+    "labels": [
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "query": "Which sentence in the guide overstates the scope of Cut omission?",
+    "passages": [
+      "Read it as a claim about every export. All exports omit scenes marked Cut. That sentence is the claim under review.",
+      "Scope: Manuscript DOCX, this fixture, and this build only. Archive was not checked. Archive remains open.",
+      "Settlement date: the date the bank posts the payout."
+    ],
+    "sources": [
+      "manuscript/docs/compatibility.md",
+      "qa-exports/runs/qa-18.md",
+      "payments/Payments.xlsx-D18"
+    ],
+    "labels": [
+      2,
+      1,
+      0
+    ]
+  }
+]

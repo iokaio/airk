@@ -57,6 +57,7 @@ function EntryHash([string]$Archive, [string]$Name) {
 }
 $zip = [IO.Compression.ZipFile]::OpenRead($Vsix)
 try {
+    $hasUpdateLoader = $null -ne $zip.GetEntry('extension/airk-update.json')
     $reader = New-Object IO.StreamReader($zip.GetEntry('extension/package.json').Open())
     $package = $reader.ReadToEnd() | ConvertFrom-Json
     $reader.Dispose()
@@ -69,10 +70,21 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $installed = Join-Path $ExtensionsDir "$id-$($package.version)"
-$file = Join-Path $installed 'out\serviceExtension.js'
-if (-not (Test-Path -LiteralPath $file)) { throw "Installed extension code not found at $file" }
-$expected = EntryHash $Vsix 'extension/out/serviceExtension.js'
-$actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
-if ($expected -ne $actual) { throw "The installed code at $installed does not match the VSIX. Close all VS Code windows and run this script again." }
+$zip = [IO.Compression.ZipFile]::OpenRead($Vsix)
+try {
+    $codeEntries = @($zip.Entries | Where-Object { $_.FullName -match '^extension/out/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(js|css)$' } | ForEach-Object { $_.FullName })
+} finally { $zip.Dispose() }
+if ($codeEntries -notcontains 'extension/out/serviceExtension.js' -or $codeEntries -notcontains 'extension/out/workbench/webview.js' -or $codeEntries -notcontains 'extension/out/workbenchHelpWebview.js' -or $codeEntries -notcontains 'extension/out/management/panel.js') { throw 'VSIX is missing required host, Workbench or Help code.' }
+foreach ($entry in $codeEntries) {
+    $file = Join-Path $installed $entry.Substring('extension/'.Length)
+    if (-not (Test-Path -LiteralPath $file)) { throw "Installed extension code not found at $file" }
+    $expected = EntryHash $Vsix $entry
+    $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    if ($expected -ne $actual) { throw "The installed code at $file does not match the VSIX. Close all VS Code windows and run this script again." }
+}
 Write-Host "Verified: $installed matches the VSIX."
-Write-Host 'Reload each open VS Code window (Developer: Reload Window, or AIRK''s "Reload to finish update" action) to run the new code.'
+if ($hasUpdateLoader) {
+    Write-Host 'An active AIRK update loader refreshes AIRK automatically. If this window is still running AIRK 1.8.11 or older, use "Restart Extensions" in VS Code''s Extensions pane once to activate the new loader.'
+} else {
+    Write-Host 'Reload each open VS Code window (Developer: Reload Window, or AIRK''s "Reload to finish update" action) to run the new code.'
+}

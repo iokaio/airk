@@ -157,17 +157,20 @@ fn empty_incomplete_and_capacity_limited_inventories_never_claim_full_coverage()
     assert!(!partial.scan_complete);
     assert!(partial.budget_exhausted);
     assert_eq!(partial.percent, None);
-    // Oversized but individually eligible sources must stay in the denominator.
+    // Thirty-two 1 KiB inputs meet the documented first-batch threshold.
+    // The 33rd crosses the configured corpus limit before it can publish.
+    fs::remove_file(root.path().join("one.txt"))?;
     kernel.configure_scan_limits(airk_ingest::ScanLimits {
-        corpus_bytes: 64 * 1024 * 1024,
+        corpus_bytes: 32 * 1024,
         ..kernel.scan_limits()?
     })?;
-    let mut bytes = vec![b'x'; 1_048_576];
-    bytes[..2].copy_from_slice(b"//");
-    for index in 0..65 {
-        fs::write(root.path().join(format!("{index}.rs")), &bytes)?;
+    let bytes = b"cedar granite evidence\n".repeat(64);
+    let bytes = &bytes[..1024];
+    for index in 0..33 {
+        fs::write(root.path().join(format!("{index:02}.txt")), bytes)?;
     }
-    assert!(kernel.index().is_err());
+    let error = kernel.index().unwrap_err();
+    assert!(format!("{error:#}").contains("33792 > 32768 eligible source bytes"));
     let blocked = kernel.coverage_with_limits(
         true,
         InventoryLimits {
@@ -176,14 +179,11 @@ fn empty_incomplete_and_capacity_limited_inventories_never_claim_full_coverage()
         },
     )?;
     assert!(blocked.scan_complete);
-    assert_eq!(blocked.eligible, 66);
-    assert_eq!(blocked.capacity_blocked, 66);
-    assert_eq!(blocked.percent, Some(0));
-    assert_eq!(
-        kernel.status()?.files,
-        0,
-        "Failed publication retains prior evidence"
-    );
+    assert_eq!(blocked.eligible, 33);
+    assert!((1..=32).contains(&blocked.current), "{blocked:?}");
+    assert_eq!(blocked.capacity_blocked, 33 - blocked.current);
+    assert_eq!(blocked.percent, Some((blocked.current * 100 / 33) as u8));
+    assert_eq!(kernel.status()?.files as usize, blocked.current);
     Ok(())
 }
 

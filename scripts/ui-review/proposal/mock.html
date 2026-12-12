@@ -1,0 +1,447 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AIRK interface proposal</title>
+    <link rel="stylesheet" href="../../../packages/vscode/src/appearance.css">
+    <link rel="stylesheet" href="proposal.css"></head>
+  <body class="airk-surface">
+    <header class="wk-title-bar">
+      <div class="wk-brand"><i aria-hidden="true"></i><span id="app-name"></span>
+      </div><button id="theme" type="button" role="switch" aria-checked="true"><span class="switch-track" aria-hidden="true"></span>Dark</button><span id="contrast-note" hidden>High contrast from VS Code</span>
+    </header>
+    <div class="layout">
+      <aside class="rail">
+        <nav aria-label="Navigation">
+        </nav>
+        <div id="rail-foot">
+        </div>
+      </aside>
+      <main>
+        <div class="crumb" id="breadcrumb">
+        </div>
+        <div id="screen">
+        </div>
+      </main>
+    </div>
+    <template id="help-home" data-title="Help home" data-area="Help" data-caption="Start with a question, a first task or a common problem.">
+      <div class="helphero">
+        <h1>Search Help</h1>
+        <div class="search"><span class="lens"></span><input aria-label="Search Help" placeholder="Ask a question or search Help"><button data-go="help-results">Search</button>
+        </div>
+      </div>
+      <h2>Getting started</h2>
+      <div class="cards three">
+        <a class="card starter" data-go="help-article"><i class="glyph">⌑</i>
+        <h3>Create your first index</h3>
+        <p>Make a folder searchable.</p><span>Read guide →</span></a>
+        <a class="card starter" data-guide="passage"><i class="glyph green"><b class="lens"></b></i>
+        <h3>Find a passage</h3>
+        <p>Search files and check a source.</p><span>Read guide →</span></a>
+        <a class="card starter" data-guide="connect"><i class="glyph ochre">⌘</i>
+        <h3>Connect an agent</h3>
+        <p>Choose which files it can read.</p><span>Read guide →</span></a>
+      </div>
+      <div class="split">
+        <section class="card">
+          <h2>Browse by topic</h2>
+          <div class="links"><a data-guide="index">Indexes and sources</a><a data-guide="passage">Search and evidence</a><a data-guide="connect">Agent connections</a><a data-guide="jobs">Jobs and recovery</a><a data-guide="records">Saved records and access</a>
+          </div>
+        </section>
+        <section class="card">
+          <h2>Common problems</h2>
+          <div class="links"><a data-guide="rebuild">An index needs rebuilding</a><a data-guide="service">AIRK cannot connect to the service</a><a data-guide="jobs">An indexing job stopped</a><a data-guide="scope">A folder is missing from search</a><a data-guide="connect">My agent cannot read a folder</a>
+          </div>
+        </section>
+      </div>
+      <footer data-help-footer>
+      </footer>
+    </template>
+    <template id="help-article" data-title="Create your first index" data-area="Help" data-caption="A readable article keeps the steps and the next action together.">
+      <div class="search compact"><span class="lens"></span><input aria-label="Search Help" placeholder="Search Help"><button data-go="help-results">Search</button>
+      </div>
+      <div class="article-layout">
+        <article class="card article"><a data-go="help-home">← Help home</a>
+          <h1>Create your first index</h1>
+          <p class="lead">Choose a folder on this computer so AIRK can find passages in its files.</p>
+          <ol class="steps">
+            <li>
+              <h3>Open Indexes and sources</h3>
+              <p>In Management, choose <strong>Add a folder</strong>. Select the folder that contains the files you want to search.</p>
+            </li>
+            <li>
+              <h3>Review the folder</h3>
+              <p>Check the folder path and the index name. AIRK reads the original files and stores a searchable copy separately.</p>
+            </li>
+            <li>
+              <h3>Start indexing</h3>
+              <p>Confirm the setup, then follow progress in Jobs and logs. When the index says <strong>Ready to search</strong>, open it in Workbench.</p>
+            </li>
+          </ol>
+          <button class="primary" data-go="indexes">Open Indexes →</button>
+        </article>
+        <aside class="card related">
+          <h2>Related topics</h2>
+          <div class="links"><a data-guide="passage">Search an indexed folder</a><a data-guide="rebuild">Rebuild an older index</a><a data-guide="jobs">Check indexing progress</a>
+          </div>
+        </aside>
+      </div>
+      <footer data-help-footer>
+      </footer>
+    </template>
+    <template id="help-results" data-title="Search results" data-area="Help" data-caption="A question returns ranked guides with excerpts and a route back to browsing.">
+      <h1>Search Help</h1>
+      <div class="search"><span class="lens"></span><input aria-label="Search Help" value="How do I make a folder searchable?"><button>Search</button>
+      </div>
+      <section class="card resultlist">
+        <h2>3 matching guides</h2>
+        <article><small>Indexes and sources</small><a data-go="help-article">Create your first index</a>
+          <p>Choose a folder on this computer so AIRK can find passages in its files.</p>
+        </article>
+        <article><small>Search and evidence</small><a data-guide="passage">Search an indexed folder</a>
+          <p>Choose the index you want to search and open the source of a matching passage.</p>
+        </article>
+        <article><small>Common problems</small><a data-guide="scope">A folder is missing from my results</a>
+          <p>Check whether the folder has finished indexing and belongs to your workspace.</p>
+        </article>
+      </section><a data-go="help-home">Browse all topics →</a>
+      <footer data-help-footer>
+      </footer>
+    </template>
+    <template id="help-empty" data-title="No matching guides" data-area="Help" data-caption="Keep an unsuccessful question editable and offer the topic list.">
+      <h1>Search Help</h1>
+      <div class="search"><span class="lens"></span><input value="blue beacon schedule" aria-label="Search Help"><button>Search</button>
+      </div>
+      <section class="card empty"><i class="glyph"><b class="lens"></b></i>
+        <h2>No guides match this question</h2>
+        <p>Try a shorter phrase such as “index a folder”, or browse the topics.</p><a data-go="help-home">Browse topics →</a>
+      </section>
+      <footer data-help-footer>
+      </footer>
+    </template>
+    <template id="indexes" data-title="Indexes and sources" data-area="Management" data-caption="Pick an index by name and folder.">
+      <div data-index-heading>
+      </div>
+      <section data-library>
+      </section>
+      <div class="split">
+        <section class="card">
+          <h2>Selected index · Coastal Atlas</h2>
+          <dl class="kv"><dt>Source</dt><dd>Projects / Coastal Atlas</dd><dt>Search scope</dt><dd>Coastal Atlas workspace</dd><dt>Last update</dt><dd>Today, 10:35 AM</dd><dt>Source changes</dt><dd>Watch for new and changed files</dd>
+          </dl>
+          <div class="buttons"><button data-go="workbench">Open Workbench</button><a data-go="jobs">View indexing job</a>
+          </div>
+        </section>
+        <section class="card">
+          <h2>Source folders</h2>
+          <ul class="tree">
+            <li>▾ &nbsp; Coast surveys</li>
+            <li class="child">▸ &nbsp; Field guides</li>
+            <li class="child">▸ &nbsp; Survey sheets</li>
+            <li class="child">▸ &nbsp; Station notes</li>
+          </ul>
+          <div class="buttons"><a>Manage sources →</a>
+          </div>
+        </section>
+      </div>
+    </template>
+    <template id="indexes-empty" data-title="Indexes and sources" data-area="Management" data-caption="The empty library offers a single first action.">
+      <h1>Indexes and sources</h1>
+      <p class="lead">Manage the folders AIRK can search.</p>
+      <section class="card empty"><i class="largefolder"></i>
+        <h2>Add your first folder</h2>
+        <p>AIRK reads files in the folder and builds a searchable index.<br>Your original files stay where they are.</p><button class="primary">Add a folder</button><a data-go="help-article">Read the setup guide →</a>
+      </section>
+    </template>
+    <template id="reindex" data-title="Indexes and sources" data-area="Management" data-caption="One older index needs a rebuild. The other indexes remain searchable.">
+      <div data-index-heading>
+      </div>
+      <aside class="notice warning"><b class="noticeicon">!</b>
+        <div>
+          <h3>Field Notes needs rebuilding</h3>
+          <p>This index uses an older format. Rebuild it to search this folder again. Your source files stay in place.</p><button class="primary">Review rebuild</button>
+        </div>
+      </aside>
+      <section data-library>
+      </section>
+    </template>
+    <template id="jobs" data-title="Jobs and logs" data-area="Management" data-caption="See what is running, which folder it affects and how far it has progressed.">
+      <h1>Jobs and logs</h1>
+      <p class="lead">Follow indexing work and inspect what happened.</p>
+      <div class="tabs"><b>Jobs</b><span>Events</span><span>Requests</span><span>Logs</span><span>Usage</span>
+      </div>
+      <section class="card">
+        <div class="sectionhead">
+          <h2>In progress</h2><span>1 job</span>
+        </div>
+        <div class="job"><i class="glyph">↻</i>
+          <div>
+            <h3>Indexing Field Notes</h3>
+            <p>Projects / Field Notes</p>
+          </div><span class="right">64 of 100 files</span>
+        </div>
+        <div class="meter"><i></i>
+        </div>
+        <div class="spread"><small>Started today at 10:42 AM</small><a>View job →</a>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Recent jobs</h2>
+        <table>
+          <thead>
+            <tr><th>Job</th><th>Index</th><th>Result</th><th>Finished</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Update index</td><td>Coastal Atlas</td><td><em class="ok">Completed</em></td><td>Today, 10:35 AM</td>
+            </tr>
+            <tr><td>Build index</td><td>Harbor Handbook</td><td><em class="ok">Completed</em></td><td>Yesterday, 4:12 PM</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="card">
+        <h2>Selected job · Field Notes</h2>
+        <table>
+          <thead>
+            <tr><th>Time</th><th>Event</th><th>Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>10:42:00 AM</td><td>Queued</td><td>Build requested for Projects / Field Notes</td>
+            </tr>
+            <tr><td>10:42:02 AM</td><td>Started</td><td>Reading 100 source files</td>
+            </tr>
+            <tr><td>10:42:17 AM</td><td>Progress</td><td>64 files indexed</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </template>
+    <template id="service" data-title="Service and recovery" data-area="Management" data-caption="Service health, maintenance and recovery each have a named action.">
+      <h1>Service and recovery</h1>
+      <p class="lead">Check the local service and review maintenance before it runs.</p>
+      <section class="card servicehead"><i class="status-orb">✓</i>
+        <div>
+          <h2>The service is running</h2>
+          <p>Checked today at 10:45 AM on this computer.</p>
+        </div><button class="right">Check again</button>
+      </section>
+      <div class="split">
+        <section class="card">
+          <h2>Service controls</h2>
+          <p>Stopping the service interrupts searches and indexing.</p>
+          <div class="links"><a>Review restart</a><a>Review stop</a><a>Startup and resource settings</a>
+          </div>
+        </section>
+        <section class="card">
+          <h2>Recovery</h2>
+          <p>Check an index and review the files or settings that need attention.</p><button>Review verification plan</button><hr><small>Last check</small><b>Coastal Atlas · Yesterday, 3:18 PM</b>
+        </section>
+      </div>
+      <section class="card slim">
+        <div>
+          <h2>Storage</h2>
+          <p>See how much space indexes, logs and temporary files use.</p>
+        </div><a>Review storage →</a>
+      </section>
+      <section class="card">
+        <h2>Recent service activity</h2>
+        <table>
+          <thead>
+            <tr><th>Time</th><th>Activity</th><th>Outcome</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Today, 10:35 AM</td><td>Indexed Coastal Atlas</td><td>248 files ready to search</td>
+            </tr>
+            <tr><td>Today, 9:14 AM</td><td>Started local service</td><td>Ready for requests</td>
+            </tr>
+            <tr><td>Yesterday, 3:18 PM</td><td>Verified Coastal Atlas</td><td>Check completed</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </template>
+    <template id="agents" data-title="Agents" data-area="Management" data-caption="Inspect an agent’s readable folders and review connection changes.">
+      <h1>Agents</h1>
+      <p class="lead">Manage which coding agents can connect to AIRK on this computer.</p>
+      <section class="card">
+        <div class="sectionhead">
+          <h2>Agent connections</h2><span>Coastal Atlas workspace</span>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Client</th><th>Connection</th><th>Sign-in</th><th>Readable folders</th><th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="selected-row"><td>Codex</td><td><em class="ok">Connected</em></td><td>Signed in</td><td>Coastal Atlas, Harbor Handbook</td><td><a>Manage</a></td>
+            </tr>
+            <tr><td>Claude Code</td><td>Available to connect</td><td>Not checked</td><td>None selected</td><td><a>Connect</a></td>
+            </tr>
+            <tr><td>GitHub Copilot</td><td><em class="warn">Needs repair</em></td><td>Not checked</td><td>Last known · Coastal Atlas</td><td><a>Review repair</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="card slim">
+        <div>
+          <h2>Permissions and activity</h2>
+          <p>Review each agent’s access level, skills and activity recording.</p>
+        </div><a>Open settings →</a>
+      </section>
+      <section class="card">
+        <h2>Selected client · Codex</h2>
+        <table>
+          <thead>
+            <tr><th>Setting</th><th>Current value</th><th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Connection</td><td>Local AIRK service</td><td>Review connection</td>
+            </tr>
+            <tr><td>Readable folders</td><td>Coastal Atlas, Harbor Handbook</td><td>Review folders</td>
+            </tr>
+            <tr><td>Edits in this workspace</td><td>Ask before editing</td><td>Review permission</td>
+            </tr>
+            <tr><td>Activity recording</td><td>Outline only</td><td>Review capture</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </template>
+    <template id="success" data-title="Folder added" data-area="Management" data-caption="A confirmed save names the folder and the next step. Technical details starts closed.">
+      <div data-index-heading>
+      </div>
+      <aside class="notice good"><b class="noticeicon">✓</b>
+        <div>
+          <h3>Field Notes was added</h3>
+          <p>Indexing is queued. Follow the job while AIRK prepares the folder for search.</p><a data-go="jobs">View indexing job →</a>
+          <details data-technical>
+          </details>
+        </div>
+      </aside>
+      <section data-library>
+      </section>
+    </template>
+    <template id="error" data-title="Folder could not be read" data-area="Management" data-caption="A failed folder check preserves the choice and offers a specific correction.">
+      <h1>Add a folder</h1>
+      <p class="lead">Choose a source for your new index.</p>
+      <section class="card">
+        <h2>Source folder</h2><label class="field">Folder location<input value="Projects / Lighthouse Archive" readonly></label>
+        <aside class="notice bad"><b class="noticeicon">!</b>
+          <div>
+            <h3>AIRK couldn’t read this folder</h3>
+            <p>Check that Lighthouse Archive exists and that your account can open it. You can also choose another folder.</p>
+            <details data-technical>
+            </details>
+          </div>
+        </aside>
+        <div class="buttons"><button class="primary">Choose another folder</button><button>Check folder again</button><a data-go="indexes">Back to indexes</a>
+        </div>
+      </section>
+    </template>
+    <template id="workspace" data-title="Workspace switching" data-area="Management" data-caption="Choose named indexes and review what this window will search.">
+      <h1>Workspace switching</h1>
+      <p class="lead">Choose what to search in this window.</p>
+      <section class="card">
+        <h2>Coastal Atlas workspace</h2>
+        <p>Selected folders can be searched together.</p>
+        <div class="choices"><label><input type="checkbox" checked> Coastal Atlas <small>Projects / Coastal Atlas</small></label><label><input type="checkbox" checked> Harbor Handbook <small>Projects / Harbor Handbook</small></label><label><input type="checkbox"> Field Notes <small>Projects / Field Notes</small></label>
+        </div><button class="primary">Review selection</button>
+      </section>
+    </template>
+    <template id="records" data-title="Record settings" data-area="Management" data-caption="Choose what AIRK saves and how long it is kept.">
+      <h1>Record settings</h1>
+      <p class="lead">Control what AIRK saves for Coastal Atlas.</p>
+      <section class="card">
+        <h2>Conversation records</h2>
+        <p>Keep a local record of conversations sent from this workspace.</p>
+        <div class="split"><label class="field">Capture<select><option>Full text</option></select></label><label class="field">Retention<select><option>Until removed</option></select></label>
+        </div><button class="primary">Review changes</button>
+      </section>
+      <section class="card">
+        <h2>Access by other local programs</h2>
+        <p>Review which programs running under your account can request full saved-record text.</p><button>Review access</button>
+      </section>
+    </template>
+    <template id="scoring" data-title="Local scoring status" data-area="Management" data-caption="Two independent settings explain where local ranking is used.">
+      <h1>Local scoring status</h1>
+      <p class="lead">AIRK can use a model on this computer to sort matching passages.</p>
+      <section class="card servicehead"><i class="status-orb">✓</i>
+        <div>
+          <h2>Local scoring is ready</h2>
+          <p>The built-in model is available on this computer.</p>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Where to use scoring</h2>
+        <div class="choices"><label><input type="checkbox" checked> Sort passage search results <small>Show likely matches first.</small></label><label><input type="checkbox" checked> Select screen context <small>Choose relevant excerpts for the outgoing preview.</small></label>
+        </div><a>Review settings →</a>
+      </section>
+    </template>
+    <template id="workbench" data-title="Search" data-area="Workbench" data-caption="Search two named folders locally, inspect a citation and choose what to share.">
+      <h1>Search your workspace</h1>
+      <p class="lead">Find the passage behind a decision in Coastal Atlas.</p>
+      <div class="workcols">
+        <section class="card task">
+          <h2>Search</h2>
+          <div class="search"><span class="lens"></span><input aria-label="Search files" value="when to record the high tide"><button>Search</button>
+          </div><small>2 matches across 2 folders</small>
+          <div class="hit"><small>Coastal Atlas · Field Guide.pdf · page 12</small>
+            <h3>Recording the high tide</h3>
+            <p>Record the highest water level after the tide turns. Include the time and observation point.</p><a data-go="evidence">Inspect passage →</a>
+          </div>
+          <div class="hit"><small>Harbor Handbook · Survey Notes.md · lines 24–27</small>
+            <h3>Observation times</h3>
+            <p>Note the time of the high tide beside the water level in the daily survey.</p><a data-go="evidence">Inspect passage →</a>
+          </div>
+        </section>
+        <aside data-conversation>
+        </aside>
+      </div>
+      <div class="split">
+        <section class="card">
+          <h2>Selected source · Field Guide.pdf</h2>
+          <div class="toolbar"><b>Page 12 · Recording the high tide</b><a data-go="evidence">Inspect original location →</a>
+          </div>
+          <blockquote>Record the highest water level after the tide turns. Include the time and observation point.</blockquote><small>Indexed today at 9:14 AM · Coastal Atlas / Survey guides</small>
+        </section>
+        <section class="card">
+          <h2>Search scope</h2>
+          <table>
+            <thead>
+              <tr><th>Folder</th><th>Searched</th><th>Matches</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Coastal Atlas</td><td>Yes</td><td>1</td>
+              </tr>
+              <tr><td>Harbor Handbook</td><td>Yes</td><td>1</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+      </div>
+    </template>
+    <template id="evidence" data-title="Inspect passage" data-area="Workbench" data-caption="An inspected passage preserves its original page and indexed version.">
+      <h1>Inspect passage</h1>
+      <p class="lead">Check the source before adding an excerpt to the conversation.</p>
+      <div class="workcols">
+        <section class="card task"><a data-go="workbench">← Search results</a>
+          <div class="sourcehead"><i class="glyph">▤</i>
+            <div>
+              <h2>Field Guide.pdf</h2><small>Coastal Atlas / Survey guides · page 12</small>
+            </div>
+          </div>
+          <h3>Recording the high tide</h3>
+          <blockquote>Record the highest water level after the tide turns. Include the time and observation point.</blockquote>
+          <p>From the copy indexed today at 9:14 AM.</p>
+          <div class="buttons"><button class="primary">Add to context</button><button>Open original</button>
+          </div>
+        </section>
+        <aside data-conversation>
+        </aside>
+      </div>
+    </template>
+    <script src="preview.js"></script></body></html>

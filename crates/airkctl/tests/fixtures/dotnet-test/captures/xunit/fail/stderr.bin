@@ -1,0 +1,2 @@
+[xUnit.net 00:00:00.47]     FixtureTests.BasicTests.Sum_Fails [FAIL]
+[xUnit.net 00:00:00.47]     FixtureTests.BasicTests.Text_Fails [FAIL]

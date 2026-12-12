@@ -1,0 +1,1 @@
+dotnet test --no-build --filter "FullyQualifiedName~Adds_Passes|FullyQualifiedName~Upper_Passes" --logger "console;verbosity=normal"

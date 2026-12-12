@@ -10,13 +10,15 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 import tomllib
 import zipfile
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 REPOSITORY = "iokaio/airk"
-PLATFORMS = {"win32-x64", "linux-x64", "darwin-arm64", "darwin-x64"}
+UNIVERSAL = "universal"
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 TAG = re.compile(rf"v({VERSION})(?:-build\.[1-9][0-9]*)?")
 
@@ -24,6 +26,12 @@ TAG = re.compile(rf"v({VERSION})(?:-build\.[1-9][0-9]*)?")
 _spec = importlib.util.spec_from_file_location("github_read", ROOT / "scripts/github-read.py")
 reads = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(reads)
+_spec = importlib.util.spec_from_file_location("airk_split_receipts", ROOT / "scripts/split_receipts.py")
+receipts = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(receipts)
+_spec = importlib.util.spec_from_file_location("airk_release_authority", ROOT / "scripts/release-authority.py")
+authority = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(authority)
 
 
 def numeric(version):
@@ -32,17 +40,23 @@ def numeric(version):
     return tuple(map(int, version.split(".")))
 
 
+# Workspace crates carry the shared version: every airk-* crate and airkctl.
+LOCAL_CRATE = re.compile(r"airk(?:-[a-z0-9-]+|ctl)")
+PRODUCT_NPM_PACKAGES = ("packages/admin", "packages/vscode")
+
+
 def source_version(root=ROOT):
     version = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
     numeric(version)
-    package = json.loads((root / "packages/vscode/package.json").read_text(encoding="utf-8"))
-    lock = json.loads((root / "packages/vscode/package-lock.json").read_text(encoding="utf-8"))
+    for directory in PRODUCT_NPM_PACKAGES:
+        package = json.loads((root / directory / "package.json").read_text(encoding="utf-8"))
+        lock = json.loads((root / directory / "package-lock.json").read_text(encoding="utf-8"))
+        if (package["version"], lock["version"], lock["packages"][""]["version"]) != (version,) * 3:
+            raise ValueError(f"{directory} manifest or lockfile version differs from the workspace")
     crates = [p for p in tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))["package"]
-              if p["name"].startswith("airk-") and "source" not in p]
-    if (package["version"] != version or lock["version"] != version
-            or lock["packages"][""]["version"] != version or not crates
-            or any(p["version"] != version for p in crates)):
-        raise ValueError("Native, extension and lockfile versions differ")
+              if LOCAL_CRATE.fullmatch(p["name"]) and "source" not in p]
+    if not crates or any(p["version"] != version for p in crates):
+        raise ValueError("Native manifest and lockfile versions differ")
     return version
 
 
@@ -63,13 +77,13 @@ def api(path, payload=None, paginate=False, missing=False):
     return json.loads(result.stdout)
 
 
-def marketplace():
+def marketplace(*, timeout=60):
     body = {"filters": [{"criteria": [{"filterType": 7, "value": "iokaio.airk"}],
                          "pageNumber": 1, "pageSize": 10}], "assetTypes": [], "flags": 147}
     request = Request("https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery",
                       data=json.dumps(body).encode(), headers={"Content-Type": "application/json",
                       "Accept": "application/json;api-version=7.2-preview.1"})
-    with urlopen(request, timeout=60) as response:
+    with urlopen(request, timeout=timeout) as response:
         catalog = json.load(response)
     extensions = [e for result in catalog["results"] for e in result["extensions"]
                   if e["publisher"]["publisherName"] == "iokaio" and e["extensionName"] == "airk"]
@@ -79,21 +93,29 @@ def marketplace():
     return extensions[0]["versions"]
 
 
+def require_current_catalog(version):
+    if not receipts.split_version(version):
+        raise ValueError("Release requires the current native and universal VSIX catalog")
+
+
 def market_platforms(entries, version, channel):
+    require_current_catalog(version)
     matches = [e for e in entries if e["version"] == version]
     platforms = set()
     for entry in matches:
         platform = entry.get("targetPlatform")
+        if platform is None:
+            platform = UNIVERSAL  # An untargeted entry; a platform entry never completes a split version.
         preview = any(p["key"] == "Microsoft.VisualStudio.Code.PreRelease" and p["value"] == "true"
                       for p in entry["properties"])
-        if platform not in PLATFORMS or platform in platforms or preview != (channel == "preview"):
+        if platform != UNIVERSAL or platform in platforms or preview != (channel == "preview"):
             raise ValueError("Marketplace version has conflicting platforms or channel")
         platforms.add(platform)
     return platforms
 
 
 def plan(version, channel, destination, entries, releases, tags, *, publish, attempt=1):
-    numeric(version)
+    require_current_catalog(version)
     if destination not in ("marketplace", "github") or channel not in ("stable", "preview"):
         raise ValueError("Invalid release destination/channel")
     result = {"version": version, "action": "publish", "next_version": "", "destination": destination}
@@ -110,7 +132,7 @@ def plan(version, channel, destination, entries, releases, tags, *, publish, att
         downloads = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(downloads)
         downloads.release_metadata(published[0])
-    if platforms == PLATFORMS and published:
+    if platforms == {UNIVERSAL} and published:
         # A rerun is a retry, never an instruction to prepare another release.
         if attempt > 1:
             return {**result, "action": "skip"}
@@ -121,7 +143,7 @@ def plan(version, channel, destination, entries, releases, tags, *, publish, att
         while f"{major}.{minor}.{patch}" in used:
             patch += 1
         return {**result, "action": "bump", "next_version": f"{major}.{minor}.{patch}"}
-    if (destination == "marketplace" and platforms == PLATFORMS) or (destination == "github" and published):
+    if (destination == "marketplace" and platforms == {UNIVERSAL}) or (destination == "github" and published):
         return {**result, "action": "skip"}
     if destination == "github" and (matching or f"v{version}" in tags):
         raise ValueError("Existing draft/tag: rerun only the failed publish job of its original run; never overwrite assets")
@@ -132,12 +154,14 @@ def changes(version, next_version, root=ROOT):
     if source_version(root) != version or numeric(next_version) <= numeric(version):
         raise ValueError("Version bump no longer matches the checkout")
     result = {}
-    for name in ("Cargo.toml", "Cargo.lock", "packages/vscode/package.json", "packages/vscode/package-lock.json"):
+    npm_files = (f"{directory}/{name}" for directory in PRODUCT_NPM_PACKAGES
+                 for name in ("package.json", "package-lock.json"))
+    for name in ("Cargo.toml", "Cargo.lock", *npm_files):
         value = (root / name).read_text(encoding="utf-8")
         if name == "Cargo.toml":
             value = value.replace(f'version = "{version}"', f'version = "{next_version}"', 1)
         elif name == "Cargo.lock":
-            value = re.sub(r'(name = "airk-[^"\n]+"\nversion = ")' + re.escape(version) + '"',
+            value = re.sub(r'(name = "' + LOCAL_CRATE.pattern + r'"\nversion = ")' + re.escape(version) + '"',
                            lambda m: m[1] + next_version + '"', value)
         else:
             # Only package/root lock entries, never dependency versions.
@@ -163,10 +187,10 @@ def verify_published_payload(archive, receipt):
         actual = {i.filename: hashlib.sha256(zipped.read(i)).hexdigest() for i in items
                   if not i.is_dir() and i.filename.startswith("extension/")}
         if actual != expected:
-            raise ValueError("Already-published platform differs from this candidate; use the original candidate")
+            raise ValueError("Already-published extension differs from this candidate; use the original candidate")
 
 
-def download_vsix(response, archive):
+def download_vsix(response, archive, *, deadline=None):
     encoding = response.headers.get("Content-Encoding", "identity").lower()
     if encoding not in ("identity", "gzip"):
         raise ValueError("Unsupported Marketplace download encoding")
@@ -175,6 +199,8 @@ def download_vsix(response, archive):
     total = 0
     try:
         while chunk := stream.read(1024 * 1024):
+            if deadline is not None and time.monotonic() >= deadline:
+                raise RuntimeError("Marketplace propagation verification exceeded its time limit")
             total += len(chunk)
             if total > 536_870_912:
                 raise ValueError("Published VSIX download exceeds 512 MiB")
@@ -185,25 +211,69 @@ def download_vsix(response, archive):
     archive.seek(0)
 
 
-def pending_packages(inventory, version, channel, entries):
+def package_inventory(inventory, version):
+    require_current_catalog(version)
     paths = json.loads(inventory.read_text(encoding="utf-8"))
-    expected = {f"airk-{version}-{platform}.vsix": platform for platform in PLATFORMS}
-    if not isinstance(paths, list) or len(paths) != 4 or {Path(p).name for p in paths} != set(expected):
-        raise ValueError("Expected the verified four-platform VSIX inventory")
+    if (not isinstance(paths, list) or len(paths) != 1 or not isinstance(paths[0], str)
+            or Path(paths[0]).name != f"airk-{version}.vsix"):
+        raise ValueError("Expected the verified universal VSIX inventory")
+    return {UNIVERSAL: paths[0]}
+
+
+def verify_marketplace_package(path, version, *, timeout=60, deadline=None):
+    receipt = json.loads(Path(path).with_name("manifest.json").read_text(encoding="utf-8"))
+    receipts.validate_vsix(receipt)
+    if receipt["version"] != version or Path(path).name != receipt["archive"]:
+        raise ValueError("Marketplace receipt differs from the verified universal package")
+    url = (f"https://marketplace.visualstudio.com/_apis/public/gallery/publishers/iokaio/vsextensions/airk/"
+           f"{version}/vspackage")
+    with urlopen(url, timeout=timeout) as response, tempfile.TemporaryFile() as archive:
+        download_vsix(response, archive, deadline=deadline)
+        verify_published_payload(archive, receipt)
+
+
+def pending_packages(inventory, version, channel, entries):
+    paths = package_inventory(inventory, version)
     existing = market_platforms(entries, version, channel)
     pending = []
-    for path in paths:
-        platform = expected[Path(path).name]
+    for platform, path in paths.items():
         if platform not in existing:
             pending.append(path)
             continue
-        receipt = json.loads(Path(path).with_name("manifest.json").read_text(encoding="utf-8"))
-        url = (f"https://marketplace.visualstudio.com/_apis/public/gallery/publishers/iokaio/vsextensions/airk/"
-               f"{version}/vspackage?targetPlatform={platform}")
-        with urlopen(url, timeout=60) as response, tempfile.TemporaryFile() as archive:
-            download_vsix(response, archive)
-            verify_published_payload(archive, receipt)
+        verify_marketplace_package(path, version)
     return pending
+
+
+def verify_marketplace_publication(inventory, version, channel, *, attempts=7, delay=10, timeout=180):
+    """Read back the universal VSIX and retry only when it is still absent."""
+    paths = package_inventory(inventory, version)
+    expected = {UNIVERSAL}
+    deadline = time.monotonic() + timeout
+    verified = set()
+    for attempt in range(attempts):
+        def remaining():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise RuntimeError("Marketplace propagation verification exceeded its time limit")
+            return min(20, left)
+
+        present = market_platforms(marketplace(timeout=remaining()), version, channel)
+        for platform in sorted(present - verified):
+            try:
+                verify_marketplace_package(paths[platform], version, timeout=remaining(), deadline=deadline)
+            except HTTPError as error:
+                if error.code != 404:
+                    raise
+            else:
+                verified.add(platform)
+        if verified == expected:
+            print(f"Verified Marketplace universal VSIX: {version} ({channel})")
+            return
+        if attempt + 1 < attempts:
+            print("Waiting for Marketplace propagation: " + ", ".join(sorted(expected - verified)))
+            time.sleep(min(delay, remaining()))
+    raise RuntimeError("Marketplace packages did not propagate within the verification bound: "
+                       + ", ".join(sorted(expected - verified)))
 
 
 def prepare_pr(decision, commit):
@@ -250,7 +320,7 @@ def prepare_pr(decision, commit):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "plan", "prepare-pr", "pending"))
+    parser.add_argument("command", choices=("check", "plan", "prepare-pr", "pending", "verify-published"))
     parser.add_argument("--destination", choices=("marketplace", "github"))
     parser.add_argument("--expected", help="Offline check of the exact requested source version")
     parser.add_argument("--channel", choices=("stable", "preview"), default="stable")
@@ -263,24 +333,35 @@ def main():
         expected = args.expected or os.environ.get("AIRK_EXPECTED_VERSION")
         if expected and expected != version:
             raise ValueError("Requested version differs from the checked-in version")
-        print(f"Native, extension and lockfiles agree: {version}")
+        print(f"Native, Admin, extension and lockfiles agree: {version}")
         return
     if not args.destination:
         parser.error("--destination is required for release operations")
     workflow = "extension-release.yml" if args.destination == "marketplace" else "github-release.yml"
-    if (os.environ.get("GITHUB_REPOSITORY") != REPOSITORY or os.environ.get("GITHUB_REF") != "refs/heads/main"
-            or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
-            or os.environ.get("GITHUB_WORKFLOW_REF") != f"{REPOSITORY}/.github/workflows/{workflow}@refs/heads/main"):
-        raise ValueError("Version planning requires the protected-main manual release workflow")
+    campaign = os.environ.get("GITHUB_REF") == "refs/heads/" + authority.CAMPAIGN_BRANCH
+    if campaign:
+        authority.manual_context(os.environ, workflow)
+        if args.command == "prepare-pr":
+            raise ValueError("Campaign version increments are local; PR creation is forbidden")
+    elif (os.environ.get("GITHUB_REPOSITORY") != REPOSITORY or os.environ.get("GITHUB_REF") != "refs/heads/main"
+          or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+          or os.environ.get("GITHUB_WORKFLOW_REF") != f"{REPOSITORY}/.github/workflows/{workflow}@refs/heads/main"):
+        raise ValueError("Version planning requires the protected-main or qualified campaign manual release workflow")
     version = source_version()
+    require_current_catalog(version)
     if os.environ.get("AIRK_VERSION", version) != version:
         raise ValueError("Requested version differs from the checked-in version")
+    if args.command == "verify-published":
+        if not args.publish or args.destination != "marketplace" or not args.inventory:
+            raise ValueError("Published-package verification requires Marketplace publication and inventory")
+        verify_marketplace_publication(args.inventory, version, args.channel)
+        return
     if args.command == "pending":
         if not args.publish or args.destination != "marketplace" or not args.inventory or not args.output:
             raise ValueError("Pending-package verification requires Marketplace publication and inventory/output paths")
         paths = pending_packages(args.inventory, version, args.channel, marketplace())
         args.output.write_text(json.dumps(paths, indent=2) + "\n", encoding="utf-8")
-        print(f"{len(paths)} platform packages remain; existing packages verified without republishing")
+        print(f"{len(paths)} packages remain; existing packages verified without republishing")
         return
     entries = marketplace() if args.publish else []
     releases = [r for page in api("releases?per_page=100", paginate=True) for r in page] if args.publish else []
@@ -299,7 +380,10 @@ def main():
         if decision["action"] == "skip":
             summary.write("Already published in this destination; no duplicate upload.\n")
         elif decision["action"] == "bump":
-            summary.write(f"Next unused patch: **{decision['next_version']}**. Publication waits for a reviewed version PR and green main CI.\n")
+            if campaign:
+                summary.write(f"Next unused patch: **{decision['next_version']}**. Apply the synchronized increment locally once on feat/advanced-split, qualify that commit, and dispatch again. No PR or publication is created.\n")
+            else:
+                summary.write(f"Next unused patch: **{decision['next_version']}**. Publication waits for a reviewed version PR and green main CI.\n")
         if "pr" in decision:
             summary.write(f"\nVersion PR: {decision['pr']}\n")
     print(json.dumps(decision))

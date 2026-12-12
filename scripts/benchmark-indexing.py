@@ -11,63 +11,10 @@ import json
 import os
 from pathlib import Path
 import platform
-import statistics
 import sqlite3
 import subprocess
 import tempfile
 import time
-
-
-def padding_probe(model):
-    """Independent-engine feasibility only; this does not benchmark AIRK tract."""
-    import numpy as np
-    import onnxruntime as ort
-    from tokenizers import Tokenizer
-
-    tok = Tokenizer.from_file(str(model / "tokenizer.json"))
-    tok.no_padding()
-    tok.no_truncation()
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 1
-    options.inter_op_num_threads = 1
-    session = ort.InferenceSession(str(model / "model.onnx"), options,
-                                   providers=["CPUExecutionProvider"])
-    texts = [f"Reuse unchanged embedding {n} from the local content cache." for n in range(32)]
-    encoded = tok.encode_batch(texts)
-    assert max(len(e.ids) for e in encoded) <= 32
-
-    def embed(length, batch):
-        result = []
-        for start in range(0, len(encoded), batch):
-            part = encoded[start:start+batch]
-            ids = np.zeros((len(part), length), dtype=np.int64)
-            mask = np.zeros_like(ids)
-            for i, value in enumerate(part):
-                ids[i, :len(value.ids)] = value.ids
-                mask[i, :len(value.ids)] = 1
-            states = session.run(None, {"input_ids": ids, "attention_mask": mask,
-                                        "token_type_ids": np.zeros_like(ids)})[0]
-            summed = (states.astype(np.float64) * mask[:, :, None]).sum(axis=1)
-            result.extend(summed / np.linalg.norm(summed, axis=1, keepdims=True))
-        return np.asarray(result)
-
-    baseline = embed(256, 1)
-    observations = []
-    for length, batch in [(256, 1), (128, 1), (64, 1), (32, 1), (64, 8), (32, 8)]:
-        embed(length, batch)
-        times = []
-        for _ in range(3):
-            start = time.perf_counter()
-            actual = embed(length, batch)
-            times.append(time.perf_counter() - start)
-        observations.append({"length": length, "batch": batch, "seconds": times,
-                             "median_seconds": statistics.median(times),
-                             "min_cosine": float((actual * baseline).sum(axis=1).min()),
-                             "max_component_delta": float(np.abs(actual-baseline).max())})
-    return {"engine": "onnxruntime " + ort.__version__, "threads": 1, "texts": len(texts),
-            "max_tokens_including_special": max(len(e.ids) for e in encoded),
-            "limitations": "Independent-engine feasibility; not AIRK tract performance or exact-cache compatibility.",
-            "observations": observations}
 
 
 def framed_digest(domain, *fields):
@@ -279,19 +226,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--corpus", type=Path, help="Read-only corpus audit; vectors disabled in isolated state")
     parser.add_argument("--work-dir", type=Path, default=Path("target"))
-    parser.add_argument("--padding-probe", action="store_true", help="Only run independent ONNX Runtime padding/batch probe")
     parser.add_argument("--tail-probe", action="store_true", help="Only test retrieval of evidence after a long shared prefix")
     args = parser.parse_args()
-    if sum((bool(args.corpus), args.padding_probe, args.tail_probe)) > 1:
-        parser.error("choose only one of --corpus, --padding-probe and --tail-probe")
+    if args.corpus and args.tail_probe:
+        parser.error("choose only one of --corpus and --tail-probe")
     binary = args.binary.resolve(strict=True)
     model = args.model_dir.resolve(strict=True)
-    if args.padding_probe:
-        report = padding_probe(model)
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        print(json.dumps(report, indent=2))
-        return
     args.work_dir.mkdir(parents=True, exist_ok=True)
     # Keep generated state for local diagnosis; never stage/package this directory.
     base = Path(tempfile.mkdtemp(prefix="indexing-review-", dir=args.work_dir.resolve()))

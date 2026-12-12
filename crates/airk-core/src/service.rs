@@ -4,15 +4,205 @@ use crate::identity::{Incarnation, Sha256Digest};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
+pub use crate::scope_records::{ScopedReadRef, WindowLease, WindowScopeSelection};
+
+pub use crate::service_records::{
+    JobKind, JobOutcome, JobRecord, JobState, MAX_PROJECT_REGISTRATION_BYTES,
+    MAX_TOOLS_CALL_REQUEST_BYTES, MaintenanceObservation, ProjectBinding, ProjectRegistration,
+    RegisteredProject, RequestKey, WorkerIdentity,
+};
+
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const MAX_FRAME_BYTES: usize = 65_536;
+/// The worker query reply frame that carries a Parse result: the hard plan
+/// output bound its validation enforces (524,288 bytes) plus the same 16 KiB
+/// query result envelope room. A plan's own validated
+/// `output.max_bytes` is the reply allowance inside this frame.
+pub const MAX_PARSE_REPLY_FRAME_BYTES: usize = crate::workbench::MAX_OUTPUT_BYTES + 16_384;
 pub const MAX_GRANT_TTL_MS: u64 = 30_000;
+
+/// Window label used by the private CLI for a grant opened and closed around
+/// one command. It selects cursor lifetime only, never admission or disclosure.
+pub const ONE_SHOT_SCOPE_WINDOW_LABEL: &str = "CLI scope selection";
+
+/// A worker query has the standard frame, or the Parse frame for a plan reply.
+pub fn query_reply_frame(tool: &str) -> usize {
+    if crate::workbench::is_parse_tool(tool) {
+        MAX_PARSE_REPLY_FRAME_BYTES
+    } else {
+        MAX_FRAME_BYTES
+    }
+}
+
+/// Complete native records observed after an accepted catalog request became
+/// uncertain. Missing observation is not evidence that no effects occurred.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CatalogOutcomeObservation {
+    AuthorityFence {
+        fence: Box<crate::catalog_fences::FenceObservation>,
+    },
+    IndexSetup {
+        receipt: Box<crate::catalog_setup::IndexSetupReceipt>,
+    },
+}
+
+fn combined_present<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+/// One authenticated native delivery observation for a prepared combined reply.
+/// It is neither a bearer credential nor authority to replay a read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CombinedDeliveryReceipt {
+    pub schema: u32,
+    pub service_instance: Incarnation,
+    pub namespace: Incarnation,
+    pub catalog_revision: crate::index_catalog::CatalogRevision,
+    pub scope_identity: Sha256Digest,
+    pub result_digest: Sha256Digest,
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ControlMethod {
+    /// Private native client custody, never carried by metadata relays or HTTP.
+    AdminNativeOpen {
+        deadline_ns: u64,
+    },
+    AdminNativeCall {
+        session: crate::native_admin::NativeAdminSessionSecret,
+        request_id: Incarnation,
+        operation: String,
+        body: Box<serde_json::value::RawValue>,
+        deadline_ns: u64,
+    },
+    AdminNativeRead {
+        session: crate::native_admin::NativeAdminSessionSecret,
+        request_id: Incarnation,
+        offset: u64,
+    },
+    AdminNativeCancel {
+        session: crate::native_admin::NativeAdminSessionSecret,
+        request_id: Incarnation,
+    },
+    AdminNativeClose {
+        session: crate::native_admin::NativeAdminSessionSecret,
+    },
+    PrepareUpgradeCheckpoint {
+        operation_id: Incarnation,
+        candidate_execution_sha256: Sha256Digest,
+    },
+    ObserveUpgradeCheckpoint {
+        operation_id: Incarnation,
+    },
+    UpgradeRecoveryProbe {
+        operation_id: Incarnation,
+    },
+    ReleaseUpgradeAdmission {
+        operation_id: Incarnation,
+    },
+    /// Owner-authenticated local discovery; never an anonymous HTTP endpoint.
+    HttpEndpoint,
+    /// Retain this same-user control connection as a browser Workbench owner.
+    WorkbenchRegisterHelper {
+        project: Option<crate::index_catalog::QueryProjectId>,
+        working_directory: String,
+        owner_id: Incarnation,
+    },
+    /// Native administrative read. Runtime consumes its worker credential;
+    /// this route never returns a reusable evidence connection.
+    NativeRead {
+        project: ProjectBinding,
+        request: crate::native_reads::NativeRead,
+        #[serde(default = "unknown_client")]
+        usage_client: crate::usage::ClientFamily,
+    },
+    /// Administrative metadata only; no evidence admission or implicit activation.
+    CatalogPage {
+        request: crate::catalog_management::CatalogPageRequest,
+    },
+    CatalogDetail {
+        entity: crate::catalog_management::CatalogEntity,
+        expected_catalog_revision: Option<crate::index_catalog::CatalogRevision>,
+    },
+    CatalogContext {
+        host: Sha256Digest,
+        key: Sha256Digest,
+        expected_catalog_revision: Option<crate::index_catalog::CatalogRevision>,
+    },
+    /// Native administrative identity; never accepts a claimed wire host/caller.
+    CatalogHostContext {
+        key: Sha256Digest,
+        expected_catalog_revision: Option<crate::index_catalog::CatalogRevision>,
+    },
+    CatalogLegacyBinding {
+        project: ProjectBinding,
+        expected_catalog_revision: Option<crate::index_catalog::CatalogRevision>,
+    },
+    CatalogSourceMutationDraft {
+        selection: crate::catalog_source_draft::SourceMutationDraftSelection,
+    },
+    CatalogSourceChangeObservation {
+        begin_operation: Incarnation,
+    },
+    /// Explicit native recovery discovery; None is not completion evidence.
+    CatalogPendingSourceChange {
+        index_id: crate::index_catalog::IndexId,
+    },
+    CatalogPolicyStatus {
+        index_id: crate::index_catalog::IndexId,
+    },
+    CatalogPolicyResume {
+        index_id: crate::index_catalog::IndexId,
+        operation_id: Incarnation,
+        caller: Incarnation,
+        key: RequestKey,
+    },
+    /// Read exact accepted retry evidence without replaying the mutation.
+    CatalogPolicyResumeReceipt {
+        index_id: crate::index_catalog::IndexId,
+        operation_id: Incarnation,
+        caller: Incarnation,
+        key: RequestKey,
+    },
+    CatalogIndexRetirementEvidence {
+        index_id: crate::index_catalog::IndexId,
+    },
+    CatalogSourceChangeResolve {
+        begin_operation: Incarnation,
+    },
+    CatalogIndexSetupDraft {
+        selection: crate::catalog_setup::IndexSetupSelection,
+    },
+    CatalogIndexSetupApply {
+        draft: crate::catalog_setup::IndexSetupDraft,
+    },
+    CatalogIndexSetupReceipt {
+        caller: Incarnation,
+        key: RequestKey,
+    },
+    CatalogPreview {
+        request: crate::catalog_management::CatalogRequest,
+    },
+    CatalogApply {
+        request: crate::catalog_management::CatalogRequest,
+        preview_digest: Sha256Digest,
+    },
+    CatalogReceipt {
+        caller: Incarnation,
+        key: RequestKey,
+    },
     Logs {
         limit: usize,
+    },
+    ScopedLogs {
+        request: crate::service_logs::ScopedLogRequest,
     },
     Health,
     Shutdown,
@@ -155,6 +345,630 @@ pub enum ControlMethod {
     ConfigureResources {
         configuration: crate::service_resources::ResourceConfiguration,
     },
+    /// M2 (`docs/split/contracts.md` §2): the unified tool catalog document,
+    /// read without a project. Response budget [`MAX_TOOLS_CATALOG_RESPONSE_BYTES`].
+    ToolsCatalog {
+        detail: ToolsCatalogDetail,
+    },
+    /// M3: run one unified tool for a selected project and return its complete
+    /// envelope. The service runs the pre-split CLI call path unchanged.
+    /// Request budget [`MAX_TOOLS_CALL_REQUEST_BYTES`], response budget
+    /// [`MAX_TOOLS_CALL_RESPONSE_BYTES`].
+    ToolsCall {
+        tool: String,
+        /// The caller's JSON object; the client bounds its encoding to
+        /// [`MAX_TOOL_ARGUMENT_BYTES`] as the pre-split CLI did.
+        arguments: serde_json::Map<String, serde_json::Value>,
+        selection: ToolSelection,
+        /// Inserted as `response_mode` for tools that take one, unless the
+        /// arguments already name it (the CLI's `AIRK_MCP_RESPONSE_MODE`).
+        response_mode: ToolResponseMode,
+        usage_client: crate::usage::ClientFamily,
+        /// Original same-host canonical read allowance. Omission retains the
+        /// legacy M3 lifetime; a supplied parent must never be downgraded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_attempt: Option<crate::read_attempt::ReadAttemptBudget>,
+    },
+    /// M19 (U85): stop or restart this service through its lifecycle ledger.
+    /// The service records the request, answers `LifecycleAccepted`, then
+    /// drains and exits; the caller observes `process_id` exit and, for a
+    /// restart, starts the service again. Keyed by `(caller, key)`; the key
+    /// comes from `RequestEpoch`.
+    Lifecycle {
+        action: crate::service_lifecycle::LifecycleAction,
+        caller: Incarnation,
+        key: RequestKey,
+    },
+    /// U87 (`service status`): the saved explicit Stop and the pending
+    /// lifecycle record, read from the lifecycle ledger.
+    LifecycleStatus,
+    /// M15a (split step 3e.2, `agents endpoint`): the local HTTPS endpoint,
+    /// checked against this installation's binding and health as `airk
+    /// runtime http-endpoint` checked it.
+    AgentEndpoint {},
+    /// U110: set (or, with no indexes and no sets, clear) the default scope
+    /// of each workspace folder. Answers [`ControlResponse::WorkspaceScopeDefaults`].
+    WorkspaceScopeDefault(crate::agent_workspace::WorkspaceScopeDefaultRequest),
+    /// U110: every stored workspace default.
+    WorkspaceScopeDefaults {},
+    /// M20 (U80): mark a stuck lifecycle record abandoned in the ledger; a
+    /// terminal record answers unchanged. A record this instance is draining
+    /// is refused (`lifecycle_request_in_progress`).
+    AbandonLifecycle {
+        id: Sha256Digest,
+    },
+    /// M22 (U100): the service's own locations with sizes; read-only.
+    StorageInventory {},
+    /// M23 (U100): the exact files a purge of `kind` would delete now, and
+    /// the plan digest a purge must name. Deletes nothing.
+    StoragePurgePlan {
+        kind: crate::storage_admin::StorageLocationKind,
+    },
+    /// M23 (U100): delete exactly the plan `plan_digest` names, if it is
+    /// still the current plan (cache contents or closed logs only).
+    StoragePurge {
+        kind: crate::storage_admin::StorageLocationKind,
+        plan_digest: Sha256Digest,
+    },
+    /// M21 (U101): login startup status, install or uninstall (Windows).
+    LoginStartup {
+        action: crate::storage_admin::LoginStartupAction,
+    },
+    /// M24: the folders in `path` (folders only, links never followed), or
+    /// the starting list without a path, for the admin pages' Browse dialog
+    /// and `airk folders`. Read-only.
+    FolderBrowse {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        show_hidden: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+    },
+    /// M14 (`service record-error`): append a bounded client error to the raw
+    /// job-error ring, as `airk service record-error` did. `input` is the
+    /// error's JSON text (`{code, detail}`), at most
+    /// [`MAX_CLIENT_ERROR_INPUT_BYTES`]; `operation` is a snake-case name.
+    RecordClientError {
+        operation: String,
+        input: String,
+    },
+    /// M1 (split step 3c.1): the registered project a binding, or a root, data
+    /// root and collection, name; read-only, as the CLI's `saved` lookup was.
+    ResolveProject {
+        target: ResolveTarget,
+    },
+    /// M5 (contracts §2.4): durably journal one keyed `Enqueue` or
+    /// `ConfigureProject` request in the service's control folder, with no
+    /// effect yet. `caller` and `key` must equal the inner request's.
+    ClientRequestPrepare {
+        caller: Incarnation,
+        key: RequestKey,
+        request: Box<ControlMethod>,
+    },
+    /// M6: the journaled requests.
+    ClientRequestList {},
+    /// M7: submit a journaled request by its nonce, with its exact saved key.
+    ClientRequestSubmit {
+        nonce: Incarnation,
+    },
+    /// M8: discard a journaled request; never cancels native work.
+    ClientRequestForget {
+        nonce: Incarnation,
+    },
+    /// M4a (split step 3c.4): the canonical registration for a root, data
+    /// root and collection, as the CLI computed it before registering;
+    /// read-only. Paths are absolute.
+    PlanRegistration {
+        root: String,
+        data_root: String,
+        collection: String,
+        storage: RegistrationStorage,
+    },
+    /// M4b: create the storage the registry reserved for a registered
+    /// project. A failed creation leaves the reservation for an explicit retry.
+    PrepareStorage {
+        project: ProjectBinding,
+    },
+    /// M9 (split step 3c.5): prepare a configuration draft into the guarded
+    /// request the CLI journaled (its inspection, pinned inputs and checks);
+    /// no effect until the request is journaled and submitted (M5, M7).
+    PrepareConfiguration {
+        project: ProjectBinding,
+        draft: crate::service_configuration::ConfigurationDraft,
+    },
+    /// N1 (split step 3c.5c; amended from per-page reads): one complete
+    /// settings or usage document, paged and reassembled in the service by
+    /// the CLI's own reader, for the project.
+    UsageDocument {
+        project: ProjectBinding,
+        read: UsageDocumentRead,
+    },
+    /// M10 (split step 3c.5d): the model catalog report `model-catalog`
+    /// printed (the kernel's catalog inspection and the bundled manifest).
+    ModelCatalog {},
+    /// Read the agent hook extensions this running service consumes.
+    AgentHookCapabilities {},
+    /// Resolve enabled prompt detectors for a bounded cwd/profile probe (A64-W).
+    AgentHookPromptContext {
+        cwd: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+        budget_ms: u8,
+    },
+    /// `airk.agent.hook/1`: one client hook event from `airk hook <client> <event>`
+    /// (`agent_assist/CONTRACT.md` decision A4). Answered fast and never failed: an error is
+    /// an empty reply.
+    AgentHook {
+        event: crate::agent_assist::hook::HookEvent,
+    },
+    /// One hook with a receipt from an adapter bound to the verified installed service image.
+    AgentHookReceipt {
+        service_sha256: Sha256Digest,
+        event: crate::agent_assist::hook::HookEvent,
+    },
+    /// `airk agents sessions`: the tracked client sessions, after clearing one session
+    /// (`client` and `session`) or, with `clear` and neither, every session.
+    AgentSessions {
+        #[serde(default)]
+        clear: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+    },
+    /// `airk.agent.settings/1` (`agent_assist/CONTRACT.md` decision A14): the agent
+    /// settings of the global part (`section` empty) or one section.
+    AgentSettings {
+        #[serde(default)]
+        section: String,
+    },
+    /// Change, restore or remove agent settings, against the revision read.
+    AgentSettingsApply {
+        request: crate::agent_assist::settings::SettingsApply,
+    },
+    /// Change Workbench settings on the direct owner-authenticated I1 listener.
+    AgentSettingsApplyOwner {
+        request: crate::agent_assist::settings::SettingsApply,
+    },
+    /// Change one reviewed agent level or acknowledge/revoke the Full access warning.
+    WorkbenchPermissionApply {
+        update: crate::agent_assist::settings::workbench_permissions::PermissionUpdate,
+    },
+    /// Saved Workbench records and transfers on the direct owner pipe.
+    WorkbenchRecordsOwner {
+        request: crate::workbench_records::transfer::owner::Request,
+    },
+    /// Inspect local scoring or request a model operation through the owner pipe.
+    WorkbenchScoring {
+        request: crate::workbench_scoring::Request,
+    },
+    /// Read or explicitly change loopback disclosure on the private owner pipe.
+    WorkbenchRecordDisclosure {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        full_text: Option<bool>,
+    },
+    /// W1 (contracts §2.5; split step 3f): the service mints a window for
+    /// one session. The lease is returned once and only on this pipe.
+    WindowOpen {
+        label: String,
+        owner_pid: u32,
+    },
+    /// W2: renew a window's lease before its TTL elapses.
+    WindowRenew {
+        window_id: Incarnation,
+        lease: WindowLease,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connection_class: Option<WindowConnectionClass>,
+    },
+    /// W3: close a window; drops its scope grant.
+    WindowClose {
+        window_id: Incarnation,
+        lease: WindowLease,
+    },
+    /// W4: grant the window an in-memory scope over existing indexes.
+    WindowScopeGrant {
+        window_id: Incarnation,
+        lease: WindowLease,
+        selection: WindowScopeSelection,
+    },
+    /// W4b: release the window's scope grant (idempotent).
+    WindowScopeRelease {
+        window_id: Incarnation,
+        lease: WindowLease,
+    },
+    /// A checked read grant for a private native Admin slot. The browser
+    /// uses explicit project selections on scoped calls.
+    AdminScopeGrant {
+        selection: WindowScopeSelection,
+    },
+}
+
+impl ControlMethod {
+    /// The metadata relay's exhaustive filter (`airk service console` and
+    /// `airk service rpc`): the refusal code for a method a metadata relay
+    /// must not carry, `None` when it may. A new method must be considered
+    /// here before a relay can expose it; no evidence credential is relayed.
+    pub fn metadata_relay_refusal(&self) -> Option<&'static str> {
+        let method = self;
+        // The console never receives an evidence bearer credential. Evidence
+        // brokerage remains on the dedicated scoped read transports.
+        match method {
+            Self::Connect { .. } => {
+                return Some("console_brokerage_forbidden");
+            }
+            Self::AdminNativeOpen { .. }
+            | Self::AdminNativeCall { .. }
+            | Self::AdminNativeRead { .. }
+            | Self::AdminNativeCancel { .. }
+            | Self::AdminNativeClose { .. }
+            | Self::WorkbenchRegisterHelper { .. }
+            | Self::PrepareUpgradeCheckpoint { .. }
+            | Self::ObserveUpgradeCheckpoint { .. }
+            | Self::UpgradeRecoveryProbe { .. }
+            | Self::ReleaseUpgradeAdmission { .. } => {
+                return Some("console_private_setup_forbidden");
+            }
+            // M2 is an `airk` read (split step 3a.1); the retiring console relay
+            // never carries its larger response frame.
+            Self::ToolsCatalog { .. }
+            | Self::ToolsCall { .. }
+            | Self::Lifecycle { .. }
+            | Self::LifecycleStatus
+            | Self::RecordClientError { .. }
+            | Self::ResolveProject { .. }
+            | Self::ClientRequestPrepare { .. }
+            | Self::ClientRequestList {}
+            | Self::ClientRequestSubmit { .. }
+            | Self::ClientRequestForget { .. }
+            | Self::PlanRegistration { .. }
+            | Self::PrepareStorage { .. }
+            | Self::PrepareConfiguration { .. }
+            | Self::UsageDocument { .. }
+            | Self::ModelCatalog {}
+            | Self::WindowOpen { .. }
+            | Self::WindowRenew { .. }
+            | Self::WindowClose { .. }
+            | Self::WindowScopeGrant { .. }
+            | Self::WindowScopeRelease { .. }
+            | Self::AbandonLifecycle { .. }
+            | Self::StorageInventory {}
+            | Self::StoragePurgePlan { .. }
+            | Self::StoragePurge { .. }
+            | Self::LoginStartup { .. }
+            | Self::FolderBrowse { .. }
+            | Self::AgentEndpoint {}
+            | Self::WorkspaceScopeDefault(_)
+            | Self::WorkspaceScopeDefaults {}
+            | Self::AdminScopeGrant { .. }
+            | Self::AgentHookCapabilities {}
+            | Self::AgentHookPromptContext { .. }
+            | Self::AgentHook { .. }
+            | Self::AgentHookReceipt { .. }
+            | Self::AgentSessions { .. }
+            | Self::AgentSettings { .. }
+            | Self::AgentSettingsApply { .. }
+            | Self::AgentSettingsApplyOwner { .. }
+            | Self::WorkbenchPermissionApply { .. }
+            | Self::WorkbenchRecordsOwner { .. }
+            | Self::WorkbenchRecordDisclosure { .. }
+            | Self::WorkbenchScoring { .. } => {
+                return Some("console_method_not_reviewed");
+            }
+            // Exhaustive review: a new service method must be considered here before
+            // a trusted console can expose it. No default credential-bearing path.
+            Self::HttpEndpoint
+            | Self::NativeRead { .. }
+            | Self::CatalogPage { .. }
+            | Self::CatalogDetail { .. }
+            | Self::CatalogContext { .. }
+            | Self::CatalogHostContext { .. }
+            | Self::CatalogLegacyBinding { .. }
+            | Self::CatalogSourceMutationDraft { .. }
+            | Self::CatalogSourceChangeObservation { .. }
+            | Self::CatalogPendingSourceChange { .. }
+            | Self::CatalogPolicyStatus { .. }
+            | Self::CatalogPolicyResumeReceipt { .. }
+            | Self::CatalogPolicyResume { .. }
+            | Self::CatalogIndexRetirementEvidence { .. }
+            | Self::CatalogSourceChangeResolve { .. }
+            | Self::CatalogIndexSetupDraft { .. }
+            | Self::CatalogIndexSetupApply { .. }
+            | Self::CatalogIndexSetupReceipt { .. }
+            | Self::CatalogPreview { .. }
+            | Self::CatalogApply { .. }
+            | Self::CatalogReceipt { .. }
+            | Self::Logs { .. }
+            | Self::ScopedLogs { .. }
+            | Self::Health
+            | Self::Shutdown
+            | Self::Register { .. }
+            | Self::ReserveProject { .. }
+            | Self::Projects { .. }
+            | Self::RequestEpoch
+            | Self::RequestReceipt { .. }
+            | Self::PlanCreate { .. }
+            | Self::Plan { .. }
+            | Self::PlanItems { .. }
+            | Self::PlanExecute { .. }
+            | Self::PlanPause { .. }
+            | Self::PlanCancel { .. }
+            | Self::Events { .. }
+            | Self::Maintenance { .. }
+            | Self::Watch { .. }
+            | Self::Progress { .. }
+            | Self::Inspection { .. }
+            | Self::ConfigureWatch { .. }
+            | Self::ConfigureProject { .. }
+            | Self::ConfigurationResult { .. }
+            | Self::Enqueue { .. }
+            | Self::Job { .. }
+            | Self::Retry { .. }
+            | Self::Pause { .. }
+            | Self::Cancel { .. }
+            | Self::CancelPending { .. }
+            | Self::Console { .. }
+            | Self::InactiveConsole { .. }
+            | Self::Workers { .. }
+            | Self::Worker { .. }
+            | Self::RestartProject { .. }
+            | Self::EmbeddingStatus
+            | Self::StartEmbedding
+            | Self::StopEmbedding { .. }
+            | Self::SourceStatus
+            | Self::Resources
+            | Self::ConfigureResources { .. } => {}
+        }
+        None
+    }
+}
+
+/// What N1 reads, as `settings` and `usage report|policy` asked for it.
+/// Paths are absolute: the service opens them, never the client.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum UsageDocumentRead {
+    Settings {
+        view: crate::native_reads::SettingsView,
+    },
+    ValidateSettingsFile {
+        view: crate::native_reads::SettingsView,
+        path: String,
+    },
+    Report {
+        days: u16,
+        format: crate::native_reads::ReportFormat,
+    },
+    ReportFile {
+        days: u16,
+        format: crate::native_reads::ReportFormat,
+        price_scenario_path: String,
+    },
+    Policy,
+}
+
+/// Which registration rule M4a applies, as the pre-split CLI chose it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegistrationStorage {
+    /// The storage may be missing; sources and storage must be disjoint
+    /// (`init`, `service prepare-registration`).
+    Planned,
+    /// The storage must exist and must not contain the sources
+    /// (`service register`).
+    Existing,
+}
+
+/// One journaled request (M6).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PendingClientRequest {
+    pub nonce: Incarnation,
+    pub project: ProjectBinding,
+    pub kind: JobKind,
+}
+
+/// What M1 resolves. Paths are absolute: the service's working folder is not
+/// the caller's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ResolveTarget {
+    Binding {
+        project: ProjectBinding,
+    },
+    Registration {
+        root: String,
+        data_root: String,
+        collection: String,
+    },
+}
+
+/// The project an M3 call reads, as the pre-split CLI selected it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ToolSelection {
+    /// No project: only the help tool, which the CLI answered in process
+    /// without resolving a project; any other tool fails. Help is answered in
+    /// process for `Unselected` and `Project` only.
+    Unselected,
+    /// `--service-project <binding>`: a registered project.
+    Project { binding: ProjectBinding },
+    /// The window's W4 scope grant (split step 3f), named by the session.
+    Window {
+        window_id: Incarnation,
+        lease: WindowLease,
+    },
+    /// The calling admin session's A2 grant. Only the service's admin plane
+    /// resolves it, from the session the request was admitted under; on the
+    /// pipe there is no admin session (`admin_scope_not_granted`).
+    Admin,
+    /// U105: an open agent read. `index_ids`/`index_set_ids` are ids or exact names
+    /// (union, at most [`crate::index_catalog::MAX_SELECTION`] each); both
+    /// empty reads the workspace default.
+    Open {
+        index_ids: Vec<String>,
+        index_set_ids: Vec<String>,
+        /// U110: with no index or set named, the workspace default of the
+        /// most specific stored folder containing this absolute path.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "combined_present"
+        )]
+        workspace: Option<String>,
+    },
+}
+
+/// The encoded bound of a [`ToolSelection::Open`] selection.
+pub const MAX_OPEN_SELECTION_BYTES: usize = 24 * 1024;
+
+impl ToolSelection {
+    /// Shape bounds only; names are resolved, and refused, by the service.
+    pub fn validate(&self) -> Result<()> {
+        match self {
+            Self::Open {
+                index_ids,
+                index_set_ids,
+                workspace,
+                ..
+            } => {
+                if let Some(workspace) = workspace {
+                    crate::agent_workspace::validate_path(workspace)?;
+                }
+                for names in [index_ids, index_set_ids] {
+                    crate::index_catalog::unique_bounded(
+                        names,
+                        crate::index_catalog::MAX_SELECTION,
+                    )?;
+                    for name in names {
+                        ensure!(
+                            !name.is_empty()
+                                && name.len() <= crate::index_catalog::MAX_LABEL_BYTES
+                                && !name.chars().any(char::is_control),
+                            "invalid open scope name"
+                        );
+                    }
+                }
+                crate::index_catalog::encoded_size(self, MAX_OPEN_SELECTION_BYTES)?;
+                Ok(())
+            }
+            Self::Unselected | Self::Project { .. } | Self::Window { .. } | Self::Admin => Ok(()),
+        }
+    }
+}
+
+/// The response mode an M3 call applies (`terse` unless `full`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolResponseMode {
+    Terse,
+    Full,
+}
+
+/// Which M2 catalog document to return.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ToolsCatalogDetail {
+    /// `{"tools":[…]}`; each entry is complete with `schemas`, otherwise only
+    /// its `name` and `description`.
+    List { schemas: bool },
+    /// The one complete tool entry whose name, or name after an `airk_` prefix,
+    /// equals `tool`; otherwise the `unknown_tool` failure.
+    Help { tool: String },
+}
+
+/// The largest M2 response frame (contracts §2.8): the catalog with schemas.
+pub const MAX_TOOLS_CATALOG_RESPONSE_BYTES: usize = 1024 * 1024;
+/// N1's response budget (contracts §2.8): the I1 framing ceiling (4 MiB, as
+/// M3). The CLI reassembled up to 8 MiB of records; a larger document is
+/// refused by the frame reader (recorded gap, split step 3c.5c).
+pub const MAX_USAGE_DOCUMENT_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// The largest tool argument object, as the pre-split CLI bounded it.
+pub const MAX_TOOL_ARGUMENT_BYTES: usize = 64 * 1024;
+/// The largest M3 response frame (contracts §2.8): the largest canonical tool
+/// response the service's HTTPS route can be configured to return.
+pub const MAX_TOOLS_CALL_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// The largest client error input (M14), as `airk service record-error` bounded stdin.
+pub const MAX_CLIENT_ERROR_INPUT_BYTES: usize = 16 * 1024;
+/// The largest request frame the control endpoint reads before dispatch; each
+/// method is then held to its own [`ControlMethod::request_frame_budget`].
+pub const MAX_CONTROL_REQUEST_BYTES: usize = MAX_TOOLS_CALL_REQUEST_BYTES;
+
+impl ControlMethod {
+    /// Read-like management commands may report busy if their reply cannot be
+    /// observed. Receipt reads can still report uncertainty about an earlier
+    /// mutation; this command does not submit or replay that mutation.
+    pub fn is_registry_observation(&self) -> bool {
+        self.is_saved_registry_observation()
+            || matches!(
+                self,
+                Self::CatalogPreview { .. }
+                    | Self::CatalogSourceMutationDraft { .. }
+                    | Self::CatalogReceipt { .. }
+                    | Self::Logs { .. }
+            )
+    }
+
+    /// These handlers require no writes or owner-only reconciliation.
+    pub fn is_saved_registry_observation(&self) -> bool {
+        matches!(
+            self,
+            Self::CatalogPage { .. }
+                | Self::CatalogDetail { .. }
+                | Self::CatalogContext { .. }
+                | Self::CatalogHostContext { .. }
+                | Self::CatalogLegacyBinding { .. }
+                | Self::CatalogSourceChangeObservation { .. }
+                | Self::CatalogPendingSourceChange { .. }
+                | Self::CatalogPolicyStatus { .. }
+                | Self::CatalogPolicyResumeReceipt { .. }
+                | Self::CatalogIndexRetirementEvidence { .. }
+                | Self::CatalogIndexSetupDraft { .. }
+                | Self::CatalogIndexSetupReceipt { .. }
+                | Self::Job { .. }
+                | Self::RequestReceipt { .. }
+                | Self::ConfigurationResult { .. }
+                | Self::Plan { .. }
+                | Self::PlanItems { .. }
+                | Self::Projects { .. }
+                | Self::Events { .. }
+                | Self::Maintenance { .. }
+                | Self::Watch { .. }
+                | Self::Progress { .. }
+                | Self::Inspection { .. }
+                | Self::Console { .. }
+                | Self::InactiveConsole { .. }
+        )
+    }
+
+    /// The response frame budget for this method (contracts §2.8). Both the
+    /// service writer and the client reader apply it.
+    pub fn response_frame_budget(&self) -> usize {
+        match self {
+            Self::AdminNativeCall { .. } | Self::AdminNativeRead { .. } => {
+                crate::native_admin::CHUNK_FRAME_BYTES
+            }
+            Self::ToolsCatalog { .. } => MAX_TOOLS_CATALOG_RESPONSE_BYTES,
+            Self::ToolsCall { .. } | Self::WorkbenchRecordsOwner { .. } => {
+                MAX_TOOLS_CALL_RESPONSE_BYTES
+            }
+            Self::UsageDocument { .. } => MAX_USAGE_DOCUMENT_RESPONSE_BYTES,
+            Self::AgentHookPromptContext { .. } => 4 * 1024,
+            _ => MAX_FRAME_BYTES,
+        }
+    }
+
+    /// The request frame budget for this method (contracts §2.8); the service
+    /// drops a larger request unanswered, as it drops any oversize frame.
+    pub fn request_frame_budget(&self) -> usize {
+        match self {
+            Self::AdminNativeCall { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
+            // JSON escaping can grow the 16 KiB input; M3's budget covers it.
+            Self::ToolsCall { .. } | Self::RecordClientError { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
+            Self::AgentHookPromptContext { .. } => 32 * 1024,
+            _ => MAX_FRAME_BYTES,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -169,6 +983,8 @@ pub struct ControlRequest {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceHealth {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_clock: Option<CatalogClock>,
     #[serde(default)]
     pub storage_formats: Option<crate::storage_format::StorageFormats>,
     #[serde(default)]
@@ -176,6 +992,8 @@ pub struct ServiceHealth {
     #[serde(default)]
     pub build_error: Option<String>,
     pub logs: crate::service_logs::LogTelemetry,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_exit: Option<crate::service_logs::PreviousServiceExit>,
     pub version: String,
     pub protocol: u32,
     pub instance: Incarnation,
@@ -186,6 +1004,14 @@ pub struct ServiceHealth {
     pub user: String,
     pub uptime_ms: u64,
     pub policy: BrokerStatus,
+}
+
+/// Cached native catalog identity/revision only, not authorization or readiness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogClock {
+    pub namespace: Incarnation,
+    pub revision: crate::index_catalog::CatalogRevision,
 }
 
 /// Bounded, path-free build receipt metadata; not an executable approval.
@@ -212,15 +1038,163 @@ pub struct RuntimeProcess {
     pub metadata_error: Option<String>,
 }
 
+/// Qualifies mutable policy/job observations accompanying an exact admitted
+/// request receipt. The current job can differ from that receipt's accepted job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyStatusBasis {
+    CurrentPolicy,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ControlResponse {
+    AdminNativeOpened {
+        session: crate::native_admin::NativeAdminSessionSecret,
+        service_instance: Incarnation,
+    },
+    AdminNativeChunk {
+        chunk: crate::native_admin::NativeAdminChunk,
+    },
+    AdminNativeCancelled {},
+    AdminNativeClosed {},
+    UpgradeCheckpoint {
+        observation: Box<crate::service_checkpoint::UpgradeCheckpointObservation>,
+    },
+    UpgradeRecoveryReady {
+        operation_id: Incarnation,
+        service_instance: Incarnation,
+        execution_sha256: Sha256Digest,
+        namespace: Option<Incarnation>,
+    },
+    UpgradeAdmissionReleased {
+        operation_id: Incarnation,
+    },
+    HttpEndpoint {
+        endpoint: Option<Box<crate::service_http::EndpointDescriptor>>,
+    },
+    WorkbenchHelperRegistered {
+        project: crate::index_catalog::QueryProjectId,
+        port: u16,
+    },
+    /// A pre-commit setup or rename refusal with the live name's owner.
+    CatalogIndexNameConflict {
+        code: String,
+        index_id: crate::index_catalog::IndexId,
+    },
+    SourceChangeBusy {
+        code: String,
+        busy: crate::catalog_source_change::SourceChangeBusy,
+    },
+    NativeRead {
+        result: serde_json::Value,
+    },
+    CatalogOutcomeUnknown {
+        code: String,
+        caller: Incarnation,
+        key: RequestKey,
+        request_digest: Sha256Digest,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        observation: Option<CatalogOutcomeObservation>,
+    },
+    CatalogPage {
+        page: crate::catalog_management::CatalogPage,
+        capabilities: crate::index_catalog::CatalogCapabilities,
+    },
+    CatalogDetail {
+        detail: crate::catalog_management::CatalogDetail,
+        capabilities: crate::index_catalog::CatalogCapabilities,
+    },
+    CatalogHostContext {
+        descriptor: crate::catalog_host::NativeHostContextDescriptor,
+        capabilities: crate::index_catalog::CatalogCapabilities,
+    },
+    CatalogLegacyBinding {
+        observation: crate::catalog_host::NativeLegacyBindingObservation,
+    },
+    CatalogSourceMutationDraft {
+        draft: crate::catalog_source_draft::SourceMutationDraft,
+    },
+    CatalogSourceChangeObservation {
+        observation: crate::catalog_source_change::SourceChangeObservation,
+    },
+    CatalogPendingSourceChange {
+        index_id: crate::index_catalog::IndexId,
+        observation: Option<crate::catalog_source_change::SourceChangeObservation>,
+    },
+    CatalogPolicyStatus {
+        index_id: crate::index_catalog::IndexId,
+        snapshot: Option<crate::catalog_policy::PolicySnapshot>,
+        job: Option<JobRecord>,
+    },
+    CatalogPolicyResumed {
+        index_id: crate::index_catalog::IndexId,
+        accepted_job_id: Sha256Digest,
+        status_basis: PolicyStatusBasis,
+        snapshot: crate::catalog_policy::PolicySnapshot,
+        job: JobRecord,
+    },
+    CatalogPolicyResumeReceipt {
+        index_id: crate::index_catalog::IndexId,
+        operation_id: Incarnation,
+        caller: Incarnation,
+        key: RequestKey,
+        receipt: Option<crate::catalog_policy::PolicyResumeReceipt>,
+        expired: bool,
+    },
+    CatalogIndexRetirementEvidence {
+        index_id: crate::index_catalog::IndexId,
+        evidence: Option<crate::catalog_fences::NativeIndexRetirementEvidence>,
+    },
+    CatalogSourceChangeResolved {
+        observation: crate::catalog_source_change::SourceChangeObservation,
+    },
+    SourceChangeResolutionOutcomeUnknown {
+        code: String,
+        begin_operation: Incarnation,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        observation: Option<crate::catalog_source_change::SourceChangeObservation>,
+    },
+    CatalogIndexSetupDraft {
+        draft: crate::catalog_setup::IndexSetupDraft,
+        request_digest: Sha256Digest,
+    },
+    CatalogIndexSetupApplied {
+        receipt: crate::catalog_setup::IndexSetupReceipt,
+    },
+    CatalogIndexSetupReceipt {
+        receipt: Option<crate::catalog_setup::IndexSetupReceipt>,
+    },
+    CatalogPreview {
+        preview: crate::catalog_management::CatalogPreview,
+        preview_digest: Sha256Digest,
+    },
+    CatalogApplied {
+        receipt: crate::catalog_management::CatalogReceipt,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fenced_receipt: Option<crate::catalog_fences::FencedReceipt>,
+    },
+    CatalogReceipt {
+        receipt: Option<crate::catalog_management::CatalogReceipt>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fence: Option<crate::catalog_fences::FenceObservation>,
+    },
+    /// Same-service observation of exact saved absence, not a durable receipt
+    /// or permission to resubmit the expired/stale original mutation.
+    CatalogReceiptUnprepared {
+        request: crate::catalog_management::CatalogRequest,
+        request_digest: Sha256Digest,
+        catalog_clock: CatalogClock,
+    },
     Configuration {
         job: JobRecord,
         result: Option<serde_json::Value>,
     },
     Logs {
         page: crate::service_logs::LogPage,
+    },
+    ScopedLogs {
+        page: crate::service_logs::ScopedLogPage,
     },
     Health {
         observation: Box<ServiceHealth>,
@@ -305,6 +1279,7 @@ pub enum ControlResponse {
     Failure {
         code: String,
     },
+    Retry(ManagementRetry),
     Connection {
         role: String,
         grant: ConnectionGrant,
@@ -337,86 +1312,266 @@ pub enum ControlResponse {
         reuses: u64,
         sessions: usize,
         observation_age_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<crate::inference_provider::ProviderStatus>,
     },
     EmbeddingStarting,
     EmbeddingStopped {
         worker: Incarnation,
     },
+    /// M2: the requested catalog document as the exact pretty-printed JSON
+    /// text the pre-split `airk tools list --json` / `tools help --json`
+    /// printed. Text, not a value, so a client keeps its key order: list
+    /// documents are key-sorted values, a help document keeps the tool's field order.
+    ToolsCatalog {
+        document: String,
+    },
+    /// M3: the complete unified tool envelope (`content`, `isError`, …).
+    ToolResult {
+        result: serde_json::Value,
+    },
+    /// M3: the call failed before an envelope existed. `message` is the full
+    /// error chain bounded to 4,096 characters, as the pre-split CLI's
+    /// `operation_failed` error line carried it.
+    ToolCallFailed {
+        message: String,
+    },
+    /// M19: the recorded lifecycle request and the process that will exit.
+    LifecycleAccepted {
+        record: crate::service_lifecycle::LifecycleRecord,
+        service_instance: Incarnation,
+        process_id: u32,
+    },
+    /// M15a: the checked endpoint descriptor.
+    AgentEndpoint {
+        endpoint: Box<crate::service_http::EndpointDescriptor>,
+        /// Inert generated setup entries; outside the persisted endpoint digest.
+        manual: Vec<crate::agent_manual::AgentManualEntry>,
+    },
+    /// U110: every stored workspace default (after a change, when one was made).
+    WorkspaceScopeDefaults(crate::agent_workspace::WorkspaceScopeDefaultsResult),
+    /// M15a/M15 refused. `message` is the full error chain bounded to 4,096
+    /// characters, as the pre-split CLI's `operation_failed` line carried it.
+    AgentRefused {
+        message: String,
+    },
+    /// M20: the record, abandoned (or already terminal).
+    LifecycleAbandoned {
+        record: crate::service_lifecycle::LifecycleRecord,
+    },
+    /// M22.
+    StorageInventory {
+        inventory: crate::storage_admin::StorageInventory,
+    },
+    /// M23 plan, with the digest a purge must name.
+    StoragePurgePlan {
+        plan: crate::storage_admin::StoragePurgePlan,
+        plan_digest: Sha256Digest,
+    },
+    /// M23 done (planned files that stayed are listed, never hidden).
+    StoragePurged {
+        receipt: crate::storage_admin::StoragePurgeReceipt,
+    },
+    /// M21 status after the action.
+    LoginStartup {
+        login: crate::storage_admin::LoginStartupStatus,
+    },
+    /// M24.
+    FolderListing {
+        listing: crate::folder_browse::FolderListing,
+    },
+    /// M5: the request is journaled (`duplicate` when this exact request was
+    /// already journaled under its nonce).
+    ClientRequestPrepared {
+        nonce: Incarnation,
+        project: ProjectBinding,
+        kind: JobKind,
+        duplicate: bool,
+    },
+    /// M6: the journaled requests and the journal's capacity.
+    ClientRequests {
+        pending: Vec<PendingClientRequest>,
+        capacity: usize,
+    },
+    /// M8: whether a request existed under the nonce.
+    ClientRequestForgotten {
+        nonce: Incarnation,
+        existed: bool,
+    },
+    /// M1: the registered project.
+    Resolved {
+        registration: ProjectRegistration,
+    },
+    /// M4a: the canonical registration.
+    RegistrationPlan {
+        registration: ProjectRegistration,
+    },
+    /// M4b: the reserved storage exists; the registry's registration.
+    StoragePrepared {
+        registration: ProjectRegistration,
+    },
+    /// W1: the new window, its lease (this reply only) and TTL.
+    WindowOpened {
+        window_id: Incarnation,
+        lease: WindowLease,
+        ttl_ms: u64,
+        service_instance: Incarnation,
+    },
+    /// W2: the lease is renewed for `ttl_ms`.
+    WindowRenewed {
+        ttl_ms: u64,
+    },
+    /// W3: the window is closed. An empty record, so unknown fields are refused.
+    WindowClosed {},
+    /// W4: the grant's identity, catalog revision and expiry.
+    WindowScopeGranted {
+        scope_identity: Sha256Digest,
+        catalog_revision: crate::index_catalog::CatalogRevision,
+        expires_at_ms: u64,
+    },
+    /// W4b: the grant is released (or there was none).
+    WindowScopeReleased {},
+    /// M10: the model catalog report.
+    ModelCatalog {
+        document: serde_json::Value,
+    },
+    /// The answer to [`ControlMethod::AgentHookCapabilities`].
+    AgentHookCapabilities {
+        instance: Incarnation,
+        #[serde(rename = "command_result/1")]
+        command_result: bool,
+    },
+    /// The resolver agreed to consume only these closed task detector IDs.
+    AgentHookPromptContext {
+        instance: Incarnation,
+        detectors: Vec<crate::agent_assist::hook::PromptDetector>,
+    },
+    /// The answer to [`ControlMethod::AgentHook`] or [`ControlMethod::AgentHookReceipt`].
+    AgentHook {
+        reply: crate::agent_assist::hook::HookReply,
+    },
+    /// The answer to [`ControlMethod::AgentSessions`].
+    AgentSessions {
+        sessions: Vec<crate::agent_assist::session::SessionSummary>,
+        cleared: usize,
+    },
+    /// The answer to [`ControlMethod::AgentSettings`] and [`ControlMethod::AgentSettingsApply`].
+    AgentSettings {
+        document: crate::agent_assist::settings::SettingsDocument,
+    },
+    /// Result of an explicit owner-pipe saved-record operation.
+    WorkbenchRecords {
+        result: serde_json::Value,
+    },
+    WorkbenchScoring {
+        scoring: crate::workbench_scoring::Status,
+    },
+    WorkbenchContextScoring {
+        scoring: crate::workbench_scoring::ContextScoring,
+    },
+    /// Owner-pipe policy result with the warning shown on every read or change.
+    WorkbenchRecordDisclosure {
+        full_text: bool,
+        warning: String,
+    },
+    /// N1: the complete document `airk` printed (a report in CSV or Markdown
+    /// is a string).
+    UsageDocument {
+        document: serde_json::Value,
+    },
+    /// N1 failed. `message` is the full error chain bounded to 4,096
+    /// characters, as the pre-split CLI's `operation_failed` line carried it;
+    /// `native` is a failed native read's complete result, which the CLI
+    /// printed on stdout before that line.
+    UsageReadFailed {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        native: Option<serde_json::Value>,
+    },
+    /// M9: the guarded configuration request.
+    ConfigurationPrepared {
+        request: Box<crate::service_configuration::ConfigurationRequest>,
+    },
+    /// M9 refused. `message` is the full error chain bounded to 4,096
+    /// characters, as the pre-split CLI's `operation_failed` line carried it.
+    ConfigurationRefused {
+        message: String,
+    },
+    /// M4a/M4b, or M1's catalog target, refused. `message` is the full error
+    /// chain bounded to 4,096 characters, as the pre-split CLI's
+    /// `operation_failed` line carried it.
+    RegistrationRefused {
+        message: String,
+    },
+    /// M14: the client error was appended. An empty record, not a unit
+    /// variant, so unknown fields are refused.
+    ClientErrorRecorded {},
+    /// U87: whether automatic starts are off, and any unfinished lifecycle record.
+    LifecycleStatus {
+        explicitly_stopped: bool,
+        pending: Option<crate::service_lifecycle::LifecycleRecord>,
+    },
+    /// A2: the admin grant's identity, catalog revision and the calling
+    /// session's current expiry (the grant ends with the session).
+    AdminScopeGranted {
+        scope_identity: Sha256Digest,
+        catalog_revision: crate::index_catalog::CatalogRevision,
+        expires_at_ms: u64,
+    },
 }
 
-/// Digest of a canonical root/storage/collection registration, never a client path.
-pub type ProjectBinding = Sha256Digest;
-
-pub const MAX_PROJECT_REGISTRATION_BYTES: usize = 20_480;
-
-/// Canonical paths must be established by the native host; these bytes are not ownership proof.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Native refusal carrying a positive delay before repeating the same read.
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ProjectRegistration {
-    pub binding: ProjectBinding,
-    pub root: String,
-    pub data_root: String,
-    pub collection: String,
+pub struct ManagementRetry {
+    pub code: String,
+    pub retry_after_ms: std::num::NonZeroU64,
 }
 
-impl ProjectRegistration {
-    pub fn new(root: String, data_root: String, collection: String) -> Result<Self> {
-        let binding = crate::identity::framed_digest(
-            b"airk-service-project/1",
-            &[root.as_bytes(), data_root.as_bytes(), collection.as_bytes()],
-        );
-        let registration = Self {
-            binding,
-            root,
-            data_root,
-            collection,
-        };
-        registration.validate()?;
-        Ok(registration)
+/// Native admission and reply budget for a registry observation.
+pub const REGISTRY_OBSERVATION_REPLY_BUDGET: std::time::Duration =
+    std::time::Duration::from_secs(6);
+
+/// First retry interval for an operation declined by a busy registry.
+pub const REGISTRY_BUSY_RETRY_MS: std::num::NonZeroU64 = std::num::NonZeroU64::new(100).unwrap();
+
+impl ControlResponse {
+    pub fn registry_busy() -> Self {
+        Self::Retry(ManagementRetry {
+            code: "registry_busy".into(),
+            retry_after_ms: REGISTRY_BUSY_RETRY_MS,
+        })
     }
-    pub fn validate(&self) -> Result<()> {
-        for path in [&self.root, &self.data_root] {
-            ensure!(
-                !path.is_empty() && path.len() <= 4096 && !path.chars().any(char::is_control),
-                "invalid service registration path"
-            );
+    /// Private transport values must never become metadata, error-line native
+    /// payloads, public envelopes or editor frames, even on an unexpected reply.
+    pub fn carries_private_transport_secret(&self) -> bool {
+        matches!(
+            self,
+            Self::Connection { .. }
+                | Self::WindowOpened { .. }
+                | Self::WorkbenchHelperRegistered { .. }
+                | Self::AdminNativeOpened { .. }
+                | Self::AdminNativeChunk { .. }
+                | Self::AdminNativeCancelled { .. }
+                | Self::AdminNativeClosed { .. }
+        )
+    }
+
+    /// A typed projection, never a recursive field-name filter. Normal opaque
+    /// native results and documentary schema names are preserved unchanged.
+    pub fn public_metadata(self) -> Self {
+        if matches!(self, Self::Connection { .. }) {
+            Self::Failure {
+                code: "console_brokerage_forbidden".into(),
+            }
+        } else if self.carries_private_transport_secret() {
+            Self::Failure {
+                code: "console_private_response_forbidden".into(),
+            }
+        } else {
+            self
         }
-        ensure!(
-            !self.collection.is_empty()
-                && self.collection.len() <= 128
-                && !matches!(self.collection.as_str(), "." | "..")
-                && self
-                    .collection
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
-            "invalid service collection name"
-        );
-        ensure!(
-            self.binding
-                == crate::identity::framed_digest(
-                    b"airk-service-project/1",
-                    &[
-                        self.root.as_bytes(),
-                        self.data_root.as_bytes(),
-                        self.collection.as_bytes()
-                    ]
-                ),
-            "service project binding mismatch"
-        );
-        ensure!(
-            serde_json::to_vec(self)?.len() <= MAX_PROJECT_REGISTRATION_BYTES,
-            "service registration exceeds budget"
-        );
-        Ok(())
     }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RegisteredProject {
-    pub registration: ProjectRegistration,
-    pub fencing_generation: u64,
-    pub paused: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -425,84 +1580,6 @@ pub struct ProjectPage {
     pub revision: u64,
     pub projects: Vec<RegisteredProject>,
     pub after: Option<ProjectBinding>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JobKind {
-    Inspect,
-    PlanInspect,
-    Repair,
-    Index,
-    Reconcile,
-    Vectors,
-    ModelSetup,
-    Configure,
-    Verify,
-    Rebuild,
-    Recover,
-    Maintain,
-}
-
-impl JobKind {
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::Inspect => "inspect",
-            Self::PlanInspect => "plan_inspect",
-            Self::Repair => "repair",
-            Self::Index => "index",
-            Self::Reconcile => "reconcile",
-            Self::Vectors => "vectors",
-            Self::ModelSetup => "model_setup",
-            Self::Configure => "configure",
-            Self::Verify => "verify",
-            Self::Rebuild => "rebuild",
-            Self::Recover => "recover",
-            Self::Maintain => "maintain",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JobState {
-    Pending,
-    Running,
-    Succeeded,
-    Failed,
-    Canceled,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RequestKey {
-    pub namespace: Incarnation,
-    pub epoch: u64,
-    pub nonce: Incarnation,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
-pub enum JobOutcome {
-    Succeeded {
-        revision: Option<crate::identity::RevisionToken>,
-    },
-    Failed {
-        code: String,
-    },
-    Canceled,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct JobRecord {
-    pub id: Sha256Digest,
-    pub project: ProjectBinding,
-    pub kind: JobKind,
-    pub state: JobState,
-    pub fencing_generation: u64,
-    pub attempts: u32,
-    pub outcome: Option<JobOutcome>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -522,15 +1599,6 @@ impl std::fmt::Display for JobError {
 }
 impl std::error::Error for JobError {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WorkerIdentity {
-    pub service: Incarnation,
-    pub worker: Incarnation,
-    pub project: ProjectBinding,
-    pub fencing_generation: u64,
-}
-
 /// Bearer credential: serializable only for protected IPC, intentionally redacted in Debug.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -543,6 +1611,9 @@ pub struct ConnectionGrant {
     /// Informational accounting label, never authority or an authentication claim.
     #[serde(default = "unknown_client")]
     pub client: crate::usage::ClientFamily,
+    /// Required by an authority-contract-1 worker; omission never widens access.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ScopedReadRef>,
 }
 fn unknown_client() -> crate::usage::ClientFamily {
     crate::usage::ClientFamily::Unknown
@@ -601,29 +1672,23 @@ impl std::fmt::Display for AdmissionError {
 
 impl std::error::Error for AdmissionError {}
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MaintenanceObservation {
-    pub pending_incarnations: Option<usize>,
-    #[serde(default)]
-    pub pending_objects: bool,
-    #[serde(default)]
-    pub objects_checked: bool,
-    pub removed_files: u32,
-    pub failed: bool,
-    pub observed_unix_ms: u64,
+/// Content-free client observation reported with an authenticated window renewal.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowConnectionClass {
+    OwnerReplyTimeout,
+    OwnerChannelDisconnected,
+    ServiceChannelDisconnected,
 }
 
-impl MaintenanceObservation {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.pending_incarnations.is_none_or(|count| count <= 8) && self.removed_files <= 4096,
-            "maintenance observation exceeds contract bounds"
-        );
-        ensure!(
-            self.failed || self.pending_incarnations.is_some(),
-            "successful maintenance observation lacks pending count"
-        );
-        Ok(())
+impl WindowConnectionClass {
+    pub const fn log_code(self) -> &'static str {
+        match self {
+            Self::OwnerReplyTimeout => "owner_reply_timeout",
+            Self::OwnerChannelDisconnected => "owner_channel_disconnected",
+            Self::ServiceChannelDisconnected => "service_channel_disconnected",
+        }
     }
 }

@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
+# Numeric metrics for retained development studies.
+numpy==2.3.2

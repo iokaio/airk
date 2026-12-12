@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+@import "../../ui/src/workbench/palette.css";
+
+body.airk-surface:is(.vscode-high-contrast, .vscode-high-contrast-light) {
+  --wk-native-scheme: light;
+  --wk-native-title-bg: var(--vscode-titleBar-activeBackground, var(--vscode-editor-background));
+  --wk-native-title-ink: var(--vscode-titleBar-activeForeground, var(--vscode-foreground));
+  --wk-native-rail: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  --wk-native-rail-ink: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+  --wk-native-ink: var(--vscode-foreground);
+  --wk-native-muted: var(--vscode-descriptionForeground, var(--vscode-foreground));
+  --wk-native-edge: var(--vscode-contrastBorder, var(--vscode-panel-border, currentColor));
+  --wk-native-canvas: var(--vscode-editor-background);
+  --wk-native-card: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  --airk-good-surface: var(--wk-native-card);
+  --wk-native-accent: var(--vscode-textLink-foreground, var(--vscode-foreground));
+  --wk-native-selection: var(--vscode-list-activeSelectionBackground, var(--vscode-editorWidget-background));
+  --wk-native-selection-ink: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+  --wk-native-hover: var(--vscode-list-hoverBackground, var(--vscode-editorWidget-background));
+  --wk-native-action: var(--vscode-button-background);
+  --wk-native-action-ink: var(--vscode-button-foreground);
+  --airk-secondary: var(--vscode-button-secondaryBackground, var(--wk-white));
+  --airk-secondary-ink: var(--vscode-button-secondaryForeground, var(--wk-ink));
+  --wk-native-input: var(--vscode-input-background, var(--vscode-editor-background));
+  --wk-native-focus: var(--vscode-focusBorder, currentColor);
+  --wk-native-good: var(--vscode-testing-iconPassed, var(--vscode-foreground));
+  --wk-native-warn: var(--vscode-editorWarning-foreground, var(--vscode-foreground));
+  --wk-native-error: var(--vscode-errorForeground, var(--vscode-foreground));
+  --wk-native-font: var(--vscode-font-family, sans-serif);
+  --wk-native-code: var(--vscode-editor-font-family, monospace);
+}
+
+body.airk-surface.vscode-high-contrast { --wk-native-scheme: dark; }
+
+.airk-surface > .wk-shell, .airk-surface #editorShell > .wk-shell { min-height: calc(100dvh - var(--wk-title-bar-height)); }
+.airk-surface .wk-rail { top: var(--wk-title-bar-height); height: calc(100dvh - var(--wk-title-bar-height)); }
+@media (max-width:550px) { .airk-surface .wk-rail { height: auto; } }
+.airk-surface.airk-chat { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.airk-surface.airk-simple > :is(#content, #help) { padding: 12px; }
+body.airk-surface:is(.vscode-high-contrast, .vscode-high-contrast-light)
+  .wk-shell :is(input, textarea, select) { color: var(--vscode-input-foreground, var(--wk-ink)); }
+.airk-surface > #help :is(section, article, button) { border-radius: 6px; }
+
+/* Adapt renderer-local variables for the compact conversation, dashboard and Help. */
+.airk-surface:not(.vscode-high-contrast, .vscode-high-contrast-light) > :is(#root,#content,#help) {
+  --vscode-foreground: var(--wk-ink);
+  --vscode-descriptionForeground: var(--wk-muted);
+  --vscode-editor-background: var(--wk-canvas);
+  --vscode-editorWidget-background: var(--wk-white);
+  --vscode-sideBar-background: var(--wk-canvas);
+  --vscode-panel-border: var(--wk-edge);
+  --vscode-widget-border: var(--wk-edge);
+  --vscode-input-border: var(--wk-edge);
+  --vscode-input-background: var(--wk-white);
+  --vscode-input-foreground: var(--wk-ink);
+  --vscode-focusBorder: var(--wk-focus);
+  --vscode-textLink-foreground: var(--wk-purple);
+  --vscode-button-background: var(--wk-action);
+  --vscode-button-foreground: var(--wk-action-ink);
+  --vscode-button-secondaryBackground: var(--wk-white);
+  --vscode-button-secondaryForeground: var(--wk-purple);
+  --vscode-button-secondaryHoverBackground: var(--wk-lilac);
+  --vscode-list-hoverBackground: var(--wk-lilac);
+  --vscode-list-inactiveSelectionBackground: var(--wk-lilac);
+  --vscode-textCodeBlock-background: var(--wk-white);
+  --vscode-editor-font-family: var(--wk-code);
+  --vscode-font-family: var(--wk-font);
+  color: var(--wk-ink);
+}

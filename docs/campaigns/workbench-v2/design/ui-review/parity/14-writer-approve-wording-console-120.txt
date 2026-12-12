@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                                                                  No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ▌ Review decision
+  Claude Code   Ask before editing   Recording idle   Requests 0
+  Accept wording in Contracts · 3 citations · Recorded by Guide editor
+  Decision d235fd29 · F2 confirms this save. Esc returns to the draft.
+
+  ┌─ Wording review ───────────────────────────────────────────┐  ┌─ Indexed sources and turn ──────────────────────┐
+  │ Compatibility guide · section 2                            │  │ export-contract.docx @ 525b855c                 │
+  │                                                            │  │ docs/compatibility.md @ 27a2c95e                │
+  │ Earlier wording                                            │  │ runs/qa-18.md @ 3e2ebe99                        │
+  │ All exports omit scenes marked Cut.                        │  │ Sent with this turn · 2 items ·                 │
+  │                                                            │  │ export-contract.docx, compatibility.md (from    │
+  │ Proposed wording                                           │  │ the packet receipt)                             │
+  │ The Manuscript DOCX contract requires exports to omit      │  │ Recorded tool activity                          │
+  │ scenes marked Cut.                                         │  │ Revision unavailable for this turn              │
+  │                                                            │  │  Workbench  Command started                     │
+  │ Basis                                                      │  │  Client reported  Agent statement recorded      │
+  │ QA-18 covers Manuscript DOCX. Archive needs a separate     │  │  Workbench  Command exited with code 0          │
+  │ fixture and result.                                        │  └─────────────────────────────────────────────────┘
+  └────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   F2  Confirm save   Esc  Back   F3  Full details   F1  Actions   PgUp/PgDn

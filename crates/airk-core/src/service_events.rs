@@ -2,9 +2,12 @@
 //! Content-free retained service events; sequence positions never imply index freshness.
 use crate::{
     identity::{Incarnation, Sha256Digest},
-    service::{JobKind, ProjectBinding},
+    service_records::{JobKind, ProjectBinding},
 };
 use serde::{Deserialize, Serialize};
+
+pub mod workbench;
+pub mod workbench_lifecycle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventError {

@@ -1,0 +1,142 @@
+{
+  "schema": "airk.agent.document/1",
+  "cases": [
+    {
+      "request": {
+        "path": "export.docx",
+        "section": "Export rules"
+      },
+      "locations": [
+        {
+          "text": "Export rules\n",
+          "start_line": 1,
+          "end_line": 1,
+          "location": {
+            "Block": {
+              "number": 1
+            }
+          },
+          "heading_path": [
+            "Export rules"
+          ]
+        },
+        {
+          "text": "Archive copies preserve approved text.\n",
+          "start_line": 2,
+          "end_line": 2,
+          "location": {
+            "Block": {
+              "number": 2
+            }
+          },
+          "heading_path": [
+            "Export rules"
+          ]
+        }
+      ]
+    },
+    {
+      "request": {
+        "path": "Payments.xlsx",
+        "sheet": "Payouts",
+        "range": "C18:C18"
+      },
+      "locations": [
+        {
+          "text": "Field",
+          "start_line": 2,
+          "end_line": 2,
+          "location": {
+            "WorksheetRow": {
+              "sheet": "Payouts",
+              "row": 18
+            }
+          },
+          "cell": "C18"
+        }
+      ]
+    },
+    {
+      "request": {
+        "path": "export.docx",
+        "phrase": "APPROVED TEXT"
+      },
+      "locators": [
+        {
+          "Block": {
+            "number": 1
+          }
+        },
+        {
+          "Block": {
+            "number": 2
+          }
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "request": {
+        "path": "export.docx",
+        "index": "outside"
+      },
+      "code": "scope_refused"
+    },
+    {
+      "request": {
+        "path": "unindexed.docx"
+      },
+      "code": "not_indexed"
+    },
+    {
+      "request": {
+        "path": "legacy.doc"
+      },
+      "code": "unsupported_format"
+    },
+    {
+      "request": {
+        "path": "src.rs"
+      },
+      "code": "use_file_tools"
+    },
+    {
+      "request": {
+        "path": "export.docx",
+        "sheet": "Payouts"
+      },
+      "code": "invalid_input"
+    }
+  ],
+  "pagination": {
+    "request": {
+      "path": "long.md",
+      "section": "Long text"
+    },
+    "max_bytes": 12288,
+    "continuation_required": true
+  },
+  "pdf_cases": [
+    {
+      "request": {
+        "path": "policy.pdf",
+        "page": 1
+      },
+      "contains": "Policy text belongs to page one.",
+      "location": {
+        "Page": {
+          "number": 1
+        }
+      }
+    },
+    {
+      "request": {
+        "path": "policy.pdf",
+        "phrase": "APPROVED TEXT"
+      },
+      "locations": [],
+      "outcome": "nothing_found"
+    }
+  ]
+}

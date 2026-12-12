@@ -1,0 +1,14 @@
+Test run for <ROOT>\xunit\FixtureTests\bin\Debug\net10.0\FixtureTests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.4+50e68bbb8b (64-bit .NET 10.0.8)
+[xUnit.net 00:00:00.07]   Discovering: FixtureTests
+[xUnit.net 00:00:00.11]   Discovered:  FixtureTests
+[xUnit.net 00:00:00.13]   Starting:    FixtureTests
+[xUnit.net 00:00:00.18]   Finished:    FixtureTests
+  Passed FixtureTests.BasicTests.Adds_Passes [5 ms]
+  Passed FixtureTests.BasicTests.Upper_Passes [< 1 ms]
+
+Test Run Successful.
+Total tests: 2
+     Passed: 2
+ Total time: 0.6821 Seconds

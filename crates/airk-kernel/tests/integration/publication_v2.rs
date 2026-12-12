@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Actual runtime publication, request lifetimes and immutable evidence checks.
-use super::current_inspection::{InspectCurrent, read_current};
+use super::current_inspection::InspectCurrent;
 use airk_kernel::Kernel;
 use airk_store::FileStore;
 use anyhow::Result;
@@ -40,10 +40,16 @@ fn initialization_noop_edit_full_rebuild_and_idle_readers_use_one_current_head()
         "updated indexed evidence\n"
     );
     assert!(!store.directory().join("generations").exists());
+    let db = rusqlite::Connection::open_with_flags(
+        store.directory().join("index.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
     assert_eq!(
-        fs::read_dir(store.directory().join("objects/sources"))?.count(),
+        db.query_row("SELECT count(*) FROM payloads", [], |row| row
+            .get::<_, u32>(0))?,
         1
     );
+    assert!(!store.directory().join("objects/sources").exists());
     Ok(())
 }
 
@@ -56,17 +62,22 @@ fn metadata_reads_do_not_load_source_objects_and_detect_corrupt_metadata_on_ever
     let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
     kernel.index()?;
     let store = FileStore::new(data.path().join("collections-1.2/default"));
-    let read = read_current(&store)?;
-    let artifact = read.artifact("note.txt")?.unwrap();
-    drop(read);
     let before = kernel.file_info("note.txt")?;
-    fs::write(
-        store
-            .directory()
-            .join("objects/artifacts")
-            .join(&artifact.retained.unwrap().object),
-        b"invalid derived fixture",
+    assert_eq!(
+        kernel.read_file("note.txt", 1, 1, 8192)?.hits[0].text,
+        "original indexed evidence\n"
+    );
+    let db = rusqlite::Connection::open_with_flags(
+        store.directory().join("index.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
     )?;
+    assert_eq!(
+        db.execute(
+            "UPDATE payloads SET body=x'00' WHERE digest=(SELECT payload FROM files WHERE path=?1)",
+            ["note.txt"],
+        )?,
+        1
+    );
     assert_eq!(
         kernel.file_info("note.txt")?.content_hash,
         before.content_hash
@@ -74,12 +85,13 @@ fn metadata_reads_do_not_load_source_objects_and_detect_corrupt_metadata_on_ever
     assert!(kernel.read_file("note.txt", 1, 1, 8192).is_err());
     let reopened = Kernel::open(root.path(), Some(data.path().into()))?;
     assert_eq!(reopened.file_info("note.txt")?.indexed_lines, 1);
-    let metadata = fs::read_dir(store.directory().join("current-metadata"))?
-        .next()
-        .unwrap()?
-        .path();
-    let bytes = fs::read(&metadata)?;
-    fs::write(metadata, vec![b'x'; bytes.len()])?;
+    assert_eq!(
+        db.execute(
+            "UPDATE files SET metadata=x'00' WHERE path=?1",
+            ["note.txt"]
+        )?,
+        1
+    );
     assert!(kernel.file_info("note.txt").is_err());
     assert!(reopened.file_info("note.txt").is_err());
     Ok(())

@@ -1,0 +1,346 @@
+{
+  "accepted": [
+    {
+      "name": "start",
+      "reply": {
+        "id": "01010101010101010101010101010101",
+        "outcome": {
+          "child": {
+            "adapter_id": "copilot",
+            "child_id": "02020202020202020202020202020202",
+            "child_request_id": "03030303030303030303030303030303",
+            "parent_click_id": "04040404040404040404040404040404",
+            "parent_process_owner_id": "05050505050505050505050505050505",
+            "phase": "streaming",
+            "process_owner_id": "06060606060606060606060606060606",
+            "stop_status": "running",
+            "terminal_kind": null,
+            "uncertain_reason": null,
+            "vendor_session_id": null,
+            "vendor_turn_id": null
+          },
+          "status": "child"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "start": {
+            "adapter_id": "copilot",
+            "child_request_id": "03030303030303030303030303030303",
+            "prompt": "Read the shared fixture"
+          }
+        }
+      }
+    },
+    {
+      "name": "send",
+      "reply": {
+        "id": "01010101010101010101010101010101",
+        "outcome": {
+          "child": {
+            "adapter_id": "copilot",
+            "child_id": "02020202020202020202020202020202",
+            "child_request_id": "03030303030303030303030303030303",
+            "parent_click_id": "04040404040404040404040404040404",
+            "parent_process_owner_id": "05050505050505050505050505050505",
+            "phase": "streaming",
+            "process_owner_id": "06060606060606060606060606060606",
+            "stop_status": "running",
+            "terminal_kind": null,
+            "uncertain_reason": null,
+            "vendor_session_id": null,
+            "vendor_turn_id": null
+          },
+          "status": "child"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "send": {
+            "child_id": "02020202020202020202020202020202",
+            "message": "next\r\nline",
+            "message_id": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+          }
+        }
+      }
+    },
+    {
+      "name": "read_gap",
+      "reply": {
+        "id": "01010101010101010101010101010101",
+        "outcome": {
+          "child": {
+            "adapter_id": "copilot",
+            "child_id": "02020202020202020202020202020202",
+            "child_request_id": "03030303030303030303030303030303",
+            "parent_click_id": "04040404040404040404040404040404",
+            "parent_process_owner_id": "05050505050505050505050505050505",
+            "phase": "streaming",
+            "process_owner_id": "06060606060606060606060606060606",
+            "stop_status": "running",
+            "terminal_kind": null,
+            "uncertain_reason": null,
+            "vendor_session_id": null,
+            "vendor_turn_id": null
+          },
+          "events": [
+            {
+              "cursor": {
+                "child_id": "02020202020202020202020202020202",
+                "click_id": "04040404040404040404040404040404",
+                "conversation_id": "08080808080808080808080808080808",
+                "owner_id": "07070707070707070707070707070707",
+                "parent_process_owner_id": "05050505050505050505050505050505",
+                "sequence": 2
+              },
+              "kind": "output",
+              "text": "fixture output"
+            }
+          ],
+          "gap": true,
+          "next_cursor": {
+            "child_id": "02020202020202020202020202020202",
+            "click_id": "04040404040404040404040404040404",
+            "conversation_id": "08080808080808080808080808080808",
+            "owner_id": "07070707070707070707070707070707",
+            "parent_process_owner_id": "05050505050505050505050505050505",
+            "sequence": 2
+          },
+          "status": "child_read"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "read": {
+            "child_id": "02020202020202020202020202020202"
+          }
+        }
+      }
+    },
+    {
+      "name": "wait_expired",
+      "reply": {
+        "id": "01010101010101010101010101010101",
+        "outcome": {
+          "child": {
+            "adapter_id": "copilot",
+            "child_id": "02020202020202020202020202020202",
+            "child_request_id": "03030303030303030303030303030303",
+            "parent_click_id": "04040404040404040404040404040404",
+            "parent_process_owner_id": "05050505050505050505050505050505",
+            "phase": "streaming",
+            "process_owner_id": "06060606060606060606060606060606",
+            "stop_status": "running",
+            "terminal_kind": null,
+            "uncertain_reason": null,
+            "vendor_session_id": null,
+            "vendor_turn_id": null
+          },
+          "events": [],
+          "gap": false,
+          "next_cursor": null,
+          "status": "child_read"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "wait": {
+            "child_id": "02020202020202020202020202020202",
+            "cursor": {
+              "child_id": "02020202020202020202020202020202",
+              "click_id": "04040404040404040404040404040404",
+              "conversation_id": "08080808080808080808080808080808",
+              "owner_id": "07070707070707070707070707070707",
+              "parent_process_owner_id": "05050505050505050505050505050505",
+              "sequence": 2
+            },
+            "deadline_ms": 1000
+          }
+        }
+      }
+    },
+    {
+      "name": "stop",
+      "reply": {
+        "id": "01010101010101010101010101010101",
+        "outcome": {
+          "child": {
+            "adapter_id": "copilot",
+            "child_id": "02020202020202020202020202020202",
+            "child_request_id": "03030303030303030303030303030303",
+            "parent_click_id": "04040404040404040404040404040404",
+            "parent_process_owner_id": "05050505050505050505050505050505",
+            "phase": "terminal",
+            "process_owner_id": "06060606060606060606060606060606",
+            "stop_status": "stopped",
+            "terminal_kind": "cancelled",
+            "uncertain_reason": null,
+            "vendor_session_id": null,
+            "vendor_turn_id": null
+          },
+          "status": "child"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "stop": {
+            "child_id": "02020202020202020202020202020202"
+          }
+        }
+      }
+    },
+    {
+      "name": "list",
+      "reply": {
+        "id": "01010101010101010101010101010101",
+        "outcome": {
+          "children": [
+            {
+              "adapter_id": "copilot",
+              "child_id": "02020202020202020202020202020202",
+              "child_request_id": "03030303030303030303030303030303",
+              "parent_click_id": "04040404040404040404040404040404",
+              "parent_process_owner_id": "05050505050505050505050505050505",
+              "phase": "terminal",
+              "process_owner_id": "06060606060606060606060606060606",
+              "stop_status": "stopped",
+              "terminal_kind": "cancelled",
+              "uncertain_reason": null,
+              "vendor_session_id": null,
+              "vendor_turn_id": null
+            }
+          ],
+          "status": "children"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "list": {}
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "name": "human_decision",
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "decide_permission": {
+            "child_id": "02020202020202020202020202020202",
+            "choice_id": "allow",
+            "permission_id": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+          }
+        }
+      }
+    },
+    {
+      "name": "caller_limit",
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "list": {
+            "child_limit": 5
+          }
+        }
+      }
+    },
+    {
+      "name": "caller_root",
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "read": {
+            "child_id": "02020202020202020202020202020202",
+            "root": "other"
+          }
+        }
+      }
+    },
+    {
+      "name": "caller_scope",
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "start": {
+            "adapter_id": "copilot",
+            "child_request_id": "03030303030303030303030303030303",
+            "prompt": "test",
+            "read_scope_id": "other"
+          }
+        }
+      }
+    },
+    {
+      "name": "caller_destination",
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "start": {
+            "adapter_id": "copilot",
+            "child_request_id": "03030303030303030303030303030303",
+            "destination": "other",
+            "prompt": "test"
+          }
+        }
+      }
+    },
+    {
+      "name": "caller_budget",
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "start": {
+            "adapter_id": "copilot",
+            "attachment_budget_bytes": 1,
+            "child_request_id": "03030303030303030303030303030303",
+            "prompt": "test"
+          }
+        }
+      }
+    },
+    {
+      "name": "caller_packet",
+      "request": {
+        "id": "01010101010101010101010101010101",
+        "protocol": 1,
+        "request": {
+          "start": {
+            "adapter_id": "copilot",
+            "child_request_id": "03030303030303030303030303030303",
+            "packet": {
+              "attachment_utf8": [
+                1
+              ]
+            },
+            "prompt": "test"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,8 +1,12 @@
 {
   "mcpServers": {
     "airk": {
-      "command": "docker",
-      "args": ["exec", "-i", "airk", "airk", "--root", "/workspaces/project-a", "--data-dir", "/data", "--collection", "project-a", "mcp"]
+      "type": "http",
+      "url": "REPLACE_WITH_CONTAINER_ENDPOINT_URL",
+      "headers": {
+        "X-AIRK-Response-Mode": "terse",
+        "X-AIRK-Scope": "REPLACE_WITH_INDEX_ID"
+      }
     }
   }
 }

@@ -1,0 +1,2072 @@
+
+# cargo-vet config file
+
+[cargo-vet]
+version = "0.10"
+
+[imports.bytecode-alliance]
+url = "https://raw.githubusercontent.com/bytecodealliance/wasmtime/b112f2f24a58492c45cd958c2a8aa986df9e0634/supply-chain/audits.toml"
+
+[imports.google]
+url = "https://raw.githubusercontent.com/google/supply-chain/8cec794c38751495cf7a6c083220c207af1303d6/audits.toml"
+
+[imports.mozilla]
+url = "https://raw.githubusercontent.com/mozilla/supply-chain/4716047f88d72d0685224af330bf21d0c2435b69/audits.toml"
+
+[policy.libsqlite3-sys]
+audit-as-crates-io = true
+notes = "Treat this upstream Git fork as third-party. Its exact existing Git revision is explicitly exempted, not covered by a crates.io audit; new revisions require a genuine delta audit or reviewed exception plus source-policy update."
+
+[policy.rusqlite]
+audit-as-crates-io = true
+notes = "Treat this upstream Git fork as third-party. Its exact existing Git revision is explicitly exempted, not covered by a crates.io audit; new revisions require a genuine delta audit or reviewed exception plus source-policy update."
+
+[[exemptions.adobe-cmap-parser]]
+version = "0.4.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.aes]]
+version = "0.8.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.ahash]]
+version = "0.8.12"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.aho-corasick]]
+version = "1.1.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.allocator-api2]]
+version = "0.2.22"
+criteria = "safe-to-deploy"
+notes = "The numerical kernels allocate aligned tensor storage through its allocator and Vec APIs. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.anstream]]
+version = "1.0.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.anstyle]]
+version = "1.0.14"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.anstyle-parse]]
+version = "1.0.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.anstyle-query]]
+version = "1.1.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.anstyle-wincon]]
+version = "3.0.11"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.anyhow]]
+version = "1.0.104"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.arborium-cobol]]
+version = "2.18.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.arborium-sysroot]]
+version = "2.18.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.asn1-rs]]
+version = "0.7.2"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Owned certificate ASN.1 parsing; src/lib.rs forbids unsafe; BER parser default recursion 50. Parser correctness and arbitrary malformed input are not fully audited. Not a full security audit or current advisory clearance."
+
+[[exemptions.asn1-rs-derive]]
+version = "0.6.0"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Compiler procedural macro for ASN.1 derives; inspected token parsing/emission has no external I/O or process execution. Generated semantics are not formally proved. Not a full security audit or current advisory clearance."
+
+[[exemptions.asn1-rs-impl]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Compiler procedural macro encodes fixed OID/integer token literals; no external I/O/process found. Compile-time input handling is not a complete macro audit. Declares MIT OR Apache-2.0 but packages no standalone license text; retain this provenance qualification. Not a full security audit or current advisory clearance."
+
+[[exemptions.async-trait]]
+version = "0.1.92"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. RMCP async interface procedural macro; token AST to boxed future expansion, no external I/O/process found; generated lifetime/Send behavior not fully audited. Not a full security audit or current advisory clearance."
+
+[[exemptions.atomic-waker]]
+version = "1.1.2"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Hyper wake coordination; atomic state guards unsafe interior-cell access and Send/Sync; callback panic/concurrency behavior not formally proved. Retain LICENSE-THIRD-PARTY. Not a full security audit or current advisory clearance."
+
+[[exemptions.autocfg]]
+version = "1.5.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.base64]]
+version = "0.23.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. PEM/HTTP encoding; default features include simd-unsafe. Inspected AVX2/NEON dispatch and unchecked encoding operations; no autonomous I/O/process. No all-architecture SIMD soundness claim. Not a full security audit or current advisory clearance."
+
+[[exemptions.bit-vec]]
+version = "0.9.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. ASN.1 bit strings; bitmap indexing/allocation source inspected; no autonomous I/O/process found. Resource limits remain caller responsibility. Not a full security audit or current advisory clearance."
+
+[[exemptions.bitflags]]
+version = "2.13.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.block-buffer]]
+version = "0.10.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.block-buffer]]
+version = "0.12.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for SHA-2 block buffering; source review supply-chain/reviews/rmcp-2026-11-09.md. no_std MaybeUninit/raw-pointer buffer paths inspect length/position invariants, sealed nonzero block sizes and panic-reset guards. No build script or I/O found. Not a complete unsafe-code proof."
+
+[[exemptions.block-padding]]
+version = "0.3.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.bstr]]
+version = "1.13.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.bytemuck]]
+version = "1.25.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.bytemuck_derive]]
+version = "1.12.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.bytes]]
+version = "1.12.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.candle-core]]
+version = "0.11.1"
+criteria = "safe-to-deploy"
+notes = "CPU tensor storage, strided access, precision conversion, GEMM dispatch and the shared thread pools run on authenticated weights. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.candle-nn]]
+version = "0.11.1"
+criteria = "safe-to-deploy"
+notes = "VarBuilder, embedding, layer normalization and the dense operators receive CPU FP32 tensors. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.candle-transformers]]
+version = "0.11.1"
+criteria = "safe-to-deploy"
+notes = "The pinned BERT and ModernBERT implementations provide the two model backbones. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.castaway]]
+version = "0.2.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.cbc]]
+version = "0.1.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.cc]]
+version = "1.2.67"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.cff-parser]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.cfg-if]]
+version = "1.0.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.cfg_aliases]]
+version = "0.2.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.chacha20]]
+version = "0.10.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.clap]]
+version = "4.6.7"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.clap_builder]]
+version = "4.6.7"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.clap_derive]]
+version = "4.6.7"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.clap_lex]]
+version = "1.1.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.colorchoice]]
+version = "1.0.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.compact_str]]
+version = "0.9.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.const-oid]]
+version = "0.10.2"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for digest OID metadata; source review supply-chain/reviews/rmcp-2026-11-09.md. no_std BER/DER encoding and validated borrowed OID newtypes; repr(transparent) slice cast inspected. No build script or I/O found. Not an exhaustive parser/unsafe audit."
+
+[[exemptions.cortexkit-tree-sitter-scss]]
+version = "1.0.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.cpufeatures]]
+version = "0.2.17"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.crc32fast]]
+version = "1.5.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.crossbeam-deque]]
+version = "0.8.8"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.crossbeam-epoch]]
+version = "0.9.21"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.crossbeam-utils]]
+version = "0.8.23"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.crunchy]]
+version = "0.2.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.crypto-common]]
+version = "0.1.7"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.crypto-common]]
+version = "0.2.2"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for digest traits; source review supply-chain/reviews/rmcp-2026-11-09.md. no_std, forbids unsafe code, typed block/output traits; optional entropy features not requested by new SHA-2 path. No build script or I/O found in enabled core. Not a full API audit."
+
+[[exemptions.csv]]
+version = "1.4.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.csv-core]]
+version = "0.1.13"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.daachorse]]
+version = "3.0.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.darling]]
+version = "0.20.11"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.darling]]
+version = "0.24.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.darling_core]]
+version = "0.20.11"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.darling_core]]
+version = "0.24.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.darling_macro]]
+version = "0.20.11"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.darling_macro]]
+version = "0.24.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.dary_heap]]
+version = "0.3.9"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.data-encoding]]
+version = "2.11.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Certificate data encoding; unsafe slice chunking/UTF8 views rely on checked bounds/alphabet contracts. No autonomous I/O/process found; no complete soundness proof. Not a full security audit or current advisory clearance."
+
+[[exemptions.dekobon-tree-sitter-groovy]]
+version = "0.3.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.der-parser]]
+version = "10.0.0"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Certificate DER/BER parser; forbids unsafe and default recursion 50. ber/tagged.rs explicitly resets a depth counter and ignores trailing bytes in one generic combinator; not a universal recursion/completeness guarantee. Native owned certificate files are separately bounded. Not a full security audit or current advisory clearance."
+
+[[exemptions.deranged]]
+version = "0.5.9"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Certificate time bounded integer helpers; unsafe unchecked constructors/range assumptions inspected; no autonomous I/O/process found. Range-contract correctness not fully proved. Not a full security audit or current advisory clearance."
+
+[[exemptions.derive_builder]]
+version = "0.20.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.derive_builder_core]]
+version = "0.20.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.derive_builder_macro]]
+version = "0.20.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.digest]]
+version = "0.10.7"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.digest]]
+version = "0.11.3"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for SHA-2 traits; source review supply-chain/reviews/rmcp-2026-11-09.md. no_std, forbids unsafe code, block API and OID metadata wrappers; no build script or runtime I/O found. Not a full trait/cryptographic audit."
+
+[[exemptions.diskann]]
+version = "0.59.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.diskann-utils]]
+version = "0.59.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.diskann-vector]]
+version = "0.59.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.diskann-wide]]
+version = "0.59.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.displaydoc]]
+version = "0.2.7"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.dlmalloc]]
+version = "0.2.14"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.dyn-clone]]
+version = "1.0.20"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.dyn-stack]]
+version = "0.13.2"
+criteria = "safe-to-deploy"
+notes = "GEMM uses aligned scratch allocations and scoped stack views. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.dyn-stack-macros]]
+version = "0.1.3"
+criteria = "safe-to-deploy"
+notes = "The proc macro expands aligned stack requests at compile time. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.ecb]]
+version = "0.1.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.either]]
+version = "1.19.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.enum-as-inner]]
+version = "0.6.1"
+criteria = "safe-to-deploy"
+notes = "Its derive macro emits enum accessor methods for the transformer dependency graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.errno]]
+version = "0.3.14"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.esaxx-rs]]
+version = "0.1.10"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.fancy-regex]]
+version = "0.17.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.fancy-regex]]
+version = "0.19.2"
+criteria = "safe-to-deploy"
+notes = "The transformers library uses its backtracking expression parser. Model text tokenization uses the separately pinned tokenizer. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.fastrand]]
+version = "2.5.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.find-msvc-tools]]
+version = "0.1.14"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.flate2]]
+version = "1.1.10"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.float8]]
+version = "0.7.0"
+criteria = "safe-to-deploy"
+notes = "Candle includes these scalar type conversions even though the shipped checkpoints use binary16. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.form_urlencoded]]
+version = "1.2.3"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Required by the URL advisory fix. Reviewed the form encoder source delta and archive legal files. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.fsevent-sys]]
+version = "4.1.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.futures]]
+version = "0.3.34"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.futures-channel]]
+version = "0.3.34"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.futures-executor]]
+version = "0.3.34"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.futures-io]]
+version = "0.3.34"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.futures-macro]]
+version = "0.3.34"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.futures-sink]]
+version = "0.3.34"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.futures-task]]
+version = "0.3.34"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.futures-util]]
+version = "0.3.34"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.gemm]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "The public dispatcher selects the numerical microkernel for CPU tensor multiplication. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.gemm-c32]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "Complex32 packing and microkernels share the generic GEMM dependency graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.gemm-c64]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "Complex64 packing and microkernels share the generic GEMM dependency graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.gemm-common]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "Its pointer arithmetic, packed matrix layout and parallel jobs underpin the CPU kernels. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.gemm-f16]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "Half-precision packing and microkernels are present in the numerical backend. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.gemm-f32]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "Float32 packing and SIMD microkernels execute CPU matrix multiplication. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.gemm-f64]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "Double precision packing and microkernels share the generic GEMM dependency graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.generic-array]]
+version = "0.14.7"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.getrandom]]
+version = "0.2.17"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Ring OS entropy; unsafe OS FFI, Linux /dev/urandom fallback; no downloader/subprocess found. Other target/custom/JS/RDRAND paths are not platform-qualified. Not a full security audit or current advisory clearance."
+
+[[exemptions.getrandom]]
+version = "0.3.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.getrandom]]
+version = "0.4.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.globset]]
+version = "0.4.20"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.half]]
+version = "2.7.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.hashbrown]]
+version = "0.16.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.hashlink]]
+version = "0.12.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.hermit-abi]]
+version = "0.5.3"
+criteria = "safe-to-deploy"
+notes = "Target-gated Hermit bindings enter the unfiltered CPU discovery graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.http]]
+version = "1.5.0"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Canonical HTTP types; unsafe header-map/byte representations. HeaderValue sensitivity is opt-in, not default credential redaction. Packaged VCS dirty flag retained. Not a full security audit or current advisory clearance."
+
+[[exemptions.http-body]]
+version = "1.1.0"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. HTTP streaming trait; unsafe pin projections; size hints are not enforced budgets. Packaged VCS dirty flag retained. Not a full security audit or current advisory clearance."
+
+[[exemptions.http-body-util]]
+version = "0.1.5"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Bounded HTTP body adapters; Limited checks frame bytes, plain collect accumulates without its own cap. Unsafe pin projection inspected; callers must retain explicit limits. Not a full security audit or current advisory clearance."
+
+[[exemptions.httparse]]
+version = "1.10.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. HTTP/1 parser with unsafe cursors/SIMD; build script runs configured RUSTC --version and emits cfgs, no download. No complete parser/request-smuggling/all-target soundness audit. Not a full security audit or current advisory clearance."
+
+[[exemptions.httpdate]]
+version = "1.0.3"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Hyper date formatting/parsing; forbids unsafe, no autonomous I/O/process found. Not a general calendar validation audit. Not a full security audit or current advisory clearance."
+
+[[exemptions.hybrid-array]]
+version = "0.4.15"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for digest arrays; source review supply-chain/reviews/rmcp-2026-11-09.md. repr(transparent) typed arrays, unsafe slice/layout casts and MaybeUninit construction with initialized-prefix drop guard inspected. No build script or I/O found. Not a full unsafe/panic-safety audit."
+
+[[exemptions.hyper]]
+version = "1.12.0"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Native HTTP/1 transport; caller-provided I/O/executor. Unsafe read buffers/upgrades/wakers; caller TLS/auth/budgets/deadlines retained. Optional HTTP2/C FFI not qualified. Not a full security audit or current advisory clearance."
+
+[[exemptions.hyper-util]]
+version = "0.1.21"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Tokio I/O adapter with unsafe ReadBuf projection. Optional legacy DNS/socket/proxy-environment paths exist; direct declaration selects tokio. Unified feature graph not executed. Not a full security audit or current advisory clearance."
+
+[[exemptions.icu_collections]]
+version = "2.3.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.icu_locale_core]]
+version = "2.3.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.icu_normalizer]]
+version = "2.3.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.icu_normalizer_data]]
+version = "2.3.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.icu_properties]]
+version = "2.3.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.icu_properties_data]]
+version = "2.3.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.icu_provider]]
+version = "2.3.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.ident_case]]
+version = "1.0.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.idna]]
+version = "1.1.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.idna_adapter]]
+version = "1.2.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.ignore]]
+version = "0.4.33"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.indexmap]]
+version = "2.14.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.inotify]]
+version = "0.11.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.inotify-sys]]
+version = "0.1.8"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.inout]]
+version = "0.1.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.is_terminal_polyfill]]
+version = "1.70.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.itertools]]
+version = "0.14.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.itoa]]
+version = "1.0.18"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.jiff]]
+version = "1.1.1"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. RMCP enables std for timestamp formatting with default timezone features disabled. Reviewed the selected features and archive notices. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.jiff-core]]
+version = "1.1.1"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Timestamp implementation backing Jiff. Reviewed the dependency boundary and archive notices. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.jiff-static]]
+version = "1.1.1"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Locked through Jiff cfg(any()). Static timezone macros are outside the enabled feature graph. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.js-sys]]
+version = "0.3.106"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.kqueue]]
+version = "1.2.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.kqueue-sys]]
+version = "1.1.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.lazy_static]]
+version = "1.5.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Parser shared initialization; Once/MaybeUninit unsafe publication inspected, no autonomous I/O/process found. User initializer behavior is outside this crate's guarantee. Not a full security audit or current advisory clearance."
+
+[[exemptions.libc]]
+version = "0.2.190"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.libloading]]
+version = "0.8.9"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.libm]]
+version = "0.2.16"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.libsqlite3-sys]]
+version = "0.38.1@git:2a71e35d94b2a02f7dd4a0c4cfd59c339370e747"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.linux-raw-sys]]
+version = "0.12.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.litemap]]
+version = "0.8.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.lock_api]]
+version = "0.4.14"
+criteria = "safe-to-deploy"
+notes = "Its raw lock abstraction underlies the parking lot synchronization used in CPU work. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.log]]
+version = "0.4.34"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.lopdf]]
+version = "0.42.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.lz4_flex]]
+version = "0.13.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.md-5]]
+version = "0.10.6"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.memchr]]
+version = "2.8.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.memmap2]]
+version = "0.9.12"
+criteria = "safe-to-deploy"
+notes = "Candle exposes file mmap APIs through this crate. AIRK loads the embedded byte slices directly. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.minimal-lexical]]
+version = "0.2.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.miniz_oxide]]
+version = "0.9.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.mio]]
+version = "1.2.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.monostate]]
+version = "0.1.18"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.monostate-impl]]
+version = "0.1.18"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.nix]]
+version = "0.31.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.nom]]
+version = "8.0.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.notify]]
+version = "8.2.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.notify-types]]
+version = "2.1.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.num-bigint]]
+version = "0.4.8"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. ASN.1 arbitrary precision integers; unsafe ASCII/UTF8 conversion and CPU arithmetic intrinsics inspected. Not constant-time crypto assurance; caller allocation limits remain required. Not a full security audit or current advisory clearance."
+
+[[exemptions.num-complex]]
+version = "0.4.6"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.num-conv]]
+version = "0.2.2"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Time integer conversions; pure arithmetic/traits, no external I/O/process or unsafe found in inspected source. No exhaustive arithmetic proof. Not a full security audit or current advisory clearance."
+
+[[exemptions.num_cpus]]
+version = "1.17.0"
+criteria = "safe-to-deploy"
+notes = "Target-specific CPU discovery supplies parallelism information to the numerical graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.oid-registry]]
+version = "0.8.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Certificate OID names; build script reads packaged assets/oid_db.txt and writes OUT_DIR/oid_db.rs. No subprocess/download; fixed verified archive DB is a compiler input. Runtime forbids unsafe. Not a full security audit or current advisory clearance."
+
+[[exemptions.once_cell]]
+version = "1.21.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.once_cell_polyfill]]
+version = "1.70.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.parking_lot]]
+version = "0.12.5"
+criteria = "safe-to-deploy"
+notes = "Mutexes and condition variables provide synchronization for the shared numerical backend. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.parking_lot_core]]
+version = "0.9.12"
+criteria = "safe-to-deploy"
+notes = "Its platform wait and wake operations support the locks. Its build script inspects target sanitizer configuration. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.paste]]
+version = "1.0.15"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.pdf-extract]]
+version = "0.12.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.pem]]
+version = "4.0.0"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Owned CA PEM armor; pure parse/encode, no unsafe/external I/O/process found in inspected source. Decoding is not certificate trust validation. Not a full security audit or current advisory clearance."
+
+[[exemptions.pin-project-lite]]
+version = "0.2.19"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Unyanked replacement for the Tokio and Hyper macro dependency. Reviewed the macro and its archive build surface. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.pom]]
+version = "1.1.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.portable-atomic]]
+version = "1.15.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.portable-atomic-util]]
+version = "0.2.8"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.postscript]]
+version = "0.14.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.potential_utf]]
+version = "0.1.6"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.powerfmt]]
+version = "0.2.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Time formatting; unsafe MaybeUninit buffers rely on initialized width/precision contracts. No autonomous I/O/process found; full soundness not proved. Not a full security audit or current advisory clearance."
+
+[[exemptions.ppv-lite86]]
+version = "0.2.21"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.proc-macro2]]
+version = "1.0.107"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.protobuf]]
+version = "3.7.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.protobuf-support]]
+version = "3.7.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.pulldown-cmark]]
+version = "0.10.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.pulp]]
+version = "0.22.3"
+criteria = "safe-to-deploy"
+notes = "CPU feature dispatch and SIMD intrinsics select machine-specific instructions. Its build script emits target-specific masked memory operations. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.pulp-wasm-simd-flag]]
+version = "0.1.1"
+criteria = "safe-to-deploy"
+notes = "The wasm target helper supplies SIMD feature detection to pulp. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.quick-xml]]
+version = "0.41.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.r-efi]]
+version = "5.3.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.r-efi]]
+version = "6.0.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.rand]]
+version = "0.9.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.rand]]
+version = "0.10.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.rand_chacha]]
+version = "0.9.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.rand_core]]
+version = "0.9.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.rand_core]]
+version = "0.10.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.rand_distr]]
+version = "0.5.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.rangemap]]
+version = "1.8.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.raw-cpuid]]
+version = "11.6.0"
+criteria = "safe-to-deploy"
+notes = "The x86 feature probe selects supported kernel instruction sets. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.rayon]]
+version = "1.12.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.rayon-cond]]
+version = "0.4.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.rayon-core]]
+version = "1.13.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.rcgen]]
+version = "0.14.10"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Owner-private CA/leaf issuance using ring SystemRandom; forbids unsafe, no build script. Issuer CA parser assumes rather than validates CA. Private key DER clones are not automatically zeroized; optional zeroize omitted by AIRK. Not a full security audit or current advisory clearance."
+
+[[exemptions.reborrow]]
+version = "0.5.5"
+criteria = "safe-to-deploy"
+notes = "Its short-lived reborrow traits serve kernel buffer and SIMD reference abstractions. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.redox_syscall]]
+version = "0.5.18"
+criteria = "safe-to-deploy"
+notes = "Target-gated Redox syscall definitions enter the unfiltered synchronization graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.ref-cast]]
+version = "1.0.26"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.ref-cast-impl]]
+version = "1.0.26"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.regex]]
+version = "1.13.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.regex-automata]]
+version = "0.4.18"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.regex-syntax]]
+version = "0.8.11"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.ring]]
+version = "0.17.14"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. TLS cryptography and OS entropy via Rust/C/ASM FFI and CPU dispatch. Build script executes compiler/assembler, can consume shipped pregenerated objects, optional regeneration Perl/NASM; no download found. Packaged dirty VCS metadata and nested Apache/ISC notices retained; no crypto/prebuilt reproducibility audit. Not a full security audit or current advisory clearance."
+
+[[exemptions.rmcp]]
+version = "3.12.1"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Makes Chrono optional. Reviewed selected features, HTTP changes, clock formatting and the registry build guard. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.rmcp-macros]]
+version = "3.12.1"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Matching SDK macro release. Reviewed tool and prompt code generation changes. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.rsqlite-vfs]]
+version = "0.1.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.rusqlite]]
+version = "0.40.1@git:2a71e35d94b2a02f7dd4a0c4cfd59c339370e747"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.rusticata-macros]]
+version = "4.1.0"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. ASN.1 parser combinator macros; inspected source has no unsafe/autonomous I/O/process. Composed parser completeness/resource bounds remain caller responsibilities. Not a full security audit or current advisory clearance."
+
+[[exemptions.rustix]]
+version = "1.1.6"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for the RUSTSEC-2026-0486 security update; source review supply-chain/reviews/rustix-1.1.6-2026-11-11.md. The 1.1.5 to 1.1.6 diff fixes zero-length xattr buffer initialization, clamps control-message lengths and zero-initializes padding; build.rs unchanged; no new dependency. Not a full unsafe-code audit or publisher authentication."
+
+[[exemptions.rustls]]
+version = "0.23.46"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for rustls 0.23.46 native HTTPS; exact registry archive identity and complete 0.23.45-to-0.23.46 packaged source delta reviewed 2026-11-07. Patches RUSTSEC-2026-0346/0347/0348/0349; preserve normal CA/hostname validation, declared ring/std/tls12 bounds, no session-secret logging, caller deadlines and I/O budgets. Buildscript, dependency/feature declarations and license texts unchanged. TLS sequence/key updates, fatal-error propagation, session-cache eviction, ECH/HPKE and protocol validation also changed. Targeted technical review and exact-version exception, not a full safe-to-deploy audit, current scanner clearance, cryptographic proof or platform qualification. See supply-chain/reviews/rustls-0.23.46-2026-11-07.md."
+
+[[exemptions.rustls-pki-types]]
+version = "1.15.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. TLS key/certificate/name containers; explicit caller PEM file APIs and fixed-layout unsafe IPv6 conversion. Zeroization is API-specific, not all copies. No independent trust validation in types. Not a full security audit or current advisory clearance."
+
+[[exemptions.rustls-webpki]]
+version = "0.103.16"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. TLS chain and identity validation with explicit work budgets; no unsafe/autonomous I/O/process found in inspected source. Chain and name validation are separate caller obligations; no complete cryptographic/parser audit. Not a full security audit or current advisory clearance."
+
+[[exemptions.rustversion]]
+version = "1.0.23"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.ryu]]
+version = "1.0.23"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.safetensors]]
+version = "0.8.0"
+criteria = "safe-to-deploy"
+notes = "The bounds-checked tensor index reader operates on the authenticated embedded envelope. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.same-file]]
+version = "1.0.6"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.schemars]]
+version = "1.2.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.schemars_derive]]
+version = "1.2.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.scip]]
+version = "0.10.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.scopeguard]]
+version = "1.2.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.seq-macro]]
+version = "0.3.6"
+criteria = "safe-to-deploy"
+notes = "Its proc macro expands compile-time numeric repetitions used by the numerical backend. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.serde]]
+version = "1.0.230"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Unyanked replacement. Reviewed the shared Serde versions, feature boundary and build output. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.serde_core]]
+version = "1.0.230"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Unyanked replacement. Reviewed shared core, private module generation and resolved dependency constraints. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.serde_derive]]
+version = "1.0.230"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Unyanked replacement. Reviewed source changes in the serialization and deserialization macros. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.serde_derive_internals]]
+version = "0.30.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.serde_json]]
+version = "1.0.157"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. Reviewed parser and raw-value changes. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.serde_plain]]
+version = "1.0.2"
+criteria = "safe-to-deploy"
+notes = "Plain-text serde scalar conversions enter Candle configuration parsing. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.serde_spanned]]
+version = "1.1.3"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version exception from targeted source inspection on 2026-11-07; see supply-chain/reviews/toml-config-2026-11-07.json. Serde span/value adapter; src/lib.rs forbids unsafe. Span ranges are metadata and do not prove original source ownership. No build script or procedural macro; serde wire correctness was inspected narrowly, not exhaustively audited. Not a full safe-to-deploy audit, human certification, publisher trust or fresh advisory clearance."
+
+[[exemptions.sha2]]
+version = "0.10.9"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.sha2]]
+version = "0.11.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for SDK skill manifest SHA-256 support; source review supply-chain/reviews/rmcp-2026-11-09.md. no_std digest implementation with checked CPU-feature dispatch and unsafe hardware intrinsics/raw block operations; software fallback retained. No build script or network/process access found. No cryptographic correctness, constant-time or full unsafe audit."
+
+[[exemptions.signal-hook-registry]]
+version = "1.4.8"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.simd-adler32]]
+version = "0.3.10"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.slab]]
+version = "0.4.12"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.smallvec]]
+version = "1.16.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.socket2]]
+version = "0.6.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.spm_precompiled]]
+version = "0.1.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.sqlite-wasm-rs]]
+version = "0.5.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.sse-stream]]
+version = "0.2.6"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. RMCP SSE parser; unfinished lines/event data grow without intrinsic byte bound; optional tracing logs invalid content. Exception conditional on caller byte/event/deadline limits and logging policy. Not a full security audit or current advisory clearance."
+
+[[exemptions.stable_deref_trait]]
+version = "1.2.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.streaming-iterator]]
+version = "0.1.9"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.stringprep]]
+version = "0.1.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.subtle]]
+version = "2.6.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Constant-time selection helpers use unsafe volatile optimization barrier; no external I/O/process. Best-effort compiler barrier, not universal constant-time proof. Not a full security audit or current advisory clearance."
+
+[[exemptions.syn]]
+version = "2.0.119"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.syn]]
+version = "3.0.6"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.synstructure]]
+version = "0.13.2"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. ASN.1 derive token AST helper; no external I/O/process or unsafe found in inspected source. Generated-code behavior not fully audited. Not a full security audit or current advisory clearance."
+
+[[exemptions.synstructure]]
+version = "0.14.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.sysctl]]
+version = "0.6.0"
+criteria = "safe-to-deploy"
+notes = "The BSD and Apple CPU discovery path calls the system sysctl interface. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.tempfile]]
+version = "3.27.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.thiserror]]
+version = "1.0.69"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.thiserror]]
+version = "2.0.21"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.thiserror-impl]]
+version = "1.0.69"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.thiserror-impl]]
+version = "2.0.21"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.time]]
+version = "0.3.55"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. CA certificate validity intervals; private unsafe validated date/range operations. Optional local-offset has OS FFI; declared default std/macros are not full resolved feature proof. No autonomous process/download found. Not a full security audit or current advisory clearance."
+
+[[exemptions.time-core]]
+version = "0.1.9"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Shared time/calendar constants and arithmetic; no unsafe/external I/O/process found in inspected source. No exhaustive calendar arithmetic proof. Not a full security audit or current advisory clearance."
+
+[[exemptions.time-macros]]
+version = "0.2.32"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Compiler-executed date/time literal macros; unsafe UTF8/slice and emitted unchecked validated constructors. No external I/O/process found; no full generated-code soundness proof. Not a full security audit or current advisory clearance."
+
+[[exemptions.tinystr]]
+version = "0.8.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tokenizers]]
+version = "0.23.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tokio]]
+version = "1.53.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tokio-macros]]
+version = "2.7.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tokio-rustls]]
+version = "0.26.6"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Async TLS over caller-provided I/O, no autonomous dial/resolve; no unsafe/build script found. Caller owns deadlines, authorization, CA validation and cancellation. Not a full security audit or current advisory clearance."
+
+[[exemptions.tokio-stream]]
+version = "0.1.19"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tokio-util]]
+version = "0.7.19"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.toml]]
+version = "1.1.6+spec-1.1.0"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version exception from targeted source inspection on 2026-11-07; see supply-chain/reviews/toml-config-2026-11-07.json. Bounded original Codex TOML decoding for native legacy-origin inspection. src/lib.rs forbids unsafe; configured std/serde/parse without unbounded/debug/display. Parser recursion guard is 80 and dotted-key path depth is checked; lexer/events allocate proportionally to input and may amplify the existing 1 MiB caller bound. Not a complete adversarial complexity or parser-correctness audit. Not a full safe-to-deploy audit, human certification, publisher trust or fresh advisory clearance."
+
+[[exemptions.toml_datetime]]
+version = "1.1.3+spec-1.1.0"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version exception from targeted source inspection on 2026-11-07; see supply-chain/reviews/toml-config-2026-11-07.json. TOML date/time scalar and serde adapter; src/lib.rs forbids unsafe. Numeric parsing and field-range validation inspected; no clock/network/filesystem/process access. Date/time semantic completeness is not certified. Not a full safe-to-deploy audit, human certification, publisher trust or fresh advisory clearance."
+
+[[exemptions.toml_parser]]
+version = "1.1.5+spec-1.1.0"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version exception from targeted source inspection on 2026-11-07; see supply-chain/reviews/toml-config-2026-11-07.json. Lexer/events/UTF-8 scalar decoder. Unchecked slicing is gated behind explicit unsafe feature, not requested by AIRK toml dependency. Checked source.get/split_at paths, lexer progress/capacity arithmetic and RecursionGuard handoff inspected. No full malformed-input or all-feature memory-safety proof. Not a full safe-to-deploy audit, human certification, publisher trust or fresh advisory clearance."
+
+[[exemptions.toml_writer]]
+version = "1.2.0+spec-1.1.0"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version exception from targeted source inspection on 2026-11-07; see supply-chain/reviews/toml-config-2026-11-07.json. Locked optional TOML formatting/escaping dependency; display is not requested by direct AIRK dependency. src/lib.rs forbids unsafe; output fmt::Write escapes special/control characters and is caller-owned, not filesystem output. No full formatting round-trip or downstream feature-unification certification. Not a full safe-to-deploy audit, human certification, publisher trust or fresh advisory clearance."
+
+[[exemptions.tower-service]]
+version = "0.3.3"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Readiness/call trait, forbids unsafe; implementers must release admission reservations on cancellation. No independent scheduler/admission guarantee. Not a full security audit or current advisory clearance."
+
+[[exemptions.tracing]]
+version = "0.1.44"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tracing-attributes]]
+version = "0.1.31"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter]]
+version = "0.25.10"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-asm]]
+version = "0.24.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-bash]]
+version = "0.25.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-c]]
+version = "0.24.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-c-sharp]]
+version = "0.23.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-clojure]]
+version = "0.1.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-cmake]]
+version = "0.7.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-cpp]]
+version = "0.23.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-css]]
+version = "0.25.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-cuda]]
+version = "0.21.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-dart]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-dockerfile-updated]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-elixir]]
+version = "0.3.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-erlang]]
+version = "0.21.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-fortran]]
+version = "0.6.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-fsharp]]
+version = "0.3.12"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-glsl]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-go]]
+version = "0.25.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-graphql]]
+version = "0.1.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-haskell]]
+version = "0.24.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-hcl]]
+version = "1.1.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-html]]
+version = "0.23.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-java]]
+version = "0.23.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-javascript]]
+version = "0.25.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-json]]
+version = "0.24.8"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-julia]]
+version = "0.23.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-kotlin-ng]]
+version = "1.1.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-language]]
+version = "0.1.9"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-lua]]
+version = "0.5.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-make]]
+version = "1.1.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-nix]]
+version = "0.3.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-objc]]
+version = "3.0.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-ocaml]]
+version = "0.26.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-pascal]]
+version = "0.10.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-php]]
+version = "0.25.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-powershell]]
+version = "0.26.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-proto]]
+version = "0.4.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-python]]
+version = "0.25.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-r]]
+version = "1.3.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-razor]]
+version = "0.1.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-ruby]]
+version = "0.23.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-rust]]
+version = "0.24.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-scala]]
+version = "0.25.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-sequel]]
+version = "0.3.11"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-sfapex]]
+version = "2.4.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-solidity]]
+version = "1.2.13"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-swift]]
+version = "0.7.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-toml-ng]]
+version = "0.7.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-typescript]]
+version = "0.23.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-verilog]]
+version = "1.0.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-vhdl]]
+version = "1.4.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-wgsl-bevy]]
+version = "0.1.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-yaml]]
+version = "0.7.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.tree-sitter-zig]]
+version = "1.1.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.try-lock]]
+version = "0.2.5"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. CONDITIONAL: deprecated safe try_lock_order is documented unsound for weak ordering. Inspected want callers use checked try_lock_explicit SeqCst only; no deprecated callers found in AIRK/Hyper/want. Do not certify crate-wide soundness; reject future unchecked/weak-order usage. Not a full security audit or current advisory clearance."
+
+[[exemptions.ts-parser-perl]]
+version = "2.0.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.ttf-parser]]
+version = "0.25.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.type1-encoding-parser]]
+version = "0.1.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.typed-path]]
+version = "0.13.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.typenum]]
+version = "1.20.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.unicase]]
+version = "2.10.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.unicode-general-category]]
+version = "1.1.0"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. RMCP validates skill names with this generated category table. Reviewed the local table generator and its archive license. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.unicode-ident]]
+version = "1.0.26"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.unicode-normalization-alignments]]
+version = "0.1.12"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.unicode-properties]]
+version = "0.1.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.unicode_categories]]
+version = "0.1.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.untrusted]]
+version = "0.9.0"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Checked bounded input reader/read_all rejects trailing input; no unsafe/build script/autonomous I/O/process found. Does not validate higher-level certificate semantics. Not a full security audit or current advisory clearance."
+
+[[exemptions.url]]
+version = "2.5.9"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Fixes RUSTSEC-2026-0592. Reviewed the blob-origin termination change and the form encoder dependency. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.uuid]]
+version = "1.26.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.version_check]]
+version = "0.9.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.walkdir]]
+version = "2.5.0"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.want]]
+version = "0.3.2"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Hyper readiness uses checked try_lock_explicit SeqCst at both inspected calls, atomic state and caller wakers; no unsafe/external I/O found. Conditional on try-lock checked usage; no concurrency proof. Not a full security audit or current advisory clearance."
+
+[[exemptions.wasi]]
+version = "0.11.1+wasi-snapshot-preview1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.wasm-bindgen]]
+version = "0.2.129"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.wasm-bindgen-macro]]
+version = "0.2.129"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.wasm-bindgen-macro-support]]
+version = "0.2.129"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.wasm-bindgen-shared]]
+version = "0.2.129"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.webpki-roots]]
+version = "1.0.9"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for webpki-roots 1.0.9; exact crates.io archive checksum and all twelve packaged files authenticated, all 121 embedded certificate fingerprints and compiled subject/SPKI literals checked, static no_std trust-anchor source and sole AIRK rustls download consumer reviewed 2026-11-15. Scope: approved HTTPS model-asset downloads retain normal hostname/chain validation plus compiled SHA/length and deadlines. Not a full safe-to-deploy audit, independent CA policy/revocation review, current advisory clearance or runtime/platform qualification. Imported Mozilla trusted.publisher entries are suggestion-only in cargo-vet 0.10.3; no imported audit coverage or local publisher trust is claimed. See supply-chain/reviews/webpki-roots-1.0.9-2026-11-15.md."
+
+[[exemptions.weezl]]
+version = "0.1.12"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.winapi-util]]
+version = "0.1.11"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.windows-link]]
+version = "0.2.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.windows-sys]]
+version = "0.52.0"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Getrandom Windows OS bindings: generated unsafe extern declarations/macros; platform ABI/handle lifetime is caller responsibility. No build script. No cross-target execution qualification. Not a full security audit or current advisory clearance."
+
+[[exemptions.windows-sys]]
+version = "0.60.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.windows-sys]]
+version = "0.61.2"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.windows-targets]]
+version = "0.52.6"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Architecture-specific Windows linking macros select OS import libraries/raw-dylib. No downloader/process/build script. Imported ABI correctness and other targets not runtime-qualified. Not a full security audit or current advisory clearance."
+
+[[exemptions.windows-targets]]
+version = "0.53.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.windows_aarch64_gnullvm]]
+version = "0.52.6"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Windows architecture import-library package; build.rs only emits CARGO_MANIFEST_DIR/lib link search. Published binary import libraries are exact registry-checksummed bytes, not independently regenerated or qualified on this architecture. No network/subprocess found. Not a full security audit or current advisory clearance."
+
+[[exemptions.windows_aarch64_gnullvm]]
+version = "0.53.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.windows_aarch64_msvc]]
+version = "0.52.6"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Windows architecture import-library package; build.rs only emits CARGO_MANIFEST_DIR/lib link search. Published binary import libraries are exact registry-checksummed bytes, not independently regenerated or qualified on this architecture. No network/subprocess found. Not a full security audit or current advisory clearance."
+
+[[exemptions.windows_aarch64_msvc]]
+version = "0.53.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.windows_i686_gnu]]
+version = "0.52.6"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Windows architecture import-library package; build.rs only emits CARGO_MANIFEST_DIR/lib link search. Published binary import libraries are exact registry-checksummed bytes, not independently regenerated or qualified on this architecture. No network/subprocess found. Not a full security audit or current advisory clearance."
+
+[[exemptions.windows_i686_gnu]]
+version = "0.53.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.windows_i686_gnullvm]]
+version = "0.52.6"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Windows architecture import-library package; build.rs only emits CARGO_MANIFEST_DIR/lib link search. Published binary import libraries are exact registry-checksummed bytes, not independently regenerated or qualified on this architecture. No network/subprocess found. Not a full security audit or current advisory clearance."
+
+[[exemptions.windows_i686_gnullvm]]
+version = "0.53.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.windows_i686_msvc]]
+version = "0.52.6"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Windows architecture import-library package; build.rs only emits CARGO_MANIFEST_DIR/lib link search. Published binary import libraries are exact registry-checksummed bytes, not independently regenerated or qualified on this architecture. No network/subprocess found. Not a full security audit or current advisory clearance."
+
+[[exemptions.windows_i686_msvc]]
+version = "0.53.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.windows_x86_64_gnu]]
+version = "0.52.6"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Windows architecture import-library package; build.rs only emits CARGO_MANIFEST_DIR/lib link search. Published binary import libraries are exact registry-checksummed bytes, not independently regenerated or qualified on this architecture. No network/subprocess found. Not a full security audit or current advisory clearance."
+
+[[exemptions.windows_x86_64_gnu]]
+version = "0.53.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.windows_x86_64_gnullvm]]
+version = "0.52.6"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Windows architecture import-library package; build.rs only emits CARGO_MANIFEST_DIR/lib link search. Published binary import libraries are exact registry-checksummed bytes, not independently regenerated or qualified on this architecture. No network/subprocess found. Not a full security audit or current advisory clearance."
+
+[[exemptions.windows_x86_64_gnullvm]]
+version = "0.53.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.windows_x86_64_msvc]]
+version = "0.52.6"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Windows architecture import-library package; build.rs only emits CARGO_MANIFEST_DIR/lib link search. Published binary import libraries are exact registry-checksummed bytes, not independently regenerated or qualified on this architecture. No network/subprocess found. Not a full security audit or current advisory clearance."
+
+[[exemptions.windows_x86_64_msvc]]
+version = "0.53.1"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.winnow]]
+version = "1.0.5"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version exception from targeted source inspection on 2026-11-07; see supply-chain/reviews/toml-config-2026-11-07.json. Parser stream support for TOML lexer/events; checked next_slice/peek_slice, token offsets and TokenSlice delegation inspected. Unsafe unchecked stream APIs require bounds/UTF-8 preconditions; those and all parser combinators are not exhaustively audited. Optional debug code reads COLUMNS/prints traces and is not requested. No build script or procedural macro. Not a full safe-to-deploy audit, human certification, publisher trust or fresh advisory clearance."
+
+[[exemptions.writeable]]
+version = "0.6.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.x509-parser]]
+version = "0.18.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Owned CA metadata parsing; forbids unsafe, explicit Read/PEM APIs; parsing is not trust/chain validation. Rustls WebPKI validates peer certificates separately. No complete parser audit. Not a full security audit or current advisory clearance."
+
+[[exemptions.yasna]]
+version = "0.6.0"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. RCGen ASN.1 DER writer/reader; forbids unsafe, no autonomous I/O/process/build script found. Encoding correctness not exhaustively proved. Not a full security audit or current advisory clearance."
+
+[[exemptions.yoke]]
+version = "0.8.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.yoke-derive]]
+version = "0.8.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.zerocopy]]
+version = "0.8.63"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.zerocopy-derive]]
+version = "0.8.63"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.zerofrom]]
+version = "0.1.8"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.zerofrom-derive]]
+version = "0.1.8"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.zeroize]]
+version = "1.9.1"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Volatile writes/compiler barriers and Drop wrapper; unsafe slice operations inspected. Copies/reallocation/explicit unwrapped buffers remain outside blanket erasure guarantee. Not a full security audit or current advisory clearance."
+
+[[exemptions.zerotrie]]
+version = "0.2.5"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.zerovec]]
+version = "0.11.8"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.zerovec-derive]]
+version = "0.11.6"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.zip]]
+version = "9.1.3"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.zlib-rs]]
+version = "0.6.8"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.zmij]]
+version = "1.0.23"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.zopfli]]
+version = "0.8.4"
+criteria = "safe-to-deploy"
+notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."

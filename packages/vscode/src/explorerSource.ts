@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { LiveCheck } from './explorerContracts';
 import { explorerError } from './explorerErrors';
-import { EvidenceFailure } from './explorerEvidence';
+import { EvidenceFailure } from './explorerEvidenceCore';
 
 /** AIRK reports Windows roots in namespaced form (\\?\C:\…); VS Code URIs need the ordinary form. */
 export function displayPath(native: string): string {

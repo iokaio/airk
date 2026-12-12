@@ -1,0 +1,54 @@
+{
+  "cases": [
+    [
+      "missing_credential",
+      401
+    ],
+    [
+      "missing_request_header",
+      400
+    ],
+    [
+      "api_fetch_site_none",
+      403
+    ],
+    [
+      "launch_exchange",
+      303,
+      "/admin/spaces/service/manage/index-library"
+    ],
+    [
+      "valid_bearer",
+      200
+    ],
+    [
+      "valid_cookie",
+      200
+    ],
+    [
+      "wrong_token",
+      401
+    ],
+    [
+      "cross_site",
+      403
+    ],
+    [
+      "bad_origin",
+      403
+    ],
+    [
+      "bad_host",
+      403
+    ],
+    [
+      "reused_launch_proof",
+      401
+    ],
+    [
+      "forged_launch_proof",
+      401
+    ]
+  ],
+  "schema": "airk.i3.access-cases/1"
+}

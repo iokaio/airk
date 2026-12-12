@@ -21,6 +21,24 @@ fn query(path: &str) -> SearchQuery {
     }
 }
 
+fn plain_database(data: &std::path::Path) -> rusqlite::Result<rusqlite::Connection> {
+    rusqlite::Connection::open_with_flags(
+        data.join("collections-1.2/default/index.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+}
+
+fn compressed_payload(database: &rusqlite::Connection) -> Result<(i64, i64, i64)> {
+    let payload: (i64, i64, i64) = database.query_row(
+        "SELECT encoding, raw_bytes, length(body) FROM payloads",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(payload.0, 1, "the fixture must select LZ4");
+    assert!(payload.2 < payload.1, "the stored body must be smaller");
+    Ok(payload)
+}
+
 fn unlinked_tempdir() -> Result<tempfile::TempDir> {
     // Model guards require real ancestors; macOS exposes temporary paths through /var.
     Ok(tempfile::Builder::new().tempdir_in(std::env::temp_dir().canonicalize()?)?)
@@ -67,7 +85,7 @@ fn lean_preserves_declarations_text_and_policy_omissions() -> Result<()> {
 }
 
 #[test]
-fn repack_preserves_evidence_and_is_idempotent_in_both_directions() -> Result<()> {
+fn plain_repack_keeps_compressed_evidence_and_its_publication() -> Result<()> {
     let root = unlinked_tempdir()?;
     let data = unlinked_tempdir()?;
     let source = format!(
@@ -79,30 +97,31 @@ fn repack_preserves_evidence_and_is_idempotent_in_both_directions() -> Result<()
     kernel.configure_vectors(false)?;
     kernel.configure_index_detail(IndexDetail::AgentLean)?;
     kernel.index()?;
-    let before = kernel.search(&query("auth.rs"))?.hits[0].citation.clone();
-    let raw = kernel.compression_status()?;
-    kernel.configure_compression(CompressionMode::Automatic)?;
-    assert_eq!(kernel.repack_current(None, 32)?.changed, 1);
-    let encoded = kernel.compression_status()?;
-    assert!(encoded.compressed_objects > 0);
-    assert!(encoded.unique_encoded_bytes < raw.unique_encoded_bytes);
-    assert_eq!(
-        kernel.search(&query("auth.rs"))?.hits[0]
-            .citation
-            .content_hash,
-        before.content_hash
-    );
-    assert_eq!(kernel.repack_current(None, 32)?.changed, 0);
+    let before = kernel.search(&query("auth.rs"))?;
+    let generation = kernel.status()?.generation;
+    let database = plain_database(data.path())?;
+    let stored = compressed_payload(&database)?;
     drop(kernel);
-    let reopened = Kernel::open(root.path(), Some(data.path().into()))?;
-    assert!(
-        reopened.read_file("auth.rs", 1, 1, 8192)?.hits[0]
-            .text
-            .starts_with("fn authenticate")
-    );
-    reopened.configure_compression(CompressionMode::Off)?;
-    assert_eq!(reopened.repack_current(None, 32)?.changed, 1);
-    assert_eq!(reopened.compression_status()?.compressed_objects, 0);
+
+    for mode in [CompressionMode::Automatic, CompressionMode::Off] {
+        let reopened = Kernel::open(root.path(), Some(data.path().into()))?;
+        reopened.configure_compression(mode)?;
+        for _ in 0..2 {
+            let report = reopened.repack_current(None, 32)?;
+            assert_eq!(
+                (report.examined, report.changed, report.generation),
+                (0, 0, generation)
+            );
+            assert!(report.next_after.is_none());
+            assert_eq!(compressed_payload(&database)?, stored);
+            let after = reopened.search(&query("auth.rs"))?;
+            assert_eq!(after.hits[0].text, before.hits[0].text);
+            assert_eq!(
+                serde_json::to_value(&after.hits[0].citation)?,
+                serde_json::to_value(&before.hits[0].citation)?
+            );
+        }
+    }
     assert_eq!(fs::read_to_string(root.path().join("auth.rs"))?, source);
     Ok(())
 }
@@ -120,13 +139,8 @@ fn compressed_continuity_metadata_survives_reopen_update_and_cleanup() -> Result
     kernel.configure_index_detail(IndexDetail::Balanced)?;
     kernel.configure_compression(CompressionMode::Automatic)?;
     kernel.index()?;
-    let metadata = fs::read_dir(data.path().join("collections-1.2/default/current-metadata"))?
-        .collect::<std::io::Result<Vec<_>>>()?;
-    assert!(
-        metadata.iter().any(|entry| {
-            fs::read(entry.path()).is_ok_and(|bytes| bytes.starts_with(b"AIRKCF01"))
-        })
-    );
+    let database = plain_database(data.path())?;
+    compressed_payload(&database)?;
     drop(kernel);
     let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
     assert_eq!(kernel.index()?.current.unwrap().changed_artifacts, 0);
@@ -141,9 +155,15 @@ fn compressed_continuity_metadata_survives_reopen_update_and_cleanup() -> Result
             .iter()
             .any(|f| f.name == "authenticate_added")
     );
+    compressed_payload(&database)?;
     fs::remove_file(root.path().join("auth.rs"))?;
     assert!(kernel.index()?.maintenance_error.is_none());
     assert_eq!(kernel.status()?.files, 0);
+    assert_eq!(
+        database.query_row("SELECT count(*) FROM payloads", [], |row| row
+            .get::<_, i64>(0))?,
+        0
+    );
     Ok(())
 }
 
@@ -205,22 +225,6 @@ fn paused_update_keeps_prior_paths_until_a_complete_rescan() -> Result<()> {
 }
 
 #[test]
-fn repack_crash_child() -> Result<()> {
-    let Ok(root) = std::env::var("AIRK_REPACK_TEST_ROOT") else {
-        return Ok(());
-    };
-    let data = std::env::var("AIRK_REPACK_TEST_DATA")?;
-    let stage = std::env::var("AIRK_REPACK_TEST_STAGE")?;
-    let kernel = Kernel::open(root, Some(data.into()))?;
-    kernel.repack_current_observed(None, 32, &mut |current| {
-        if format!("{current:?}") == stage {
-            std::process::exit(73)
-        }
-    })?;
-    Ok(())
-}
-
-#[test]
 fn repack_keeps_graph_and_lexical_identity_with_vectors() -> Result<()> {
     use sha2::{Digest, Sha256};
     let root = unlinked_tempdir()?;
@@ -262,36 +266,34 @@ fn repack_keeps_graph_and_lexical_identity_with_vectors() -> Result<()> {
 }
 
 #[test]
-fn repack_recovers_twice_at_each_journal_boundary() -> Result<()> {
-    for stage in ["Prepared", "Applying", "Committed"] {
-        let root = unlinked_tempdir()?;
-        let data = unlinked_tempdir()?;
-        fs::write(
-            root.path().join("auth.rs"),
-            format!(
-                "fn authenticate() {{\n{} }}\n",
-                "// original bounded recovery\n".repeat(500)
-            ),
-        )?;
-        let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
-        kernel.configure_vectors(false)?;
-        kernel.configure_index_detail(IndexDetail::AgentLean)?;
-        kernel.index()?;
-        kernel.configure_compression(CompressionMode::Automatic)?;
-        drop(kernel);
-        let status = std::process::Command::new(std::env::current_exe()?)
-            .args(["--exact", "repack_crash_child", "--nocapture"])
-            .env("AIRK_REPACK_TEST_ROOT", root.path())
-            .env("AIRK_REPACK_TEST_DATA", data.path())
-            .env("AIRK_REPACK_TEST_STAGE", stage)
-            .status()?;
-        assert_eq!(status.code(), Some(73), "{stage}");
-        for _ in 0..2 {
-            let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
-            assert!(!kernel.search(&query("auth.rs"))?.hits.is_empty());
-            kernel.repack_current(None, 32)?;
-            kernel.maintain_current()?;
+fn plain_repack_refuses_invalid_bounds_and_enters_no_legacy_journal_stage() -> Result<()> {
+    let root = unlinked_tempdir()?;
+    let data = unlinked_tempdir()?;
+    fs::write(root.path().join("auth.rs"), "fn authenticate() {}\n")?;
+    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+    kernel.configure_vectors(false)?;
+    kernel.index()?;
+    let original = kernel.status()?.publication;
+    drop(kernel);
+
+    for _ in 0..2 {
+        let reopened = Kernel::open(root.path(), Some(data.path().into()))?;
+        let mut unexpected = |stage| panic!("plain repack entered retired {stage:?} stage");
+        for invalid in [0, 33] {
+            let error = reopened.repack_current_observed(None, invalid, &mut unexpected);
+            assert!(
+                error
+                    .err()
+                    .is_some_and(|error| error.to_string() == "invalid repack bounds")
+            );
         }
+        let report = reopened.repack_current_observed(None, 32, &mut unexpected)?;
+        assert_eq!((report.examined, report.changed), (0, 0));
+        assert_eq!(reopened.status()?.publication, original);
+        assert_eq!(
+            reopened.read_file("auth.rs", 1, 1, 4096)?.hits[0].text,
+            "fn authenticate() {}\n"
+        );
     }
     Ok(())
 }

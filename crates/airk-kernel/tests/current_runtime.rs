@@ -4,7 +4,7 @@ use airk_core::{
     readiness::{DefaultSearchPolicy, DiscoveryState, SemanticState},
 };
 use airk_kernel::Kernel;
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 fn unlinked_tempdir() -> Result<tempfile::TempDir> {
     // Model guards require real ancestors; macOS exposes temporary paths through /var.
@@ -130,6 +130,55 @@ fn shared_embedding_survives_more_than_128_file_occurrences() -> Result<()> {
     Ok(())
 }
 
+/// One publication whose units span several 32-unit embedding batches. Graph
+/// insertion of one batch overlaps inference of the next; a unit text repeated
+/// across a batch boundary must still share the first batch's graph node.
+#[test]
+fn pipelined_semantic_batches_share_aliases_across_batch_boundaries() -> Result<()> {
+    let root = unlinked_tempdir()?;
+    let data = unlinked_tempdir()?;
+    model(&data.path().join("models/local"), 2)?;
+    std::fs::write(
+        root.path().join("long.txt"),
+        "authenticate\n".repeat(24_000),
+    )?;
+    std::fs::write(root.path().join("short.txt"), "login\n")?;
+    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+    let report = kernel.index()?;
+    eprintln!(
+        "units={} nodes={} reused={} batches={} vectors={}",
+        report.vector_units,
+        report.vector_graph_nodes,
+        report.vector_reused_inputs,
+        report.embedding_batches,
+        kernel.status()?.indexed_vectors
+    );
+    assert!(
+        report.vector_units > 64,
+        "fixture must span at least three embedding batches"
+    );
+    assert_eq!(
+        report.vector_graph_nodes + report.vector_reused_inputs,
+        report.vector_units,
+        "every unit is either inserted once or reuses an earlier node"
+    );
+    assert_eq!(
+        u64::try_from(kernel.status()?.indexed_vectors)?,
+        report.vector_graph_nodes
+    );
+    let query = SearchQuery {
+        text: "authenticate".into(),
+        path_prefix: Some("short.txt".into()),
+        limit: 1,
+        max_bytes: 4096,
+    };
+    assert_eq!(
+        kernel.semantic_search(&query)?.hits[0].citation.path,
+        "short.txt"
+    );
+    Ok(())
+}
+
 #[test]
 fn public_runtime_indexes_updates_and_reads_current_evidence() -> Result<()> {
     let directory = unlinked_tempdir()?;
@@ -146,13 +195,13 @@ fn public_runtime_indexes_updates_and_reads_current_evidence() -> Result<()> {
     assert!(
         directory
             .path()
-            .join("state/collections-1.2/default/current.sqlite3")
+            .join("state/collections-1.2/default/index.sqlite3")
             .is_file()
     );
     assert!(
         !directory
             .path()
-            .join("state/collections-1.2/default/index.sqlite3")
+            .join("state/collections-1.2/default/current.sqlite3")
             .exists()
     );
     let query = SearchQuery {
@@ -293,14 +342,28 @@ fn direct_index_reports_one_lexical_write_for_one_semantic_file() -> Result<()> 
     model(&data.path().join("models/local"), 2)?;
     std::fs::write(root.path().join("a.txt"), "authenticate\n")?;
     let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+    let started = std::time::Instant::now();
     let report = kernel.index()?;
+    let elapsed = started.elapsed();
     assert_eq!(report.current.expect("current work").lexical_documents, 1);
-    assert!(report.first_ready_us.is_some());
-    assert!(report.fully_ready_us.is_some());
+    let readiness = report
+        .semantic_readiness
+        .context("index readiness missing")?;
+    assert_eq!(readiness.state, SemanticState::Ready);
+    assert_eq!(
+        (readiness.selected_artifacts, readiness.completed_artifacts),
+        (1, 1)
+    );
     assert_eq!(
         kernel.status()?.semantic_readiness.state,
         SemanticState::Ready
     );
+    let first_ready = report.first_ready_us.context("base timestamp missing")?;
+    let fully_ready = report
+        .fully_ready_us
+        .context("semantic completion timestamp missing")?;
+    assert!(fully_ready >= first_ready);
+    assert!(u128::from(fully_ready) <= elapsed.as_micros());
     Ok(())
 }
 
@@ -522,14 +585,14 @@ fn editor_semantic_batches_resume_after_reopen_and_preserve_scope_and_pause() ->
         assert_eq!(other.status()?.publication, foreign_head);
     }
     let events = progress.lock().expect("progress observer lock");
-    assert_eq!(events.len(), 9);
-    for phases in events.as_chunks::<3>().0 {
-        assert_eq!(phases[0].0, "enrichment_started");
-        assert_eq!(phases[1].0, "enrichment_prepared");
-        assert_eq!(phases[2].0, "enrichment_committed");
-        assert_eq!(phases[0].1, phases[1].1);
-        assert!(phases[2].1 > phases[1].1);
-    }
+    assert_eq!(
+        events.as_slice(),
+        [
+            ("enrichment_committed".to_owned(), Some(32)),
+            ("enrichment_committed".to_owned(), Some(64)),
+            ("enrichment_committed".to_owned(), Some(65)),
+        ]
+    );
     drop(events);
     let reopened = Kernel::open(root.path(), Some(data.path().into()))?;
     assert_eq!(
@@ -595,12 +658,16 @@ fn corrupt_model_blocks_enrichment_without_losing_base_evidence() -> Result<()> 
         .next()
         .expect("model object")?
         .path();
-    std::fs::write(object, b"corrupt fixture")?;
-    assert_eq!(kernel.run_scheduled_enrichment()?.state, "semantic_failed");
     assert_eq!(
         kernel.status()?.semantic_readiness.state,
         SemanticState::Pending
     );
+    std::fs::write(object, b"corrupt fixture")?;
+    assert_eq!(kernel.run_scheduled_enrichment()?.state, "semantic_failed");
+    let readiness = kernel.status()?.semantic_readiness;
+    assert_eq!(readiness.state, SemanticState::Failed);
+    assert_eq!(readiness.completed_artifacts, 0);
+    assert_summary_parity(&kernel)?;
     assert!(
         kernel
             .schedule_status()?
@@ -841,87 +908,20 @@ fn one_file_publication_work_does_not_expand_with_unchanged_corpus() -> Result<(
         );
         assert!(edit.maintenance_error.is_none());
         let directory = data.path().join("collections-1.2/default");
-        assert_eq!(
-            std::fs::read_dir(directory.join("objects/sources"))?.count(),
-            count
-        );
-        assert_eq!(
-            std::fs::read_dir(directory.join("current-metadata"))?.count(),
-            count
-        );
+        let db = rusqlite::Connection::open_with_flags(
+            directory.join("index.sqlite3"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        let rows: (i64, i64) = db.query_row(
+            "SELECT (SELECT count(*) FROM files), (SELECT count(*) FROM payloads)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let expected_rows = i64::try_from(count)?;
+        assert_eq!(rows, (expected_rows, expected_rows));
+        assert!(!directory.join("objects/sources").exists());
         assert_eq!(kernel.maintain_current()?.removed_files, 0);
     }
-    Ok(())
-}
-
-#[test]
-fn interrupted_runtime_bootstrap_completes_before_any_source_scan() -> Result<()> {
-    #[derive(serde::Serialize)]
-    struct Recipe {
-        head: airk_store::current::CurrentHead,
-        manifest: airk_store::current::lexical::LexicalManifest,
-        configuration: airk_store::current::collection::CollectionConfiguration,
-    }
-    let root = unlinked_tempdir()?;
-    let data = unlinked_tempdir()?;
-    std::fs::write(
-        root.path().join("unscanned.txt"),
-        "source must remain unscanned",
-    )?;
-    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
-    kernel.initialize()?;
-    let store = airk_store::FileStore::new(data.path().join("collections-1.2/default"));
-    let owner: serde_json::Value = serde_json::from_slice(&std::fs::read(
-        store.directory().join("current-owner.json"),
-    )?)?;
-    let scope = serde_json::from_value(owner["scope"].clone())?;
-    let read = store.current_read(&scope)?;
-    let mut head = read.head().clone();
-    let manifest = airk_store::current::lexical::LexicalManifest::decode(
-        &read.lexical_manifest()?,
-        head.lexical_commit,
-    )?;
-    let configuration = read.collection_state()?.unwrap().configuration;
-    head.sequence = 0;
-    head.artifact_root = airk_store::current::map::empty_root(&scope)?;
-    drop(read);
-    let writer = store.lock()?;
-    store.write_runtime_bootstrap(
-        &writer,
-        &serde_json::to_vec(&Recipe {
-            head,
-            manifest,
-            configuration,
-        })?,
-    )?;
-    // Recreate the durable boundary after the recipe, before SQLite ownership.
-    for name in [
-        "current.sqlite3",
-        "current-owner.json",
-        "current-bootstrap.json",
-    ] {
-        std::fs::remove_file(store.directory().join(name))?;
-    }
-    drop(writer);
-    drop(kernel);
-    let reopened = Kernel::open(root.path(), Some(data.path().into()))?;
-    assert_eq!(reopened.status()?.files, 0);
-    assert!(store.runtime_bootstrap()?.is_none());
-    let token = reopened.status()?.publication.unwrap().token;
-    assert_eq!(
-        Kernel::open(root.path(), Some(data.path().into()))?
-            .status()?
-            .publication
-            .unwrap()
-            .token,
-        token
-    );
-    reopened.index()?;
-    assert_eq!(reopened.status()?.files, 1);
-    assert_eq!(
-        std::fs::read_to_string(root.path().join("unscanned.txt"))?,
-        "source must remain unscanned"
-    );
     Ok(())
 }
 

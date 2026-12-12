@@ -1,0 +1,154 @@
+# Project worker diagnostic context
+
+The worker preserves Core job outcomes and Kernel's fixed indexing failure
+stages; raw causes remain in Host's private failure-detail ring. Public job and
+log summaries contain the same content-free code, without source paths or raw
+exception text.
+
+Index and Reconcile call the same native Kernel entry point. Corrupt plain
+scope metadata yields `index_current_scope_metadata_incomplete` at the scope
+read. Corrupt saved vector policy yields
+`index_vector_settings_metadata_incomplete` at vector-settings admission.
+Both failures occur before model admission or publication. The exact private
+cause, typed recovery markers, SourceUnavailable recovery and Repair's
+approved-source mapping remain with their existing owners.
+
+The focused tests corrupt one metadata input at a time, observe direct source
+indexing and both worker execution paths, then restore the original bytes.
+They check the exact public code and private cause, preserved source bytes,
+and unchanged committed publication.
+
+A post-publication object sweep can fail after the index or semantic job has
+committed. That job retains its successful outcome and reported revision.
+The maintenance observation records the failure and the private diagnostic
+ring receives the raw cause under `current_object_cleanup_failed`.
+
+Forced vector repair leaves shared rows readable when any reference is outside
+the active selection. A settled partial repair reports the exact number of
+deferred keys as `vector_repair_incomplete_<count>_shared_items_outside_selection`.
+Index status carries the same count in the semantic readiness explanation.
+A later approved repair evaluates the current complete selection.
+
+A semantic batch releases its quota reservation before emitting its committed
+progress event. A pause requested through that event ends the turn at the
+batch boundary. A later turn still observes the active pause.
+
+## Project startup and recovery accounting
+
+The supervisor reconciles each project's circuit with the durable recovery
+budget before it starts an owner. A zero count clears any cached circuit. A
+failed accounting write leaves the last confirmed count in force. The
+supervisor records the full error chain privately and never treats a failed
+write as a charge. A registry contention error reported by the new owner
+during startup is a pre-query transient and carries no worker failure charge.
+
+A catalog control carrier can disconnect as its idle owner closes. When the
+supervisor observes that exact owner exit successfully, connection setup reports
+the existing draining state until the normal reap path retires the owner and
+its scope. A missing reply to a scoped install or grant after a confirmed
+successful exit is still pre-query setup. That owner can no longer use the
+scope or deliver the grant. Its pending exchange remains owned until reap.
+Other accepted commands with missing replies retain their unknown outcomes.
+An unknown exit or an invalid reply retains its failure disposition.
+A worker already in resource drain receives no new catalog polling or work
+grants.
+
+The startup error is communicated on the in-process owner channel before the
+reply stream closes. Once the startup receiver has closed, the owner thread
+keeps the error for opt-in private exit diagnostics. Public log rows carry a
+fixed class or a numeric SQLite or filesystem code. The private failure-detail
+ring keeps the cause chain for startup, activation and accounting errors. A committed exhausted
+circuit returns `worker_start_exhausted` through both brokered Connect and
+selection admission. After inspecting its log, an operator can request a
+project worker restart to clear the saved count. A
+service restart reloads the durable budget and clears a volatile circuit for
+a project whose durable count is zero.
+
+### Change log
+
+The plain base pass in `3f3baa75a` removed the early semantic preflight.
+A damaged scope now surfaces at the explicit scope read. The later
+vector-policy check still owns errors from the saved vector settings.
+
+## Synchronous optional-control callbacks and async IO
+
+Focus application/ranking and Context application/action/next-read callbacks
+are synchronous Kernel interfaces over the existing native control client.
+They can be invoked from the project owner's async driver as well as a blocking
+worker. Direct ambient Handle::block_on inside an entered runtime is forbidden.
+Every sibling callback uses one shared driver bridge; callback-specific request,
+instance/worker/authority checks, single-attempt transport, original absolute
+deadlines and typed source refusals remain unchanged.
+
+The production project owner has a two-worker multithread Tokio runtime. The
+bridge yields its async worker through block_in_place and drives the callback on
+that same runtime handle. A caller outside Tokio uses a local current-thread IO
+driver. An entered current-thread caller uses one joined scoped IO-driver thread;
+block_in_place is never attempted there. Factories construct timers/IO futures
+inside the selected driver, and no work detaches or outlives the synchronous
+callback. No permanent per-session runtime/thread, process, global queue, retry,
+new request budget or authority is introduced. Existing admission bounds callers.
+
+The direct embedding-pool connector's Score/load/status/settlement operations
+already use their own bounded airk-pool-client communication thread/runtime and
+remain unchanged. Runtime bundle/work observations remain async. Native model
+execution, lease/reservations and completion/drain stay under their existing
+owning service; this transport bridge creates no inference owner.
+
+Native I1 QueryResult embeds the existing closed MCP-shaped tool result
+(content, optional structuredContent and isError). The negotiated public SDK
+resultType discriminator belongs to the outer MCP transport, not this native
+frame. Normal LocalTools dispatch already omits it; worker-level early scoped
+and recognized unscoped error serialization must omit it too. Keep every error
+body, scope observation, retry flag and native-body distinction unchanged.
+Kernel closed-envelope sizing continues to refuse arbitrary extensions; no
+frame/allocation increase or unknown-field trimming is authorized.
+
+Cheap proof: response_tests::early_worker_errors_use_closed_native_envelopes
+constructs real SDK refusals, demonstrates the SDK discriminator, then checks
+actual worker helpers against Kernel context_member_payload_bytes without a
+model/worker process. A framing correction does not establish that an underlying
+member operation succeeded or authorize replay.
+
+## D06 connection admission does not shorten an accepted read parent
+
+The60-second broker connection authorization and matching worker admission check
+are unchanged and continue to refuse every new query after expiry. The already
+accepted query retains its original decoded ReadAttemptBudget. A connection admitted
+near its end may finish its one accepted bounded operation while remaining
+unusable for another query. Broker already retains active expired connections
+until actual finish; cancellation/disconnect never fabricates completion.
+
+The worker uses the operation and caller deadlines for accepted reads. Every
+native application, source/selection/configuration callback and delivery poll
+keeps its actual authority/liveness checks. Revoked or expired installed scope
+cannot be delivered. No Window TTL, installed-scope lifetime, grant TTL or
+55-second frontend reuse policy changes. The administrative native read sibling
+already preserves its accepted120-second read beyond a pre-submit55s check.
+
+Cheap controls preserve the captured wire parent/identity on decode and use
+injected broker time to prove an accepted query can settle after admission
+expiry while a new one is refused. These establish clock ownership and no-replay
+behavior; they do not qualify a model, live service or real R154 outcome.
+
+Before acknowledging activation, the project worker asks the registry whether its own project already has a terminal canceled job. That receipt vetoes semantic setup, so the worker can return from setup reconciliation without inspecting the complete publication. All other projects retain the existing semantic inspection and transactional enrollment checks.
+
+## Parse reply frame (26 November 2026)
+
+A worker query for `airk_parse`/`parse` writes, and the frontend reads, its
+reply under `service::MAX_PARSE_REPLY_FRAME_BYTES` (524,288 plus 16 KiB),
+because a Parse reply follows its plan's validated output allowance (at most
+524,288; `airk-mcp` `response/CONTRACT.md`). Native reads and every other tool
+keep `MAX_FRAME_BYTES`. Apply the same admission and closed envelope rules.
+
+## Retired project cleanup
+
+The source supervisor offers one pending project removal to its watcher at
+a time. It receives that turn's result before sending another and uses a
+separate removal cursor and cadence from the watch registration census. A
+SQLite lock leaves the durable guard pending for another turn and keeps
+the watcher available. The cleanup worker uses the pinned service registry
+for successive turns. Store completes physical cleanup under the project
+lease before its final metadata transaction records the removal. The first
+failure of a removal sequence records the project and bounded cause chain in
+the owner-private raw log. The supervisor emits the existing summary event.

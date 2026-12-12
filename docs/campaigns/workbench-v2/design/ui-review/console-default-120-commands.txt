@@ -1,0 +1,35 @@
+AIRK WORKBENCH  /  Commands
+[1–31 of 39]  Fictional Project 2 · claude · 0 pending permission(s)
+Type a command and press F2. Enter previews text as a draft.
+/search <query>      Search indexed passages
+/more                Continue the most recent Search page
+/excerpt <number>    Inspect a returned indexed passage
+/find <query>        Find code definitions or uses
+/impact <JSON>       Review changed paths or a unified diff
+/related <JSON>      Read related code
+/map <JSON>          Read the session map
+/tests <JSON>        Read covering tests
+/evidence            Inspect the draft evidence
+/evidence add <screen|number|JSON>  Attach the current evidence, a Search passage or native EvidenceDraft
+/evidence pin|unpin|remove|restore|forget <id>
+/evidence trim <id> <start> <end>  Trim by UTF-8 byte offsets
+/preview             Review the exact outgoing packet
+/send                Request a fresh Send confirmation
+/permission          Inspect pending requests and offered choices
+/permission <id> <choice>  Relay the selected answer
+/subagents          Show current children and their status
+/subagents on|off   Set child admission on a draft
+/stop [child-id]    Stop an active turn or child
+/records [cursor]   Browse saved Workbench records
+/record <class> <id>  Reopen a saved record
+/trail [cursor]     Read retained scoped activity
+/clients            List installed client capabilities
+/client <adapter>   Select a client for subsequent previews
+/help [topic]       Open canonical Workbench Help
+/help-chat <question>  Preview a read-only Help chat turn
+/feedback           Review a public issue before posting
+/scoring [on]       Inspect local scoring or review a download
+/record-action <JSON>  Run a native save or transfer operation
+/activity           Show live output and outcomes
+>
+F1 Actions  F2 Run  F5 Preview  F6 Send  F8 Stop  F10 Exit  PgUp/PgDn

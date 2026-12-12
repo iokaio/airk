@@ -7,26 +7,39 @@ use airk_kernel::{FactQuery, Kernel};
 use rmcp::{
     ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{CallToolResult, ContentBlock, ServerCapabilities, ServerInfo},
+    model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig},
     schemars, tool, tool_handler, tool_router,
 };
 use serde::{Deserialize, Serialize};
 
 mod execution;
 mod lifecycle;
+pub mod read_attempt;
+mod readiness;
 pub mod response;
+mod search_repair;
+mod tool_catalog;
 mod workbench;
 use response::ResponseArgs;
-pub mod explorer_offline;
+pub mod combined;
 pub mod help;
 pub mod local;
+pub mod open;
 pub mod query_capacity;
 pub mod remote;
+pub mod scope_instructions;
 pub mod unified;
+pub mod workbench_reads;
 
 #[cfg(test)]
-#[path = "optimization_tests.rs"]
 mod optimization_tests;
+
+#[cfg(test)]
+mod scoped_observation_tests;
+#[cfg(test)]
+mod ui_pilot_cases;
+#[cfg(test)]
+mod verification_tests;
 
 #[cfg(test)]
 mod workbench_tests {
@@ -77,18 +90,20 @@ mod workbench_tests {
 #[derive(Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ParseArgs {
+    #[serde(flatten)]
+    pub verification: response::VerificationArgs,
     #[serde(flatten, skip_serializing)]
     pub response: ResponseArgs,
     pub schema: String,
     /// prepare (default) validates; execute collects read-only evidence.
     pub mode: Option<String>,
     pub text: Option<String>,
-    pub recipe: Option<serde_json::Value>,
-    pub plan: Option<serde_json::Value>,
+    pub recipe: Option<serde_json::Map<String, serde_json::Value>>,
+    pub plan: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(default)]
     pub path_prefix: String,
-    pub budgets: Option<serde_json::Value>,
-    pub output: Option<serde_json::Value>,
+    pub budgets: Option<serde_json::Map<String, serde_json::Value>>,
+    pub output: Option<serde_json::Map<String, serde_json::Value>>,
     pub expected_digest: Option<String>,
 }
 
@@ -113,7 +128,7 @@ pub struct StatusArgs {
 
 #[derive(Default, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct EvidenceArgs {
-    /// Exact current token; a superseded token expires without historical fallback.
+    /// Publication token of the citation or reply you are following. The read uses that snapshot; a superseded token is refused, and no older copy is served.
     pub revision: Option<String>,
     /// Representation validator returned by this same read and options.
     pub if_evidence: Option<String>,
@@ -131,75 +146,47 @@ impl EvidenceArgs {
     }
 }
 
-#[derive(Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum SelectorArgs {
-    Path { path: String },
-    Citation { path: String, source_hash: String },
-    Artifact { artifact_id: String },
-    Symbol { symbol_key: String },
-    Document { document_key: String },
-}
-
-#[derive(Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ChangesArgs {
-    #[serde(flatten, skip_serializing)]
-    pub response: ResponseArgs,
-    pub since: Option<String>,
-    /// Up to 64 remembered selectors totaling at most 32 KiB.
-    #[serde(default)]
-    pub selectors: Vec<SelectorArgs>,
-    /// Literal collection-relative prefix; a move matches either endpoint.
-    #[serde(default)]
-    pub path_prefix: String,
-    #[serde(default)]
-    pub include_symbols: bool,
-    #[serde(default)]
-    pub include_documents: bool,
-    /// Bounded similarity/directory hints from retained evidence; never identity proof.
-    #[serde(default)]
-    pub include_suggestions: bool,
-    #[serde(default = "default_limit")]
-    pub limit: usize,
-    #[serde(default = "default_budget")]
-    pub max_bytes: usize,
-    pub cursor: Option<String>,
-}
-
-impl ChangesArgs {
-    fn request(&self) -> anyhow::Result<airk_core::changes::ChangesRequest> {
-        Ok(serde_json::from_value(serde_json::to_value(self)?)?)
-    }
-}
-
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchArgs {
     #[serde(flatten)]
+    pub verification: response::VerificationArgs,
+    #[serde(flatten)]
     pub response: ResponseArgs,
-    /// Default hybrid retrieval; explicit lexical uses AND terms.
+    #[serde(flatten)]
+    pub node: airk_core::SearchNodeFilter,
+    /// What to find. In lexical mode the words are AND terms; quotes and punctuation do not make a phrase.
     pub query: String,
-    /// Omit for the saved collection policy; pending vectors are disclosed in the response.
+    /// Omit to follow the configured policy, which serves lexical results during a semantic helper outage and says so. An explicit vector or hybrid mode is refused when the semantic index cannot serve it.
     pub mode: Option<SearchMode>,
     /// Compatibility alias for vector-only retrieval.
     #[serde(default)]
     pub semantic: bool,
     /// Optional literal collection-relative path prefix, not a glob.
     pub path_prefix: Option<String>,
-    /// Exact indexed extraction-language/profile label, as reported by airk_file_info.
+    /// Exact indexed extraction-language/profile label, as replies report it (for example rust or markdown).
     pub language: Option<String>,
     /// Indexed evidence category, based on extraction metadata rather than filename suffix.
     pub evidence_kind: Option<EvidenceKind>,
     /// Optional literal collection-relative prefix to exclude; does not change source authorization.
     pub exclude_path_prefix: Option<String>,
-    #[serde(default = "default_limit")]
-    pub limit: usize,
+    /// Maximum number of results. Omission lets Search choose the count.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "airk_core::verification::present_value"
+    )]
+    #[schemars(schema_with = "search_limit_schema")]
+    pub limit: Option<usize>,
     #[serde(default = "default_budget")]
+    #[schemars(range(min = 1, max = 65536))]
     pub max_bytes: usize,
     /// Return complete indexed chunks instead of focused snippets.
-    #[serde(default)]
-    pub full_chunks: bool,
+    pub full_chunks: Option<bool>,
+}
+
+fn search_limit_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type":"integer","minimum":1,"maximum":100})
 }
 
 #[derive(Clone, Copy, Deserialize, schemars::JsonSchema)]
@@ -252,6 +239,8 @@ impl From<NameMatch> for airk_core::discovery::NameMatch {
 #[serde(deny_unknown_fields)]
 pub struct ReadArgs {
     #[serde(flatten)]
+    pub verification: response::VerificationArgs,
+    #[serde(flatten)]
     pub response: ResponseArgs,
     #[serde(flatten)]
     pub evidence: EvidenceArgs,
@@ -262,12 +251,15 @@ pub struct ReadArgs {
     /// Last indexed line, 1-based and inclusive; keep extracted documents within one page/block/slide.
     pub end_line: usize,
     #[serde(default = "default_budget")]
+    #[schemars(range(min = 1, max = 65536))]
     pub max_bytes: usize,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListArgs {
+    #[serde(flatten)]
+    pub verification: response::VerificationArgs,
     #[serde(flatten)]
     pub response: ResponseArgs,
     /// Continuation returned by this tool; repeat the same filters and representation.
@@ -276,8 +268,10 @@ pub struct ListArgs {
     #[serde(default)]
     pub prefix: String,
     #[serde(default = "default_limit")]
+    #[schemars(range(min = 1, max = 100))]
     pub limit: usize,
     #[serde(default = "default_budget")]
+    #[schemars(range(min = 1, max = 65536))]
     pub max_bytes: usize,
 }
 
@@ -288,9 +282,19 @@ fn default_budget() -> usize {
     8192
 }
 
+fn file_info_profile_families_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    serde_json::from_value(airk_core::native_reads::file_info_profile_families_schema())
+        .expect("static file-info family input")
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PathArgs {
+    #[serde(default)]
+    #[schemars(schema_with = "file_info_profile_families_schema")]
+    pub include_profile_families: bool,
+    #[serde(flatten)]
+    pub verification: response::VerificationArgs,
     #[serde(flatten)]
     pub response: ResponseArgs,
     #[serde(flatten)]
@@ -301,7 +305,135 @@ pub struct PathArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct SessionMapArgs {
+    #[serde(flatten)]
+    pub response: ResponseArgs,
+    /// The hook path's settings profile (decision A14); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_profile: Option<String>,
+    /// Hook requests can include source witnesses; this marker is not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_hook: Option<bool>,
+    /// The client's cap on one hook's output, in tokens (`map.clientCap.*`); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub max_tokens: Option<usize>,
+    /// The working folder inside the index, for a centered map (`map.center.*`); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub folder: Option<String>,
+    /// full (the default), components or testing: the parts a sub-agent of that kind is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<airk_core::agent_assist::map::MapFocus>,
+}
+
+/// The agent settings of one call (decision A14): the hook's profile, else
+/// `profile.active`, with the repository section of the kernel's root.
+fn assist_scope(
+    kernel: &airk_kernel::Kernel,
+    profile: Option<&str>,
+    hook: Option<bool>,
+) -> (
+    airk_core::agent_assist::settings::Resolved,
+    airk_kernel::AssistCaller,
+) {
+    let root = kernel.root().to_string_lossy().into_owned();
+    let resolved = airk_core::agent_assist::settings::resolve(profile, Some(&root));
+    let caller = hook.map_or(airk_kernel::AssistCaller::Tool, |_| {
+        airk_kernel::AssistCaller::Hook
+    });
+    (resolved, caller)
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoveringTestsArgs {
+    #[serde(flatten)]
+    pub response: ResponseArgs,
+    /// The hook path's settings profile (decision A14); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_profile: Option<String>,
+    /// Hook requests can include source witnesses; this marker is not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_hook: Option<bool>,
+    /// Retained input accepted for compatibility. It grants no ranking or scope.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_rank_permit: Option<String>,
+    /// Collection-relative indexed path of the code under test, never an absolute path.
+    pub path: String,
+    /// One name the file defines, to narrow the links to that symbol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FindCodeArgs {
+    #[serde(flatten)]
+    pub response: ResponseArgs,
+    /// The hook path's settings profile (decision A14); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_profile: Option<String>,
+    /// Hook requests can include source witnesses; this marker is not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_hook: Option<bool>,
+    /// A name, a dotted name, or a phrase.
+    pub query: String,
+    /// Only `definition`, `uses` or `text`; default: definitions, then uses, then text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<airk_core::agent_assist::tools::FindKind>,
+    /// Indexed path prefix to look under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Locations to return, 1..32 (default 8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    /// Adds each definition's syntax kind and signature.
+    #[serde(default)]
+    pub detail: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelatedCodeArgs {
+    #[serde(flatten)]
+    pub response: ResponseArgs,
+    /// The hook path's settings profile (decision A14); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_profile: Option<String>,
+    /// Hook requests can include source witnesses; this marker is not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_hook: Option<bool>,
+    /// A path, a path:line, or a symbol. Give this or change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// One or two sentences saying what is to be changed. Give this or target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    /// `change` (default) or `trace`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<airk_core::agent_assist::tools::Purpose>,
+    /// Time limit in milliseconds, 1..30000 (default 15000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<u64>,
+    #[serde(default)]
+    pub detail: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct OutlineArgs {
+    #[serde(flatten)]
+    pub verification: response::VerificationArgs,
     #[serde(flatten)]
     pub response: ResponseArgs,
     /// Continuation returned by this tool; repeat the same filters and representation.
@@ -313,14 +445,18 @@ pub struct OutlineArgs {
     /// Exact collection-relative indexed file path, not a prefix or glob.
     pub path: String,
     #[serde(default = "default_limit")]
+    #[schemars(range(min = 1, max = 100))]
     pub limit: usize,
     #[serde(default = "default_budget")]
+    #[schemars(range(min = 1, max = 65536))]
     pub max_bytes: usize,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FactArgs {
+    #[serde(flatten)]
+    pub verification: response::VerificationArgs,
     #[serde(flatten)]
     pub response: ResponseArgs,
     /// Minimal navigation by default. False requests rich facts and symbol IDs; independent of response_mode.
@@ -339,11 +475,15 @@ pub struct FactArgs {
     /// Request bounded count precision; an incomplete scan never supplies a fabricated total.
     #[serde(default)]
     pub include_count: bool,
-    /// Optional indexed language/profile label; obtain the label from airk_file_info.
+    /// Optional indexed language/profile label, as replies report it (for example rust or markdown).
+    /// Exact indexed native or retained producer language/profile label; 1..128 UTF-8 bytes. JSON maxLength is a character bound; native validation enforces the byte bound.
+    #[schemars(length(min = 1, max = 128))]
     pub language: Option<String>,
     #[serde(default = "default_limit")]
+    #[schemars(range(min = 1, max = 100))]
     pub limit: usize,
     #[serde(default = "default_budget")]
+    #[schemars(range(min = 1, max = 65536))]
     pub max_bytes: usize,
 }
 
@@ -367,6 +507,8 @@ impl FactArgs {
 #[serde(deny_unknown_fields)]
 pub struct DocumentFactArgs {
     #[serde(flatten)]
+    pub verification: response::VerificationArgs,
+    #[serde(flatten)]
     pub response: ResponseArgs,
     /// Compact statement/location evidence; defaults on for Agent Lean. False requests rich details.
     pub compact: Option<bool>,
@@ -381,13 +523,19 @@ pub struct DocumentFactArgs {
     pub path: Option<String>,
     /// Optional case-insensitive substring of the fact's source statement or heading/date name.
     pub name: Option<String>,
-    /// Optional indexed language/profile label from airk_file_info.
+    /// Optional indexed language/profile label, as replies report it (for example rust or markdown).
+    /// Exact indexed native or retained producer language/profile label; 1..128 UTF-8 bytes. JSON maxLength is a character bound; native validation enforces the byte bound.
+    #[schemars(length(min = 1, max = 128))]
     pub language: Option<String>,
-    /// Exact category: requirement, date, architecture, design, feature, decision, acceptance, section, table, table_row, table_cell, key or element.
+    /// Native category examples: requirement, date, architecture, design, feature, decision, acceptance, section, table, table_row, table_cell, key or element.
+    /// Exact native or retained producer kind label; 1..128 UTF-8 bytes. Labels are open, not an enum; native validation enforces the byte bound.
+    #[schemars(length(min = 1, max = 128))]
     pub kind: Option<String>,
     #[serde(default = "default_limit")]
+    #[schemars(range(min = 1, max = 100))]
     pub limit: usize,
     #[serde(default = "default_budget")]
+    #[schemars(range(min = 1, max = 65536))]
     pub max_bytes: usize,
 }
 
@@ -395,8 +543,10 @@ pub struct DocumentFactArgs {
 #[serde(deny_unknown_fields)]
 pub struct ReferenceArgs {
     #[serde(flatten)]
+    pub verification: response::VerificationArgs,
+    #[serde(flatten)]
     pub response: ResponseArgs,
-    /// Exact-case whole identifier to locate textually, not a regex or semantic symbol ID.
+    /// The identifier exactly as written, whole and case-sensitive; not a regex or symbol ID.
     pub name: String,
     #[serde(default)]
     pub path_prefix: String,
@@ -417,8 +567,10 @@ pub struct ReferenceArgs {
     #[serde(default)]
     pub include_count: bool,
     #[serde(default = "default_limit")]
+    #[schemars(range(min = 1, max = 100))]
     pub limit: usize,
     #[serde(default = "default_budget")]
+    #[schemars(range(min = 1, max = 65536))]
     pub max_bytes: usize,
 }
 
@@ -444,6 +596,8 @@ impl From<ReferenceOrder> for airk_core::references::ReferenceOrder {
 #[serde(deny_unknown_fields)]
 pub struct ContextArgs {
     #[serde(flatten)]
+    pub verification: response::VerificationArgs,
+    #[serde(flatten)]
     pub response: ResponseArgs,
     #[serde(flatten)]
     pub evidence: EvidenceArgs,
@@ -452,19 +606,34 @@ pub struct ContextArgs {
     /// 1-based indexed line from AIRK evidence; extracted document lines are not page/slide numbers.
     pub line: usize,
     #[serde(default = "default_radius")]
+    #[schemars(schema_with = "context_radius_schema")]
     pub before: usize,
     #[serde(default = "default_radius")]
+    #[schemars(schema_with = "context_radius_schema")]
     pub after: usize,
     #[serde(default = "default_budget")]
+    #[schemars(range(min = 1, max = 65536))]
     pub max_bytes: usize,
 }
+fn context_radius_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    serde_json::from_value(serde_json::json!({
+        "type":"integer","minimum":0,"maximum":airk_core::native_reads::CONTEXT_RADIUS_MAX
+    }))
+    .expect("static native context radius schema")
+}
+fn relationship_direction_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    serde_json::from_value(serde_json::json!({"type":"string","enum":["incoming","outgoing"]}))
+        .expect("static relationship direction schema")
+}
 fn default_radius() -> usize {
-    5
+    airk_core::native_reads::CONTEXT_RADIUS_DEFAULT
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeFactArgs {
+    #[serde(flatten)]
+    pub verification: response::VerificationArgs,
     #[serde(flatten)]
     pub response: ResponseArgs,
     /// Compact signatures, locations and provenance; defaults on for Agent Lean. False requests rich details.
@@ -480,16 +649,31 @@ pub struct CodeFactArgs {
     /// Request bounded count precision; exact totals are returned only for a complete matching scan.
     #[serde(default)]
     pub include_count: bool,
-    /// Exact category: definition, import, call, inherits, reference, route_registration, route_annotation, database_call, dependency_injection, test_registration, test_declaration or exception_handler.
+    /// Native category examples: definition, import, call, inherits, reference, route_registration, route_annotation, database_call, dependency_injection, test_registration, test_declaration or exception_handler.
+    /// Exact native or retained producer kind label; 1..128 UTF-8 bytes. Labels are open, not an enum; native validation enforces the byte bound.
+    #[schemars(length(min = 1, max = 128))]
     pub kind: Option<String>,
+    /// Exact indexed native or retained producer language/profile label; 1..128 UTF-8 bytes. JSON maxLength is a character bound; native validation enforces the byte bound.
+    #[schemars(length(min = 1, max = 128))]
     pub language: Option<String>,
     #[serde(default)]
     pub path_prefix: String,
     /// Exact indexed file path; takes precedence over path_prefix.
     pub path: Option<String>,
+    /// First line, 1-based and inclusive, of a range in the exact path; requires end_line. A fact matches when its own lines overlap the range, e.g. the definition containing a line.
+    #[schemars(range(min = 1))]
+    pub start_line: Option<usize>,
+    /// Last line, 1-based and inclusive; requires start_line and an exact path. Not combinable with symbol_key.
+    #[schemars(range(min = 1))]
+    pub end_line: Option<usize>,
+    /// Minimal rows: name, kind, lines, signature and owner (innermost enclosing scope); path, content hash and provenance once per file group. Rows omit symbol IDs. Not combinable with compact=false, reply_detail=rich or symbol_key.
+    #[serde(default)]
+    pub minimal: bool,
     #[serde(default = "default_limit")]
+    #[schemars(range(min = 1, max = 100))]
     pub limit: usize,
     #[serde(default = "default_budget")]
+    #[schemars(range(min = 1, max = 65536))]
     pub max_bytes: usize,
 }
 
@@ -497,11 +681,14 @@ pub struct CodeFactArgs {
 #[serde(deny_unknown_fields)]
 pub struct RelationshipArgs {
     #[serde(flatten)]
+    pub verification: response::VerificationArgs,
+    #[serde(flatten)]
     pub response: ResponseArgs,
     /// Use code.symbol_id from code facts/symbols, a file:path owner, or an exact written syntax target (e.g. db.query). Syntax targets are not resolved symbol IDs.
     pub symbol: String,
     /// incoming for callers/implementation candidates; outgoing for dependencies/containment. Defaults incoming.
     #[serde(default = "default_direction")]
+    #[schemars(schema_with = "relationship_direction_schema")]
     pub direction: String,
     /// Exact edge kind: call, contains, import, inherits, reference, implements, type_definition, definition or a framework category.
     pub kind: Option<String>,
@@ -509,10 +696,13 @@ pub struct RelationshipArgs {
     pub path_prefix: String,
     /// 1..3 graph hops; candidate impact is incomplete and references are not calls.
     #[serde(default = "default_hops")]
+    #[schemars(range(min = 1, max = 3))]
     pub hops: usize,
     #[serde(default = "default_limit")]
+    #[schemars(range(min = 1, max = 100))]
     pub limit: usize,
     #[serde(default = "default_budget")]
+    #[schemars(range(min = 1, max = 65536))]
     pub max_bytes: usize,
 }
 
@@ -534,6 +724,52 @@ fn continuity_selector(
         airk_core::continuity::ContinuityKey::Document(key.parse()?)
     }))
 }
+/// Code-fact representation `(compact, minimal)`. Without `minimal` this is
+/// the existing choice: explicit compact/reply_detail, else compact under
+/// Agent Lean. `minimal` and the line range address facts of one file and
+/// are refused with a durable symbol key.
+fn code_fact_projection(
+    args: &CodeFactArgs,
+    applied_detail: impl FnOnce() -> anyhow::Result<Option<airk_core::extraction::IndexDetail>>,
+) -> anyhow::Result<(bool, bool)> {
+    use airk_core::read_arguments::ReadArgumentError;
+    if args.symbol_key.is_some() {
+        for (field, used) in [
+            ("start_line", args.start_line.is_some()),
+            ("end_line", args.end_line.is_some()),
+            ("minimal", args.minimal),
+        ] {
+            if used {
+                return Err(ReadArgumentError::new(
+                    "invalid_arguments",
+                    field,
+                    format!("{field} cannot be combined with symbol_key"),
+                )
+                .into());
+            }
+        }
+    }
+    let selected =
+        airk_core::reply::ReplyDetail::compact(args.response.reply_detail, args.compact)?;
+    if args.minimal {
+        if selected == Some(false) {
+            return Err(ReadArgumentError::new(
+                "invalid_arguments",
+                "minimal",
+                "minimal rows cannot be combined with compact=false or reply_detail=rich",
+            )
+            .into());
+        }
+        return Ok((false, true));
+    }
+    Ok((
+        match selected {
+            Some(value) => value,
+            None => applied_detail()? == Some(airk_core::extraction::IndexDetail::AgentLean),
+        },
+        false,
+    ))
+}
 fn default_direction() -> String {
     "incoming".into()
 }
@@ -542,7 +778,7 @@ fn default_hops() -> usize {
 }
 
 #[derive(Clone)]
-pub struct AirkServer {
+struct AirkServer {
     work: std::sync::Arc<std::sync::RwLock<Option<serde_json::Value>>>,
     runtime: std::sync::Arc<std::sync::RwLock<Option<serde_json::Value>>>,
     kernel: Kernel,
@@ -553,22 +789,35 @@ pub struct AirkServer {
     response_mode: response::ResponseMode,
     // Inner plan reads share the outer admitted lifetime and usage observation.
     plan_read: bool,
+    read_attempt: Option<read_attempt::ReadAttemptContext>,
+    // The service's Answer job table; empty outside an owner in the service.
 }
 
 #[tool_router]
 impl AirkServer {
-    pub fn new(kernel: Kernel) -> Self {
+    /// Only fixed native definitions and context-taking handler functions are
+    /// shared. Every server still owns its kernel, authority and observations.
+    pub(crate) fn shared_tool_router() -> ToolRouter<Self> {
+        static ROUTER: std::sync::OnceLock<ToolRouter<AirkServer>> = std::sync::OnceLock::new();
+        ROUTER.get_or_init(Self::tool_router).clone()
+    }
+
+    fn new(kernel: Kernel) -> Self {
         let admission = execution::Admission::for_kernel(&kernel);
+        let responses = std::sync::Arc::new(response::Session::for_scope(
+            kernel.scoped_read_fingerprint().ok().flatten(),
+        ));
         Self {
             work: Default::default(),
             runtime: Default::default(),
             kernel,
-            tool_router: Self::tool_router(),
+            tool_router: Self::shared_tool_router(),
             client: ClientFamily::Unknown,
             admission,
-            responses: Default::default(),
+            responses,
             response_mode: response::ResponseMode::from_environment(),
             plan_read: false,
+            read_attempt: None,
         }
     }
 
@@ -582,12 +831,36 @@ impl AirkServer {
         )
     )]
     async fn help(&self, Parameters(args): Parameters<help::HelpArgs>) -> CallToolResult {
-        help::reply(args)
+        response::with_scope(&self.kernel, help::reply(args))
+    }
+
+    #[tool(
+        name = "airk_query_scope",
+        description = "Discover only the connection's reviewed Project/index grant. Projects, indexes and sources have bounded pages and revision-bound continuations. recommendations returns bounded metadata-only advice and catalog-checked scope instructions, with optional explicit selection/situation and no cursor or limit. Legacy connections report configuration_required. Never enumerates the machine library, queries evidence or opens sources.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn query_scope(
+        &self,
+        Parameters(args): Parameters<combined::QueryScopeParameters>,
+    ) -> CallToolResult {
+        let _permit = match self.admission.admit(true).await {
+            Ok(permit) => permit,
+            Err(result) => return response::with_scope(&self.kernel, result),
+        };
+        match self.kernel.query_scope(&args.0) {
+            Ok(body) => serde_json::from_value(unified::success(body))
+                .expect("canonical installed discovery envelope"),
+            Err(error) => response::scoped_error_result(&self.kernel, &error),
+        }
     }
 
     #[tool(
         name = "airk_parse",
-        description = "Prepare or execute a bounded read-only AIRK evidence plan. Supply schema airk.parse.request/1, mode prepare or execute, and exactly one of text, recipe, plan. Explicit plans contain steps {id,tool,args,bind}; public operation names only. Bindings use earlier step IDs and named selectors. At most 6 steps, 12 reads, a 30-second budget checked between reads, 512 KiB. Learned text in this review build returns an inert proposed plan with needs_input; review its arguments and resubmit the explicit plan to execute. Other uncertainty, partial coverage and failures stay explicit. No writes, commands, management, recursive plans or agent reasoning. Works without Explorer. Use response_mode=full for provenance/coverage audits; raw inner evidence retains its full kernel representation.",
+        description = "Prepare or execute a bounded read-only AIRK evidence plan. Supply schema airk.parse.request/1, mode prepare or execute, and exactly one of text, recipe, plan. Explicit plans contain steps {id,tool,args,bind}; native operation names only, such as symbols or read_file. Bindings use earlier step IDs and named selectors. At most 6 steps, 12 reads, a 30-second budget checked between reads, 512 KiB. Learned text in this review build returns an inert proposed plan with needs_input; review its arguments and resubmit the explicit plan to execute. Other uncertainty, partial coverage and failures stay explicit. No writes, commands, management, recursive plans or agent reasoning. Works without Explorer. Use response_mode=full for provenance/coverage audits; raw inner evidence retains its full kernel representation.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -595,30 +868,60 @@ impl AirkServer {
         )
     )]
     async fn parse(&self, Parameters(args): Parameters<ParseArgs>) -> CallToolResult {
+        let enabled = |value: Option<&serde_json::Value>| {
+            value.is_some_and(|value| matches!(value.as_str(), Some("report" | "require")))
+        };
+        let track_verification = args
+            .verification
+            .verification
+            .is_none_or(|mode| mode != airk_core::verification::VerificationMode::Off)
+            || args.plan.as_ref().is_some_and(|plan| {
+                enabled(plan.get("verification"))
+                    || plan
+                        .get("steps")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|steps| {
+                            steps.iter().any(|step| {
+                                enabled(step.get("args").and_then(|args| args.get("verification")))
+                            })
+                        })
+            })
+            || args.text.as_ref().is_some_and(|text| {
+                text.contains("--verification report") || text.contains("--verification require")
+            });
+        let reply_detail = args.response.reply_detail;
         let observations = serde_json::json!({"runtime":self.runtime.read().ok().and_then(|v|v.clone()),"work":self.work.read().ok().and_then(|v|v.clone())});
         let mut reader = self.clone();
         reader.plan_read = true;
         let handle = tokio::runtime::Handle::current();
-        self.execute_response(UsageOperation::Parse, args.response, move |kernel| {
-            reader.kernel = kernel.clone();
-            let mut value = serde_json::to_value(args)?;
-            if value["mode"].is_null() {
-                value["mode"] = serde_json::json!("prepare");
-            }
-            kernel.evidence_plan_with_reader(
-                serde_json::from_value(value)?,
-                &observations,
-                Some(&|tool, args, revision| {
-                    handle.block_on(reader.workbench_read(tool, args, revision))
-                }),
-            )
-        })
+        self.execute_verification_aware(
+            UsageOperation::Parse,
+            args.response,
+            track_verification,
+            move |kernel| {
+                reader.kernel = kernel.clone();
+                let mut value = serde_json::to_value(args)?;
+                if let Some(detail) = reply_detail {
+                    value["reply_detail"] = serde_json::to_value(detail)?;
+                }
+                if value["mode"].is_null() {
+                    value["mode"] = serde_json::json!("prepare");
+                }
+                kernel.evidence_plan_with_reader(
+                    airk_core::workbench::decode_request(value)?,
+                    &observations,
+                    Some(&|tool, args, revision| {
+                        handle.block_on(reader.workbench_read(tool, args, revision))
+                    }),
+                )
+            },
+        )
         .await
     }
 
     #[tool(
         name = "airk_code_facts",
-        description = "Retrieve code facts when definition navigation needs signatures, scopes, written types, call/framework candidates or symbol IDs for airk_relationships. Exact name is default, including qualified names and terminal native call method names; name_match=suffix/contains explicitly broadens case-sensitive simple/qualified names. A durable symbol_key is exclusive of filters, matching and count options. Compact discovery is the default under Agent Lean; expand selected candidates with compact=false. Cursors bind the exact query/publication; include_count reports bounded precision, not a guessed total. Check basis/coverage; native syntax and optional source-bound producer assertions do not prove resolved calls or runtime behavior. Use response_mode=full for provenance/coverage audits.",
+        description = "Use when a definition needs its signature, scope, written types, call/framework candidates or a symbol ID for airk_relationships. Exact name is default, including qualified names and terminal native call method names; name_match=suffix/contains explicitly broadens case-sensitive simple/qualified names. A durable symbol_key is exclusive of filters, matching and count options. Compact discovery is the default under Agent Lean; expand selected candidates with compact=false. Cursors bind the exact query/publication; include_count reports bounded precision, not a guessed total. Check basis/coverage; call/framework targets are syntax candidates. Next: airk_relationships with a symbol ID, airk_read_file for the source. Use response_mode=full for provenance/coverage audits.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -626,54 +929,59 @@ impl AirkServer {
         )
     )]
     async fn code_facts(&self, Parameters(args): Parameters<CodeFactArgs>) -> CallToolResult {
-        self.execute_response(UsageOperation::CodeFacts, args.response, move |kernel| {
-            let compact = args.compact.unwrap_or(
-                kernel.applied_index_detail()?
-                    == Some(airk_core::extraction::IndexDetail::AgentLean),
-            );
-            if let Some(key) = continuity_selector(
-                args.symbol_key.as_deref(),
-                true,
-                args.name.is_some()
-                    || args.name_match.is_some()
-                    || args.include_count
-                    || args.kind.is_some()
-                    || args.language.is_some()
-                    || args.path.is_some()
-                    || !args.path_prefix.is_empty()
-                    || args.cursor.is_some(),
-            )? {
-                return kernel.continuity_facts(key, args.limit, args.max_bytes);
-            }
-            kernel.code_facts_page_with_options(
-                &FactQuery {
-                    path_exact: args.path.is_some(),
-                    path_prefix: args.path.unwrap_or(args.path_prefix),
-                    name: args.name,
-                    kind: args.kind,
-                    language: args.language,
-                    exact_name: true,
-                    limit: args.limit,
-                    max_bytes: args.max_bytes,
-                    document_only: false,
-                },
-                &airk_core::discovery::DiscoveryOptions {
-                    minimal: false,
-                    cursor: args.cursor,
-                    compact,
-                },
-                &airk_core::discovery::FactDiscoveryOptions {
-                    name_match: args.name_match.map(Into::into),
-                    include_count: args.include_count,
-                },
-            )
-        })
+        self.execute_verified_response(
+            UsageOperation::CodeFacts,
+            args.response,
+            args.verification.controls(),
+            move |kernel| {
+                let (compact, minimal) =
+                    code_fact_projection(&args, || kernel.applied_index_detail())?;
+                if let Some(key) = continuity_selector(
+                    args.symbol_key.as_deref(),
+                    true,
+                    args.name.is_some()
+                        || args.name_match.is_some()
+                        || args.include_count
+                        || args.kind.is_some()
+                        || args.language.is_some()
+                        || args.path.is_some()
+                        || !args.path_prefix.is_empty()
+                        || args.cursor.is_some(),
+                )? {
+                    return kernel.continuity_facts(key, args.limit, args.max_bytes);
+                }
+                kernel.code_facts_page_with_options(
+                    &FactQuery {
+                        path_exact: args.path.is_some(),
+                        path_prefix: args.path.unwrap_or(args.path_prefix),
+                        name: args.name,
+                        kind: args.kind,
+                        language: args.language,
+                        exact_name: true,
+                        limit: args.limit,
+                        max_bytes: args.max_bytes,
+                        document_only: false,
+                    },
+                    &airk_core::discovery::DiscoveryOptions {
+                        minimal,
+                        cursor: args.cursor,
+                        compact,
+                    },
+                    &airk_core::discovery::FactDiscoveryOptions {
+                        name_match: args.name_match.map(Into::into),
+                        include_count: args.include_count,
+                        start_line: args.start_line,
+                        end_line: args.end_line,
+                    },
+                )
+            },
+        )
         .await
     }
 
     #[tool(
         name = "airk_relationships",
-        description = "Investigate bounded incoming/outgoing structural candidates with path scope and 1..3 hops. Written targets such as Type::new or obj.method identify textual caller candidates; a struct symbol ID alone does not prove a complete caller set. Verified type/method suggestions, when available, are navigation candidates rather than resolved associations. Agent Lean/Rich Structure retain supported calls; SCIP assertions are not calls. Check coverage and truncation: absent edges never prove no impact. Use response_mode=full for provenance/coverage audits.",
+        description = "Use for impact work from a known symbol: returns bounded incoming/outgoing structural candidates with path scope and 1..3 hops. Written targets such as Type::new or obj.method identify textual caller candidates; a struct symbol ID alone does not prove a complete caller set. Verified type/method suggestions, when available, are navigation candidates rather than resolved associations. Agent Lean/Rich Structure retain supported calls; SCIP assertions are not calls. Check coverage and truncation: absent edges never prove no impact. Next: airk_read_file on candidates, airk_references for textual uses. Use response_mode=full for provenance/coverage audits.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -684,9 +992,10 @@ impl AirkServer {
         &self,
         Parameters(args): Parameters<RelationshipArgs>,
     ) -> CallToolResult {
-        self.execute_response(
+        self.execute_verified_response(
             UsageOperation::Relationships,
             args.response,
+            args.verification.controls(),
             move |kernel| {
                 kernel.relationships(&RelationshipQuery {
                     symbol: args.symbol,
@@ -704,7 +1013,7 @@ impl AirkServer {
 
     #[tool(
         name = "airk_search",
-        description = "Find concepts, code or documents; prose/comments and source can rank together. For a named type/function, prefer airk_symbols first, scoped airk_references for textual uses, then bounded airk_read_file; search supplements that investigation. Scope by literal path_prefix, exact indexed language, metadata-based evidence_kind or exclude_path_prefix; documents alone do not prove application behavior. Omitted mode retains saved hybrid/vector policy; explicit lexical uses AND terms. Vector/hybrid need the indexed local model. semantic=true aliases vector. Bounded native-definition pointers may accompany identifiers without changing ranking. Focused cited snippets are default; full_chunks requests whole indexed chunks. Check readiness/truncation and use response_mode=full for provenance audits.",
+        description = "Use to find a concept, behavior or phrase across the index, or within one area with path_prefix, when you do not have its exact name. Prose, comments and code are searched together. Returns cited passages: ranked by relevance in the default hybrid or vector mode; in explicit lexical mode, passages containing every term, in stable index order rather than by relevance. Omit mode to follow the configured policy: while the semantic helper is unavailable it serves lexical results and says so; an explicit vector or hybrid mode is refused instead. An empty result reports its served mode, filters and readiness. If a passage is not enough, read more of its file with airk_read_file.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -712,42 +1021,57 @@ impl AirkServer {
         )
     )]
     async fn search(&self, Parameters(args): Parameters<SearchArgs>) -> CallToolResult {
-        self.execute_response(UsageOperation::Search, args.response, move |kernel| {
-            anyhow::ensure!(
-                !args.semantic || args.mode.is_none(),
-                "choose mode or semantic, not both"
-            );
-            let query = SearchQuery {
-                text: args.query,
-                path_prefix: args.path_prefix,
-                limit: args.limit,
-                max_bytes: args.max_bytes,
-            };
-            use airk_kernel::current::CurrentSearchMode;
-            let mode = match args.mode {
-                Some(SearchMode::Lexical) => CurrentSearchMode::Lexical,
-                Some(SearchMode::Vector) => CurrentSearchMode::Vector,
-                Some(SearchMode::Hybrid) => CurrentSearchMode::Hybrid,
-                None if args.semantic => CurrentSearchMode::Vector,
-                None => CurrentSearchMode::Default,
-            };
-            kernel.search_response_with_navigation(
-                &query,
-                mode,
-                (!args.full_chunks).then_some(768),
-                &airk_core::SearchFilters {
+        let attempt = self.read_attempt.clone();
+        let runtime = tokio::runtime::Handle::current();
+        self.execute_verified_response(
+            UsageOperation::Search,
+            args.response,
+            args.verification.controls(),
+            move |kernel| {
+                anyhow::ensure!(
+                    !args.semantic || args.mode.is_none(),
+                    "choose mode or semantic, not both"
+                );
+                let query = SearchQuery {
+                    text: args.query,
+                    path_prefix: args.path_prefix,
+                    limit: args.limit.unwrap_or(10),
+                    max_bytes: args.max_bytes,
+                };
+                use airk_kernel::current::CurrentSearchMode;
+                let mode = match args.mode {
+                    Some(SearchMode::Lexical) => CurrentSearchMode::Lexical,
+                    Some(SearchMode::Vector) => CurrentSearchMode::Vector,
+                    Some(SearchMode::Hybrid) => CurrentSearchMode::Hybrid,
+                    None if args.semantic => CurrentSearchMode::Vector,
+                    None => CurrentSearchMode::Default,
+                };
+                let filters = airk_core::SearchFilters {
                     language: args.language,
                     evidence_kind: args.evidence_kind.map(Into::into),
                     exclude_path_prefix: args.exclude_path_prefix,
-                },
-            )
-        })
+                };
+                search_repair::search(
+                    kernel,
+                    search_repair::SearchRequest {
+                        query,
+                        mode,
+                        snippet_bytes: (!args.full_chunks.unwrap_or(false)).then_some(768),
+                        filters,
+                        automatic_limit: args.limit.is_none(),
+                        node: args.node,
+                    },
+                    attempt,
+                    runtime,
+                )
+            },
+        )
         .await
     }
 
     #[tool(
         name = "airk_read_file",
-        description = "Inspect a specific code or document excerpt after locating it. Read an inclusive 1-based indexed line range from an inventory path; this is the last successful snapshot, not a live filesystem read. For PDF/DOCX/PPTX, use extracted lines within one page/block/slide. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
+        description = "Use when you know the path and the lines, from a citation, a hit or the task. Returns that inclusive 1-based line range from the index. Pass the publication token of the citation as revision to read the snapshot it points to; if that publication has been superseded the read is refused rather than returning different lines. For PDF, DOCX and PPTX, lines are extracted-text coordinates; keep a range within one page, block or slide. If you know the file but not the lines, use airk_outline, or airk_search with path_prefix.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -755,21 +1079,26 @@ impl AirkServer {
         )
     )]
     async fn read_file(&self, Parameters(args): Parameters<ReadArgs>) -> CallToolResult {
-        self.execute_response(UsageOperation::ReadFile, args.response, move |kernel| {
-            kernel.read_file_conditional(
-                &args.path,
-                args.start_line,
-                args.end_line,
-                args.max_bytes,
-                &args.evidence.options()?,
-            )
-        })
+        self.execute_verified_response(
+            UsageOperation::ReadFile,
+            args.response,
+            args.verification.controls(),
+            move |kernel| {
+                kernel.read_file_conditional(
+                    &args.path,
+                    args.start_line,
+                    args.end_line,
+                    args.max_bytes,
+                    &args.evidence.options()?,
+                )
+            },
+        )
         .await
     }
 
     #[tool(
         name = "airk_list_files",
-        description = "Discover indexed files before choosing paths for outlines or reads. Filter by literal relative-path prefix, not glob; count and bytes are bounded. Lists the snapshot inventory, not all live workspace files or indexing coverage. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
+        description = "Use when you know a directory but not the file. prefix is a literal path prefix, not a glob. Returns the indexed files under it, bounded by limit and max_bytes and paged by cursor. Then, if useful: airk_outline or airk_read_file on a chosen path.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -777,24 +1106,29 @@ impl AirkServer {
         )
     )]
     async fn list_files(&self, Parameters(args): Parameters<ListArgs>) -> CallToolResult {
-        self.execute_response(UsageOperation::ListFiles, args.response, move |kernel| {
-            kernel.list_files_page(
-                &args.prefix,
-                args.limit,
-                args.max_bytes,
-                &airk_core::discovery::DiscoveryOptions {
-                    minimal: false,
-                    cursor: args.cursor,
-                    compact: false,
-                },
-            )
-        })
+        self.execute_verified_response(
+            UsageOperation::ListFiles,
+            args.response,
+            args.verification.controls(),
+            move |kernel| {
+                kernel.list_files_page(
+                    &args.prefix,
+                    args.limit,
+                    args.max_bytes,
+                    &airk_core::discovery::DiscoveryOptions {
+                        minimal: false,
+                        cursor: args.cursor,
+                        compact: false,
+                    },
+                )
+            },
+        )
         .await
     }
 
     #[tool(
         name = "airk_status",
-        description = "Quick AIRK version, basic health and project-index check: generation, counts, freshness and semantic coverage. The MCP frontend adds configured query_concurrency from admission. Completed same-authority observations superseded by scalar invalidation return successfully with status_observation.superseded and their original publication/time. Successful native snapshots may be cached for up to five seconds with explicit observation time and cache age. Reads scalar publication metadata without imported fact payloads, runtime/work probes or editor processes in every response mode. Use airk_diagnostics for process/version identities, detailed job state and diagnostic observations. Health is not progress; saved counts do not verify live source. response_mode=full retains the same lightweight scope. MCP does not manage jobs.",
+        description = "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, semantic readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -802,12 +1136,31 @@ impl AirkServer {
         )
     )]
     async fn status(&self, Parameters(args): Parameters<StatusArgs>) -> CallToolResult {
+        let observer = self
+            .read_attempt
+            .as_ref()
+            .and_then(|context| context.status_observer());
+        if let Some(observe) = &observer {
+            observe("status_tool_entered");
+        }
         self.execute_response_policy(UsageOperation::Status,args.response,false,move|kernel|{
-            let mut status = kernel.status_summary().or_else(|error| {
+            let mark = |phase| {
+                if let Some(observe) = &observer {
+                    observe(phase);
+                }
+            };
+            mark("status_summary_started");
+            let summary = kernel.status_summary_with_phases(mark);
+            mark("status_summary_finished");
+            let mut status = summary.or_else(|error| {
+                if error.downcast_ref::<airk_core::scoped_reads::ScopeReadRefused>().is_some()
+                    || error.is::<airk_kernel::SourcePolicyReadUnavailable>() {
+                    return Err(error);
+                }
                 if airk_kernel::retrieval_retry::read_retry_hint(&error).is_some() {
                     return Err(error);
                 }
-                Ok(serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"health":"unknown","index_state":"unavailable","publication":null,"files":null,"chunks":null,"freshness":kernel.changes_freshness(),"index_error":{"code":"index_status_unavailable","message":"Published index metadata could not be read. Use diagnostics for details."}}))
+                kernel.attach_rebuild_observation(serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"health":"unknown","index_state":"unavailable","publication":null,"files":null,"chunks":null,"freshness":kernel.changes_freshness(),"index_error":{"code":"index_status_unavailable","message":"Published index metadata could not be read. Use diagnostics for details."}}))
             })?;
             status["observed_unix_ms"] = serde_json::json!(std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64);
@@ -838,7 +1191,13 @@ impl AirkServer {
                     status["index_state"] = "available".into();
                     status
                 }
-                Err(error) if airk_kernel::retrieval_retry::read_retry_hint(&error).is_some() => {
+                Err(error)
+                    if error
+                        .downcast_ref::<airk_core::scoped_reads::ScopeReadRefused>()
+                        .is_some()
+                        || error.is::<airk_kernel::SourcePolicyReadUnavailable>()
+                        || airk_kernel::retrieval_retry::read_retry_hint(&error).is_some() =>
+                {
                     return Err(error);
                 }
                 Err(error) if runtime.is_some() || work.is_some() => {
@@ -851,6 +1210,9 @@ impl AirkServer {
             );
             status["work"] = work
                 .unwrap_or_else(|| serde_json::json!({"error":"native_work_context_unavailable"}));
+            if status.get("rebuild").is_none() && status.get("rebuild_unavailable").is_none() {
+                status = kernel.attach_rebuild_observation(status)?;
+            }
             Ok(status)
         })
         .await
@@ -858,7 +1220,7 @@ impl AirkServer {
 
     #[tool(
         name = "airk_file_info",
-        description = "Check a file's indexed language/profile, extraction method, syntax quality, hash and line basis before interpreting evidence. Distinguishes source lines from extracted document coordinates; does not compare the live file for freshness. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
+        description = "Use when a file's language, extraction method, syntax quality, revision or line coordinates need clarifying, for example before reading lines of a PDF or Office document. Returns its indexed language and profile, extraction method, syntax quality, content hash and line basis.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -866,15 +1228,160 @@ impl AirkServer {
         )
     )]
     async fn file_info(&self, Parameters(args): Parameters<PathArgs>) -> CallToolResult {
-        self.execute_response(UsageOperation::FileInfo, args.response, move |kernel| {
-            kernel.file_info_conditional(&args.path, &args.evidence.options()?)
+        self.execute_verified_response(
+            UsageOperation::FileInfo,
+            args.response,
+            args.verification.controls(),
+            move |kernel| {
+                kernel.file_info_conditional_with_profile_families(
+                    &args.path,
+                    &args.evidence.options()?,
+                    args.include_profile_families,
+                )
+            },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "airk_session_map",
+        description = "Maps the indexed repository structure, test projects and their commands, test locations, and main component entry points. Use focus=components or focus=testing for a narrower map.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn session_map(&self, Parameters(args): Parameters<SessionMapArgs>) -> CallToolResult {
+        let focus = args
+            .focus
+            .unwrap_or(airk_core::agent_assist::map::MapFocus::Full);
+        let (profile, hook) = (args.assist_profile, args.assist_hook);
+        let (cap, folder) = (args.max_tokens, args.folder.unwrap_or_default());
+        self.execute_response(UsageOperation::SessionMap, args.response, move |kernel| {
+            let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
+            airk_kernel::with_assist(resolved, caller, || {
+                kernel
+                    .session_map_for(focus, cap, &folder)
+                    .map(|map| (*map).clone())
+            })
         })
         .await
     }
 
     #[tool(
+        name = "airk_covering_tests",
+        description = "Use when you need the tests that cover an indexed file, or one symbol it defines, and how to run only those. Returns test files with their evidence (a test that uses the code, a test file that names it, or a test file paired by name), the tests inside them that use it, and a command for each project from the test-run catalog with its trust level. Static reading only: tests that reach code through HTTP or reflection are not seen, and the reply says when there is no link or no command. Runs nothing.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn covering_tests(
+        &self,
+        Parameters(args): Parameters<CoveringTestsArgs>,
+    ) -> CallToolResult {
+        let target = airk_core::agent_assist::TestsTarget {
+            path: args.path,
+            symbol: args.symbol,
+        };
+        let (profile, hook) = (args.assist_profile, args.assist_hook);
+        self.execute_response(
+            UsageOperation::CoveringTests,
+            args.response,
+            move |kernel| {
+                let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
+                airk_kernel::with_assist(resolved, caller, || kernel.covering_tests(&target))
+            },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "airk_find_code",
+        description = "Where a name or phrase is in the indexed code: definitions first, then uses, then text. Each location has its path and line, the range of the enclosing definition to read, and the file's role; a definition adds how many places use it and its covering tests. Locations are checked against the working files.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn find_code(&self, Parameters(args): Parameters<FindCodeArgs>) -> CallToolResult {
+        let request = airk_core::agent_assist::tools::FindRequest {
+            query: args.query,
+            kind: args.kind,
+            path: args.path,
+            limit: args.limit,
+            detail: args.detail,
+        };
+        let (profile, hook) = (args.assist_profile, args.assist_hook);
+        self.execute_response(UsageOperation::FindCode, args.response, move |kernel| {
+            let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
+            airk_kernel::with_assist(resolved, caller, || kernel.find_code(&request))
+        })
+        .await
+    }
+
+    #[tool(
+        name = "airk_related_code",
+        description = "What belongs with a target or a described change: its definition, callers, callees, the configuration and documents that name it, each a range with a role and a one-line reason, then the tests that cover it and the command that runs only those. purpose=trace gives the call path in order instead. Calls with more than one possible definition are marked candidate.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn related_code(&self, Parameters(args): Parameters<RelatedCodeArgs>) -> CallToolResult {
+        let request = airk_core::agent_assist::tools::RelatedRequest {
+            target: args.target,
+            change: args.change,
+            purpose: args.purpose,
+            deadline_ms: args.deadline_ms,
+            detail: args.detail,
+        };
+        let (profile, hook) = (args.assist_profile, args.assist_hook);
+        self.execute_response(UsageOperation::RelatedCode, args.response, move |kernel| {
+            let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
+            airk_kernel::with_assist(resolved, caller, || kernel.related_code(&request))
+        })
+        .await
+    }
+
+    #[tool(
+        name = "airk_read_document",
+        description = "Read indexed text from one current Word, Excel, PDF or other supported document. Supply its exact indexed path, optionally an index within scope, a section, page, sheet, cell range or phrase. The reply keeps original locators, the revision, byte and time limits, and any continuation.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn read_document(
+        &self,
+        Parameters(request): Parameters<airk_core::agent_assist::document::DocumentRequest>,
+    ) -> CallToolResult {
+        use airk_core::agent_assist::document::TIME_LIMIT;
+        let deadline = std::time::Instant::now() + TIME_LIMIT;
+        let deadline = self
+            .read_attempt
+            .as_ref()
+            .map_or(deadline, |attempt| deadline.min(attempt.deadline()));
+        self.execute_verification_aware(
+            UsageOperation::ReadDocument,
+            ResponseArgs {
+                response_mode: Some(response::ResponseMode::Full),
+                ..Default::default()
+            },
+            true,
+            move |kernel| kernel.read_document(&request, deadline),
+        )
+        .await
+    }
+
+    #[tool(
         name = "airk_outline",
-        description = "Read one indexed file's structure in file order: imports, definitions, call candidates and document facts with locations. This is read-only source evidence; suggest_view proposes an Explorer screen instead. Takes one exact path and pages with cursor; a first page may not reach a known definition, so prefer scoped airk_symbols/airk_code_facts for that. Compact minimal navigation is default; compact=false expands facts and IDs. Bounded or empty output is not a whole-file or complete-language claim. Use response_mode=full for provenance audits.",
+        description = "Use when you know one file and need to find where something is in it. Takes one exact path; returns its imports, definitions and document headings with line locations, in file order, paged by cursor. Compact by default; compact=false adds full facts and IDs. A large file can take several pages; airk_symbols with path finds one definition in it directly. Then, if useful: airk_read_file on a listed range.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -882,25 +1389,34 @@ impl AirkServer {
         )
     )]
     async fn outline(&self, Parameters(args): Parameters<OutlineArgs>) -> CallToolResult {
-        self.execute_response(UsageOperation::Outline, args.response, move |kernel| {
-            kernel.outline_conditional_page(
-                &args.path,
-                args.limit,
-                args.max_bytes,
-                &args.evidence.options()?,
-                &airk_core::discovery::DiscoveryOptions {
-                    minimal: args.compact.unwrap_or(true),
-                    cursor: args.cursor,
-                    compact: false,
-                },
-            )
-        })
+        self.execute_verified_response(
+            UsageOperation::Outline,
+            args.response,
+            args.verification.controls(),
+            move |kernel| {
+                kernel.outline_conditional_page(
+                    &args.path,
+                    args.limit,
+                    args.max_bytes,
+                    &args.evidence.options()?,
+                    &airk_core::discovery::DiscoveryOptions {
+                        minimal: airk_core::reply::ReplyDetail::compact(
+                            args.response.reply_detail,
+                            args.compact,
+                        )?
+                        .unwrap_or(true),
+                        cursor: args.cursor,
+                        compact: false,
+                    },
+                )
+            },
+        )
         .await
     }
 
     #[tool(
         name = "airk_symbols",
-        description = "Locate supported written code definitions before broad text search. Exact name is default: Session does not match OwnerSession. Explicit name_match=suffix/contains matches simple/qualified names case-sensitively; omit name to list within indexed language/profile or literal path_prefix. Keep compact discovery for candidates, then request compact=false on a selected scope for rich IDs/details. Consume cursor pages; include_count reports bounded count precision. Does not resolve dynamic/cross-file names. Use airk_code_facts for additional fact categories and response_mode=full for provenance audits.",
+        description = "Use to find where a named type, function or other definition is declared. Exact name by default (Session does not match OwnerSession); name_match=suffix or contains broadens it, case-sensitively; omit name to list the definitions under a path_prefix or language. Returns definition locations across all indexed files. It matches written names and does not resolve imports, aliases or dynamic dispatch. Compact results by default; compact=false on a chosen result adds full details and symbol IDs. Follow cursor only when you need more candidates. Then, if useful: airk_read_file for the body, airk_references for where the name is written.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -908,28 +1424,38 @@ impl AirkServer {
         )
     )]
     async fn symbols(&self, Parameters(args): Parameters<FactArgs>) -> CallToolResult {
-        self.execute_response(UsageOperation::Symbols, args.response, move |kernel| {
-            let options = airk_core::discovery::DiscoveryOptions {
-                minimal: args.compact.unwrap_or(true),
-                cursor: args.cursor.clone(),
-                compact: false,
-            };
-            let matching = airk_core::discovery::FactDiscoveryOptions {
-                name_match: args.name_match.map(Into::into),
-                include_count: args.include_count,
-            };
-            kernel.facts_page_with_options(
-                &args.query(Some("definition"), true, false),
-                &options,
-                &matching,
-            )
-        })
+        self.execute_verified_response(
+            UsageOperation::Symbols,
+            args.response,
+            args.verification.controls(),
+            move |kernel| {
+                let options = airk_core::discovery::DiscoveryOptions {
+                    minimal: airk_core::reply::ReplyDetail::compact(
+                        args.response.reply_detail,
+                        args.compact,
+                    )?
+                    .unwrap_or(true),
+                    cursor: args.cursor.clone(),
+                    compact: false,
+                };
+                let matching = airk_core::discovery::FactDiscoveryOptions {
+                    name_match: args.name_match.map(Into::into),
+                    include_count: args.include_count,
+                    ..Default::default()
+                };
+                kernel.facts_page_with_options(
+                    &args.query(Some("definition"), true, false),
+                    &options,
+                    &matching,
+                )
+            },
+        )
         .await
     }
 
     #[tool(
         name = "airk_imports",
-        description = "Inspect written import/use/include declarations by indexed language/profile, literal path prefix and optional name. Omitted name_match keeps the existing case-insensitive substring behavior; explicit exact/suffix/contains is case-sensitive. Use cursor continuation and optional include_count for bounded count precision. These are syntax candidates, not a resolved, transitive or dynamic dependency graph. Use response_mode=full for provenance/coverage audits.",
+        description = "Use to see what code declares it depends on: returns written import/use/include declarations by indexed language/profile, literal path prefix and optional name. Omitted name_match keeps the existing case-insensitive substring behavior; explicit exact/suffix/contains is case-sensitive. Use cursor continuation and optional include_count for bounded count precision. These are syntax candidates, not a resolved, transitive or dynamic dependency graph. Next: airk_outline or airk_read_file on a declaring file. Use response_mode=full for provenance/coverage audits.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -937,28 +1463,38 @@ impl AirkServer {
         )
     )]
     async fn imports(&self, Parameters(args): Parameters<FactArgs>) -> CallToolResult {
-        self.execute_response(UsageOperation::Imports, args.response, move |kernel| {
-            let options = airk_core::discovery::DiscoveryOptions {
-                minimal: args.compact.unwrap_or(true),
-                cursor: args.cursor.clone(),
-                compact: false,
-            };
-            let matching = airk_core::discovery::FactDiscoveryOptions {
-                name_match: args.name_match.map(Into::into),
-                include_count: args.include_count,
-            };
-            kernel.facts_page_with_options(
-                &args.query(Some("import"), false, false),
-                &options,
-                &matching,
-            )
-        })
+        self.execute_verified_response(
+            UsageOperation::Imports,
+            args.response,
+            args.verification.controls(),
+            move |kernel| {
+                let options = airk_core::discovery::DiscoveryOptions {
+                    minimal: airk_core::reply::ReplyDetail::compact(
+                        args.response.reply_detail,
+                        args.compact,
+                    )?
+                    .unwrap_or(true),
+                    cursor: args.cursor.clone(),
+                    compact: false,
+                };
+                let matching = airk_core::discovery::FactDiscoveryOptions {
+                    name_match: args.name_match.map(Into::into),
+                    include_count: args.include_count,
+                    ..Default::default()
+                };
+                kernel.facts_page_with_options(
+                    &args.query(Some("import"), false, false),
+                    &options,
+                    &matching,
+                )
+            },
+        )
         .await
     }
 
     #[tool(
         name = "airk_document_facts",
-        description = "Find repository requirements, dates, features, architecture/design/decision language, headings, configuration keys and asset facts. Select a durable document_key alone, or filter by exact kind, language/profile, literal path prefix or statement/name substring. Prose cues include heading context, written bounds/units and modality; they are evidence candidates, not inferred obligations. Documents retain original locations; explicitly published local OCR evidence carries its own provenance and recognition limitations. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
+        description = "Use to find repository requirements, dates, features, architecture/design/decision language, headings, configuration keys and asset facts. Select a durable document_key alone, or filter by exact kind, language/profile, literal path prefix or statement/name substring. Prose cues include heading context, written bounds/units and modality; they are evidence candidates, not inferred obligations. Documents retain original locations; explicitly published local OCR evidence carries its own provenance and recognition limitations. Next: airk_read_file or airk_context on a cited line. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -969,14 +1505,21 @@ impl AirkServer {
         &self,
         Parameters(args): Parameters<DocumentFactArgs>,
     ) -> CallToolResult {
-        self.execute_response(
+        self.execute_verified_response(
             UsageOperation::DocumentFacts,
             args.response,
+            args.verification.controls(),
             move |kernel| {
-                let compact = args.compact.unwrap_or(
-                    kernel.applied_index_detail()?
-                        == Some(airk_core::extraction::IndexDetail::AgentLean),
-                );
+                let compact = match airk_core::reply::ReplyDetail::compact(
+                    args.response.reply_detail,
+                    args.compact,
+                )? {
+                    Some(value) => value,
+                    None => {
+                        kernel.applied_index_detail()?
+                            == Some(airk_core::extraction::IndexDetail::AgentLean)
+                    }
+                };
                 if let Some(key) = continuity_selector(
                     args.document_key.as_deref(),
                     false,
@@ -1014,7 +1557,7 @@ impl AirkServer {
 
     #[tool(
         name = "airk_references",
-        description = "Locate exact-case whole-identifier matching lines in retained indexed text, including definitions, strings and comments. Markdown, HTML, scripts and source can all match; scope by path_prefix, exact indexed language or metadata-based evidence_kind for impact work. These are textual candidates, never resolved references. Omit new paging options for legacy index ordering; explicit order=index/path/code_first, filters, cursor, include_files or include_count select bounded pageable scanning. Page file summaries/counts disclose their scope and matching-line unit; incomplete scans never imply an exact corpus total. Consume continuation and check truncation/coverage before concluding no impact; verify live source before edits. Use response_mode=full for provenance/coverage audits.",
+        description = "Use to find every indexed line where an exact identifier is written, for usage or impact questions; call it directly when you know the identifier. Matches the exact-case whole identifier in code, comments, strings and documents, so results include its definitions, other names with the same spelling and mentions in text; a use written under another name is not matched. Scope with path_prefix, language or evidence_kind. Counts are matching lines. The reply says whether it scanned its whole scope; follow cursor to scan the rest. Then, if useful: airk_read_file around a chosen line.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -1022,45 +1565,50 @@ impl AirkServer {
         )
     )]
     async fn references(&self, Parameters(args): Parameters<ReferenceArgs>) -> CallToolResult {
-        self.execute_response(UsageOperation::References, args.response, move |kernel| {
-            let filters = airk_core::SearchFilters {
-                language: args.language,
-                evidence_kind: args.evidence_kind.map(Into::into),
-                exclude_path_prefix: args.exclude_path_prefix,
-            };
-            if args.cursor.is_none()
-                && args.order.is_none()
-                && !args.include_files
-                && !args.include_count
-                && filters.is_empty()
-            {
-                return kernel.references(
+        self.execute_verified_response(
+            UsageOperation::References,
+            args.response,
+            args.verification.controls(),
+            move |kernel| {
+                let filters = airk_core::SearchFilters {
+                    language: args.language,
+                    evidence_kind: args.evidence_kind.map(Into::into),
+                    exclude_path_prefix: args.exclude_path_prefix,
+                };
+                if args.cursor.is_none()
+                    && args.order.is_none()
+                    && !args.include_files
+                    && !args.include_count
+                    && filters.is_empty()
+                {
+                    return kernel.references(
+                        &args.name,
+                        &args.path_prefix,
+                        args.limit,
+                        args.max_bytes,
+                    );
+                }
+                kernel.references_page(
                     &args.name,
                     &args.path_prefix,
                     args.limit,
                     args.max_bytes,
-                );
-            }
-            kernel.references_page(
-                &args.name,
-                &args.path_prefix,
-                args.limit,
-                args.max_bytes,
-                &airk_core::references::ReferenceOptions {
-                    filters,
-                    cursor: args.cursor,
-                    order: args.order.map(Into::into).unwrap_or_default(),
-                    include_files: args.include_files,
-                    include_count: args.include_count,
-                },
-            )
-        })
+                    &airk_core::references::ReferenceOptions {
+                        filters,
+                        cursor: args.cursor,
+                        order: args.order.map(Into::into).unwrap_or_default(),
+                        include_files: args.include_files,
+                        include_count: args.include_count,
+                    },
+                )
+            },
+        )
         .await
     }
 
     #[tool(
         name = "airk_context",
-        description = "Expand a search/fact hit with bounded neighboring indexed lines around its line coordinate. PDF/DOCX/PPTX lines are extracted-text coordinates; keep the request within one original page/block/slide. Evidence reflects the last successful index. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
+        description = "Use to see more lines around one line you already have from a hit or citation. Returns the neighboring indexed lines, bounded by before, after and max_bytes. Pass the publication token of the hit as revision to stay on its snapshot. For extracted documents, keep within one page, block or slide. For an exact larger range use airk_read_file.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -1068,38 +1616,27 @@ impl AirkServer {
         )
     )]
     async fn context(&self, Parameters(args): Parameters<ContextArgs>) -> CallToolResult {
-        self.execute_response(UsageOperation::Context, args.response, move |kernel| {
-            kernel.context_conditional(
-                &args.path,
-                args.line,
-                args.before,
-                args.after,
-                args.max_bytes,
-                &args.evidence.options()?,
-            )
-        })
-        .await
-    }
-
-    #[tool(
-        name = "airk_changes",
-        description = "Inspect bounded observed indexed changes since an exact token and validate remembered evidence. Supply since or selectors. Check independent coverage and freshness; this does not verify live source. Consume every needed cursor page before advancing the baseline. index-current describes the index, not live files. Baselines retain bounded metadata across up to 64 publications/24 hours; pressure can advance explicit coverage floors. Moves are content-based candidates, not proof of filesystem intent. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
-        annotations(
-            read_only_hint = true,
-            destructive_hint = false,
-            open_world_hint = false
+        self.execute_verified_response(
+            UsageOperation::Context,
+            args.response,
+            args.verification.controls(),
+            move |kernel| {
+                kernel.context_conditional(
+                    &args.path,
+                    args.line,
+                    args.before,
+                    args.after,
+                    args.max_bytes,
+                    &args.evidence.options()?,
+                )
+            },
         )
-    )]
-    async fn changes(&self, Parameters(args): Parameters<ChangesArgs>) -> CallToolResult {
-        self.execute_response(UsageOperation::Changes, args.response, move |kernel| {
-            kernel.changes(&args.request()?)
-        })
         .await
     }
 
     #[tool(
         name = "airk_capabilities",
-        description = "Check native formats, explicitly provisioned local model/OCR/code-provider adapters and their limits before planning exploration. Works before indexing. Reports available capabilities, not whether optional providers or this collection are ready. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
+        description = "Check native formats, explicitly provisioned local model/OCR/code-provider adapters and their limits before planning exploration. Works before indexing. Reports available capabilities, not whether optional providers or this collection are ready. Terse replies summarize Workbench operation schemas; response_mode=full includes them. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -1123,11 +1660,12 @@ impl AirkServer {
             "workbench": airk_kernel::workbench::operation_catalog(),
             "discovery": {"cursor_tools":["airk_list_files","airk_outline","airk_symbols","airk_imports","airk_code_facts","airk_document_facts"], "binding":"exact publication, filters and representation", "compact_outline":true, "compact_symbols":true, "fact_result_key":"items", "compact_false":"rich facts with symbol IDs; independent of response mode", "budget":"complete serialized records plus new file/provenance bindings; framing is additional", "expired_cursor":"restart discovery"},
             "adapters": adapters,
-            "index_detail": {"new_collection_default":"agent_lean", "levels":["agent_lean","essential","balanced","detailed"], "labels":{"agent_lean":"Agent Lean","balanced":"Rich Structure","essential":"Search Only","detailed":"Detailed"}, "coverage":"Fact and relationship responses report their published indexing level and deliberate omissions. Configured changes apply only after a successful index. Optional provider imports preserve their source and producer binding."},
-            "history": {"supported":false,"exact_reads":[],"optional_retention":false,"search":false,"live_fallback":false,"checkpoints":false,"reason":"Source reads select one current index; retained change metadata does not enable old source reads"},
-            "changes": {"observed_indexed_changes":false,"remembered_evidence_validation":true,"expired_baseline":"baseline_unavailable","selectors":64,"selector_bytes":32768,"max_payload_bytes":65536,"exact_revision_tokens":true,"live_source_verified":false,"symbol_continuity":"adapter-specific conservative coverage","document_continuity":"adapter-specific conservative coverage"},
-            "change_retention": {"generations":64,"age_seconds":86400,"max_records":10000,"max_bytes":16777216,"source_history":false,"validation_current":"index-current","coverage":"independent floors; whole publication groups expire under generation, age or budget pressure"},
+            "source_verification_capability": airk_core::verification::catalog(),
+            "retained_profiles": airk_core::retention::catalog(),
+            "index_detail": {"new_collection_default":"agent_lean", "levels":["agent_lean","essential","balanced","detailed"], "labels":{"agent_lean":"Agent Lean","balanced":"Rich Structure (legacy balanced)","essential":"Search Only","detailed":"Detailed"}, "coverage":"Fact and relationship responses report their published indexing level and deliberate omissions. Configured changes apply only after a successful index. Optional provider imports preserve their source and producer binding."},
+            "history": {"supported":false,"exact_reads":[],"optional_retention":false,"search":false,"live_fallback":false,"checkpoints":false,"reason":"Source reads select one current index; AIRK keeps no change history"},
             "conditional_reads": {"tools":["airk_file_info","airk_read_file","airk_outline","airk_context"],"validator":"representation-specific if_evidence","follow_moves_default":false,"move_basis":"unique compatible exact content; not filesystem intent"},
+            "file_info_profile_families":{"input":"include_profile_families","default":false,"schema":"airk.profile-families/1","families":airk_core::profile_families::Family::ALL,"basis":"metadata_only","retention":"policy eligibility, not observed presence or completeness","collection_policy":"typed unavailable under partial Project scope","configured_file_profile":"unknown when fresh source/header selection would be required","live_source_checked":false},
             "code": ["rust","python","javascript/jsx","typescript/tsx","go","java","c","cpp","csharp","ruby","php","bash","powershell","lua","swift","kotlin","sql"],
             "structured": ["markdown","json","yaml","toml","html","css","xml","svg","csv","tsv","ini","dockerfile"],
             "documents": ["UTF-8 text","text-layer PDF","DOCX main-body paragraphs/tables with original row locations","XLSX worksheet cells and row facts","PPTX slide text in presentation order"],
@@ -1141,7 +1679,7 @@ impl AirkServer {
             "local_usage": "Content-free local aggregates are enabled by default; AIRK_USAGE_MODE=disabled opts out. CLI reports include measured stages, logical disk growth and process CPU where the host supports it; physical I/O remains unknown. Optional client/session imports, local tokenizer calibration and user-supplied price scenarios stay labeled; estimates are counterfactual context, never provider bills.",
             "search_modes": ["lexical", "vector", "hybrid"],
             "default_search": "Saved policy selects partial hybrid, lexical while pending, or requires complete vectors; vector opt-out selects lexical. Search and status disclose committed semantic readiness. MCP reads never start enrichment or download models.",
-            "semantic_search": "Vector/hybrid modes support explicitly provisioned local static word vectors or schema-2 CPU ONNX transformer models with a local BERT WordPiece tokenizer. Assets/specification bind the indexed generation. DiskANN retrieval remains approximate; MCP reads never download or use network inference. Small real-model tests do not establish production corpus quality. semantic=true aliases vector.",
+            "semantic_search": "Vector/hybrid modes support explicitly provisioned local static word vectors or the embedded CPU MiniLM model with a local BERT WordPiece tokenizer. Assets/specification bind the indexed generation. DiskANN retrieval remains approximate; MCP reads never download or use network inference. Small real-model tests do not establish production corpus quality. semantic=true aliases vector.",
             "limitations": ["No universal native type/name resolution or complete caller graph","Optional providers require provisioning; embedding models require corpus qualification","LSP evidence queries selected symbol positions; external/unindexed locations are rejected","OCR covers selected pages and may misrecognize layout/text","No legacy binary Office formats","No SVG rendering","Composite child evidence has explicit mapping, grammar and resource limits"]
         })) }).await
     }
@@ -1163,15 +1701,27 @@ fn render<T: Serialize>(
     usage: (airk_kernel::usage::RequestSpan, bool),
     result: anyhow::Result<T>,
     responses: &response::Session,
-    mode: response::ResponseMode,
+    projection: (
+        response::ResponseMode,
+        Option<airk_core::reply::ReplyDetail>,
+        Option<airk_core::verification::VerificationBudget>,
+        Option<std::time::Instant>,
+    ),
     include_status: bool,
     operation: UsageOperation,
 ) -> CallToolResult {
     let (span, record_usage) = usage;
+    if let Err(error) = kernel.scoped_read_fingerprint() {
+        return response::scoped_error_result(kernel, &error);
+    }
+    let (mode, reply_detail, verification, read_deadline) = projection;
     let mut logical = result
         .as_ref()
         .ok()
         .and_then(|value| serde_json::to_value(value).ok());
+    // A readiness observation still contended after its bounded repeats
+    // fails the read with its typed retry hint (change-log entry 54).
+    let mut readiness_error = None;
     if let Some(object) = logical.as_mut().and_then(serde_json::Value::as_object_mut) {
         let publication = [
             object.get("publication"),
@@ -1192,7 +1742,12 @@ fn render<T: Serialize>(
             if !object.contains_key("discovery_readiness")
                 || !object.contains_key("semantic_readiness")
             {
-                match kernel.readiness_observation(publication.token) {
+                match readiness::observe_with_retry(
+                    || kernel.readiness_observation(publication.token),
+                    readiness::READINESS_RETRY_BUDGET,
+                    &std::time::Instant::now,
+                    &std::thread::sleep,
+                ) {
                     Ok(Some((discovery, semantic))) => {
                         object.entry("discovery_readiness").or_insert_with(|| {
                             serde_json::to_value(discovery).unwrap_or(serde_json::Value::Null)
@@ -1200,6 +1755,11 @@ fn render<T: Serialize>(
                         object.entry("semantic_readiness").or_insert_with(|| {
                             serde_json::to_value(semantic).unwrap_or(serde_json::Value::Null)
                         });
+                    }
+                    Err(error)
+                        if airk_kernel::retrieval_retry::read_retry_hint(&error).is_some() =>
+                    {
+                        readiness_error = Some(error);
                     }
                     _ => {
                         object.insert(
@@ -1216,22 +1776,75 @@ fn render<T: Serialize>(
     {
         object.insert("request_id".into(), id.into());
     }
-    let mut display = logical.clone();
+    // Parse follows its plan's validated output allowance; other tools keep theirs.
+    let reply_limit = response::reply_limit_for(operation, logical.as_ref());
+    let scope_error = readiness_error.or_else(|| {
+        logical.as_mut().and_then(|logical| {
+            kernel
+                .annotate_scoped_read_within(logical, reply_limit)
+                .err()
+        })
+    });
+    let mut display = if scope_error.is_none() {
+        logical.clone()
+    } else {
+        None
+    };
+    let mut verification_failed = false;
+    let mut verification_error = scope_error;
     if let Some(display) = display.as_mut() {
+        airk_core::reply::ReplyDetail::annotate(display, reply_detail);
         response::fact_items(display, operation);
-        responses.display(display, mode, include_status);
+        if let Some(budget) = verification {
+            // The receipt shares the tool's own reply ceiling (Answer /3:
+            // 131,072), the frame its Union packed the reply into.
+            match kernel.verify_returned_sources_within(display, budget, read_deadline, reply_limit)
+            {
+                Ok(receipt) => match airk_core::verification::attach_response(display, receipt) {
+                    Ok(failed) => verification_failed = failed,
+                    Err(error) => verification_error = Some(error),
+                },
+                Err(error) => verification_error = Some(error),
+            }
+        }
+        verification_failed |= airk_core::verification::mark_required_failure(display);
+        // A verification fence may refuse this otherwise materialized read.
+        // Do not acknowledge observations that the client never receives.
+        if verification_error.is_none() {
+            match kernel.scoped_read_fingerprint() {
+                Ok(_) => responses.display(display, mode, include_status),
+                Err(error) => verification_error = Some(error),
+            }
+        }
     }
-    let rendered = match result {
+    let mut rendered = match verification_error.map_or(result, Err) {
         Ok(value) => match display
             .as_ref()
             .map_or_else(|| serde_json::to_string(&value), serde_json::to_string)
         {
-            Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+            Ok(text) => {
+                if verification_failed {
+                    CallToolResult::error(vec![ContentBlock::text(text)])
+                } else {
+                    CallToolResult::success(vec![ContentBlock::text(text)])
+                }
+            }
             Err(error) => CallToolResult::error(vec![ContentBlock::text(error.to_string())]),
         },
-        Err(error) => response::error_result(&error),
+        Err(error) => response::scoped_error_result(kernel, &error),
     };
-    let bytes = serde_json::to_vec(&rendered).map_or(0, |v| v.len());
+    let mut bytes = serde_json::to_vec(&rendered).map_or(0, |v| v.len());
+    if kernel.scope_observation().is_some() && bytes.saturating_add(2048) > reply_limit {
+        rendered = response::scoped_error_result(
+            kernel,
+            &airk_core::scoped_reads::ScopeReplyBudget {
+                required_bytes: bytes.saturating_add(2048),
+                maximum_bytes: reply_limit,
+            }
+            .into(),
+        );
+        bytes = serde_json::to_vec(&rendered).map_or(0, |value| value.len());
+    }
     if record_usage {
         kernel.finish_usage(
             span,
@@ -1241,13 +1854,16 @@ fn render<T: Serialize>(
             ResponseRepresentation::McpToolResultJson,
         );
     }
-    rendered
+    match kernel.scoped_read_fingerprint() {
+        Ok(_) => rendered,
+        Err(error) => response::scoped_error_result(kernel, &error),
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for AirkServer {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(rmcp::model::Implementation::new(
                 "airk",
                 env!("CARGO_PKG_VERSION"),
@@ -1256,23 +1872,10 @@ impl ServerHandler for AirkServer {
     }
 }
 
-pub async fn serve(kernel: Kernel) -> anyhow::Result<()> {
-    let server = AirkServer::new(kernel);
-    let admission = server.admission.clone();
-    let service = rmcp::service::serve_directly(
-        lifecycle::StdioLifecycle::new(server),
-        rmcp::transport::stdio(),
-        None,
-    );
-    let result = service.waiting().await;
-    admission.shutdown().await;
-    result?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn terse_envelope_keeps_identity_citations_and_omission_state() {
@@ -1310,26 +1913,35 @@ mod tests {
         kernel.configure_vectors(false)?;
         kernel.index()?;
         let server = AirkServer::new(kernel);
-        for full in [false, true] {
-            let args = serde_json::from_value(
-                serde_json::json!({ "query": "ConfigureAuthentication", "mode": "lexical",
-                "limit": if full { 2 } else { 10 }, "max_bytes": if full { 16384 } else { 4096 }, "full_chunks": full }),
-            )?;
-            let result = server.search(Parameters(args)).await;
-            assert!(!result.is_error.unwrap_or(false), "{result:?}");
-            let body: serde_json::Value =
-                serde_json::from_str(&result.content[0].as_text().unwrap().text)?;
-            let hits = body["hits"].as_array().unwrap();
-            assert_eq!(hits.len(), if full { 2 } else { 10 });
-            for hit in hits {
-                let excerpt = hit["text"].as_str().unwrap();
-                assert!(excerpt.contains("ConfigureAuthentication"));
-                if full {
-                    assert_eq!(excerpt, text);
-                } else {
-                    assert!(excerpt.len() <= 768);
+        for detail in [None, Some("lean"), Some("rich")] {
+            for full_chunks in [None, Some(false), Some(true)] {
+                let full = full_chunks.unwrap_or(false);
+                let mut value = serde_json::json!({ "query": "ConfigureAuthentication", "mode": "lexical",
+                    "limit": if full { 2 } else { 10 }, "max_bytes": if full { 16384 } else { 4096 }, "full_chunks":full_chunks });
+                if let Some(detail) = detail {
+                    value["reply_detail"] = json!(detail);
                 }
-                assert_eq!(hit["citation"]["start_line"], 1);
+                let args = serde_json::from_value(value)?;
+                let result = server.search(Parameters(args)).await;
+                assert!(!result.is_error.unwrap_or(false), "{result:?}");
+                let body: serde_json::Value =
+                    serde_json::from_str(&result.content[0].as_text().unwrap().text)?;
+                let hits = body["hits"].as_array().unwrap();
+                assert_eq!(
+                    hits.len(),
+                    if full { 2 } else { 10 },
+                    "{detail:?} {full_chunks:?}"
+                );
+                for hit in hits {
+                    let excerpt = hit["text"].as_str().unwrap();
+                    assert!(excerpt.contains("ConfigureAuthentication"));
+                    if full {
+                        assert_eq!(excerpt, text);
+                    } else {
+                        assert!(excerpt.len() <= 768);
+                    }
+                    assert_eq!(hit["citation"]["start_line"], 1);
+                }
             }
         }
         Ok(())
@@ -1412,25 +2024,77 @@ mod tests {
     }
 
     #[test]
-    fn changes_and_conditional_schemas_preserve_scope_and_bounds() {
-        let args: ChangesArgs = serde_json::from_value(
-            serde_json::json!({"selectors":[{"kind":"path","path":"one.rs"}]}),
-        )
-        .unwrap();
-        let request = args.request().unwrap();
-        request.validate().unwrap();
-        assert_eq!(request.limit, 10);
-        assert_eq!(request.max_bytes, 8192);
-        assert!(!request.include_symbols && !request.include_documents);
-        let mut excessive = request.clone();
-        excessive.selectors = vec![request.selectors[0].clone(); 65];
-        assert!(excessive.validate().is_err());
+    fn code_fact_ranges_and_minimal_rows_are_opt_in_and_refuse_conflicts() {
+        use airk_core::extraction::IndexDetail;
+        let args =
+            |value: serde_json::Value| -> CodeFactArgs { serde_json::from_value(value).unwrap() };
+        let lean = || Ok(Some(IndexDetail::AgentLean));
+        let detailed = || Ok(Some(IndexDetail::Detailed));
+        // Omitted controls keep the existing compact default per index detail.
+        assert_eq!(
+            code_fact_projection(&args(serde_json::json!({})), lean).unwrap(),
+            (true, false)
+        );
+        assert_eq!(
+            code_fact_projection(&args(serde_json::json!({})), detailed).unwrap(),
+            (false, false)
+        );
         for value in [
-            serde_json::json!({"selectors":[],"collection":"other"}),
-            serde_json::json!({"selectors":[{"kind":"path","path":"one.rs","unexpected":true}]}),
+            serde_json::json!({"minimal":true}),
+            serde_json::json!({"minimal":true,"compact":true}),
+            serde_json::json!({"minimal":true,"reply_detail":"lean"}),
         ] {
-            assert!(serde_json::from_value::<ChangesArgs>(value).is_err());
+            assert_eq!(
+                code_fact_projection(&args(value), detailed).unwrap(),
+                (false, true)
+            );
         }
+        let key = "01".repeat(16);
+        for (value, field) in [
+            (
+                serde_json::json!({"minimal":true,"compact":false}),
+                "minimal",
+            ),
+            (
+                serde_json::json!({"minimal":true,"reply_detail":"rich"}),
+                "minimal",
+            ),
+            (
+                serde_json::json!({"symbol_key":key,"start_line":1}),
+                "start_line",
+            ),
+            (
+                serde_json::json!({"symbol_key":key,"end_line":1}),
+                "end_line",
+            ),
+            (
+                serde_json::json!({"symbol_key":key,"minimal":true}),
+                "minimal",
+            ),
+        ] {
+            let error = code_fact_projection(&args(value), lean).unwrap_err();
+            let typed = error
+                .downcast_ref::<airk_core::read_arguments::ReadArgumentError>()
+                .unwrap();
+            assert_eq!(
+                (typed.code, typed.field.as_str()),
+                ("invalid_arguments", field)
+            );
+        }
+        let schema = serde_json::to_value(schemars::schema_for!(CodeFactArgs)).unwrap();
+        for field in ["start_line", "end_line", "minimal"] {
+            assert!(schema["properties"].get(field).is_some(), "{field}");
+            assert!(
+                !schema["required"]
+                    .as_array()
+                    .is_some_and(|required| required.contains(&field.into())),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn conditional_schemas_preserve_scope_and_bounds() {
         let args: ReadArgs = serde_json::from_value(
             serde_json::json!({"path":"one.rs","start_line":1,"end_line":2}),
         )
@@ -1452,10 +2116,40 @@ mod tests {
             serde_json::from_value(serde_json::json!({"query":"fixture"})).unwrap();
         assert!(default.mode.is_none());
         assert!(!default.semantic);
+        assert_eq!(default.limit, None);
         let hybrid: SearchArgs =
             serde_json::from_value(serde_json::json!({"query":"fixture", "mode":"hybrid"}))
                 .unwrap();
         assert!(matches!(hybrid.mode, Some(SearchMode::Hybrid)));
+        for limit in [1, 10, 100] {
+            let args: SearchArgs =
+                serde_json::from_value(serde_json::json!({"query":"fixture", "limit":limit}))
+                    .unwrap();
+            assert_eq!(args.limit, Some(limit));
+        }
+        for invalid in [
+            serde_json::Value::Null,
+            serde_json::json!("10"),
+            serde_json::json!(1.5),
+        ] {
+            assert!(
+                serde_json::from_value::<SearchArgs>(
+                    serde_json::json!({"query":"fixture", "limit":invalid})
+                )
+                .is_err()
+            );
+        }
+        let schema = serde_json::to_value(schemars::schema_for!(SearchArgs)).unwrap();
+        let limit = &schema["properties"]["limit"];
+        assert_eq!(limit["type"], "integer");
+        assert_eq!(limit["minimum"], 1);
+        assert_eq!(limit["maximum"], 100);
+        assert!(
+            !schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("limit"))
+        );
         assert!(
             serde_json::from_value::<SearchArgs>(
                 serde_json::json!({"query":"fixture", "mode":"remote"})

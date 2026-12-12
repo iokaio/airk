@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Names of the AIRK-only GitHub-hosted larger runners in the `airk-ci` runner
+# group (decision 101). actionlint knows GitHub's standard labels but not an
+# organization's runner names, so the quick job's workflow check needs this
+# list. Keep it identical to the runner names the workflows and
+# scripts/ci-plan.py use; scripts/tests/test_ci_plan.py checks the agreement.
+self-hosted-runner:
+  labels:
+    - airk-linux-8
+    - airk-windows-8

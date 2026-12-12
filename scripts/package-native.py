@@ -16,12 +16,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PAYLOAD_BYTES = 4_294_967_296
 MAX_PAYLOAD_FILES = 2049
-TARGETS = {
-    "x86_64-unknown-linux-gnu": "linux-x64",
-    "x86_64-pc-windows-msvc": "win32-x64",
-    "aarch64-apple-darwin": "darwin-arm64",
-    "x86_64-apple-darwin": "darwin-x64",
-}
+TARGETS = (
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+)
 
 
 def runtime_builder():
@@ -74,6 +74,11 @@ def inventory(stage):
                 if entries > 4096:
                     raise ValueError("Runtime topology exceeds installer budget")
                 path = Path(entry.path)
+                if entry.name.casefold() in {
+                    "service-1.4.sqlite3", "service-1.4.sqlite3-wal", "service-1.4.sqlite3-shm",
+                    "service-1.4.sqlite3-journal",
+                }:
+                    raise ValueError("Live registry files are not payload: " + entry.name)
                 # Windows DirEntry's cached find-data may report st_nlink=0;
                 # obtain actual file metadata before checking aliases.
                 metadata = path.lstat()
@@ -121,37 +126,73 @@ def write_archive(stage, archive, expected, executable):
     verify_archive(archive, expected, executable)
 
 
+def write_runtime_archive(runtime, output, archive, files, executables):
+    stage = output / "stage"
+    stage.mkdir()
+    for name in files:
+        destination = stage / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(runtime / name, destination)
+    for name in executables:
+        (stage / name).chmod(0o755)
+    if inventory(stage) != files:
+        raise SystemExit("Runtime payload changed during staging")
+    write_archive(stage, archive, files, executables)
+
+
+def validate_install_manifest(install):
+    if not isinstance(install, dict) or set(install) != {"schema", "version", "os", "arch", "files"}:
+        raise ValueError("Runtime install manifest fields differ from the current package contract")
+
+
 def validate_runtime(runtime, version, target, source):
     files = inventory(runtime)
     install = bounded_json(runtime / "airk-install.json")
+    validate_install_manifest(install)
     pair = bounded_json(runtime / "airk-runtime.json", 4096)
     build = bounded_json(runtime / "airk-build.json", 65_536)
     operating_system = "windows" if "windows" in target else "macos" if "apple" in target else "linux"
     architecture = "aarch64" if target.startswith("aarch64-") else "x86_64"
+    builder = runtime_builder()
+    split = builder.split_pair_version(version)
     for metadata in (install, pair):
-        if metadata.get("schema") != 1 or metadata.get("version") != version or metadata.get("os") != operating_system or metadata.get("arch") != architecture:
+        if metadata is pair:
+            expected_schema = builder.split_receipts().PAIR_METADATA if split else 2 if builder.single_image_version(version) else 1
+        else:
+            expected_schema = builder.split_receipts().INSTALL_MANIFEST if split else 1
+        if metadata.get("schema") != expected_schema or metadata.get("version") != version or metadata.get("os") != operating_system or metadata.get("arch") != architecture:
             raise ValueError("Runtime pair platform/version differs")
     expected = {name: value for name, value in files.items() if name != "airk-install.json"}
     if install.get("files") != expected:
         raise ValueError("Runtime install inventory differs from complete payload")
-    if build.get("schema") != 1 or build.get("source") != source or build.get("runtime") != pair:
+    if build.get("schema") != (builder.split_receipts().BUILD_RECEIPT if split else 1) or build.get("source") != source or build.get("runtime") != pair:
         raise ValueError("Runtime build receipt differs from current source/pair")
-    builder = runtime_builder()
-    main, helper = builder.runtime_names(operating_system)
-    allowed = {main, helper, "airk-install.json", "airk-runtime.json", "airk-build.json", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"}
+    executables = builder.runtime_executables(operating_system, version)
+    if split:
+        # Both images, by name: a payload missing either one (including airk without airk) is refused.
+        missing = [name for name in executables if name not in files]
+        if missing:
+            raise ValueError("Runtime pair executable missing: " + ", ".join(missing))
+        try:
+            builder.split_receipts().validate_build_receipt(build)
+        except ValueError as error:
+            raise ValueError("Runtime build receipt differs from the split receipt contract: " + str(error)) from error
+    main = executables[0]
+    launcher = builder.launcher_name(operating_system, version)
+    if launcher != main and launcher not in files:
+        raise ValueError("Runtime standalone launcher image is missing")
+    allowed = {*executables, launcher, "airk-install.json", "airk-runtime.json", "airk-build.json", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"}
     required = allowed | {"notices/inventory.json", "notices/bom.cdx.json", "notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json"}
+    # The Windows 1.8.230 candidate is the first Candle pair with both embedded models.
+    if tuple(map(int, version.split("."))) >= (1, 8, 230):
+        for relative, (_, expected_digest) in builder.load_script("license-notices").model_notice_sources(ROOT).items():
+            name = "notices/" + relative
+            required.add(name)
+            if files.get(name) != expected_digest:
+                raise ValueError("Pinned model notice differs or is missing: " + name)
     if not required.issubset(files):
         raise ValueError("Runtime pair legal/notice inventory is incomplete")
     allowed = set(required)
-    inference_assets = builder.inference_assets(operating_system, architecture) if builder.int8_version(version) else {}
-    for name, row in inference_assets.items():
-        if operating_system == "macos" and "macho_payload_sha256" in row:
-            metadata = (runtime / name).stat()
-            if metadata.st_size > 64 << 20 or builder.load_script("macho-identity").payload_digest((runtime / name).read_bytes()) != row["macho_payload_sha256"]:
-                raise ValueError("Signed inference library content differs")
-        elif files.get(name) != row["sha256"]:
-            raise ValueError("Pinned offline inference library/notice differs: " + name)
-        allowed.add(name)
     if operating_system == "macos":
         for name, expected in builder.macos_bundle_files(version).items():
             if (runtime / name).stat().st_size != len(expected) or (runtime / name).read_bytes() != expected:
@@ -175,16 +216,38 @@ def validate_runtime(runtime, version, target, source):
             allowed.add(directory + name)
     if set(files) != allowed:
         raise ValueError("Unexpected runtime payload outside native/legal allowlist")
-    if pair.get("airk_sha256") != files.get(main) or pair.get("embed_sha256") != files.get(helper) or not files.get(main) or not files.get(helper):
+    if not builder.runtime_metadata_matches(pair, version, operating_system, architecture, files):
         raise ValueError("Runtime pair executable digests differ")
-    return files, (main, helper)
+    return files, tuple(dict.fromkeys((*executables, launcher)))
+
+
+def split_candidate(common, files, executables, runtime, model_smoke):
+    """`airk-native-candidate/4` (split C7): both image digests, the admin binding from the
+    validated build receipt and the interface versions; no `vsix_target` (U29)."""
+    pair = bounded_json(runtime / "airk-runtime.json", 4096)
+    build = bounded_json(runtime / "airk-build.json", 65_536)
+    receipt = {"schema": "airk-native-candidate/4", **common,
+               "airk_sha256": files[executables[0]], "airkctl_sha256": files[executables[1]],
+               "admin_assets": {"inventory_sha256": build["admin_assets"]["inventory_sha256"],
+                                "bundle_sha256": build["admin_assets"]["bundle_sha256"]},
+               "i1_protocol": pair["i1_protocol"], "i2_contract": pair["i2_contract"],
+               "embedded_model_smoke": model_smoke,
+               "qualification": "native service pair candidate; installed acceptance and oldest OS not qualified"}
+    runtime_builder().split_receipts().validate_native_candidate(receipt)
+    return receipt
 
 
 def source_packaging_metadata(path, target, signed):
     receipt = bounded_json(path, 4_194_304)
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
-    if (not signed or receipt.get("schema") != "airk-native-candidate/2"
-            or receipt.get("version") != version or receipt.get("target") != target
+    # A split pair is repackaged only from its own tested airk-native-candidate/4 receipt. The
+    # C7 owner is loaded beside this file (not through ROOT, which tests may relocate).
+    specification = importlib.util.spec_from_file_location("airk_split_receipts", Path(__file__).with_name("split_receipts.py"))
+    receipts = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(receipts)
+    if not receipts.split_version(version) or receipt.get("schema") != receipts.NATIVE_CANDIDATE:
+        raise ValueError(f"Source packaging metadata requires {receipts.NATIVE_CANDIDATE}")
+    if (not signed or receipt.get("version") != version or receipt.get("target") != target
             or receipt.get("dirty_checkout") is not False or receipt.get("signed_distribution") is not False
             or receipt.get("cargo_lock_sha256") != sha256(ROOT / "Cargo.lock")
             or receipt.get("toolchain_file_sha256") != sha256(ROOT / "rust-toolchain.toml")
@@ -202,9 +265,14 @@ def main():
     parser.add_argument("--output", type=Path, help="Fresh directory inside ignored artifacts/; defaults to artifacts/native/<target>")
     parser.add_argument("--runtime-dir", type=Path, required=True, help="Exact tested build-service-runtime.py output")
     parser.add_argument("--signed-dir", type=Path, help="Fresh sign-native.py artifact copy and receipt, verified again on this OS")
+    parser.add_argument("--local-artifact-signing", action="store_true", help="Explicitly consume a Windows local-signing pair; never hosted release provenance")
     parser.add_argument("--source-manifest", type=Path, help="Reuse verified CI compiler metadata for signed repackaging")
     parser.add_argument("--signtool", default="signtool")
     args = parser.parse_args()
+    subprocess.run([sys.executable, "-B", str(ROOT / "scripts/dev/check-workbench-help.py"),
+                    "--check"], cwd=ROOT, check=True)
+    if args.local_artifact_signing and (args.target != "x86_64-pc-windows-msvc" or not args.signed_dir):
+        parser.error("Local Artifact Signing packaging requires the Windows target and --signed-dir")
     source_manifest = None
     if args.source_manifest:
         source_manifest = source_packaging_metadata(args.source_manifest, args.target, bool(args.signed_dir))
@@ -216,6 +284,8 @@ def main():
         metadata = json.loads(capture("cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"))
         version = next(p["version"] for p in metadata["packages"] if p["name"] == "airk-cli")
     builder = runtime_builder()
+    if not builder.split_pair_version(version):
+        parser.error("Native candidate packaging requires the current service and CLI pair")
     runtime = args.runtime_dir.resolve(strict=True)
     if runtime.is_symlink() or not runtime.is_dir():
         raise SystemExit("Expected an immutable tested runtime pair directory")
@@ -225,29 +295,20 @@ def main():
         specification = importlib.util.spec_from_file_location("airk_signing", ROOT / "scripts/sign-native.py")
         signer = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(signer)
-        runtime, signing = signer.read_verified_pair(args.signed_dir.resolve(strict=True), runtime, args.target,
-                                                     capture("git", "rev-parse", "HEAD"), sha256(ROOT / "Cargo.lock"), args.signtool)
+        arguments = (args.signed_dir.resolve(strict=True), runtime, args.target,
+                     capture("git", "rev-parse", "HEAD"), sha256(ROOT / "Cargo.lock"), args.signtool)
+        runtime, signing = (signer.read_verified_pair(*arguments, allow_local=True) if args.local_artifact_signing
+                            else signer.read_verified_pair(*arguments))
         files, executables = validate_runtime(runtime, version, args.target, builder.source_identity())
-    executable, helper = executables
     output = (args.output or ROOT / "artifacts" / "native" / args.target).resolve()
     if not output.is_relative_to((ROOT / "artifacts").resolve()) or output == (ROOT / "artifacts").resolve():
         raise SystemExit("Candidate output must be a fresh subdirectory of artifacts/")
     # Fresh staging prevents stale files from entering a new candidate.
     output.mkdir(parents=True, exist_ok=False)
-    stage = output / "stage"
     publish = output / "publish"
-    stage.mkdir()
     publish.mkdir()
-    for name in files:
-        destination = stage / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(runtime / name, destination)
-    for name in executables:
-        (stage / name).chmod(0o755)
-    if inventory(stage) != files:
-        raise SystemExit("Runtime payload changed during staging")
     archive = publish / ("airk-" + version + "-" + args.target + ".zip")
-    write_archive(stage, archive, files, executables)
+    write_runtime_archive(runtime, output, archive, files, executables)
     smoke = output / "smoke"
     smoke.mkdir()
     with zipfile.ZipFile(archive) as zipped:
@@ -257,36 +318,40 @@ def main():
             destination.parent.mkdir(parents=True, exist_ok=True)
             with zipped.open(name) as source, destination.open("xb") as output_file:
                 shutil.copyfileobj(source, output_file, length=1_048_576)
+    operating_system = "windows" if "windows" in args.target else "macos" if "apple" in args.target else "linux"
     for name in executables:
         (smoke / name).chmod(0o755)
-        if capture(str(smoke / name), "--version") != Path(name).stem + " " + version:
+        identity = "airk" if name.endswith("/airk-launcher-image") else Path(name).stem
+        if capture(*builder.version_command(smoke, name, version)) != identity + " " + version:
             raise SystemExit("Archived executable version differs")
-    result = json.loads(capture(str(smoke / executable), "runtime", "self-test"))
+    service = builder.service_executable(operating_system, version)
+    result = json.loads(capture(str(smoke / service), "__airk_role", "setup-interim", "runtime", "self-test"))
     if result.get("self_test") != "passed" or result.get("version") != version:
         raise SystemExit("Archived native service pair self-test failed")
-    model_report = json.loads(capture(str(smoke / executable), "model-catalog"))
     catalog = json.loads((ROOT / "crates/airk-retrieval/src/model_catalog.json").read_text(encoding="utf-8"))
-    selected = model_report.get("selection", {}).get("profile_id")
+    embedded = builder.verify_embedded_models(smoke, operating_system, version)
+    # The offline smoke selects the profile; the source catalog supplies its manifest.
+    model_smoke = builder.verify_model_smoke(smoke, operating_system, version)
+    selected = model_smoke["profile"]
     profile = next((p for p in catalog["profiles"] if p["id"] == selected), None)
-    if profile is None or model_report.get("bundled_model", {}).get("manifest") != profile["manifest"]:
-        raise SystemExit("Archived model metadata differs from source catalog")
-    embedded = builder.verify_embedded_models(smoke, "windows" if "windows" in args.target else "macos" if "apple" in args.target else "linux")
-    receipt = {
-        "schema": "airk-native-candidate/2", "version": version,
-        "bundled_model": model_report["bundled_model"],
-        "embedded_models": embedded,
-        "source": builder.source_identity(), "install_manifest_sha256": files["airk-install.json"],
-        "target": args.target, "vsix_target": TARGETS[args.target],
+    if profile is None:
+        raise SystemExit("Archived inference probe selected a profile outside the source catalog")
+    bundled_model = {"manifest": profile["manifest"]}
+    common = {
+        "version": version, "target": args.target,
         "commit": capture("git", "rev-parse", "HEAD"),
         "tree": capture("git", "rev-parse", "HEAD^{tree}"),
         "dirty_checkout": bool(capture("git", "status", "--porcelain")),
+        "source": builder.source_identity(),
         "cargo_lock_sha256": sha256(ROOT / "Cargo.lock"),
         "toolchain_file_sha256": sha256(ROOT / "rust-toolchain.toml"),
         "rustc": compiler, "cargo": source_manifest["cargo"] if source_manifest else capture("cargo", "--version"),
         "archive": archive.name, "archive_sha256": sha256(archive),
-        "payload": files, "signed_distribution": signing is not None, "signing": signing,
-        "qualification": "native CLI candidate; installed editor and oldest OS not qualified",
+        "install_manifest_sha256": files["airk-install.json"], "payload": files,
+        "bundled_model": bundled_model, "embedded_models": embedded,
+        "signed_distribution": signing is not None, "signing": signing,
     }
+    receipt = split_candidate(common, files, executables, runtime, model_smoke)
     (publish / "manifest.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     (publish / "SHA256SUMS").write_text(
         sha256(archive) + "  " + archive.name + "\n" +

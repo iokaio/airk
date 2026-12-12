@@ -1,0 +1,1106 @@
+{
+  "schema": "airk.split-fixture.i1-control-methods/1",
+  "contract": "docs/split/contracts.md §2.1–§2.3 and §2.8; owner airk_core::service (ControlMethod, ControlResponse). One group per landed C2 variant: exact request and response bytes, the response frame budget and reviewed refusals. Written independently of the code under test.",
+  "variants": [
+    {
+      "variant": "tools_catalog",
+      "method": "M2",
+      "methods": [
+        {
+          "name": "list_with_schemas",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":true}}}}",
+          "response_frame_budget": 1048576,
+          "request_frame_budget": 65536
+        },
+        {
+          "name": "list_names_only",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}}}}",
+          "response_frame_budget": 1048576,
+          "request_frame_budget": 65536
+        },
+        {
+          "name": "help",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"help\":{\"tool\":\"airk_search\"}}}}",
+          "response_frame_budget": 1048576,
+          "request_frame_budget": 65536
+        },
+        {
+          "name": "other_methods_keep_the_default_budget",
+          "bytes": "\"health\"",
+          "response_frame_budget": 65536,
+          "request_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "connection_id_null",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}},\"connection_id\":null}}"
+        },
+        {
+          "name": "unknown_detail",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"call\":{\"tool\":\"x\"}}}}"
+        },
+        {
+          "name": "missing_detail",
+          "bytes": "{\"tools_catalog\":{}}"
+        },
+        {
+          "name": "extra_field",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":true}},\"project\":1}}"
+        },
+        {
+          "name": "list_without_schemas",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{}}}}"
+        },
+        {
+          "name": "list_extra_field",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":true,\"limit\":1}}}}"
+        },
+        {
+          "name": "help_tool_not_string",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"help\":{\"tool\":1}}}}"
+        },
+        {
+          "name": "combined_null",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}},\"combined\":null}}"
+        },
+        {
+          "name": "combined_extra_field",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}},\"combined\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"],\"extra\":1}}}"
+        },
+        {
+          "name": "list_for_an_open_connection_removed",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}},\"connection_id\":\"1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c\"}}"
+        },
+        {
+          "name": "removed_list_for_a_combined_session",
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}},\"combined\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"],\"index_ids\":[\"idx_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"]}}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "document_text_is_kept_exactly",
+          "bytes": "{\"status\":\"tools_catalog\",\"document\":\"{\\n  \\\"tools\\\": []\\n}\"}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "document_not_text",
+          "bytes": "{\"status\":\"tools_catalog\",\"document\":{\"tools\":[]}}"
+        },
+        {
+          "name": "extra_field",
+          "bytes": "{\"status\":\"tools_catalog\",\"document\":\"{}\",\"truncated\":false}"
+        }
+      ]
+    },
+    {
+      "variant": "tools_call",
+      "method": "M3",
+      "methods": [
+        {
+          "name": "project_selection",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}",
+          "request_frame_budget": 131072,
+          "response_frame_budget": 4194304
+        },
+        {
+          "name": "non_ascii_arguments_stay_raw",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"résumé ✓\"},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}",
+          "request_frame_budget": 131072,
+          "response_frame_budget": 4194304
+        },
+        {
+          "name": "unselected_help",
+          "bytes": "{\"tools_call\":{\"tool\":\"help\",\"arguments\":{\"topic\":\"workbench\"},\"selection\":\"unselected\",\"response_mode\":\"terse\",\"usage_client\":\"cli\"}}",
+          "request_frame_budget": 131072,
+          "response_frame_budget": 4194304
+        },
+        {
+          "name": "admin_selection",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":\"admin\",\"response_mode\":\"terse\",\"usage_client\":\"unknown\"}}",
+          "request_frame_budget": 131072,
+          "response_frame_budget": 4194304
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "missing_usage_client",
+          "bytes": "{\"tools_call\":{\"tool\":\"x\",\"arguments\":{},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\"}}"
+        },
+        {
+          "name": "arguments_not_object",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":[1],\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
+        },
+        {
+          "name": "unknown_selection",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"combined\":{\"project_ids\":[]}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
+        },
+        {
+          "name": "uppercase_binding",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"project\":{\"binding\":\"ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
+        },
+        {
+          "name": "selection_extra_field",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\",\"root\":\"/x\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
+        },
+        {
+          "name": "catalog_request_extra_field",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"catalog\":{\"request\":{\"schema\":1,\"context_key\":\"0404040404040404040404040404040404040404040404040404040404040404\",\"namespace\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_catalog_revision\":3,\"grant_id\":\"grt_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_grant_revision\":2,\"index_id\":\"idx_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"project_ids\":[\"prj_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\"],\"extra\":1}}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
+        },
+        {
+          "name": "unknown_response_mode",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"verbose\",\"usage_client\":\"cli\"}}"
+        },
+        {
+          "name": "unknown_client",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\",\"usage_client\":\"robot\"}}"
+        },
+        {
+          "name": "extra_field",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\",\"read_budget\":1}}"
+        },
+        {
+          "name": "unselected_with_fields",
+          "bytes": "{\"tools_call\":{\"tool\":\"help\",\"arguments\":{},\"selection\":{\"unselected\":{}},\"response_mode\":\"terse\",\"usage_client\":\"cli\"}}"
+        },
+        {
+          "name": "combined_unknown_availability",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":{\"combined\":{\"request\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"]},\"member_availability\":\"all\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
+        },
+        {
+          "name": "combined_null_project_ids",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":{\"combined\":{\"request\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"]},\"project_ids\":null}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
+        },
+        {
+          "name": "combined_extra_field",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":{\"combined\":{\"request\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"]},\"explorer\":true}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
+        },
+        {
+          "name": "admin_selection_with_fields",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":{\"admin\":{\"session\":\"x\"}},\"response_mode\":\"terse\",\"usage_client\":\"unknown\"}}"
+        },
+        {
+          "name": "removed_catalog_selection_terse_empty_arguments",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_status\",\"arguments\":{},\"selection\":{\"catalog\":{\"request\":{\"schema\":1,\"context_key\":\"0404040404040404040404040404040404040404040404040404040404040404\",\"namespace\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_catalog_revision\":3,\"grant_id\":\"grt_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_grant_revision\":2,\"index_id\":\"idx_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"project_ids\":[\"prj_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\"]}}},\"response_mode\":\"terse\",\"usage_client\":\"cli\"}}"
+        },
+        {
+          "name": "removed_combined_session_only",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":{\"combined\":{\"request\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"]}}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
+        },
+        {
+          "name": "removed_combined_with_narrowing_defaults",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":{\"combined\":{\"request\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"]},\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"],\"index_ids\":[\"idx_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"],\"member_availability\":\"require\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "envelope_is_kept",
+          "bytes": "{\"status\":\"tool_result\",\"result\":{\"content\":[{\"text\":\"{}\",\"type\":\"text\"}],\"isError\":false}}"
+        },
+        {
+          "name": "call_failed_keeps_message",
+          "bytes": "{\"status\":\"tool_call_failed\",\"message\":\"project is not registered with this service\"}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "result_missing",
+          "bytes": "{\"status\":\"tool_result\"}"
+        },
+        {
+          "name": "failed_without_message",
+          "bytes": "{\"status\":\"tool_call_failed\"}"
+        },
+        {
+          "name": "failed_extra_field",
+          "bytes": "{\"status\":\"tool_call_failed\",\"message\":\"x\",\"code\":\"operation_failed\"}"
+        }
+      ]
+    },
+    {
+      "variant": "lifecycle",
+      "method": "M19",
+      "methods": [
+        {
+          "name": "stop",
+          "bytes": "{\"lifecycle\":{\"action\":\"stop\",\"caller\":\"3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c\",\"key\":{\"namespace\":\"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d\",\"epoch\":7,\"nonce\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\"}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "restart",
+          "bytes": "{\"lifecycle\":{\"action\":\"restart\",\"caller\":\"3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c\",\"key\":{\"namespace\":\"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d\",\"epoch\":7,\"nonce\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\"}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "unknown_action",
+          "bytes": "{\"lifecycle\":{\"action\":\"kill\",\"caller\":\"3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c\",\"key\":{\"namespace\":\"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d\",\"epoch\":7,\"nonce\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\"}}}"
+        },
+        {
+          "name": "missing_key",
+          "bytes": "{\"lifecycle\":{\"action\":\"stop\",\"caller\":\"3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c\"}}"
+        },
+        {
+          "name": "extra_field",
+          "bytes": "{\"lifecycle\":{\"action\":\"stop\",\"caller\":\"3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c\",\"key\":{\"namespace\":\"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d\",\"epoch\":7,\"nonce\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\"},\"force\":true}}"
+        },
+        {
+          "name": "key_extra_field",
+          "bytes": "{\"lifecycle\":{\"action\":\"stop\",\"caller\":\"3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c\",\"key\":{\"namespace\":\"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d\",\"epoch\":7,\"nonce\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\",\"sequence\":1}}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "accepted_restart",
+          "bytes": "{\"status\":\"lifecycle_accepted\",\"record\":{\"id\":\"7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a\",\"request\":{\"caller\":\"3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c\",\"key\":{\"namespace\":\"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d\",\"epoch\":7,\"nonce\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\"},\"action\":\"restart\",\"expected_instance\":\"6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f\",\"runtime\":\"8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b\",\"manager\":false},\"phase\":\"draining\"},\"service_instance\":\"6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f\",\"process_id\":4242}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "missing_process_id",
+          "bytes": "{\"status\":\"lifecycle_accepted\",\"record\":{\"id\":\"7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a\",\"request\":{\"caller\":\"3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c\",\"key\":{\"namespace\":\"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d\",\"epoch\":7,\"nonce\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\"},\"action\":\"restart\",\"expected_instance\":\"6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f\",\"runtime\":\"8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b\",\"manager\":false},\"phase\":\"draining\"},\"service_instance\":\"6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f\"}"
+        },
+        {
+          "name": "unknown_phase",
+          "bytes": "{\"status\":\"lifecycle_accepted\",\"record\":{\"id\":\"7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a\",\"request\":{\"caller\":\"3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c\",\"key\":{\"namespace\":\"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d\",\"epoch\":7,\"nonce\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\"},\"action\":\"restart\",\"expected_instance\":\"6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f\",\"runtime\":\"8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b\",\"manager\":false},\"phase\":\"paused\"},\"service_instance\":\"6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f\",\"process_id\":1}"
+        }
+      ]
+    },
+    {
+      "variant": "lifecycle_status",
+      "method": "U87",
+      "methods": [
+        {
+          "name": "status",
+          "bytes": "\"lifecycle_status\"",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "with_fields",
+          "bytes": "{\"lifecycle_status\":{}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "settled",
+          "bytes": "{\"status\":\"lifecycle_status\",\"explicitly_stopped\":false,\"pending\":null}"
+        },
+        {
+          "name": "draining_stop",
+          "bytes": "{\"status\":\"lifecycle_status\",\"explicitly_stopped\":true,\"pending\":{\"id\":\"7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a\",\"request\":{\"caller\":\"3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c\",\"key\":{\"namespace\":\"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d\",\"epoch\":7,\"nonce\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\"},\"action\":\"stop\",\"expected_instance\":\"6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f\",\"runtime\":\"8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b\",\"manager\":false},\"phase\":\"draining\"}}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "stopped_not_boolean",
+          "bytes": "{\"status\":\"lifecycle_status\",\"explicitly_stopped\":\"yes\",\"pending\":null}"
+        }
+      ]
+    },
+    {
+      "variant": "record_client_error",
+      "method": "M14",
+      "methods": [
+        {
+          "name": "record",
+          "bytes": "{\"record_client_error\":{\"operation\":\"service_setup\",\"input\":\"{\\\"code\\\":\\\"setup_failed\\\",\\\"detail\\\":{\\\"chain\\\":\\\"download refused\\\",\\\"truncated\\\":false}}\"}}",
+          "request_frame_budget": 131072,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "input_not_text",
+          "bytes": "{\"record_client_error\":{\"operation\":\"x\",\"input\":{\"code\":\"x\"}}}"
+        },
+        {
+          "name": "missing_operation",
+          "bytes": "{\"record_client_error\":{\"input\":\"{\\\"code\\\":\\\"setup_failed\\\",\\\"detail\\\":{\\\"chain\\\":\\\"download refused\\\",\\\"truncated\\\":false}}\"}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "recorded",
+          "bytes": "{\"status\":\"client_error_recorded\"}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "with_fields",
+          "bytes": "{\"status\":\"client_error_recorded\",\"duplicate\":false}"
+        }
+      ]
+    },
+    {
+      "variant": "resolve_project",
+      "method": "M1",
+      "methods": [
+        {
+          "name": "by_binding",
+          "bytes": "{\"resolve_project\":{\"target\":{\"binding\":{\"project\":\"abababababababababababababababababababababababababababababababab\"}}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "by_registration",
+          "bytes": "{\"resolve_project\":{\"target\":{\"registration\":{\"root\":\"C:\\\\work\\\\repo\",\"data_root\":\"C:\\\\Users\\\\fixture\\\\AppData\\\\Local\\\\AIRK\\\\data\",\"collection\":\"default\"}}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "root_scope_not_yet",
+          "bytes": "{\"resolve_project\":{\"target\":{\"root_scope\":{\"root\":\"/r\"}}}}"
+        },
+        {
+          "name": "registration_without_data_root",
+          "bytes": "{\"resolve_project\":{\"target\":{\"registration\":{\"root\":\"/r\",\"collection\":\"default\"}}}}"
+        },
+        {
+          "name": "extra_field",
+          "bytes": "{\"resolve_project\":{\"target\":{\"binding\":{\"project\":\"abababababababababababababababababababababababababababababababab\"}},\"start\":true}}"
+        },
+        {
+          "name": "catalog_without_request",
+          "bytes": "{\"resolve_project\":{\"target\":{\"catalog\":{}}}}"
+        },
+        {
+          "name": "catalog_request_extra_field",
+          "bytes": "{\"resolve_project\":{\"target\":{\"catalog\":{\"request\":{\"schema\":1,\"context_key\":\"0404040404040404040404040404040404040404040404040404040404040404\",\"namespace\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_catalog_revision\":3,\"grant_id\":\"grt_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_grant_revision\":2,\"index_id\":\"idx_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"project_ids\":[\"prj_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\"]},\"refresh\":true}}}}"
+        },
+        {
+          "name": "removed_by_catalog_session",
+          "bytes": "{\"resolve_project\":{\"target\":{\"catalog\":{\"request\":{\"schema\":1,\"context_key\":\"0404040404040404040404040404040404040404040404040404040404040404\",\"namespace\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_catalog_revision\":3,\"grant_id\":\"grt_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_grant_revision\":2,\"index_id\":\"idx_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"project_ids\":[\"prj_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\"]}}}}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "registered",
+          "bytes": "{\"status\":\"resolved\",\"registration\":{\"binding\":\"abababababababababababababababababababababababababababababababab\",\"root\":\"/home/fixture/repo\",\"data_root\":\"/home/fixture/.local/share/airk/data/default\",\"collection\":\"default\"}}"
+        },
+        {
+          "name": "catalog_session_refused",
+          "bytes": "{\"status\":\"registration_refused\",\"message\":\"selected catalog index is unavailable; review Indexing before reconnecting\"}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "missing_registration",
+          "bytes": "{\"status\":\"resolved\"}"
+        },
+        {
+          "name": "registration_extra_field",
+          "bytes": "{\"status\":\"resolved\",\"registration\":{\"binding\":\"abababababababababababababababababababababababababababababababab\",\"root\":\"/home/fixture/repo\",\"data_root\":\"/home/fixture/.local/share/airk/data/default\",\"collection\":\"default\",\"watch\":true}}"
+        }
+      ]
+    },
+    {
+      "variant": "registration",
+      "method": "M4a, M4b",
+      "methods": [
+        {
+          "name": "plan_planned",
+          "bytes": "{\"plan_registration\":{\"root\":\"C:\\\\work\\\\repo\",\"data_root\":\"C:\\\\Users\\\\fixture\\\\AppData\\\\Local\\\\AIRK\\\\data\",\"collection\":\"default\",\"storage\":\"planned\"}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "plan_existing",
+          "bytes": "{\"plan_registration\":{\"root\":\"/home/fixture/repo\",\"data_root\":\"/home/fixture/data\",\"collection\":\"docs\",\"storage\":\"existing\"}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "prepare_storage",
+          "bytes": "{\"prepare_storage\":{\"project\":\"abababababababababababababababababababababababababababababababab\"}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "plan_without_data_root",
+          "bytes": "{\"plan_registration\":{\"root\":\"/r\",\"collection\":\"default\",\"storage\":\"planned\"}}"
+        },
+        {
+          "name": "plan_without_storage",
+          "bytes": "{\"plan_registration\":{\"root\":\"/r\",\"data_root\":\"/d\",\"collection\":\"default\"}}"
+        },
+        {
+          "name": "plan_unknown_storage",
+          "bytes": "{\"plan_registration\":{\"root\":\"/r\",\"data_root\":\"/d\",\"collection\":\"default\",\"storage\":\"created\"}}"
+        },
+        {
+          "name": "prepare_storage_by_registration",
+          "bytes": "{\"prepare_storage\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\",\"root\":\"/home/fixture/repo\",\"data_root\":\"/home/fixture/.local/share/airk/data/default\",\"collection\":\"default\"}}}"
+        },
+        {
+          "name": "prepare_storage_extra_field",
+          "bytes": "{\"prepare_storage\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"created\":true}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "plan",
+          "bytes": "{\"status\":\"registration_plan\",\"registration\":{\"binding\":\"abababababababababababababababababababababababababababababababab\",\"root\":\"/home/fixture/repo\",\"data_root\":\"/home/fixture/.local/share/airk/data/default\",\"collection\":\"default\"}}"
+        },
+        {
+          "name": "storage_prepared",
+          "bytes": "{\"status\":\"storage_prepared\",\"registration\":{\"binding\":\"abababababababababababababababababababababababababababababababab\",\"root\":\"/home/fixture/repo\",\"data_root\":\"/home/fixture/.local/share/airk/data/default\",\"collection\":\"default\"}}"
+        },
+        {
+          "name": "refused",
+          "bytes": "{\"status\":\"registration_refused\",\"message\":\"service sources and planned storage must be disjoint\"}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "plan_missing_registration",
+          "bytes": "{\"status\":\"registration_plan\"}"
+        },
+        {
+          "name": "storage_prepared_created_flag",
+          "bytes": "{\"status\":\"storage_prepared\",\"registration\":{\"binding\":\"abababababababababababababababababababababababababababababababab\",\"root\":\"/home/fixture/repo\",\"data_root\":\"/home/fixture/.local/share/airk/data/default\",\"collection\":\"default\"},\"created\":true}"
+        },
+        {
+          "name": "refused_without_message",
+          "bytes": "{\"status\":\"registration_refused\"}"
+        }
+      ]
+    },
+    {
+      "variant": "prepare_configuration",
+      "method": "M9",
+      "methods": [
+        {
+          "name": "vectors",
+          "bytes": "{\"prepare_configuration\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"draft\":{\"operation\":\"vectors\",\"enabled\":false}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "import_usage_absolute_path",
+          "bytes": "{\"prepare_configuration\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"draft\":{\"operation\":\"import_usage\",\"path\":\"/home/fixture/usage.json\",\"expected_sha256\":null}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "clear_usage",
+          "bytes": "{\"prepare_configuration\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"draft\":{\"operation\":\"clear_usage\"}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "unknown_operation",
+          "bytes": "{\"prepare_configuration\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"draft\":{\"operation\":\"format_disk\"}}}"
+        },
+        {
+          "name": "draft_extra_field",
+          "bytes": "{\"prepare_configuration\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"draft\":{\"operation\":\"vectors\",\"enabled\":false,\"force\":true}}}"
+        },
+        {
+          "name": "without_draft",
+          "bytes": "{\"prepare_configuration\":{\"project\":\"abababababababababababababababababababababababababababababababab\"}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "prepared",
+          "bytes": "{\"status\":\"configuration_prepared\",\"request\":{\"incarnation\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"settings\":\"abababababababababababababababababababababababababababababababab\",\"configuration\":{\"operation\":\"vectors\",\"enabled\":false}}}"
+        },
+        {
+          "name": "refused",
+          "bytes": "{\"status\":\"configuration_refused\",\"message\":\"inspect the selected project before configuring it\"}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "prepared_without_request",
+          "bytes": "{\"status\":\"configuration_prepared\"}"
+        },
+        {
+          "name": "request_extra_field",
+          "bytes": "{\"status\":\"configuration_prepared\",\"request\":{\"incarnation\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"settings\":\"abababababababababababababababababababababababababababababababab\",\"configuration\":{\"operation\":\"vectors\",\"enabled\":false},\"submitted\":true}}"
+        }
+      ]
+    },
+    {
+      "variant": "usage_document",
+      "method": "N1",
+      "methods": [
+        {
+          "name": "settings",
+          "bytes": "{\"usage_document\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"read\":{\"settings\":{\"view\":\"roots\"}}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 4194304
+        },
+        {
+          "name": "validate_settings_file",
+          "bytes": "{\"usage_document\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"read\":{\"validate_settings_file\":{\"view\":\"scan_limits\",\"path\":\"/home/fixture/limits.json\"}}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 4194304
+        },
+        {
+          "name": "report_markdown",
+          "bytes": "{\"usage_document\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"read\":{\"report\":{\"days\":7,\"format\":\"markdown\"}}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 4194304
+        },
+        {
+          "name": "report_file",
+          "bytes": "{\"usage_document\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"read\":{\"report_file\":{\"days\":30,\"format\":\"csv\",\"price_scenario_path\":\"/home/fixture/prices.json\"}}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 4194304
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "unknown_view",
+          "bytes": "{\"usage_document\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"read\":{\"settings\":{\"view\":\"secrets\"}}}}"
+        },
+        {
+          "name": "unknown_format",
+          "bytes": "{\"usage_document\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"read\":{\"report\":{\"days\":7,\"format\":\"pdf\"}}}}"
+        },
+        {
+          "name": "read_extra_field",
+          "bytes": "{\"usage_document\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"read\":{\"report\":{\"days\":7,\"format\":\"json\",\"cursor\":\"x\"}}}}"
+        },
+        {
+          "name": "without_read",
+          "bytes": "{\"usage_document\":{\"project\":\"abababababababababababababababababababababababababababababababab\"}}"
+        },
+        {
+          "name": "removed_policy_by_catalog_session",
+          "bytes": "{\"usage_document\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"catalog\":{\"schema\":1,\"context_key\":\"0404040404040404040404040404040404040404040404040404040404040404\",\"namespace\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_catalog_revision\":3,\"grant_id\":\"grt_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_grant_revision\":2,\"index_id\":\"idx_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"project_ids\":[\"prj_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\"]},\"read\":\"policy\"}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "json_document",
+          "bytes": "{\"status\":\"usage_document\",\"document\":{\"days\":7,\"requests\":0}}"
+        },
+        {
+          "name": "text_document",
+          "bytes": "{\"status\":\"usage_document\",\"document\":\"# Usage\\n\"}"
+        },
+        {
+          "name": "failed",
+          "bytes": "{\"status\":\"usage_read_failed\",\"message\":\"usage report days must be 1..30\"}"
+        },
+        {
+          "name": "failed_with_native_result",
+          "bytes": "{\"status\":\"usage_read_failed\",\"message\":\"native read failed\",\"native\":{\"error\":{\"code\":\"read_failed\",\"message\":\"workspace is not indexed\",\"retryable\":false}}}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "document_missing",
+          "bytes": "{\"status\":\"usage_document\"}"
+        },
+        {
+          "name": "failed_without_message",
+          "bytes": "{\"status\":\"usage_read_failed\"}"
+        }
+      ]
+    },
+    {
+      "variant": "model_catalog",
+      "method": "M10",
+      "methods": [
+        {
+          "name": "report",
+          "bytes": "{\"model_catalog\":{}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "unit_spelling",
+          "bytes": "\"model_catalog\""
+        },
+        {
+          "name": "cpu_argument_not_taken",
+          "bytes": "{\"model_catalog\":{\"cpu\":\"x86_64\"}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "report",
+          "bytes": "{\"status\":\"model_catalog\",\"document\":{\"bundled_model\":{\"manifest\":{}},\"profiles\":[]}}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "document_missing",
+          "bytes": "{\"status\":\"model_catalog\"}"
+        }
+      ]
+    },
+    {
+      "variant": "abandon_lifecycle",
+      "method": "M20",
+      "methods": [
+        {
+          "name": "abandon",
+          "bytes": "{\"abandon_lifecycle\":{\"id\":\"0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\"}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "without_id",
+          "bytes": "{\"abandon_lifecycle\":{}}"
+        },
+        {
+          "name": "short_id",
+          "bytes": "{\"abandon_lifecycle\":{\"id\":\"0d0d\"}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "abandoned",
+          "bytes": "{\"status\":\"lifecycle_abandoned\",\"record\":{\"id\":\"0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\",\"request\":{\"caller\":\"02020202020202020202020202020202\",\"key\":{\"namespace\":\"03030303030303030303030303030303\",\"epoch\":4,\"nonce\":\"05050505050505050505050505050505\"},\"action\":\"restart\",\"expected_instance\":\"06060606060606060606060606060606\",\"runtime\":\"0707070707070707070707070707070707070707070707070707070707070707\",\"manager\":false},\"phase\":\"abandoned\"}}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "without_record",
+          "bytes": "{\"status\":\"lifecycle_abandoned\"}"
+        }
+      ]
+    },
+    {
+      "variant": "agent_connections",
+      "method": "M15a",
+      "methods": [
+        {
+          "name": "endpoint",
+          "bytes": "{\"agent_endpoint\":{}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "endpoint_unit_spelling",
+          "bytes": "\"agent_endpoint\""
+        }
+      ],
+      "responses": [
+        {
+          "name": "refused",
+          "bytes": "{\"status\":\"agent_refused\",\"message\":\"native HTTPS endpoint is not available\"}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "endpoint_missing",
+          "bytes": "{\"status\":\"agent_endpoint\"}"
+        },
+        {
+          "name": "refused_without_message",
+          "bytes": "{\"status\":\"agent_refused\"}"
+        }
+      ]
+    },
+    {
+      "variant": "agent_connection_methods_removed",
+      "method": "Local trust plan B (23 November 2026): M15, M16, V1 and U105 connection methods, HttpEnroll and HttpRevoke and their replies no longer decode.",
+      "methods": [],
+      "rejected_methods": [
+        {
+          "name": "connection_info_removed",
+          "bytes": "{\"agent_connection_info\":{\"connection_id\":\"1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c\"}}"
+        },
+        {
+          "name": "ownership_removed",
+          "bytes": "{\"agent_connection_ownership\":{\"connection_id\":\"1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c\"}}"
+        },
+        {
+          "name": "verify_removed",
+          "bytes": "{\"agent_connection_verify\":{\"connection_id\":\"1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c\"}}"
+        },
+        {
+          "name": "choice_only_removed",
+          "bytes": "{\"agent_connection_defaults\":{\"connection_id\":\"1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c\",\"expected_defaults_revision\":3,\"agent_choice\":\"on\"}}"
+        },
+        {
+          "name": "default_scope_removed",
+          "bytes": "{\"agent_connection_defaults\":{\"connection_id\":\"1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c\",\"expected_defaults_revision\":1,\"index_ids\":[\"idx_02020202020202020202020202020202\"],\"index_set_ids\":[\"prj_01010101010101010101010101010101\"]}}"
+        },
+        {
+          "name": "clear_default_scope_removed",
+          "bytes": "{\"agent_connection_defaults\":{\"connection_id\":\"1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c\",\"expected_defaults_revision\":2,\"index_ids\":[],\"index_set_ids\":[]}}"
+        }
+      ],
+      "responses": [],
+      "rejected_responses": [
+        {
+          "name": "ownership_removed",
+          "bytes": "{\"status\":\"agent_connection_ownership\",\"result\":{\"connection_id\":\"1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c\",\"schema\":1,\"status\":\"not_owned\"}}"
+        },
+        {
+          "name": "verified_removed",
+          "bytes": "{\"status\":\"agent_connection_verified\",\"result\":{\"connection_id\":\"1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c\",\"http_status\":200,\"schema\":1,\"url\":\"https://127.0.0.1:57421/mcp\",\"verified\":true}}"
+        },
+        {
+          "name": "stored_removed",
+          "bytes": "{\"status\":\"agent_connection_defaults\",\"connection_id\":\"1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c\",\"open\":{\"defaults_revision\":4,\"default_index_ids\":[\"idx_02020202020202020202020202020202\"],\"default_index_set_ids\":[],\"agent_choice\":\"on\"}}"
+        }
+      ]
+    },
+    {
+      "variant": "issuer_rotation_removed",
+      "method": "Local trust plan C (23 November 2026): M18 HttpIssuerRotation and its replies no longer decode; loopback has no issuer.",
+      "methods": [],
+      "rejected_methods": [
+        {
+          "name": "status_removed",
+          "bytes": "{\"http_issuer_rotation\":{\"action\":\"status\"}}"
+        },
+        {
+          "name": "without_action",
+          "bytes": "{\"http_issuer_rotation\":{}}"
+        },
+        {
+          "name": "commit_is_not_served",
+          "bytes": "{\"http_issuer_rotation\":{\"action\":\"commit\"}}"
+        },
+        {
+          "name": "trust_new_is_local",
+          "bytes": "{\"http_issuer_rotation\":{\"action\":\"trust_new\"}}"
+        },
+        {
+          "name": "status_with_operation",
+          "bytes": "{\"http_issuer_rotation\":{\"action\":\"status\",\"operation_id\":\"1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c\"}}"
+        }
+      ],
+      "responses": [],
+      "rejected_responses": [
+        {
+          "name": "status_without_rotation_removed",
+          "bytes": "{\"status\":\"http_issuer_rotation\",\"result\":{\"current_descriptor_sha256\":null,\"current_endpoint\":null,\"finalize_overdue\":false,\"guidance\":\"Issuer replacement requires explicit client trust enrollment and reconnect. The overlap deadline does not remove OS trust automatically. Finalize only removes exact owned trust; unknown outcomes require review.\",\"receipt_sha256\":null,\"rotation\":null,\"schema\":1,\"trust_result\":null}}"
+        },
+        {
+          "name": "refused_removed",
+          "bytes": "{\"status\":\"http_issuer_rotation_refused\",\"message\":\"issuer rotation installation changed\"}"
+        },
+        {
+          "name": "status_without_result",
+          "bytes": "{\"status\":\"http_issuer_rotation\"}"
+        },
+        {
+          "name": "refused_without_message",
+          "bytes": "{\"status\":\"http_issuer_rotation_refused\"}"
+        }
+      ]
+    },
+    {
+      "variant": "admin_launch_code",
+      "method": "A1",
+      "methods": [],
+      "rejected_methods": [
+        {
+          "name": "retired_issue",
+          "bytes": "{\"admin_launch_code\":{}}"
+        },
+        {
+          "name": "with_ttl",
+          "bytes": "{\"admin_launch_code\":{\"ttl_ms\":600000}}"
+        }
+      ],
+      "responses": [],
+      "rejected_responses": [
+        {
+          "name": "retired_issued",
+          "bytes": "{\"status\":\"admin_launch_code\",\"code\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"port\":41234,\"expires_in_ms\":60000}"
+        },
+        {
+          "name": "padded_code",
+          "bytes": "{\"status\":\"admin_launch_code\",\"code\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\",\"port\":41234,\"expires_in_ms\":60000}"
+        },
+        {
+          "name": "short_code",
+          "bytes": "{\"status\":\"admin_launch_code\",\"code\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ\",\"port\":41234,\"expires_in_ms\":60000}"
+        },
+        {
+          "name": "non_canonical_final_character",
+          "bytes": "{\"status\":\"admin_launch_code\",\"code\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQF\",\"port\":41234,\"expires_in_ms\":60000}"
+        },
+        {
+          "name": "without_port",
+          "bytes": "{\"status\":\"admin_launch_code\",\"code\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"expires_in_ms\":60000}"
+        }
+      ]
+    },
+    {
+      "variant": "admin_scope_grant",
+      "method": "A2",
+      "methods": [
+        {
+          "name": "grant",
+          "bytes": "{\"admin_scope_grant\":{\"selection\":{\"namespace\":\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\",\"expected_catalog_revision\":12,\"index_ids\":[\"idx_01010101010101010101010101010101\"],\"project_ids\":[\"prj_02020202020202020202020202020202\"]}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "several_indexes",
+          "bytes": "{\"admin_scope_grant\":{\"selection\":{\"namespace\":\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\",\"expected_catalog_revision\":12,\"index_ids\":[\"idx_01010101010101010101010101010101\",\"idx_03030303030303030303030303030303\"],\"project_ids\":[\"prj_02020202020202020202020202020202\"]}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "with_lease",
+          "bytes": "{\"admin_scope_grant\":{\"lease\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"selection\":{\"namespace\":\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\",\"expected_catalog_revision\":12,\"index_ids\":[\"idx_01010101010101010101010101010101\"],\"project_ids\":[\"prj_02020202020202020202020202020202\"]}}}"
+        },
+        {
+          "name": "with_grant_id",
+          "bytes": "{\"admin_scope_grant\":{\"selection\":{\"namespace\":\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\",\"expected_catalog_revision\":12,\"grant_id\":\"grt_01010101010101010101010101010101\",\"index_ids\":[\"idx_01010101010101010101010101010101\"],\"project_ids\":[\"prj_02020202020202020202020202020202\"]}}}"
+        },
+        {
+          "name": "missing_selection",
+          "bytes": "{\"admin_scope_grant\":{}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "granted",
+          "bytes": "{\"status\":\"admin_scope_granted\",\"scope_identity\":\"5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c\",\"catalog_revision\":12,\"expires_at_ms\":1800000}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "without_expiry",
+          "bytes": "{\"status\":\"admin_scope_granted\",\"scope_identity\":\"5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c\",\"catalog_revision\":12}"
+        },
+        {
+          "name": "with_selection",
+          "bytes": "{\"status\":\"admin_scope_granted\",\"scope_identity\":\"5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c\",\"catalog_revision\":12,\"expires_at_ms\":1800000,\"selection\":{\"namespace\":\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\",\"expected_catalog_revision\":12,\"index_ids\":[\"idx_01010101010101010101010101010101\"],\"project_ids\":[\"prj_02020202020202020202020202020202\"]}}"
+        }
+      ]
+    },
+    {
+      "variant": "storage_inventory",
+      "method": "M22",
+      "methods": [
+        {
+          "name": "inventory",
+          "bytes": "{\"storage_inventory\":{}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "with_kind",
+          "bytes": "{\"storage_inventory\":{\"kind\":\"cache\"}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "inventory",
+          "bytes": "{\"status\":\"storage_inventory\",\"inventory\":{\"schema\":1,\"locations\":[{\"kind\":\"program\",\"path\":\"C:/AIRK Service/program\",\"bytes\":900,\"files\":3,\"complete\":true,\"purge\":\"not_purgeable\"},{\"kind\":\"data\",\"path\":\"C:/AIRK Service/data\",\"bytes\":4000,\"files\":20,\"complete\":true,\"purge\":\"not_purgeable\"},{\"kind\":\"state\",\"path\":\"C:/AIRK Service/state/service\",\"bytes\":300,\"files\":5,\"complete\":true,\"purge\":\"not_purgeable\"},{\"kind\":\"cache\",\"path\":\"C:/AIRK Service/cache/service\",\"bytes\":50,\"files\":2,\"complete\":true,\"purge\":\"cache_contents\"},{\"kind\":\"logs\",\"path\":\"C:/AIRK Service/logs/service\",\"bytes\":70,\"files\":3,\"complete\":true,\"purge\":\"closed_logs\"}],\"not_covered\":[\"exports and copies sent to agent providers\"]}}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "without_inventory",
+          "bytes": "{\"status\":\"storage_inventory\"}"
+        }
+      ]
+    },
+    {
+      "variant": "storage_purge_plan",
+      "method": "M23",
+      "methods": [
+        {
+          "name": "logs",
+          "bytes": "{\"storage_purge_plan\":{\"kind\":\"logs\"}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "cache",
+          "bytes": "{\"storage_purge_plan\":{\"kind\":\"cache\"}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "unknown_kind",
+          "bytes": "{\"storage_purge_plan\":{\"kind\":\"everything\"}}"
+        },
+        {
+          "name": "without_kind",
+          "bytes": "{\"storage_purge_plan\":{}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "plan",
+          "bytes": "{\"status\":\"storage_purge_plan\",\"plan\":{\"schema\":1,\"kind\":\"logs\",\"path\":\"C:/AIRK Service/logs/service\",\"files\":[{\"relative\":\"airk.1.log\",\"bytes\":30},{\"relative\":\"airk.2.log\",\"bytes\":20}],\"truncated\":false},\"plan_digest\":\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\"}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "without_digest",
+          "bytes": "{\"status\":\"storage_purge_plan\",\"plan\":{\"schema\":1,\"kind\":\"logs\",\"path\":\"C:/AIRK Service/logs/service\",\"files\":[{\"relative\":\"airk.1.log\",\"bytes\":30},{\"relative\":\"airk.2.log\",\"bytes\":20}],\"truncated\":false}}"
+        }
+      ]
+    },
+    {
+      "variant": "storage_purge",
+      "method": "M23",
+      "methods": [
+        {
+          "name": "purge",
+          "bytes": "{\"storage_purge\":{\"kind\":\"logs\",\"plan_digest\":\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\"}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "without_digest",
+          "bytes": "{\"storage_purge\":{\"kind\":\"logs\"}}"
+        },
+        {
+          "name": "short_digest",
+          "bytes": "{\"storage_purge\":{\"kind\":\"logs\",\"plan_digest\":\"0e0e\"}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "purged",
+          "bytes": "{\"status\":\"storage_purged\",\"receipt\":{\"schema\":1,\"kind\":\"logs\",\"path\":\"C:/AIRK Service/logs/service\",\"plan_digest\":\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\",\"files\":[{\"relative\":\"airk.1.log\",\"deleted\":true},{\"relative\":\"airk.2.log\",\"deleted\":false,\"retained\":\"gone\"}],\"complete\":false}}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "without_receipt",
+          "bytes": "{\"status\":\"storage_purged\"}"
+        }
+      ]
+    },
+    {
+      "variant": "login_startup",
+      "method": "M21",
+      "methods": [
+        {
+          "name": "status",
+          "bytes": "{\"login_startup\":{\"action\":\"status\"}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "install",
+          "bytes": "{\"login_startup\":{\"action\":\"install\"}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "uninstall",
+          "bytes": "{\"login_startup\":{\"action\":\"uninstall\"}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "start_is_not_served",
+          "bytes": "{\"login_startup\":{\"action\":\"start\"}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "registered",
+          "bytes": "{\"status\":\"login_startup\",\"login\":{\"schema\":1,\"supported\":true,\"registered\":true,\"command\":\"\\\"C:\\\\AIRK Service\\\\program\\\\airk.exe\\\"\"}}"
+        },
+        {
+          "name": "unsupported",
+          "bytes": "{\"status\":\"login_startup\",\"login\":{\"schema\":1,\"supported\":false,\"registered\":false,\"detail\":\"login startup is not managed by the service on this platform\"}}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "without_status",
+          "bytes": "{\"status\":\"login_startup\"}"
+        }
+      ]
+    },
+    {
+      "variant": "folder_browse",
+      "method": "M24",
+      "methods": [
+        {
+          "name": "starting_list",
+          "bytes": "{\"folder_browse\":{}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "folder",
+          "bytes": "{\"folder_browse\":{\"path\":\"D:/code\"}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "next_page_with_hidden",
+          "bytes": "{\"folder_browse\":{\"path\":\"D:/code\",\"show_hidden\":true,\"after\":\"airk\"}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "unknown_field",
+          "bytes": "{\"folder_browse\":{\"recursive\":true}}"
+        },
+        {
+          "name": "path_not_text",
+          "bytes": "{\"folder_browse\":{\"path\":1}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "starting_list",
+          "bytes": "{\"status\":\"folder_listing\",\"listing\":{\"schema\":1,\"breadcrumb\":[],\"entries\":[{\"name\":\"C:\",\"path\":\"C:/\",\"kind\":\"folder\",\"start\":\"drive\"},{\"name\":\"fictional\",\"path\":\"C:/Users/fictional\",\"kind\":\"folder\",\"start\":\"home\"},{\"name\":\"indexes\",\"path\":\"C:/AIRK Service/data/indexes\",\"kind\":\"folder\",\"start\":\"airk_location\",\"airk_location\":\"data\"}],\"truncated\":false,\"marks_complete\":true}}"
+        },
+        {
+          "name": "empty_folder",
+          "bytes": "{\"status\":\"folder_listing\",\"listing\":{\"schema\":1,\"path\":\"D:/code/empty\",\"parent\":\"D:/code\",\"breadcrumb\":[{\"name\":\"D:\",\"path\":\"D:/\"},{\"name\":\"code\",\"path\":\"D:/code\"},{\"name\":\"empty\",\"path\":\"D:/code/empty\"}],\"entries\":[],\"truncated\":false,\"marks_complete\":true}}"
+        },
+        {
+          "name": "folder_page",
+          "bytes": "{\"status\":\"folder_listing\",\"listing\":{\"schema\":1,\"path\":\"D:/code\",\"parent\":\"D:/\",\"breadcrumb\":[{\"name\":\"D:\",\"path\":\"D:/\"},{\"name\":\"code\",\"path\":\"D:/code\"}],\"entries\":[{\"name\":\".cache\",\"path\":\"D:/code/.cache\",\"kind\":\"folder\",\"hidden\":true},{\"name\":\"airk\",\"path\":\"D:/code/airk\",\"kind\":\"folder\",\"indexes\":[{\"index\":\"airk\",\"use\":\"indexed_root\"}]},{\"name\":\"shared\",\"path\":\"D:/code/shared\",\"kind\":\"link\"}],\"continuation\":\"shared\",\"truncated\":false,\"marks_complete\":true}}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "without_listing",
+          "bytes": "{\"status\":\"folder_listing\"}"
+        },
+        {
+          "name": "unknown_use",
+          "bytes": "{\"status\":\"folder_listing\",\"listing\":{\"schema\":1,\"path\":\"D:/code\",\"parent\":\"D:/\",\"breadcrumb\":[{\"name\":\"D:\",\"path\":\"D:/\"},{\"name\":\"code\",\"path\":\"D:/code\"}],\"entries\":[{\"name\":\".cache\",\"path\":\"D:/code/.cache\",\"kind\":\"folder\",\"hidden\":true},{\"name\":\"airk\",\"path\":\"D:/code/airk\",\"kind\":\"folder\",\"indexes\":[{\"index\":\"airk\",\"use\":\"watched\"}]},{\"name\":\"shared\",\"path\":\"D:/code/shared\",\"kind\":\"link\"}],\"continuation\":\"shared\",\"truncated\":false,\"marks_complete\":true}}"
+        }
+      ]
+    }
+  ]
+}

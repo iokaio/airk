@@ -1,0 +1,7 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" role="img" aria-label="Screenshot pending">
+  <rect width="1440" height="900" fill="#eff2ed"/>
+  <rect x="24" y="24" width="1392" height="852" fill="none" stroke="#d8dedb" stroke-width="4" stroke-dasharray="18 12"/>
+  <text x="720" y="440" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="44" fill="#4d626a">Screenshot pending</text>
+  <text x="720" y="500" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="26" fill="#4d626a">Captured from the installed AIRK 1.9 release build</text>
+</svg>

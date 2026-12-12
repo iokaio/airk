@@ -456,7 +456,7 @@ impl Kernel {
         let read = self.current_reader()?;
         let publication = current::runtime::envelope(&read)?;
         let binding = airk_core::discovery::binding(
-            &serde_json::to_string(&read.token()?)?,
+            &self.scope_bound_cursor_identity(&serde_json::to_string(&read.token()?)?)?,
             "references/1",
             (
                 name,
@@ -470,9 +470,18 @@ impl Kernel {
         let mut position = decode(options.cursor.as_deref(), &binding, options.order)?;
         let first_page = options.cursor.is_none();
         let mut evidence = SearchResponse {
+            execution: None,
             publication: Some(publication),
-            semantic_readiness: Some(current::enrichment::readiness(&read, &self.store)?),
-            discovery_readiness: Some(current::progress::readiness(&read, &self.store)?),
+            semantic_readiness: if !read.selected_scope_restricts_paths() {
+                Some(current::enrichment::readiness(&read, &self.store)?)
+            } else {
+                None
+            },
+            discovery_readiness: if !read.selected_scope_restricts_paths() {
+                Some(current::progress::readiness(&read, &self.store)?)
+            } else {
+                None
+            },
             generation: read.head().sequence,
             collection: self.collection.clone(),
             hits: Vec::new(),
@@ -590,19 +599,29 @@ impl Kernel {
                     let (artifact, payload) = if entry
                         .retained
                         .as_ref()
+                        .filter(|r| r.legacy_origin.is_none())
                         .and_then(|r| r.profile.as_ref())
                         .is_some_and(|p| p.chunk_version == 3)
                     {
-                        let retained = self.store.load_retrieval_artifact(&entry)?;
+                        let retained = read.load_retrieval_artifact(&entry)?;
                         (retained.artifact, Some(retained.payload))
                     } else {
-                        (self.store.load_retained(&entry)?, None)
+                        (read.load_retained(&entry)?, None)
                     };
-                    let source = self.store.read_retained_source(&entry)?;
+                    // Only utf8 files keep their source (Q5). Canonical chunks
+                    // remain reference evidence for the others; direct
+                    // source-line proof requires the stored source.
+                    let source = payload
+                        .as_ref()
+                        .filter(|_| read.retained_source_available(&entry))
+                        .map(|_| read.read_retained_source(&entry))
+                        .transpose()?;
+                    if source.is_none() {
+                        read.verify_retained_source(&entry)?;
+                    }
                     if artifact.extraction_method == "utf8"
-                        && payload
-                            .as_ref()
-                            .is_some_and(|p| p.text.as_bytes() == source.as_slice())
+                        && let (Some(payload), Some(source)) = (&payload, source)
+                        && payload.text.as_bytes() == source.as_slice()
                     {
                         let Some(lines) = SourceLines::build(source, &artifact, name)? else {
                             reason = Some("artifact_exceeds_source_line_index_budget".into());

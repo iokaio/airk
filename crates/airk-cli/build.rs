@@ -1,118 +1,140 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Embed only explicitly prepared, pinned assets. Never fetch from a build script.
-use sha2::{Digest, Sha256};
-use std::{env, fs, path::PathBuf};
+//! Shared build script for the service and command-line client.
+//! Windows VERSIONINFO comes from the Cargo package version and is linked into
+//! the respective executable.
+
+use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
-    println!("cargo:rerun-if-changed=src/service_manager_macos.m");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        cc::Build::new()
-            .file("src/service_manager_macos.m")
-            .flag("-fobjc-arc")
-            .flag("-Werror")
-            .compile("airk_macos_login");
-        println!("cargo:rustc-link-lib=framework=Foundation");
-        println!("cargo:rustc-link-lib=framework=ServiceManagement");
-        println!("cargo:rustc-link-lib=objc");
+    println!("cargo:rerun-if-changed=../airk-cli/build.rs");
+    let is_service = env::var("CARGO_PKG_NAME").as_deref() == Ok("airk-cli");
+    let target = env::var("TARGET").expect("TARGET");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
     }
-    println!("cargo:rerun-if-env-changed=AIRK_BUNDLED_MODEL_DIR");
-    let workspace = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
-    let catalog = workspace.join("crates/airk-retrieval/src/model_catalog.json");
-    println!("cargo:rerun-if-changed={}", catalog.display());
-    let catalog: serde_json::Value = serde_json::from_slice(&fs::read(catalog).unwrap()).unwrap();
-    assert_eq!(catalog["schema"], 1);
-    let profiles = catalog["profiles"].as_array().unwrap();
-    assert_eq!(profiles.len(), 2);
-    let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let directory = env::var_os("AIRK_BUNDLED_MODEL_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| workspace.join("target/local-vector-model"));
-    let mut generated = String::from(
-        "pub type EmbeddedProfileFiles = &'static [(&'static str, &'static [u8])];\npub static PROFILES: &[(&str, EmbeddedProfileFiles)] = &[\n",
+
+    let (bin, description) = if is_service {
+        ("airksvc", "AIRK Service")
+    } else {
+        ("airk", "AIRK command-line client")
+    };
+    let compiler = resource_compiler(&target).expect(
+        "Windows SDK resource compiler rc.exe not found. Install the Windows SDK and use a Visual Studio Developer Command Prompt, or set RC to its full path.",
     );
-    for profile in profiles {
-        let id = profile["id"].as_str().unwrap();
-        assert!(["minilm-l6-v2-u8-v1", "minilm-l6-v2-s8-v1"].contains(&id));
-        let (precision, digest, size) = match id {
-            "minilm-l6-v2-u8-v1" => (
-                "uint8",
-                "b941bf19f1f1283680f449fa6a7336bb5600bdcd5f84d10ddc5cd72218a0fd21",
-                23_046_789,
-            ),
-            "minilm-l6-v2-s8-v1" => (
-                "int8",
-                "4278337fd0ff3c68bfb6291042cad8ab363e1d9fbc43dcb499fe91c871902474",
-                23_026_053,
-            ),
-            _ => panic!("only the two pinned INT8 models may be embedded"),
-        };
-        assert_eq!(profile["precision"], precision);
-        assert_eq!(
-            profile["manifest"]["model_sha256"], digest,
-            "FP32 or unapproved model forbidden"
-        );
-        let weight = profile["assets"]
-            .as_array()
-            .unwrap()
+    let output = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let script = output.join(format!("{bin}-version.rc"));
+    let resource = output.join(format!("{bin}-version.res"));
+    fs::write(
+        &script,
+        version_resource(&format!("{bin}.exe"), description),
+    )
+    .expect("write the Windows version resource script");
+
+    let result = Command::new(&compiler)
+        .arg("/nologo")
+        .arg("/fo")
+        .arg(&resource)
+        .arg(&script)
+        .output()
+        .unwrap_or_else(|error| {
+            panic!("could not run Windows resource compiler {compiler:?}: {error}")
+        });
+    assert!(
+        result.status.success() && resource.is_file(),
+        "Windows resource compiler {compiler:?} did not produce {} ({}):\n{}{}",
+        resource.display(),
+        result.status,
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    println!("cargo:rustc-link-arg-bin={bin}={}", resource.display());
+}
+
+fn resource_compiler(target: &str) -> Option<PathBuf> {
+    let settings = [
+        format!("RC_{target}"),
+        format!("RC_{}", target.replace('-', "_")),
+        "RC".into(),
+    ];
+    for name in
+        settings
             .iter()
-            .find(|a| a["name"] == "model.onnx")
-            .unwrap();
-        assert_eq!(weight["bytes"], size);
-        assert_eq!(weight["sha256"], digest);
-        let destination = output.join(id);
-        fs::create_dir_all(&destination).unwrap();
-        fs::write(
-            destination.join("model.json"),
-            serde_json::to_vec(&profile["manifest"]).unwrap(),
-        )
-        .unwrap();
-        if env::var_os("CARGO_FEATURE_BUNDLED_MODEL").is_none() {
-            continue;
-        }
-        let prepared = directory.join(id);
-        let manifest_path = prepared.join("model.json");
-        println!("cargo:rerun-if-changed={}", manifest_path.display());
-        let manifest = fs::read(manifest_path).expect("Prepare BOTH INT8 models: python scripts/provision-local-model.py --destination target/local-vector-model --download (or verified offline AIRK_BUNDLED_MODEL_DIR)");
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&manifest).unwrap(),
-            profile["manifest"]
-        );
-        generated.push_str(&format!("({id:?}, &[\n"));
-        let mut names = std::collections::BTreeSet::new();
-        assert_eq!(profile["assets"].as_array().unwrap().len(), 3);
-        for asset in profile["assets"].as_array().unwrap() {
-            let name = asset["name"].as_str().unwrap();
-            assert!(names.insert(name));
-            let field = match name {
-                "model.onnx" => "model_sha256",
-                "tokenizer.json" => "tokenizer_sha256",
-                "LICENSE" => "license_sha256",
-                _ => panic!("unexpected bundled asset"),
-            };
-            assert_eq!(asset["sha256"], profile["manifest"][field]);
-            let file = prepared.join(name);
-            println!("cargo:rerun-if-changed={}", file.display());
-            let metadata = fs::symlink_metadata(&file).unwrap();
-            assert!(metadata.is_file() && !metadata.file_type().is_symlink());
-            assert_eq!(metadata.len(), asset["bytes"].as_u64().unwrap());
-            let bytes = fs::read(file).unwrap();
-            assert_eq!(bytes.len() as u64, asset["bytes"].as_u64().unwrap());
-            assert_eq!(
-                format!("{:x}", Sha256::digest(&bytes)),
-                asset["sha256"].as_str().unwrap()
-            );
-            // Snapshot verified bytes: later cache edits cannot change the payload.
-            fs::write(destination.join(name), bytes).unwrap();
-            generated.push_str(&format!(
-                "({name:?}, include_bytes!({:?})),\n",
-                destination.join(name).to_str().unwrap()
-            ));
-        }
-        generated.push_str(&format!(
-            "(\"model.json\", include_bytes!({:?})),\n]),\n",
-            destination.join("model.json").to_str().unwrap()
-        ));
+            .map(String::as_str)
+            .chain(["PATH", "WindowsSdkDir", "WindowsSDKVersion"])
+    {
+        println!("cargo:rerun-if-env-changed={name}");
     }
-    generated.push_str("];\n");
-    fs::write(output.join("bundled_model.rs"), generated).unwrap();
+    if let Some(compiler) = settings.iter().find_map(env::var_os) {
+        return Some(compiler.into());
+    }
+
+    let path = env::var_os("PATH").unwrap_or_default();
+    let compiler_in_path = env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("rc.exe"))
+        .find(|file| file.is_file());
+    compiler_in_path.or_else(sdk_resource_compiler)
+}
+
+#[cfg(windows)]
+fn sdk_resource_compiler() -> Option<PathBuf> {
+    let host = env::var("HOST").expect("HOST");
+    let arch = host.split('-').next().expect("host architecture");
+    let sdk = find_msvc_tools::find_windows_sdk(arch)?;
+    sdk.path()
+        .map(|dir| dir.join("rc.exe"))
+        .find(|file| file.is_file())
+}
+
+#[cfg(not(windows))]
+fn sdk_resource_compiler() -> Option<PathBuf> {
+    None
+}
+
+/// A VERSIONINFO script for one executable of the workspace version.
+fn version_resource(file_name: &str, description: &str) -> String {
+    let number = |name: &str| -> u16 {
+        std::env::var(name)
+            .expect("Cargo package version component")
+            .parse()
+            .expect("numeric Cargo package version component")
+    };
+    let (major, minor, patch) = (
+        number("CARGO_PKG_VERSION_MAJOR"),
+        number("CARGO_PKG_VERSION_MINOR"),
+        number("CARGO_PKG_VERSION_PATCH"),
+    );
+    let version = std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
+    format!(
+        r#"#pragma code_page(65001)
+1 VERSIONINFO
+FILEVERSION {major},{minor},{patch},0
+PRODUCTVERSION {major},{minor},{patch},0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Ioka LLC"
+            VALUE "FileDescription", "{description}"
+            VALUE "FileVersion", "{version}"
+            VALUE "InternalName", "{file_name}"
+            VALUE "LegalCopyright", "Copyright Ioka LLC. Licensed under Apache-2.0."
+            VALUE "OriginalFilename", "{file_name}"
+            VALUE "ProductName", "AIRK"
+            VALUE "ProductVersion", "{version}"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+"#
+    )
 }

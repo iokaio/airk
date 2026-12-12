@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                                                                     Active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ▌ Sub-agents
+  Claude Code   Ask before editing   Recording active   Requests 1
+
+  ┌─ Sub-agents ─────────────────────────────────────────────────────────┐  ┌─ Parent and admission ────────────────┐
+  │ 2 observed sub-agents                                                │  │ Parent client: Claude Code            │
+  │ Showing 1–2 of 2 · Up/Down selects                                   │  │ Allow sub-agents: On                  │
+  │   1  Claude Code · Done                                              │  │ Only the selected client can start a  │
+  │▌> 2  Claude Code · Needs you                                         │  │ child during its admitted turn.       │
+  └──────────────────────────────────────────────────────────────────────┘  └───────────────────────────────────────┘
+  ┌─ Selected sub-agent ─────────────────────────────────────────────────┐
+  │ bbc2fdf257d88574b22753134c23313e · Needs you                         │
+  │ Parent turn f53763c5                                                 │
+  └──────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   ↑↓  Select   Enter  Stage action   F2  Run   F3  Full result   F1  Actions

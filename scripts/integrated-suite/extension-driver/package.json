@@ -1,0 +1,10 @@
+{
+  "name": "airk-integrated-driver",
+  "publisher": "local-test",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.140.0" },
+  "main": "./test.cjs",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": { "untrustedWorkspaces": { "supported": true } },
+  "license": "Apache-2.0"
+}

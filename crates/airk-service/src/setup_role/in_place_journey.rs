@@ -1,0 +1,2141 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Windows setup journeys against a private I4 authority. Inert package files
+//! model Authenticode and the CLI process adapter. Setup, sealing, startup
+//! admission and the retained store run through their native owners.
+use super::*;
+use airk_core::install_record::{
+    IndexDeletion, OperationKind,
+    inno_handoff::{HANDOFF_FILE, HANDOFF_SCHEMA, InnoHandoff, ORIGINAL_OPERATION},
+    payload_inventory::INVENTORY_SCHEMA,
+    setup_recovery::{
+        InstallationImage,
+        active::{ActiveSetup, Stage},
+    },
+};
+use airk_process::signature::{Refusal, Verdict};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    process::Command,
+};
+use transaction::tests::{Fixture, RetainedFixture, fixture, seed_retained, write};
+
+const CHILD_ROOT: &str = "AIRK_TEST_IN_PLACE_INTERRUPTED_ROOT";
+const INTERRUPTED: i32 = 91;
+
+struct FixturePlatform {
+    pointer: PathBuf,
+    root: PathBuf,
+    image: RefCell<PathBuf>,
+    version: Cell<&'static str>,
+    signing: Signing,
+    starts: Cell<usize>,
+    reinstall_time: Cell<u64>,
+}
+
+thread_local! {
+    static PLATFORM: RefCell<Option<FixturePlatform>> = const { RefCell::new(None) };
+}
+
+pub(super) struct FixtureScope;
+impl Drop for FixtureScope {
+    fn drop(&mut self) {
+        PLATFORM.set(None);
+    }
+}
+
+pub(super) fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope {
+    PLATFORM.with_borrow_mut(|selected| {
+        assert!(selected.is_none());
+        *selected = Some(FixturePlatform {
+            pointer: fixture.pointer.clone(),
+            root: fixture
+                .pointer
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .to_path_buf(),
+            image: RefCell::new(image),
+            version: Cell::new(VERSION),
+            signing: fixture.original.record.signing.clone(),
+            starts: Cell::new(0),
+            reinstall_time: Cell::new(clock()),
+        });
+    });
+    FixtureScope
+}
+
+pub(super) fn pointer() -> Option<PathBuf> {
+    PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.pointer.clone()))
+}
+
+pub(super) fn home() -> Option<PathBuf> {
+    PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.root.join("home")))
+}
+
+pub(super) fn build_version() -> Option<&'static str> {
+    PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.version.get()))
+}
+
+pub(super) fn own_image() -> Option<PathBuf> {
+    PLATFORM.with_borrow(|platform| {
+        platform
+            .as_ref()
+            .map(|fixture| fixture.image.borrow().clone())
+    })
+}
+
+fn fixture_file(fixture: &FixturePlatform, path: &Path) -> Result<PathBuf> {
+    let actual = path.canonicalize()?;
+    ensure!(
+        actual.starts_with(fixture.root.canonicalize()?),
+        "test platform refuses nonfixture images"
+    );
+    Ok(actual)
+}
+
+pub(super) fn verify_signed_fixture(
+    signing: &Signing,
+    images: &[&Path],
+) -> Option<std::result::Result<Verdict, Refusal>> {
+    PLATFORM.with_borrow(|platform| {
+        platform.as_ref().map(|fixture| {
+            let verify = || -> Result<Verdict> {
+                ensure!(signing == &fixture.signing, "fixture signer differs");
+                for image in images {
+                    files::digest_file(&fixture_file(fixture, image)?)?;
+                }
+                Ok(Verdict::Signed)
+            };
+            verify().map_err(|error| Refusal {
+                code: "in_place_fixture_image_refused",
+                message: format!("{error:#}"),
+            })
+        })
+    })
+}
+
+pub(super) fn check_cli(path: &Path, expected: &str) -> Result<()> {
+    PLATFORM.with_borrow(|platform| {
+        let Some(fixture) = platform else {
+            return airk_installer::service_manager::check_executable_identity(path, expected);
+        };
+        let bytes = files::read_bounded(&fixture_file(fixture, path)?, 128, true)?;
+        ensure!(
+            String::from_utf8(bytes)?.trim() == expected,
+            "fixture CLI version differs"
+        );
+        Ok(())
+    })
+}
+
+pub(super) fn start(airkctl: &Path) -> Option<Result<String>> {
+    PLATFORM.with_borrow(|platform| {
+        platform.as_ref().map(|fixture| {
+            check_cli(airkctl, &format!("airk {}", fixture.version.get()))?;
+            let installed = files::read_installation()?.context("fixture service is missing")?;
+            let program = Path::new(&installed.record.locations.program);
+            let launched = program.join(&installed.record.executables.airk.path);
+            let previous = fixture.image.replace(fixture_file(fixture, &launched)?);
+            let gate = start_gate(Path::new(&installed.record.locations.state));
+            let _ = fixture.image.replace(previous);
+            ensure!(
+                gate?.is_none(),
+                "published candidate must start under the completing owner"
+            );
+            fixture.starts.set(fixture.starts.get() + 1);
+            Ok("fixture startup admitted".into())
+        })
+    })
+}
+
+const fn clock() -> u64 {
+    1_800_000_100_000
+}
+
+fn package(
+    folder: &Path,
+    record: &InstallRecord,
+    version: &str,
+    image_contents: &[u8],
+    extra_files: &[(&str, &[u8])],
+) -> Result<Vec<u8>> {
+    let ctl = format!("airk {version}\n");
+    let mut listed = serde_json::Map::new();
+    let executables = [
+        (record.executables.airk.path.as_str(), image_contents),
+        (record.executables.airkctl.path.as_str(), ctl.as_bytes()),
+    ];
+    for (relative, bytes) in executables.into_iter().chain(extra_files.iter().copied()) {
+        let destination = folder.join(relative);
+        airk_ipc::endpoint::prepare_root(destination.parent().context("payload parent")?)?;
+        write(&destination, bytes)?;
+        listed.insert(
+            relative.to_owned(),
+            json!({"sha256": files::digest_bytes(bytes), "bytes": bytes.len()}),
+        );
+    }
+    let (inventory_sha256, bundle_sha256) = airk_https::admin_plane::embedded_asset_digests();
+    let inventory = serde_json::to_vec(&json!({
+        "schema": INVENTORY_SCHEMA,
+        "version": version,
+        "channel": record.channel,
+        "target": record.target,
+        "executables": {
+            "airk": record.executables.airk.path,
+            "airkctl": record.executables.airkctl.path,
+        },
+        "files": listed,
+        "admin_assets": { "inventory_sha256": inventory_sha256, "bundle_sha256": bundle_sha256 },
+        "signing": record.signing,
+    }))?;
+    write(&folder.join(INVENTORY_FILE), &inventory)?;
+    Ok(inventory)
+}
+
+fn operation_for(image: &Fixture, kind: OperationKind, bytes: &[u8]) -> SetupOperation {
+    let mut operation = image.operation.clone();
+    operation.kind = kind;
+    operation.payload_inventory_sha256 = files::digest_bytes(bytes);
+    operation.created_unix_ms = clock() - 1;
+    operation.expires_unix_ms = clock() + 60_000;
+    operation.acknowledgements.predecessor_removal = false;
+    operation.acknowledgements.index_reset = false;
+    operation.options.delete_indexes = IndexDeletion::Keep;
+    operation.options.login_startup = false;
+    operation.options.trust = None;
+    operation.options.start = true;
+    operation
+}
+
+fn new_receipt(operation: &SetupOperation) -> SetupReceipt {
+    SetupReceipt {
+        schema: SETUP_RECEIPT_SCHEMA.into(),
+        operation_id: operation.operation_id,
+        operation_sha256: files::digest_bytes(&canonical(operation)),
+        kind: operation.kind,
+        expires_unix_ms: operation.expires_unix_ms,
+        steps: Vec::new(),
+        retired: Vec::new(),
+        leftovers: Vec::new(),
+        failure: None,
+        closed: false,
+    }
+}
+
+fn seed_installed(
+    fixture: &Fixture,
+    version: &str,
+    extra_files: &[(&str, &[u8])],
+) -> Result<InstallationImage> {
+    let program = Path::new(&fixture.original.record.locations.program);
+    let inventory_bytes = package(
+        program,
+        &fixture.original.record,
+        version,
+        b"original service",
+        extra_files,
+    )?;
+    let original_wrapper = program.with_file_name("original-wrapper");
+    let mut operation = operation_for(fixture, OperationKind::Install, &inventory_bytes);
+    operation.operation_id = Incarnation::from_bytes([0x71; 16]);
+    operation.options.start = false;
+    airk_ipc::endpoint::prepare_root(&original_wrapper)?;
+    let mut seeded = Setup {
+        inventory: PayloadInventory::decode(&inventory_bytes, operation.payload_inventory_sha256)?,
+        receipt: new_receipt(&operation),
+        operation,
+        operation_path: original_wrapper.join("operation.json"),
+        mode: Mode::Complete,
+        existing: None,
+        clock,
+        host: Host::current(),
+        readiness: None,
+        owner: None,
+        purge_control: None,
+        takeover: None,
+    };
+    let original = seeded.candidate_image()?;
+    let mut owner = transaction::Owner::admit(
+        &fixture.pointer,
+        &seeded.operation,
+        clock(),
+        None,
+        Some(original.clone()),
+        None,
+        None,
+    )?;
+    owner.ensure_roots()?;
+    owner.advance(Stage::Prepared)?;
+    files::write_record(
+        &owner.pinned_root("program")?.context("program root")?,
+        &original.record,
+    )?;
+    files::write_pointer(owner.authority(), &original.pointer)?;
+    owner.advance(Stage::PairPublished)?;
+
+    let executable = |name: &str, contents: &[u8]| -> Result<Executable> {
+        write(&program.join(name), contents)?;
+        Ok(Executable {
+            path: name.into(),
+            sha256: files::digest_bytes(contents),
+            bytes: contents.len() as u64,
+        })
+    };
+    let handoff = InnoHandoff {
+        schema: HANDOFF_SCHEMA.into(),
+        install_id: original.record.install_id,
+        operation_id: seeded.operation.operation_id,
+        version: original.record.version.clone(),
+        capability: ORIGINAL_OPERATION.into(),
+        uninstaller: executable("unins000.exe", b"fixture uninstaller")?,
+        data: executable("unins000.dat", b"fixture uninstall log")?,
+    };
+    write(&program.join(HANDOFF_FILE), &canonical(&handoff))?;
+
+    seeded.owner = Some(owner);
+    for (phase, outcome) in [
+        (SetupPhase::RecordWritten, "written"),
+        (SetupPhase::PointerWritten, "written"),
+    ] {
+        seeded.record(phase, outcome, "")?;
+    }
+    let _scope = scoped_platform(
+        fixture,
+        program.join(&original.record.executables.airk.path),
+    );
+    seeded.close()?;
+    Ok(original)
+}
+
+struct Journey {
+    _scope: FixtureScope,
+    fixture: Fixture,
+    original: InstallationImage,
+    retained: RetainedFixture,
+    operation: SetupOperation,
+    request: PathBuf,
+}
+
+fn stage_candidate(
+    fixture: &Fixture,
+    original: &InstallRecord,
+    payload: &Path,
+    version: &str,
+    operation_id: Incarnation,
+    kind: OperationKind,
+    replacement_files: &[(&str, &[u8])],
+) -> Result<(SetupOperation, PathBuf)> {
+    airk_ipc::endpoint::prepare_root(payload)?;
+    let inventory = package(
+        payload,
+        original,
+        version,
+        format!("replacement service {version}").as_bytes(),
+        replacement_files,
+    )?;
+    let mut operation = operation_for(fixture, kind, &inventory);
+    operation.operation_id = operation_id;
+    let request = payload.join("operation-request.json");
+    write(&request, &canonical(&operation))?;
+    Ok((operation, request))
+}
+
+impl Journey {
+    fn new(
+        old_version: &str,
+        kind: OperationKind,
+        original_files: &[(&str, &[u8])],
+        replacement_files: &[(&str, &[u8])],
+    ) -> Result<Self> {
+        Self::new_with_version(
+            old_version,
+            VERSION,
+            kind,
+            original_files,
+            replacement_files,
+        )
+    }
+
+    fn new_with_version(
+        old_version: &str,
+        version: &'static str,
+        kind: OperationKind,
+        original_files: &[(&str, &[u8])],
+        replacement_files: &[(&str, &[u8])],
+    ) -> Result<Self> {
+        let fixture = fixture(false)?;
+        let retained = seed_retained(&fixture)?;
+        let original = seed_installed(&fixture, old_version, original_files)
+            .context("seed settled Inno fixture")?;
+        let root = fixture.pointer.parent().unwrap().parent().unwrap();
+        let payload = root.join("wrapper");
+        let (operation, request) = stage_candidate(
+            &fixture,
+            &original.record,
+            &payload,
+            version,
+            fixture.operation.operation_id,
+            kind,
+            replacement_files,
+        )?;
+        let scope = scoped_platform(
+            &fixture,
+            payload.join(&original.record.executables.airk.path),
+        );
+        PLATFORM.with_borrow(|p| p.as_ref().unwrap().version.set(version));
+        Ok(Self {
+            _scope: scope,
+            fixture,
+            original,
+            retained,
+            operation,
+            request,
+        })
+    }
+
+    fn next_upgrade(
+        &mut self,
+        version: &'static str,
+        replacement_files: &[(&str, &[u8])],
+    ) -> Result<()> {
+        let installed = files::read_installation()?.context("fixture installation missing")?;
+        self.original = InstallationImage {
+            pointer: installed.pointer,
+            record: installed.record,
+        };
+        let root = self.fixture.pointer.parent().unwrap().parent().unwrap();
+        let payload = root.join("wrapper-next");
+        (self.operation, self.request) = stage_candidate(
+            &self.fixture,
+            &self.original.record,
+            &payload,
+            version,
+            Incarnation::from_bytes([0x72; 16]),
+            OperationKind::Upgrade,
+            replacement_files,
+        )?;
+        PLATFORM.with_borrow(|p| {
+            let platform = p.as_ref().unwrap();
+            platform.version.set(version);
+            platform.starts.set(0);
+            platform
+                .image
+                .replace(payload.join(&self.original.record.executables.airk.path));
+        });
+        Ok(())
+    }
+
+    async fn run(&self, mode: SetupMode) -> Result<()> {
+        run_with(
+            SetupRequest {
+                operation: self.request.clone(),
+                mode,
+                wrapper_script: None,
+                wrapper_silent: true,
+                cli_alias: None,
+                cli_alias_search_path: None,
+            },
+            || PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().reinstall_time.get()),
+        )
+        .await
+        .with_context(|| format!("fixture setup mode {mode:?}"))
+    }
+
+    fn receipt(&self) -> Result<SetupReceipt> {
+        files::read_receipt(
+            Path::new(&self.operation.locations.state),
+            &self.operation.operation_id,
+        )?
+        .context("fixture setup receipt missing")
+    }
+
+    async fn prepare(&self, expected: &str) -> Result<()> {
+        self.run(SetupMode::Plan).await?;
+        let report: Value =
+            serde_json::from_slice(&fs::read(self.request.with_file_name("plan.json"))?)?;
+        assert_eq!(report["kind"], expected);
+        assert_eq!(report["location_problems"], json!([]));
+        assert_eq!(report["blockers"], json!([]));
+        assert_eq!(report["predecessors"], json!([]));
+        self.run(SetupMode::Prepare).await?;
+        let receipt = self.receipt()?;
+        assert!(
+            receipt.reached(SetupPhase::ServiceDrained) && !receipt.reached(SetupPhase::Placed)
+        );
+        assert!(!receipt.closed);
+        assert!(
+            self.fixture
+                .pointer
+                .with_file_name("replacing.json")
+                .is_file()
+        );
+        Ok(())
+    }
+
+    fn place(&self) -> Result<()> {
+        let program = Path::new(&self.operation.locations.program);
+        let payload = self
+            .request
+            .parent()
+            .context("fixture payload root missing")?;
+        let inventory = files::read_inventory(
+            &payload.join(INVENTORY_FILE),
+            self.operation.payload_inventory_sha256,
+        )?;
+        for relative in inventory
+            .files
+            .keys()
+            .map(String::as_str)
+            .chain([INVENTORY_FILE])
+        {
+            let placed = fs::read(payload.join(relative))?;
+            let destination = program.join(relative);
+            airk_ipc::endpoint::prepare_root(destination.parent().context("payload parent")?)?;
+            write(&destination, &placed)?;
+        }
+        Ok(())
+    }
+
+    async fn finish(&self) -> Result<()> {
+        self.place()?;
+        self.run(SetupMode::Complete).await?;
+        self.run(SetupMode::SealInno).await?;
+        let receipt = self.receipt()?;
+        assert!(receipt.closed && receipt.failure.is_none());
+        assert!(receipt.reached(SetupPhase::Placed) && receipt.reached(SetupPhase::Healthy));
+        assert!(!receipt.reached(SetupPhase::DataPurged));
+        assert!(
+            !self
+                .fixture
+                .pointer
+                .with_file_name("replacing.json")
+                .exists()
+        );
+        assert_eq!(
+            PLATFORM.with_borrow(|p| p.as_ref().unwrap().starts.get()),
+            1
+        );
+        let installed = files::read_installation()?.context("replacement installation missing")?;
+        assert_eq!(installed.record.version, setup_version());
+        assert_eq!(installed.record.install_id, self.original.record.install_id);
+        assert_eq!(
+            installed.record.installed_by.operation_id,
+            self.operation.operation_id
+        );
+        assert_eq!(installed.record.locations, self.original.record.locations);
+        assert_ne!(
+            installed.record.executables.airk.sha256,
+            self.original.record.executables.airk.sha256
+        );
+        verify_existing(&self.fixture.pointer)?;
+        self.retained.assert_preserved()
+    }
+}
+
+#[tokio::test]
+async fn same_version_repair_prepares_places_and_keeps_the_index() -> Result<()> {
+    let journey = Journey::new(VERSION, OperationKind::Repair, &[], &[])?;
+    journey.prepare("repair").await?;
+    journey.finish().await
+}
+
+struct ReinstallJourney {
+    _scope: FixtureScope,
+    fixture: Fixture,
+    request: PathBuf,
+    payload: Vec<u8>,
+}
+
+impl ReinstallJourney {
+    fn new() -> Result<Self> {
+        let fixture = fixture(true)?;
+        let payload_dir = fixture
+            .pointer
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("wrapper");
+        airk_ipc::endpoint::prepare_root(&payload_dir)?;
+        let payload = package(
+            &payload_dir,
+            &fixture.original.record,
+            VERSION,
+            b"fixture service",
+            &[],
+        )?;
+        let scope = scoped_platform(
+            &fixture,
+            payload_dir.join(&fixture.original.record.executables.airk.path),
+        );
+        Ok(Self {
+            _scope: scope,
+            fixture,
+            request: payload_dir.join("operation-request.json"),
+            payload,
+        })
+    }
+
+    fn operation(&self, id: u8, kind: OperationKind) -> SetupOperation {
+        let mut operation = operation_for(&self.fixture, kind, &self.payload);
+        operation.operation_id = Incarnation::from_bytes([id; 16]);
+        operation
+    }
+
+    async fn run(&self, operation: &SetupOperation, mode: SetupMode) -> Result<()> {
+        // Keep archive ordering deterministic even when a fixture runs quickly.
+        PLATFORM.with_borrow(|platform| {
+            let time = &platform.as_ref().unwrap().reinstall_time;
+            time.set(time.get() + 10);
+        });
+        write(&self.request, &canonical(operation))?;
+        run_with(
+            SetupRequest {
+                operation: self.request.clone(),
+                mode,
+                wrapper_script: None,
+                wrapper_silent: true,
+                cli_alias: None,
+                cli_alias_search_path: None,
+            },
+            || PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().reinstall_time.get()),
+        )
+        .await
+        .with_context(|| format!("fixture setup mode {mode:?}"))
+    }
+
+    fn program(&self) -> &Path {
+        Path::new(&self.fixture.operation.locations.program)
+    }
+
+    fn use_wrapper(&mut self, label: &str) -> Result<()> {
+        let wrapper = self.program().with_file_name(format!("{label}-wrapper"));
+        airk_ipc::endpoint::prepare_root(&wrapper)?;
+        write(&wrapper.join(INVENTORY_FILE), &self.payload)?;
+        self.request = wrapper.join("operation-request.json");
+        Ok(())
+    }
+
+    fn elsewhere(&self, id: u8, label: &str) -> SetupOperation {
+        let mut operation = self.operation(id, OperationKind::Install);
+        for (role, path) in [
+            ("program", &mut operation.locations.program),
+            ("data", &mut operation.locations.data),
+            ("state", &mut operation.locations.state),
+            ("cache", &mut operation.locations.cache),
+            ("logs", &mut operation.locations.logs),
+        ] {
+            *path = Path::new(path)
+                .with_file_name(format!("{label}-{role}"))
+                .into_os_string()
+                .into_string()
+                .unwrap();
+        }
+        operation
+    }
+
+    async fn finish_removal(&self, operation: &SetupOperation) -> Result<()> {
+        self.run(operation, SetupMode::FinishInnoRemoval).await?;
+        for name in ["unins000.exe", "unins000.dat"] {
+            fs::remove_file(Path::new(&operation.locations.program).join(name))?;
+        }
+        Ok(())
+    }
+
+    async fn install(&self, operation: &SetupOperation) -> Result<Installed> {
+        self.run(operation, SetupMode::Prepare).await?;
+        let program = Path::new(&operation.locations.program);
+        package(
+            program,
+            &self.fixture.original.record,
+            VERSION,
+            b"fixture service",
+            &[],
+        )?;
+        write(&program.join("unins000.exe"), b"fixture uninstaller")?;
+        write(&program.join("unins000.dat"), b"fixture uninstall log")?;
+        self.run(operation, SetupMode::Complete).await?;
+        self.run(operation, SetupMode::SealInno).await?;
+        files::read_installation()?.context("installed fixture")
+    }
+
+    fn remove_tracked_files(&self) -> Result<()> {
+        for file in files::list_files(self.program())? {
+            if file != HANDOFF_FILE {
+                fs::remove_file(self.program().join(file))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn legacy_removal_folder(&self, operation: &SetupOperation) -> Result<PathBuf> {
+        let local = self
+            .fixture
+            .pointer
+            .ancestors()
+            .nth(3)
+            .context("fixture local root")?;
+        let recovery = local.join(format!(
+            "airk-setup-recovery-{}",
+            Incarnation::from_bytes([101; 16])
+        ));
+        let folder = recovery.join(format!("airk-setup-{}", operation.operation_id));
+        airk_ipc::endpoint::prepare_root(&recovery)?;
+        airk_ipc::endpoint::prepare_root(&folder)?;
+        write(
+            &folder.join("operation-request.json"),
+            &canonical(operation),
+        )?;
+        write(&folder.join(INVENTORY_FILE), &self.payload)?;
+        Ok(folder)
+    }
+
+    async fn purge(&self, id: u8) -> Result<SetupOperation> {
+        let mut remove = self.operation(id, OperationKind::Uninstall);
+        remove.acknowledgements.index_reset = true;
+        remove.options.delete_indexes = IndexDeletion::Purge;
+        self.run(&remove, SetupMode::Complete).await?;
+        Ok(remove)
+    }
+
+    async fn assert_foreign_refused(&self, install: &SetupOperation) -> Result<()> {
+        self.run(install, SetupMode::Plan).await?;
+        let text = fs::read_to_string(self.request.with_file_name("plan.txt"))?;
+        assert!(text.lines().next().unwrap().contains("program location"));
+        assert!(!text.contains("No earlier AIRK installation was found."));
+        let err = self.run(install, SetupMode::Prepare).await.unwrap_err();
+        assert!(format!("{err:#}").contains("location_refused: program location"));
+        Ok(())
+    }
+}
+
+fn write_fixture_wal(control: &Path, instance: Incarnation) -> Result<Incarnation> {
+    use airk_store::service::{ServiceLease, registry::ServiceRegistry};
+
+    let lease = ServiceLease::acquire(control)?;
+    let mut registry = ServiceRegistry::open_for_service(&lease, instance)?;
+    registry.record_service_instance(&lease, instance)?;
+    let namespace = registry.incarnation()?;
+    assert!(fs::metadata(control.join("service-1.4.sqlite3-wal"))?.len() > 0);
+    Ok(namespace)
+}
+
+#[tokio::test]
+async fn upgrade_prepare_checkpoints_committed_wal_before_placement() -> Result<()> {
+    use airk_store::service::registry::{ServiceRegistry, validate_stopped_registry_files};
+
+    let journey = Journey::new("1.8.218", OperationKind::Upgrade, &[], &[])?;
+    let control = Path::new(&journey.operation.locations.state);
+    let database = control.join("service-1.4.sqlite3");
+    let instance = Incarnation::from_bytes([70; 16]);
+    let namespace = write_fixture_wal(control, instance)?;
+    let before = fs::read(&database)?;
+    journey.prepare("upgrade").await?;
+    validate_stopped_registry_files(&database)?;
+    assert_ne!(fs::read(&database)?, before);
+    let saved = ServiceRegistry::open_saved(control)?;
+    assert_eq!(saved.incarnation()?, namespace);
+    assert_eq!(saved.recorded_service_instance()?, Some(instance));
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_keep_uninstall_checkpoints_and_preserves_the_wal_registry() -> Result<()> {
+    uninstall_registry_wal(false).await
+}
+
+#[tokio::test]
+async fn inno_purge_uninstall_retires_the_wal_registry_and_keeps_sources() -> Result<()> {
+    uninstall_registry_wal(true).await
+}
+
+async fn uninstall_registry_wal(purge: bool) -> Result<()> {
+    use airk_store::service::registry::{ServiceRegistry, validate_stopped_registry_files};
+
+    let journey = ReinstallJourney::new()?;
+    let installed = journey
+        .install(&journey.operation(71, OperationKind::Install))
+        .await?;
+    use airk_core::service::ProjectRegistration;
+    use airk_store::service::{ProjectLease, ServiceLease};
+
+    let state = Path::new(&installed.record.locations.state);
+    let instance = Incarnation::from_bytes([72; 16]);
+    let source = state
+        .parent()
+        .and_then(Path::parent)
+        .context("fixture source parent")?
+        .join("source");
+    airk_ipc::endpoint::prepare_root(&source).context("prepare the isolated source fixture")?;
+    let source_canary = source.join("source-canary.txt");
+    write(&source_canary, b"original source").context("write the isolated source canary")?;
+    write(&state.join("retained-workbench"), b"Workbench record")?;
+    let project = ProjectRegistration::new(
+        source.canonicalize()?.to_string_lossy().into_owned(),
+        Path::new(&installed.record.locations.data)
+            .canonicalize()?
+            .to_string_lossy()
+            .into_owned(),
+        "wal-fixture".into(),
+    )?;
+    let namespace = {
+        let lease = ServiceLease::acquire(state)?;
+        let mut registry = ServiceRegistry::open_for_service(&lease, instance)?;
+        registry.register_with_setup(&project, Some(false))?;
+        let mut project_lease = ProjectLease::acquire(state, project.binding)?;
+        registry.admit_worker(&mut project_lease)?;
+        registry.record_watch_roots(&project_lease, &[])?;
+        registry.record_service_instance(&lease, instance)?;
+        registry.incarnation()?
+    };
+    assert!(fs::metadata(state.join("service-1.4.sqlite3-wal"))?.len() > 0);
+
+    let messages = journey.program().join("unins000.msg");
+    write(&messages, b"Inno uninstaller messages")?;
+    let remove = if purge {
+        journey.purge(73).await?
+    } else {
+        let mut remove = journey.operation(73, OperationKind::Uninstall);
+        remove.options.start = false;
+        journey.run(&remove, SetupMode::Complete).await?;
+        remove
+    };
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    assert_eq!(fs::read(messages)?, b"Inno uninstaller messages");
+    assert!(!journey.program().join(HANDOFF_FILE).try_exists()?);
+    let receipt =
+        files::read_receipt(state, &remove.operation_id)?.context("removal receipt missing")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    assert_eq!(receipt.reached(SetupPhase::DataPurged), purge);
+    assert_eq!(fs::read(&source_canary)?, b"original source");
+    for name in [
+        "service-1.4.sqlite3",
+        "service-1.4.sqlite3-wal",
+        "service-1.4.sqlite3-shm",
+    ] {
+        assert_eq!(state.join(name).try_exists()?, !purge, "{name}");
+    }
+    if !purge {
+        validate_stopped_registry_files(&state.join("service-1.4.sqlite3"))?;
+        let registry = ServiceRegistry::open_saved(state)?;
+        assert_eq!(registry.incarnation()?, namespace);
+        assert_eq!(registry.recorded_service_instance()?, Some(instance));
+        assert_eq!(
+            registry.retained_project(project.binding)?.registration,
+            project
+        );
+        assert_eq!(
+            fs::read(state.join("retained-workbench"))?,
+            b"Workbench record"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_removal_refuses_unknown_files_and_wrong_base_messages() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(74, OperationKind::Install))
+        .await?;
+    let remove = journey.operation(75, OperationKind::Uninstall);
+    journey.run(&remove, SetupMode::Complete).await?;
+    let handoff = journey.program().join(HANDOFF_FILE);
+    let sealed = fs::read(&handoff)?;
+
+    for name in ["foreign.txt", "unins001.msg"] {
+        let unexpected = journey.program().join(name);
+        write(&unexpected, b"preserve unrecognized file")?;
+        let failure = journey
+            .run(&remove, SetupMode::FinishInnoRemoval)
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{failure:#}").contains("do not belong to the original Inno uninstaller"),
+            "{name}: {failure:#}"
+        );
+        assert_eq!(fs::read(&unexpected)?, b"preserve unrecognized file");
+        assert_eq!(fs::read(&handoff)?, sealed);
+        fs::remove_file(unexpected)?;
+    }
+
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    assert!(!handoff.try_exists()?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_purge_reinstall_clears_settled_leftovers_and_refuses_unverified_files() -> Result<()>
+{
+    let journey = ReinstallJourney::new()?;
+    let first = journey
+        .install(&journey.operation(31, OperationKind::Install))
+        .await?;
+    let source = journey.request.parent().unwrap().join("source-canary.txt");
+    write(&source, b"original source")?;
+    let remove = journey.purge(32).await?;
+    journey.remove_tracked_files()?;
+    let recovery = journey.legacy_removal_folder(&remove)?;
+    let handoff = journey.program().join(HANDOFF_FILE);
+    let sealed = fs::read(&handoff)?;
+    let install = journey.operation(33, OperationKind::Install);
+    let unknown = journey.program().join("foreign.txt");
+    write(&unknown, b"preserve this")?;
+    journey.assert_foreign_refused(&install).await?;
+    assert_eq!(fs::read(&unknown)?, b"preserve this");
+    fs::remove_file(unknown)?;
+
+    let mut changed: InnoHandoff = serde_json::from_slice(&sealed)?;
+    changed.operation_id = Incarnation::from_bytes([34; 16]);
+    write(&handoff, &canonical(&changed))?;
+    journey.assert_foreign_refused(&install).await?;
+    assert_eq!(fs::read(&handoff)?, canonical(&changed));
+    write(&handoff, &sealed)?;
+
+    let legacy_inventory = recovery.join(INVENTORY_FILE);
+    fs::remove_file(&legacy_inventory)?;
+    for mode in [SetupMode::Plan, SetupMode::Prepare] {
+        let error = journey.run(&install, mode).await.unwrap_err();
+        assert!(format!("{error:#}").contains("retired payload inventory is missing"));
+        assert_eq!(fs::read(&handoff)?, sealed);
+    }
+    write(&legacy_inventory, b"changed inventory")?;
+    for mode in [SetupMode::Plan, SetupMode::Prepare] {
+        let error = journey.run(&install, mode).await.unwrap_err();
+        assert!(format!("{error:#}").contains("retired payload inventory"));
+        assert_eq!(fs::read(&handoff)?, sealed);
+    }
+    write(&legacy_inventory, &journey.payload)?;
+
+    let foreign_directory = journey.program().join("incoming-only");
+    airk_ipc::endpoint::prepare_root(&foreign_directory)?;
+    let mut incoming: Value = serde_json::from_slice(&journey.payload)?;
+    incoming["files"]["incoming-only/extra.txt"] =
+        json!({"sha256":files::digest_bytes(b"extra"),"bytes":5});
+    let incoming = serde_json::to_vec(&incoming)?;
+    let wrapper_inventory = journey.request.with_file_name(INVENTORY_FILE);
+    write(&wrapper_inventory, &incoming)?;
+    let mut changed_install = install.clone();
+    changed_install.payload_inventory_sha256 = files::digest_bytes(&incoming);
+    journey.assert_foreign_refused(&changed_install).await?;
+    assert!(foreign_directory.is_dir());
+    assert_eq!(fs::read(&handoff)?, sealed);
+    fs::remove_dir(foreign_directory)?;
+    write(&wrapper_inventory, &journey.payload)?;
+
+    let owner = transaction::Owner::settled_inno_removal(
+        &journey.fixture.pointer,
+        &remove.locations.program,
+    )?
+    .context("fixture settled removal")?;
+    owner.settled_receipt(&journey.fixture.pointer)?;
+    let approved = inno::reusable_program(&journey.fixture.pointer, &owner)?
+        .context("fixture reusable program")?;
+    let bin = journey.program().join("bin");
+    let displaced = journey.program().join("displaced-bin");
+    fs::rename(&bin, &displaced)?;
+    airk_ipc::endpoint::prepare_root(&bin)?;
+    let error = approved.clear().unwrap_err();
+    assert!(format!("{error:#}").contains("directory removal identity mismatch"));
+    assert!(bin.is_dir() && displaced.is_dir());
+    assert_eq!(fs::read(&handoff)?, sealed);
+    fs::remove_dir(&bin)?;
+    fs::rename(&displaced, &bin)?;
+    drop(owner);
+
+    // Plan leaves the retired handoff in place and Prepare clears it.
+    journey.run(&install, SetupMode::Plan).await?;
+    let report: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    assert_eq!(report["location_problems"], json!([]));
+    assert_eq!(report["blockers"], json!([]));
+    assert_eq!(report["predecessors"], json!([]));
+    assert!(handoff.try_exists()?);
+    let second = journey.install(&install).await?;
+    assert_ne!(first.record.install_id, second.record.install_id);
+    let handoff = InnoHandoff::decode(
+        &fs::read(&handoff)?,
+        &InstallationImage {
+            record: second.record,
+            pointer: second.pointer,
+        },
+    )
+    .map_err(|error| anyhow::anyhow!("reinstalled handoff: {}", error.code()))?;
+    assert_eq!(handoff.operation_id, install.operation_id);
+    assert_eq!(fs::read(source)?, b"original source");
+    assert!(
+        files::read_receipt(Path::new(&remove.locations.state), &remove.operation_id)?
+            .is_some_and(|receipt| receipt.reached(SetupPhase::DataPurged))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_program_cleanup_returns_failure_and_preserves_recovery_for_retry() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(35, OperationKind::Install))
+        .await?;
+    let remove = journey.purge(36).await?;
+    let handoff = journey.program().join(HANDOFF_FILE);
+    let sealed = fs::read(&handoff)?;
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&handoff)?;
+    let error = journey
+        .run(&remove, SetupMode::FinishInnoRemoval)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("inno_program_cleanup_incomplete"));
+    assert_eq!(fs::read(&handoff)?, sealed);
+    assert!(journey.program().join("unins000.exe").is_file());
+    assert!(journey.program().join("unins000.dat").is_file());
+    assert_eq!(fs::read(&journey.request)?, canonical(&remove));
+    let receipt = files::read_receipt(Path::new(&remove.locations.state), &remove.operation_id)?
+        .context("settled native removal receipt")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    assert!(
+        receipt
+            .leftovers
+            .iter()
+            .any(|row| row.reason.contains("original wrapper handoff"))
+    );
+    drop(locked);
+
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    assert!(!handoff.try_exists()?);
+    assert!(!journey.program().join("service").try_exists()?);
+    assert!(!journey.program().join("bin").try_exists()?);
+    // If the wrapper has not yet run, retry verifies the pair using the
+    // retained handoff. Once Inno removes it, absence is idempotent.
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    journey.remove_tracked_files()?;
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    assert!(!journey.program().try_exists()?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_reinstall_refuses_missing_or_forged_settled_removal_receipts() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(51, OperationKind::Install))
+        .await?;
+    let remove = journey.purge(52).await?;
+    journey.remove_tracked_files()?;
+    journey.legacy_removal_folder(&remove)?;
+    let install = journey.operation(53, OperationKind::Install);
+    let receipt = Path::new(&remove.locations.state)
+        .join("setup")
+        .join(format!("{}.json", remove.operation_id));
+    let original = fs::read(&receipt)?;
+    let handoff = journey.program().join(HANDOFF_FILE);
+    let sealed = fs::read(&handoff)?;
+    let active = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let settled = fs::read(&active)?;
+    let archived = active
+        .with_file_name("setup-history")
+        .join(format!("{}.json", remove.operation_id));
+    let original_receipt =
+        SetupReceipt::decode(&original).map_err(|error| anyhow::anyhow!("{}", error.code()))?;
+    let mut rekeyed = original_receipt.clone();
+    rekeyed.operation_id = Incarnation::from_bytes([54; 16]);
+    rekeyed.operation_sha256 = files::digest_bytes(b"other uninstall");
+    let mut forged = original_receipt;
+    forged
+        .steps
+        .retain(|step| step.phase != SetupPhase::DataPurged);
+
+    for (bytes, reason) in [
+        (None, "settled setup receipt is missing"),
+        (
+            Some(b"{\"schema\"".to_vec()),
+            "settled setup receipt is unreadable or malformed",
+        ),
+        (
+            Some(canonical(&rekeyed)),
+            "settled setup receipt does not match",
+        ),
+        (
+            Some(canonical(&forged)),
+            "settled setup receipt does not match",
+        ),
+    ] {
+        if let Some(bytes) = bytes {
+            write(&receipt, &bytes)?;
+        } else {
+            fs::remove_file(&receipt)?;
+        }
+        for mode in [SetupMode::Plan, SetupMode::Prepare] {
+            let error = journey.run(&install, mode).await.unwrap_err();
+            let native = error.chain().nth(1).unwrap().to_string();
+            assert!(
+                native.contains(reason),
+                "{mode:?} did not lead with receipt refusal: {native}"
+            );
+            assert!(!native.contains("No earlier AIRK installation was found"));
+            assert_eq!(fs::read(&active)?, settled);
+            assert!(!archived.try_exists()?);
+            assert_eq!(fs::read(&handoff)?, sealed);
+            assert!(journey.program().join("service").is_dir());
+            assert!(journey.program().join("bin").is_dir());
+        }
+    }
+    write(&receipt, &original)?;
+    journey.run(&install, SetupMode::Plan).await
+}
+
+fn portable_package(journey: &ReinstallJourney, id: u8, start: bool) -> Result<SetupOperation> {
+    let mut record = journey.fixture.original.record.clone();
+    let (main, ctl) = record.signing.portable_executables();
+    record.executables.airkctl.path = ctl.into();
+    record.executables.airk.path = main.into();
+    let program = journey.program().with_file_name(format!("portable-{id}"));
+    let inventory = package(&program, &record, VERSION, b"portable service", &[])?;
+    let mut operation = operation_for(&journey.fixture, OperationKind::Install, &inventory);
+    operation.operation_id = Incarnation::from_bytes([id; 16]);
+    operation.requested_by = "airkctl-portable".into();
+    operation.options.start = start;
+    operation.options.skip_path_alias_check = true;
+    operation.locations.program = program.to_str().context("fixture program path")?.into();
+    Ok(operation)
+}
+
+fn use_payload(image: PathBuf, inventory: &Path, request: &Path) -> Result<()> {
+    let bytes = fs::read(inventory)?;
+    write(&request.with_file_name(INVENTORY_FILE), &bytes)?;
+    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().image.replace(image));
+    Ok(())
+}
+
+async fn keep_adoption_journey(origin: Installer, destination: Installer) -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    let portable = portable_package(&journey, 44, false)?;
+    let portable_program = Path::new(&portable.locations.program);
+    let portable_image = portable_program.join("runtime/airksvc.exe");
+    let inno_folder = journey.request.parent().unwrap();
+    let inno_image = inno_folder.join(&journey.fixture.original.record.executables.airk.path);
+    let installing = journey.operation(41, OperationKind::Install);
+    let installed = if origin == Installer::Inno {
+        journey.install(&installing).await?
+    } else {
+        use_payload(
+            portable_image.clone(),
+            &portable_program.join(INVENTORY_FILE),
+            &journey.request,
+        )?;
+        journey.run(&portable, SetupMode::Complete).await?;
+        files::read_installation()?.context("installed portable fixture")?
+    };
+    let retained = seed_retained(&journey.fixture)?;
+    let active_path = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let active_before = fs::read(&active_path)?;
+    let pointer_before = fs::read(&journey.fixture.pointer)?;
+
+    if origin == Installer::Inno {
+        use_payload(
+            portable_image.clone(),
+            &portable_program.join(INVENTORY_FILE),
+            &journey.request,
+        )?;
+        let error = journey
+            .run(&portable, SetupMode::Complete)
+            .await
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("Uninstall it first"));
+        write(&inno_folder.join(INVENTORY_FILE), &journey.payload)?;
+        PLATFORM.with_borrow(|p| p.as_ref().unwrap().image.replace(inno_image.clone()));
+    } else {
+        write(&inno_folder.join(INVENTORY_FILE), &journey.payload)?;
+        PLATFORM.with_borrow(|p| p.as_ref().unwrap().image.replace(inno_image.clone()));
+        let error = journey
+            .run(&installing, SetupMode::Prepare)
+            .await
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("Uninstall it first"));
+        use_payload(
+            portable_image,
+            &portable_program.join(INVENTORY_FILE),
+            &journey.request,
+        )?;
+    }
+    assert_eq!(fs::read(&active_path)?, active_before);
+    assert_eq!(fs::read(&journey.fixture.pointer)?, pointer_before);
+
+    let mut keep = journey.operation(42, OperationKind::Uninstall);
+    keep.options.start = false;
+    if origin == Installer::Portable {
+        keep.requested_by = "airkctl".into();
+        keep.locations = portable.locations;
+        keep.payload_inventory_sha256 = portable.payload_inventory_sha256;
+    }
+    journey.run(&keep, SetupMode::Complete).await?;
+    if origin == Installer::Inno {
+        journey.run(&keep, SetupMode::FinishInnoRemoval).await?;
+        journey.remove_tracked_files()?;
+    }
+    assert!(
+        !Path::new(&keep.locations.program)
+            .join(RECORD_FILE)
+            .try_exists()?
+    );
+    assert!(!journey.fixture.pointer.try_exists()?);
+    retained.assert_preserved()?;
+    let settled = fs::read(&active_path)?;
+
+    let adopted = if destination == Installer::Inno {
+        write(&inno_folder.join(INVENTORY_FILE), &journey.payload)?;
+        PLATFORM.with_borrow(|p| p.as_ref().unwrap().image.replace(inno_image));
+        journey
+            .install(&journey.operation(43, OperationKind::Install))
+            .await?
+    } else {
+        let next = portable_package(&journey, 45, true)?;
+        let program = Path::new(&next.locations.program);
+        use_payload(
+            program.join("runtime/airksvc.exe"),
+            &program.join(INVENTORY_FILE),
+            &journey.request,
+        )?;
+        journey.run(&next, SetupMode::Plan).await?;
+        let report: Value =
+            serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+        assert_eq!(report["location_problems"], json!([]));
+        assert_eq!(report["blockers"], json!([]));
+        journey.run(&next, SetupMode::Complete).await?;
+        files::read_installation()?.context("adopted portable fixture")?
+    };
+    assert_eq!(adopted.record.installed_by.installer, destination);
+    let active: airk_core::install_record::setup_recovery::active::ActiveSetup =
+        serde_json::from_slice(&fs::read(&active_path)?)?;
+    assert_eq!(
+        active.operation.operation_id,
+        adopted.record.installed_by.operation_id
+    );
+    assert_eq!(active.stage, Stage::Settled);
+    let archived = active_path
+        .with_file_name("setup-history")
+        .join(format!("{}.json", keep.operation_id));
+    assert_eq!(fs::read(archived)?, settled);
+    assert_ne!(adopted.record.install_id, installed.record.install_id);
+    let receipt = files::read_receipt(
+        Path::new(&adopted.record.locations.state),
+        &adopted.record.installed_by.operation_id,
+    )?
+    .context("adopted setup receipt missing")?;
+    assert!(receipt.closed && receipt.failure.is_none() && receipt.reached(SetupPhase::Healthy));
+    assert!(!receipt.reached(SetupPhase::DataPurged));
+    retained.assert_preserved()
+}
+
+#[tokio::test]
+async fn installer_keep_then_installer_adopts() -> Result<()> {
+    keep_adoption_journey(Installer::Inno, Installer::Inno).await
+}
+
+#[tokio::test]
+async fn installer_keep_then_portable_adopts() -> Result<()> {
+    keep_adoption_journey(Installer::Inno, Installer::Portable).await
+}
+
+#[tokio::test]
+async fn portable_keep_then_portable_adopts() -> Result<()> {
+    keep_adoption_journey(Installer::Portable, Installer::Portable).await
+}
+
+#[tokio::test]
+async fn portable_keep_then_installer_adopts() -> Result<()> {
+    keep_adoption_journey(Installer::Portable, Installer::Inno).await
+}
+
+async fn fresh_install_after_removal(destination: Installer, keep_data: bool) -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(71, OperationKind::Install))
+        .await?;
+    let remove = if keep_data {
+        drop(seed_retained(&journey.fixture)?);
+        let remove = journey.operation(72, OperationKind::Uninstall);
+        journey.run(&remove, SetupMode::Complete).await?;
+        remove
+    } else {
+        journey.purge(72).await?
+    };
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    journey.remove_tracked_files()?;
+
+    let pointer = &journey.fixture.pointer;
+    let active_path = pointer.with_file_name(transaction::ACTIVE_FILE);
+    let settled = fs::read(&active_path)?;
+    let archived = active_path
+        .with_file_name("setup-history")
+        .join(format!("{}.json", remove.operation_id));
+    assert!(!pointer.try_exists()?);
+    assert!(!archived.try_exists()?);
+
+    // A retired record may outlive its disk or original receipt. A fresh
+    // installation does not depend on the old receipt or reinterpret its data.
+    if !keep_data || destination == Installer::Portable {
+        fs::remove_file(files_receipt_path(
+            Path::new(&remove.locations.state),
+            remove.operation_id,
+        ))?;
+        if keep_data {
+            let adopt = journey.operation(74, OperationKind::Install);
+            let error = journey.run(&adopt, SetupMode::Prepare).await.unwrap_err();
+            assert!(
+                format!("{error:#}").contains("settled setup receipt is missing"),
+                "{error:#}"
+            );
+            assert_eq!(fs::read(&active_path)?, settled);
+        }
+    }
+    let saved = [
+        &remove.locations.data,
+        &remove.locations.state,
+        &remove.locations.cache,
+        &remove.locations.logs,
+    ]
+    .map(PathBuf::from);
+    let snapshot = |root: &Path| -> Result<_> {
+        let (names, directories) = files::list_program(root)?;
+        let mut contents = names
+            .into_iter()
+            .map(|name| Ok((name.clone(), fs::read(root.join(name))?)))
+            .collect::<Result<Vec<_>>>()?;
+        contents.sort();
+        let identity = airk_process::directory::OpenedDirectory::open(root)?.identity()?;
+        Ok((identity, directories, contents))
+    };
+    let before = saved
+        .iter()
+        .map(|root| snapshot(root))
+        .collect::<Result<Vec<_>>>()?;
+
+    let mut fresh = if destination == Installer::Inno {
+        journey.operation(73, OperationKind::Install)
+    } else {
+        let portable = portable_package(&journey, 73, false)?;
+        let program = Path::new(&portable.locations.program);
+        use_payload(
+            program.join("runtime/airksvc.exe"),
+            &program.join(INVENTORY_FILE),
+            &journey.request,
+        )?;
+        portable
+    };
+    let new_location = |path: &str, name: &str| {
+        Path::new(path)
+            .with_file_name(name)
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    if destination == Installer::Inno {
+        fresh.locations.program = new_location(&remove.locations.program, "fresh-program");
+    }
+    fresh.locations.data = new_location(&remove.locations.data, "fresh-data");
+    fresh.locations.state = new_location(&remove.locations.state, "fresh-state");
+    fresh.locations.cache = new_location(&remove.locations.cache, "fresh-cache");
+    fresh.locations.logs = new_location(&remove.locations.logs, "fresh-logs");
+
+    journey.run(&fresh, SetupMode::Plan).await?;
+    let plan: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    assert_eq!(plan["location_problems"], json!([]));
+    assert_eq!(plan["blockers"], json!([]));
+    assert_eq!(fs::read(&active_path)?, settled);
+    assert!(!archived.try_exists()?);
+
+    if keep_data && destination == Installer::Inno {
+        // Stop after archiving, before admitting a placing owner. The retry
+        // enters setup again after the previous lock and handles have dropped.
+        let _lock = files::lock()?;
+        let original = transaction::DetachedRemoval::find(pointer, &fresh)?
+            .context("settled removal missing before the interruption")?;
+        original.retain_for_admission(pointer)?;
+        assert_eq!(fs::read(&archived)?, settled);
+    }
+    if keep_data {
+        let mode = if destination == Installer::Inno {
+            SetupMode::Prepare
+        } else {
+            SetupMode::Complete
+        };
+        let data = &remove.locations.data;
+        let case_variant = data.to_ascii_uppercase();
+        assert_ne!(&case_variant, data);
+        let ancestor = Path::new(data)
+            .parent()
+            .context("kept data has no parent")?
+            .display()
+            .to_string();
+        for path in [format!("{data}/child"), case_variant, ancestor] {
+            let mut overlapping = fresh.clone();
+            overlapping.locations.data = path.clone();
+            let error = journey.run(&overlapping, mode).await.unwrap_err();
+            assert!(
+                format!("{error:#}").contains("overlaps the kept folder"),
+                "{mode:?} allowed or misclassified {path}: {error:#}"
+            );
+            assert_eq!(fs::read(&active_path)?, settled);
+            assert!(!pointer.try_exists()?);
+        }
+    }
+
+    let installed = if destination == Installer::Inno {
+        journey
+            .run(
+                &fresh,
+                SetupMode::RecoveryField(recovery::RecoveryField::PlacementRequired),
+            )
+            .await?;
+        let placement = fs::read_to_string(
+            journey
+                .request
+                .with_file_name("recovery-placement-required.txt"),
+        )?;
+        assert_eq!(placement.trim(), "true");
+        journey.install(&fresh).await?
+    } else {
+        journey.run(&fresh, SetupMode::Complete).await?;
+        files::read_installation()?.context("fresh portable installation missing")?
+    };
+    assert_eq!(installed.record.locations, fresh.locations);
+    assert_eq!(
+        installed.record.installed_by.operation_id,
+        fresh.operation_id
+    );
+    let receipt = files::read_receipt(Path::new(&fresh.locations.state), &fresh.operation_id)?
+        .context("fresh setup receipt missing")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    if keep_data {
+        for path in &saved {
+            assert!(
+                receipt
+                    .leftovers
+                    .iter()
+                    .any(|item| item.item == path.to_str().unwrap() && !item.restarts_old_service)
+            );
+        }
+    }
+    assert_eq!(fs::read(archived)?, settled);
+    let active: Value = serde_json::from_slice(&fs::read(active_path)?)?;
+    assert_eq!(
+        active["operation"]["operation_id"],
+        json!(fresh.operation_id)
+    );
+    assert_eq!(active["stage"], "settled");
+    for (root, expected) in saved.iter().zip(before) {
+        assert_eq!(snapshot(root)?, expected, "changed {}", root.display());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_keep_archive_interruption_preserves_kept_roots_and_overlap_guards() -> Result<()> {
+    fresh_install_after_removal(Installer::Inno, true).await
+}
+
+#[tokio::test]
+async fn inno_keep_then_portable_at_different_locations_preserves_the_kept_roots() -> Result<()> {
+    fresh_install_after_removal(Installer::Portable, true).await
+}
+
+#[tokio::test]
+async fn inno_reinstall_adopts_archived_keep_after_disposable_uninstall() -> Result<()> {
+    let mut journey = ReinstallJourney::new()?;
+    let original = journey
+        .install(&journey.operation(80, OperationKind::Install))
+        .await?;
+    let retained = seed_retained(&journey.fixture)?;
+    let keep = journey.operation(81, OperationKind::Uninstall);
+    journey.run(&keep, SetupMode::Complete).await?;
+    journey.run(&keep, SetupMode::FinishInnoRemoval).await?;
+    journey.remove_tracked_files()?;
+
+    let pointer = journey.fixture.pointer.clone();
+    let active = pointer.with_file_name(transaction::ACTIVE_FILE);
+    let history = pointer.with_file_name("setup-history");
+    let original_removal = fs::read(&active)?;
+
+    let mut case_variant = journey.operation(84, OperationKind::Install);
+    for path in [
+        &mut case_variant.locations.data,
+        &mut case_variant.locations.state,
+        &mut case_variant.locations.cache,
+        &mut case_variant.locations.logs,
+    ] {
+        *path = path.to_uppercase();
+    }
+    assert_ne!(
+        case_variant.locations.retained_paths(),
+        keep.locations.retained_paths()
+    );
+    journey.run(&case_variant, SetupMode::Plan).await?;
+    assert!(
+        fs::read_to_string(journey.request.with_file_name("plan.txt"))?
+            .contains("Setup will use the kept indexes")
+    );
+
+    let original_request = journey.request.clone();
+    journey.use_wrapper("disposable")?;
+    let disposable = journey.elsewhere(82, "disposable");
+    journey.install(&disposable).await?;
+    let archive = history.join(format!("{}.json", keep.operation_id));
+    assert_eq!(fs::read(&archive)?, original_removal);
+    retained.assert_preserved()?;
+
+    let mut removal = journey.operation(83, OperationKind::Uninstall);
+    removal.locations = disposable.locations;
+    journey.run(&removal, SetupMode::Complete).await?;
+    journey.finish_removal(&removal).await?;
+    assert!(!pointer.try_exists()?);
+    let disposable_removal = fs::read(&active)?;
+    assert_ne!(disposable_removal, original_removal);
+
+    journey.request = original_request;
+    journey.run(&case_variant, SetupMode::Plan).await?;
+    assert!(
+        fs::read_to_string(journey.request.with_file_name("plan.txt"))?
+            .contains("Setup will use the kept indexes")
+    );
+
+    let reinstall = journey.operation(84, OperationKind::Install);
+    journey.run(&reinstall, SetupMode::Plan).await?;
+    let plan: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    assert_eq!(plan["location_problems"], json!([]));
+    assert_eq!(plan["blockers"], json!([]));
+
+    let mut older: ActiveSetup = serde_json::from_slice(&original_removal)?;
+    older.operation.operation_id = Incarnation::from_bytes([79; 16]);
+    older.operation_sha256 = files::digest_bytes(&canonical(&older.operation));
+    let other_archive = history.join(format!("{}.json", older.operation.operation_id));
+    write(&other_archive, &canonical(&older))?;
+    let error = journey.run(&reinstall, SetupMode::Plan).await.unwrap_err();
+    assert!(format!("{error:#}").contains("kept_data_ambiguous"));
+    assert_eq!(fs::read(&active)?, disposable_removal);
+    assert!(!pointer.try_exists()?);
+
+    // An older matching archive needs no receipt when the newest proves custody.
+    older.admitted_unix_ms -= 1;
+    write(&other_archive, &canonical(&older))?;
+    let recovery = SetupMode::RecoveryField(recovery::RecoveryField::PlacementRequired);
+    let receipt = PathBuf::from(files_receipt_path(
+        Path::new(&keep.locations.state),
+        keep.operation_id,
+    ));
+    let receipt_bytes = fs::read(&receipt)?;
+    fs::remove_file(&receipt)?;
+    let error = journey.run(&reinstall, recovery).await.unwrap_err();
+    assert!(format!("{error:#}").contains("settled setup receipt is missing"));
+    write(&receipt, &receipt_bytes)?;
+    journey.run(&reinstall, recovery).await?;
+    assert_eq!(
+        fs::read_to_string(
+            journey
+                .request
+                .with_file_name("recovery-placement-required.txt")
+        )?,
+        "true"
+    );
+
+    let adopted = journey.install(&reinstall).await?;
+    assert_eq!(adopted.record.locations, original.record.locations);
+    assert_ne!(adopted.record.install_id, original.record.install_id);
+    assert_eq!(fs::read(&archive)?, original_removal);
+    assert_eq!(
+        fs::read(history.join(format!("{}.json", removal.operation_id)))?,
+        disposable_removal
+    );
+    retained.assert_preserved()
+}
+
+#[tokio::test]
+async fn inno_delete_supersedes_an_archived_keep_after_adoption() -> Result<()> {
+    let mut journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(90, OperationKind::Install))
+        .await?;
+    let keep = journey.operation(91, OperationKind::Uninstall);
+    let canary = Path::new(&keep.locations.state).join("retained-workbench");
+    write(&canary, b"data kept through adoption")?;
+    journey.run(&keep, SetupMode::Complete).await?;
+    journey.finish_removal(&keep).await?;
+
+    let history = journey.fixture.pointer.with_file_name("setup-history");
+    let active = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let original_removal = fs::read(&active)?;
+    let archived_keep = history.join(format!("{}.json", keep.operation_id));
+
+    journey.use_wrapper("disposable-b")?;
+    let disposable_b = journey.elsewhere(92, "disposable-b");
+    journey.install(&disposable_b).await?;
+    let mut remove_b = journey.operation(93, OperationKind::Uninstall);
+    remove_b.locations = disposable_b.locations;
+    journey.run(&remove_b, SetupMode::Complete).await?;
+    journey.finish_removal(&remove_b).await?;
+    assert_eq!(fs::read(&archived_keep)?, original_removal);
+
+    journey.use_wrapper("adopted-a")?;
+    journey
+        .install(&journey.operation(94, OperationKind::Install))
+        .await?;
+    assert_eq!(fs::read(&canary)?, b"data kept through adoption");
+    let delete_a = journey.purge(95).await?;
+    journey.finish_removal(&delete_a).await?;
+    assert!(!canary.try_exists()?);
+    let deleted = fs::read(&active)?;
+
+    let reinstall = journey.operation(98, OperationKind::Install);
+    let plan = journey.run(&reinstall, SetupMode::Plan).await;
+    let active_purge_plan = plan.and_then(|()| {
+        fs::read_to_string(journey.request.with_file_name("plan.txt")).map_err(Into::into)
+    });
+
+    journey.use_wrapper("disposable-c")?;
+    let disposable_c = journey.elsewhere(96, "disposable-c");
+    journey.install(&disposable_c).await?;
+    let mut remove_c = journey.operation(97, OperationKind::Uninstall);
+    remove_c.locations = disposable_c.locations;
+    journey.run(&remove_c, SetupMode::Complete).await?;
+    journey.finish_removal(&remove_c).await?;
+    assert_eq!(
+        fs::read(history.join(format!("{}.json", delete_a.operation_id)))?,
+        deleted
+    );
+
+    journey.use_wrapper("fresh-a")?;
+    journey.run(&reinstall, SetupMode::Plan).await?;
+    let plan: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    assert_eq!(plan["location_problems"], json!([]));
+    assert_eq!(plan["blockers"], json!([]));
+    const ADOPTION: &str = "Setup will use the kept indexes";
+    assert!(!fs::read_to_string(journey.request.with_file_name("plan.txt"))?.contains(ADOPTION));
+    assert!(!active_purge_plan?.contains(ADOPTION));
+    journey.install(&reinstall).await?;
+    assert_eq!(fs::read(&archived_keep)?, original_removal);
+    Ok(())
+}
+
+#[tokio::test]
+async fn fresh_inno_install_does_not_require_a_retired_purge_receipt() -> Result<()> {
+    fresh_install_after_removal(Installer::Inno, false).await
+}
+
+#[tokio::test]
+async fn kept_unreadable_service_format_refuses_both_setup_paths_without_effects() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(41, OperationKind::Install))
+        .await?;
+    let _retained = seed_retained(&journey.fixture)?;
+    let keep = journey.operation(42, OperationKind::Uninstall);
+    journey.run(&keep, SetupMode::Complete).await?;
+    journey.run(&keep, SetupMode::FinishInnoRemoval).await?;
+    journey.remove_tracked_files()?;
+    let active = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let settled = fs::read(&active)?;
+    let registry = Path::new(&keep.locations.state).join("service-1.4.sqlite3");
+    let corrupt = b"unknown service registry format";
+    write(&registry, corrupt)?;
+    for mode in [SetupMode::Plan, SetupMode::Prepare] {
+        let install = journey.operation(43, OperationKind::Install);
+        let error = journey.run(&install, mode).await.unwrap_err();
+        assert!(
+            format!("{error:#}").contains("airk-state/1 service registry, catalog or index format")
+        );
+    }
+    let portable = portable_package(&journey, 44, true)?;
+    let program = Path::new(&portable.locations.program);
+    use_payload(
+        program.join("runtime/airksvc.exe"),
+        &program.join(INVENTORY_FILE),
+        &journey.request,
+    )?;
+    let error = journey
+        .run(&portable, SetupMode::Complete)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("airk-state/1 service registry, catalog or index format")
+    );
+    assert_eq!(fs::read(active)?, settled);
+    assert_eq!(fs::read(registry)?, corrupt);
+    assert!(!journey.fixture.pointer.try_exists()?);
+    Ok(())
+}
+
+async fn assert_adoption_refused(
+    journey: &ReinstallJourney,
+    [inno_reason, portable_reason]: [&str; 2],
+) -> Result<()> {
+    let inventory = journey.request.with_file_name(INVENTORY_FILE);
+    write(&inventory, &journey.payload)?;
+    let inno_image = journey
+        .request
+        .parent()
+        .unwrap()
+        .join(&journey.fixture.original.record.executables.airk.path);
+    PLATFORM.with_borrow(|p| p.as_ref().unwrap().image.replace(inno_image));
+    let install = journey.operation(67, OperationKind::Install);
+    let error = journey.run(&install, SetupMode::Prepare).await.unwrap_err();
+    assert!(format!("{error:#}").contains(inno_reason), "{error:#}");
+    let portable = portable_package(journey, 68, false)?;
+    let program = Path::new(&portable.locations.program);
+    use_payload(
+        program.join("runtime/airksvc.exe"),
+        &program.join(INVENTORY_FILE),
+        &journey.request,
+    )?;
+    let error = journey
+        .run(&portable, SetupMode::Complete)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains(portable_reason), "{error:#}");
+    assert!(!journey.fixture.pointer.try_exists()?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn copied_index_folders_require_matching_settled_receipts_and_root_identity() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(61, OperationKind::Install))
+        .await?;
+    drop(seed_retained(&journey.fixture)?);
+    let keep = journey.operation(62, OperationKind::Uninstall);
+    journey.run(&keep, SetupMode::Complete).await?;
+    journey.run(&keep, SetupMode::FinishInnoRemoval).await?;
+    journey.remove_tracked_files()?;
+
+    let data = Path::new(&keep.locations.data);
+    let original = data.with_file_name("original-data");
+    fs::rename(data, &original)?;
+    airk_ipc::endpoint::prepare_root(data)?;
+    let mut copied = Vec::new();
+    for relative in files::list_files(&original)? {
+        let bytes = fs::read(original.join(&relative))?;
+        let file = data.join(relative);
+        airk_ipc::endpoint::prepare_root(file.parent().context("copied index parent")?)?;
+        write(&file, &bytes)?;
+        copied.push((file, bytes));
+    }
+    assert!(
+        copied
+            .iter()
+            .any(|(file, _)| file.ends_with(airk_store::index::DATABASE_FILE))
+    );
+
+    let active = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let receipt = PathBuf::from(files_receipt_path(
+        Path::new(&keep.locations.state),
+        keep.operation_id,
+    ));
+    let active_bytes = fs::read(&active)?;
+    let receipt_bytes = fs::read(&receipt)?;
+    fs::remove_file(&active)?;
+    fs::remove_file(&receipt)?;
+    assert_adoption_refused(&journey, ["location_refused: data location"; 2]).await?;
+    assert!(!active.try_exists()? && !receipt.try_exists()?);
+
+    write(&active, &active_bytes)?;
+    write(&receipt, &receipt_bytes)?;
+    assert_adoption_refused(
+        &journey,
+        [
+            "retired_installation_unverified: the original uninstall locations or custody",
+            "kept_data_unverified: the settled uninstall or its original roots changed",
+        ],
+    )
+    .await?;
+    assert_eq!(fs::read(&active)?, active_bytes);
+    assert_eq!(fs::read(&receipt)?, receipt_bytes);
+    for (file, bytes) in copied {
+        assert_eq!(fs::read(file)?, bytes);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn portable_sharing_failure_prevents_settlement_and_either_adoption() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let journey = ReinstallJourney::new()?;
+    let portable = portable_package(&journey, 61, false)?;
+    let program = Path::new(&portable.locations.program);
+    let image = program.join("runtime/airksvc.exe");
+    let inventory = program.join(INVENTORY_FILE);
+    use_payload(image.clone(), &inventory, &journey.request)?;
+    journey.run(&portable, SetupMode::Complete).await?;
+    let retained = seed_retained(&journey.fixture)?;
+    let client = program.join("runtime/airk.exe");
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&client)?;
+
+    let mut keep = portable.clone();
+    keep.operation_id = Incarnation::from_bytes([62; 16]);
+    keep.kind = OperationKind::Uninstall;
+    keep.requested_by = "airkctl".into();
+    keep.options.skip_path_alias_check = false;
+    let error = journey.run(&keep, SetupMode::Complete).await.unwrap_err();
+    assert!(
+        format!("{error:#}").contains("program_cleanup_incomplete"),
+        "{error:#}"
+    );
+    let receipt_path = PathBuf::from(files_receipt_path(
+        Path::new(&keep.locations.state),
+        keep.operation_id,
+    ));
+    let failure_bytes = fs::read(&receipt_path)?;
+    let receipt = SetupReceipt::decode(&failure_bytes).expect("native failed receipt decodes");
+    assert!(receipt.closed && !receipt.reached(SetupPhase::Complete));
+    assert_eq!(
+        receipt
+            .failure
+            .context("expected failed uninstall receipt")?
+            .code,
+        "program_cleanup_incomplete"
+    );
+    let active_path = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let active_bytes = fs::read(&active_path)?;
+    let owner =
+        transaction::Owner::observe(&journey.fixture.pointer)?.context("original removal owner")?;
+    assert_eq!(owner.active.stage, Stage::RemovalApplied);
+    drop(owner);
+    assert!(client.is_file());
+    assert_adoption_refused(&journey, ["installation_in_progress"; 2]).await?;
+    assert_eq!(fs::read(&active_path)?, active_bytes);
+    assert_eq!(fs::read(receipt_path)?, failure_bytes);
+    retained.assert_preserved()?;
+
+    drop(locked);
+    use_payload(image, &inventory, &journey.request)?;
+    journey.run(&keep, SetupMode::Complete).await?;
+    let owner = transaction::Owner::observe(&journey.fixture.pointer)?
+        .context("settled original removal")?;
+    assert_eq!(owner.active.stage, Stage::Settled);
+    assert!(
+        owner
+            .settled_receipt(&journey.fixture.pointer)?
+            .failure
+            .is_none()
+    );
+    assert!(!client.try_exists()?);
+    retained.assert_preserved()
+}
+
+#[tokio::test]
+async fn a_settled_inno_receipt_with_payload_left_over_refuses_adoption() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(61, OperationKind::Install))
+        .await?;
+    let retained = seed_retained(&journey.fixture)?;
+    let keep = journey.operation(62, OperationKind::Uninstall);
+    journey.run(&keep, SetupMode::Complete).await?;
+    // The native receipt closes before the Inno program cleanup. An absent
+    // EXE/DAT pair alone cannot prove that cleanup completed.
+    fs::remove_file(journey.program().join("unins000.exe"))?;
+    fs::remove_file(journey.program().join("unins000.dat"))?;
+    let image = journey
+        .program()
+        .join(&journey.fixture.original.record.executables.airk.path);
+    let bytes = fs::read(&image)?;
+    assert_adoption_refused(&journey, ["kept_program_cleanup_incomplete"; 2]).await?;
+    assert_eq!(fs::read(image)?, bytes);
+    retained.assert_preserved()
+}
+
+// Run the wrapper's first file replacement in a child and exit before it can
+// place the second file or call native completion. Its only input is the
+// already-admitted fixture journal and the original retained package.
+fn interrupted_wrapper(root: &Path) -> Result<()> {
+    let root = root.canonicalize()?;
+    let scratch = std::env::temp_dir().canonicalize()?;
+    ensure!(
+        root.file_name()
+            .is_some_and(|name| name == "private-installation")
+            && root.parent().and_then(Path::parent) == Some(scratch.as_path()),
+        "interrupted wrapper must use an isolated temporary installation"
+    );
+    let pointer = root.join("install-pointer/current.json");
+    let owner = transaction::Owner::observe(&pointer)?.context("prepared owner missing")?;
+    assert_eq!(owner.active.stage, Stage::Prepared);
+    let published = owner.candidate()?;
+    let program = Path::new(&published.record.locations.program);
+    ensure!(
+        program.canonicalize()? == root.join("program"),
+        "fixture program differs"
+    );
+    let image = &published.record.executables.airk;
+    let bytes = files::read_bounded(&root.join("wrapper").join(&image.path), 128, true)?;
+    assert_eq!(files::digest_bytes(&bytes), image.sha256);
+    write(&program.join(&image.path), &bytes)?;
+    std::process::exit(INTERRUPTED);
+}
+
+#[tokio::test]
+async fn partial_same_location_upgrade_resumes_original_operation() -> Result<()> {
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        return interrupted_wrapper(Path::new(&root));
+    }
+    let old_notice = "notices/dependencies/previous-runtime/support/LICENSE-old.txt";
+    let shared_notice = "notices/dependencies/previous-runtime/core/LICENSE.txt";
+    let journey = Journey::new(
+        "1.8.216",
+        OperationKind::Upgrade,
+        &[
+            (old_notice, b"original notice"),
+            (shared_notice, b"shared notice"),
+        ],
+        &[(shared_notice, b"shared notice")],
+    )?;
+    journey.prepare("upgrade").await?;
+    let test = module_path!()
+        .split_once("::")
+        .context("test module path")?
+        .1;
+    let status = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            &format!("{test}::partial_same_location_upgrade_resumes_original_operation"),
+        ])
+        .env(
+            CHILD_ROOT,
+            journey.fixture.pointer.parent().unwrap().parent().unwrap(),
+        )
+        .status()?;
+    assert_eq!(status.code(), Some(INTERRUPTED));
+    let program = Path::new(&journey.operation.locations.program);
+    assert_eq!(
+        fs::read(program.join(&journey.original.record.executables.airk.path))?,
+        format!("replacement service {VERSION}").as_bytes()
+    );
+    assert_eq!(
+        fs::read(program.join(&journey.original.record.executables.airkctl.path))?,
+        b"airk 1.8.216\n"
+    );
+    assert_eq!(
+        files::read_installation()?.unwrap().pointer,
+        journey.original.pointer
+    );
+    assert!(start_gate(Path::new(&journey.operation.locations.state)).is_err());
+    journey.retained.assert_preserved()?;
+
+    for field in [
+        RecoveryField::PlacementRequired,
+        RecoveryField::CompletionRequired,
+    ] {
+        journey.run(SetupMode::RecoveryField(field)).await?;
+        let projection = journey
+            .request
+            .with_file_name(format!("recovery-{}.txt", field.name()));
+        assert_eq!(fs::read(projection)?, b"true");
+    }
+    assert_eq!(fs::read(program.join(old_notice))?, b"original notice");
+    journey.run(SetupMode::Prepare).await?;
+    journey.finish().await?;
+    assert!(!program.join(old_notice).try_exists()?);
+    assert_eq!(fs::read(program.join(shared_notice))?, b"shared notice");
+    Ok(())
+}
+
+#[tokio::test]
+async fn in_place_upgrade_refuses_unlisted_notice_at_candidate_destination() -> Result<()> {
+    let relative = "notices/dependencies/previous-runtime/support/LICENSE-new.txt";
+    let notice = b"candidate notice";
+    let journey = Journey::new(
+        "1.8.216",
+        OperationKind::Upgrade,
+        &[],
+        &[(relative, notice)],
+    )?;
+    let collision = Path::new(&journey.operation.locations.program).join(relative);
+    airk_ipc::endpoint::prepare_root(collision.parent().context("notice parent missing")?)?;
+    write(&collision, notice)?;
+
+    journey.run(SetupMode::Plan).await?;
+    let plan: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    let refusal = format!("in_place_payload_unverified: {relative} belongs to no verified payload");
+    assert_eq!(plan["blockers"], json!([refusal]));
+    let error = journey.run(SetupMode::Prepare).await.unwrap_err();
+    assert!(format!("{error:#}").contains(&refusal));
+    assert_eq!(fs::read(collision)?, notice);
+    assert_eq!(
+        files::read_installation()?.unwrap().pointer,
+        journey.original.pointer
+    );
+    journey.retained.assert_preserved()
+}
+
+#[tokio::test]
+async fn upgrade_chain_reuses_the_predecessors_retired_notice_path() -> Result<()> {
+    const CPU_NOTICE: &str = "notices/dependencies/previous-runtime/support/LICENSE.txt";
+    const INTERMEDIATE_NOTICE: &str = "notices/dependencies/intermediate/LICENSE.txt";
+    let mut journey = Journey::new_with_version(
+        "1.8.220",
+        "1.8.221",
+        OperationKind::Upgrade,
+        &[(CPU_NOTICE, b"1.8.220 CPU notice")],
+        &[(INTERMEDIATE_NOTICE, b"1.8.221 intermediate notice")],
+    )?;
+    let program = PathBuf::from(&journey.operation.locations.program);
+    let install_id = journey.original.record.install_id;
+    journey.prepare("upgrade").await?;
+    journey.finish().await?;
+    assert!(!program.join(CPU_NOTICE).try_exists()?);
+    assert_eq!(
+        fs::read(program.join(INTERMEDIATE_NOTICE))?,
+        b"1.8.221 intermediate notice"
+    );
+
+    journey.next_upgrade("1.8.223", &[(CPU_NOTICE, b"1.8.223 CPU notice")])?;
+    assert_eq!(journey.original.record.version, "1.8.221");
+    assert_eq!(journey.original.record.install_id, install_id);
+    journey.prepare("upgrade").await?;
+    journey.finish().await?;
+    assert_eq!(fs::read(program.join(CPU_NOTICE))?, b"1.8.223 CPU notice");
+    assert!(!program.join(INTERMEDIATE_NOTICE).try_exists()?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn modified_obsolete_notice_is_refused_before_and_after_placement() -> Result<()> {
+    let relative = "notices/dependencies/retired/LICENSE.txt";
+    let journey = Journey::new(
+        "1.8.216",
+        OperationKind::Upgrade,
+        &[(relative, b"original")],
+        &[],
+    )?;
+    let path = Path::new(&journey.operation.locations.program).join(relative);
+    let refusal = format!("in_place_payload_unverified: {relative} changed since installation");
+
+    write(&path, b"modified")?;
+    journey.run(SetupMode::Plan).await?;
+    let report: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    assert_eq!(report["blockers"], json!([refusal]));
+    let error = journey.run(SetupMode::Prepare).await.unwrap_err();
+    assert!(format!("{error:#}").contains(&refusal));
+    assert_eq!(fs::read(&path)?, b"modified");
+
+    write(&path, b"original")?;
+    journey.prepare("upgrade").await?;
+    journey.place()?;
+    write(&path, b"modified")?;
+    let error = journey.run(SetupMode::Complete).await.unwrap_err();
+    assert!(format!("{error:#}").contains(&refusal));
+    assert_eq!(fs::read(&path)?, b"modified");
+    assert!(!journey.receipt()?.reached(SetupPhase::Placed));
+    journey.retained.assert_preserved()
+}
+
+#[tokio::test]
+async fn in_place_upgrade_retires_only_empty_directories_unused_by_the_incoming_payload()
+-> Result<()> {
+    let journey = Journey::new(
+        "1.8.216",
+        OperationKind::Upgrade,
+        &[
+            ("notices/obsolete/vendor/LICENSE.txt", b"obsolete"),
+            ("notices/shared/old.txt", b"replaced"),
+            ("notices/occupied/old.txt", b"obsolete"),
+        ],
+        &[("notices/SHARED/new.txt", b"candidate")],
+    )?;
+    let program = Path::new(&journey.operation.locations.program);
+    airk_ipc::endpoint::prepare_root(&program.join("unlisted"))?;
+    write(&program.join("notices/occupied/foreign.txt"), b"keep me")?;
+    journey.prepare("upgrade").await?;
+    journey.finish().await?;
+
+    assert!(!program.join("notices/obsolete").try_exists()?);
+    assert!(!program.join("notices/shared/old.txt").try_exists()?);
+    assert_eq!(
+        fs::read(program.join("notices/shared/new.txt"))?,
+        b"candidate"
+    );
+    assert!(!program.join("notices/occupied/old.txt").try_exists()?);
+    assert_eq!(
+        fs::read(program.join("notices/occupied/foreign.txt"))?,
+        b"keep me"
+    );
+    assert!(program.join("unlisted").is_dir());
+    Ok(())
+}
+
+#[tokio::test]
+async fn in_place_directory_retirement_refuses_a_reparse_point() -> Result<()> {
+    use std::os::windows::{fs::MetadataExt, process::CommandExt};
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    let journey = Journey::new(
+        "1.8.216",
+        OperationKind::Upgrade,
+        &[("notices/retired/LICENSE.txt", b"original notice")],
+        &[],
+    )?;
+    journey.prepare("upgrade").await?;
+    journey.place()?;
+    let program = Path::new(&journey.operation.locations.program);
+    let directory = program.join("notices").join("retired");
+    let retained = program.with_file_name("retained-notice");
+    let target = program.with_file_name("unrelated-empty-target");
+    fs::rename(&directory, &retained)?;
+    airk_ipc::endpoint::prepare_root(&target)?;
+    let result = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&directory)
+        .arg(&target)
+        .creation_flags(0x0800_0000)
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let error = journey.run(SetupMode::Complete).await.unwrap_err();
+    assert!(format!("{error:#}").contains("redirected directory refused"));
+    assert_ne!(
+        fs::symlink_metadata(&directory)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT,
+        0
+    );
+    assert!(target.is_dir());
+    assert_eq!(fs::read(retained.join("LICENSE.txt"))?, b"original notice");
+    fs::remove_dir(&directory)?;
+    journey.retained.assert_preserved()
+}

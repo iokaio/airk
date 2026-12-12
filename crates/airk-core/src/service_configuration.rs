@@ -12,6 +12,73 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_CONFIGURATION_BYTES: usize = 16_384;
 
+/// A project configuration draft as a client reads or builds it (the
+/// `configure --file` JSON); the service prepares it into a
+/// [`ProjectConfiguration`] with its pinned inputs (contracts M9).
+// M9 carries the draft inside `ControlMethod`, which is `Clone`.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ConfigurationDraft {
+    Unregister,
+    PrepareDerivedCleanup,
+    DeleteDerived {
+        preview: crate::identity::Sha256Digest,
+    },
+    Vectors {
+        enabled: bool,
+    },
+    Detail {
+        level: crate::extraction::IndexDetail,
+    },
+    RetainedProfile {
+        target: crate::retention::RetainedProfile,
+    },
+    VectorSelection {
+        policy: crate::vector_selection::VectorSelectionPolicy,
+    },
+    AddRoot {
+        alias: String,
+        path: std::path::PathBuf,
+    },
+    RemoveRoot {
+        alias: String,
+    },
+    InstallModel {
+        directory: std::path::PathBuf,
+    },
+    BundledModel,
+    Usage {
+        mode: crate::usage::RecordingMode,
+    },
+    ClearUsage,
+    UsageFeedback {
+        request_id: String,
+        usefulness: crate::usage::Usefulness,
+    },
+    ImportUsage {
+        path: std::path::PathBuf,
+        expected_sha256: Option<crate::identity::Sha256Digest>,
+    },
+    ExtractionPolicy {
+        path: std::path::PathBuf,
+    },
+    ScanLimits {
+        path: std::path::PathBuf,
+    },
+    ResetScanLimits,
+    QuotaPolicy {
+        path: std::path::PathBuf,
+    },
+    Calibrate {
+        tokenizer: std::path::PathBuf,
+        baseline: std::path::PathBuf,
+        returned: std::path::PathBuf,
+        generation: u64,
+        content_kind: crate::usage::ContentKind,
+        record: bool,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InputFile {
@@ -39,6 +106,9 @@ pub enum ProjectConfiguration {
     Detail {
         level: IndexDetail,
     },
+    RetainedProfile {
+        review: Box<crate::retention::RetentionMigrationReview>,
+    },
     VectorSelection {
         policy: VectorSelectionPolicy,
     },
@@ -48,6 +118,12 @@ pub enum ProjectConfiguration {
     },
     RemoveRoot {
         alias: String,
+    },
+    /// Constructed only from an accepted native catalog policy receipt. Public
+    /// configuration admission must refuse this operation without that receipt.
+    ApplySourcePolicy {
+        policy: Box<crate::source_policy::SourcePolicy>,
+        operation_id: Incarnation,
     },
     InstallModel {
         directory: String,
@@ -111,6 +187,7 @@ impl ProjectConfiguration {
             | Self::QuotaPolicy { input, .. } => input.validate()?,
             Self::UsageFeedback { request_id, .. } => crate::usage::validate_hex(request_id, 16)?,
             Self::VectorSelection { policy } => policy.validate()?,
+            Self::RetainedProfile { review } => review.validate()?,
             Self::AddRoot {
                 alias: name,
                 path: value,
@@ -119,6 +196,7 @@ impl ProjectConfiguration {
                 path(value)?;
             }
             Self::RemoveRoot { alias: name } => alias(name)?,
+            Self::ApplySourcePolicy { policy, .. } => policy.validate()?,
             Self::InstallModel { directory, .. } => path(directory)?,
             Self::Calibrate {
                 tokenizer,
@@ -166,7 +244,16 @@ impl ProjectConfiguration {
             Self::PrepareDerivedCleanup | Self::DeleteDerived { .. }
         )
     }
+    /// Classifies already-admitted work for pause controls. This grants no
+    /// admission, native ownership, phase transition, funding or source access.
+    pub fn runs_while_paused(&self) -> bool {
+        self.is_derived_cleanup()
+            || matches!(self, Self::Unregister | Self::ApplySourcePolicy { .. })
+    }
     pub fn requests_source_pass(&self) -> bool {
+        if let Self::RetainedProfile { review } = self {
+            return review.requires_publication();
+        }
         matches!(
             self,
             Self::BundledModel

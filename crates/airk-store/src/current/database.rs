@@ -9,6 +9,8 @@ use rusqlite::{
 use std::io::{Read, Write};
 use std::{fs, path::Path, time::Duration};
 
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(all(test, windows))]
 mod tests;
 
@@ -22,14 +24,9 @@ pub const OWNER_FILE: &str = "current-owner.json";
 /// directory with the 1.1 snapshot/catalog layout. The caller must first reset
 /// the old managed derived collection under its writer and reader gates.
 pub(crate) fn reject_legacy_collection(directory: &Path) -> Result<()> {
-    for name in [
-        "index.sqlite3",
-        "index.sqlite3-wal",
-        "index.sqlite3-shm",
-        "index.sqlite3-journal",
-        "snapshot.json",
-        "generations",
-    ] {
+    // `index.sqlite3` is the plain index of AIRK 1.9 (`crate::index`); the
+    // 1.1.x layout is recognized by its snapshot and generation folders.
+    for name in ["snapshot.json", "generations"] {
         ensure!(
             !directory.join(name).try_exists()?,
             "AIRK 1.1.x collection state is incompatible with 1.2.0; reset the managed collection and rebuild"
@@ -46,6 +43,32 @@ struct Owner {
     capacity: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     query_projection_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    required_extraction_contract: Option<crate::service::collection::RequiredExtractionContract>,
+}
+
+/// Called only while CurrentWriter owns the matching writer and exclusive Gate.
+/// Observe both actual capability headers; never create/upgrade ownership here.
+pub(super) fn require_retained_contract(
+    store: &crate::FileStore,
+    scope: &CurrentScope,
+) -> Result<()> {
+    let owner = read_owner(store.directory())?;
+    ensure!(
+        owner.scope == *scope,
+        "foreign retained-profile current owner"
+    );
+    ensure!(
+        store.service_incarnation()? == Some(scope.incarnation),
+        "retained-profile slot identity differs"
+    );
+    let stable = crate::service::collection::required_extraction_contract_for_scope(store, scope)?;
+    ensure!(
+        stable.map(u32::from) == Some(3)
+            && owner.required_extraction_contract.map(u32::from) == Some(3),
+        "selected retention requires native stable and current contract3 capabilities"
+    );
+    Ok(())
 }
 
 pub(crate) fn check_owner(directory: &Path, scope: &CurrentScope) -> Result<u64> {
@@ -94,6 +117,9 @@ pub(super) fn obsolete_lexical_scope(directory: &Path) -> Result<Option<CurrentS
 
 fn read_owner(directory: &Path) -> Result<Owner> {
     let owner = read_owner_any(directory)?;
+    validate_owned_owner(directory, owner)
+}
+fn validate_owned_owner(directory: &Path, owner: Owner) -> Result<Owner> {
     if let Some(incarnation) = crate::FileStore::new(directory).service_incarnation()? {
         ensure!(
             owner.scope.incarnation == incarnation,
@@ -130,7 +156,10 @@ fn read_owner_any(directory: &Path) -> Result<Owner> {
         bytes.len() <= 65_536,
         "current ownership header exceeds bound"
     );
-    let owner: Owner = serde_json::from_slice(&bytes)?;
+    parse_owner(&bytes)
+}
+fn parse_owner(bytes: &[u8]) -> Result<Owner> {
+    let owner: Owner = serde_json::from_slice(bytes)?;
     validate_capacity(owner.capacity)?;
     ensure!(
         owner.query_projection_version.is_none_or(|version| (1
@@ -144,6 +173,54 @@ fn read_owner_any(directory: &Path) -> Result<Owner> {
         "foreign current ownership header"
     );
     Ok(owner)
+}
+pub(super) fn owned_scope_at(
+    directory: &Path,
+    pin: &crate::store_fs::SetupDirectory,
+) -> Result<Option<CurrentScope>> {
+    let bytes = match pin.read_file(std::ffi::OsStr::new(OWNER_FILE), 65_536) {
+        Ok(bytes) => bytes,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(Some(
+        validate_owned_owner(directory, parse_owner(&bytes)?)?.scope,
+    ))
+}
+
+/// Read the actual retained owner HANDLE; caller holds the exact writer/Gate.
+pub(super) fn extraction_contract_bytes(
+    directory: &Path,
+    file: &mut std::fs::File,
+    root: &str,
+    collection: &str,
+    contract: u32,
+) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    file.take(65_537).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= 65_536,
+        "current ownership header exceeds bound"
+    );
+    let mut owner = validate_owned_owner(directory, parse_owner(&bytes)?)?;
+    ensure!(
+        owner.scope.root == root && owner.scope.collection == collection,
+        "retained contract current scope differs from stable owner"
+    );
+    owner.required_extraction_contract =
+        Some(crate::service::collection::RequiredExtractionContract::try_from(contract)?);
+    let bytes = serde_json::to_vec(&owner)?;
+    ensure!(
+        bytes.len() <= 65_536,
+        "current capability header exceeds bound"
+    );
+    Ok(bytes)
 }
 
 pub(crate) fn create_owner(directory: &Path, scope: &CurrentScope, capacity: u64) -> Result<()> {
@@ -166,6 +243,10 @@ pub(crate) fn create_owner(directory: &Path, scope: &CurrentScope, capacity: u64
         scope: scope.clone(),
         capacity,
         query_projection_version: Some(airk_core::storage_format::NATIVE_QUERY_PROJECTION_VERSION),
+        required_extraction_contract:
+            crate::service::collection::required_extraction_contract_for_store(
+                &crate::FileStore::new(directory),
+            )?,
     })?;
     ensure!(
         bytes.len() <= 65_536,
@@ -287,11 +368,57 @@ pub(crate) fn require_version(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn open_reader(path: &Path) -> Result<Connection> {
     open_reader_budget(path, false)
 }
 
+/// How long a reader open waits for another connection's WAL-index recovery.
+/// Recovery rebuilds the shared index from a bounded WAL and holds no
+/// publication; it is not a writer the reader would queue behind.
+const WAL_RECOVERY_WAIT: Duration = Duration::from_millis(500);
+const WAL_RECOVERY_STEP: Duration = Duration::from_millis(5);
+
+/// Opens a read-only connection and its snapshot. Readers otherwise reject
+/// contention at once (`busy_timeout(0)`), but `SQLITE_BUSY_RECOVERY` means
+/// only that another connection is rebuilding the WAL index this instant:
+/// the open is repeated for at most `WAL_RECOVERY_WAIT`. Nothing of the
+/// caller's work is repeated, since no snapshot existed yet. Every other
+/// BUSY or LOCKED still returns at once and becomes `CurrentReadContention`.
 pub(crate) fn open_reader_budget(path: &Path, legacy_budget: bool) -> Result<Connection> {
+    with_wal_recovery(|| open_reader_once(path, legacy_budget))
+}
+
+pub(super) fn with_wal_recovery<T>(open: impl FnMut() -> Result<T>) -> Result<T> {
+    let started = std::time::Instant::now();
+    wait_out_wal_recovery(open, || started.elapsed(), std::thread::sleep)
+}
+
+/// The decision of `open_reader_budget`, with its clock and sleep injected.
+fn wait_out_wal_recovery<T>(
+    mut open: impl FnMut() -> Result<T>,
+    elapsed: impl Fn() -> Duration,
+    sleep: impl Fn(Duration),
+) -> Result<T> {
+    loop {
+        match open() {
+            Err(error) if wal_recovery_in_progress(&error) && elapsed() < WAL_RECOVERY_WAIT => {
+                sleep(WAL_RECOVERY_STEP.min(WAL_RECOVERY_WAIT.saturating_sub(elapsed())));
+            }
+            result => return result,
+        }
+    }
+}
+
+fn wal_recovery_in_progress(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<rusqlite::Error>(),
+        Some(rusqlite::Error::SqliteFailure(code, _))
+            if code.extended_code == rusqlite::ffi::SQLITE_BUSY_RECOVERY
+    )
+}
+
+fn open_reader_once(path: &Path, legacy_budget: bool) -> Result<Connection> {
     plain_database(path)?;
     let journal = path.with_file_name("current.sqlite3-journal");
     ensure!(

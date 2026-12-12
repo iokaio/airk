@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { JSX } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { Complete, IndexSelect, ProblemLine, useIndexes } from './activity';
+import { isUnknownOutcome, preparationOf, recoverPreparedResult } from './api';
+import { isDigest, type Operation } from './operations';
+import { useCall } from './render';
+import { currentSession } from './session';
+
+const PLAN_CREATE: Operation = 'recovery.plan_create';
+
+export function VerificationPlan(props: { onPlan(id: string, label: string, nameOf: (binding: string) => string): void }): JSX.Element {
+  const names = useIndexes();
+  const session = currentSession();
+  const [binding, setBinding] = useState('');
+  const [review, setReview] = useState(false);
+  const [outcome, run] = useCall();
+  const pending = useRef(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const confirm = useRef<HTMLButtonElement>(null);
+  const selection = names.indexes.filter(index => index.registered && !index.retired);
+  const blocked = outcome.phase === 'done' && isUnknownOutcome(outcome.result);
+  const recoverable = blocked && outcome.phase === 'done' ? preparationOf(outcome.result) : undefined;
+  useEffect(() => { if (session) void names.reload(); }, [session]);
+  useEffect(() => { if (review) confirm.current?.focus(); }, [review]);
+  function close() { setReview(false); opener.current?.focus(); }
+
+  async function submit(recover = false): Promise<void> {
+    if (!isDigest(binding) || pending.current || (recover ? !recoverable : blocked)) return;
+    pending.current = true;
+    const selected = binding;
+    const label = names.nameOf(selected);
+    try {
+      const result = recover && outcome.phase === 'done' ? await recoverPreparedResult(outcome.result)
+        : await run(PLAN_CREATE, { plan_create: { request: { selection: { selected: [selected] }, operation: 'verify' } } });
+      if (session !== currentSession()) return;
+      const value = result?.kind === 'ok' ? result.envelope.result as { plan?: { id?: unknown } } : null;
+      if (typeof value?.plan?.id === 'string' && isDigest(value.plan.id)) props.onPlan(value.plan.id, label, names.nameOf);
+    } finally { pending.current = false; }
+  }
+  return <section>
+    <h3>Check an index</h3>
+    <div class="row">
+      <IndexSelect label="Folder" indexes={selection} value={binding} onChange={index => { setBinding(index); setReview(false); }} />
+      <button ref={opener} type="button" disabled={!selection.some(index => index.binding === binding) || outcome.phase === 'pending' || blocked}
+        onClick={() => setReview(true)}>Review verification plan</button>
+    </div>
+    {review && <section class="panel">
+      <h4>Prepare a verification plan for {names.nameOf(binding)}</h4>
+      <p>Review the planned checks before running verification.</p>
+      <div class="actions">
+        <button ref={confirm} type="button" onClick={() => { void submit(); close(); }}>Prepare plan</button>
+        <button type="button" class="secondary" onClick={close}>Cancel</button>
+      </div>
+    </section>}
+    {outcome.phase === 'pending' && <p role="status">Preparing the verification plan…</p>}
+    {recoverable && <button type="button" onClick={() => void submit(true)}>Check original request</button>}
+    <ProblemLine state={outcome} /><Complete state={outcome} />
+  </section>;
+}

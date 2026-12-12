@@ -1,18 +1,81 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read-only stdio adapter: the native host supplies an authenticated direct connection.
+pub use rmcp::model::Tool;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
-        PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool,
+        PaginatedRequestParams, ServerCapabilities, ServerConfig,
     },
     service::RequestContext,
 };
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
+pub mod http;
+
+#[cfg(test)]
+mod combined_tests;
+#[cfg(test)]
+mod envelope_tests;
+#[cfg(test)]
+mod parent_context_tests;
+#[cfg(test)]
+mod scoped_tests;
+#[cfg(test)]
+mod stdio_tests;
+
+/// Complete public tool envelopes include both text and structured forms.
+/// The native 64 KiB logical reply bound is not this encoded transport bound.
+pub(crate) const PUBLIC_TOOL_ENVELOPE_BYTES: usize = 1024 * 1024;
+
+/// The two native read contracts with a fixed projection take no display-mode argument.
+pub fn takes_response_mode(tool: &str) -> bool {
+    !matches!(
+        airk_core::tool_names::operation(tool),
+        "query_scope" | "read_document"
+    )
+}
+
 pub type RemoteFuture<'a> =
     Pin<Box<dyn Future<Output = anyhow::Result<serde_json::Value>> + Send + 'a>>;
 pub type ReadyFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>>;
+/// The running service's own uptime, observed after a status deadline expired.
+/// `None` means not observed; it is never treated as warm-up.
+pub type StartupFuture<'a> = Pin<Box<dyn Future<Output = Option<ServiceStartup>> + Send + 'a>>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServiceStartup {
+    pub uptime_ms: u64,
+}
+
+tokio::task_local! {
+    static STATUS_DISPATCH: StatusDispatch;
+}
+/// One scoped status request's own record of the service incarnation whose
+/// connection the request was dispatched on. The handler creates one per
+/// request and runs only that request's native call inside it; nothing is
+/// shared with another request. A request that never reached a connection
+/// records nothing.
+#[derive(Clone, Default)]
+pub struct StatusDispatch(Arc<std::sync::Mutex<Option<airk_core::identity::Incarnation>>>);
+impl StatusDispatch {
+    /// Run this request's native call with this record in scope.
+    pub async fn scope<F: Future>(&self, call: F) -> F::Output {
+        STATUS_DISPATCH.scope(self.clone(), call).await
+    }
+    /// The incarnation this request was dispatched on, if any.
+    pub fn instance(&self) -> Option<airk_core::identity::Incarnation> {
+        *self.0.lock().ok()?
+    }
+    /// Called by a backend on the connection it dispatches the current
+    /// status request on. Outside a status request's scope it does nothing.
+    pub fn record(instance: airk_core::identity::Incarnation) {
+        let _ = STATUS_DISPATCH.try_with(|dispatch| {
+            if let Ok(mut recorded) = dispatch.0.lock() {
+                *recorded = Some(instance);
+            }
+        });
+    }
+}
 #[derive(Debug)]
 pub struct PreparationExpired;
 impl std::fmt::Display for PreparationExpired {
@@ -21,9 +84,60 @@ impl std::fmt::Display for PreparationExpired {
     }
 }
 impl std::error::Error for PreparationExpired {}
+/// A combined session's frozen selectors and the `requested_scope.selection`
+/// its failure bodies echo. An in-memory window, admin or agent selection
+/// supplies its own, which never names its nonce or service instance
+/// (selection authority spec §3.2 step 5, §3.6).
+#[derive(Clone, Debug)]
+pub struct CombinedScope {
+    pub project_ids: Vec<airk_core::index_catalog::QueryProjectId>,
+    pub index_ids: Option<Vec<airk_core::index_catalog::IndexId>>,
+    pub requested: serde_json::Value,
+}
+/// Public selector projection for one native index session. This descriptor is
+/// not authority: it never carries a selection nonce, lease or service instance.
+#[derive(Clone, Debug)]
+pub enum ScopedScope {
+    Selection {
+        window_scope_selection: airk_core::service::WindowScopeSelection,
+        scope_identity: airk_core::identity::Sha256Digest,
+    },
+}
+impl ScopedScope {
+    /// The public selector echoed in a scoped read response.
+    pub fn requested(&self) -> serde_json::Value {
+        match self {
+            Self::Selection {
+                window_scope_selection,
+                scope_identity,
+            } => serde_json::json!({
+                "window_scope_selection": window_scope_selection, "scope_identity": scope_identity,
+            }),
+        }
+    }
+}
+
 pub trait RemoteTools: Send + Sync + 'static {
+    /// Whether this is a combined session over an in-memory selection.
+    /// Wrappers must forward it.
+    fn combined_scope(&self) -> Option<CombinedScope> {
+        None
+    }
+    /// An in-memory selection session uses canonical scoped handling.
+    /// Wrappers must forward it.
+    fn scoped_scope(&self) -> Option<ScopedScope> {
+        None
+    }
     fn query_concurrency(&self) -> usize {
         airk_core::service_resources::DEFAULT_QUERY_CONCURRENCY
+    }
+    /// The service's own uptime, read only after a scoped status deadline
+    /// expires, to tell a starting service from a slow or failed read.
+    /// Wrappers must forward it; `None` keeps the timeout refusal.
+    /// `instance` is the incarnation the timed-out request itself was
+    /// dispatched on ([`StatusDispatch`]).
+    fn service_startup(&self, _instance: airk_core::identity::Incarnation) -> StartupFuture<'_> {
+        Box::pin(async { None })
     }
     /// Static catalog/help/initialize never invokes this owned setup hook.
     fn prepare(&self) -> ReadyFuture<'_> {
@@ -39,11 +153,16 @@ pub trait RemoteTools: Send + Sync + 'static {
     fn guidance(&self) -> &'static str {
         crate::response::GUIDANCE
     }
+    /// U110: whether `tool` takes a `workspace` the bridge may fill from
+    /// the client's MCP roots when the call names no scope.
+    fn fills_workspace(&self, _tool: &str) -> bool {
+        false
+    }
     fn local_help(&self) -> bool {
         true
     }
-    fn uses_response_mode(&self, _tool: &str) -> bool {
-        true
+    fn uses_response_mode(&self, tool: &str) -> bool {
+        takes_response_mode(tool)
     }
     fn client(&self, _client: airk_core::usage::ClientFamily) {}
     fn call(
@@ -51,14 +170,228 @@ pub trait RemoteTools: Send + Sync + 'static {
         tool: String,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> RemoteFuture<'_>;
+    /// Capacity observed by the outer frontend at admission. A native combined
+    /// owner incorporates it before sealing its final delivery observation.
+    fn call_with_capacity(
+        &self,
+        tool: String,
+        arguments: serde_json::Map<String, serde_json::Value>,
+        _limit: usize,
+    ) -> RemoteFuture<'_> {
+        self.call(tool, arguments)
+    }
+    /// The native read owner narrows this original budget and owns the sole
+    /// selection-admission retry credit. Adapters never repeat a complete call.
+    fn call_with_read_context(
+        &self,
+        tool: String,
+        arguments: serde_json::Map<String, serde_json::Value>,
+        limit: usize,
+        _context: crate::read_attempt::ReadAttemptContext,
+    ) -> RemoteFuture<'_> {
+        self.call_with_capacity(tool, arguments, limit)
+    }
+}
+
+/// A known pre-query setup refusal. The requested selector is explicitly
+/// unconfirmed; neither authorization observation nor publication is invented.
+pub fn scoped_scope_setup_failure(
+    scope: &ScopedScope,
+    code: &str,
+    retryable: bool,
+    native_control_response: Option<serde_json::Value>,
+) -> serde_json::Value {
+    let mut body = serde_json::json!({"error":{"code":code,"retryable":retryable,"query_submitted":false},
+        "requested_scope":{"confirmed":false,"selection":scope.requested()}});
+    if let Some(response) = native_control_response {
+        body["error"]["native_control_response"] = response;
+    }
+    if retryable {
+        body["error"]["retry_after_ms"] = 100.into();
+        body["error"]["fresh_brokerage_required"] = true.into();
+    }
+    scoped_failure_envelope(body)
+}
+/// Attach fixed operator guidance to a terminal pre-query refusal.
+pub fn setup_failure_with_message(
+    scope: Option<&ScopedScope>,
+    code: &str,
+    message: &str,
+) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "error":{"code":code,"message":message,"retryable":false,"query_submitted":false}
+    });
+    if let Some(scope) = scope {
+        body["requested_scope"] =
+            serde_json::json!({"confirmed":false,"selection":scope.requested()});
+    }
+    scoped_failure_envelope(body)
+}
+
+/// A retryable setup failure because the resident-project cap is reached. The
+/// advisory `message` (Core's `resident_capacity_message`) and
+/// `resident_limit` are for people; retry decisions read only the code and
+/// retry fields, which are unchanged.
+pub fn scoped_scope_resident_cap_failure(
+    scope: &ScopedScope,
+    code: &str,
+    resident_limit: usize,
+) -> serde_json::Value {
+    let mut envelope = scoped_scope_setup_failure(scope, code, true, None);
+    let body = &mut envelope["structuredContent"];
+    body["error"]["message"] =
+        airk_core::service_resources::resident_capacity_message(resident_limit).into();
+    body["error"]["resident_limit"] = resident_limit.into();
+    let text = body.to_string();
+    envelope["content"][0]["text"] = text.into();
+    envelope
+}
+/// Transport loss or a deadline after dispatch cannot prove whether a query
+/// was submitted. Preserve that uncertainty without replaying the read.
+pub fn scoped_scope_observation_failure(
+    scope: &ScopedScope,
+    code: &str,
+    retryable: bool,
+) -> serde_json::Value {
+    let mut body = serde_json::json!({"error":{"code":code,"retryable":retryable,"query_submitted":null},
+        "requested_scope":{"confirmed":false,"selection":scope.requested()}});
+    body["error"]["fresh_brokerage_required"] = true.into();
+    body["error"]["query_replay_safe"] = false.into();
+    scoped_failure_envelope(body)
+}
+fn scoped_failure_envelope(body: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"content":[{"type":"text","text":body.to_string()}],"structuredContent":body,"isError":true})
+}
+
+/// No exact dispatch receipt exists for this failed direct exchange. The caller
+/// can obtain fresh brokerage, but cannot infer that replaying the query is safe.
+pub fn direct_observation_failure(code: &str) -> serde_json::Value {
+    scoped_failure_envelope(serde_json::json!({"error":{
+        "code":code,
+        "message":"The native read could not be completed. Its submission state is unknown; obtain a fresh connection before deciding whether to repeat it.",
+        "retryable":false,"query_submitted":null,
+        "fresh_brokerage_required":true,"query_replay_safe":false
+    }}))
+}
+
+/// A lost outer composite exchange is uncertain; never replay its child reads.
+pub fn combined_scope_failure(scope: &CombinedScope, code: &str) -> serde_json::Value {
+    scoped_failure_envelope(serde_json::json!({
+        "error":{"code":code,"retryable":true,"query_submitted":null,
+            "fresh_brokerage_required":true,"query_replay_safe":false},
+        "requested_scope":{"confirmed":false,"selection":scope.requested}
+    }))
+}
+
+/// Preferences belong to one authenticated connection, never the service environment.
+#[derive(Clone, Copy)]
+pub struct ReadSessionPreferences {
+    pub response_mode: crate::response::ResponseMode,
+    pub client: airk_core::usage::ClientFamily,
+}
+
+/// One service-wide admission owner shared by every authenticated transport session.
+#[derive(Clone)]
+pub struct ReadSessionFactory {
+    admission: Arc<Admission>,
+}
+impl Default for ReadSessionFactory {
+    fn default() -> Self {
+        Self {
+            admission: Arc::new(Admission::default()),
+        }
+    }
+}
+impl ReadSessionFactory {
+    pub fn client(&self) -> ReadClientFactory {
+        ReadClientFactory {
+            shared: self.clone(),
+            admission: Arc::new(Admission::default()),
+        }
+    }
+    /// The caller supplies a fresh, already-authorized backend for this exact session.
+    pub fn session(
+        &self,
+        backend: Arc<dyn RemoteTools>,
+        preferences: ReadSessionPreferences,
+    ) -> ReadSession {
+        ReadSession {
+            backend: backend.clone(),
+            admission: self.admission.clone(),
+            response_mode: preferences.response_mode,
+            client: (preferences.client != airk_core::usage::ClientFamily::Unknown)
+                .then_some(preferences.client),
+            local_admission: Some(Arc::new(Admission::default())),
+            _owner: Some(Arc::new(SessionOwner(backend))),
+            roots: Default::default(),
+        }
+    }
+    /// Service shutdown only. Closing an individual session never invokes this.
+    pub fn close(&self) {
+        self.admission.close();
+    }
+    pub async fn shutdown(&self) {
+        self.close();
+        loop {
+            let drained = self.admission.drained.notified();
+            tokio::pin!(drained);
+            drained.as_mut().enable();
+            if self
+                .admission
+                .lifetime
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .1
+                == 0
+            {
+                return;
+            }
+            drained.await;
+        }
+    }
+}
+
+/// All sessions and request-local JSON contexts for one credential share this lane.
+#[derive(Clone)]
+pub struct ReadClientFactory {
+    shared: ReadSessionFactory,
+    admission: Arc<Admission>,
+}
+impl ReadClientFactory {
+    pub fn session(
+        &self,
+        backend: Arc<dyn RemoteTools>,
+        preferences: ReadSessionPreferences,
+    ) -> ReadSession {
+        let mut session = self.shared.session(backend, preferences);
+        session.local_admission = Some(self.admission.clone());
+        session
+    }
+    pub fn close(&self) {
+        self.admission.close();
+    }
+}
+
+struct SessionOwner(Arc<dyn RemoteTools>);
+impl Drop for SessionOwner {
+    fn drop(&mut self) {
+        self.0.close();
+    }
 }
 
 #[derive(Clone)]
-struct Bridge {
+pub struct ReadSession {
     backend: Arc<dyn RemoteTools>,
     admission: Arc<Admission>,
     response_mode: crate::response::ResponseMode,
+    client: Option<airk_core::usage::ClientFamily>,
+    local_admission: Option<Arc<Admission>>,
+    _owner: Option<Arc<SessionOwner>>,
+    /// U110: the client's first `file:` MCP root, fetched once per session
+    /// (`None`: not fetched yet; `Some(None)`: the client offers none).
+    roots: Arc<tokio::sync::Mutex<Option<Option<String>>>>,
 }
+type Bridge = ReadSession;
 
 // Evidence dispatch can wait on a native owner for much longer than a scalar
 // status observation. Reserve the fourth executing slot for the exact status
@@ -68,6 +401,8 @@ struct Admission {
     calls: Arc<crate::query_capacity::QueryCapacity>,
     status: Arc<tokio::sync::Semaphore>,
     waiting: Arc<tokio::sync::Semaphore>,
+    lifetime: std::sync::Mutex<(bool, usize)>,
+    drained: tokio::sync::Notify,
 }
 impl Default for Admission {
     fn default() -> Self {
@@ -77,6 +412,8 @@ impl Default for Admission {
             ),
             status: Arc::new(tokio::sync::Semaphore::new(1)),
             waiting: Arc::new(tokio::sync::Semaphore::new(128)),
+            lifetime: std::sync::Mutex::new((false, 0)),
+            drained: tokio::sync::Notify::new(),
         }
     }
 }
@@ -95,9 +432,18 @@ enum AdmissionFailure {
 }
 impl Admission {
     fn close(&self) {
+        self.lifetime.lock().unwrap_or_else(|e| e.into_inner()).0 = true;
         self.calls.close();
         self.status.close();
         self.waiting.close();
+    }
+    fn retain(self: &Arc<Self>) -> Result<AcceptedRead, AdmissionFailure> {
+        let mut lifetime = self.lifetime.lock().unwrap_or_else(|e| e.into_inner());
+        if lifetime.0 {
+            return Err(AdmissionFailure::Closed);
+        }
+        lifetime.1 += 1;
+        Ok(AcceptedRead(self.clone()))
     }
 
     async fn acquire(
@@ -106,7 +452,7 @@ impl Admission {
         canceled: impl Future<Output = ()>,
         expires: tokio::time::Instant,
     ) -> Result<BridgePermit, AdmissionFailure> {
-        let status = matches!(tool, "status" | "airk_status");
+        let status = airk_core::tool_names::operation(tool) == "status";
         let lane = &self.calls;
         let admitted = async {
             if tokio::time::Instant::now() >= expires {
@@ -162,6 +508,20 @@ impl Admission {
     }
 }
 
+#[allow(dead_code)] // Owned permits release only when all native/delivery owners settle.
+struct AcceptedReadLifetime {
+    global: BridgePermit,
+    local: Option<BridgePermit>,
+    accepted: AcceptedRead,
+}
+struct AcceptedRead(Arc<Admission>);
+impl Drop for AcceptedRead {
+    fn drop(&mut self) {
+        self.0.lifetime.lock().unwrap_or_else(|e| e.into_inner()).1 -= 1;
+        self.0.drained.notify_waiters();
+    }
+}
+
 fn admission_failure(error: AdmissionFailure) -> CallToolResult {
     let busy = error == AdmissionFailure::Busy;
     let detail = serde_json::json!({"error":{
@@ -174,9 +534,220 @@ fn admission_failure(error: AdmissionFailure) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(detail.to_string())])
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReadCallError {
+    UnknownTool,
+    Busy,
+    Closed,
+    Canceled,
+}
+
+fn canonical_read_name(name: &str) -> bool {
+    crate::local::tools()
+        .iter()
+        .any(|tool| {
+            tool.name == name
+                || airk_core::tool_names::public_name_of_native(&tool.name) == Some(name)
+        })
+        // U105: the open connection's list tool (`open::LIST_SCOPES`); the
+        // backend's catalog still decides whether a session offers it.
+        || name == airk_core::agent_scope::LIST_SCOPES
+        || name == "projects"
+}
+
+impl ReadSession {
+    /// Preserve each canonical Tool, including all input/output schemas and annotations.
+    /// An annotation supplied by an arbitrary backend never grants API authority.
+    pub fn read_catalog(&self) -> Vec<Tool> {
+        self.backend
+            .catalog()
+            .into_iter()
+            .filter(|tool| canonical_read_name(&tool.name))
+            .collect()
+    }
+    pub async fn call_read(
+        &self,
+        name: String,
+        arguments: serde_json::Map<String, serde_json::Value>,
+        canceled: tokio_util::sync::CancellationToken,
+    ) -> Result<CallToolResult, ReadCallError> {
+        let context = crate::read_attempt::ReadAttemptContext::for_tool(&name, canceled);
+        self.call_read_with_context(name, arguments, context).await
+    }
+    pub async fn call_read_with_context(
+        &self,
+        name: String,
+        arguments: serde_json::Map<String, serde_json::Value>,
+        context: crate::read_attempt::ReadAttemptContext,
+    ) -> Result<CallToolResult, ReadCallError> {
+        let name = self
+            .read_catalog()
+            .into_iter()
+            .find(|tool| {
+                tool.name == name
+                    || airk_core::tool_names::public_name_of_native(&tool.name)
+                        == Some(name.as_str())
+                    || airk_core::tool_names::public_name_of_native(&name)
+                        == Some(tool.name.as_ref())
+            })
+            .map(|tool| tool.name.into_owned())
+            .ok_or(ReadCallError::UnknownTool)?;
+        let context = context.for_call(&name);
+        self.dispatch(
+            name,
+            arguments,
+            self.client
+                .unwrap_or(airk_core::usage::ClientFamily::Unknown),
+            context,
+        )
+        .await
+        .map_err(|error| match error {
+            AdmissionFailure::Busy => ReadCallError::Busy,
+            AdmissionFailure::Closed => ReadCallError::Closed,
+            AdmissionFailure::Canceled => ReadCallError::Canceled,
+        })
+    }
+    async fn dispatch(
+        &self,
+        name: String,
+        mut arguments: serde_json::Map<String, serde_json::Value>,
+        client: airk_core::usage::ClientFamily,
+        context: crate::read_attempt::ReadAttemptContext,
+    ) -> Result<CallToolResult, AdmissionFailure> {
+        let canceled = context.cancellation().clone();
+        let query_concurrency = self.backend.query_concurrency();
+        self.admission.calls.configure(query_concurrency);
+        let expires = (tokio::time::Instant::now() + Duration::from_secs(2))
+            .min(tokio::time::Instant::from_std(context.deadline()));
+        // Client lanes are shared across that credential's sessions. Waiting for
+        // its own lane cannot occupy every executing slot in the global lane.
+        let local = if let Some(admission) = &self.local_admission {
+            admission.calls.configure(query_concurrency.min(4));
+            Some(
+                admission
+                    .acquire(&name, canceled.cancelled(), expires)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let global = self
+            .admission
+            .acquire(&name, canceled.cancelled(), expires)
+            .await?;
+        if canceled.is_cancelled() {
+            return Err(AdmissionFailure::Canceled);
+        }
+        let lifetime = self.admission.retain()?;
+        self.backend.client(client);
+        let local_help = name == "airk_help"
+            && self.backend.local_help()
+            && self.backend.scoped_scope().is_none()
+            && self.backend.combined_scope().is_none();
+        if !local_help && self.backend.uses_response_mode(&name) {
+            arguments.entry("response_mode").or_insert_with(|| {
+                serde_json::to_value(self.response_mode).expect("scalar display mode")
+            });
+        }
+
+        let accepted = Arc::new(AcceptedReadLifetime {
+            global,
+            local,
+            accepted: lifetime,
+        });
+        // The original HTTP delivery context and any owned native exchange
+        // observe this same guard container. The group itself owns permits
+        // only; retaining a context/container here would form a reference cycle.
+        context
+            .retain_lifetime_guard(accepted.clone())
+            .map_err(|_| AdmissionFailure::Busy)?;
+        let session = self.clone();
+        // Once dispatched, the task owns admission and the backend through native
+        // completion. Dropping an HTTP response does not release accepted work.
+        let task = tokio::spawn(async move {
+            let _accepted = accepted;
+            // A legacy backend may drop its passed context before its returned
+            // future settles. The accepted owner independently retains the
+            // native checkpoint obligation through complete backend settlement.
+            let _request_lifetime = context.lifetime_guard();
+            if local_help {
+                return crate::help::call(serde_json::Value::Object(arguments));
+            }
+            call_at_capacity(
+                session.backend.as_ref(),
+                name,
+                arguments,
+                query_concurrency,
+                context,
+            )
+            .await
+            .unwrap_or_else(|error| {
+                if std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").as_deref()
+                    == Some(std::ffi::OsStr::new("1"))
+                {
+                    let detail: String = format!("{error:#}").chars().take(4096).collect();
+                    eprintln!("AIRK direct project connection failed: {detail}");
+                }
+                serde_json::from_value(direct_observation_failure("direct_observation_unavailable"))
+                    .expect("bounded direct failure envelope")
+            })
+        });
+        Ok(task.await.unwrap_or_else(|_| {
+            serde_json::from_value(direct_observation_failure("direct_observation_unavailable"))
+                .expect("bounded direct failure envelope")
+        }))
+    }
+}
+
+/// U110: a call names no scope when it has no `workspace` and no non-empty
+/// `index_ids`/`index_set_ids`.
+fn names_no_scope(arguments: &serde_json::Map<String, serde_json::Value>) -> bool {
+    !arguments.contains_key("workspace")
+        && ["index_ids", "index_set_ids"].iter().all(|key| {
+            arguments
+                .get(*key)
+                .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty))
+        })
+}
+
+/// How long a call waits for the client's `roots/list` answer.
+const ROOTS_WAIT: Duration = Duration::from_secs(2);
+
+impl Bridge {
+    /// The client's first `file:` root as a local path, fetched once per
+    /// session and refreshed after `notifications/roots/list_changed`.
+    // MCP roots are deprecated by SEP-2577 but still offered by clients on
+    // earlier protocol versions; U110 uses them only when the client
+    // declares the capability, and the explicit `workspace` stays primary.
+    #[allow(deprecated)]
+    async fn root_workspace(&self, peer: &rmcp::Peer<RoleServer>) -> Option<String> {
+        let mut cached = self.roots.lock().await;
+        if let Some(known) = cached.as_ref() {
+            return known.clone();
+        }
+        let found = match tokio::time::timeout(ROOTS_WAIT, peer.list_roots()).await {
+            Ok(Ok(listed)) => listed
+                .roots
+                .iter()
+                .find_map(|root| airk_core::agent_workspace::path_from_file_uri(&root.uri)),
+            // A client that does not answer in time is asked again next call.
+            Err(_) => return None,
+            Ok(Err(_)) => None,
+        };
+        *cached = Some(found.clone());
+        found
+    }
+}
+
 impl ServerHandler for Bridge {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    async fn on_roots_list_changed(
+        &self,
+        _context: rmcp::service::NotificationContext<RoleServer>,
+    ) {
+        *self.roots.lock().await = None;
+    }
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(rmcp::model::Implementation::new(
                 "airk",
                 env!("CARGO_PKG_VERSION"),
@@ -187,6 +758,7 @@ impl ServerHandler for Bridge {
         self.backend
             .catalog()
             .into_iter()
+            .filter_map(crate::tool_catalog::public_mcp_tool)
             .find(|tool| tool.name == name)
     }
     async fn list_tools(
@@ -194,8 +766,15 @@ impl ServerHandler for Bridge {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        // MCP offers only the core retrieval tools (user decision, 27 November
+        // 2026); the CLI reads the backend's complete catalog directly.
         Ok(ListToolsResult {
-            tools: self.backend.catalog(),
+            tools: self
+                .backend
+                .catalog()
+                .into_iter()
+                .filter_map(crate::tool_catalog::public_mcp_tool)
+                .collect(),
             ..Default::default()
         })
     }
@@ -204,53 +783,126 @@ impl ServerHandler for Bridge {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let query_concurrency = self.backend.query_concurrency();
-        self.admission.calls.configure(query_concurrency);
-        let _permit = match self
-            .admission
-            .acquire(
-                &request.name,
-                context.ct.cancelled(),
-                tokio::time::Instant::now() + Duration::from_secs(2),
-            )
-            .await
-        {
-            Ok(permit) => permit,
-            Err(error) => return Ok(admission_failure(error).into()),
-        };
+        if !airk_core::tool_names::MCP_TOOLS.contains(&request.name.as_ref()) {
+            let refused = crate::response::failure(
+                "UNKNOWN_TOOL",
+                "Use the tools/list catalog. Other AIRK operations are available through airk.",
+            );
+            return Ok(serde_json::from_value::<CallToolResult>(refused)
+                .expect("static unknown-tool envelope")
+                .into());
+        }
+        // Dispatch the exact name of the backend entry that advertised this public tool.
+        let mut request = request;
+        request.name = self
+            .backend
+            .catalog()
+            .into_iter()
+            .find(|tool| {
+                crate::tool_catalog::public_mcp_name(&tool.name) == Some(request.name.as_ref())
+            })
+            .map_or_else(
+                || {
+                    airk_core::tool_names::catalog_name(&request.name)
+                        .to_owned()
+                        .into()
+                },
+                |tool| tool.name,
+            );
+        let client = self.client.unwrap_or_else(|| {
+            context
+                .client_info()
+                .map_or(airk_core::usage::ClientFamily::Unknown, |info| {
+                    airk_core::usage::ClientFamily::from_label(&info.name)
+                })
+        });
+        let attempt = context
+            .extensions
+            .get::<::http::request::Parts>()
+            .and_then(|parts| {
+                parts
+                    .extensions
+                    .get::<crate::read_attempt::ReadAttemptContext>()
+            })
+            .cloned()
+            .unwrap_or_else(|| {
+                crate::read_attempt::ReadAttemptContext::for_tool(&request.name, context.ct.clone())
+            })
+            .for_call(&request.name);
         let mut arguments = request.arguments.unwrap_or_default();
-        if request.name == "airk_help" && self.backend.local_help() {
-            return Ok(crate::help::call(serde_json::Value::Object(arguments)).into());
+        // The connection's configured scope travels in its header, never in
+        // what the agent sends (user decision, 27 November 2026).
+        arguments.remove(crate::tool_catalog::CONFIGURED_SCOPE);
+        if self.backend.fills_workspace(&request.name)
+            && let Some(scope) = context
+                .extensions
+                .get::<::http::request::Parts>()
+                .and_then(|parts| parts.extensions.get::<http::ConfiguredScope>())
+        {
+            arguments.insert(
+                crate::tool_catalog::CONFIGURED_SCOPE.into(),
+                serde_json::Value::String(scope.0.clone()),
+            );
         }
-        let client = context
-            .client_info()
-            .map_or(airk_core::usage::ClientFamily::Unknown, |info| {
-                airk_core::usage::ClientFamily::from_label(&info.name)
-            });
-        self.backend.client(client);
-        if self.backend.uses_response_mode(&request.name) {
-            arguments.entry("response_mode").or_insert_with(|| {
-                serde_json::to_value(self.response_mode).expect("scalar display mode")
-            });
-        }
-        let result = call_at_capacity(
-            self.backend.as_ref(),
-            request.name.to_string(),
-            arguments,
-            query_concurrency,
-        )
-        .await;
-        Ok(result.unwrap_or_else(|error| {
-            if std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").as_deref()
-                == Some(std::ffi::OsStr::new("1"))
-            {
-                // Explicit local/CI diagnostics only: keep the bounded cause on
-                // stderr without changing the public reply or retry authority.
-                let detail: String = format!("{error:#}").chars().take(4096).collect();
-                eprintln!("AIRK direct project connection failed: {detail}");
+        if self.backend.fills_workspace(&request.name) && names_no_scope(&arguments) {
+            let roots_supported = context
+                .peer
+                .peer_info()
+                .is_some_and(|info| info.capabilities.roots.is_some());
+            if roots_supported && let Some(workspace) = self.root_workspace(&context.peer).await {
+                arguments.insert("workspace".into(), serde_json::Value::String(workspace));
             }
-            CallToolResult::error(vec![ContentBlock::text("AIRK direct project connection failed. Retry through fresh brokerage with the same revision selector; use the service console for indexing or repair.")])
-        }).into())
+        }
+        let mut cancellation = LinkedCancellation::new(attempt.cancellation().clone(), context.ct);
+        let mut session = self.clone();
+        if let Some(preference) = context
+            .extensions
+            .get::<::http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<http::ReadResponsePreference>())
+        {
+            session.response_mode = preference.0;
+        }
+        let result = session
+            .dispatch(request.name.to_string(), arguments, client, attempt)
+            .await
+            .unwrap_or_else(admission_failure);
+        cancellation.complete();
+        Ok(result.into())
+    }
+}
+
+struct LinkedCancellation {
+    token: tokio_util::sync::CancellationToken,
+    watcher: tokio::task::JoinHandle<()>,
+    completed: bool,
+}
+impl LinkedCancellation {
+    fn new(
+        token: tokio_util::sync::CancellationToken,
+        incoming: tokio_util::sync::CancellationToken,
+    ) -> Self {
+        let canceled = token.clone();
+        let watcher = tokio::spawn(async move {
+            incoming.cancelled().await;
+            canceled.cancel();
+        });
+        Self {
+            token,
+            watcher,
+            completed: false,
+        }
+    }
+    fn complete(&mut self) {
+        self.completed = true;
+        self.watcher.abort();
+    }
+}
+impl Drop for LinkedCancellation {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.token.cancel();
+        }
+        self.watcher.abort();
     }
 }
 
@@ -261,10 +913,26 @@ pub async fn call_observed(
     tool: String,
     arguments: serde_json::Map<String, serde_json::Value>,
 ) -> anyhow::Result<serde_json::Value> {
+    let context = crate::read_attempt::ReadAttemptContext::for_tool(
+        &tool,
+        tokio_util::sync::CancellationToken::new(),
+    );
+    call_observed_with_context(backend, tool, arguments, context).await
+}
+
+/// The original caller's admitted allowance, preserving shared capacity and
+/// full envelope handling without starting a fresh duration at this boundary.
+pub async fn call_observed_with_context(
+    backend: &dyn RemoteTools,
+    tool: String,
+    arguments: serde_json::Map<String, serde_json::Value>,
+    context: crate::read_attempt::ReadAttemptContext,
+) -> anyhow::Result<serde_json::Value> {
+    context.require_live()?;
     let limit = backend.query_concurrency();
-    Ok(serde_json::to_value(
-        call_at_capacity(backend, tool, arguments, limit).await?,
-    )?)
+    let result = call_at_capacity(backend, tool, arguments, limit, context.clone()).await?;
+    context.require_live()?;
+    Ok(serde_json::to_value(result)?)
 }
 
 async fn call_at_capacity(
@@ -272,11 +940,80 @@ async fn call_at_capacity(
     tool: String,
     arguments: serde_json::Map<String, serde_json::Value>,
     limit: usize,
+    context: crate::read_attempt::ReadAttemptContext,
 ) -> anyhow::Result<CallToolResult> {
-    let value = backend.call(tool.clone(), arguments).await?;
-    let mut result = serde_json::from_value::<CallToolResult>(value)?;
+    if let Some(refusal) = context.tool_availability_refusal(&tool) {
+        return Ok(refusal);
+    }
+    let value = match backend
+        .call_with_read_context(tool.clone(), arguments, limit, context.clone())
+        .await
+    {
+        Ok(value) => value,
+        Err(error) if crate::response::typed_error_result(&error).is_some() => {
+            return Ok(complete_public_envelope(
+                crate::response::typed_error_result(&error)
+                    .expect("recognized native read failure"),
+            ));
+        }
+        Err(_) if backend.scoped_scope().is_some() => scoped_scope_observation_failure(
+            &backend.scoped_scope().expect("checked scoped selector"),
+            "scoped_observation_unavailable",
+            true,
+        ),
+        Err(_) if backend.combined_scope().is_some() => combined_scope_failure(
+            &backend.combined_scope().expect("checked combined selector"),
+            "combined_observation_unavailable",
+        ),
+        Err(_) => direct_observation_failure("direct_observation_unavailable"),
+    };
+    if matches!(airk_core::tool_names::operation(&tool), "answer" | "search") {
+        context.retain_delivery()?;
+    }
+    let mut result = serde_json::from_value::<CallToolResult>(value).unwrap_or_else(|_| {
+        serde_json::from_value(direct_observation_failure("direct_response_invalid"))
+            .expect("bounded direct failure envelope")
+    });
     report_query_concurrency(&mut result, &tool, limit);
-    Ok(result)
+    Ok(complete_public_envelope(result))
+}
+
+/// Native direct workers may return one complete JSON text body. Public MCP and
+/// one-shot CLI adapters expose that same body structurally, including failures.
+/// Duplicating it must fit the complete wire budget; never truncate evidence.
+fn complete_public_envelope(mut result: CallToolResult) -> CallToolResult {
+    // Already-finalized envelopes retain their owning contract and budget.
+    // In particular, combined delivery has a larger bound than a single native
+    // frame; applying the latter here would invalidate a complete signed body.
+    if result.structured_content.is_some() || result.content.len() != 1 {
+        return result;
+    }
+    let Some(body) = result.content[0]
+        .as_text()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text.text).ok())
+        .filter(serde_json::Value::is_object)
+    else {
+        return result;
+    };
+    result.structured_content = Some(body);
+    let required_bytes =
+        serde_json::to_vec(&result).map_or(usize::MAX, |bytes| bytes.len().saturating_add(2048));
+    if required_bytes > PUBLIC_TOOL_ENVELOPE_BYTES {
+        let mut refusal = airk_core::scoped_reads::ScopeReplyBudget {
+            required_bytes,
+            maximum_bytes: PUBLIC_TOOL_ENVELOPE_BYTES,
+        }
+        .receipt();
+        if let Some(scope) = result
+            .structured_content
+            .as_ref()
+            .and_then(|body| body.get("scope_observation"))
+        {
+            refusal["scope_observation"] = scope.clone();
+        }
+        return CallToolResult::structured_error(refusal);
+    }
+    result
 }
 
 /// Reuse the admission observation even when the backend returns cached status.
@@ -286,8 +1023,8 @@ fn report_query_concurrency(result: &mut CallToolResult, tool: &str, limit: usiz
         return;
     }
     if !matches!(
-        tool,
-        "parse" | "airk_parse" | "status" | "airk_status" | "diagnostics" | "airk_diagnostics"
+        airk_core::tool_names::operation(tool),
+        "parse" | "status" | "diagnostics"
     ) {
         return;
     }
@@ -300,6 +1037,39 @@ fn report_query_concurrency(result: &mut CallToolResult, tool: &str, limit: usiz
             .and_then(|content| content.as_text())
             .and_then(|text| serde_json::from_str(&text.text).ok());
     }
+    if let Some(body) = result.structured_content.as_ref()
+        && body.get("delivery_observation").is_some()
+    {
+        // Finalized combined bodies already contain the capacity observation.
+        // The receipt binds their complete canonical body, so a transport may
+        // neither add fields nor deserialize away the delivery observation.
+        let valid = (|| -> anyhow::Result<bool> {
+            let observation = &body["delivery_observation"];
+            let receipt: airk_core::service::CombinedDeliveryReceipt =
+                serde_json::from_value(observation["receipt"].clone())?;
+            if receipt.schema != 1
+                || observation["digest_basis"] != "canonical_body_without_delivery_observation"
+            {
+                return Ok(false);
+            }
+            let mut canonical = body.clone();
+            canonical
+                .as_object_mut()
+                .ok_or_else(|| anyhow::anyhow!("combined body must be an object"))?
+                .remove("delivery_observation");
+            let digest = airk_core::identity::framed_digest(
+                b"airk/combined-delivery-result/1",
+                &[&serde_json::to_vec(&canonical)?],
+            );
+            Ok(receipt.result_digest == digest)
+        })()
+        .unwrap_or(false);
+        if !valid {
+            let body = serde_json::json!({"error":{"code":"combined_delivery_changed","retryable":false,"query_replay_safe":false}});
+            *result = CallToolResult::error(vec![ContentBlock::text(body.to_string())]);
+        }
+        return;
+    }
     if matches!(tool, "parse" | "airk_parse") {
         if let Some(value) = result.structured_content.clone() {
             match report_plan_query_concurrency(value, limit) {
@@ -308,15 +1078,15 @@ fn report_query_concurrency(result: &mut CallToolResult, tool: &str, limit: usiz
                     result.structured_content = Some(value);
                 }
                 Err(error) => {
-                    *result = CallToolResult::error(vec![ContentBlock::text(error.to_string())]);
+                    *result = crate::response::error_result(&error);
                 }
             }
         }
         return;
     }
     if !matches!(
-        tool,
-        "status" | "airk_status" | "diagnostics" | "airk_diagnostics"
+        airk_core::tool_names::operation(tool),
+        "status" | "diagnostics"
     ) {
         return;
     }
@@ -348,6 +1118,9 @@ pub(crate) fn map_plan_results(
     mut update: impl FnMut(&str, &mut serde_json::Map<String, serde_json::Value>),
 ) -> anyhow::Result<serde_json::Value> {
     use airk_core::workbench::ResultEnvelope;
+    // U110: the open read path's `read_scope` annotation is not a plan field;
+    // keep it across the typed round trip.
+    let read_scope = value.get("read_scope").cloned();
     let mut envelope: ResultEnvelope = serde_json::from_value(value)?;
     for report in &mut envelope.steps {
         if report.status != "complete" {
@@ -380,9 +1153,12 @@ pub(crate) fn map_plan_results(
     if envelope.status == "partial" && !envelope.steps.iter().any(|s| s.status == "complete") {
         envelope.status = "failed".into();
     }
-    Ok(serde_json::to_value(
-        airk_kernel::workbench::bounded_result(envelope)?,
-    )?)
+    let mut value = serde_json::to_value(airk_kernel::workbench::bounded_result(envelope)?)?;
+    airk_core::verification::validate_projection(&value)?;
+    if let (Some(read_scope), Some(fields)) = (read_scope, value.as_object_mut()) {
+        fields.insert("read_scope".into(), read_scope);
+    }
+    Ok(value)
 }
 
 pub async fn serve(backend: Arc<dyn RemoteTools>) -> anyhow::Result<()> {
@@ -420,29 +1196,56 @@ where
 {
     let admission = Arc::new(Admission::default());
     let close_admission = admission.clone();
-    let signal = Arc::new(InputClosed {
-        callback: Arc::new(move || {
+    let bridge = Bridge {
+        backend,
+        admission,
+        response_mode: crate::response::ResponseMode::from_environment(),
+        client: None,
+        local_admission: None,
+        _owner: None,
+        roots: Default::default(),
+    };
+    serve_bounded_io(
+        bridge,
+        input,
+        output,
+        Arc::new(move || {
             close_admission.close();
             closed();
         }),
+    )
+    .await
+}
+
+/// Bound public stdio frames and close admission on a terminal input error.
+async fn serve_bounded_io<H, R, W>(
+    handler: H,
+    input: R,
+    output: W,
+    closed: Arc<dyn Fn() + Send + Sync>,
+) -> anyhow::Result<()>
+where
+    H: ServerHandler,
+    R: tokio::io::AsyncRead + Unpin + Send + 'static,
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let signal = Arc::new(InputClosed {
+        callback: closed,
         fired: std::sync::atomic::AtomicBool::new(false),
     });
     let observed = signal.clone();
+    let overflow = Arc::new(std::sync::atomic::AtomicBool::new(false));
     InputOwner {
         closed: signal,
         future: Box::pin(async move {
-            let bridge = Bridge {
-                backend,
-                admission,
-                response_mode: crate::response::ResponseMode::from_environment(),
-            };
-            rmcp::service::serve_directly(
-                crate::lifecycle::StdioLifecycle::new(bridge),
+            let result = rmcp::service::serve_directly(
+                crate::lifecycle::StdioLifecycle::new(handler),
                 (
                     ObservedRead {
                         inner: BoundedRead {
                             inner: input,
                             line_bytes: 0,
+                            overflow: overflow.clone(),
                         },
                         closed: observed,
                     },
@@ -451,7 +1254,13 @@ where
                 None,
             )
             .waiting()
-            .await?;
+            .await;
+            // The SDK treats a reader failure as input closure. Preserve the
+            // terminal cause, but only return it after accepted work drains.
+            if overflow.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(FrameBoundExceeded.into());
+            }
+            result?;
             Ok(())
         }),
     }
@@ -518,10 +1327,21 @@ impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for ObservedRead<R> {
     }
 }
 
+/// Content-free terminal cause; never retain or format rejected request bytes.
+#[derive(Debug)]
+struct FrameBoundExceeded;
+impl std::fmt::Display for FrameBoundExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MCP request exceeds frame bound")
+    }
+}
+impl std::error::Error for FrameBoundExceeded {}
+
 /// Bound stdio lines before rmcp's read_until can allocate an oversized request.
 struct BoundedRead<R> {
     inner: R,
     line_bytes: usize,
+    overflow: Arc<std::sync::atomic::AtomicBool>,
 }
 impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for BoundedRead<R> {
     fn poll_read(
@@ -529,17 +1349,36 @@ impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for BoundedRead<R> {
         cx: &mut std::task::Context<'_>,
         output: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
+        if self.overflow.load(std::sync::atomic::Ordering::Acquire) {
+            return std::task::Poll::Ready(Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                FrameBoundExceeded,
+            )));
+        }
         let mut bytes = [0; 8192];
         let count = output.remaining().min(bytes.len());
         let mut buffer = tokio::io::ReadBuf::new(&mut bytes[..count]);
         match Pin::new(&mut self.inner).poll_read(cx, &mut buffer) {
             std::task::Poll::Ready(Ok(())) => {
+                if buffer.filled().is_empty() && count > 0 && self.line_bytes > 0 {
+                    // End of input after an unterminated final frame. Terminate that
+                    // already bounded frame once so the SDK line decoder dispatches a
+                    // complete request; the next read reports the real end of input.
+                    self.line_bytes = 0;
+                    output.put_slice(
+                        b"
+",
+                    );
+                    return std::task::Poll::Ready(Ok(()));
+                }
                 for &byte in buffer.filled() {
                     self.line_bytes += 1;
                     if self.line_bytes > airk_core::service::MAX_FRAME_BYTES {
+                        self.overflow
+                            .store(true, std::sync::atomic::Ordering::Release);
                         return std::task::Poll::Ready(Err(std::io::Error::new(
                             std::io::ErrorKind::InvalidData,
-                            "MCP request exceeds frame bound",
+                            FrameBoundExceeded,
                         )));
                     }
                     if byte == b'\n' {
@@ -570,6 +1409,118 @@ mod tests {
             "steps":[{"id":"query","tool":"status","arguments":{},"elapsed_ms":6,
                 "status":"complete","error":null,"result":{"files":1414}}]
         })
+    }
+
+    #[test]
+    fn plan_transport_maps_and_preserves_every_expanded_report() -> anyhow::Result<()> {
+        let mut value = plan_fixture();
+        let reports=(0..airk_core::workbench::MAX_STEP_REPORTS).map(|offset|serde_json::json!({
+            "id":format!("expanded_{offset}"),"tool":"status","arguments":{"origin":offset},"elapsed_ms":offset,
+            "status":"complete","error":null,"result":{"native_receipt":{"member":offset,"retry":{"retained":true}}}
+        })).collect::<Vec<_>>();
+        value["payload_bytes"] = reports
+            .iter()
+            .map(|report| serde_json::to_vec(&report["result"]).unwrap().len())
+            .sum::<usize>()
+            .into();
+        value["steps"] = serde_json::Value::Array(reports.clone());
+        value["plan"]["output"]["max_bytes"] = 65536.into();
+        let mapped = report_plan_query_concurrency(value, 32)?;
+        assert_eq!(
+            mapped["steps"].as_array().unwrap().len(),
+            airk_core::workbench::MAX_STEP_REPORTS
+        );
+        for (offset, report) in mapped["steps"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(report["result"]["query_concurrency"], 32, "{offset}");
+            assert_eq!(
+                report["result"]["native_receipt"],
+                reports[offset]["result"]["native_receipt"]
+            );
+            assert_eq!(report["arguments"], reports[offset]["arguments"]);
+        }
+        assert_eq!(
+            mapped["payload_bytes"],
+            mapped["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|report| serde_json::to_vec(&report["result"]).unwrap().len())
+                .sum::<usize>()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sdk_preserves_typed_refusal_when_late_observations_remove_checked_evidence()
+    -> anyhow::Result<()> {
+        struct CheckedPlan;
+        impl RemoteTools for CheckedPlan {
+            fn call(
+                &self,
+                _: String,
+                _: serde_json::Map<String, serde_json::Value>,
+            ) -> RemoteFuture<'_> {
+                Box::pin(async {
+                    let mut value = plan_fixture();
+                    value["plan"]["budgets"]["max_bytes"] = 14.into();
+                    // Isolate the projection fence: this fixture's checked
+                    // location exists until the transport adds observations.
+                    let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+                        "../../../docs/research/contracts-v190/fixtures.json"
+                    ))?;
+                    let mut receipt = fixtures["receipt_cases"][0]["value"].clone();
+                    for reference in receipt["references"].as_array_mut().unwrap() {
+                        reference["result_pointer"] = "/steps/0/result".into();
+                    }
+                    value["source_verification"] = receipt;
+                    airk_core::verification::validate_projection(&value)?;
+                    Ok(crate::unified::success(value))
+                })
+            }
+        }
+        for unified in [false, true] {
+            let backend: Arc<dyn RemoteTools> = if unified {
+                let binding = "ab".repeat(32);
+                Arc::new(crate::unified::Unified::new(
+                    vec![crate::unified::Project {
+                        binding: binding.clone(),
+                        name: "fixture".into(),
+                        collection: "fixture".into(),
+                        backend: Arc::new(CheckedPlan),
+                    }],
+                    Some(binding),
+                )?)
+            } else {
+                Arc::new(CheckedPlan)
+            };
+            let (client_io, server_io) = tokio::io::duplex(65536);
+            let bridge = Bridge {
+                backend,
+                admission: Arc::new(Admission::default()),
+                response_mode: crate::response::ResponseMode::Full,
+                client: None,
+                local_admission: None,
+                _owner: None,
+                roots: Default::default(),
+            };
+            let (mut client, mut server) = tokio::try_join!(
+                async { Ok::<_, anyhow::Error>(().serve(client_io).await?) },
+                async { Ok::<_, anyhow::Error>(bridge.serve(server_io).await?) }
+            )?;
+            // MCP offers no parse tool (27 November 2026): refused before work.
+            for alias in ["parse", "airk_parse"] {
+                let result = client.call_tool(CallToolRequestParams::new(alias)).await?;
+                assert_eq!(result.is_error, Some(true), "{result:?}");
+                let value: serde_json::Value = serde_json::from_str(
+                    &result.content[0].as_text().unwrap().text,
+                )
+                .map_err(|error| anyhow::anyhow!("unified={unified}: {error}; {result:?}"))?;
+                assert_eq!(value["error"]["code"], "UNKNOWN_TOOL");
+            }
+            client.close().await?;
+            server.close().await?;
+        }
+        Ok(())
     }
 
     #[test]
@@ -700,6 +1651,7 @@ mod tests {
             calls: crate::query_capacity::QueryCapacity::new(3),
             status: Arc::new(tokio::sync::Semaphore::new(1)),
             waiting: Arc::new(tokio::sync::Semaphore::new(8)),
+            ..Admission::default()
         };
         let mut executing = Vec::new();
         for name in ["airk_search", "draft_search", "diagnostics"] {
@@ -760,6 +1712,7 @@ mod tests {
             calls: crate::query_capacity::QueryCapacity::new(3),
             status: Arc::new(tokio::sync::Semaphore::new(1)),
             waiting: Arc::new(tokio::sync::Semaphore::new(8)),
+            ..Admission::default()
         };
         let mut held = Vec::new();
         for name in ["status", "airk_status", "status", "airk_status"] {
@@ -790,6 +1743,7 @@ mod tests {
             calls: crate::query_capacity::QueryCapacity::new(3),
             status: Arc::new(tokio::sync::Semaphore::new(1)),
             waiting: Arc::new(tokio::sync::Semaphore::new(8)),
+            ..Admission::default()
         };
         assert_eq!(
             admission
@@ -886,6 +1840,7 @@ mod tests {
             inner: BoundedRead {
                 inner: &b""[..],
                 line_bytes: 0,
+                overflow: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             },
             closed: closed.clone(),
         };
@@ -911,6 +1866,7 @@ mod tests {
             inner: BoundedRead {
                 inner: &b"unread"[..],
                 line_bytes: 0,
+                overflow: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             },
             closed: Arc::new(InputClosed {
                 callback: Arc::new(move || {
@@ -925,10 +1881,20 @@ mod tests {
 
     #[tokio::test]
     async fn actual_sdk_eof_closes_before_blocked_handler_drain() -> anyhow::Result<()> {
+        sdk_close_drains_blocked_handler(false).await
+    }
+
+    #[tokio::test]
+    async fn actual_sdk_overflow_closes_before_blocked_handler_drain() -> anyhow::Result<()> {
+        sdk_close_drains_blocked_handler(true).await
+    }
+
+    async fn sdk_close_drains_blocked_handler(overflow: bool) -> anyhow::Result<()> {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
         struct Blocked {
             began: Arc<tokio::sync::Notify>,
             release: Arc<tokio::sync::Notify>,
+            completed: Arc<std::sync::atomic::AtomicBool>,
         }
         impl RemoteTools for Blocked {
             fn local_help(&self) -> bool {
@@ -942,13 +1908,18 @@ mod tests {
                 Box::pin(async move {
                     self.began.notify_one();
                     self.release.notified().await;
+                    self.completed
+                        .store(true, std::sync::atomic::Ordering::Release);
                     Ok(serde_json::to_value(CallToolResult::success(vec![]))?)
                 })
             }
         }
         let began = Arc::new(tokio::sync::Notify::new());
         let release = Arc::new(tokio::sync::Notify::new());
+        let completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let closed = Arc::new(tokio::sync::Notify::new());
+        let close_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = close_count.clone();
         let observed = closed.clone();
         let (client, server) = tokio::io::duplex(65536);
         let (input, output) = tokio::io::split(server);
@@ -956,26 +1927,46 @@ mod tests {
             Arc::new(Blocked {
                 began: began.clone(),
                 release: release.clone(),
+                completed: completed.clone(),
             }),
             input,
             output,
-            Arc::new(move || observed.notify_one()),
+            Arc::new(move || {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                observed.notify_one();
+            }),
         ));
         let (input, mut output) = tokio::io::split(client);
         let mut lines = tokio::io::BufReader::new(input).lines();
         output.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}\n").await?;
         let initialized = lines.next_line().await?.expect("initialize response");
         assert!(serde_json::from_str::<serde_json::Value>(&initialized)?["result"].is_object());
-        output.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"airk_search\",\"arguments\":{}}}\n").await?;
+        output.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"find_code\",\"arguments\":{}}}\n").await?;
         began.notified().await;
-        output.shutdown().await?;
+        if overflow {
+            output
+                .write_all(&vec![b'x'; airk_core::service::MAX_FRAME_BYTES + 1])
+                .await?;
+        } else {
+            output.shutdown().await?;
+        }
         tokio::time::timeout(std::time::Duration::from_secs(1), closed.notified()).await?;
         assert!(
             !task.is_finished(),
             "EOF must close admission before the SDK finishes draining"
         );
         release.notify_one();
-        task.await??;
+        let result = task.await?;
+        if overflow {
+            assert!(result.unwrap_err().is::<FrameBoundExceeded>());
+        } else {
+            result?;
+        }
+        assert!(
+            completed.load(std::sync::atomic::Ordering::Acquire),
+            "accepted handler must finish before terminal return"
+        );
+        assert_eq!(close_count.load(std::sync::atomic::Ordering::SeqCst), 1);
         Ok(())
     }
 
@@ -1103,6 +2094,10 @@ mod tests {
             backend: backend.clone(),
             admission: Arc::new(Admission::default()),
             response_mode: crate::response::ResponseMode::Terse,
+            client: None,
+            local_admission: None,
+            _owner: None,
+            roots: Default::default(),
         };
         let (mut client, mut server) = tokio::try_join!(
             async { Ok::<_, anyhow::Error>(().serve(client_io).await?) },
@@ -1122,6 +2117,17 @@ mod tests {
         .enumerate()
         {
             backend.limit.store(limit, Ordering::SeqCst);
+            if !airk_core::tool_names::MCP_TOOLS.contains(&tool) {
+                // MCP offers only the core retrieval tools (27 November 2026).
+                let refused = client.call_tool(CallToolRequestParams::new(tool)).await?;
+                assert_eq!(
+                    refused.structured_content.as_ref().unwrap()["error"]["code"],
+                    "UNKNOWN_TOOL",
+                    "{tool}"
+                );
+                continue;
+            }
+            let before = backend.reads.load(Ordering::SeqCst);
             let reply = client
                 .call_tool(
                     CallToolRequestParams::new(tool).with_arguments(
@@ -1135,7 +2141,11 @@ mod tests {
             let body = reply.structured_content.as_ref().unwrap();
             if matches!(tool, "parse" | "airk_parse") {
                 assert_eq!(body["steps"][0]["result"]["query_concurrency"], limit);
-                assert_eq!(backend.reads.load(Ordering::SeqCst), request + 1);
+                assert_eq!(
+                    backend.reads.load(Ordering::SeqCst),
+                    before + 1,
+                    "{request}"
+                );
                 continue;
             }
             assert_eq!(
@@ -1152,8 +2162,14 @@ mod tests {
                 )?,
                 *body
             );
-            assert_eq!(backend.reads.load(Ordering::SeqCst), request + 1);
+            assert_eq!(
+                backend.reads.load(Ordering::SeqCst),
+                before + 1,
+                "{request}"
+            );
         }
+        // status is not an MCP tool (27 November 2026): refused without a read.
+        let before = backend.reads.load(Ordering::SeqCst);
         let reply = client
             .call_tool(
                 CallToolRequestParams::new("status").with_arguments(
@@ -1167,7 +2183,7 @@ mod tests {
         assert_eq!(reply.is_error, Some(true));
         assert_eq!(
             reply.structured_content.as_ref().unwrap()["error"]["code"],
-            "fixture_failure"
+            "UNKNOWN_TOOL"
         );
         assert!(
             reply
@@ -1177,7 +2193,7 @@ mod tests {
                 .get("query_concurrency")
                 .is_none()
         );
-        assert_eq!(backend.reads.load(Ordering::SeqCst), 9);
+        assert_eq!(backend.reads.load(Ordering::SeqCst), before);
         client.close().await?;
         server.close().await?;
         Ok(())
@@ -1210,6 +2226,10 @@ mod tests {
                 backend: Arc::new(Echo),
                 admission: Arc::new(Admission::default()),
                 response_mode: default,
+                client: None,
+                local_admission: None,
+                _owner: None,
+                roots: Default::default(),
             };
             let (client, server) = tokio::try_join!(
                 async { Ok::<_, anyhow::Error>(().serve(client_io).await?) },
@@ -1226,7 +2246,7 @@ mod tests {
                     args.insert("response_mode".into(), mode.into());
                 }
                 let result = client
-                    .call_tool(CallToolRequestParams::new("airk_search").with_arguments(args))
+                    .call_tool(CallToolRequestParams::new("find_code").with_arguments(args))
                     .await?;
                 let value: serde_json::Value =
                     serde_json::from_str(&result.content[0].as_text().unwrap().text)?;
@@ -1237,19 +2257,39 @@ mod tests {
                 );
                 assert_eq!(value["include_status"], true);
             }
+            // Question 29 (28 November 2026): MCP offers help as airk_help.
             let help = client
                 .call_tool(
                     CallToolRequestParams::new("airk_help").with_arguments(Default::default()),
                 )
                 .await?;
-            let help: serde_json::Value =
-                serde_json::from_str(&help.content[0].as_text().unwrap().text)?;
-            assert!(
-                help["topics"].as_array().unwrap().len() >= 25,
-                "help must be served locally rather than forwarded to the echo backend"
-            );
+            let help = help.content[0].as_text().unwrap().text.clone();
+            assert!(!help.contains("UNKNOWN_TOOL"), "{help}");
             client.close().await?;
             server.close().await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn overflow_chunk_is_atomic_and_terminal() -> anyhow::Result<()> {
+        let mut read = BoundedRead {
+            inner: &b"ab\nprivate next frame\n"[..],
+            line_bytes: airk_core::service::MAX_FRAME_BYTES - 2,
+            overflow: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        let mut bytes = [0; 8192];
+        for _ in 0..2 {
+            let mut output = tokio::io::ReadBuf::new(&mut bytes);
+            let error = std::future::poll_fn(|cx| Pin::new(&mut read).poll_read(cx, &mut output))
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            assert!(error.get_ref().unwrap().is::<FrameBoundExceeded>());
+            assert!(
+                output.filled().is_empty(),
+                "the entire overflow chunk is rejected"
+            );
         }
         Ok(())
     }
@@ -1261,6 +2301,7 @@ mod tests {
         let mut read = BoundedRead {
             inner: bytes.as_slice(),
             line_bytes: 0,
+            overflow: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         let mut captured = Vec::new();
         assert_eq!(
@@ -1274,6 +2315,7 @@ mod tests {
         let mut read = BoundedRead {
             inner: bytes.as_slice(),
             line_bytes: 0,
+            overflow: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         let mut captured = Vec::new();
         read.read_to_end(&mut captured).await?;

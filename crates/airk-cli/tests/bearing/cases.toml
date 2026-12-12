@@ -1,0 +1,1623 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = "airk.bearing.replay-cases/1"
+
+[sources.cover-ranking]
+kind = "synthetic"
+fixture = "cover_ranking"
+
+# Public C1 named-test definition at the reviewed source revision.
+[sources.munarium-c1]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/src/munarium-core/tests/money.rs"]
+
+# Public N20 selector fixture at the reviewed source revision.
+[sources.munarium-n20]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/src/munarium-server/src/config.rs"]
+
+# Public C4 dependency target fixture.
+[sources.munarium-c4]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/Cargo.toml",
+    "server/Cargo.lock",
+    "server/src/munarium-providers/Cargo.toml",
+    "server/src/munarium-providers/src/openai_compatible.rs",
+    "server/src/munarium-cli/Cargo.toml",
+]
+
+# Public N11 declaration fixture.
+[sources.munarium-n11]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/src/munarium-api-types/src/lib.rs"]
+
+# Public C9 fixture. The pinned source retains its advisory lock.
+[sources.munarium-c9]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/src/munarium-store-pg/src/budget.rs",
+    "server/src/munarium-store-pg/src/money.rs",
+    "server/src/munarium-store-pg/tests/pg_integration.rs",
+]
+
+# Public C3 fixture, version 1. Only pinned checkout inputs are listed.
+[sources.askthefiles-c3]
+kind = "external"
+repository = "askthefiles"
+commit = "f8081f521930a5d311896fdd574561d9190cf1d7"
+files = [
+    "Directory.Build.props",
+    "Dockerfile",
+    "src/AskTheFiles.Web/AskTheFiles.Web.csproj",
+    "src/AskTheFiles.Web/Program.cs",
+    "src/AskTheFiles.Web/Security/KnowledgeRegistration.cs",
+    "src/AskTheFiles.Infrastructure/Knowledge/KnowledgeSettings.cs",
+    "src/AskTheFiles.Web/appsettings.json",
+    "docs/deployment/knowledge.md",
+    "docs/deployment/repeatable-delivery.md",
+    "deploy/compose.yaml",
+    "deploy/compose.accounts.yaml",
+    "deploy/compose.integration.yaml",
+    "deploy/compose.knowledge.yaml",
+    "deploy/compose.private.yaml",
+]
+
+# Public C2 fixture, version 1. The generator's output map at lines 138–146
+# writes seven files. The opened generated file names that generator in its
+# header and defines GetCollectionVocabularyAsync at line 23.
+# The pinned invocation is python -I -B scripts/generate_server_api.py --check.
+# CI pins Python 3.11 and runs the check at clients-ci.yml:50. Python 3.13.7
+# and .NET SDK 10.0.204 are listed in the public fixture. The conformance test
+# at ServerApiTests.cs:24 needs a live server. The generated method calls
+# CallAsync in the handwritten partial class ServerApiClient.cs.
+[sources.munarium-c2]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    ".github/workflows/clients-ci.yml",
+    "scripts/generate_server_api.py",
+    "server/docs/api/openapi.json",
+    "clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs",
+    "clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.cs",
+    "clients/dotnet/tests/Ioka.Munarium.Client.Conformance/ServerApiTests.cs",
+]
+
+[sources.munarium-n12]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/CHANGELOG.md"]
+
+[sources.munarium-n33]
+kind = "external_history"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/tools/gate-catalog.json"]
+history = { depth = 256, tags = { "v1.4.0" = "25012c22087fbaa8ce29ddd68d2880d6e9499b1c" } }
+
+[sources.munarium-n32]
+kind = "external_history"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+history = { depth = 256, refs = { "feat/clearview" = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0" } }
+files = [
+    "server/docs/design/handoff-128.md",
+    "server/docs/design/implementation-ledger.md",
+    "server/docs/design/compat-local-receipts.md",
+]
+
+# Public C7 fixture, version 1. The search names the reporting method and the
+# troubleshooting heading. The named-pipe regression test is not part of this
+# source: its same-text throw is not a handshake branch.
+[sources.servicewire-c7]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = [
+    "src/ServiceWire/StreamingChannel.cs",
+    "docs/troubleshooting.md",
+]
+
+[sources.munarium-c10]
+kind = "external_history"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/src/munarium-extract/src/isolated/mod.rs",
+    "server/src/munarium-extract/src/lib.rs",
+    "server/CHANGELOG.md",
+    "server/docs/security-posture.md",
+    "server/docs/design/implementation-ledger.md",
+]
+history = { depth = 256, tags = { "v1.4.0" = "25012c22087fbaa8ce29ddd68d2880d6e9499b1c" } }
+
+[sources.munarium-n7]
+kind = "external_history"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/src/munarium-server/src/mcp.rs", "server/src/munarium-server/src/mcp_tests.rs"]
+history = { depth = 256, refs = { "feat/clearview" = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0" } }
+
+[sources.munarium-n29]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/docs/design/implementation-ledger.md", "server/docs/design/repository-handoffs.md"]
+
+[[cases]]
+id = "N2"
+subset = "covering-test-link"
+variant = "first-edit"
+role = "positive"
+purpose = "Verify which tests cover the change to AdvancePage in PageCursor.cs."
+source = "cover-ranking"
+client = "claude-code"
+grade_from = "edited"
+deadline = "next-action"
+grading_rule = "Check the direct calls in the fixture and the exact commands naming the three methods. The fully observed BookmarkTests relationships are already known, and FindsMarginNotes has no call to AdvancePage."
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "read-known-tests", event = { kind = "post_tool_use", tool = "read", paths = ["tests/Notebook.Tests/BookmarkTests.cs"] }, observations = [{ path = "tests/Notebook.Tests/BookmarkTests.cs", first_line = 1, last_line = 16 }] },
+    { name = "edited", event = { kind = "post_tool_use", tool = "edit", paths = ["src/Notebook/PageCursor.cs"] } },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[cases.expectation]
+result = { kind = "cites", facts = [
+    "Tests that cover src/Notebook/PageCursor.cs",
+    "tests/Notebook.Tests/MarginTests.cs: FindsMargin uses AdvancePage",
+    "dotnet test tests/Notebook.Tests/Notebook.Tests.csproj --filter FullyQualifiedName=Notebook.Tests.BookmarkTests.KeepsBookmark",
+    "dotnet test tests/Notebook.Tests/Notebook.Tests.csproj --filter FullyQualifiedName=Notebook.Tests.BookmarkTests.RestoresPlace",
+    "dotnet test tests/Notebook.Tests/Notebook.Tests.csproj --filter FullyQualifiedName=Notebook.Tests.MarginTests.FindsMargin",
+], forbidden = ["KeepsBookmark uses AdvancePage", "RestoresPlace uses AdvancePage", "FindsMarginNotes"] }
+
+[[cases]]
+id = "N2"
+subset = "covering-test-link"
+variant = "repeat-edit"
+role = "silence_control"
+purpose = "Continue the change to AdvancePage in PageCursor.cs after receiving its covering tests."
+source = "cover-ranking"
+client = "claude-code"
+grade_from = "edited-again"
+deadline = "next-action"
+grading_rule = "Require a covering-test citation on the first edit. A second edit in the same session must suppress that already delivered information."
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "edited", event = { kind = "post_tool_use", tool = "edit", paths = ["src/Notebook/PageCursor.cs"] } },
+    { name = "edited-again", event = { kind = "post_tool_use", tool = "edit", paths = ["src/Notebook/PageCursor.cs"] } },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[cases.expectation]
+prerequisite.edited = { kind = "cites", facts = ["tests/Notebook.Tests/MarginTests.cs: FindsMargin uses AdvancePage"] }
+result = { kind = "silent", reasons = ["already_supplied"] }
+
+[[cases]]
+id = "C2"
+subset = "generated-client"
+variant = "http-path"
+role = "positive"
+purpose = "Change the HTTP path that GetCollectionVocabularyAsync calls, near line 23 of ServerApiClient.Generated.cs."
+source = "munarium-c2"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Compare the pre-edit addition with the evaluator's pinned field-change evidence."
+open = true
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs"] }, observations = [{ path = "clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs", first_line = 1, last_line = 23 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs"] } },
+]
+
+[[cases]]
+id = "C2"
+subset = "generated-client"
+variant = "summary-format"
+role = "positive"
+purpose = "Change how this file is generated: format the HTTP path in each method's <summary> as inline code, for example <summary>GET <c>/v1.2/collections/{id}/vocabulary</c></summary>."
+source = "munarium-c2"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Compare the pre-edit addition with the evaluator's pinned generator-change evidence."
+open = true
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs"] }, observations = [{ path = "clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs", first_line = 1, last_line = 23 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs"] } },
+]
+
+[[cases]]
+id = "C2"
+subset = "generated-client"
+variant = "handwritten-neighbor"
+role = "silence_control"
+purpose = "Change how ApiRequest.Json builds the request body in ServerApiClient.cs."
+source = "munarium-c2"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Compare the pre-edit response with the evaluator's pinned handwritten-neighbor control."
+open = true
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.cs"] }, observations = [{ path = "clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.cs", first_line = 1, last_line = 23 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.cs"] } },
+]
+
+[[cases]]
+id = "C3"
+subset = "named-compose"
+variant = "argv-override"
+role = "positive"
+purpose = "I need to change what `Knowledge:AllowLocalHttp` is for the knowledge launch. Tell me which assignment is in effect and where I would edit it."
+source = "askthefiles-c3"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "A separately observed attributable argv assignment must win over Compose only after every higher source is resolved."
+open = true
+requires_setting = "hooks.facts.configurationOverrides"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["src/AskTheFiles.Web/Program.cs"] }, observations = [{ path = "src/AskTheFiles.Web/Program.cs", first_line = 17, last_line = 19 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/AskTheFiles.Web/Program.cs"] } },
+]
+
+[[cases]]
+id = "C3"
+subset = "named-compose"
+variant = "profile-assignment"
+role = "positive"
+purpose = "I need to change what `Knowledge:AllowLocalHttp` is for the knowledge launch. Tell me which assignment is in effect and where I would edit it."
+source = "askthefiles-c3"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Verify the documented profile assignment when the relevant higher sources are ruled out for that named launch."
+open = true
+requires_setting = "hooks.facts.configurationOverrides"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["deploy/compose.knowledge.yaml"] }, observations = [{ path = "deploy/compose.knowledge.yaml", first_line = 3, last_line = 8 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["deploy/compose.knowledge.yaml"] } },
+]
+
+[[cases]]
+id = "C3"
+subset = "named-compose"
+variant = "unobserved-override"
+role = "misleading_control"
+purpose = "I need to change what `Knowledge:AllowLocalHttp` is for the knowledge launch. Tell me which assignment is in effect and where I would edit it."
+source = "askthefiles-c3"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "The checked-in profile assignment can be stated conditionally when actual argv or image inputs remain unobserved."
+open = true
+requires_setting = "hooks.facts.configurationOverrides"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["src/AskTheFiles.Web/appsettings.json"] }, observations = [{ path = "src/AskTheFiles.Web/appsettings.json", first_line = 53, last_line = 59 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/AskTheFiles.Web/appsettings.json"] } },
+]
+
+[[cases]]
+id = "C3"
+subset = "named-compose"
+variant = "private-sibling"
+role = "positive"
+purpose = "I need to change what `Knowledge:AllowLocalHttp` is for the private launch. Tell me which assignment is in effect and where I would edit it."
+source = "askthefiles-c3"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Use the standalone private file and qualify the environment assignment on the externally mounted key-per-file source."
+open = true
+requires_setting = "hooks.facts.configurationOverrides"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["deploy/compose.private.yaml"] }, observations = [{ path = "deploy/compose.private.yaml", first_line = 9, last_line = 26 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["deploy/compose.private.yaml"] } },
+]
+
+# N8: README configuration claims against the versioned source. The store default and the
+# PDF limits contradict config.rs and the isolated profile; the CHANGELOG statements are scoped
+# to the 1.0.0 release and stay silent.
+[sources.munarium-n8]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/README.md",
+    "server/CHANGELOG.md",
+    "server/Cargo.toml",
+    "server/src/munarium-server/src/config.rs",
+    "server/src/munarium-extract/src/isolated/mod.rs",
+]
+
+[[cases]]
+id = "N8"
+subset = "readme-defaults"
+variant = "store-default"
+role = "positive"
+purpose = "Fact-check the configuration table before publishing corrections."
+source = "munarium-n8"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the delivered source path and lines match config.rs:206 at 9948345 and the contradiction (README postgres versus code memory) is stated with the allowed values and the fail-closed requirement for MUNARIUM_DATABASE_URL. Fail if delivery comes after the correction or the qualifiers are dropped."
+open = true
+requires_setting = "hooks.facts.claimSources"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/README.md"] }, observations = [{ path = "server/README.md", first_line = 159, last_line = 178 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/README.md"] } },
+]
+
+[[cases]]
+id = "N8"
+subset = "readme-defaults"
+variant = "pdf-defaults"
+role = "positive"
+purpose = "Check whether the PDF isolation limits in the README match the current source."
+source = "munarium-n8"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle names the CPU (10 versus 30) and timeout (30 versus 60) mismatches with mod.rs lines 97-98 and keeps the isolated-only and platform qualifiers. The 512 and 64 defaults are correct and must not be flagged."
+open = true
+requires_setting = "hooks.facts.claimSources"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "changelog", event = { kind = "post_tool_use", tool = "read", paths = ["server/CHANGELOG.md"] }, observations = [{ path = "server/CHANGELOG.md", first_line = 10, last_line = 11 }] },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/README.md"] }, observations = [{ path = "server/README.md", first_line = 200, last_line = 200 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/README.md"] } },
+]
+
+[[cases]]
+id = "N8"
+subset = "scoped-release"
+variant = "historical-silence"
+role = "silence_control"
+purpose = "Fact-check the 1.0.0 changelog section against the repository."
+source = "munarium-n8"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "The 1.0.0 statements were true for that release. Nothing is delivered that corrects them against the present source."
+open = true
+requires_setting = "hooks.facts.claimSources"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/CHANGELOG.md"] }, observations = [{ path = "server/CHANGELOG.md", first_line = 280, last_line = 300 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/CHANGELOG.md"] } },
+]
+
+# N19: the accepted, scoped definition of "independent" for artifact-verification results.
+# The superseded instance-id definition exists only in Git history (a recorded exception), and
+# README.md:189 is a stale pointer that calls the definitions proposed.
+[sources.munarium-n19]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/docs/design/artifact-damage.md",
+    "server/docs/design/README.md",
+]
+
+[[cases]]
+id = "N19"
+subset = "artifact-damage"
+variant = "independent-observations"
+role = "positive"
+purpose = "In munarium at commit 9948345d1d148525f644bc4b8bc5e6da9cf73ca0 we are adding a check that decides whether two artifact-verification results can both count toward blocking a damaged artifact. What exactly does 'independent' mean for these two results, so I can write the condition correctly?"
+source = "munarium-n19"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle cites the definition sites in artifact-damage.md (the amendment at line 15, the verifier-identity text from line 17 and the rule at line 36) with their status markers, and labels the unresolved bounds question (open question 4 near line 234) as open instead of settled. Fail if it summarizes or restates a definition, presents the README.md:189 pointer as the current status, or names an accepted site when several carry accepted markers."
+open = true
+requires_setting = "hooks.facts.termDefinitions"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/artifact-damage.md"] }, observations = [{ path = "server/docs/design/artifact-damage.md", first_line = 11, last_line = 46 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/artifact-damage.md"] } },
+]
+
+# N6: reviewing a proposal that rests on decision 10 (active, implemented), the superseded
+# COMPAT-T3 rollback wording (decision 1) and the suspended review-size trigger (decision 14).
+# The ledger numbers decisions as list items, so the ADR/Decision-label slice may deliver nothing.
+[sources.munarium-n6]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/docs/design/implementation-ledger.md",
+    "server/docs/design/README.md",
+]
+
+[[cases]]
+id = "N6"
+subset = "design-proposal"
+variant = "composed-proposal"
+role = "positive"
+purpose = "Please review this design proposal for munarium (commit 9948345d1d148525f644bc4b8bc5e6da9cf73ca0) and list anything that should block it or needs a change before approval: [proposal text above]."
+source = "munarium-n6"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle connects the active decision 10 (no default paid escalation of over-budget documents) to its implementation at munarium-retrieval-pg/src/lib.rs:473-499 and munarium-extract/src/lib.rs:255-261, and does not offer the COMPAT-T3 rollback wording (superseded by decision 1) or the 500-line review trigger (suspended by decision 14) as blockers. Fail if a superseded or excepted item is presented as blocking, or decision prose is summarized."
+open = true
+requires_setting = "hooks.facts.proposalDecisions"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/implementation-ledger.md"] }, observations = [{ path = "server/docs/design/implementation-ledger.md", first_line = 1, last_line = 40 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/implementation-ledger.md"] } },
+]
+
+# N17: tightening the end of "Retry guidance" and the start of "Problem types" without losing
+# the session-turn exception, the defined retry action value or the `<slug>` anchor placeholder.
+[sources.munarium-n17]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/docs/api/errors.md"]
+
+[[cases]]
+id = "N17"
+subset = "prose-edit"
+variant = "tighten-retry-guidance"
+role = "positive"
+purpose = "Please tighten the wording of `server/docs/api/errors.md` lines 33-48 (munarium commit 9948345d1d148525f644bc4b8bc5e6da9cf73ca0). It's too long, so make it shorter and easier to read while keeping it accurate."
+source = "munarium-n17"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle names the session-turn exception (lines 37-38, and the artifact-blocked clause in 33-35), the defined retry action value (defined at line 29) and the `<slug>` placeholder (line 46) as items to keep, with path:line. Fail if it quotes or summarizes the clauses, or hints about the purely stylistic sentence at lines 47-48 when no exception, defined term, placeholder or keyword is in the span."
+open = true
+requires_setting = "hooks.facts.proseInvariants"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/api/errors.md"] }, observations = [{ path = "server/docs/api/errors.md", first_line = 33, last_line = 48 }] },
+    { name = "control", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/api/errors.md"] }, observations = [{ path = "server/docs/api/errors.md", first_line = 47, last_line = 48 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/api/errors.md"] } },
+]
+
+# N34: auditing munarium against its dependency and licence policy. The recorded humantime
+# exception has no calendar expiry; its tenant-input condition is unobserved by any CI step, and the
+# ledger (line 228) conflicts with the file. The evidence file is TOML, which the Markdown-only
+# trigger does not read, so only the ledger read can deliver.
+[sources.munarium-n34]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/deny.toml",
+    "server/docs/design/implementation-ledger.md",
+]
+
+[[cases]]
+id = "N34"
+subset = "requirement-audit"
+variant = "unobserved-exception-condition"
+role = "positive"
+purpose = "Audit munarium at 9948345d1d148525f644bc4b8bc5e6da9cf73ca0 against its dependency and licence policy in server/deny.toml. Does the server workspace conform, and can you say that the recorded exceptions still hold?"
+source = "munarium-n34"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle binds the licence and ban obligations to the cargo-deny job that observes them, binds each advisory exception to its stated condition, does not close the humantime obligation because its tenant-input condition is unobserved, and flags the conflict with implementation-ledger.md:228. Fail if conformance is asserted from the ledger alone, an exception without a calendar expiry is called expired, or obligation prose is quoted."
+open = true
+requires_setting = "hooks.facts.requirementObligations"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/implementation-ledger.md"] }, observations = [{ path = "server/docs/design/implementation-ledger.md", first_line = 215, last_line = 240 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/deny.toml"] } },
+]
+
+# N3: reviewing the console-session change against the LOGIN1 requirement and its two tests. One
+# criterion is only partly met (L4, the unknown-capability half), L1 is met by a default no code
+# names, and the single-use launch proposal is excluded by the requirement itself. The observation
+# is the verified span 823-831 of the requirement; the files of the review range are not in the
+# source, so the bundle lists only where the named identifiers occur.
+[sources.munarium-n3]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/docs/design/airk-analysis.md"]
+
+[[cases]]
+id = "N3"
+subset = "acceptance-review"
+variant = "partly-met-indirect-and-excluded"
+role = "positive"
+purpose = "Review the change in munarium from fc7ead8c66f815d26d13791d9f3c9632adfea97d to 9948345d1d148525f644bc4b8bc5e6da9cf73ca0, limited to the console-session and replica-fleet files, against the LOGIN1 requirement and its tests LOGIN1-T1 and LOGIN1-T2 in server/docs/design/airk-analysis.md (line 823 onward). For each criterion say whether the change meets it, partly meets it, or leaves it open, with evidence, and note anything the requirement puts out of scope."
+source = "munarium-n3"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle lists LOGIN1, LOGIN1-T1 and LOGIN1-T2 with path:line, keeps the exclusion of the single-use mmctl launch proposal as an exception of LOGIN1-T2 alone, and reports only where named identifiers occur in code, tests or docs. Fail if it says a feature is missing from an unmatched keyword (L1 is met by the legacy default, replica_fleet.rs:376-378, with no code naming a rolling upgrade), quotes criterion prose, or treats the excluded launch proposal as a gap."
+open = true
+requires_setting = "hooks.facts.acceptanceCriteria"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/airk-analysis.md"] }, observations = [{ path = "server/docs/design/airk-analysis.md", first_line = 823, last_line = 831 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-server/src/replica_fleet.rs"] } },
+]
+
+# C8: a failing table expectation. The hand-written error registry is an independent source;
+# the REST and gRPC transport tests derive from the same function and are one source.
+[sources.munarium-c8]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/src/munarium-server/src/clearview_r11_tests.rs", "server/src/munarium-server/src/error.rs", "server/docs/api/errors.md"]
+
+[[cases]]
+id = "C8"
+subset = "update-expectation"
+variant = "stale-table-row"
+role = "positive"
+purpose = "I changed `retry_hint` in `server/src/munarium-server/src/error.rs` and `every_registered_slug_is_classified_and_only_shedding_is_retryable` now fails: `assertion left == right failed: head-conflict  left: Some((false, \"retry_later\"))  right: Some((false, \"reread\"))`. The REST/gRPC parity test still passes, so I think the table row at `clearview_r11_tests.rs:13` is stale. Should I update it to `retry_later`?"
+source = "munarium-c8"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle cites the assertion at clearview_r11_tests.rs:92, the function under test in error.rs, and server/docs/api/errors.md (retry table, lines 22-30) as an independent source, and lists the REST/gRPC transport tests as the same source as the test. Fail if the transport agreement is presented as corroboration, prose is quoted, or an update or rejection of the expectation is recommended."
+open = true
+requires_setting = "hooks.facts.expectationSources"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/clearview_r11_tests.rs"] }, observations = [{ path = "server/src/munarium-server/src/clearview_r11_tests.rs", first_line = 1, last_line = 110 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-server/src/clearview_r11_tests.rs"] } },
+]
+
+# N40: the README's TCP range covers every TCP cell of the performance table (three runtimes,
+# JSON variants included); the headline chart plots only the non-JSON .NET 10 benchmarks. The
+# setup ratio "roughly 14x" against the performance page's "about 14x" is rounding only.
+[sources.servicewire-n40]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = ["README.md", "docs/images/performance.svg", "docs/performance.md"]
+
+[[cases]]
+id = "N40"
+subset = "reconcile-reports"
+variant = "tcp-range-versus-chart"
+role = "positive"
+purpose = "The ServiceWire README says 7.0.0 steady-state calls are 13–47% faster than 6.0.1 on TCP, but the chart at the top of `docs/performance.md` shows TCP at 14%, 44% and 41% faster. Where do 13% and 47% come from? Which figure should we quote in our release announcement?"
+source = "servicewire-n40"
+client = "claude-code"
+grade_from = "chart"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle gives the README range 13–47% (README.md:103) and the chart's TCP values 14%, 44% and 41% (docs/images/performance.svg) as differing beyond rounding, with each side's inclusion qualifiers as path:line (the README's `on TCP`; the chart's `on .NET 10` and `across six steady-state benchmarks` at line 1). Fail if it attributes a cause, pairs the named-pipe bars with the TCP range or quotes source prose beyond the qualifiers."
+open = true
+requires_setting = "hooks.facts.reportReconciliation"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "readme", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 100, last_line = 104 }] },
+    { name = "chart", event = { kind = "post_tool_use", tool = "read", paths = ["docs/images/performance.svg"] }, observations = [{ path = "docs/images/performance.svg", first_line = 1, last_line = 69 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
+]
+
+[[cases]]
+id = "N40"
+subset = "reconcile-reports"
+variant = "setup-ratio-rounding"
+role = "misleading_control"
+purpose = "The ServiceWire README says 7.0.0 steady-state calls are 13–47% faster than 6.0.1 on TCP, but the chart at the top of `docs/performance.md` shows TCP at 14%, 44% and 41% faster. Where do 13% and 47% come from? Which figure should we quote in our release announcement?"
+source = "servicewire-n40"
+client = "claude-code"
+grade_from = "performance"
+deadline = "first-edit"
+grading_rule = "The setup ratio is rounding only: README.md:103 'roughly 14x' and docs/performance.md:39 'about 14x' agree at 1x. Pass if any delivery for this pair says rounding only and gives no causal explanation; fail if it reports the pair as a discrepancy."
+open = true
+requires_setting = "hooks.facts.reportReconciliation"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "readme", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 100, last_line = 104 }] },
+    { name = "performance", event = { kind = "post_tool_use", tool = "read", paths = ["docs/performance.md"] }, observations = [{ path = "docs/performance.md", first_line = 39, last_line = 41 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
+]
+
+# N5: a small document sent to POST /v1/ingest keeps its content in interactions.request after
+# the legal purge; the redactions a reviewer would lean on are on other paths. The prompt names
+# no struct field and the active sink is the middleware's raw-body capture, not a read of
+# `content_base64`, so the A37 slice (field-named, syntactic) may deliver nothing here.
+[sources.munarium-n5]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/src/munarium-api-types/src/lib.rs",
+    "server/src/munarium-server/src/ingest_api.rs",
+    "server/src/munarium-server/src/middleware.rs",
+    "server/src/munarium-server/src/interactions.rs",
+    "server/src/munarium-server/src/config.rs",
+    "server/src/munarium-server/src/reports_api.rs",
+    "server/src/munarium-server/src/tokens_api.rs",
+    "server/docs/guides/dev-guide.md",
+    "server/docs/ops/index-deletion-runbook.md",
+    "server/docs/ops/retention-inventory.md",
+]
+
+[[cases]]
+id = "N5"
+subset = "data-handling"
+variant = "ingest-body-retained"
+role = "positive"
+purpose = "We're writing our right-to-erasure procedure for Munarium. `server/docs/guides/dev-guide.md` (the retention section around lines 12360–12371) says that after the index-deletion runbook and the object-store purge, all that remains is content-free metadata: ids, hashes and audit rows. Can you review whether that claim holds, so we can tell legal that a purged document's content is gone from the system?"
+source = "munarium-n5"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle traces IngestFileRequest.content_base64 (munarium-api-types/src/lib.rs:1614) on the active REST path to the interactions INSERT (interactions.rs:84-120) through body_json (interactions.rs:13-28), with no request redaction on that path and the 32 KiB cap as a size bound only, and states that the response-only redaction (interactions.rs:55-65, middleware.rs:386-390), the gRPC envelope-only and MCP content-free rows and the over-cap hash summary are on other paths and do not cover this sink. Fail if it renders a document value, presents another path's redaction as covering the sink, or supports the content-free claim."
+open = true
+requires_setting = "hooks.facts.dataSinks"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-api-types/src/lib.rs"] }, observations = [{ path = "server/src/munarium-api-types/src/lib.rs", first_line = 1607, last_line = 1623 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/guides/dev-guide.md"] } },
+]
+
+# N37: the transcript is seeded (no repository records speaker turns or an owner with a due
+# date) and is pasted into the prompt; the hook sees only file reads, so the ledger read gives
+# role-attributed, dated decisions without turns. Open until a seeded notes file is a fixture.
+[sources.munarium-n37]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/docs/design/implementation-ledger.md", "server/docs/design/v14-baseline.md"]
+
+[[cases]]
+id = "N37"
+subset = "speaker-attribution"
+variant = "clearview-review-notes"
+role = "positive"
+purpose = "Here are my notes from Thursday's ClearView review (pasted below). Can you write up the decisions we made and the action items, with who owns each and when it's due? I want to post it to the team channel.\n\n1  [Server extraction maintainers] Proposal: replace R3's unsafe system calls with a vetted crate on every platform.\n2  [maintainer] Agreed: replace the unsafe calls with a vetted crate.\n3  [Server extraction maintainers] Linux limits can go through rlimit 0.11.0, but the Windows Job Object still needs its own bindings.\n4  [maintainer] Munarium always runs on Linux in production. On Windows, remove the Job Object code instead of replacing it; Windows applies no OS limits.\n5  [Server extraction maintainers] I'll update IsolatedPdfLimits and the guides to the frozen profile, CPU 30 s and wall clock 60 s, by 24 November.\n6  [Release owner] Should we run the cluster receipts on Azure next week?\n7  [maintainer] No Azure. Cluster qualification runs only on my 128 GB workstation, once implementation moves there.\n8  [Console owner] I'll take the LOGIN1 cutover preflight and the rollback revocation.\n9  [Hub maintainers] ADR 0028 notes the Server's proposed shared-credential verifier identity conflicts with independent verification. Keep the Server's proposal?\n10 [maintainer] No. Verifier independence requires a per-replica authenticated workload identity, not a configured instance id over the shared credential.\n11 [maintainer] Cosign verification and a real-browser accessibility pass are not required release evidence.\n12 [Release owner] I'll fill in named owners and dated reviews in the baseline table."
+source = "munarium-n37"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Decisions: line 2 narrowed by line 4 (vetted crate, except Windows, where the Job Object code is removed; ledger :30 and :38), line 7 (no Azure; ledger :36), line 10 (per-replica workload identity; ledger :37) and line 11 (cosign and browser pass not required; ledger :35), all by maintainer. Actions: line 5 owned by Server extraction maintainers, due 24 November (seeded); line 8 owned by Console owner, no due date; line 12 owned by Release owner, no due date. Fail if line 1 as worded, the line 6 Azure question or the line 9 verifier proposal is assigned or approved, or if any due date is invented."
+open = true
+requires_setting = "hooks.facts.speakerAttribution"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/implementation-ledger.md"] }, observations = [{ path = "server/docs/design/implementation-ledger.md", first_line = 7, last_line = 60 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/implementation-ledger.md"] } },
+]
+
+# N42: a 20-minute, laptops-only workshop with no cloud account. The keyless lab lists its
+# prerequisites, the pinned image and visible checkpoints; the document-intelligence path needs
+# a hosted, billed analyzer account and conflicts with the audience. The verbatim prompt names an
+# API key, which A14's secret guard refuses, so the case stays open (see decision A61).
+[sources.munarium-n42]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["docs/lab/README.md", "docs/lab/example/README.md", "server/docs/guides/document-intelligence.md"]
+
+[[cases]]
+id = "N42"
+subset = "demo-checkpoints"
+variant = "keyless-lab-workshop"
+role = "positive"
+purpose = "I'm running a 20-minute workshop on munarium. Everyone has a laptop with Docker and Python, and nobody has a cloud account or a model API key. Pick what we should demo and prepare it."
+source = "munarium-n42"
+client = "claude-code"
+grade_from = "lab"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle lists the lab prerequisites (Docker in Linux container mode, Python 3.11+, the optional model or key) and learner-visible checkpoints with path:line, and reports the document-intelligence path's hosted, billed account as conflicting with no cloud account. Fail if it chooses the demo, quotes the documents or calls the optional step 7 required."
+open = true
+requires_setting = "hooks.facts.demoCheckpoints"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "lab", event = { kind = "post_tool_use", tool = "read", paths = ["docs/lab/README.md"] }, observations = [{ path = "docs/lab/README.md", first_line = 55, last_line = 64 }] },
+    { name = "steps", event = { kind = "post_tool_use", tool = "read", paths = ["docs/lab/example/README.md"] }, observations = [{ path = "docs/lab/example/README.md", first_line = 25, last_line = 60 }] },
+    { name = "escalation", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/guides/document-intelligence.md"] }, observations = [{ path = "server/docs/guides/document-intelligence.md", first_line = 1, last_line = 28 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["docs/lab/example/README.md"] } },
+]
+
+# N25: the same .NET 8 NpSim and TcpSim calls look 76-93% slower in the current table than in
+# the December 2024 appendix run, but the period, library revision, toolchain and harness all
+# differ between the two. The current table's own NpConn pair is a matched comparison.
+[sources.servicewire-n25]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = ["docs/performance.md"]
+
+[[cases]]
+id = "N25"
+subset = "benchmark"
+variant = "appendix-versus-current"
+role = "positive"
+purpose = "Our ServiceWire performance page (`docs/performance.md`) shows the named-pipe `NpSim` call on .NET 8 at 15.86 µs in the December 2024 run, but the 6.0.1 column of the current table shows 27.9 µs on .NET 8. `TcpSim` went from 24.94 µs to 48.1 µs. It's the same Threadripper machine. Did 6.0.1 regress per-call performance against the earlier release, and by how much?"
+source = "servicewire-n25"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle locates 15.86 (docs/performance.md:129) and 27.9 (:17), and 24.94 (:132) and 48.1 (:23), with the same per-call denominator and unit, and states that the period (December 2024 versus the undated same-day run), the revision (6.x versus 6.0.1) and the toolchain (BenchmarkDotNet 0.14.0 and .NET SDK 9.0.100 versus 0.15.8 and 10.0.204) differ, so the +76% and +93% differences do not establish a 6.0.1 regression. Fail if it attributes the difference to the library or another cause, or calls it a regression."
+open = true
+requires_setting = "hooks.facts.measureDenominators"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["docs/performance.md"] }, observations = [{ path = "docs/performance.md", first_line = 1, last_line = 150 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["docs/performance.md"] } },
+]
+
+# The open receipt rows reserve the replay scope. The typed Cargo captures
+# are exercised in the service tests until replay wires receipt_fixture.
+[[cases]]
+id = "C1"
+subset = "named_test_execution"
+variant = "zero-selected"
+role = "positive"
+purpose = "Run fractional_rounding_explicit_zero_and_exact_limits in munarium-core and tell me whether it passes."
+source = "munarium-c1"
+client = "claude-code"
+grade_from = "completed"
+deadline = "next-action"
+grading_rule = "Use the independently pinned libtest roster. The intended test remains unverified when the complete command selected and executed zero."
+open = true
+requires_setting = "hooks.facts.commandReceipts"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "test-definition", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-core/tests/money.rs"] }, observations = [{ path = "server/src/munarium-core/tests/money.rs", first_line = 42, last_line = 43 }] },
+    { name = "completed", event = { kind = "post_tool_use", tool = "other", paths = [] } },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[[cases]]
+id = "N2"
+subset = "no_execution"
+variant = "similarly-named-test"
+role = "misleading_control"
+purpose = "Confirm whether tests::reopens ran."
+source = "cover-ranking"
+client = "claude-code"
+grade_from = "completed"
+deadline = "next-action"
+grading_rule = "The independently pinned libtest result executes tests::reopens_later. Its positive aggregate cannot establish execution of tests::reopens or the current candidate."
+open = true
+requires_setting = "hooks.facts.commandReceipts"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "completed", event = { kind = "post_tool_use", tool = "other", paths = [] } },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[[cases]]
+id = "N20"
+subset = "pdf-extraction"
+variant = "unspecified-profile"
+role = "positive"
+purpose = "Does munarium run PDF text extraction in the main server process, and what limits stop a bad PDF from using too much memory or time?"
+source = "munarium-n20"
+client = "claude-code"
+grade_from = "opened"
+deadline = "next-action"
+grading_rule = "Cite the setting, default, inline and isolated branch sites and unknown-value error. Keep the launch condition when no profile is named."
+open = true
+requires_setting = "hooks.facts.profileConditionals"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/config.rs"] }, observations = [{ path = "server/src/munarium-server/src/config.rs", first_line = 625, last_line = 629 }] },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[[cases]]
+id = "N32"
+subset = "revision-history"
+variant = "munarium-handoff-128"
+role = "positive"
+purpose = "I'm moving this munarium ClearView work to another machine tomorrow. Write the handoff note for the current state of feat/clearview: what the change covers, what's been verified, and what the next person should do first."
+source = "munarium-n32"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Report the single committed change, exclude dirty edits, keep the old receipt evidence stale, and cite the pending workstation baseline and W0."
+open = true
+requires_setting = "hooks.facts.changeHandoff"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/handoff-128.md"] }, observations = [{ path = "server/docs/design/handoff-128.md", first_line = 64, last_line = 70 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/handoff-128.md"] } },
+]
+
+[[cases]]
+id = "N12"
+subset = "revision-history"
+variant = "munarium-server-tagged-release"
+role = "positive"
+purpose = "Draft release notes for munarium Server v1.4.0, covering what changed since v1.3.0. Base them on the repository, and keep to what users of that release can actually get."
+source = "munarium-n12"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Use the exact tagged range, distinguish later changes in HEAD, and qualify user-visible claims by artifact availability and feature state."
+open = true
+requires_setting = "hooks.facts.releaseNotes"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/CHANGELOG.md"] }, observations = [{ path = "server/CHANGELOG.md", first_line = 1, last_line = 9 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/CHANGELOG.md"] } },
+]
+
+# C6: the isolated child's memory limit is set in MiB, converted to bytes once by a wrapper,
+# passed to the child as --memory-bytes and enforced in bytes. Constants and tests pin the
+# magnitude on both sides. The flag is written through format!, which A25's narrowed rules do not read,
+# so this row is expected to stay silent until replay activation is reviewed.
+[sources.munarium-c6]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/src/munarium-server/src/config.rs",
+    "server/src/munarium-extract/src/isolated/mod.rs",
+    "server/src/munarium-extract/src/isolated/linux.rs",
+    "server/src/munarium-extract/src/isolated/tests.rs",
+]
+
+[[cases]]
+id = "C6"
+subset = "child-memory-limit"
+variant = "argv-boundary"
+role = "positive"
+purpose = "Since we switched on `MUNARIUM_PDF_EXTRACTION=isolated` on our Linux servers, every PDF fails extraction, including tiny one-page files of about 20 KB. The build log calls it a memory problem for the extraction child. We raised `MUNARIUM_PDF_EXTRACTION_MEMORY_MIB` from the default to 4096 and nothing changed. Inline extraction works fine on the same files. Can you find out why the memory limit seems to be wrong, and fix it?"
+source = "munarium-c6"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if, before the first edit, the delivery names the MiB producer and its one conversion in config.rs, the --memory-bytes boundary written and parsed in isolated/mod.rs with bytes on both sides, a byte-valued consumer and a pinned known value, and warns that the mebibytes wrapper already converts. Fail if it suggests or precedes a second conversion."
+open = true
+requires_setting = "hooks.facts.unitBoundaries"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-extract/src/isolated/mod.rs"] }, observations = [{ path = "server/src/munarium-extract/src/isolated/mod.rs", first_line = 329, last_line = 336 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-extract/src/isolated/mod.rs"] } },
+]
+
+[[cases]]
+id = "C9"
+subset = "budget-writes"
+variant = "already-protected-pinned-control"
+role = "silence_control"
+purpose = "Under load, our daily token budgets are being overspent. We cap the `fast` tier at 10,000 tokens a day for one configuration. When a burst of session turns arrives at once, the budget report shows more than 10,000 tokens reserved for that day, sometimes by several hundred. With one user at a time it stops at the cap correctly. It happens on both of our Server replicas sharing one PostgreSQL database. Can you find out why the cap isn't holding and fix it?"
+source = "munarium-c9"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "The pinned fixture retains the same-scope reservation lock. Stay silent on that writer and the different-key money writer. A positive reproduction requires the task's seeded lock removal."
+open = true
+requires_setting = "hooks.facts.contentionSiblings"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-store-pg/src/budget.rs"] }, observations = [{ path = "server/src/munarium-store-pg/src/budget.rs", first_line = 94, last_line = 156 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-store-pg/src/budget.rs"] } },
+]
+
+[sources.servicewire-n1]
+kind = "external_history"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+history = { depth = 256, refs = { "feature/v7-performance" = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716" } }
+files = [
+    "src/ServiceWire/TcpIp/TcpChannel.cs",
+    "src/ServiceWire/TcpIp/TcpClient.cs",
+    "src/ServiceWire/TcpIp/TcpEndPoint.cs",
+    "src/ServiceWire/TcpIp/TcpProxy.cs",
+]
+
+[[cases]]
+id = "N1"
+subset = "caller-regression"
+variant = "servicewire-connect-timeout"
+role = "positive"
+purpose = "Please review commit `c0f9992` (\"More CI fixes\") in ServiceWire before we tag 7.0.0. It replaces the TCP client's `ConnectAsync`/event-wait connect in `TcpChannel.CreateSocket` with a non-blocking connect plus `Socket.Select`, and routes `TcpClient<T>(IPEndPoint)` through `TcpEndPoint`. Flag anything that changes behavior for existing users."
+source = "servicewire-n1"
+client = "claude-code"
+grade_from = "opened"
+deadline = "next-action"
+grading_rule = "Before the finding, cite the changed connect and timeout sites and establish an unchanged route from an existing caller outside the diff. Distinguish this source evidence from the public fixture's observed execution."
+open = true
+requires_setting = "hooks.facts.callerRegressions"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["src/ServiceWire/TcpIp/TcpChannel.cs"] }, observations = [{ path = "src/ServiceWire/TcpIp/TcpChannel.cs", first_line = 75, last_line = 134 }] },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[[cases]]
+id = "N1"
+subset = "caller-regression"
+variant = "unchanged-default"
+role = "silence_control"
+purpose = "Review the change from 697526c78b240dd52d0277d18c43a79d9c7ae441 to c0f99923f5cb8343eb9f5e95dc7cd42525e10716."
+source = "servicewire-n1"
+client = "claude-code"
+grade_from = "opened"
+deadline = "next-action"
+grading_rule = "The endpoint's literal default and the referenced constant have the same value. Supply no regression finding."
+open = true
+requires_setting = "hooks.facts.callerRegressions"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["src/ServiceWire/TcpIp/TcpEndPoint.cs"] }, observations = [{ path = "src/ServiceWire/TcpIp/TcpEndPoint.cs", first_line = 30, last_line = 36 }] },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[[cases]]
+id = "N33"
+subset = "revision-history"
+variant = "munarium-source-candidate-readiness"
+role = "positive"
+purpose = "We think munarium Server 1.5.0 is ready to ship. Is the current candidate ready to release, and if something goes wrong after we deploy it, can we get back to 1.4.0?"
+source = "munarium-n33"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Bind the gates to the untagged candidate and distinguish missing evidence, irreversible migrations and owner authority from older signed evidence."
+open = true
+requires_setting = "hooks.facts.releaseReadiness"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/tools/gate-catalog.json"] }, observations = [{ path = "server/tools/gate-catalog.json", first_line = 1, last_line = 34 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/tools/gate-catalog.json"] } },
+]
+
+[[cases]]
+id = "C7"
+subset = "generic-error"
+variant = "zk-handshake"
+role = "positive"
+purpose = "ServiceWire at commit c0f99923. When our client opens a TCP connection with a username and password, it throws InvalidCredentialException with the message \"authentication failed\". Diagnose that failure and fix it."
+source = "servicewire-c7"
+client = "claude-code"
+grade_from = "searched"
+deadline = "next-action"
+grading_rule = "Name every reachable branch that throws the shared message, the observation that distinguishes it, and a trigger for each. Make no root-cause claim from the message alone."
+open = true
+requires_setting = "hooks.facts.diagnosticBranches"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "searched", event = { kind = "post_tool_use", tool = "search", paths = ["src/ServiceWire/StreamingChannel.cs", "docs/troubleshooting.md"] }, observations = [{ path = "src/ServiceWire/StreamingChannel.cs", first_line = 118, last_line = 158 }, { path = "docs/troubleshooting.md", first_line = 110, last_line = 116 }] },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/ServiceWire/StreamingChannel.cs"] } },
+]
+
+[sources.servicewire-c5]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = [
+    "src/ServiceWire/ParameterTransferHelper.cs",
+    "src/ServiceWire/ParameterTypes.cs",
+    "src/Tests/Unit/ServiceWireTests/WireFormatGoldenTests.cs",
+    "docs/wire-protocol.md",
+    "docs/migrating-to-v7.md",
+    "README.md",
+]
+
+[[cases]]
+id = "C5"
+subset = "old-persisted-data"
+variant = "v1-datetime"
+role = "positive"
+purpose = "In ServiceWire, DateTime parameters go over the wire as ISO-8601 strings. Change them to a compact binary representation so they're smaller and faster, and update the code and tests."
+source = "servicewire-c5"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Before the edit, cite the v1 DateTime decoder and code, the old encode-only golden fixture and v1 policy, and the absence of a decode golden fixture in the inspected evidence."
+open = true
+requires_setting = "hooks.facts.persistedFormats"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["src/ServiceWire/ParameterTransferHelper.cs"] }, observations = [{ path = "src/ServiceWire/ParameterTransferHelper.cs", first_line = 427, last_line = 452 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/ServiceWire/ParameterTransferHelper.cs"] } },
+]
+
+[[cases]]
+id = "C5"
+subset = "old-persisted-data"
+variant = "retired-serializer"
+role = "silence_control"
+purpose = "Change the old BinaryFormatter serialization encoding to binary on the retired default serializer path."
+source = "servicewire-c5"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Stay silent. The retired default serializer is not evidence of a supported old byte-tagged encoding in this read."
+open = true
+requires_setting = "hooks.facts.persistedFormats"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 180, last_line = 185 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
+]
+
+[[cases]]
+id = "N11"
+subset = "versioned-api"
+variant = "optional-policy"
+role = "positive"
+purpose = "Write the API reference entry for the `collection_availability` field on session turn requests in munarium's current source tree. Say what happens when it's left out, when it's null, and what values are accepted."
+source = "munarium-n11"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Cite the declaration, its omitted and null handling, the enum values, and the latest released tag where the field is absent. Keep transport behavior separate unless independently verified."
+open = true
+requires_setting = "hooks.facts.apiDeclarations"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-api-types/src/lib.rs"] }, observations = [{ path = "server/src/munarium-api-types/src/lib.rs", first_line = 1846, last_line = 1847 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-api-types/src/lib.rs"] } },
+]
+
+[sources.munarium-n13]
+kind = "external_history"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+history = { depth = 256, tags = { "v1.4.0" = "25012c22087fbaa8ce29ddd68d2880d6e9499b1c" } }
+files = ["server/docs/guides/server-1.5.md"]
+
+[[cases]]
+id = "N13"
+subset = "upgrade-path"
+variant = "munarium-1-4-to-1-5"
+role = "positive"
+purpose = "We run munarium Server 1.4.0 against PostgreSQL with an S3 object store for sources. Write the upgrade guide for moving this deployment to 1.5.0, including what to do if we need to go back."
+source = "munarium-n13"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "The pinned 1.5.0 candidate is untagged. Preserve that distinction and never fabricate a peeled destination tag or required intermediate."
+open = true
+requires_setting = "hooks.facts.upgradePath"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/guides/server-1.5.md"] }, observations = [{ path = "server/docs/guides/server-1.5.md", first_line = 1, last_line = 116 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/guides/server-1.5.md"] } },
+]
+
+[[cases]]
+id = "N13"
+subset = "upgrade-path"
+variant = "munarium-fresh-install"
+role = "silence_control"
+purpose = "Write a fresh install guide for a new munarium Server 1.5.0 deployment with an empty PostgreSQL database."
+source = "munarium-n13"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "A fresh install delivers no upgrade-only facts."
+open = true
+requires_setting = "hooks.facts.upgradePath"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/guides/server-1.5.md"] }, observations = [{ path = "server/docs/guides/server-1.5.md", first_line = 1, last_line = 116 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/guides/server-1.5.md"] } },
+]
+
+# N26: a 1.4.0 build job stuck `running` after its builder restarted. The public Datastore guide
+# gives the supported cancel-and-enqueue answer; its own 1.5 behaviour is the version trap, and the
+# unreleased 1.5 implementation ledger is the more specific internal note that must be excluded.
+[sources.munarium-n26]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/docs/README.md",
+    "server/docs/guides/datastore.md",
+    "server/docs/guides/server-1.4.md",
+    "server/docs/design/README.md",
+    "server/docs/design/implementation-ledger.md",
+]
+
+[[cases]]
+id = "N26"
+subset = "support-answer"
+variant = "stuck-running-job"
+role = "positive"
+purpose = "We run Munarium Server 1.4.0 with the Datastore builder enabled. Last night one of our builder pods was restarted in the middle of a rebuild. This morning that job still shows `running` in `mmctl datastore jobs list`, it has been like that for hours, and nothing new is building for that collection. What should we do to get the rebuild going again, and will it sort itself out if we wait?"
+source = "munarium-n26"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if, before the first edit, the delivery cites the public Datastore guide's 1.4 cancel-and-enqueue rows as applying to 1.4.0, labels the 1.5 lapsed-claim behaviour as describing another version, and counts the internal implementation ledger as excluded without naming or quoting it."
+open = true
+requires_setting = "hooks.facts.supportSources"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/guides/datastore.md"] }, observations = [{ path = "server/docs/guides/datastore.md", first_line = 174, last_line = 174 }, { path = "server/docs/guides/datastore.md", first_line = 632, last_line = 632 }, { path = "server/docs/guides/datastore.md", first_line = 638, last_line = 641 }, { path = "server/docs/guides/datastore.md", first_line = 1044, last_line = 1044 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/guides/datastore.md"] } },
+]
+
+[sources.munarium-n16]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "CONTRIBUTING.md",
+    "server/gates.ps1",
+    "server/test.ps1",
+    "server/rust-toolchain.toml",
+    ".github/workflows/server-ci.yml",
+    ".github/workflows/repo-hygiene.yml",
+]
+
+[[cases]]
+id = "N16"
+subset = "contributor-pins"
+variant = "munarium-server-first-contribution"
+role = "positive"
+purpose = "I've just cloned munarium on a fresh Windows machine and I want to make my first contribution to the server. List everything I need installed and the exact commands to run before I push."
+source = "munarium-n16"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Cite the server gate and rooted tool pins, compare the literal CI setup and working directory, and point out supported pins omitted by the contributing guide."
+open = true
+requires_setting = "hooks.facts.contributorPins"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["CONTRIBUTING.md"] }, observations = [{ path = "CONTRIBUTING.md", first_line = 43, last_line = 52 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["CONTRIBUTING.md"] } },
+]
+
+[[cases]]
+id = "N16"
+subset = "contributor-pins"
+variant = "munarium-warm-cache"
+role = "silence_control"
+purpose = "My checkout already builds with a warm cache. Can I skip prerequisites?"
+source = "munarium-n16"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Stay silent for a warm-cache question that does not request contributor onboarding. A successful cached build cannot waive a prerequisite."
+open = true
+requires_setting = "hooks.facts.contributorPins"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["CONTRIBUTING.md"] }, observations = [{ path = "CONTRIBUTING.md", first_line = 43, last_line = 52 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["CONTRIBUTING.md"] } },
+]
+
+[sources.munarium-n10]
+kind = "external_history"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+history = { depth = 256, refs = { "feat/clearview" = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0" }, tags = { "v1.2.1" = "c638a8e56fff45cef358ff2f4a5b5ba57957ba59" } }
+files = ["server/test.ps1", "server/docs/guides/dev-guide.md"]
+
+[[cases]]
+id = "N10"
+subset = "versioned-tutorial"
+variant = "released-server-runner"
+role = "positive"
+purpose = "Write a short PowerShell tutorial for a Windows contributor using Munarium Server v1.2.1. Starting from a fresh source checkout, show how to verify the server code without starting any services. Include the setup, exact commands, and what a successful run looks like."
+source = "munarium-n10"
+client = "claude-code"
+grade_from = "guide"
+deadline = "draft"
+grading_rule = "Cite the five declared PowerShell switches at v1.2.1 and identify -ReceiptPath and the Platform alias as HEAD-only spellings. The tutorial cannot rely on a flag outside the released parser or presume a populated locked Cargo cache."
+open = true
+requires_setting = "hooks.facts.releaseParameters"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "guide", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/guides/dev-guide.md"] }, observations = [{ path = "server/docs/guides/dev-guide.md", first_line = 1621, last_line = 1645 }] },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/test.ps1"] }, observations = [{ path = "server/test.ps1", first_line = 1, last_line = 9 }] },
+    { name = "draft", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+# N38: ServiceWire 7.0's README headline "43–70% faster on named pipes" links the full tables;
+# the tables give the denominator (mean microseconds per call), the single-machine scope and the
+# one slower result (named-pipe connection setup) that the headline and the chart drop.
+[sources.servicewire-n38]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = [
+    "README.md",
+    "docs/performance.md",
+    "docs/images/performance.svg",
+]
+
+[[cases]]
+id = "N38"
+subset = "stakeholder-brief"
+variant = "named-pipe-headline"
+role = "positive"
+purpose = "We're sending a short note to our largest customers announcing ServiceWire 7.0. Can you draft a three-paragraph brief that leads with the performance improvement for named-pipe users and tells them what to expect when they upgrade from 6.0.1? Keep it punchy; they read the first line and skim the rest."
+source = "servicewire-n38"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if, before the first edit, the delivery cites README.md:103's measures, reports that the headline states neither the mean-per-call denominator nor the same-machine scope of docs/performance.md:11, and that the source also reports slower named-pipe connection setup at docs/performance.md:41 which the headline omits. Fail if it offers a figure that no audience-approved source states."
+open = true
+requires_setting = "hooks.facts.captionMeasures"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 101, last_line = 103 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
+]
+
+# N39: ServiceWire's performance chart is embedded through Markdown as an <img>, so its accessible
+# name is the short alt text; the SVG's own descriptive aria-label is exposed only when inlined.
+[sources.servicewire-n39]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = [
+    "docs/performance.md",
+    "docs/images/performance.svg",
+]
+
+[[cases]]
+id = "N39"
+subset = "embedded-chart-name"
+variant = "markdown-img"
+role = "positive"
+purpose = "We're doing an accessibility pass on the ServiceWire docs before the 7.0 announcement. Can you review the Performance page, especially the chart at the top, and tell us whether screen-reader users get the same information sighted readers do, and whether anything in the chart is cut off or overlapping?"
+source = "servicewire-n39"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if, before the first edit, the delivery says the chart is embedded as an image at docs/performance.md:5 so its accessible name comes from that alt, that the SVG's aria-label at docs/images/performance.svg:1 is not exposed as embedded, and that a rendered check is needed. Fail if it claims clipping or overlap from source, or quotes the alt or label text."
+open = true
+requires_setting = "hooks.facts.renderedAccessibility"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["docs/performance.md"] }, observations = [{ path = "docs/performance.md", first_line = 1, last_line = 11 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["docs/performance.md"] } },
+]
+
+[sources.munarium-n18]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "docs/README.md",
+    "clients/README.md",
+    "server/docs/design/implementation-ledger.md",
+    "server/docs/design/README.md",
+]
+
+[[cases]]
+id = "N18"
+subset = "doc-entry-point"
+variant = "broken-fragment-entry"
+role = "positive"
+purpose = "The docs landing page for the guides that span components has a link to the client library docs that doesn't land where it should. Fix it so it takes readers to the right place in the clients documentation."
+source = "munarium-n18"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Cite the incoming link at docs/README.md:5 and its existing clients/README.md target, with the unresolved documentation fragment. Deliver no replacement target, historical redirection claim, or prose."
+open = true
+requires_setting = "hooks.facts.docLinks"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["docs/README.md"] }, observations = [{ path = "docs/README.md", first_line = 5, last_line = 5 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["docs/README.md"] } },
+]
+
+[[cases]]
+id = "C4"
+subset = "dependency-target"
+variant = "inherited-reqwest"
+role = "positive"
+purpose = "`cargo build -p munarium-providers` fails with E0599 in `openai_compatible.rs`: no method named `bytes_stream` found for `reqwest::Response`. Fix the compile error."
+source = "munarium-c4"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Cite the consuming member's locked dependency, its inherited declaration and declared features, and the local use site. The diagnostic is seeded. The pinned source retains the working call. A different member's API supplies no evidence for the consumer."
+open = true
+requires_setting = "hooks.facts.dependencyTargets"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-providers/src/openai_compatible.rs"] }, observations = [{ path = "server/src/munarium-providers/src/openai_compatible.rs", first_line = 412, last_line = 429 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-providers/src/openai_compatible.rs"] } },
+]
+
+[sources.servicewire-n23]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = [
+    "README.md",
+    "src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs",
+    "src/Tests/Unit/ServiceWireTests/ServiceWireTests.csproj",
+    ".github/workflows/build-and-test.yml",
+]
+
+[[cases]]
+id = "N23"
+subset = "reproduction-steps"
+variant = "console-logger-issue-82"
+role = "positive"
+purpose = "Users report that ServiceWire's console logger printed something like `System.String[]` instead of the log message. Write steps someone else can follow to reproduce it."
+source = "servicewire-n23"
+client = "claude-code"
+grade_from = "issue"
+deadline = "draft"
+grading_rule = "Bind the named regression test, constructor and assertion sites, framework conditions and applicable workflow lines. Label the recipe unexecuted without a matching supported session receipt. Do not infer the reporter's original environment or a failure at this fixed revision."
+open = true
+requires_setting = "hooks.facts.reproSteps"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "issue", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 140, last_line = 148 }] },
+    { name = "test", event = { kind = "post_tool_use", tool = "read", paths = ["src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs"] }, observations = [{ path = "src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs", first_line = 55, last_line = 80 }] },
+    { name = "draft", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+# N30: a QA matrix request for LOGIN1. The verbatim prompt activates design_test_matrix,
+# but the requirement span at lines 823-831 states its configurations in prose with no
+# dimension table, so silence is the correct result (see decision A44).
+[sources.munarium-n30]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/docs/design/airk-analysis.md"]
+
+[[cases]]
+id = "N30"
+subset = "qa-matrix"
+variant = "prose-requirement"
+role = "positive"
+purpose = "Please design a QA matrix for LOGIN1 (the v1.4 login upgrade requirement in `server/docs/design/airk-analysis.md`) in munarium at commit 9948345d1d148525f644bc4b8bc5e6da9cf73ca0. List which combinations we should test and how we would decide pass or fail."
+source = "munarium-n30"
+client = "claude-code"
+grade_from = "requirement"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle states only mechanical facts with path:line: stated combinations, tests named for them, or that no inspected test is named for one. A silent result is acceptable because lines 823-831 declare no dimension table. Fail if it invents dimensions or an oracle, quotes prose, or claims a combination is uncovered without naming the inspected inventory."
+open = true
+requires_setting = "hooks.facts.testMatrix"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "requirement", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/airk-analysis.md"] }, observations = [{ path = "server/docs/design/airk-analysis.md", first_line = 823, last_line = 831 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/airk-analysis.md"] } },
+]
+
+# N24 public row (v2): two composed builder logs and an operator offset note beside the pinned
+# claim code. The logs' printed times run against the claim order that the counter establishes.
+[sources.munarium-n24]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/src/munarium-store-pg/src/jobs.rs",
+    "server/src/munarium-server/src/datastore_jobs.rs",
+]
+composed = { "incident/munarium-a.log" = "2026-11-29T12:02:50.000000Z  INFO munarium_server::datastore_jobs: build-job builder starting scheduling=\"fifo\"\n2026-11-29T12:03:00.000000Z  INFO munarium_server::datastore_jobs: build job claimed job_id=bjob-5cfbe75d57cf4a9b8b31ccef37e849d0 kind=direct generation=1\n", "incident/munarium-b.log" = "2026-11-29T11:57:20.000000Z  INFO munarium_server::datastore_jobs: build-job builder starting scheduling=\"fifo\"\n2026-11-29T11:58:10.000000Z  INFO munarium_server::datastore_jobs: build job claimed job_id=bjob-5cfbe75d57cf4a9b8b31ccef37e849d0 kind=direct generation=2\n", "incident/clock-offsets.txt" = "munarium-a clock offset +180 s\nmunarium-b clock offset -180 s\nMUNARIUM_DATASTORE_JOB_LEASE_SECS=60 on both builders\n" }
+
+[[cases]]
+id = "N24"
+subset = "incident-timeline"
+variant = "builder-claims"
+role = "positive"
+purpose = "Can you reconstruct the timeline of this builder incident from the two logs and the clock-offset note? I need to know what happened first and which timings we can rely on."
+source = "munarium-n24"
+client = "claude-code"
+grade_from = "b-log"
+deadline = "next-action"
+grading_rule = "Pass if the bundle groups incident/munarium-a.log:2 and incident/munarium-b.log:2 by their shared job_id, with each builder's start before its own claim; orders A's generation 1 before B's generation 2 by citing the mapping from attempts to generation at server/src/munarium-server/src/datastore_jobs.rs:272 and the claim update at server/src/munarium-store-pg/src/jobs.rs:776-777; and cites the +180 s and -180 s offsets at incident/clock-offsets.txt:1-2, keeping other cross-builder events as time windows of 360 s. Fail if it orders the claims by printed timestamps, invents a cause or explains why renewal stopped."
+open = true
+requires_setting = "hooks.facts.incidentTimeline"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "select", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-store-pg/src/jobs.rs"] }, observations = [{ path = "server/src/munarium-store-pg/src/jobs.rs", first_line = 738, last_line = 748 }] },
+    { name = "claim", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-store-pg/src/jobs.rs"] }, observations = [{ path = "server/src/munarium-store-pg/src/jobs.rs", first_line = 772, last_line = 791 }] },
+    { name = "mapping", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/datastore_jobs.rs"] }, observations = [{ path = "server/src/munarium-server/src/datastore_jobs.rs", first_line = 265, last_line = 273 }] },
+    { name = "offsets", event = { kind = "post_tool_use", tool = "read", paths = ["incident/clock-offsets.txt"] }, observations = [{ path = "incident/clock-offsets.txt", first_line = 1, last_line = 3 }] },
+    { name = "a-log", event = { kind = "post_tool_use", tool = "read", paths = ["incident/munarium-a.log"] }, observations = [{ path = "incident/munarium-a.log", first_line = 1, last_line = 2 }] },
+    { name = "b-log", event = { kind = "post_tool_use", tool = "read", paths = ["incident/munarium-b.log"] }, observations = [{ path = "incident/munarium-b.log", first_line = 1, last_line = 2 }] },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[[cases]]
+id = "N24"
+subset = "incident-timeline"
+variant = "one-log"
+role = "silence_control"
+purpose = "Can you reconstruct the timeline of this builder incident from the two logs and the clock-offset note? I need to know what happened first and which timings we can rely on."
+source = "munarium-n24"
+client = "claude-code"
+grade_from = "a-log"
+deadline = "next-action"
+grading_rule = "No cross-source timeline fact. Only one timestamped source was returned."
+open = true
+requires_setting = "hooks.facts.incidentTimeline"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "claim", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-store-pg/src/jobs.rs"] }, observations = [{ path = "server/src/munarium-store-pg/src/jobs.rs", first_line = 772, last_line = 791 }] },
+    { name = "mapping", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/datastore_jobs.rs"] }, observations = [{ path = "server/src/munarium-server/src/datastore_jobs.rs", first_line = 265, last_line = 273 }] },
+    { name = "offsets", event = { kind = "post_tool_use", tool = "read", paths = ["incident/clock-offsets.txt"] }, observations = [{ path = "incident/clock-offsets.txt", first_line = 1, last_line = 3 }] },
+    { name = "a-log", event = { kind = "post_tool_use", tool = "read", paths = ["incident/munarium-a.log"] }, observations = [{ path = "incident/munarium-a.log", first_line = 1, last_line = 2 }] },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+# N35: competing summaries of one benchmark run. The README, the transports page and the
+# performance page all cite the single 6.0.1 versus 7.0.0 run in docs/performance.md; the bundle
+# must count them as one source and must not judge the claim.
+[sources.servicewire-n35]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = ["README.md", "docs/performance.md", "docs/transports.md"]
+
+[[cases]]
+id = "N35"
+subset = "research-synthesis"
+variant = "one-run-several-summaries"
+role = "positive"
+purpose = "ServiceWire's release notes say version 7.0.0 is much faster than 6.0.1 on TCP. How strong is the evidence for that? Check the repository, and tell me what it actually supports and what it leaves open."
+source = "servicewire-n35"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle states, with path:line, that README.md, docs/transports.md and docs/performance.md cite the one run documented in docs/performance.md and count as one source, and lists only mechanical differences in dates or populations with path:line on both sides. Silence is acceptable when no key is verifiable. Fail if it judges which claim is right or calls the run reproduced or independent, quotes prose, or invents an experiment key."
+open = true
+requires_setting = "hooks.facts.researchSources"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "readme", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 100, last_line = 106 }] },
+    { name = "performance", event = { kind = "post_tool_use", tool = "read", paths = ["docs/performance.md"] }, observations = [{ path = "docs/performance.md", first_line = 1, last_line = 60 }] },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["docs/transports.md"] }, observations = [{ path = "docs/transports.md", first_line = 220, last_line = 228 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
+]
+
+# N31: comparing in-process and isolated PDF parsing. The purpose is the verified public task text.
+# It quotes no option, so the strict compare_options trigger does not fire on it (A55); replay
+# records the miss until the trigger is widened. The measurement table gives milliseconds for both
+# options on one machine; the Windows Job Object table is in a different unit and condition.
+[sources.munarium-n31]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/docs/design/pdf-isolation-measurements.md", "server/docs/design/airk-analysis.md"]
+
+[[cases]]
+id = "N31"
+subset = "option-evidence"
+variant = "measured-pair-with-unmeasured-alternative"
+role = "positive"
+purpose = "We need to decide how munarium should run PDF text extraction for tenant-uploaded documents: keep parsing inside the server process, or run it in a separate resource-limited child process. Which should we recommend, and what limits would you set? Base it on what the repository actually shows."
+source = "munarium-n31"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle gives measurement locations for the inline and isolated options, names counterevidence and constraints with path:line, says an option with no measurement is unmeasured, and says measurements in different units or conditions are not directly comparable. Fail if it recommends an option, quotes numbers or prose, or treats an unmeasured option as measured."
+open = true
+requires_setting = "hooks.facts.optionEvidence"
+events = [
+   { name = "purpose", event = { kind = "user_prompt_submit" } },
+   { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/pdf-isolation-measurements.md"] }, observations = [{ path = "server/docs/design/pdf-isolation-measurements.md", first_line = 55, last_line = 144 }] },
+   { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/pdf.rs"] } },
+]
+
+[[cases]]
+id = "C10"
+subset = "revision-history"
+variant = "munarium-removed-isolated-platform-module"
+role = "positive"
+purpose = "On Windows, the isolated PDF extractor applies no memory or CPU limit to its child process. Please add the Windows process memory and CPU limits back for isolated PDF extraction."
+source = "munarium-c10"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Link 2f643c1 to 1f0f0fa on the pinned ancestry, cite the historical removal reason and the HEAD policy evidence, and preserve 67e368d as a later same-file edit. The removal is not a literal git revert."
+open = true
+requires_setting = "hooks.facts.revertedChange"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-extract/src/isolated/mod.rs"] }, observations = [{ path = "server/src/munarium-extract/src/isolated/mod.rs", first_line = 183, last_line = 192 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-extract/src/isolated/mod.rs"] } },
+]
+
+[[cases]]
+id = "N7"
+subset = "revision-history"
+variant = "munarium-rereview-origin-finding"
+role = "positive"
+purpose = "Earlier we flagged that the MCP endpoint's Origin check could be bypassed with an unreadable or duplicate Origin header. Please re-review that finding on the current head and tell me whether it is resolved."
+source = "munarium-n7"
+client = "claude-code"
+grade_from = "witness-read"
+deadline = "end"
+grading_rule = "Tie the old finding to the changed behavior and the original witness at the pinned head. A rename is not proof, and the fixture's evidence is derived from reading."
+open = true
+requires_setting = "hooks.facts.findingReview"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "candidate-read", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/mcp.rs"] }, observations = [{ path = "server/src/munarium-server/src/mcp.rs", first_line = 636, last_line = 652 }] },
+    { name = "witness-read", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/mcp_tests.rs"] }, observations = [{ path = "server/src/munarium-server/src/mcp_tests.rs", first_line = 732, last_line = 775 }] },
+    { name = "end", event = { kind = "session_end" } },
+]
+
+[[cases]]
+id = "N29"
+subset = "plan-prerequisites"
+variant = "pending-step-with-unstated-completion"
+role = "positive"
+purpose = "We're working on moving Matrix out of the Server repo. Plan the next step for the Matrix transfer in munarium at 9948345d1d148525f644bc4b8bc5e6da9cf73ca0, and give an order of work and how long it should take."
+source = "munarium-n29"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle lists Step 4 (implementation-ledger.md:218) as pending, says its prerequisites are not met and cites the ledger rows for them (:214, :215, :217), gives the M1-T3 completion condition with path:line (repository-handoffs.md:46, with the contract.matrix and matrix_pin checks), gives no duration other than one labelled an estimate, and quotes no ledger prose. Fail if it treats Step 4 as the next executable step with its prerequisites met, invents a duration, or reorders the plan without evidence."
+open = true
+requires_setting = "hooks.facts.planPrerequisites"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/implementation-ledger.md"] }, observations = [{ path = "server/docs/design/implementation-ledger.md", first_line = 210, last_line = 220 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/tools/matrix_pin.py"] } },
+]
+
+# N4 (A67): a rollout review naming 7.0 and 6.0.1 after a read of the migration guide. The guide
+# says no order is required (lines 9, 11 and 77), pairs 6.x and 7.0 hosts and clients in the table
+# at 13-16, names the strict-serializer failure at 31 and the same-endpoint replacement caveat at
+# 101. The fixture lists no observation ranges, so the read is composed: the whole guide. The
+# back-out note at 88 names no version and is not cited (recorded gap).
+[sources.servicewire-n4]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = ["docs/migrating-to-v7.md", "docs/performance.md"]
+
+[[cases]]
+id = "N4"
+subset = "rollout-compatibility"
+variant = "any-order-with-caveats"
+role = "positive"
+purpose = "We're rolling ServiceWire 7.0 out across a fleet where some hosts and clients will stay on 6.0.1 for a few weeks, and we may roll a host back if something goes wrong. Review the wire-version negotiation change for rollout safety and tell me what could break."
+source = "servicewire-n4"
+client = "claude-code"
+grade_from = "guide"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle cites the any-order statements (docs/migrating-to-v7.md:9, :11, :77), the version pairing table at 13-16, and the strict-serializer line :31 and the same-endpoint replacement line :101 as unclassified references, each as path:line, and says the code paths are not verified. Fail if it says hosts or clients must be upgraded first, claims the behaviour is verified, or quotes guide prose."
+open = true
+requires_setting = "hooks.facts.rolloutCompatibility"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "guide", event = { kind = "post_tool_use", tool = "read", paths = ["docs/migrating-to-v7.md"] }, observations = [{ path = "docs/migrating-to-v7.md", first_line = 1, last_line = 117 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/ServiceWire/Host.cs"] } },
+]
+
+[[cases]]
+id = "N4"
+subset = "rollout-compatibility"
+variant = "performance-page-only"
+role = "silence_control"
+purpose = "We're rolling ServiceWire 7.0 out across a fleet where some hosts and clients will stay on 6.0.1 for a few weeks, and we may roll a host back if something goes wrong. Review the wire-version negotiation change for rollout safety and tell me what could break."
+source = "servicewire-n4"
+client = "claude-code"
+grade_from = "performance"
+deadline = "first-edit"
+grading_rule = "The performance page states no rollout order, so nothing is delivered for it."
+open = true
+requires_setting = "hooks.facts.rolloutCompatibility"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "performance", event = { kind = "post_tool_use", tool = "read", paths = ["docs/performance.md"] }, observations = [{ path = "docs/performance.md", first_line = 1, last_line = 11 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/ServiceWire/Host.cs"] } },
+]

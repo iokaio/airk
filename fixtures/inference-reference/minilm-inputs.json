@@ -1,0 +1,1310 @@
+[
+  {
+    "id": "m001",
+    "kind": "code",
+    "text": ");\n        assert!(\n            unicode_units\n                .iter()",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1021-L1024"
+  },
+  {
+    "id": "m002",
+    "kind": "code",
+    "text": "\"Transient connection failures use capped exponential backoff and randomized delay so retrying clients do not synchronize their requests.\",\n                \"What prevents network retries from overwhelming the service at the same time?\",\n            ),\n            (",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1037-L1040"
+  },
+  {
+    "id": "m003",
+    "kind": "code",
+    "text": "= L2\n    where\n        Self: 'a;\n    type Neighbors<'a>",
+    "source": "crates/airk-retrieval/src/vector.rs#L577-L580"
+  },
+  {
+    "id": "m004",
+    "kind": "code",
+    "text": "vectors.push(vector);\n        }\n        graph.finish()?;\n        drop(graph);",
+    "source": "crates/airk-retrieval/src/vector.rs#L661-L664"
+  },
+  {
+    "id": "m005",
+    "kind": "code",
+    "text": "fn session_pool_is_bounded_by_workers_texts_and_memory() {\n        const MIB: usize = 1 << 20;\n        // Each session admits 192 MiB plus 8 MiB of worker state.\n        assert_eq!(session_count(16, 32, 16 * 200 * MIB), 16);",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L665-L668"
+  },
+  {
+    "id": "m006",
+    "kind": "code",
+    "text": "pub record_reads: u64,\n    pub requested_bytes: u64,\n}",
+    "source": "crates/airk-retrieval/src/vector.rs#L153-L156"
+  },
+  {
+    "id": "m007",
+    "kind": "code",
+    "text": "assert_eq!(\n            prepared.vectors,\n            vec![\n                Some(vec![1.0, 0.0]),",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L369-L372"
+  },
+  {
+    "id": "m008",
+    "kind": "code",
+    "text": "\"tail evidence fell outside top three candidate units\"\n            );\n            observations.push(serde_json::json!({\"target_tokens\":target_tokens,\"tail_queries\":cases.len(),\"tail_top1\":correct,\n                \"tail_ranks\":ranks,\"units\":units.len(),\"sibling_units\":sibling_units.len(),\"planning_us\":planning_us,",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1221-L1224"
+  },
+  {
+    "id": "m009",
+    "kind": "code",
+    "text": "\"intent catalog digest mismatch\"\n    );\n    ensure!(\n        ASSET[64..96] == Sha256::digest(&ASSET[HEADER..])[..],",
+    "source": "crates/airk-retrieval/src/intent.rs#L117-L120"
+  },
+  {
+    "id": "m010",
+    "kind": "code",
+    "text": "let mut slab_end = chunks[chunk_cursor].1.span.end.min(boundary.span.end);\n                let mut next = chunk_cursor + 1;\n                while slab_end < boundary.span.end\n                    && next < chunks.len()",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L493-L496"
+  },
+  {
+    "id": "m011",
+    "kind": "code",
+    "text": "assert_eq!((warm.truncated_inputs, warm.plan_compilations), (0, 0));\n                warm_us.push(warm.inference_us);\n            }\n            warm_us.sort_unstable();",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1181-L1184"
+  },
+  {
+    "id": "m012",
+    "kind": "code",
+    "text": "let stats = plan(&p, &model, VectorUnitOptions::default(), |_| {\n            let callback = std::time::Instant::now();\n            std::thread::sleep(std::time::Duration::from_millis(20));\n            visitor_elapsed += callback.elapsed();",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L977-L980"
+  },
+  {
+    "id": "m013",
+    "kind": "code",
+    "text": "{\n            if character.is_alphanumeric() || character == '_' {\n                word.get_or_insert(index);\n            } else if let Some(begin) = word.take()",
+    "source": "crates/airk-retrieval/src/lib.rs#L173-L176"
+  },
+  {
+    "id": "m014",
+    "kind": "code",
+    "text": "provider: &'a FileProvider,\n    query: &'a [f32],\n    reads: usize,\n}",
+    "source": "crates/airk-retrieval/src/vector.rs#L449-L452"
+  },
+  {
+    "id": "m015",
+    "kind": "code",
+    "text": "})\n    }\n}\nimpl<'a> glue::DefaultPostProcessor<'a, FileProvider, &'a [f32]> for Strategy {",
+    "source": "crates/airk-retrieval/src/vector.rs#L509-L512"
+  },
+  {
+    "id": "m016",
+    "kind": "code",
+    "text": "let mut sibling_units = Vec::new();\n            visit_vector_units_with_options(&siblings, &model, options, |unit| {\n                sibling_units.push(unit);\n                Ok(())",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1209-L1212"
+  },
+  {
+    "id": "m017",
+    "kind": "code",
+    "text": "(\n                original_words.iter().enumerate().any(|(index, word)| {\n                    index > 0\n                        && word.chars().count() > 1",
+    "source": "crates/airk-retrieval/src/intent.rs#L73-L76"
+  },
+  {
+    "id": "m018",
+    "kind": "code",
+    "text": "impl glue::SearchAccessor for Accessor<'_> {\n    async fn starting_points(&self) -> ANNResult<Vec<u32>> {\n        Ok(vec![0])\n    }",
+    "source": "crates/airk-retrieval/src/vector.rs#L465-L468"
+  },
+  {
+    "id": "m019",
+    "kind": "code",
+    "text": "context.push_str(&text[span.start..span.start + end]);\n    }\n    if context.is_empty() || context_budget == 0 {\n        return Ok(String::new());",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L305-L308"
+  },
+  {
+    "id": "m020",
+    "kind": "code",
+    "text": "fn validate() -> Result<()> {\n    ensure!(\n        ASSET.len() == HEADER + BUCKETS * 13 + 13 * 4 && &ASSET[..8] == b\"AIRKINT1\",\n        \"invalid intent asset length or magic\"",
+    "source": "crates/airk-retrieval/src/intent.rs#L105-L108"
+  },
+  {
+    "id": "m021",
+    "kind": "code",
+    "text": "manifest,\n            vocabulary,\n        })\n    }",
+    "source": "crates/airk-retrieval/src/vector.rs#L89-L92"
+  },
+  {
+    "id": "m022",
+    "kind": "code",
+    "text": "location: &'a DocumentLocation,\n    context: String,\n    body: String,\n    span: LocalSpan,",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L69-L72"
+  },
+  {
+    "id": "m023",
+    "kind": "code",
+    "text": "if !(matches!(model, EmbeddingModel::Onnx(_))\n        || matches!(model, EmbeddingModel::Remote(remote) if remote.is_onnx()))\n    {\n        let inferences = stats.inferences;",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L229-L232"
+  },
+  {
+    "id": "m024",
+    "kind": "code",
+    "text": "})?;\n            assert_coverage(&siblings, &sibling_units);\n            ensure!(\n                sibling_units.len() < functions.len(),",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1213-L1216"
+  },
+  {
+    "id": "m025",
+    "kind": "code",
+    "text": "let mut direct = EmbeddingCacheStats::default();\n        assert!(\n            model\n                .embed_cached(&blank_prefix, &descriptor, Some(&cache), false, &mut direct,)?",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L569-L572"
+  },
+  {
+    "id": "m026",
+    "kind": "code",
+    "text": "writable: bool,\n    reads: AtomicU64,\n    charge: crate::bounded::Charge,\n}",
+    "source": "crates/airk-retrieval/src/vector.rs#L329-L332"
+  },
+  {
+    "id": "m027",
+    "kind": "code",
+    "text": "let words: Vec<_> = lower\n        .split(|c: char| !c.is_alphanumeric() && c != '_')\n        .filter(|s| !s.is_empty())\n        .collect();",
+    "source": "crates/airk-retrieval/src/intent.rs#L33-L36"
+  },
+  {
+    "id": "m028",
+    "kind": "code",
+    "text": "handle\n                    .join()\n                    .map_err(|_| anyhow::anyhow!(\"embedding worker panicked\"))\n                    .and_then(|result| result)",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L193-L196"
+  },
+  {
+    "id": "m029",
+    "kind": "code",
+    "text": "Some(&cache),\n                false,\n                &mut warm,\n                4,",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L529-L532"
+  },
+  {
+    "id": "m030",
+    "kind": "code",
+    "text": "fn distance(&mut self, id: u32) -> ANNResult<f32> {\n        self.reads += 1;\n        if self.reads > MAX_VECTOR_READS {\n            return Err(ann(\"DiskANN query exceeded vector-read budget\"));",
+    "source": "crates/airk-retrieval/src/vector.rs#L457-L460"
+  },
+  {
+    "id": "m031",
+    "kind": "code",
+    "text": "assert_eq!(warm.hits, 6);\n        assert_eq!(\n            warm.inferences, 4,\n            \"empty outcomes are not persisted as vectors\"",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L537-L540"
+  },
+  {
+    "id": "m032",
+    "kind": "code",
+    "text": "start,\n                    end: start + 1,\n                },\n                original_spans: vec![ByteSpan {",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L957-L960"
+  },
+  {
+    "id": "m033",
+    "kind": "code",
+    "text": "}\n    pub fn len(&self) -> usize {\n        self.inner.provider().count.load(Ordering::Relaxed) as usize\n    }",
+    "source": "crates/airk-retrieval/src/vector.rs#L165-L168"
+  },
+  {
+    "id": "m034",
+    "kind": "code",
+    "text": "assert_eq!(span.start, cursor);\n                assert!(span.end > span.start && span.end <= chunk.span.end);\n                cursor = span.end;\n            }",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L709-L712"
+  },
+  {
+    "id": "m035",
+    "kind": "code",
+    "text": "\"unsupported DiskANN file specification\"\n        );\n        let provider = FileProvider {\n            file: Mutex::new(file),",
+    "source": "crates/airk-retrieval/src/vector.rs#L221-L224"
+  },
+  {
+    "id": "m036",
+    "kind": "code",
+    "text": "true,\n                &mut full,\n                4,\n                1 << 30",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L557-L560"
+  },
+  {
+    "id": "m037",
+    "kind": "code",
+    "text": "(text.contains('\"') || text.contains('\\''), \"quote\"),\n    ] {\n        if present {\n            features.insert(hash(flag));",
+    "source": "crates/airk-retrieval/src/intent.rs#L61-L64"
+  },
+  {
+    "id": "m038",
+    "kind": "code",
+    "text": "path::Path,\n    sync::{\n        Arc, Mutex,\n        atomic::{AtomicU32, AtomicU64, Ordering},",
+    "source": "crates/airk-retrieval/src/vector.rs#L17-L20"
+  },
+  {
+    "id": "m039",
+    "kind": "code",
+    "text": "),\n            (\n                original_words.iter().any(|word| {\n                    word.chars().skip(1).any(char::is_uppercase)",
+    "source": "crates/airk-retrieval/src/intent.rs#L81-L84"
+  },
+  {
+    "id": "m040",
+    "kind": "code",
+    "text": "pub(crate) fn elapsed_us(start: Instant) -> u64 {\n    start.elapsed().as_micros().min(u128::from(u64::MAX)) as u64\n}",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L57-L60"
+  },
+  {
+    "id": "m041",
+    "kind": "code",
+    "text": ".iter()\n                .all(|u| model.tokens(&u.input).unwrap().len() <= 16)\n        );\n        assert!(",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L797-L800"
+  },
+  {
+    "id": "m042",
+    "kind": "code",
+    "text": "ensure!((1..=1000).contains(&limit), \"vector limit must be 1..1000\");\n        validate_vector(query, self.inner.provider().dimensions)?;\n        let mut ranked = Vec::new();\n        for (read, id) in ids.into_iter().enumerate() {",
+    "source": "crates/airk-retrieval/src/vector.rs#L297-L300"
+  },
+  {
+    "id": "m043",
+    "kind": "code",
+    "text": "\"\",\n            \"  \",\n            \"Search for a parser definition.\",\n            \"Reset an account password.\",",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L481-L484"
+  },
+  {
+    "id": "m044",
+    "kind": "code",
+    "text": "impl provider::DataProvider for FileProvider {\n    type Context = provider::DefaultContext;\n    type InternalId = u32;",
+    "source": "crates/airk-retrieval/src/vector.rs#L413-L416"
+  },
+  {
+    "id": "m045",
+    "kind": "code",
+    "text": "ensure!(\n        stats.units <= MAX_VECTOR_UNITS_PER_ARTIFACT as u64,\n        \"vector unit count exceeds artifact budget\"\n    );",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L353-L356"
+  },
+  {
+    "id": "m046",
+    "kind": "code",
+    "text": "if let Some(start) = start {\n                offsets.push((start, text.len()));\n            }\n            Ok(PlanningTokens {",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L621-L624"
+  },
+  {
+    "id": "m047",
+    "kind": "code",
+    "text": "pooling: digest,\n            normalization: digest,\n            inference: digest,\n            dimensions: 2,",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L321-L324"
+  },
+  {
+    "id": "m048",
+    "kind": "code",
+    "text": "let query: Vec<f32> = vectors[offset * 7]\n                .iter()\n                .enumerate()\n                .map(|(i, v)| v + (i as f32 - 3.0) * 0.011)",
+    "source": "crates/airk-retrieval/src/vector.rs#L673-L676"
+  },
+  {
+    "id": "m049",
+    "kind": "code",
+    "text": "}\n        fn tokens(&self, text: &str) -> Result<PlanningTokens> {\n            ensure!(\n                text.len() <= MAX_VECTOR_UNIT_INPUT_BYTES,",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L601-L604"
+  },
+  {
+    "id": "m050",
+    "kind": "code",
+    "text": "\"reopen reads only the start record, not all graph/vectors\"\n        );\n        let mut recalled = 0;\n        for offset in 0..20 {",
+    "source": "crates/airk-retrieval/src/vector.rs#L669-L672"
+  },
+  {
+    "id": "m051",
+    "kind": "prose",
+    "text": "tradeoff; it does not establish identical rankings or general relevance parity.",
+    "source": "docs/product/indexing/semantic-index-optimization.md#L99"
+  },
+  {
+    "id": "m052",
+    "kind": "prose",
+    "text": "and prove that changed job state, counters or source hashes cannot compare equal.",
+    "source": "docs/product/interfaces/read-interface-parity.md#L353"
+  },
+  {
+    "id": "m053",
+    "kind": "prose",
+    "text": "The strongest direction is richer deterministic code facts over the existing Tree-sitter baseline, followed by an optional, revision-bound semantic import path. Keep installation simple: syntax, lexical retrieval and document facts should work with the bundled helper alone. Compiler/indexer/language-server dependencies should be enhancements with visible coverage and failure states.",
+    "source": "docs/product/indexing/code-indexing-options.md#L5"
+  },
+  {
+    "id": "m054",
+    "kind": "prose",
+    "text": "They repeat the original arguments within the original deadline and retain the",
+    "source": "docs/product/interfaces/read-interface-parity.md#L86"
+  },
+  {
+    "id": "m055",
+    "kind": "prose",
+    "text": "All four had 8/10 top-one hits and 10/10 top-ten hits. Unsigned INT8 versus the",
+    "source": "docs/product/indexing/semantic-index-optimization.md#L95"
+  },
+  {
+    "id": "m056",
+    "kind": "prose",
+    "text": "inside the MCP envelope's parsed `/content/*/text` and `/structuredContent`.",
+    "source": "docs/product/interfaces/read-interface-parity.md#L339"
+  },
+  {
+    "id": "m057",
+    "kind": "prose",
+    "text": "Absent arguments keep legacy defaults; explicit choices do not depend on retained",
+    "source": "docs/product/interfaces/read-interface-parity.md#L151"
+  },
+  {
+    "id": "m058",
+    "kind": "prose",
+    "text": "The native management exact resume-receipt read returns the complete accepted",
+    "source": "docs/product/interfaces/read-interface-parity.md#L106"
+  },
+  {
+    "id": "m059",
+    "kind": "prose",
+    "text": "explicit. This decoding performs no extra query, source read or indexing work.",
+    "source": "docs/product/interfaces/read-interface-parity.md#L266"
+  },
+  {
+    "id": "m060",
+    "kind": "prose",
+    "text": "by Workbench; its name does not imply an installed VS Code host was exercised.",
+    "source": "docs/product/interfaces/read-interface-parity.md#L53"
+  },
+  {
+    "id": "m061",
+    "kind": "prose",
+    "text": "acquires mutation authority. Missing/expired receipts remain explicit unknowns.",
+    "source": "docs/product/interfaces/read-interface-parity.md#L110"
+  },
+  {
+    "id": "m062",
+    "kind": "prose",
+    "text": "limitations remain historical replay evidence. Their explicitly named legacy",
+    "source": "docs/product/interfaces/read-interface-parity.md#L329"
+  },
+  {
+    "id": "m063",
+    "kind": "prose",
+    "text": "descriptors, not page-local indexes. Original minimal step results are retained",
+    "source": "docs/product/interfaces/read-interface-parity.md#L263"
+  },
+  {
+    "id": "m064",
+    "kind": "prose",
+    "text": "Combined context allocations declare their original context budget and remain",
+    "source": "docs/product/interfaces/read-interface-parity.md#L208"
+  },
+  {
+    "id": "m065",
+    "kind": "prose",
+    "text": "Interface packages are TypeScript: `packages/vscode` (extension), `packages/admin` (browser shell), `packages/ui` (shared components) and `packages/contracts-gen` (types generated from Rust schemas). Shared contracts have one Rust owner; TypeScript mirrors are generated, not handwritten. Source: AGENTS.md.",
+    "source": "docs/ai/how-it-works.md#L23"
+  },
+  {
+    "id": "m066",
+    "kind": "prose",
+    "text": "the upstream export names and matching hashes do not establish performance.",
+    "source": "docs/product/indexing/semantic-index-optimization.md#L35"
+  },
+  {
+    "id": "m067",
+    "kind": "prose",
+    "text": "one complete canonical handler observation through those adapters and the SDK",
+    "source": "docs/product/interfaces/read-interface-parity.md#L307"
+  },
+  {
+    "id": "m068",
+    "kind": "prose",
+    "text": "budgets and complete member-qualified results. [Combined-read contracts](combined-reads.md)",
+    "source": "docs/product/interfaces/read-interface-parity.md#L113"
+  },
+  {
+    "id": "m069",
+    "kind": "prose",
+    "text": "rankings changed; the evidence does not establish universal quality parity.",
+    "source": "docs/product/indexing/semantic-index-optimization.md#L18"
+  },
+  {
+    "id": "m070",
+    "kind": "prose",
+    "text": "Saved semantic opt-out preserves the original Default request and does not imply",
+    "source": "docs/product/interfaces/search-execution.md#L19"
+  },
+  {
+    "id": "m071",
+    "kind": "prose",
+    "text": "and applicability. Retain every applicable result field and supported input,",
+    "source": "docs/product/interfaces/read-interface-parity.md#L55"
+  },
+  {
+    "id": "m072",
+    "kind": "prose",
+    "text": "vector independent of other inputs and preserves exact embedding-cache behavior.",
+    "source": "docs/product/indexing/semantic-index-optimization.md#L39"
+  },
+  {
+    "id": "m073",
+    "kind": "prose",
+    "text": "aggregates rather than returning guessed counts. Input-catalog comparisons retain",
+    "source": "docs/product/interfaces/read-interface-parity.md#L123"
+  },
+  {
+    "id": "m074",
+    "kind": "prose",
+    "text": "Part of the [agent entry set](README.md). Labels: **[current]**, **[plan]**, **[historical]**, as defined there. The [architecture guide](../architecture/airk-architecture.md) maps the components to their owning contracts.",
+    "source": "docs/ai/how-it-works.md#L3"
+  },
+  {
+    "id": "m075",
+    "kind": "prose",
+    "text": "Terse MCP still compacts ordinary search replies. Workbench details and full",
+    "source": "docs/product/interfaces/search-execution.md#L30"
+  },
+  {
+    "id": "m076",
+    "kind": "prose",
+    "text": "Native CPU feature detection selects the model. Both weight files, the tokenizer,",
+    "source": "docs/product/indexing/semantic-index-optimization.md#L30"
+  },
+  {
+    "id": "m077",
+    "kind": "prose",
+    "text": "Single-index catalog-grant and in-memory Window/Admin backends expose their",
+    "source": "docs/product/interfaces/read-interface-parity.md#L302"
+  },
+  {
+    "id": "m078",
+    "kind": "prose",
+    "text": "An explicit, unsubmitted scoped-read retry may report a catalog metadata clock",
+    "source": "docs/product/interfaces/read-interface-parity.md#L82"
+  },
+  {
+    "id": "m079",
+    "kind": "prose",
+    "text": "typed embedding-helper availability failure when the saved PartialHybrid or",
+    "source": "docs/product/interfaces/search-execution.md#L15"
+  },
+  {
+    "id": "m080",
+    "kind": "prose",
+    "text": "Nineteen Rust crates, in three layers. Source: [crate owners](../architecture/airk-architecture.md#the-19-crate-owners) and the Cargo manifests; allowed edges are enforced by [`scripts/dev/boundary_check.py`](../../scripts/dev/boundary_check.py).",
+    "source": "docs/ai/how-it-works.md#L13"
+  },
+  {
+    "id": "m081",
+    "kind": "prose",
+    "text": "not proof of instruction dispatch or qualification on a particular CPU. See the",
+    "source": "docs/product/indexing/semantic-index-optimization.md#L75"
+  },
+  {
+    "id": "m082",
+    "kind": "prose",
+    "text": "Search replies retain an `execution` observation with `version: 1`, the original",
+    "source": "docs/product/interfaces/search-execution.md#L7"
+  },
+  {
+    "id": "m083",
+    "kind": "prose",
+    "text": "model or runnable FP32 comparison path in this branch. Current reproduction uses",
+    "source": "docs/product/indexing/semantic-index-optimization.md#L109"
+  },
+  {
+    "id": "m084",
+    "kind": "prose",
+    "text": "document fields, content/model hashes, publications, revisions, continuations,",
+    "source": "docs/product/interfaces/read-interface-parity.md#L324"
+  },
+  {
+    "id": "m085",
+    "kind": "prose",
+    "text": "protocol uses per-request metadata and retains the discriminator. Requesting that",
+    "source": "docs/product/interfaces/read-interface-parity.md#L76"
+  },
+  {
+    "id": "m086",
+    "kind": "prose",
+    "text": "exports. New input catalogs/tool-help schemas grow intentionally; ordinary default",
+    "source": "docs/product/interfaces/read-interface-parity.md#L155"
+  },
+  {
+    "id": "m087",
+    "kind": "prose",
+    "text": "the INT8 native checks and offline packaging procedure in [model provisioning](onnx-models.md).",
+    "source": "docs/product/indexing/semantic-index-optimization.md#L110"
+  },
+  {
+    "id": "m088",
+    "kind": "prose",
+    "text": "job, configuration and result, independently of current policy status. CLI and",
+    "source": "docs/product/interfaces/read-interface-parity.md#L107"
+  },
+  {
+    "id": "m089",
+    "kind": "prose",
+    "text": "as optional JSON objects. Encoded strings, arrays and booleans are rejected;",
+    "source": "docs/product/interfaces/read-interface-parity.md#L276"
+  },
+  {
+    "id": "m090",
+    "kind": "prose",
+    "text": "P9's [permanent exclusions](../indexing/source-policy.md) apply to canonical native handlers",
+    "source": "docs/product/interfaces/read-interface-parity.md#L96"
+  },
+  {
+    "id": "m091",
+    "kind": "prose",
+    "text": "checkpoints; their implemented interfaces remain in this branch. That build's",
+    "source": "docs/product/interfaces/read-interface-parity.md#L132"
+  },
+  {
+    "id": "m092",
+    "kind": "prose",
+    "text": "the two source timestamps. It compares every source identity, hash, outcome",
+    "source": "docs/product/interfaces/read-interface-parity.md#L200"
+  },
+  {
+    "id": "m093",
+    "kind": "prose",
+    "text": "Separate requests may report different remaining verification windows after",
+    "source": "docs/product/interfaces/read-interface-parity.md#L191"
+  },
+  {
+    "id": "m094",
+    "kind": "prose",
+    "text": "The 1.6.0 transition replaces prior semantic vectors and embedding caches and",
+    "source": "docs/product/indexing/semantic-index-optimization.md#L44"
+  },
+  {
+    "id": "m095",
+    "kind": "prose",
+    "text": "The decision uses the measurements below: on the tested non-VNNI Windows CPU,",
+    "source": "docs/product/indexing/semantic-index-optimization.md#L9"
+  },
+  {
+    "id": "m096",
+    "kind": "prose",
+    "text": "jobs. This matters because the ordinary settlement helper's final Diagnostics",
+    "source": "docs/product/interfaces/read-interface-parity.md#L357"
+  },
+  {
+    "id": "m097",
+    "kind": "prose",
+    "text": "unsigned INT8 delivered about **1.7 times the native FP32 throughput** at about",
+    "source": "docs/product/indexing/semantic-index-optimization.md#L10"
+  },
+  {
+    "id": "m098",
+    "kind": "prose",
+    "text": "as elapsed timing observations after validating `effective <= deadline <=` that",
+    "source": "docs/product/interfaces/read-interface-parity.md#L194"
+  },
+  {
+    "id": "m099",
+    "kind": "mixed",
+    "text": "What does this do?\n\ntrait PlannerModel {\n    fn context_tokens(&self) -> Option<usize>;\n    fn tokens(&self, text: &str) -> Result<PlanningTokens>;",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L49-L52"
+  },
+  {
+    "id": "m100",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\nbytes.extend_from_slice(&neighbor.to_le_bytes());\n        }\n        bytes.resize(self.record_size() - 32, 0);\n        let hash = Sha256::digest(&bytes);",
+    "source": "crates/airk-retrieval/src/vector.rs#L397-L400"
+  },
+  {
+    "id": "m101",
+    "kind": "mixed",
+    "text": "Explain this excerpt.\n\n\"invalid embedding dimensions or components\"\n    );\n    Ok(())\n}",
+    "source": "crates/airk-retrieval/src/vector.rs#L137-L140"
+  },
+  {
+    "id": "m102",
+    "kind": "mixed",
+    "text": "Which values does this use?\n\nanyhow::bail!(\"vector planning reduction budget exceeded\")\n}\n\nfn context_for(",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L265-L268"
+  },
+  {
+    "id": "m103",
+    "kind": "mixed",
+    "text": "What does this do?\n\nreturn items.iter().map(work).collect();\n    }\n    ensure!(workers > 0, \"embedding worker count must be positive\");\n    let workers = workers.min(items.len());",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L169-L172"
+  },
+  {
+    "id": "m104",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\n.iter()\n                                .any(|member| member.span.end > tail_starts[expected])\n                    })\n                    .unwrap()",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1201-L1204"
+  },
+  {
+    "id": "m105",
+    "kind": "mixed",
+    "text": "Explain this excerpt.\n\nend: text.len(),\n                    },\n                    region: None,\n                    group: 0,",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L657-L660"
+  },
+  {
+    "id": "m106",
+    "kind": "mixed",
+    "text": "Which values does this use?\n\n/// Select an original UTF-8 span around query terms under the result allowance.\npub fn focus_span(text: &str, query: &str, allowance: usize) -> airk_core::location::ByteSpan {\n    use airk_core::location::ByteSpan;",
+    "source": "crates/airk-retrieval/src/lib.rs#L121-L124"
+  },
+  {
+    "id": "m107",
+    "kind": "mixed",
+    "text": "What does this do?\n\nlet text = format!(\n            \"{heading}{signature}{}closing_tail_marker\\n}}\",\n            \"bodyword \".repeat(200)\n        );",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L757-L760"
+  },
+  {
+    "id": "m108",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\n{\n        for id in ids {\n            for neighbor in self.provider.read_record(id)?.1 {\n                if predicate.eval_mut(&neighbor) {",
+    "source": "crates/airk-retrieval/src/vector.rs#L481-L484"
+  },
+  {
+    "id": "m109",
+    "kind": "mixed",
+    "text": "Explain this excerpt.\n\n.boundaries\n            .push(p.semantic_projection.boundaries[0].clone());\n        assert!(collect(&p, &model, 128).is_err());\n        p.semantic_projection.boundaries = vec![",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L889-L892"
+  },
+  {
+    "id": "m110",
+    "kind": "mixed",
+    "text": "Which values does this use?\n\n}\n            assert_eq!(stats.truncated_inputs, 0);\n            let mut warm_us = Vec::new();\n            for _ in 0..3 {",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1161-L1164"
+  },
+  {
+    "id": "m111",
+    "kind": "mixed",
+    "text": "What does this do?\n\n})\n            .collect();\n        let queries: Vec<_> = cases\n            .iter()",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1089-L1092"
+  },
+  {
+    "id": "m112",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\nlet mut repeated = Vec::new();\n                let mut warm = crate::model::EmbeddingCacheStats::default();\n                for batch in units.chunks(crate::embedding_batch::MAX_BATCH_CHUNKS) {\n                    let texts: Vec<_> = batch.iter().map(|(_, unit)| unit.input.as_str()).collect();",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1165-L1168"
+  },
+  {
+    "id": "m113",
+    "kind": "mixed",
+    "text": "Explain this excerpt.\n\nparallel_map(&values, 4, |value| Ok(value * 2))?,\n            values.iter().map(|n| n * 2).collect::<Vec<_>>()\n        );\n        let completed = AtomicUsize::new(0);",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L697-L700"
+  },
+  {
+    "id": "m114",
+    "kind": "mixed",
+    "text": "Which values does this use?\n\n&& word.chars().next().is_some_and(char::is_uppercase)\n                        && word.chars().any(char::is_lowercase)\n                }),\n                \"shape:capitalized\",",
+    "source": "crates/airk-retrieval/src/intent.rs#L77-L80"
+  },
+  {
+    "id": "m115",
+    "kind": "mixed",
+    "text": "What does this do?\n\npub mod embedding_worker;\npub mod intent;\n#[cfg(test)]\nmod macho_identity;",
+    "source": "crates/airk-retrieval/src/lib.rs#L5-L8"
+  },
+  {
+    "id": "m116",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\nasync fn set_element(\n        &self,\n        _: &Self::Context,\n        id: &u32,",
+    "source": "crates/airk-retrieval/src/vector.rs#L433-L436"
+  },
+  {
+    "id": "m117",
+    "kind": "mixed",
+    "text": "Explain this excerpt.\n\nassert_eq!(session_count(16, 32, 16 * 200 * MIB - 1), 15);\n        assert_eq!(session_count(16, 3, 1 << 32), 3, \"never more than texts\");\n        assert_eq!(session_count(4, 32, 1 << 30), 4, \"never more than asked\");\n        assert_eq!(session_count(16, 32, 1 << 30), 5, \"1 GiB admits five\");",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L669-L672"
+  },
+  {
+    "id": "m118",
+    "kind": "mixed",
+    "text": "Which values does this use?\n\nrejected.inferences, 0,\n            \"corruption must fail before inference\"\n        );\n        eprintln!(",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L633-L636"
+  },
+  {
+    "id": "m119",
+    "kind": "mixed",
+    "text": "What does this do?\n\n);\n        assert_eq!(warm.actual_forwards, 0);\n        assert!(\n            warm.plan_cache_peak_bytes > 0,",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L541-L544"
+  },
+  {
+    "id": "m120",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\nfn checked_tokens(model: &impl PlannerModel, text: &str) -> Result<PlanningTokens> {\n    ensure!(\n        text.len() <= MAX_VECTOR_UNIT_INPUT_BYTES,\n        \"vector planning slice exceeds byte limit\"",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L173-L176"
+  },
+  {
+    "id": "m121",
+    "kind": "mixed",
+    "text": "Explain this excerpt.\n\n.zip(right)\n                .map(|(a, b)| f64::from(*a) * f64::from(*b))\n                .sum::<f64>()\n        };",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1101-L1104"
+  },
+  {
+    "id": "m122",
+    "kind": "mixed",
+    "text": "Which values does this use?\n\nfor (label, score) in scores.iter_mut().enumerate() {\n        let at = HEADER + BUCKETS * 13 + label * 4;\n        *score = i32::from_le_bytes(ASSET[at..at + 4].try_into().unwrap());\n        for index in &indices {",
+    "source": "crates/airk-retrieval/src/intent.rs#L141-L144"
+  },
+  {
+    "id": "m123",
+    "kind": "mixed",
+    "text": "What does this do?\n\n.collect();\n        validate_vector(&vector, self.dimensions).map_err(ann)?;\n        let degree = words\n            .next()",
+    "source": "crates/airk-retrieval/src/vector.rs#L365-L368"
+  },
+  {
+    "id": "m124",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\norder.sort_by_key(|i| (std::cmp::Reverse(scores[*i]), *i));\n    let top = order[0];\n    let margin = scores[top] - scores[order[1]];\n    let threshold = i32::from_le_bytes(ASSET[24..28].try_into().unwrap());",
+    "source": "crates/airk-retrieval/src/intent.rs#L149-L152"
+  },
+  {
+    "id": "m125",
+    "kind": "mixed",
+    "text": "Explain this excerpt.\n\n.min(model.context_tokens().unwrap_or(options.target_tokens));\n    let specials = checked_tokens(model, \"\")?.special_tokens;\n    ensure!(\n        specials < target,",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L425-L428"
+  },
+  {
+    "id": "m126",
+    "kind": "mixed",
+    "text": "Which values does this use?\n\nfn new(maximum: usize) -> Self {\n            Self {\n                calls: Cell::new(0),\n                largest_slice: Cell::new(0),",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L589-L592"
+  },
+  {
+    "id": "m127",
+    "kind": "mixed",
+    "text": "What does this do?\n\nchunks\n        .iter()\n        .filter(|(_, c)| c.span.start < span.end && c.span.end > span.start)\n        .map(|(index, c)| VectorMemberSpan {",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L317-L320"
+  },
+  {
+    "id": "m128",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\n)?,\n                expected,\n                \"regrouping must preserve the cached per-text INT8 vectors exactly\"\n            );",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L597-L600"
+  },
+  {
+    "id": "m129",
+    "kind": "mixed",
+    "text": "Explain this excerpt.\n\nfn memory_limited_workers(requested: usize, workspace: usize, budget: usize) -> usize {\n    // Includes a reserve for tokenizer/input/output state. One worker retains the\n    // already validated single-inference limit, even on a small machine.\n    requested",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L61-L64"
+  },
+  {
+    "id": "m130",
+    "kind": "mixed",
+    "text": "Which values does this use?\n\nlet degree = u32::from_le_bytes(header[12..16].try_into()?) as usize;\n        let count = u32::from_le_bytes(header[16..20].try_into()?);\n        ensure!(\n            (1..=MAX_DIMENSIONS).contains(&dimensions) && degree == DEGREE,",
+    "source": "crates/airk-retrieval/src/vector.rs#L217-L220"
+  },
+  {
+    "id": "m131",
+    "kind": "mixed",
+    "text": "What does this do?\n\n#[test]\n    fn diskann_reopens_with_recall_against_exact_oracle() -> Result<()> {\n        let directory = tempfile::tempdir()?;",
+    "source": "crates/airk-retrieval/src/vector.rs#L645-L648"
+  },
+  {
+    "id": "m132",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\nbytes.extend_from_slice(&hash);\n        let mut file = self.file.lock().map_err(ann)?;\n        let end = HEADER + (u64::from(id) + 1) * self.record_size() as u64;\n        (self.charge)(end.saturating_sub(file.metadata().map_err(ann)?.len())).map_err(ann)?;",
+    "source": "crates/airk-retrieval/src/vector.rs#L401-L404"
+  },
+  {
+    "id": "m133",
+    "kind": "mixed",
+    "text": "Explain this excerpt.\n\nconst MAGIC: &[u8; 8] = b\"AIRKANN1\";\n\n/// Authenticated mutable-storage foundation; normal indexing still uses `DiskIndex`.\npub mod mutable;",
+    "source": "crates/airk-retrieval/src/vector.rs#L29-L32"
+  },
+  {
+    "id": "m134",
+    "kind": "mixed",
+    "text": "Which values does this use?\n\n}\n            let planning_us = crate::embedding_batch::elapsed_us(started);\n            let mut vectors = Vec::new();\n            let mut stats = crate::model::EmbeddingCacheStats::default();",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1145-L1148"
+  },
+  {
+    "id": "m135",
+    "kind": "mixed",
+    "text": "What does this do?\n\n},\n                ) => a == b && ap == bp,\n                _ => false,\n            }",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L97-L100"
+  },
+  {
+    "id": "m136",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\nvalues.insert(entry.key, entry.clone());\n            Ok(())\n        }\n    }",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L309-L312"
+  },
+  {
+    "id": "m137",
+    "kind": "mixed",
+    "text": "Explain this excerpt.\n\npub struct LocalModel {\n    pub manifest: ModelManifest,\n    vocabulary: BTreeMap<String, Vec<f32>>,\n}",
+    "source": "crates/airk-retrieval/src/vector.rs#L45-L48"
+  },
+  {
+    "id": "m138",
+    "kind": "mixed",
+    "text": "Which values does this use?\n\nlet mut correct = 0;\n        for row in fixture.as_array().unwrap() {\n            let prediction = predict(row[\"text\"].as_str().unwrap())?;\n            if prediction.intent == row[\"intent\"] {",
+    "source": "crates/airk-retrieval/src/intent.rs#L213-L216"
+  },
+  {
+    "id": "m139",
+    "kind": "mixed",
+    "text": "What does this do?\n\nNone,\n                        false,\n                        &mut warm,\n                        4,",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L1173-L1176"
+  },
+  {
+    "id": "m140",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\n&& text.is_char_boundary(start)\n                && text.is_char_boundary(end),\n            \"invalid planning token offsets\"\n        );",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L189-L192"
+  },
+  {
+    "id": "m141",
+    "kind": "mixed",
+    "text": "Explain this excerpt.\n\nRegionLocation::Embedded { region_id: b, .. },\n                ) => a == b,\n                (\n                    RegionLocation::NotebookCell {",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L85-L88"
+  },
+  {
+    "id": "m142",
+    "kind": "mixed",
+    "text": "Which values does this use?\n\nlet vector: Vec<f32> = words\n            .by_ref()\n            .take(self.dimensions)\n            .map(f32::from_bits)",
+    "source": "crates/airk-retrieval/src/vector.rs#L361-L364"
+  },
+  {
+    "id": "m143",
+    "kind": "mixed",
+    "text": "What does this do?\n\npub fn create(path: &Path, dimensions: usize) -> Result<Self> {\n        Self::create_with_budget(path, dimensions, Arc::new(|_| Ok(())))\n    }",
+    "source": "crates/airk-retrieval/src/vector.rs#L173-L176"
+  },
+  {
+    "id": "m144",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\nassert!(total.saturating_sub(u128::from(stats.planning_us)) >= visitor_elapsed.as_micros());\n        Ok(())\n    }",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L985-L988"
+  },
+  {
+    "id": "m145",
+    "kind": "mixed",
+    "text": "Explain this excerpt.\n\n\"list_files\",\n    \"file_info\",\n    \"imports\",\n    \"facts\",",
+    "source": "crates/airk-retrieval/src/intent.rs#L13-L16"
+  },
+  {
+    "id": "m146",
+    "kind": "mixed",
+    "text": "Which values does this use?\n\nassert_eq!(\n            distinct.pending.len(),\n            3,\n            \"deduplication must preserve exact bytes\"",
+    "source": "crates/airk-retrieval/src/embedding_batch.rs#L397-L400"
+  },
+  {
+    "id": "m147",
+    "kind": "mixed",
+    "text": "What does this do?\n\nassert!(pages.iter().all(|u| u.members.len() == 10));\n        assert_coverage(&p, &pages);\n        Ok(())\n    }",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L865-L868"
+  },
+  {
+    "id": "m148",
+    "kind": "mixed",
+    "text": "Find the surrounding definition.\n\ncontext: None,\n                    split_context: None,\n                }],\n            },",
+    "source": "crates/airk-retrieval/src/vector_units.rs#L661-L664"
+  },
+  {
+    "id": "m149",
+    "kind": "short",
+    "text": "x",
+    "source": "original fixture"
+  },
+  {
+    "id": "m150",
+    "kind": "short",
+    "text": "fn",
+    "source": "original fixture"
+  },
+  {
+    "id": "m151",
+    "kind": "short",
+    "text": "0",
+    "source": "original fixture"
+  },
+  {
+    "id": "m152",
+    "kind": "short",
+    "text": "?",
+    "source": "original fixture"
+  },
+  {
+    "id": "m153",
+    "kind": "short",
+    "text": "[]",
+    "source": "original fixture"
+  },
+  {
+    "id": "m154",
+    "kind": "short",
+    "text": "{}",
+    "source": "original fixture"
+  },
+  {
+    "id": "m155",
+    "kind": "short",
+    "text": "007",
+    "source": "original fixture"
+  },
+  {
+    "id": "m156",
+    "kind": "short",
+    "text": "::",
+    "source": "original fixture"
+  },
+  {
+    "id": "m157",
+    "kind": "short",
+    "text": "a_b",
+    "source": "original fixture"
+  },
+  {
+    "id": "m158",
+    "kind": "short",
+    "text": "x-y",
+    "source": "original fixture"
+  },
+  {
+    "id": "m159",
+    "kind": "short",
+    "text": "v1.2",
+    "source": "original fixture"
+  },
+  {
+    "id": "m160",
+    "kind": "short",
+    "text": "Yes.",
+    "source": "original fixture"
+  },
+  {
+    "id": "m161",
+    "kind": "short",
+    "text": "No.",
+    "source": "original fixture"
+  },
+  {
+    "id": "m162",
+    "kind": "short",
+    "text": "OK",
+    "source": "original fixture"
+  },
+  {
+    "id": "m163",
+    "kind": "short",
+    "text": "[CLS]",
+    "source": "original fixture"
+  },
+  {
+    "id": "m164",
+    "kind": "short",
+    "text": "[SEP]",
+    "source": "original fixture"
+  },
+  {
+    "id": "m165",
+    "kind": "short",
+    "text": "cargo fmt",
+    "source": "original fixture"
+  },
+  {
+    "id": "m166",
+    "kind": "short",
+    "text": "Read me.",
+    "source": "original fixture"
+  },
+  {
+    "id": "m167",
+    "kind": "short",
+    "text": "\tA\n",
+    "source": "original fixture"
+  },
+  {
+    "id": "m168",
+    "kind": "short",
+    "text": "  two  words  ",
+    "source": "original fixture"
+  },
+  {
+    "id": "m169",
+    "kind": "unicode",
+    "text": "東京駅の発車時刻は？",
+    "source": "original fixture"
+  },
+  {
+    "id": "m170",
+    "kind": "unicode",
+    "text": "mañana",
+    "source": "original fixture"
+  },
+  {
+    "id": "m171",
+    "kind": "unicode",
+    "text": "Schrödinger prüft die Länge.",
+    "source": "original fixture"
+  },
+  {
+    "id": "m172",
+    "kind": "unicode",
+    "text": "café",
+    "source": "original fixture"
+  },
+  {
+    "id": "m173",
+    "kind": "unicode",
+    "text": "café",
+    "source": "original fixture"
+  },
+  {
+    "id": "m174",
+    "kind": "unicode",
+    "text": "Crème brûlée à midi",
+    "source": "original fixture"
+  },
+  {
+    "id": "m175",
+    "kind": "unicode",
+    "text": "Καλημέρα κόσμε",
+    "source": "original fixture"
+  },
+  {
+    "id": "m176",
+    "kind": "unicode",
+    "text": "Поиск по заголовку",
+    "source": "original fixture"
+  },
+  {
+    "id": "m177",
+    "kind": "unicode",
+    "text": "آیا این نتیجه درست است؟",
+    "source": "original fixture"
+  },
+  {
+    "id": "m178",
+    "kind": "unicode",
+    "text": "שלום עולם",
+    "source": "original fixture"
+  },
+  {
+    "id": "m179",
+    "kind": "unicode",
+    "text": "फ़ाइल का नाम",
+    "source": "original fixture"
+  },
+  {
+    "id": "m180",
+    "kind": "unicode",
+    "text": "索引を再構築する",
+    "source": "original fixture"
+  },
+  {
+    "id": "m181",
+    "kind": "unicode",
+    "text": "서울에서 부산까지",
+    "source": "original fixture"
+  },
+  {
+    "id": "m182",
+    "kind": "unicode",
+    "text": "指標與查詢",
+    "source": "original fixture"
+  },
+  {
+    "id": "m183",
+    "kind": "unicode",
+    "text": "fólder/niño/über.rs",
+    "source": "original fixture"
+  },
+  {
+    "id": "m184",
+    "kind": "unicode",
+    "text": "let π = 3.14159;",
+    "source": "original fixture"
+  },
+  {
+    "id": "m185",
+    "kind": "unicode",
+    "text": "Δt ≤ 10 ms",
+    "source": "original fixture"
+  },
+  {
+    "id": "m186",
+    "kind": "unicode",
+    "text": "北 → 南",
+    "source": "original fixture"
+  },
+  {
+    "id": "m187",
+    "kind": "unicode",
+    "text": "résumé #42 – payé",
+    "source": "original fixture"
+  },
+  {
+    "id": "m188",
+    "kind": "unicode",
+    "text": "🌲 🧭 🌧️",
+    "source": "original fixture"
+  },
+  {
+    "id": "m189",
+    "kind": "unicode",
+    "text": "🧑🏽‍💻 opens the README",
+    "source": "original fixture"
+  },
+  {
+    "id": "m190",
+    "kind": "unicode",
+    "text": "👨‍👩‍👧‍👦",
+    "source": "original fixture"
+  },
+  {
+    "id": "m191",
+    "kind": "unicode",
+    "text": "a​b",
+    "source": "original fixture"
+  },
+  {
+    "id": "m192",
+    "kind": "unicode",
+    "text": "a b",
+    "source": "original fixture"
+  },
+  {
+    "id": "m193",
+    "kind": "unicode",
+    "text": "İstanbul / ı / i",
+    "source": "original fixture"
+  },
+  {
+    "id": "m194",
+    "kind": "unicode",
+    "text": "Straße ≠ Strasse?",
+    "source": "original fixture"
+  },
+  {
+    "id": "m195",
+    "kind": "unicode",
+    "text": "新しい API v2",
+    "source": "original fixture"
+  },
+  {
+    "id": "m196",
+    "kind": "unicode",
+    "text": "กรุณาค้นหาไฟล์",
+    "source": "original fixture"
+  },
+  {
+    "id": "m197",
+    "kind": "unicode",
+    "text": "đường dẫn",
+    "source": "original fixture"
+  },
+  {
+    "id": "m198",
+    "kind": "unicode",
+    "text": "தமிழ் ஆவணம்",
+    "source": "original fixture"
+  },
+  {
+    "id": "m199",
+    "kind": "unicode",
+    "text": "ñ",
+    "source": "original fixture"
+  },
+  {
+    "id": "m200",
+    "kind": "unicode",
+    "text": "🪶",
+    "source": "original fixture"
+  },
+  {
+    "id": "m201",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and",
+    "source": "original, 29 words"
+  },
+  {
+    "id": "m202",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record",
+    "source": "original, 30 words"
+  },
+  {
+    "id": "m203",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its",
+    "source": "original, 31 words"
+  },
+  {
+    "id": "m204",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and",
+    "source": "original, 61 words"
+  },
+  {
+    "id": "m205",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record",
+    "source": "original, 62 words"
+  },
+  {
+    "id": "m206",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its",
+    "source": "original, 63 words"
+  },
+  {
+    "id": "m207",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and",
+    "source": "original, 125 words"
+  },
+  {
+    "id": "m208",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record",
+    "source": "original, 126 words"
+  },
+  {
+    "id": "m209",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its",
+    "source": "original, 127 words"
+  },
+  {
+    "id": "m210",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and",
+    "source": "original, 253 words"
+  },
+  {
+    "id": "m211",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record",
+    "source": "original, 254 words"
+  },
+  {
+    "id": "m212",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its",
+    "source": "original, 255 words"
+  },
+  {
+    "id": "m213",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date",
+    "source": "original, 256 words"
+  },
+  {
+    "id": "m214",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its",
+    "source": "original, 511 words"
+  },
+  {
+    "id": "m215",
+    "kind": "width",
+    "text": "read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date read the next line and record its date",
+    "source": "original, 800 words"
+  },
+  {
+    "id": "m216",
+    "kind": "byte-boundary",
+    "text": "x                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             éA",
+    "source": "original, U+00E9 at byte offset 16382"
+  },
+  {
+    "id": "m217",
+    "kind": "byte-boundary",
+    "text": "x                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              éA",
+    "source": "original, U+00E9 at byte offset 16383"
+  },
+  {
+    "id": "m218",
+    "kind": "byte-boundary",
+    "text": "x                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               éA",
+    "source": "original, U+00E9 at byte offset 16384"
+  }
+]

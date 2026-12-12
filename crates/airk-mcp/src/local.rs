@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Local inspection uses the same MCP server, schemas and request handlers as stdio.
+//! Internal native routing for local operator reads and inspection.
 use crate::AirkServer;
 use airk_core::usage::ClientFamily;
 use airk_kernel::Kernel;
@@ -9,72 +9,25 @@ use rmcp::{
     service::RunningService,
 };
 
-/// Native read capabilities are separate from the fixed MCP tool inventory.
-#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReportFormat {
-    #[default]
-    Json,
-    Csv,
-    Markdown,
-}
-impl ReportFormat {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Json => "json",
-            Self::Csv => "csv",
-            Self::Markdown => "markdown",
-        }
-    }
-}
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum NativeRead {
-    ValidateSettings {
-        view: SettingsView,
-        input: airk_core::service_configuration::InputFile,
-        cursor: Option<String>,
-        max_bytes: usize,
-    },
-    Settings {
-        view: SettingsView,
-        cursor: Option<String>,
-        max_bytes: usize,
-    },
-    UsageReport {
-        days: u16,
-        cursor: Option<String>,
-        max_bytes: usize,
-        #[serde(default)]
-        format: ReportFormat,
-        #[serde(default)]
-        price: Option<airk_core::usage::PriceScenario>,
-    },
-    UsagePolicy,
-}
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SettingsView {
-    ExtractionPolicy,
-    VectorSelection,
-    VectorStatus,
-    Roots,
-    ScanLimits,
-    QuotaPolicy,
-    QuotaStatus,
+pub use airk_core::native_reads::{NativeRead, ReportFormat, SettingsView};
+
+fn scoped_metadata_view(
+    view: SettingsView,
+) -> Option<airk_kernel::scoped_reads::ScopedIndexMetadataView> {
+    use airk_kernel::scoped_reads::ScopedIndexMetadataView as Scoped;
+    Some(match view {
+        SettingsView::ExtractionPolicy => Scoped::ExtractionPolicy,
+        SettingsView::VectorSelection => Scoped::VectorSelection,
+        SettingsView::VectorStatus => Scoped::VectorStatus,
+        SettingsView::Roots => Scoped::Roots,
+        SettingsView::ScanLimits => Scoped::ScanLimits,
+        SettingsView::QuotaPolicy | SettingsView::QuotaStatus => return None,
+    })
 }
 
 /// Listing/help require neither a collection nor a source scan.
 pub fn tools() -> Vec<Tool> {
-    static TOOLS: std::sync::OnceLock<Vec<Tool>> = std::sync::OnceLock::new();
-    TOOLS.get_or_init(build_tools).clone()
-}
-
-// Exact bundled definitions only; per-session projects/admission/runtime state stays outside.
-fn build_tools() -> Vec<Tool> {
-    let mut tools = AirkServer::tool_router().list_all();
-    tools.sort_by(|a, b| a.name.cmp(&b.name));
-    tools
+    crate::tool_catalog::native_tools()
 }
 
 pub struct LocalTools {
@@ -87,6 +40,7 @@ pub struct LocalTools {
     client: RunningService<RoleClient, ()>,
     server: RunningService<RoleServer, AirkServer>,
     admission: crate::execution::Admission,
+    direct_server: AirkServer,
 }
 
 impl LocalTools {
@@ -112,6 +66,7 @@ impl LocalTools {
         let responses = server.responses.clone();
         let runtime = server.runtime.clone();
         let work = server.work.clone();
+        let direct_server = server.clone();
         let (client, server) = tokio::try_join!(
             async { Ok::<_, anyhow::Error>(().serve(client_transport).await?) },
             async { Ok::<_, anyhow::Error>(server.serve(server_transport).await?) }
@@ -126,6 +81,7 @@ impl LocalTools {
             client,
             server,
             admission,
+            direct_server,
         })
     }
 
@@ -136,6 +92,41 @@ impl LocalTools {
     }
     pub async fn session_with_client(&self, client: ClientFamily) -> anyhow::Result<Self> {
         Self::with_admission(self.kernel.clone(), client, self.admission.clone(), false).await
+    }
+
+    /// Separate native session under an in-memory W4/A2 selection's frozen
+    /// read authority; shares only admission.
+    pub async fn selection_session(
+        &self,
+        authority: airk_kernel::scoped_reads::SelectionReadAuthority,
+    ) -> anyhow::Result<Self> {
+        self.selection_session_with_client(authority, self.family)
+            .await
+    }
+    pub async fn selection_session_with_client(
+        &self,
+        authority: airk_kernel::scoped_reads::SelectionReadAuthority,
+        client: ClientFamily,
+    ) -> anyhow::Result<Self> {
+        let kernel = self.kernel.with_selection_reads(authority)?;
+        Self::with_admission(kernel, client, self.admission.clone(), false).await
+    }
+    /// U105: the same restricted session under an open agent read's
+    /// whole-index authority; the observation names the agent selection.
+    pub async fn open_session_with_client(
+        &self,
+        authority: airk_kernel::scoped_reads::OpenReadAuthority,
+        client: ClientFamily,
+    ) -> anyhow::Result<Self> {
+        let kernel = self.kernel.with_open_reads(authority)?;
+        Self::with_admission(kernel, client, self.admission.clone(), false).await
+    }
+    pub fn revoke_scoped_reads(&self) {
+        self.kernel.revoke_scoped_reads();
+    }
+    /// In-process fence handle for the owning native worker; no transport authority.
+    pub fn scoped_read_revocation_handle(&self) -> Kernel {
+        self.kernel.clone()
     }
 
     pub fn set_runtime(&self, value: serde_json::Value) {
@@ -160,145 +151,418 @@ impl LocalTools {
             .await?)
     }
 
+    /// Context-bound native dispatch uses the exact SDK router and handlers;
+    /// request-local context must not be lost crossing the local duplex SDK.
+    pub async fn call_with_read_context(
+        &self,
+        name: String,
+        arguments: serde_json::Map<String, serde_json::Value>,
+        context: crate::read_attempt::ReadAttemptContext,
+    ) -> anyhow::Result<CallToolResult> {
+        let mut server = self.direct_server.clone();
+        server.read_attempt = Some(if context.uses_remote_admission() {
+            context.clone()
+        } else {
+            context.execution_child()
+        });
+        let mut request_context = rmcp::service::RequestContext::new(
+            rmcp::model::NumberOrString::Number(0),
+            self.server.peer().clone(),
+        );
+        request_context.ct = context.cancellation().clone();
+        let result = server
+            .tool_router
+            .call(rmcp::handler::server::tool::ToolCallContext::new(
+                &server,
+                CallToolRequestParams::new(name).with_arguments(arguments),
+                request_context,
+            ))
+            .await?;
+        let rmcp::model::CallToolResponse::Complete(mut result) = result else {
+            anyhow::bail!("native read returned an unsupported response kind");
+        };
+        // Match the SDK-completed wire result consumed by the existing local client.
+        result.result_type = None;
+        Ok(result)
+    }
+
     pub async fn read_native(
         &self,
         request: NativeRead,
         project: airk_core::service::ProjectBinding,
     ) -> anyhow::Result<serde_json::Value> {
+        self.read_native_inner(request, project, None).await
+    }
+
+    pub async fn read_native_with_context(
+        &self,
+        request: NativeRead,
+        project: airk_core::service::ProjectBinding,
+        context: crate::read_attempt::ReadAttemptContext,
+    ) -> anyhow::Result<serde_json::Value> {
+        self.read_native_inner(request, project, Some(context))
+            .await
+    }
+
+    async fn read_native_inner(
+        &self,
+        request: NativeRead,
+        project: airk_core::service::ProjectBinding,
+        context: Option<crate::read_attempt::ReadAttemptContext>,
+    ) -> anyhow::Result<serde_json::Value> {
+        let native_deadline = context
+            .as_ref()
+            .and_then(|context| context.native_retry_deadline())
+            .unwrap_or_else(|| std::time::Instant::now() + std::time::Duration::from_secs(5));
+        let lifetime_guard = context
+            .as_ref()
+            .and_then(|context| context.lifetime_guard());
+        let scoped = self
+            .kernel
+            .scoped_read_fingerprint()
+            .map_err(|error| self.kernel.observe_scoped_error(error))?
+            .is_some();
+        if let NativeRead::AgentCode(request) = request {
+            if !scoped {
+                return Err(airk_core::scoped_reads::ScopeReadRefused.into());
+            }
+            let permit = self
+                .admission
+                .admit_read(true, context.as_ref())
+                .await
+                .map_err(|_| {
+                    self.kernel
+                        .observe_scoped_error(anyhow::anyhow!("agent read admission unavailable"))
+                })?;
+            let deadline = context
+                .as_ref()
+                .map_or(native_deadline, |context| context.deadline());
+            let kernel = self.kernel.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let _lifetime_guard = lifetime_guard;
+                let (settings, caller) = crate::assist_scope(&kernel, None, None);
+                let reply = airk_kernel::with_assist(settings, caller, || {
+                    kernel.scoped_agent_code(project, request, deadline)
+                })?;
+                Ok::<_, anyhow::Error>(serde_json::to_value(reply)?)
+            })
+            .await
+            .map_err(|error| self.kernel.observe_scoped_error(error.into()))?
+            .map_err(|error| self.kernel.observe_scoped_error(error))?;
+            self.kernel
+                .scoped_read_fingerprint()
+                .map_err(|error| self.kernel.observe_scoped_error(error))?;
+            return Ok(result);
+        }
+        if let NativeRead::SourceProjection { publication } = &request {
+            if !scoped {
+                return Err(airk_core::scoped_reads::ScopeReadRefused.into());
+            }
+            let permit = self
+                .admission
+                .admit_read(true, context.as_ref())
+                .await
+                .map_err(|_| {
+                    self.kernel
+                        .observe_scoped_error(anyhow::anyhow!("native read admission unavailable"))
+                })?;
+            let kernel = self.kernel.clone();
+            let publication = *publication;
+            // One exact retained publication observation. This does not probe
+            // current source roots, reread configuration or repeat evidence.
+            let result = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let _lifetime_guard = lifetime_guard;
+                serde_json::to_value(kernel.scoped_source_projection(project, publication)?)
+                    .map_err(anyhow::Error::from)
+            })
+            .await
+            .map_err(|error| self.kernel.observe_scoped_error(error.into()))?
+            .map_err(|error| self.kernel.observe_scoped_error(error))?;
+            self.kernel
+                .scoped_read_fingerprint()
+                .map_err(|error| self.kernel.observe_scoped_error(error))?;
+            return Ok(result);
+        }
+        if let NativeRead::VerifyProjection {
+            value,
+            controls,
+            allocation,
+            receipt_bytes_budget,
+        } = &request
+        {
+            if !scoped {
+                return Err(airk_core::scoped_reads::ScopeReadRefused.into());
+            }
+            // Source checking is one dispatched observation. In particular,
+            // never replay it through the settings reader's contention loop.
+            let permit = self
+                .admission
+                .admit_read(true, context.as_ref())
+                .await
+                .map_err(|_| {
+                    self.kernel
+                        .observe_scoped_error(anyhow::anyhow!("native read admission unavailable"))
+                })?;
+            let kernel = self.kernel.clone();
+            let value = value.clone();
+            let controls = *controls;
+            let mut allocation = *allocation;
+            let request_deadline = if allocation.is_some_and(|share| {
+                share.deadline_ms
+                    == airk_core::verification::VerificationAllocation::REQUEST_DEADLINE
+            }) {
+                let context = context
+                    .as_ref()
+                    .ok_or(airk_core::scoped_reads::ScopeReadRefused)?;
+                Some(context.deadline())
+            } else {
+                if let (Some(context), Some(allocation)) = (&context, &mut allocation) {
+                    allocation.deadline_ms = allocation.deadline_ms.min(
+                        context
+                            .deadline()
+                            .saturating_duration_since(std::time::Instant::now())
+                            .as_millis() as u64,
+                    );
+                }
+                None
+            };
+            let receipt_bytes_budget = *receipt_bytes_budget;
+            let result = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let _lifetime_guard = lifetime_guard;
+                kernel.verify_scoped_projection_budgeted(
+                    project,
+                    value,
+                    controls,
+                    allocation,
+                    receipt_bytes_budget,
+                    request_deadline,
+                )
+            })
+            .await
+            .map_err(|error| self.kernel.observe_scoped_error(error.into()))?
+            .map_err(|error| self.kernel.observe_scoped_error(error))?;
+            self.kernel
+                .scoped_read_fingerprint()
+                .map_err(|error| self.kernel.observe_scoped_error(error))?;
+            return Ok(result);
+        }
+        if scoped {
+            // InputFile validation opens caller-selected paths; quota is shared
+            // across collections and usage includes retained historical scopes.
+            // Full current-index permission does not authorize those families.
+            if !matches!(&request,NativeRead::Settings {view,..} if scoped_metadata_view(*view).is_some())
+            {
+                return Err(self
+                    .kernel
+                    .observe_scoped_error(airk_core::scoped_reads::ScopeReadRefused.into()));
+            }
+        }
         let permit = self
             .admission
-            .admit(true)
+            .admit_read(true, context.as_ref())
             .await
-            .map_err(|_| anyhow::anyhow!("native read admission unavailable"))?;
-        let kernel = self.kernel.clone();
-        tokio::task::spawn_blocking(move || {
+            .map_err(|_| {
+                self.kernel
+                    .observe_scoped_error(anyhow::anyhow!("native read admission unavailable"))
+            })?;
+        let permit = std::sync::Arc::new(permit);
+        let selected_once = context.is_some();
+        let deadline = context.as_ref().map_or(native_deadline, |context| {
+            native_deadline.min(context.deadline())
+        });
+        let kernel = match &context {
+            Some(context) => {
+                crate::execution::select_read_snapshot(&self.kernel, permit.clone(), Some(context))
+                    .await
+                    .map_err(|error| self.kernel.observe_scoped_error(error))?
+            }
+            None => self.kernel.clone(),
+        };
+        if let Some(context) = &context {
+            context.mark_handler_started();
+        }
+        let result = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            retry_native_read(
-                std::time::Instant::now() + std::time::Duration::from_secs(5),
-                || {
-                    let kernel = kernel.refresh_service_snapshot()?;
-                    match request.clone() {
-                        NativeRead::ValidateSettings {
-                            view,
-                            input,
-                            cursor,
-                            max_bytes,
-                        } => {
-                            let value = match view {
-                                SettingsView::ExtractionPolicy => {
-                                    let policy = serde_json::from_slice(
+            let _lifetime_guard = lifetime_guard;
+            retry_native_read(deadline, !selected_once, || {
+                let kernel = if selected_once {
+                    kernel.clone()
+                } else {
+                    kernel.refresh_service_snapshot()?
+                };
+                if kernel.scoped_read_fingerprint()?.is_some() {
+                    let NativeRead::Settings {
+                        view,
+                        cursor,
+                        max_bytes,
+                    } = request.clone()
+                    else {
+                        return Err(airk_core::scoped_reads::ScopeReadRefused.into());
+                    };
+                    let metadata = kernel.scoped_index_metadata(
+                        project,
+                        scoped_metadata_view(view)
+                            .ok_or(airk_core::scoped_reads::ScopeReadRefused)?,
+                    )?;
+                    return Ok(serde_json::to_value(airk_kernel::usage_page::scoped_page(
+                        kernel.attach_rebuild_observation(
+                            serde_json::json!({"project":project,"value":metadata.value}),
+                        )?,
+                        cursor.as_deref(),
+                        max_bytes,
+                        metadata.observation,
+                        metadata.publication,
+                    )?)?);
+                }
+                match kernel.prepare_native_read(request.clone())? {
+                    NativeRead::PrepareInputFile {
+                        path,
+                        max_source_bytes,
+                    } => Ok(serde_json::to_value(kernel.prepare_source_input(
+                        std::path::Path::new(&path),
+                        max_source_bytes,
+                    )?)?),
+                    NativeRead::AgentCode(_)
+                    | NativeRead::VerifyProjection { .. }
+                    | NativeRead::SourceProjection { .. } => {
+                        anyhow::bail!("verification requires its scoped single-dispatch owner")
+                    }
+                    NativeRead::ValidateSettingsFile { .. }
+                    | NativeRead::UsageReportFile { .. } => {
+                        anyhow::bail!("native file intent was not prepared")
+                    }
+                    NativeRead::ValidateSettings {
+                        view,
+                        input,
+                        cursor,
+                        max_bytes,
+                    } => {
+                        let value = match view {
+                            SettingsView::ExtractionPolicy => {
+                                let policy = serde_json::from_slice(
+                                    &airk_kernel::service_configuration::verified_input(
+                                        &input, 131_072,
+                                    )?,
+                                )?;
+                                serde_json::to_value(kernel.validate_extraction_policy(&policy)?)?
+                            }
+                            SettingsView::VectorSelection => {
+                                let policy = serde_json::from_slice(
+                                    &airk_kernel::service_configuration::verified_input(
+                                        &input, 16_384,
+                                    )?,
+                                )?;
+                                serde_json::to_value(kernel.validate_vector_selection(&policy)?)?
+                            }
+                            SettingsView::ScanLimits => {
+                                let limits: airk_kernel::limits::ScanLimits =
+                                    serde_json::from_slice(
                                         &airk_kernel::service_configuration::verified_input(
-                                            &input, 131_072,
+                                            &input, 65_536,
                                         )?,
                                     )?;
-                                    serde_json::to_value(
-                                        kernel.validate_extraction_policy(&policy)?,
-                                    )?
-                                }
-                                SettingsView::VectorSelection => {
-                                    let policy = serde_json::from_slice(
+                                limits.validate()?;
+                                serde_json::to_value(limits)?
+                            }
+                            SettingsView::QuotaPolicy => {
+                                let policy: airk_kernel::storage::QuotaPolicy =
+                                    serde_json::from_slice(
                                         &airk_kernel::service_configuration::verified_input(
                                             &input, 16_384,
                                         )?,
                                     )?;
-                                    serde_json::to_value(
-                                        kernel.validate_vector_selection(&policy)?,
-                                    )?
-                                }
-                                SettingsView::ScanLimits => {
-                                    let limits: airk_kernel::limits::ScanLimits =
-                                        serde_json::from_slice(
-                                            &airk_kernel::service_configuration::verified_input(
-                                                &input, 65_536,
-                                            )?,
-                                        )?;
-                                    limits.validate()?;
-                                    serde_json::to_value(limits)?
-                                }
-                                SettingsView::QuotaPolicy => {
-                                    let policy: airk_kernel::storage::QuotaPolicy =
-                                        serde_json::from_slice(
-                                            &airk_kernel::service_configuration::verified_input(
-                                                &input, 16_384,
-                                            )?,
-                                        )?;
-                                    policy.validate()?;
-                                    serde_json::to_value(policy)?
-                                }
-                                _ => {
-                                    anyhow::bail!("settings view does not accept validation input")
-                                }
-                            };
-                            Ok(serde_json::to_value(airk_kernel::usage_page::page(
+                                policy.validate()?;
+                                serde_json::to_value(policy)?
+                            }
+                            _ => {
+                                anyhow::bail!("settings view does not accept validation input")
+                            }
+                        };
+                        Ok(serde_json::to_value(airk_kernel::usage_page::page(
+                            kernel.attach_rebuild_observation(
                                 serde_json::json!({"project":project,"value":value}),
-                                cursor.as_deref(),
-                                max_bytes,
-                            )?)?)
-                        }
-                        NativeRead::Settings {
-                            view,
-                            cursor,
+                            )?,
+                            cursor.as_deref(),
                             max_bytes,
-                        } => {
-                            let value = match view {
-                                SettingsView::ExtractionPolicy => {
-                                    serde_json::to_value(kernel.extraction_policy()?)?
-                                }
-                                SettingsView::VectorSelection => {
-                                    serde_json::to_value(kernel.vector_selection_status()?)?
-                                }
-                                SettingsView::VectorStatus => {
-                                    serde_json::to_value(kernel.vector_status()?)?
-                                }
-                                SettingsView::Roots => serde_json::to_value(kernel.roots()?)?,
-                                SettingsView::ScanLimits => {
-                                    serde_json::to_value(kernel.describe_scan_limits()?)?
-                                }
-                                SettingsView::QuotaPolicy => {
-                                    serde_json::to_value(kernel.quota_policy()?)?
-                                }
-                                SettingsView::QuotaStatus => {
-                                    serde_json::to_value(kernel.quota_status()?)?
-                                }
-                            };
-                            Ok(serde_json::to_value(airk_kernel::usage_page::page(
-                                serde_json::json!({"project":project,"value":value}),
-                                cursor.as_deref(),
-                                max_bytes,
-                            )?)?)
-                        }
-                        NativeRead::UsagePolicy => {
-                            serde_json::to_value(kernel.usage_policy()?).map_err(Into::into)
-                        }
-                        NativeRead::UsageReport {
-                            days,
-                            cursor,
-                            max_bytes,
-                            format,
-                            price,
-                        } => {
-                            let view = match price {
-                                Some(price) => kernel.usage_report_with_price(days, &price)?,
-                                None => kernel.usage_report(days)?,
-                            };
-                            let view = match format {
-                                ReportFormat::Json => serde_json::to_value(view)?,
-                                _ => serde_json::Value::String(airk_kernel::usage::render_report(
-                                    &view,
-                                    format.name(),
-                                )?),
-                            };
-                            Ok(serde_json::to_value(airk_kernel::usage_page::page(
-                                serde_json::json!({"project":project,"value":view}),
-                                cursor.as_deref(),
-                                max_bytes,
-                            )?)?)
-                        }
+                        )?)?)
                     }
-                },
-            )
+                    NativeRead::RetentionMigrationPreview { target } => Ok(serde_json::to_value(
+                        kernel.preview_retained_migration(target)?,
+                    )?),
+                    NativeRead::Settings {
+                        view,
+                        cursor,
+                        max_bytes,
+                    } => {
+                        let value = match view {
+                            SettingsView::ExtractionPolicy => {
+                                serde_json::to_value(kernel.extraction_policy()?)?
+                            }
+                            SettingsView::VectorSelection => {
+                                serde_json::to_value(kernel.vector_selection_status()?)?
+                            }
+                            SettingsView::VectorStatus => {
+                                serde_json::to_value(kernel.vector_status()?)?
+                            }
+                            SettingsView::Roots => serde_json::to_value(kernel.roots()?)?,
+                            SettingsView::ScanLimits => {
+                                serde_json::to_value(kernel.describe_scan_limits()?)?
+                            }
+                            SettingsView::QuotaPolicy => {
+                                serde_json::to_value(kernel.quota_policy()?)?
+                            }
+                            SettingsView::QuotaStatus => {
+                                serde_json::to_value(kernel.quota_status()?)?
+                            }
+                        };
+                        Ok(serde_json::to_value(airk_kernel::usage_page::page(
+                            kernel.attach_rebuild_observation(
+                                serde_json::json!({"project":project,"value":value}),
+                            )?,
+                            cursor.as_deref(),
+                            max_bytes,
+                        )?)?)
+                    }
+                    NativeRead::UsagePolicy => {
+                        serde_json::to_value(kernel.usage_policy()?).map_err(Into::into)
+                    }
+                    NativeRead::UsageReport {
+                        days,
+                        cursor,
+                        max_bytes,
+                        format,
+                        price,
+                    } => {
+                        let view = match price {
+                            Some(price) => kernel.usage_report_with_price(days, &price)?,
+                            None => kernel.usage_report(days)?,
+                        };
+                        let view = match format {
+                            ReportFormat::Json => serde_json::to_value(view)?,
+                            _ => serde_json::Value::String(airk_kernel::usage::render_report(
+                                &view,
+                                format.name(),
+                            )?),
+                        };
+                        Ok(serde_json::to_value(airk_kernel::usage_page::page(
+                            serde_json::json!({"project":project,"value":view}),
+                            cursor.as_deref(),
+                            max_bytes,
+                        )?)?)
+                    }
+                }
+            })
         })
-        .await?
+        .await
+        .map_err(|error| self.kernel.observe_scoped_error(error.into()))?
+        .map_err(|error| self.kernel.observe_scoped_error(error))?;
+        self.kernel
+            .scoped_read_fingerprint()
+            .map_err(|error| self.kernel.observe_scoped_error(error))?;
+        Ok(result)
     }
 
     pub fn status_receipt(&self) -> crate::response::StatusReceipt {
@@ -323,15 +587,24 @@ impl LocalTools {
     }
 }
 
+#[cfg(test)]
+mod native_scoped_settings_tests;
+
 /// Native settings/report reads use the same typed contention contract as MCP
 /// evidence reads. Keep the original request/cursor and one bounded deadline.
 fn retry_native_read<T>(
     deadline: std::time::Instant,
+    retry_selection: bool,
     mut read: impl FnMut() -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
     loop {
         match read() {
             Err(error) => {
+                if !retry_selection
+                    && error.is::<airk_kernel::retrieval_retry::SelectionReadAdmissionContention>()
+                {
+                    return Err(error);
+                }
                 let Some(hint) = airk_kernel::retrieval_retry::read_retry_hint(&error) else {
                     return Err(error);
                 };
@@ -347,11 +620,87 @@ fn retry_native_read<T>(
 }
 
 #[cfg(test)]
+mod rebuild_parity_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn shared_native_routes_keep_exact_definitions_and_isolate_router_mutations() {
+        let mut direct = AirkServer::tool_router().list_all();
+        direct.sort_by(|a, b| a.name.cmp(&b.name));
+        for (name, setting) in [
+            ("airk_covering_tests", "tools.coveringTests.enabled"),
+            ("airk_related_code", "tools.related.enabled"),
+            ("airk_session_map", "tools.map.enabled"),
+        ] {
+            let description = direct
+                .iter_mut()
+                .find(|tool| tool.name == name)
+                .and_then(|tool| tool.description.as_mut())
+                .expect("settings-gated route has a description");
+            *description = format!("Requires {setting} in agent settings. {description}").into();
+        }
+        assert_eq!(
+            serde_json::to_value(direct).unwrap(),
+            serde_json::to_value(tools()).unwrap()
+        );
+        let mut first = AirkServer::shared_tool_router();
+        let second = AirkServer::shared_tool_router();
+        assert!(std::sync::Arc::ptr_eq(
+            &first.map["airk_file_info"].call,
+            &second.map["airk_file_info"].call
+        ));
+        let route = first.map.get_mut("airk_file_info").unwrap();
+        std::sync::Arc::make_mut(&mut route.attr.input_schema)
+            .insert("caller-local".into(), serde_json::json!(true));
+        first.map.remove("airk_status");
+        let third = AirkServer::shared_tool_router();
+        assert!(third.map.contains_key("airk_status"));
+        assert!(
+            third.map["airk_file_info"]
+                .attr
+                .input_schema
+                .get("caller-local")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn shared_routes_dispatch_only_to_the_current_servers_kernel() -> anyhow::Result<()> {
+        let owner = tempfile::tempdir()?;
+        let mut clients = Vec::new();
+        for name in ["first", "second"] {
+            let root = owner.path().join(name);
+            std::fs::create_dir(&root)?;
+            std::fs::write(
+                root.join(format!("{name}.rs")),
+                "pub struct SharedMarker;\n",
+            )?;
+            let kernel = Kernel::open(&root, Some(owner.path().join(format!("{name}-data"))))?;
+            kernel.configure_vectors(false)?;
+            kernel.index()?;
+            clients.push(LocalTools::new(kernel).await?);
+        }
+        let mut bindings = Vec::new();
+        for (index, name) in ["first", "second", "first"].iter().enumerate() {
+            let value = body(clients[index % 2].call("airk_symbols".into(),
+                serde_json::json!({"name":"SharedMarker","compact":false,"response_mode":"full"}).as_object().unwrap().clone()).await?)?;
+            assert_eq!(value["items"][0]["citation"]["path"], format!("{name}.rs"));
+            assert_eq!(value["source_verification"]["status"], "verified");
+            bindings.push(value["source_verification"]["origins"][0]["legacy_project"].clone());
+        }
+        assert_ne!(bindings[0], bindings[1]);
+        assert_eq!(bindings[0], bindings[2]);
+        for client in &mut clients {
+            client.close().await?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn immutable_catalog_preserves_exact_definitions_and_isolates_caller_mutation() {
-        let expected = serde_json::to_vec(&build_tools()).unwrap();
+        let expected = serde_json::to_vec(&crate::tool_catalog::build_tools()).unwrap();
         assert_eq!(serde_json::to_vec(&tools()).unwrap(), expected);
         let mut changed = tools();
         changed[0].description = Some("caller-local description".into());
@@ -367,7 +716,7 @@ mod tests {
     fn native_read_retries_only_typed_contention_with_one_deadline() {
         use std::time::{Duration, Instant};
         let mut attempts = 0;
-        let value = retry_native_read(Instant::now() + Duration::from_secs(1), || {
+        let value = retry_native_read(Instant::now() + Duration::from_secs(1), true, || {
             attempts += 1;
             if attempts == 1 {
                 Err(anyhow::anyhow!("publication applying")
@@ -380,7 +729,7 @@ mod tests {
         assert_eq!((value, attempts), (42, 2));
         attempts = 0;
         let result: anyhow::Result<()> =
-            retry_native_read(Instant::now() + Duration::from_secs(1), || {
+            retry_native_read(Instant::now() + Duration::from_secs(1), true, || {
                 attempts += 1;
                 anyhow::bail!("invalid retained evidence")
             });
@@ -392,7 +741,7 @@ mod tests {
         );
         assert_eq!(attempts, 1);
         attempts = 0;
-        let result: anyhow::Result<()> = retry_native_read(Instant::now(), || {
+        let result: anyhow::Result<()> = retry_native_read(Instant::now(), true, || {
             attempts += 1;
             Err(anyhow::anyhow!("publication applying")
                 .context(airk_kernel::CurrentGateContention::Applying))
@@ -629,9 +978,60 @@ mod tests {
     }
 
     #[test]
-    fn every_tool_advertises_response_controls_and_full_mode_guidance() {
+    fn evidence_tools_advertise_response_controls_and_discovery_keeps_its_closed_metadata_contract()
+    {
         for tool in tools() {
             let schema = serde_json::to_value(&tool.input_schema).unwrap();
+            if matches!(
+                tool.name.as_ref(),
+                "airk_query_scope" | "airk_read_document"
+            ) {
+                if tool.name == "airk_query_scope" {
+                    assert_eq!(
+                        schema["properties"],
+                        airk_core::combined_reads::query_scope::schema()["properties"]
+                    );
+                }
+                for key in [
+                    "response_mode",
+                    "include_status",
+                    "reply_detail",
+                    "verification",
+                ] {
+                    assert!(
+                        schema["properties"].get(key).is_none(),
+                        "{} must not advertise {key}",
+                        tool.name
+                    );
+                }
+                continue;
+            }
+            if tool.name == "airk_read_document" {
+                let mut fields: Vec<_> = schema["properties"]
+                    .as_object()
+                    .expect("document request properties")
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                fields.sort_unstable();
+                assert_eq!(
+                    fields,
+                    [
+                        "continuation",
+                        "detail",
+                        "index",
+                        "page",
+                        "path",
+                        "phrase",
+                        "range",
+                        "section",
+                        "sheet",
+                    ],
+                );
+                assert_eq!(schema["required"], serde_json::json!(["path"]));
+                assert_eq!(schema["additionalProperties"], false);
+                continue;
+            }
             assert!(
                 schema["properties"].get("response_mode").is_some(),
                 "{}",
@@ -642,52 +1042,27 @@ mod tests {
                 "{}",
                 tool.name
             );
+            let mut choices: Vec<serde_json::Value> = airk_core::reply::ReplyDetail::ALL
+                .into_iter()
+                .map(|v| serde_json::json!(v))
+                .collect();
+            choices.push(serde_json::Value::Null);
+            assert_eq!(
+                schema["properties"]["reply_detail"]["enum"],
+                serde_json::json!(choices),
+                "{}",
+                tool.name
+            );
+            // The response_mode field explains Full (27 November 2026: the
+            // shared guidance moved out of each tool's description).
             assert!(
-                tool.description
-                    .as_deref()
-                    .is_some_and(|description| description.contains("response_mode=full")),
-                "{}: description must explain response_mode=full",
+                schema["properties"]["response_mode"]["description"]
+                    .as_str()
+                    .is_some_and(|description| description.contains("Full adds provenance")),
+                "{}: response_mode must explain Full",
                 tool.name
             );
         }
-    }
-
-    #[tokio::test]
-    async fn retained_changes_page_across_response_modes_with_index_current_validation()
-    -> anyhow::Result<()> {
-        let directory = tempfile::tempdir()?;
-        let root = directory.path().join("source");
-        std::fs::create_dir(&root)?;
-        std::fs::write(root.join("one.rs"), "fn alpha() -> u32 { 1 }\n")?;
-        let kernel = Kernel::open(&root, Some(directory.path().join("data")))?;
-        kernel.configure_vectors(false)?;
-        kernel.index()?;
-        let baseline = kernel.status()?.publication.unwrap().token;
-        for value in [2, 3] {
-            std::fs::write(
-                root.join("one.rs"),
-                format!("fn alpha() -> u32 {{ {value} }}\n"),
-            )?;
-            kernel.index()?;
-        }
-        let mut tools = LocalTools::new(kernel).await?;
-        let mut args = serde_json::json!({"since":baseline,"selectors":[{"kind":"path","path":"one.rs"}],"limit":1,"max_bytes":65536,"response_mode":"full"}).as_object().unwrap().clone();
-        let first = body(tools.call("airk_changes".into(), args.clone()).await?)?;
-        assert_eq!(first["baseline_status"], "verified");
-        assert_eq!(first["changes"][0]["observations"], 2);
-        assert!(first["cursor"].is_string());
-        args.insert("cursor".into(), first["cursor"].clone());
-        args.insert("response_mode".into(), "terse".into());
-        let second = body(tools.call("airk_changes".into(), args).await?)?;
-        assert_eq!(second["validations"][0]["outcome"], "index-current");
-        assert_eq!(
-            first["publication"]["token"],
-            second["publication"]["token"]
-        );
-        assert_eq!(second["truncated"], false);
-        assert_eq!(second["freshness"]["live_source_verified"], false);
-        tools.close().await?;
-        Ok(())
     }
 
     #[tokio::test]

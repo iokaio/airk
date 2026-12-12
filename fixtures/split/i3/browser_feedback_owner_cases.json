@@ -1,0 +1,146 @@
+{
+  "draft": {
+    "fields": [
+      "Workbench",
+      "Preserves <sample> text.",
+      "Café",
+      ""
+    ],
+    "include_diagnostics": false,
+    "kind": "feedback",
+    "title": "Report sample"
+  },
+  "form": {
+    "form": {
+      "body_limit": 16384,
+      "destination": "github.com/iokaio/airk-feedback",
+      "field_limit": 4096,
+      "kinds": [
+        {
+          "fields": [
+            {
+              "label": "Affected AIRK surface",
+              "required": true
+            },
+            {
+              "label": "Steps to reproduce with fictional data",
+              "required": true
+            },
+            {
+              "label": "Expected result",
+              "required": true
+            },
+            {
+              "label": "Actual result",
+              "required": true
+            },
+            {
+              "label": "Frequency",
+              "required": false
+            },
+            {
+              "label": "Impact",
+              "required": false
+            },
+            {
+              "label": "Workaround",
+              "required": false
+            }
+          ],
+          "kind": "bug",
+          "title": "Bug"
+        },
+        {
+          "fields": [
+            {
+              "label": "Use case or problem",
+              "required": true
+            },
+            {
+              "label": "Desired behavior",
+              "required": true
+            },
+            {
+              "label": "How to verify it works",
+              "required": true
+            },
+            {
+              "label": "Current workaround",
+              "required": false
+            },
+            {
+              "label": "Example using fictional data",
+              "required": false
+            }
+          ],
+          "kind": "feature",
+          "title": "Feature"
+        },
+        {
+          "fields": [
+            {
+              "label": "AIRK area",
+              "required": true
+            },
+            {
+              "label": "What worked or caused friction",
+              "required": true
+            },
+            {
+              "label": "Why",
+              "required": true
+            },
+            {
+              "label": "Suggested improvement",
+              "required": false
+            }
+          ],
+          "kind": "feedback",
+          "title": "Feedback"
+        }
+      ],
+      "notice": "Everything you send will be publicly visible on GitHub, including any diagnostic details you include. The issue will be posted under your GitHub account. Review the full title and issue text before submitting.",
+      "title_limit": 120
+    },
+    "status": "feedback_form"
+  },
+  "prepared": {
+    "review": {
+      "body": "Report type: Feedback\n\n## AIRK area\n\nWorkbench\n\n## What worked or caused friction\n\nPreserves <sample> text.\n\n## Why\n\nCafé\n",
+      "body_bytes": 123,
+      "destination": "github.com/iokaio/airk-feedback",
+      "kind": "feedback",
+      "notice": "Everything you send will be publicly visible on GitHub, including any diagnostic details you include. The issue will be posted under your GitHub account. Review the full title and issue text before submitting.",
+      "prefill_url": null,
+      "redactions": [],
+      "review_id": "02020202020202020202020202020202",
+      "review_sha256": "0e657ae74d24c276cbb26086da279792a9fa1b719005b2ac353e682a6434200d",
+      "title": "Report sample",
+      "title_bytes": 13,
+      "tracker_url": "https://github.com/iokaio/airk-feedback/issues/new"
+    },
+    "status": "feedback_prepared"
+  },
+  "redacted": {
+    "review": {
+      "body": "Report type: Feedback\n\n## AIRK area\n\nWorkbench\n\n## What worked or caused friction\n\nPreserves <sample> text.\n\n## Why\n\nCafé\n",
+      "body_bytes": 123,
+      "destination": "github.com/iokaio/airk-feedback",
+      "kind": "feedback",
+      "notice": "Everything you send will be publicly visible on GitHub, including any diagnostic details you include. The issue will be posted under your GitHub account. Review the full title and issue text before submitting.",
+      "prefill_url": null,
+      "redactions": [
+        {
+          "field": "Issue title",
+          "rule": "credential_key"
+        }
+      ],
+      "review_id": "03030303030303030303030303030303",
+      "review_sha256": "7ba9256fc864920efffac4d40fc9ba08a60389d399f3bdda1504399f198584d6",
+      "title": "[Redacted title]",
+      "title_bytes": 16,
+      "tracker_url": "https://github.com/iokaio/airk-feedback/issues/new"
+    },
+    "status": "feedback_prepared"
+  }
+}

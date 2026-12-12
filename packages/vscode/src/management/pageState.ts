@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { ErrorLine } from '../generated/i2';
+import type { WorkbenchExportRequest } from '../generated/i3';
+import type { ServiceLifecycleAction } from '../serviceLifecycle';
+
+/** Public observations sent by the editor host to the Management renderer. */
+export interface PublicManagementObservation {
+    readonly operation: string;
+    readonly input: unknown;
+    readonly output: unknown;
+    readonly ok: boolean;
+    readonly error?: string;
+    readonly retryable: boolean | null;
+    readonly retryAfterMs?: number;
+    readonly capturedAt: string;
+    readonly nativeError?: ErrorLine;
+}
+
+export type CatalogExportRequest = { type: 'management.catalog-export'; requestId: string; capture: WorkbenchExportRequest };
+
+export type IndexStatusRequest = { type: 'management.index-status'; requestId: string; indexId: string };
+
+export interface ManagementReadiness {
+    readonly trusted: boolean;
+    readonly nativeEnabled: boolean;
+    readonly service: string;
+}
+
+export type LifecycleState = { readonly action: ServiceLifecycleAction } & (
+    | { readonly phase: 'preparing' | 'pending' }
+    | { readonly phase: 'review'; readonly preparation: string; readonly instance: string; readonly input: unknown }
+    | { readonly phase: 'done'; readonly outcome: string; readonly failed: boolean; readonly recover?: string;
+        readonly diagnostic?: Pick<ErrorLine, 'code' | 'message' | 'retryable'> }
+);
+
+export type ScoringSetting = 'search' | 'screen-context';
+export type ScoringChange = {
+    readonly type: 'scoring-setting';
+    readonly setting: ScoringSetting;
+    readonly expectedRevision: string;
+    readonly enabled: boolean;
+};
+
+export interface ScoringPanelState {
+    readonly ready: ManagementReadiness;
+    readonly busy: boolean;
+    readonly observations: readonly PublicManagementObservation[];
+    readonly scoringApplying?: boolean;
+    readonly scoringChange?: { readonly message: ScoringChange; readonly receipt: PublicManagementObservation };
+}

@@ -99,42 +99,86 @@ fn selectors(
     compact: &Artifact,
     version: u32,
 ) -> Result<BTreeSet<Sha256Digest>> {
+    let _stage = airk_core::stage_timing::scope("postings.selectors");
     let artifact = store.load_retained(compact)?;
 
     let mut selectors = BTreeSet::from([
         Lookup::Files.identity(),
         Lookup::Language(&artifact.language).identity(),
     ]);
+    visit_selectors(&artifact, version, &mut |lookup| {
+        selectors.insert(lookup.identity());
+        ensure!(
+            selectors.len() <= MAX_SELECTORS_PER_ARTIFACT,
+            "current artifact selector limit exceeded"
+        );
+        Ok(())
+    })?;
+    Ok(selectors)
+}
+
+/// The fact and edge selectors of one materialized artifact (everything but
+/// `Files` and `Language`), with the terminal-call rule of posting version 1.
+fn visit_selectors(
+    artifact: &Artifact,
+    version: u32,
+    visit: &mut dyn FnMut(Lookup<'_>) -> Result<()>,
+) -> Result<()> {
     for fact in &artifact.facts {
-        selectors.insert(Lookup::FactName(&fact.name).identity());
-        selectors.insert(Lookup::FactKind(&fact.kind).identity());
+        visit(Lookup::FactName(&fact.name))?;
+        visit(Lookup::FactKind(&fact.kind))?;
         if let Some(code) = &fact.code {
             if version == 1
                 && let Some(name) = airk_core::code::terminal_call_name(code, &fact.kind)
             {
-                selectors.insert(Lookup::FactName(name).identity());
+                visit(Lookup::FactName(name))?;
             }
-            selectors.insert(Lookup::FactName(&code.qualified_name).identity());
-            selectors.insert(Lookup::FactName(&code.symbol_id).identity());
+            visit(Lookup::FactName(&code.qualified_name))?;
+            visit(Lookup::FactName(&code.symbol_id))?;
             if let Some(owner) = &code.owner_id {
-                selectors.insert(Lookup::EdgeSource(owner).identity());
-                selectors.insert(Lookup::EdgeTarget(&code.symbol_id).identity());
+                visit(Lookup::EdgeSource(owner))?;
+                visit(Lookup::EdgeTarget(&code.symbol_id))?;
             }
             if let Some(target) = &code.target {
                 let source = code
                     .owner_id
                     .clone()
                     .unwrap_or_else(|| format!("file:{}", artifact.path));
-                selectors.insert(Lookup::EdgeSource(&source).identity());
-                selectors.insert(Lookup::EdgeTarget(target).identity());
+                visit(Lookup::EdgeSource(&source))?;
+                visit(Lookup::EdgeTarget(target))?;
             }
         }
+    }
+    Ok(())
+}
+
+/// The plain index selectors of a materialized artifact: exactly the posting
+/// selectors except `Files` and `Language`, which the `files` table answers.
+pub(crate) fn plain_selectors(
+    artifact: &Artifact,
+    version: u32,
+) -> Result<Vec<crate::index::Selector>> {
+    use crate::index::{Selector, SelectorKind};
+    let mut selectors = BTreeSet::new();
+    visit_selectors(artifact, version, &mut |lookup| {
+        let (kind, value) = match lookup {
+            Lookup::FactName(value) => (SelectorKind::FactName, value),
+            Lookup::FactKind(value) => (SelectorKind::FactKind, value),
+            Lookup::EdgeSource(value) => (SelectorKind::EdgeSource, value),
+            Lookup::EdgeTarget(value) => (SelectorKind::EdgeTarget, value),
+            Lookup::Files | Lookup::Language(_) => return Ok(()),
+        };
+        selectors.insert(Selector {
+            kind,
+            value: value.to_owned(),
+        });
         ensure!(
             selectors.len() <= MAX_SELECTORS_PER_ARTIFACT,
             "current artifact selector limit exceeded"
         );
-    }
-    Ok(selectors)
+        Ok(())
+    })?;
+    Ok(selectors.into_iter().collect())
 }
 
 /// Accumulates final afterimages and charges them before they can grow beyond
@@ -272,6 +316,7 @@ impl PostingChanges {
         previous: Option<&CapturedInput>,
         next: Option<&CapturedInput>,
     ) -> Result<()> {
+        let _stage = airk_core::stage_timing::scope("postings.update");
         if plan
             .get(map::key(scope, map::MapDomain::Metadata, TERMINAL_NAMES)?)?
             .is_some()
@@ -380,6 +425,7 @@ impl PostingChanges {
         plan: &mut map::MapPlan<'_>,
         scope: &CurrentScope,
     ) -> Result<impl Iterator<Item = map::MapChange>> {
+        let _stage = airk_core::stage_timing::scope("postings.finish");
         self.recover_missing(plan, scope)?;
         if self.complete {
             let change = map::MapChange::new(
@@ -402,13 +448,10 @@ pub struct PathPage {
 }
 
 impl CurrentRead {
+    /// The plain index always stores terminal-call selectors (index CONTRACT.md).
     pub fn terminal_call_postings_complete(&self) -> Result<bool> {
-        let value = self.map_get(map::MapDomain::Metadata, TERMINAL_NAMES)?;
-        ensure!(
-            value.as_deref().is_none_or(|bytes| bytes == b"1"),
-            "invalid terminal call posting marker"
-        );
-        Ok(value.is_some())
+        self.live()?;
+        Ok(true)
     }
     /// Authenticates all fixed shards before deciding absence or pagination.
     /// Only at most limit+1 matching paths are retained in memory. A caller's
@@ -420,49 +463,95 @@ impl CurrentRead {
         after: Option<&str>,
         limit: usize,
     ) -> Result<PathPage> {
+        self.lookup_paths_filtered(lookup, prefix, after, limit, |_| Ok(true))
+    }
+    /// Additional immutable candidate selection, after existing read/policy
+    /// authority and before bounded pagination. Predicate errors refuse the
+    /// lookup; they never establish an empty result. The predicate must not
+    /// reenter this reader or read live sources.
+    pub fn lookup_paths_filtered(
+        &self,
+        lookup: Lookup<'_>,
+        prefix: &str,
+        after: Option<&str>,
+        limit: usize,
+        select: impl FnMut(&str) -> Result<bool>,
+    ) -> Result<PathPage> {
+        self.lookup_paths_filtered_checked(lookup, prefix, after, limit, select, || Ok(()))
+    }
+    /// Cooperative work checks run before every shard, candidate and final
+    /// artifact validation, including candidates rejected by scope or selection.
+    /// The checkpoint receives no indexed data and errors refuse the whole lookup.
+    /// Selection still runs only after existing read/policy authority.
+    pub fn lookup_paths_filtered_checked(
+        &self,
+        lookup: Lookup<'_>,
+        prefix: &str,
+        after: Option<&str>,
+        limit: usize,
+        mut select: impl FnMut(&str) -> Result<bool>,
+        mut checkpoint: impl FnMut() -> Result<()>,
+    ) -> Result<PathPage> {
         ensure!(
             prefix.len() <= 8192
                 && after.is_none_or(valid_current_path)
                 && (1..=100_000).contains(&limit),
             "invalid current path lookup bounds"
         );
-        let selector = lookup.identity();
-        let mut candidates = BTreeSet::new();
+        use crate::index::{MAX_PAGE, PathLookup, Selector, SelectorKind};
+        let engine = match lookup {
+            Lookup::Files => PathLookup::Files,
+            Lookup::Language(value) => PathLookup::Language(value.to_owned()),
+            Lookup::FactName(value) => PathLookup::Selector(Selector {
+                kind: SelectorKind::FactName,
+                value: value.to_owned(),
+            }),
+            Lookup::FactKind(value) => PathLookup::Selector(Selector {
+                kind: SelectorKind::FactKind,
+                value: value.to_owned(),
+            }),
+            Lookup::EdgeSource(value) => PathLookup::Selector(Selector {
+                kind: SelectorKind::EdgeSource,
+                value: value.to_owned(),
+            }),
+            Lookup::EdgeTarget(value) => PathLookup::Selector(Selector {
+                kind: SelectorKind::EdgeTarget,
+                value: value.to_owned(),
+            }),
+        };
+        // Pages arrive in path order; filters run before the caller's limit.
+        let mut paths = Vec::new();
         let mut bytes = 0usize;
-        for shard in 0..=u8::MAX {
-            let Some(encoded) =
-                self.map_get(map::MapDomain::Posting, &identity(selector, shard))?
-            else {
-                continue;
-            };
-            let posting = Posting::decode(&encoded, selector, shard)?;
-            for path in posting.paths {
-                if path.starts_with(prefix) && after.is_none_or(|after| path.as_str() > after) {
+        let mut cursor = after.map(str::to_owned);
+        let mut truncated = false;
+        'pages: loop {
+            checkpoint()?;
+            let page = self
+                .with_index(|index| index.lookup(&engine, prefix, cursor.as_deref(), MAX_PAGE))?;
+            for path in page.paths {
+                checkpoint()?;
+                if self.accepts_path(&path) && select(&path)? {
+                    if paths.len() == limit {
+                        truncated = true;
+                        break 'pages;
+                    }
                     bytes = bytes
                         .checked_add(path.len())
                         .context("current path page byte overflow")?;
-                    candidates.insert(path);
-                    if candidates.len() > limit + 1 {
-                        bytes -= candidates.pop_last().expect("candidate exists").len();
-                    }
                     ensure!(
                         bytes <= MAX_CHANGED_BYTES,
                         "current path page byte limit exceeded"
                     );
+                    paths.push(path);
                 }
             }
+            match page.next_after {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
         }
-        let truncated = candidates.len() > limit;
-        if truncated {
-            candidates.pop_last();
-        }
-        for path in &candidates {
-            ensure!(
-                self.artifact(path)?.is_some(),
-                "current posting references absent artifact"
-            );
-        }
-        let paths = candidates.into_iter().collect::<Vec<_>>();
+        checkpoint()?;
+        self.live()?;
         let next_after = truncated.then(|| paths.last().expect("nonempty page").clone());
         Ok(PathPage { paths, next_after })
     }

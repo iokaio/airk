@@ -26,7 +26,8 @@ def main():
     environment = dict(os.environ, HTTP_PROXY="http://127.0.0.1:1",
                        HTTPS_PROXY="http://127.0.0.1:1", ALL_PROXY="http://127.0.0.1:1")
     with tempfile.TemporaryDirectory(prefix="airk managed café fixture-", dir=Path(__file__).resolve().parents[1] / "target") as temporary:
-        fixture = Path(temporary)
+        # The repository target can be a link to another volume.
+        fixture = Path(temporary).resolve(strict=True)
         provider = fixture / "organization payload"
         shutil.copytree(payload, provider)
         binary = provider / ("airk.exe" if os.name == "nt" else "airk")

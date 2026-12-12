@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "vectors": [
+    {
+      "name": "open-namespace",
+      "selection": {
+        "kind": "open",
+        "selection": {
+          "namespace": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      },
+      "authority_sha256": "6adb428ba07fdec1551f982ad2967319ab4eb4b2814dceada9b8af02ae93aaa9"
+    }
+  ]
+}

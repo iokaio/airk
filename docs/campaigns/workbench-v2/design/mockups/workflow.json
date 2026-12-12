@@ -1,0 +1,523 @@
+[
+  {
+    "id": "01-workflow-guide",
+    "area": "Guide",
+    "title": "Guide this work",
+    "subtitle": "Choose the question you need to answer for the payout export.",
+    "kind": "guide",
+    "panel": "Choose a starting point",
+    "lead": "A stage can be reopened when new evidence changes a decision.",
+    "body": [
+      [
+        "Requirements",
+        "Define the promise"
+      ],
+      [
+        "Research",
+        "Trace current behavior"
+      ],
+      [
+        "Design",
+        "Choose an approach"
+      ],
+      [
+        "Development",
+        "Bound the assignment"
+      ],
+      [
+        "Refactoring",
+        "Protect invariants"
+      ],
+      [
+        "Features",
+        "Extend a baseline"
+      ],
+      [
+        "Performance",
+        "Measure the bottleneck"
+      ],
+      [
+        "Testing",
+        "Check each claim"
+      ],
+      [
+        "Review",
+        "Decide what survives"
+      ]
+    ],
+    "inspector": {
+      "label": "Current decision",
+      "title": "Which date belongs in the CSV?",
+      "description": "The ticket says settlement. The workbook and current exporter use different date events.",
+      "details": [
+        [
+          "Decision owner",
+          "Maya Chen · Product"
+        ],
+        [
+          "Available evidence",
+          "Payments workbook + 2 repositories"
+        ],
+        [
+          "Starting point",
+          "Requirements analysis"
+        ]
+      ],
+      "action": "Open requirements"
+    },
+    "selected": 0
+  },
+  {
+    "id": "02-requirements",
+    "area": "Guide",
+    "title": "Define the requirement",
+    "subtitle": "Turn a customer request into an observable acceptance example.",
+    "kind": "compare",
+    "panel": "Resolve the meaning of settlement",
+    "lead": "Compare the request with the governing source before assigning implementation.",
+    "body": [
+      [
+        "Customer request",
+        "Payout operations",
+        "“Add the settlement date to the payout export.”",
+        "PAY-184 · request excerpt",
+        "Open"
+      ],
+      [
+        "Product definition",
+        "Bank posting date",
+        "The settlement date is the day the bank posts the payout.",
+        "Payments.xlsx · Payouts!D18",
+        "Verified"
+      ]
+    ],
+    "inspector": {
+      "label": "Acceptance example",
+      "title": "Posting crosses midnight",
+      "description": "A payout submitted on 29 Nov and posted on 30 Nov must export 30 Nov as the settlement date.",
+      "details": [
+        [
+          "Decision owner",
+          "Maya Chen"
+        ],
+        [
+          "Exception to resolve",
+          "Unposted payout"
+        ],
+        [
+          "In scope",
+          "Customer-facing CSV"
+        ]
+      ],
+      "action": "Save requirement"
+    },
+    "note": "Open question   What should appear when a payout has not yet posted?"
+  },
+  {
+    "id": "03-reading-path",
+    "area": "Guide",
+    "title": "Trace the payout export",
+    "subtitle": "Follow one payout from its definition to the consumer that reads it.",
+    "kind": "flow",
+    "panel": "Reading path",
+    "lead": "Select a stop to inspect its source and the reason it belongs on this path.",
+    "body": [
+      [
+        "Requirement",
+        "Posting date",
+        "Payments.xlsx · Payouts!D18",
+        "Verified"
+      ],
+      [
+        "Producer",
+        "write_payout_row",
+        "Exporter · src/csv.rs:81–97",
+        "Verified"
+      ],
+      [
+        "Consumer",
+        "parse_v1_row",
+        "Importer · src/parse.rs:44–56",
+        "Verified"
+      ],
+      [
+        "Verification",
+        "Installed importer behavior",
+        "Release-matched fixture is missing",
+        "Open"
+      ]
+    ],
+    "inspector": {
+      "label": "Selected source",
+      "title": "parse_v1_row",
+      "description": "The parser rejects a row unless it has exactly three fields. This establishes behavior for the checked-out revision.",
+      "details": [
+        [
+          "Repository",
+          "Importer @ 79ac04e"
+        ],
+        [
+          "Inspect next",
+          "Generated owner or defining source"
+        ],
+        [
+          "Open question",
+          "Which version is installed?"
+        ]
+      ],
+      "action": "Open original source"
+    },
+    "selected": 2
+  },
+  {
+    "id": "04-design-options",
+    "area": "Guide",
+    "title": "Compare design options",
+    "subtitle": "Choose an export format while preserving the behavior of installed consumers.",
+    "kind": "compare",
+    "panel": "Compatibility decision",
+    "lead": "Both options add a bank posting date. Their compatibility costs differ.",
+    "body": [
+      [
+        "Option A",
+        "Append a fourth column",
+        "The existing v1 parser rejects rows with four fields.",
+        "F2 · parser branch and test",
+        "At risk"
+      ],
+      [
+        "Option B",
+        "Introduce a v2 export",
+        "Preserve the three-field v1 writer and offer v2 as a separate format.",
+        "D2 · proposed decision",
+        "Preferred"
+      ]
+    ],
+    "inspector": {
+      "label": "Decision record",
+      "title": "Version the export",
+      "description": "Maya selects a separate v2 CSV. The existing three-field format must remain available.",
+      "details": [
+        [
+          "Reason",
+          "Exact-width v1 parser"
+        ],
+        [
+          "Scope",
+          "Exporter changes only"
+        ],
+        [
+          "Check",
+          "Byte-compare the v1 fixture"
+        ]
+      ],
+      "action": "Record decision"
+    },
+    "note": "Smallest distinguishing check   Feed a four-field row to the release-matched v1 importer."
+  },
+  {
+    "id": "05-development",
+    "area": "Guide",
+    "title": "Prepare development work",
+    "subtitle": "Translate the accepted design into a bounded assignment for agent A.",
+    "kind": "paper",
+    "panel": "Implementation assignment",
+    "lead": "B3 · Draft from decision D2",
+    "body": [
+      [
+        "Objective",
+        "Add a v2 payout writer that exposes the bank posting date."
+      ],
+      [
+        "Allowed changes",
+        "Edit the Exporter writer and its tests. Keep the existing v1 output byte-for-byte compatible."
+      ],
+      [
+        "Acceptance",
+        "A posted payout uses its bank date. The v1 fixture still has three fields. Report the tested revision."
+      ],
+      [
+        "Return to reviewer",
+        "A diff, the selected test results, and any compatibility question that needs a product decision."
+      ]
+    ],
+    "inspector": {
+      "label": "Assignment",
+      "title": "Exporter / agent A",
+      "description": "The design is settled for the exporter. The importer is available as read-only research evidence.",
+      "details": [
+        [
+          "Baseline",
+          "Exporter @ 32fc5b1"
+        ],
+        [
+          "Decision",
+          "D2 · Maya Chen"
+        ],
+        [
+          "Issued by",
+          "Jo Rivera · developer"
+        ]
+      ],
+      "action": "Open brief composer"
+    }
+  },
+  {
+    "id": "06-refactoring",
+    "area": "Guide",
+    "title": "Refactor the payout writer",
+    "subtitle": "Identify what must survive a change to the internal writer structure.",
+    "kind": "matrix",
+    "panel": "Behavior to preserve",
+    "lead": "Characterization evidence ties each promise to its baseline.",
+    "body": [
+      [
+        "v1 field order",
+        "Golden CSV · three ordered fields",
+        "Covered"
+      ],
+      [
+        "Empty posting date",
+        "No example for an unposted payout",
+        "Open"
+      ],
+      [
+        "Invalid currency",
+        "Validation error fixture · v1",
+        "Covered"
+      ],
+      [
+        "Public entry point",
+        "write_payout_row signature",
+        "Pinned"
+      ]
+    ],
+    "inspector": {
+      "label": "Invariant",
+      "title": "v1 field order",
+      "description": "Move the formatting code while keeping the exported bytes identical for the accepted fixture.",
+      "details": [
+        [
+          "Baseline",
+          "Exporter @ 32fc5b1"
+        ],
+        [
+          "Required check",
+          "Compare old and new CSV bytes"
+        ],
+        [
+          "Open question",
+          "Unposted payout behavior"
+        ]
+      ],
+      "action": "Draft refactor brief"
+    },
+    "columns": [
+      "Invariant",
+      "Baseline evidence",
+      "State"
+    ]
+  },
+  {
+    "id": "07-feature-design",
+    "area": "Guide",
+    "title": "Extend an accepted feature",
+    "subtitle": "Compare a requested feature with the promises in the last accepted report.",
+    "kind": "compare",
+    "panel": "Feature delta",
+    "lead": "Decide what the new behavior adds and which earlier promises still apply.",
+    "body": [
+      [
+        "Accepted baseline",
+        "Export on demand",
+        "Users can request the three-column v1 CSV. Existing imports rely on this shape.",
+        "Report R1 · accepted behavior",
+        "Accepted"
+      ],
+      [
+        "Feature request",
+        "Choose a v2 export",
+        "Expose the posting date in a separate format. Existing consumers can continue requesting v1.",
+        "PAY-184 · change request",
+        "Proposed"
+      ]
+    ],
+    "inspector": {
+      "label": "Rollout decision",
+      "title": "Who selects v2?",
+      "description": "The owner must specify whether format selection belongs to the operator or the integration client.",
+      "details": [
+        [
+          "Existing user",
+          "v1 remains selectable"
+        ],
+        [
+          "New user",
+          "v2 includes bank posting date"
+        ],
+        [
+          "Affected consumer",
+          "Batch importer"
+        ]
+      ],
+      "action": "Create feature brief"
+    },
+    "note": "Carry forward   Keep the v1 regression and reopen only the format-selection decision."
+  },
+  {
+    "id": "08-performance",
+    "area": "Guide",
+    "title": "Measure month-end exports",
+    "subtitle": "Pin a comparable workload and test the bottleneck before choosing an optimization.",
+    "kind": "chart",
+    "panel": "Export time on 100,000 rows",
+    "lead": "Median elapsed time across five runs on the same fixture and runtime.",
+    "body": [
+      [
+        "Baseline",
+        8.4
+      ],
+      [
+        "Candidate",
+        6.1
+      ],
+      [
+        "Target",
+        5
+      ]
+    ],
+    "inspector": {
+      "label": "Experiment",
+      "title": "Date formatting in the writer",
+      "description": "The candidate moves formatting outside the inner loop. It improves the median and still misses the target.",
+      "details": [
+        [
+          "Runtime",
+          "Windows x64 · release build"
+        ],
+        [
+          "Input",
+          "Month-end fixture · 100,000 rows"
+        ],
+        [
+          "Correctness",
+          "v1 fixture bytes match"
+        ]
+      ],
+      "action": "Draft next experiment"
+    },
+    "note": "Profile evidence   Per-row date formatting accounted for 42% of baseline CPU samples."
+  },
+  {
+    "id": "09-test-coverage",
+    "area": "Guide",
+    "title": "Verify the acceptance claims",
+    "subtitle": "Read each claim alongside the actual check, revision, and remaining gap.",
+    "kind": "matrix",
+    "panel": "Verification matrix",
+    "lead": "Checks for Exporter revision b71e503 and the selected Importer checkout.",
+    "body": [
+      [
+        "v1 is unchanged",
+        "Golden fixture · receipt T7",
+        "Passed"
+      ],
+      [
+        "v2 uses bank date",
+        "Posting-date example · T8",
+        "Passed"
+      ],
+      [
+        "Release import works",
+        "Installed fixture unavailable",
+        "Open"
+      ],
+      [
+        "Full test run finished",
+        "Background launch only · T9",
+        "Unknown"
+      ]
+    ],
+    "inspector": {
+      "label": "Selected gap",
+      "title": "Installed importer",
+      "description": "The checked-out parser and a passing exporter test cannot establish behavior in the installed importer.",
+      "details": [
+        [
+          "Evidence needed",
+          "Release ID + matching fixture"
+        ],
+        [
+          "Owner",
+          "QA"
+        ],
+        [
+          "Next assignment",
+          "Read-only compatibility check"
+        ]
+      ],
+      "action": "Create test brief"
+    },
+    "columns": [
+      "Acceptance claim",
+      "Evidence at revision",
+      "Result"
+    ]
+  },
+  {
+    "id": "10-review",
+    "area": "Guide",
+    "title": "Review the change",
+    "subtitle": "Evaluate each claim and leave a decision another reviewer can follow.",
+    "kind": "list",
+    "panel": "Review queue",
+    "lead": "Select a claim to open its source, add a correction, or request a follow-up.",
+    "body": [
+      [
+        "01",
+        "v1 output is preserved",
+        "T7 · verified for the selected fixture",
+        "Verified"
+      ],
+      [
+        "02",
+        "Installed importer accepts v2",
+        "Agent B statement · release fixture absent",
+        "Disputed"
+      ],
+      [
+        "03",
+        "Versioned export is authorized",
+        "D2 · product owner decision",
+        "Verified"
+      ],
+      [
+        "04",
+        "Compatibility needs QA",
+        "Q1 · follow-up proposed by reviewer",
+        "Open"
+      ]
+    ],
+    "inspector": {
+      "label": "Review annotation",
+      "title": "Compatibility claim is too broad",
+      "description": "“The evidence covers this checkout. Please test the installed release before we describe it as compatible.”",
+      "details": [
+        [
+          "Reviewer",
+          "Elena Wu"
+        ],
+        [
+          "Attached to",
+          "F2 · Importer @ 79ac04e"
+        ],
+        [
+          "Disposition",
+          "Exporter accepted; QA open"
+        ]
+      ],
+      "action": "Record review"
+    },
+    "selected": 1
+  }
+]

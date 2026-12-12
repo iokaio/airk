@@ -1,102 +1,109 @@
 # AIRK: Local Search for Coding Agents
 
-**1.8.7:** CLI and Workbench reads use the MCP handlers and retain their full results, including configured `query_concurrency` in status/diagnostics. This release consolidates all unpublished 1.8.0-1.8.6 storage, startup, retrieval, concurrency and Workbench improvements. See the [consolidated release notes](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.8.7.md) for current behavior and dated validation.
+## Requires AIRK Service
 
-**Find the code and documents behind a feature. Give your coding agent cited evidence, or explore it yourself in AIRK Workbench.**
+This extension is the VS Code front end of **AIRK Service**, a separately installed local program that indexes your code and documents and answers searches on this computer. The extension contains no service and no native code. **Installing or updating this extension never installs, updates, repairs or removes AIRK Service.** The service has its own installer and uninstaller.
 
-AIRK builds a searchable local index of your project so you and your coding tools can retrieve relevant passages, definitions and document facts without loading entire files into every request. Use it with MCP clients such as Claude Code, Codex and GitHub Copilot, or work directly in VS Code with no coding agent required.
+When the service is absent, **Install AIRK Service** offers **Download and install automatically**, **Install manually** and **Not now**. Automatic installation shows the version, platform and default locations for your review before anything downloads. It uses the official compatible GitHub release, verifies its digest, its GitHub build provenance and the platform publisher signature where one applies, and runs the installer without prompts. **Install manually** and **Not now** never download anything. A stopped, damaged or incompatible installation shows **Start** or **Check again** instead.
 
-**Configurable concurrent evidence requests.** Management → Service → **Concurrent requests…** selects **4, 8, 16, 32 or 64**, default **16**, with one additional status/control slot. MCP admission, independent native channels and project workers use the same setting. Changes apply to subsequent requests without restarting agents; accepted work drains when capacity decreases. Finite queues, source scope, revision identity and typed retry receipts remain authoritative.
+To install the service yourself, get your platform's AIRK Service installer from the [AIRK downloads page](https://airk.ioka.io/index.html) or [GitHub Releases](https://github.com/iokaio/airk/releases).
 
-**Complete evidence across interfaces.** CLI and Workbench retain the MCP handlers' full results: provenance, readiness, coverage, continuations and retry details. Workbench exposes filters, exact/suffix/contains matching, count/file summaries and conditional/continuity inputs. **Complete response** and full JSON/Markdown exports retain the result even when cited cards are shown; selected-evidence exports identify their subset. Status and diagnostics report configured capacity, including inside completed plan steps. See the [1.8.7 behavior and validation](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.8.7.md).
+- **Windows:** run the installer (`.exe`). No administrator rights are needed.
+- **macOS:** choose the disk image for Apple silicon or Intel and follow its steps. The release workflow signs and notarizes both installers.
+- **Linux:** extract the archive and run its `install.sh`.
 
-- **Find useful context:** search code and documents together, then narrow the scope to a file, folder or named definition.
-- **Inspect the evidence:** open cited sources, read surrounding context and keep source locations and indexed revisions with your results.
-- **Keep retrieval local:** indexing, lexical and semantic search run on your machine with bundled models. AIRK needs no cloud service or API key.
+Each platform also has a portable archive that runs without an installer. The service registry uses SQLite WAL. AIRK converts the supported registry format from earlier versions once after upgrade. Older versions cannot open the converted registry. Confirm the service with `airk service status`. The extension finds the service only through the installer's per-user install record, verifies the installed `airk` before running it, and reaches the service only through `airk`.
 
-**Version 1.8.2 improves installed responsiveness.** Normal-editor acceptance testing observed quicker loading and previously slow or timed-out requests returning promptly. Five measured fresh sessions through the installed launcher returned available first statuses with no status timeout; median initialization through confirmed status was 2.29 seconds, with a 7.31-second first-session outlier. The retained 1.7.6 example took about 5.5 seconds including a timeout and a second request; these are unmatched observations, not a guaranteed speedup percentage. Read the [performance improvements and causal analysis](https://github.com/iokaio/airk/blob/main/docs/performance-improvements-1.8.2.md) for complete evidence and remaining native regressions.
+## Install the VS Code extension from a VSIX
 
-**Workbench improvements:** readiness proceeds independently of saved-history loading; New/Clear reuses the selected connection, Save avoids a duplicate session scan, and scalar status/save updates preserve complete exports. Query-first reveal, retained reading position and linked Select all/Copy selected controls make evidence easier to inspect and copy. In the retained 200-turn fixture, scalar status messages are over 95% smaller than full-state messages; this measures transfer work, not an elapsed UI speedup.
+Download [airk-1.9.0.vsix](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-1.9.0.vsix). In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the downloaded file. You can also run `code --install-extension airk-1.9.0.vsix` from the download folder. The same VSIX works on every supported platform.
 
-**Retained session choices:** each session keeps its selected tool, per-tool inputs and shared Scope/Recipe. Saved history restores those choices. **Reset this tool form** clears the active fields; New, Clear and Fork start fresh. Editing these choices submits no evidence request.
+## What AIRK does
 
-## Meet AIRK Workbench
+AIRK indexes your code and documents on your own machine. AIRK Workbench lets you search that evidence from VS Code, send exactly the passages you choose to the coding agent you pick, and keep a record the next person can reopen. Indexing, search and scoring run locally, with no cloud service or API key.
 
-Workbench is a compact evidence workspace in VS Code’s secondary sidebar. Ask about a named symbol, for example “I want to know about struct Owner.”, or use a slash command or evidence recipe. Inspect the retrieved evidence and open the original source. Copy cited results as Markdown or JSON, export a session, and return to recent investigations.
+![AIRK Workbench in VS Code with cited search results from a fictional fixture](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-workbench-vscode.png)
 
-A small toolbar holds history, settings and new-session controls. The **+** menu offers scope, recipes and tool forms when you need them, keeping the transcript available for results. Proposed plans remain editable and require an explicit run action. **No generative AI is used in AIRK Workbench**; supported intent parsing uses a fixed local classifier, and semantic retrieval uses local embeddings.
+## Workbench
 
-![AIRK Workbench 1.8.7 showing cited code and document evidence](https://raw.githubusercontent.com/iokaio/airk/main/docs/workbench/images/workbench-1.8.7-results.png)
+Workbench starts from what you are trying to settle:
 
-*Compiled Workbench 1.8.7 UI with fictional project data. Linked selection controls, source/context actions, Complete response and export are visible. This preview is not installed-editor qualification or a retrieval-quality measurement.*
+- **Architect.** Find which behavior governs when a contract and its implementation disagree, and record a recommendation that names the owner who must decide.
+- **Developer.** Find the definition behind a field, even in a workbook outside the repository. Send the selected evidence to an agent and review the patch.
+- **QA.** Compare an agent's report with what was observed on a build. Hold sign-off until a receipt covers the case, then accept it.
+- **Writer.** Check which sentence the sources support, and accept wording with a citation.
 
-## AIRK Explorer: search, inspect and manage
+Select **AIRK** in the Activity Bar or run **AIRK: Open Workbench**. To search from a file, select text and run **AIRK: Search selection in Workbench**. Results cite the file, the location and the indexed revision, and open at the cited line.
 
-Explorer brings search, code navigation, document facts, evidence review and indexing controls into one editor workspace. Check what is indexed, inspect source citations, and manage projects, storage and agent connections.
+How an agent turn works:
 
-![AIRK Explorer showing indexed project evidence and navigation](https://raw.githubusercontent.com/iokaio/airk/main/docs/explorer/images/explorer-1.7.1.png)
+- Searching, indexing, editing evidence and reopening a record start no agent. An agent runs only when you click **Send**, under its own signed-in profile. Sub-agents start only while **Allow sub-agents** is on.
+- Before Send, Workbench shows the destination and the exact evidence that will leave, with secrets filtered out.
+- AIRK writes nothing to your workspace. The agent's permission level decides what it can change. **Full access** is the default after you acknowledge the risk, and you can save **Auto**, **Ask before editing** or **Read-only** where the client supports them.
+- Each turn gets its own private AIRK tool connection, limited to the indexes approved for that turn and closed when the turn ends. The turn's trail records every AIRK tool call and lists file changes observed in the turn's write folder. The trail says when that view is incomplete.
+- When an agent asks about folder trust, a permission or sign-in, or stops with a reason, Workbench shows the agent's own message and relays only the option you pick.
+- Saved evidence is a snapshot. A citation whose source has changed shows "may be out of date".
 
-*Explorer 1.7.1 preview with fictional observations. In 1.7.2, Workbench moves to the toolbar and project selection moves into Overview and Management. Not installed-editor qualification.*
+The same Workbench opens in the browser with `airk workbench --web` and in the terminal with `airk workbench`.
 
-## Get your first result
+![AIRK Workbench in the browser with cited search results from a fictional fixture](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-workbench-web.png)
 
-1. **Install AIRK** for your workspace host’s OS and architecture. The native runtime and local models are bundled; no Docker, Rust toolchain or separate API key is needed to use the extension. VS Code 1.140 or newer is required.
-2. **Open a trusted project.** With automatic setup enabled, AIRK registers the folder and starts indexing saved files. Open **AIRK Explorer → Management** to inspect progress, readiness and any skipped or failed files.
-3. **Try Workbench.** It opens once after successful setup, or run **AIRK: Open Workbench**. Start with `/files` to see indexed paths. Then try `/search retry --mode lexical`, replacing `retry` with a term in your project, and open a cited result.
-4. **Connect an agent when you want one.** Run **AIRK: Connect Coding Agent**, review its scoped configuration, and enable or approve AIRK in that client. Ask the agent to discover AIRK’s tools, check `status`, search the relevant scope and verify the cited live files before editing.
+![AIRK Workbench console in a terminal with search results from a fictional fixture](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-workbench-console.png)
 
-Success means a query returns evidence for the intended project and its citations open the expected source. Indexing or connection failures remain visible; an enabled-server badge alone does not prove that your agent can retrieve evidence.
+## Agent CLIs
 
-## Three workflows to try
+These versions were checked on Windows x64:
 
-| Your task | Use AIRK to collect |
-|---|---|
-| Understand a feature | Matching code, named definitions and the design or requirement that describes it. |
-| Investigate a bug | Relevant source passages, textual references and test mentions to inspect before changing behavior. |
-| Prepare a change | A scoped evidence set with citations, an editable read-only plan, and Markdown or JSON you can share with your agent. |
+| Agent CLI | Workbench permission levels |
+| --- | --- |
+| Claude Code 2.1.330 | Full access, Auto, Ask before editing, Read-only |
+| Codex 0.171.0 | Full access, Auto, Ask before editing, Read-only |
+| GitHub Copilot CLI 1.0.121 | Full access, Ask before editing, Read-only (Auto resolves to Ask) |
+| Grok 1.0.100 | Full access only |
+| Antigravity 1.5.21 | Full access only |
 
-In Workbench, try `/symbols YourSymbol`, `/outline path/to/file`, or `/read path/to/file:1-20` with names and paths from your project. The **+** menu includes recipes for definitions, document evidence, possible impact, test mentions, components and readiness. These workflows collect evidence; they do not edit source files or execute your tests.
+Workbench never signs in for you. A CLI that is not signed in shows as unavailable with the command to run. Use **Choose or refresh clients** in Workbench to see the levels each installed CLI offers.
+
+## Connect a coding agent over MCP
+
+Agents can also call AIRK directly. Run **AIRK: Connect Coding Agent** to write the entry for Claude Code, Codex or VS Code / GitHub Copilot, then reconnect that client. Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, with no token and no certificate step. Because there is no token, any local program that can reach that address can read the indexes this installation serves. An agent reads the scope in its entry or the saved workspace default; it cannot widen its own scope.
+
+The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`. Other MCP clients can use the same endpoint with manual configuration. [Agent setup](https://github.com/iokaio/airk/blob/v1.9.0/docs/product/setup/agent-integration.md)
+
+## Manage AIRK from VS Code
+
+The **AIRK Management** editor panel brings together indexes and sources, jobs and logs, service status, agent connections, Records and local scoring. **Open AIRK Admin** opens browser management.
+
+Use **Records** to find saved evidence, recommendations, holds and accepted wording. Read across the indexes in a selected index set, or narrow the read to specific member indexes. Reopen a record to see its saved evidence and citations.
+
+Use the **Dark** switch at the right of the AIRK title bar to choose Dark or Light. Dark is the default. VS Code saves `airk.appearance` in your user settings. It applies across Workbench, Management and Help. The browser remembers its own choice. VS Code high-contrast themes use editor colors.
+
+In Management, **Copy or save…** offers JSON and Markdown for either the complete results or the rows you select.
+
+![AIRK Admin project overview with a fictional project and source folder](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-admin-web.png)
+
+AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status** shows the model and CPU scoring readiness. You can turn off either scoring setting independently.
+
+Indexing and scoring run on the CPU on every platform. The service embeds MiniLM for retrieval and gte for scoring. Nothing else needs to be installed. AIRK re-ranks up to the top 10 results within 6 seconds, or 12 seconds when any result is long. The same limits apply to Screen context. If a query and passage exceed the model's 512-token input, AIRK scores the leading passage tokens that fit and reports the shortened span. At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and keeps the rest in ordinary order. If scoring cannot run at all, AIRK gives the reason and keeps ordinary order.
 
 ## Code and documents in one index
 
-AIRK combines lexical and local semantic search with bounded reads and structured evidence. Supported formats include source code, Markdown, text, PDF, DOCX, XLSX and PPTX. Document citations retain original locations such as pages, slides, paragraphs and worksheet cells where extraction supports them. See [format support and limits](https://github.com/iokaio/airk/blob/main/docs/document-indexing.md).
+AIRK combines lexical and local semantic search with bounded reads. Supported formats include source code, Markdown, text, PDF, DOCX, XLSX and PPTX. Document citations keep original locations such as pages, slides, paragraphs and worksheet cells where extraction supports them. [Formats and limits](https://github.com/iokaio/airk/blob/v1.9.0/docs/product/indexing/document-indexing.md)
 
-Results identify the indexed revision and source hash. Unsaved edits, pending indexing, skipped extraction and parser limitations can affect what is available. Code references and relationships are candidates unless supported by stronger provider evidence; AIRK does not claim complete language understanding or complete impact analysis.
+Results identify the indexed revision and source hash. Unsaved edits, pending indexing, skipped extraction and parser limits can affect what is available. Code references are candidates, not complete language understanding or impact analysis.
 
-## Use your existing coding agent
+## Known limits
 
-One AIRK MCP endpoint gives independently configured clients access to the same project index. Your agent handles reasoning and code changes; AIRK supplies bounded evidence.
+- An MCP agent needs a saved scope or folder default (`airk scope default`); otherwise its reads return `scope_required`.
+- Grok and Antigravity run only in Full access. Workbench-managed sub-agent limits are unavailable for both.
+- Scoring on a physical Intel Mac remains unqualified. The retained Intel-target check ran under Rosetta.
 
-| Client | AIRK setup route |
-|---|---|
-| VS Code / GitHub Copilot | Workspace MCP registration and VS Code’s MCP controls. |
-| Claude Code | Project MCP configuration and client approval. |
-| Codex | Scoped TOML configuration and the client’s MCP controls. |
-| Gemini CLI / Antigravity | Project configuration and client-specific enablement. |
-| Cursor, Cline, Roo, Junie and others | Configuration previews or connection guidance for the selected client. |
+The complete list is in the [known issues](https://github.com/iokaio/airk/blob/v1.9.0/docs/campaigns/workbench-v2/known-issues.md).
 
-These are configuration routes, not a claim that every client/version has passed end-to-end testing. Use the built-in setup guide and [integration documentation](https://github.com/iokaio/airk/blob/main/docs/agent-integration.md). AIRK’s connection check verifies its helper; a successful request in your agent verifies that client’s access.
+## Privacy
 
-## Local control and transparent limits
-
-Project indexes stay separate from source files. Native background watching updates saved-file evidence; pause, manual-update and semantic opt-out settings remain available. Explorer’s Management tabs show indexing progress, published readiness, storage, service state, agent setup and logs. Explorer’s **Workbench** toolbar button, immediately left of Help, toggles secondary-sidebar visibility and shows a pressed state while visible. The project selector is available inside Overview and Management; its selection remains shared across Explorer screens.
-
-AIRK does not use a remote inference service. If you give retrieved evidence to an external coding agent, that agent’s provider, privacy and approval policies still apply. Local retrieval does not make the agent itself offline.
-
-Usage reporting can help inspect retrieval activity and supplied measurement scenarios. Context, token or cost savings depend on the task and agent; AIRK does not promise a universal reduction in tokens, time or bills.
-
-Developer references: [MCP tools](https://github.com/iokaio/airk/blob/main/docs/mcp-developer-guide.md) and [CLI commands](https://github.com/iokaio/airk/blob/main/docs/cli-developer-guide.md) explain purpose, examples, implementation ownership and the 28-tool unified versus 18-tool native catalogs.
-
-## Version and setup notes
-
-**Included in 1.8.2:** Supported developer, writer, architect and QA/tester requests retrieve code/document evidence, including simple symbol questions such as “I want to know about struct Owner.” Unsupported requests still ask for clarification, and multiple matches remain cited candidates. Workbench reveals the query bubble for a new pending, completed or failed reply, keeping the question visible above its details and results. Sidebar tab switches retain the reading position. Structured results have linked **Select all N** controls above and below the cards, with **Copy selected** in both rows. It admits supported forward runtime upgrades through the 1.8 line. Explorer publishes verified service health before optional management observations finish and delivers each successful Search result once. Index readiness remains separate, and installed responsiveness and native throughput have separate measurement results. See the [candidate record](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.8.7.md#candidate-1-8-2). Automatic Explorer observations use lightweight status; explicit Refresh obtains separately aged details. Eligible saved selected projects can appear in Explorer and Workbench before other workspace roots finish preparation; native scope and lifecycle checks still apply. First semantic requests can wait within a bounded startup allowance for the embedding-helper connection to become available. Workbench reuses its selected connection across New/Clear, avoids a duplicate session scan when saving, and sends scalar status/save updates while retaining complete export values. Updated indexes publish source-bound optional pages for native facts, relationships, imported assertions and text ranges. Eligible native-owned collections can use selected-page readers with automatic physical integrity maintenance and fresh crash recovery; unsupported storage boundaries and omitted optional representations retain strict reads. Integrated storage and release qualification remains in progress.
-
-**Published version 1.7.6** asks before the first installation what it will change, can run without starting any AIRK process (`airk.runtime.nativeExecution`), removes its terminal integration on uninstall and reports interrupted cleanups, and adds **AIRK: Review and Remove AIRK Data**. Common credential files are skipped by default. [Release notes and validation limits](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.7.6.md) document the changes. Earlier records remain in the [release archive](https://github.com/iokaio/airk/blob/main/docs/releases/README.md).
-
-VS Code may require **Developer: Reload Window** to replace an already running extension after an upgrade. AIRK keeps a **Reload to finish update** action when it detects a pending replacement. VS Code saves sidebar tab order; drag the AIRK tab to the right if needed. `airk.cli.autoInstall: false` disables automatic installation and registration; discovery can still run bundled native probes. `airk.runtime.nativeExecution: false` starts no AIRK process at all, and `airk.cli.shellIntegration` limits which shell startup files setup edits.
-
-Before the first installation AIRK shows what setup changes and lets you set up, customize, defer or decline it. Setup installs the runtime/CLI, updates user PATH or marked shell-profile blocks and starts background indexing of registered folders; home folders and drive roots need an explicit choice. Hidden files can be included; common credential files are skipped by default, but AIRK is not a secret scanner, so ignore other sensitive sources before indexing. Index objects and saved Workbench results can retain excerpts, and evidence returned to an agent may reach its provider. On macOS/Linux, new storage folders are created private to you, and storage other accounts may read is reported, not changed. Uninstall removes AIRK's terminal integration but preserves native indexes; use **AIRK: Review and Remove AIRK Data** first if you want them gone. See [installation and evidence privacy](https://github.com/iokaio/airk/blob/main/docs/vscode-extension.md#installation-and-evidence-privacy) for controls and cleanup limits.
+AIRK does not use a remote inference service. When you send evidence to a coding agent, that agent's provider, privacy and approval policies apply. Local retrieval does not make the agent itself offline.
 
 AIRK stands for **Artifact Indexing and Retrieval Kernel**. It is an independent local indexing and retrieval engine, licensed under Apache-2.0.
 
-[Source and issues](https://github.com/iokaio/airk) · [Documentation](https://github.com/iokaio/airk/blob/main/docs/README.md) · [Installation and troubleshooting](https://github.com/iokaio/airk/blob/main/docs/service-installation.md)
+[Source and issues](https://github.com/iokaio/airk) · [Documentation](https://github.com/iokaio/airk/blob/v1.9.0/docs/README.md) · [Release notes](https://github.com/iokaio/airk/blob/v1.9.0/docs/releases/release-1.9.0.md) · [Installation and troubleshooting](https://github.com/iokaio/airk/blob/v1.9.0/docs/product/setup/service-installation.md)

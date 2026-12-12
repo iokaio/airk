@@ -1,0 +1,32 @@
+{
+  "schema": "airk.workbench.gte-catalog/2",
+  "model": "Alibaba-NLP/gte-reranker-modernbert-base",
+  "revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
+  "files": [
+    {
+      "path": "model.fp16.safetensors",
+      "bytes": 299225378,
+      "sha256": "901033a8ca704cbed3c715a6011d8b474380cd110534445d6d51cf11dd85ddd1"
+    },
+    {
+      "path": "tokenizer.json",
+      "bytes": 3583499,
+      "sha256": "2aea6ff4701d063e7e029b6be695a1659f2caaa2ae4fb0e8b18285818271becd"
+    },
+    {
+      "path": "config.json",
+      "bytes": 1333,
+      "sha256": "c9316ff715158502dad782f35454eee18de984160618dc30afe7508feb46b7ce"
+    },
+    {
+      "path": "LICENSE-Apache-2.0.txt",
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+      "path": "NOTICE.md",
+      "bytes": 766,
+      "sha256": "0bd6132aa49141b776de6e55fcd32f1148a27a951896a1623fa8383a5859fcba"
+    }
+  ]
+}

@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Comparison controls for the installed suite's retained read envelopes."""
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+SCRIPTS = Path(__file__).parents[1]
+sys.path.insert(0, str(SCRIPTS))
+SPEC = importlib.util.spec_from_file_location("compare_reads", SCRIPTS / "integrated-suite" / "compare-reads.py")
+COMPARE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(COMPARE)
+
+
+def envelope(fingerprint, scope_digest, *, generation=54, revision=43, observed=1):
+    body = {
+        "generation": generation,
+        "observed_unix_ms": observed,
+        "request_id": f"request-{observed}",
+        "publication": {"token": f"airk-r1:fictional:{generation}"},
+        "scope_observation": {
+            "schema": 1, "qualifier": "selected_subset", "fingerprint": fingerprint,
+            "selection": {"owner": "agent", "scope_identity": "c" * 64, "catalog_revision": revision},
+            "members": [{"index_id": "idx_fictional", "memberships": [], "policy_digest": None,
+                         "policy_epoch": 0, "source_revision": 2, "source_root_ids": ["src_fictional"]}],
+        },
+        "source_verification": {"schema": "airk.saved-source-verification/1",
+                                "scope_digest": scope_digest, "selection_digest": scope_digest},
+        "hits": [{"path": "a.rs", "line": 3}],
+    }
+    return {"content": [{"type": "text", "text": json.dumps(body)}], "isError": False, "structuredContent": body}
+
+
+class UpgradeComparisonTests(unittest.TestCase):
+    def run_comparison(self, comparator, before, after):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [Path(directory) / name for name in ("before.json", "after.json")]
+            for path, value in zip(paths, (before, after)):
+                path.write_text(json.dumps(value), encoding="utf-8")
+            comparator([str(path) for path in paths])
+
+    def run_same(self, before, after):
+        self.run_comparison(COMPARE.check_same, before, after)
+
+    def test_upgrade_checks_each_versions_policy_contract_on_every_page(self):
+        def catalog(contract, revision=3):
+            return {"pages": [{"capabilities": {"policy_contract": contract, "authority_contract": 1},
+                               "page": {"revision": revision}},
+                              {"capabilities": {"policy_contract": contract, "authority_contract": 1},
+                               "page": {"revision": revision}}]}
+
+        def run(before, after, baseline="1.8.220", target="1.8.221"):
+            self.run_comparison(lambda paths: COMPARE.check_upgrade_library(*paths, baseline, target), before, after)
+
+        run(catalog(4), catalog(1))
+        run(catalog(4), catalog(4), "1.8.217", "1.8.218")
+        run(catalog(4), catalog(4), "1.8.219", "1.8.220")
+        run(catalog(1), catalog(1), "1.8.221", "1.9.0")
+        with self.assertRaisesRegex(ValueError, "Target catalog policy contract expected 1"):
+            run(catalog(4), catalog(4))
+        with self.assertRaisesRegex(ValueError, "Target catalog policy contract expected 4"):
+            run(catalog(4), catalog(1), "1.8.219", "1.8.220")
+        inconsistent = catalog(1)
+        inconsistent["pages"][1]["capabilities"]["policy_contract"] = 4
+        with self.assertRaisesRegex(ValueError, "Target catalog policy contract expected 1"):
+            run(catalog(4), inconsistent)
+        with self.assertRaisesRegex(ValueError, "page/revision"):
+            run(catalog(4), catalog(1, 4))
+
+    def test_upgrade_rejects_a_consistent_wrong_baseline_policy_contract(self):
+        baseline = {"pages": [{"capabilities": {"policy_contract": 3}} for _ in range(2)]}
+        target = {"pages": [{"capabilities": {"policy_contract": 1}} for _ in range(2)]}
+        with self.assertRaisesRegex(ValueError, "Baseline catalog policy contract expected 4 for AIRK 1.8.220"):
+            self.run_comparison(
+                lambda paths: COMPARE.check_upgrade_library(*paths, "1.8.220", "1.8.221"), baseline, target
+            )
+
+    def test_scored_upgrade_accepts_profile_and_numeric_changes_but_checks_order(self):
+        def scored(profile, scores):
+            value = envelope("a" * 64, "1" * 64)
+            value["_meta"] = {COMPARE.SCORING_META: {
+                "state": "scored", "ordinary_count": 3, "profile_sha256": profile,
+                "scored": [{"ordinary_rank": rank, "score": score} for rank, score in scores],
+            }}
+            return value
+
+        before = scored("e" * 64, [(1, 0.8), (3, 0.7)])
+        self.run_same(before, scored("f" * 64, [(1, 0.9), (3, 0.4)]))
+        with self.assertRaisesRegex(ValueError, "ordinary_rank"):
+            self.run_same(before, scored("f" * 64, [(3, 0.9), (1, 0.4)]))
+        with self.assertRaisesRegex(ValueError, "Invalid read-owner digest"):
+            self.run_same(before, scored("invalid", [(1, 0.9), (3, 0.4)]))
+
+    def test_new_service_instance_grant_digests_match(self):
+        self.run_same(envelope("a" * 64, "1" * 64, observed=1), envelope("b" * 64, "2" * 64, observed=2))
+
+    def test_scope_members_selection_and_results_stay_exact(self):
+        before = envelope("a" * 64, "1" * 64)
+        for after in (envelope("b" * 64, "2" * 64, revision=44), envelope("b" * 64, "2" * 64, generation=55)):
+            with self.assertRaises(ValueError):
+                self.run_same(before, after)
+        changed = envelope("b" * 64, "2" * 64)
+        for copy in (json.loads(changed["content"][0]["text"]), changed["structuredContent"]):
+            copy["scope_observation"]["members"][0]["source_revision"] = 3
+        changed["content"][0]["text"] = json.dumps(changed["structuredContent"])
+        with self.assertRaisesRegex(ValueError, "members/0/source_revision"):
+            self.run_same(before, changed)
+
+    def test_digest_shape_is_still_checked(self):
+        with self.assertRaisesRegex(ValueError, "Invalid read-owner digest"):
+            self.run_same(envelope("a" * 64, "1" * 64), envelope("not-a-digest", "2" * 64))
+
+    def test_reads_without_scope_compare_exactly_after_timing(self):
+        self.run_same({"pages": [{"items": [1], "observed_unix_ms": 1}]},
+                      {"pages": [{"items": [1], "observed_unix_ms": 2}]})
+        with self.assertRaises(ValueError):
+            self.run_same({"pages": [{"items": [1]}]}, {"pages": [{"items": [2]}]})
+
+
+def plane_read(owner, identity, fingerprint, *, read_scope=None, index="idx_fictional", hits=None):
+    """One fictional search read as a transport delivers it under its owner plane."""
+    selection = {"owner": owner, "scope_identity": identity, "catalog_revision": 49}
+    body = {
+        "scope_observation": {
+            "schema": 1, "qualifier": "selected_subset", "fingerprint": fingerprint, "selection": dict(selection),
+            "members": [{"index_id": index, "memberships": [{"membership_revision": 1, "project_id": "prj_fictional"}],
+                         "policy_digest": None, "policy_epoch": 0, "source_revision": 2,
+                         "source_root_ids": ["src_fictional"]}],
+        },
+        "hits": hits or [{"path": "a.rs", "line": 3}],
+    }
+    if read_scope is not None:
+        body["read_scope"] = read_scope
+    return {"content": [{"type": "text", "text": json.dumps(body)}], "isError": False, "structuredContent": body,
+            "_meta": {COMPARE.SCORING_META: {"state": "scored", "scope": dict(selection)}}}
+
+
+class PlaneParityTests(unittest.TestCase):
+    """5.10: the same read through the open agent route and the Admin I3 route."""
+
+    def agent(self, **changes):
+        options = {"read_scope": {"index_ids": ["idx_fictional"], "source": "named"}}
+        options.update(changes)
+        return plane_read("agent", "7" * 64, "0" * 64, **options)
+
+    def test_owner_plane_identities_and_open_route_read_scope_are_neutral(self):
+        self.assertEqual(COMPARE.plane_neutral(self.agent()),
+                         COMPARE.plane_neutral(plane_read("admin", "c" * 64, "e" * 64)))
+
+    def test_members_and_results_stay_exact(self):
+        admin = COMPARE.plane_neutral(plane_read("admin", "c" * 64, "e" * 64))
+        self.assertNotEqual(COMPARE.plane_neutral(self.agent(hits=[{"path": "b.rs", "line": 3}])), admin)
+        self.assertNotEqual(COMPARE.plane_neutral(plane_read("admin", "c" * 64, "e" * 64, index="idx_other")),
+                            COMPARE.plane_neutral(self.agent()))
+
+    def test_read_scope_must_name_the_read_members(self):
+        with self.assertRaisesRegex(ValueError, "read_scope does not name"):
+            COMPARE.plane_neutral(self.agent(read_scope={"index_ids": ["idx_other"], "source": "named"}))
+
+    def test_unknown_plane_and_digest_shapes_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "unknown read owner plane"):
+            COMPARE.plane_neutral(plane_read("browser", "c" * 64, "e" * 64))
+        with self.assertRaisesRegex(ValueError, "Invalid read-owner digest"):
+            COMPARE.plane_neutral(plane_read("admin", "c" * 64, "not-a-digest"))
+
+    def test_scoring_disclosure_must_repeat_the_read_selection(self):
+        read = plane_read("admin", "c" * 64, "e" * 64)
+        read["_meta"][COMPARE.SCORING_META]["scope"]["scope_identity"] = "d" * 64
+        with self.assertRaisesRegex(ValueError, "different selection"):
+            COMPARE.plane_neutral(read)
+
+
+def combined_search(owner, *, scored=False, cursor="keep-this-position"):
+    identity = ("c" if owner == "admin" else "e") * 64
+    selection = {"owner": owner, "scope_identity": identity, "catalog_revision": 49}
+    index = "idx_fictional"
+    hits = [{"citation": {"path": path, "start_line": 1, "end_line": 2, "content_hash": "8" * 64}}
+            for path in ("first.py", "second.py")]
+    body = {
+        "schema": "airk.combined-read/1",
+        "cursor": cursor,
+        "selection": {"selection": selection, "identity": identity},
+        "publication_vector": {"authority": identity, "members": [{
+            "index_id": index, "publication": {"token": "fictional-publication"}}]},
+        "members": [{"index_id": index, "result": {
+            "hits": hits, "scope_observation": {"schema": 1, "selection": selection,
+                                               "members": [{"index_id": index}], "fingerprint": identity}}}],
+        "ranking": [{"result_pointer": f"/members/0/result/hits/{position}",
+                     "origin": {"publication_ref": {"member": 0}}} for position in range(2)],
+    }
+    reply = {"content": [{"type": "text", "text": json.dumps(body)}], "isError": False, "structuredContent": body}
+    if scored:
+        reply["_meta"] = {COMPARE.SCORING_META: {"state": "scored", "scope": dict(selection),
+                          "ordinary_count": 2, "scored": [{"ordinary_rank": 2, "score": 0.9},
+                                                           {"ordinary_rank": 1, "score": 0.4}]}}
+    return reply
+
+
+class WorkbenchSearchComparisonTests(unittest.TestCase):
+    def test_human_reranking_preserves_complete_ordinary_agent_result(self):
+        agent = combined_search("agent")
+        browser = combined_search("admin", scored=True)
+        self.assertNotEqual(COMPARE.search_citations(agent), COMPARE.search_citations(browser))
+        self.assertEqual(COMPARE.workbench_search_copy(agent, "agent"),
+                         COMPARE.workbench_search_copy(browser, "admin"))
+        self.assertNotEqual(COMPARE.workbench_search_copy(agent, "agent"),
+                            COMPARE.workbench_search_copy(combined_search("admin", cursor="other-position"), "admin"))
+
+    def test_scoring_must_describe_the_exact_browser_selection_and_ranks(self):
+        with self.assertRaisesRegex(ValueError, "returned human scoring"):
+            COMPARE.workbench_search_copy(combined_search("agent", scored=True), "agent")
+        browser = combined_search("admin", scored=True)
+        annotation = browser["_meta"][COMPARE.SCORING_META]
+        annotation["scored"][0]["ordinary_rank"] = 3
+        with self.assertRaisesRegex(ValueError, "retained ordinary ranks"):
+            COMPARE.workbench_search_copy(browser, "admin")
+        annotation["scope"]["catalog_revision"] += 1
+        with self.assertRaisesRegex(ValueError, "different search selection"):
+            COMPARE.workbench_search_copy(browser, "admin")
+
+
+if __name__ == "__main__":
+    unittest.main()
