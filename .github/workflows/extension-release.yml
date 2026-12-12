@@ -8,7 +8,7 @@ on:
         type: string
         default: ''
       signed_run_id:
-        description: Successful GitHub release rehearsal or publication on this exact source commit and channel
+        description: Successful signed GitHub release rehearsal for this exact commit and channel
         type: string
         default: ''
       version:

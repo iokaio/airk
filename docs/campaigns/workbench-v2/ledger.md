@@ -14967,3 +14967,72 @@ Validation. Windows identity `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-8
 | Windows | `scripts/check-repo.ps1`, the d6 docs check, `git diff --check` | Passed. |
 
 Neither local host reproduced the hosted refusal before the change, so these runs show that the wait does not disturb a passing check; the hosted Apple Silicon rerun is the confirmation. Receipts are in `/home/tyler/airk-builds/install-settle-ed82cf8ad/receipts` and `~/airk-builds/install-settle-ed82cf8ad/receipts`. The Neo Cargo target was removed after the batch, and both private checkouts, caches and model copies afterwards. The Neo finished with 99,217,336 KiB free and 948 KiB of receipts, and C: with 391,881,564,160 bytes free.
+
+## 12 December 2026 · Option A for 1.9 CI and release
+
+The owner selected decision 105 and made 1.9 the first release through the new
+path. Work is on `ci/option-a` from `onnx/integrate` at `4957fa401`. The free
+feedback gate is `9c8153cea`. The Windows in-place publisher is `65bbf3e2f`.
+The four-target rehearsal and publication handoff are `c52cc8b2a`. The exact
+signed-bundle catalog is `7dac0d540`. Obsolete native transfer tooling and its
+CI tests were retired in `a8a6f1485`. Historical signed receipt readers remain.
+
+A code PR now compiles and launches the light CLI and runs the OS fixtures,
+contracts and UI tests. Local release qualification owns the debug and installed
+suites. On the nominated protected main SHA the rehearsal builds the four
+split pairs, runs the three product checks against each, smokes the Linux
+image, signs in the restricted environments and assembles. Publication takes
+the original signed rehearsal run ID. The stable 1.9 asset roster contains 33
+files. A test demonstrated that the former 30-file individual-candidate envelope
+refused this bundle. The signed reader now requires the exact catalog, per-file
+bounds, stored ZIP size budget and authenticated archive digest.
+
+**Windows reproduction.** The shell, current-session Explorer and default owner
+matched `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP was unavailable. No other Cargo writer was observed. C: had
+390,468,235,264 free bytes before admission. The isolated build reserved 32 GiB
+above a 100 GiB floor based on the previous staging build. D: had no new
+reservation. Rust 1.100.1 built offline with 12 jobs, release profile and
+incremental off. The target was `temp/ci-option-a-native/target`. The initial
+service/CLI compile timings were 7m16s and 2m32s. Python's default Windows
+private-directory mode granted OWNER RIGHTS in the first runtime. The checked
+local procedure requires an explicit inheritable human grant. The invocation
+stopped without a completion manifest. Its 647,453,682-byte output was left
+in place. No permissions were changed.
+
+The checked run at `a8a6f1485` used the same audited target, the preverified
+`wb-final-local/target/local-vector-model` inputs and the checked Admin
+inventory from `wb-build-1831/artifacts/win-staging-rename/admin.json`.
+The executable command, relative to the checkout, was:
+
+```powershell
+python -B scripts/build-service-runtime.py --profile release --diagnose-publish `
+  --destination temp/ci-option-a-native/runtime-private `
+  --staging-parent temp/ci-option-a-native/checked-parent `
+  --admin-inventory ../wb-build-1831/artifacts/win-staging-rename/admin.json
+```
+
+The warm build, import/model probes, notices and final inventory finished in
+20.67 s. Observer PID 87340 held both final images with read sharing only
+through publication. Its open handles independently produced the two hashes
+in the published manifest. The installer-manifest SHA-256 was
+`5b535ec2f40e085c1a85bae4dde1689a17aebecde0e1746cf9cc9a58eee412dc`.
+Service SHA-256 was
+`3a66e66af7fd308d2375d6b40b0c8aefb90e7a0bffb915057e7e3f3bb9ec3fb7`.
+CLI SHA-256 was
+`e2b44858b7cccd0c8060cc418a3dbda7754d4e21b8486ac2fb7c2b19b237e5ff`.
+The 1,209-entry completed runtime and 8,074-entry Cargo target passed the human
+ownership audit. Logs, receipt and four Cargo timing files remain in
+`temp/ci-option-a-native/`. Automatic shell approval rejected recursive
+removal of the 6,593,624,651-byte disposable compiler target. It remains
+available for reuse. Post-build free space on C: was 383,295,860,736 bytes.
+
+**Validation.** The 25 selected planner, release, signing, packaging,
+runtime and bootstrap test modules ran 302 tests on Windows, with nine
+skipped and zero failures. Actionlint 1.7.12 and the YAML parser accepted all
+nine workflows. The repository check, d6 archive check and whitespace check
+passed. This was an implementation self-review. No hosted workflow, paid
+runner, signer, push or publication ran for this task. The owner handles
+PR #85 and dispatches the first protected-main rehearsal with publication
+off. Only that rehearsal can prove the actual hosted Windows observer,
+standard-runner capacity, Azure signing and Apple notarization.

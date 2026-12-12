@@ -157,7 +157,7 @@ jobs:
           compression-level: 0
       - name: Identify Windows file holders after any failed release step
         if: ${{ failure() && runner.os == 'Windows' }}
-        run: python -B scripts/windows-staging-diagnostics.py artifacts target/release
+        run: python -B scripts/windows-staging-diagnostics.py artifacts target $env:AIRK_PRIVATE_CENSUS_BASE
       - name: Record remaining capacity after a failure
         if: failure()
         run: python scripts/ci-diagnostics.py --output artifacts/ci/runner-after.json

@@ -27,7 +27,7 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
 - [Bearing study tools](bearing-study/README.md): retained actor and replay tools,
   opportunity counting, pilot checks and route fixtures.
 
-On Windows, `python scripts/build-service-runtime.py --diagnose-publish --profile release --destination <fresh-directory>` records a snapshot if the staging rename exhausts its five-second retry. The Windows CI release build enables this flag. The exception includes open-file PIDs by staged path, process details for visible staging images, file users, live build descendants and MSVC telemetry processes, and any paths the query could not inspect. The snapshot runs before staging cleanup. A process that has already released its handle can be absent.
+On Windows, `python scripts/build-service-runtime.py --diagnose-publish --profile release --destination <fresh-directory>` writes and probes the images in the final directory. For a checked local build, supply `--staging-parent <private-parent>` to inherit the verified human ACL. This reserves an empty directory before writing the images. It commits the completed inventory last. A failed build leaves the directory available for inspection. The builder reports open-file PIDs and process parents. The release workflow also runs `windows-staging-diagnostics.py` after failed Windows packaging, signing and uploads. A process that has released its handle can be absent. [CI and builds](../docs/development/ci-and-builds.md)
 
 Each workflow README states prerequisites, commands, output locations and limits.
 A source migration or passing lightweight test is not model or release qualification.

@@ -1,92 +1,89 @@
 # Protected PRs, GitHub downloads and extension release
 
-AIRK 1.9.0 uses GitHub-hosted runners for native builds, signing, notarization,
-assembly, publication and the downloads site. The current source version and
-the steps for promotion are in the [versioning process](versioning.md). See
-[the 1.9.0 release notes](../releases/release-1.9.0.md) for product and upgrade
-guidance, and [release verification](../product/setup/release-verification.md)
-to check a published package.
-
-## Standalone installers and artifact provenance (in progress)
-
-Standalone installer support is implemented in source for the authenticated
-GitHub release asset set, for native CLI/MCP use without VS Code. Installers
-contain no VSIX or extension.
-Windows retains Azure Artifact Signing; macOS retains Developer ID Application
-signing and accepted notarization. Linux has no native OS installer signature;
-its planned GitHub artifact attestation authenticates workflow provenance.
-GitHub-hosted VSIX files will also receive attestations. Marketplace continues
-using Microsoft's automatic extension signing, separate from native OS signing.
-
-Contract checks passed with mocked platform tools; actual installer builds,
-signing, attestation generation and installed acceptance remain pending.
-Published assets, website links and the version asset catalog must
-remain pending until the release pipeline publishes and verifies the exact
-artifacts. No signed or attested installer is claimed by these documentation
-changes. See [standalone onboarding](../product/setup/agent-integration.md#standalone-onboarding-without-vs-code)
-and [artifact verification](../product/setup/release-verification.md#artifact-attestations).
-
-Marketplace and GitHub publication are separately authorized manual actions; Marketplace now requires matching published GitHub assets first. A merge starts CI and eligible validation/site jobs; it does not publish either destination. To release GitHub downloads without Marketplace publication, dispatch only **GitHub release**. Its `publish` input controls GitHub downloads, not Marketplace.
-
-Normal release promotion authenticates the producer at preflight and immediately before publication. Read-only GitHub API calls and downloads retry recognized transient HTTP/network failures up to four attempts within 90 seconds, truncating partial downloads before retry. Digest/provenance failures, malformed JSON, authorization errors and permanent failures are not retried. Create/upload/publish mutations are not automatically replayed.
+AIRK 1.9 is the first release using a single, manually nominated candidate.
+The maintainer qualifies the source locally, merges it through the protected
+checks, rehearses on the exact main commit and publishes the approved signed
+assembly. Keep main at the nominated SHA for both dispatches. A newer main
+commit needs its own qualification and rehearsal. [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) · [CI and builds](ci-and-builds.md) · [1.9 release notes](../releases/release-1.9.0.md)
 
 ## Versioned GitHub Releases
 
-The [GitHub release workflow](../../.github/workflows/github-release.yml) promotes tested main CI binaries, signs and prepares downloads on GitHub-hosted machines. Run **Actions → GitHub release → Run workflow** on **main**, choose **stable** (the default), and enable **publish** to publish the verified downloads. Leave publish disabled for a promotion/signing rehearsal with downloadable Actions artifacts.
+1. Complete local Windows, WSL, Mac Neo, installed and manual qualification.
+   Check the synchronized source version with
+   `python scripts/release-version.py check --expected 1.9.0`. The source must include the reviewed product
+   screenshots required by release preflight. Record the full 40-character
+   SHA on protected main after its free checks pass.
+2. Dispatch **GitHub release** from **main** with that `candidate_sha` and
+   the intended channel. Leave `publish` **off** and `signed_run_id` empty.
+   This is the signing rehearsal. It enters the existing restricted signing
+   environments and produces a downloadable assembly. GitHub publication,
+   Marketplace publication and site deployment require later steps.
+3. Inspect all four native results, the container smoke and the assembled
+   installer, portable, native and VSIX manifests. Keep the successful
+   rehearsal run ID, assembly attempt, tag, channel and digests. The
+   preflight refuses a stale SHA or a tag already in use for a new candidate.
+4. Once the maintainer accepts that assembly, dispatch **GitHub release**
+   from the same main SHA with `publish` **on**, the same channel and the
+   rehearsal's numeric `signed_run_id`. The publisher verifies the original
+   workflow, commit, successful assembly, GitHub artifact ID/digest, source
+   receipts and release asset roster. It uploads the original bytes and reads
+   back the asset digests before publishing. The published GitHub tag points
+   at the nominated SHA. The downloads job verifies the tag and deploys Pages.
+5. If Marketplace publication is authorized, use **Extension release** on
+   the same source, with the same channel, version and **original rehearsal
+   run ID**. It requires matching published GitHub assets before handing the
+   exact VSIX to VSCE. The publication-only run has no assembled artifact.
+   [Marketplace procedure](#build-manually)
 
-Changes to the release workflow or its release/signing contracts on `main` also run a short validation job without signing credentials. This explicit push event registers and validates the workflow independently of manual dispatch. Push runs skip release preflight and all dependent build, signing, publication and deployment jobs; those remain available only through manual dispatch.
+For example, assign `SHA` and `REHEARSAL_ID` from the maintainer's recorded
+inputs in a POSIX shell. Issue the second command only after reviewing the first
+run and authorizing publication.
 
-New release tags match the checked-in package version. For **`v1.9.0`**, promote the qualified source to 1.9.0 and verify that Cargo, the extension and both lockfiles agree. Provenance records contain the workflow run IDs and attempts. Tag validation and the downloads page also recognize historical `-build.N` tags.
+```sh
+gh workflow run github-release.yml --ref main -f candidate_sha="$SHA" -f channel=stable -f publish=false
+gh workflow run github-release.yml --ref main -f candidate_sha="$SHA" -f channel=stable -f publish=true -f signed_run_id="$REHEARSAL_ID"
+```
 
-Both manual release workflows check Marketplace and GitHub before promotion when **publish** is enabled:
+The rehearsal runs four independent build/test jobs on standard Linux x64,
+Windows x64, Apple Silicon and Intel macOS. Each builds the split pair once,
+runs install lifecycle, real-model indexing/retrieval and one abrupt-kill
+recovery, then packages and uploads the tested payload. A separate Linux
+job builds and smokes the container, and the extension job builds the one
+universal VSIX. Signing starts after all six jobs succeed. [Workflow source](../../.github/workflows/github-release.yml)
 
-| Checked-in version state | Result |
-|---|---|
-| Unused, including a manual increment | Publish that exact version; no automatic bump |
-| Published only in the other destination | Finish this version in the requested destination |
-| Already published in the requested destination only | Skip duplicate publication; finish the other workflow |
-| The universal Marketplace package and a complete GitHub release exist | Prepare the next unused patch in a draft version PR; do not publish |
-| Retry of a completed release run | Skip; never allocate another version on a rerun |
-| API failure, conflicting channel or incomplete GitHub asset set | Fail for inspection; never interpret an unavailable catalog as an unused version |
+## Standalone installers and artifact provenance (in progress)
 
-The fallback selects a patch unused in either catalog or existing tags, including draft reservations. Ordinary CI, identity checks and rehearsals never bump versions or create PRs. Both release workflows share a publication concurrency group. A newer main commit stops PR creation so a maintainer's manual increment takes precedence.
+The Windows `native-signing` job authenticates via Azure OIDC. The
+`macos-signing` jobs sign the nested images and app and notarize through
+Apple. Each signer starts with the archived pair verified by GitHub ID and
+digest and by the native source receipt. Linux packaging preserves its
+unsigned native archive. Stable assembly verifies the four installers, four
+portable bundles, native ZIPs, universal VSIX, screenshots, release notes,
+manifests and checksums. It attests the VSIX, Linux installer and portable
+assets. The GitHub release publisher has its own `github-releases` environment.
+[Native signing](native-signing.md) · [Artifact verification](../product/setup/release-verification.md#artifact-attestations)
 
-The version PR updates Cargo/extension manifests and lockfiles on `release/version-<version>`, reuses an existing open PR, and never pushes directly to protected main. Enable **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests** for this fallback. Only its dedicated job receives `contents: write` and `pull-requests: write`; it does not approve or merge the PR. A maintainer must review the generated patch and replace the automation commit with their own authorized signed-off commit before merging. No human DCO certification is fabricated. GitHub can require approval before running workflows for a PR created using `GITHUB_TOKEN`; see [GitHub token behavior](https://docs.github.com/en/actions/concepts/security/github_token). After merge and successful main CI, dispatch the release workflows using the new version. The job summary links the PR and explicitly says publication is waiting.
+On Windows, build each runtime in its final directory, run the probes there
+and write the verified install inventory last. The release path never moves,
+renames or deletes a newly written `airksvc.exe`, `airk.exe` or a directory
+containing one as a publication step. Packagers read the final payload.
+Signing restores an authenticated original and signs a separate copy. The
+signed receipt binds both source and signed hashes. The runner retains the
+working copies through teardown. On failure, the job logs the images' file
+users and parent processes. In PR #85 run 49030501556 the hosted agent's
+`provjobd.exe` held `airksvc.exe` during the former staging rename. Only a
+hosted Windows rehearsal can prove the build, signing and upload path against
+that observer. [Windows runtime publisher](../../scripts/build-service-runtime.py)
 
-The publisher reads back an existing universal package and compares its complete extension payload with the signed candidate. After upload, it performs the same check and allows Store signature metadata outside the extension payload. Missing entries and HTTP 404 responses can retry within seven observations and a 180-second deadline. Payload, channel, authorization and other download errors stop verification.
-
-Use **Re-run failed jobs** after a signing, assembly or publication failure. Successful signing outputs remain scoped to the same release run, while all original binaries remain bound to one authenticated producer run/attempt. A publishing retry selects the newest successfully assembled bundle from that same release run, including an earlier attempt. It checks existing draft identity and every present digest before uploading only missing files. An already published, complete matching release is an idempotent success. A conflicting or unexpected asset fails closed for inspection.
-
-Before dispatching for 1.9.0, commit the four reviewed PNGs to the release source under
-`site/screenshots/`. The required files are `airk-admin-web.png`,
-`airk-workbench-web.png`, `airk-workbench-vscode.png` and
-`airk-workbench-console.png`. The capture uses an installed Windows candidate
-and a fictional fixture. The release preflight lists missing or invalid PNGs
-before signing starts. Once committed, these files are the input to the hosted
-release and need no further capture during that run. [Capture procedure](../../scripts/release-screenshots/README.md)
-
-Before dispatching, wait for successful **CI** on the exact main commit. Leave `candidate_run_id` empty to select successful main push CI. If the candidate has expired or is missing, dispatch **CI** on that commit (optionally `fresh_build` for cold qualification), then supply its successful manual run ID. A failed CI attempt must be rerun completely to produce a complete single-attempt candidate set. PR artifacts are eligible only through a promotion record that the main push CI run on the exact commit uploaded; different commits and unpromoted PR runs are never eligible, and no automatic rebuild occurs in a release job.
-
-The workflow:
-
-1. Authenticates the exact main CI workflow, commit, jobs and run attempt. A full build supplies the four native service pairs and one universal VSIX. A promoted main run adds the macOS Intel pair to three native pairs and one universal VSIX from the authenticated PR run. A PR receipt must match the main commit's Git tree before it can be reused.
-2. Downloads the tested native pairs by pinned artifact ID and server digest. Each platform job binds its tested archive, lockfiles and payload to a source receipt. Assembly verifies that the output artifacts and source receipts come from the same release run.
-3. Signs the Windows pair through Azure Artifact Signing and signs and notarizes both Mac pairs through Apple. Packaging retains the compiler metadata and reruns the archived native self-test. Linux packaging preserves the tested pair and promotes the universal VSIX. A channel change rewrites only the VSIX channel metadata and the corresponding receipt.
-4. Binds the signed packages and installers to the tested native receipts and checks the release VSIX against its tested source. Stable 1.9.0 contains the Windows EXE, two macOS DMGs, Linux installer tar.gz, portable Windows and Mac ZIPs and Linux portable tar.gz with their manuals, native payload ZIPs for all four targets, one universal VSIX, and their manifests. It also contains the four PNGs, `release-notes.md`, `release.json` and `SHA256SUMS`. Source receipts and verification bundles stay in Actions.
-5. With publish enabled, fully reauthenticates the exact producer once more to reject changed attempts/artifact identities, then creates a draft at the exact source commit, uploads those files, finds the draft through the paginated release list, and compares GitHub's asset digests against the local bundle. It verifies and publishes by the same release ID because GitHub's release-by-tag endpoint only returns published releases. Preview releases are marked prerelease; stable releases are marked latest. An upload/verification failure leaves the draft unpublished, and a retry resumes only an identical draft or a verified subset of its expected assets.
-6. After successful publication, calls the downloads workflow with the published tag. That workflow verifies the tag and producer directly, then requires the nominated release in the verified catalog before deploying Pages. The tag-push workflow also verifies tags pushed independently.
-
-The current package formats are `airk-native-candidate/4` and `airk-extension-candidate/2`. Compatibility begins with 1.9 after its release.
-
-Published assets live on [AIRK's GitHub Releases page](https://github.com/iokaio/airk/releases). They are release downloads, independent of the seven-day Actions artifact retention. The [downloads website](#downloads-website) provides an overview and direct links to those same files. This workflow does not publish to Visual Studio Marketplace. The Marketplace workflow below remains separate and reuses these exact verified signed VSIX packages in the same channel.
-
-The **GitHub release** workflow uses the **native-signing** and **github-releases** environments from `main`. The Windows signing environment also admits the separate `staging` lane. Windows uses the same Azure signing service as VCP: account `ioka-llc-signing`, profile `WritingForgePro`, endpoint `https://wus2.codesigning.azure.net`. Its Azure application needs AIRK-specific GitHub federation, with `AZURE_SIGNING_CLIENT_ID`, `AZURE_SIGNING_TENANT_ID` and `AZURE_SIGNING_SUBSCRIPTION_ID` set as **native-signing environment variables**. No client secret is used. The existing **macos-signing** environment supplies the Apple secrets; see [native signing](native-signing.md).
-
-Signing, release attestation and Pages deployment use OIDC. The protected publisher receives repository content write permission, and the version PR job receives its own content and pull-request permissions. The website deployment receives Pages write permission. Ordinary PR CI and compilation jobs use read-only access. Release assembly and contract tests require Python 3.11+, matching the pinned hosted Python.
-
-GitHub documents [release creation and draft uploads](https://cli.github.com/manual/gh_release_create). Review the installed editor, supported host matrix and dependency notices for this candidate alongside the [1.2 qualification record](../history/indexingenhancements.md#final-12-qualification). A successful workflow establishes its recorded checks, not completion of every manual review.
-
-The [1.4.4 release record](../releases/release-1.4.4.md) documents the retired release-tool repair.
+Start diagnosis with the failed step and its receipts. A signing or assembly
+retry may reuse the complete build from the same run. The producer refuses
+partial native/VSIX sets from different attempts. After a native build failure,
+correct the cause and start a fresh complete rehearsal when required. Limit
+operator retries to one diagnosed retry within the release budget. A
+publication retry revalidates the same signed rehearsal and resumes only a
+matching draft or already-complete release. Conflicting assets, expired
+artifacts, or changed source, channel or digest stop publication. The signed
+assembly is retained for seven days. The download checks the exact versioned file set and the server digest. A full signed assembly gets one bounded bulk transfer. [Spending and capacity policy](ci-and-builds.md#repository-owner-spending-setup)
 
 ## Downloads website
 
@@ -134,55 +131,25 @@ The comparison found Munarium using classic branch protection and VCP using a ru
 
 The [DCO workflow](../../.github/workflows/dco.yml) checks every PR commit author for a matching final `Signed-off-by` trailer and rejects any `Co-authored-by` trailer, including agent attributions. The real contributor supplies the sign-off. CI does not create signatures, mutate identity or waive them. Large PRs beyond GitHub's complete commit response are rejected for manual restructuring.
 
-The new required check names become available when a PR runs these workflow changes. Until then, a PR without them will remain blocked rather than weakening protection. Changing/removing a gate requires updating both the workflow and live rule through an authorized repository-settings change.
+Keep the two required check names stable. An authorized repository-settings change is required to change the live rule.
 
 ## Build manually
 
-The working source is 1.8.8 for manual testing toward 1.9.0. The procedure below
-is for a separately authorized release after promotion and qualification; it
-does not authorize dispatching or publishing the working build.
+The GitHub rehearsal and publication commands above own the distributable
+build. For Marketplace, use the original rehearsal run ID and the version
+and channel recorded by that assembly. An authorized maintainer can first
+stage and verify the VSIX without publishing.
 
-First run **GitHub release** on protected `main` for the exact tested source and
-chosen channel. That workflow authenticates the CI producer, signs the native
-payloads and assembles the complete native/VSIX bundle. A non-publishing run can
-rehearse signing and packaging. Keep its run ID and exact assembly artifact.
+```sh
+gh workflow run extension-release.yml --ref main -f version=1.9.0 -f channel=stable -f signed_run_id="$REHEARSAL_ID" -f publish=false
+```
 
-Then run **Extension release** on that same `main` commit, supplying the canonical
-GitHub release's numeric run ID as **signed_run_id**, the exact checked-in version
-and the same channel. Leave `publish` false for rehearsal. Marketplace no longer
-rebuilds TypeScript, regenerates VSIXs or selects unsigned CI native packages.
-It authenticates the signed assembly's workflow, commit, successful job, attempt,
-artifact ID and server digest; validates the complete native/VSIX provenance; and
-copies the exact signed producer's VSIX and manifest bytes.
-
-For final publication, **publish GitHub first**, then select that successful
-published producer in Extension release and enable `publish`. The Marketplace
-job requires the matching GitHub tag, channel, commit and complete asset
-digests before granting the tested VSIX to VSCE. For 1.9.0 and later it reads
-the packaged README and fetches each literal public screenshot URL without
-credentials. Each image must match the signed assembly's digest. When the
-release version changes, update the README's versioned URLs to match. Stage
-a Marketplace rehearsal from a signed rehearsal, then use the exact published
-GitHub assembly for Marketplace publication.
-
-After separate release authorization, substitute the reviewed producer's real
-run ID and the promoted version, for example:
-
-~~~console
-gh workflow run extension-release.yml --ref main -f version=1.9.0 -f channel=stable -f publish=true -f signed_run_id=123456789
-~~~
-
-`signed_run_id` replaces Marketplace's previous `candidate_run_id` and
-`rehearsal_run_id` inputs; there is no unsigned build-and-publish fallback.
-Missing/expired artifacts, changed assembly identity, another commit or mismatched
-version/channel stop staging. Producer identity is rechecked before and after
-download and again by the publishing job. Marketplace preflight records are
-scoped to the current run attempt: if a failed-job-only rerun has no current
-preflight record, rerun all of these inexpensive jobs with the same signed
-producer instead of starting another native build or accepting a foreign record.
-Identity-only verification remains separate and needs no signed producer.
-
-Ordinary CI, local packaging and release dispatchers default to stable packages. Preview packaging remains an explicit option for a distinct future preview version; do not publish the same version in both channels. The source version/display name are never silently edited by a publishing job; review them before selecting a channel. See the [1.5.5 release notes](../releases/release-1.5.5.md); the [1.2 qualification record](../history/indexingenhancements.md#final-12-qualification) remains historical.
+After GitHub publication, use the same inputs with `-f publish=true` when
+Marketplace publication is authorized. The Marketplace job verifies the
+signed assembly's workflow, commit, attempt, server digest and version. It
+compares every published GitHub asset and the release README's screenshot
+URLs before publishing the assembled VSIX. A missing or expired rehearsal,
+or conflicting catalog, stops publication. [Extension workflow](../../.github/workflows/extension-release.yml)
 
 ## Configure publication once
 
