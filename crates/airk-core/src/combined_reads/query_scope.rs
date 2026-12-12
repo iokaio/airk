@@ -409,6 +409,29 @@ mod installed_tests {
         Ok(())
     }
     #[test]
+    fn an_agent_whole_index_observation_refuses_set_queries() -> Result<()> {
+        let mut whole_index = observation();
+        whole_index.selection.owner = SelectionOwnerKind::Agent;
+        let member = &mut whole_index.members[0];
+        let project = member.memberships.remove(0).project_id;
+        let index = member.index_id;
+
+        for input in [
+            json!({"view":"indexes","project_id":project}),
+            json!({"view":"sources","project_id":project,"index_id":index}),
+        ] {
+            let args = serde_json::from_value(input)?;
+            let error = installed_body(&args, &whole_index).unwrap_err();
+            assert!(error.is::<ScopeReadRefused>());
+            assert_eq!(
+                json!(ScopeReadRefused.receipt()),
+                json!({"schema":1,"code":"scoped_read_unavailable","retryable":false})
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn installed_discovery_refuses_foreign_selectors_continuations_and_oversize() -> Result<()> {
         let observed = observation();
         for value in [

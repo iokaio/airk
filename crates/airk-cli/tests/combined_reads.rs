@@ -4879,7 +4879,7 @@ async fn one_two_four_and_thirty_two_member_scopes_share_one_count_budget() -> R
 #[cfg(feature = "local-inference")]
 async fn wait_fixture_job(f: &Fixture, id: Sha256Digest) -> Result<airk_core::service::JobRecord> {
     let mut changes = combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
-    let deadline = Instant::now() + Duration::from_secs(90);
+    let deadline = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(90));
     loop {
         let response = crate::common::registry::request_until(
             &f.control,

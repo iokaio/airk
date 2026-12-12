@@ -14035,3 +14035,84 @@ Under the verified interactive Windows account `TYAI\tdotn` and default owner SI
 All 57 kept files and 14 setup-history records matched the 1.8.233 preinstall inventory. After installation and the checks, all 57 files remained present and 52 matched, including every original index-data file except the usage ledger. The five changes were the usage database, the diagnostic log (original prefix verified), the active HTTP endpoint and the registry WAL and shared-memory files. Setup added login registration and its own receipt. The local built-in scorer scored 8 of 8 eligible results in one search with 3.837 seconds of wall time. The owner's VS Code registry and manifest confirmed `iokaio.airk@1.8.234`. Munarium's HEAD and its pre-existing untracked `matrix/` were preserved.
 
 The private report and receipts are in `temp/airk-installed-1.8.234/report.md` and its directory. AIRK MCP tools were unavailable. This Windows check covered archived Keep adoption, one local scored CLI search and VSIX installation on the owner profile.
+
+## 12 December 2026 — Container smoke scope and readiness
+
+Hosted run 48941434504 on source `4f0a04932` indexed both public fixture
+collections. Its first rejected read returned `scoped_read_unavailable`
+with a frozen agent scope observation and empty memberships. The schema-4
+smoke used `--index` for the query_scope indexes and sources views while
+passing the fixture's index-set ID as `project_id`.
+`agent_scope::resolve_scope` gives directly named indexes whole-index
+authority without set attribution. The kernel delegates to
+`combined_reads::query_scope::installed_body`, which refuses a project
+absent from that observation. An authorized whole-index observation with
+policy epoch zero reproduces the exact permanent error in the Core regression.
+The unfiltered projects view needs no set ID and can succeed on the same
+whole-index scope.
+
+The failure is a fixture scope mismatch. Earlier authorization failures can
+refuse on a missing or stale catalog selection, an invalid backing index or a
+revoked lease. Worker reads also refuse revoked or foreign authorities,
+unresolvable published sources and mismatched response observations. Those
+checks guard the original authority and remain valid. The reported scope
+observation narrows this failure to the admitted read path. Supervisor queue,
+drain and resident-memory wait conditions are typed setup conditions. Decision
+98 guarantees two worker slots subject to memory admission. Decision 99 lets
+single-index status return a typed `memory_budget` wait while other reads
+retain their pre-query setup error. The hosted log contained no worker
+admission evidence and the selector regression reproduces the failure without
+memory pressure.
+
+The smoke now selects each named set for its three query_scope views through
+CLI, MCP and the local JSON API. Symbols, search, diagnostics and the negative
+probe use their original named index. Decision 102 scales service startup,
+job completion and status observation waits, including after restart.
+`airk_status` must report an available publication and ready discovery before
+evidence reads. A typed memory wait or pending discovery can continue the
+status observation. The evidence checks retain their original error and
+deadline rules. Failure output includes the rejected envelope and bounded
+tails for Docker output, AIRK service logs, service status, resource
+admission and project worker admission, collected from the verified fixture
+container before cleanup.
+
+Validation on `fix/container-scoped-read` based on `2fe6cba32` used the
+verified Windows human `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002` for the effective token,
+default owner and interactive Explorer owner. AIRK MCP was unavailable.
+The authorized Ubuntu WSL distribution used `tyler` (UID 1000). Its VHD and
+configured 16 GiB swap were on C:, with 432,380,043,264 bytes free at the
+probe. The probe found only the Docker Desktop CLI path and no rootless
+engine. The distribution stopped and no container, image or volume was
+created. Container qualification remains with the next hosted smoke.
+
+The Windows checks used Rust 1.100.1 and the worktree-local `target/`, with
+12 Cargo jobs, `CARGO_INCREMENTAL=1`, and `AIRK_TEST_TIME_SCALE=4`. The Cargo
+batch reserved 28 GiB on C:, including temporary and global cache writes.
+Before Clippy, C: had 432,422,121,472 free bytes and D: had
+1,939,235,733,504. After Nextest, C: had 427,132,248,064 free bytes and D:
+had 1,939,235,733,504. The target remains available for incremental validation.
+
+```text
+cargo fmt --all -- --check
+cargo clippy -p airk-core -p airk-host --no-default-features --lib --tests --offline --locked --timings -- -D warnings
+cargo nextest run --profile ci -p airk-core -p airk-host --no-default-features --lib --offline --locked --timings -E 'test(installed_tests::) | test(test_support::tests::)'
+python -B -m unittest discover -s scripts/tests -p test_container_check.py
+python -B -m unittest discover -s scripts/tests -p test_container_runtime_build.py
+python -B -m unittest discover -s scripts/tests -p test_container_inputs.py
+python -B -m unittest discover -s scripts/tests -p test_service_clients.py
+python -B -m unittest discover -s scripts/tests -p test_ci_plan.py
+pwsh -NoProfile -File scripts/check-repo.ps1
+git diff --check
+```
+
+Formatting passed. Clippy passed in 83.17 seconds, with timing report
+`target/cargo-timings/cargo-timing-20261212T070613806Z-be87d92efa60b000.html`.
+Nextest passed in 103.39 seconds, with five Core and two Host tests, 511
+filtered, run ID `b33af06e-9379-4520-913c-27a1d751d2a4`, and timing report
+`target/cargo-timings/cargo-timing-20261212T070738424Z-be87d92efa60b000.html`.
+Python passed 17 smoke-driver tests, 13 runtime-build tests with one Windows symbolic-link
+skip, 14 container-input tests, 79 service-client tests and 25 CI-planner
+tests. Repository and whitespace checks passed. The local checks cover the
+fixture logic and refusal contract. The next hosted smoke exercises the
+shipped CLI, MCP and JSON API and will retain diagnostics if any read fails.

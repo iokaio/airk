@@ -33,6 +33,12 @@ These passed once the test environment was provisioned correctly: Python with py
 
 ## Plan after 1.9
 
+- **Functional fixture waits and local timing checks.** Convert remaining
+  startup, indexing and readiness waits to observe the documented event or
+  status under the shared `AIRK_TEST_TIME_SCALE` budget. Move timing assertions
+  to a local-only timing group and retain their product deadlines and
+  thresholds. [Decision 102](../campaigns/workbench-v2/decisions.md)
+
 Diagnose each pre-existing failure to its root cause on Windows and on hosted CI, fix it with a regression test, and remove its row from this file in the same commit. No test is quarantined or loosened to hide these failures. If a test has to be quarantined, it needs an owner, a reason and an expiry, as `AGENTS.md` requires.
 
 ## Hosted CI state

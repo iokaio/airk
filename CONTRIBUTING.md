@@ -221,6 +221,11 @@ For a transport-parity failure on a retained 16-file Windows client fixture, the
 `python scripts/check-service-clients.py --runtime-dir <matched-debug-pair-dir> --retained-agent-parity <fixture-root> --report <fresh-private-json>`.
 The diagnostic verifies service, CLI, and source identities and captures both native agent reads on MCP, the local JSON API, and CLI. The owner starts and stops the private installation separately.
 
+`AIRK_TEST_TIME_SCALE` multiplies adopted fixture wait budgets with a positive
+integer. It defaults to 1 locally and CI sets it to 4. Use the shared Rust or
+Python test helper for service startup, indexing and readiness waits. Keep
+product request timeouts and timing assertions outside the scale.
+
 Nextest is pinned to `0.9.148`; the `ci` profile disables retries and excludes long campaigns by default. Final qualification restores excluded campaigns with `--ignore-default-filter` when using Nextest and runs doctests separately.
 
 Build the matched debug pair with `python scripts/build-service-runtime.py --destination <matched-debug-pair-dir> --profile debug` after provisioning both model checkpoints and sealing Admin assets. See [required qualification](CONTRIBUTING.md#required-qualification) and [split build order](docs/development/ci-and-builds.md). The builder stages matching `airksvc`/`airk` images and metadata; do not mix binaries from separate builds. Packaging consumes tested artifacts; full local build wrappers are in CONTRIBUTING.md.

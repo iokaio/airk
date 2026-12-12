@@ -38,6 +38,10 @@ Repository checks run [the Linux peer custody lint](dev/check-native-peer-custod
 It checks the Workbench attestation sources for Linux start ticks or direct
 numeric process lookups outside the native peer owner.
 
+The container smoke uses `test_time.py` to scale its service startup, index
+job and readiness waits with `AIRK_TEST_TIME_SCALE` (default 1). Evidence
+requests keep their original deadlines and acceptance checks.
+
 The Python suite under `scripts/tests/` runs with
 `python -m unittest discover -s scripts/tests -v`. The downloads-page and
 release-planner tests share `release_listing_fixture.py`. Its synthetic
