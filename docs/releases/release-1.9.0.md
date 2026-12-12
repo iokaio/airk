@@ -11,6 +11,20 @@
 
 AIRK 1.9 introduces AIRK Workbench. Workbench is where you check an agent's work against indexed evidence, in the browser, in VS Code and in the terminal. AIRK still indexes and searches on your own machine. The bundled scorer now ranks results offline as well.
 
+## Screenshots
+
+Owner-approved 1.9 screens with fictional data. The full archive is in [docs/design/screens](../design/screens/README.md).
+
+![AIRK Workbench in VS Code](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/host/w08-outgoing-evidence-human-readable-covering-tests-and-exact-attachment-disclosure/dark-wide.png)
+
+![AIRK Workbench in the browser](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/workbench/005-search-scored-matches-and-inspected-passage/dark-wide.png)
+
+![AIRK Workbench console](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/host/c07-search-indexed-passages-and-pagination/dark-120-columns.png)
+
+![AIRK Management in VS Code](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/management/008-indexes-and-sources-index-list/dark-wide.png)
+
+![AIRK Admin in the browser](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/admin/001-overview-service-running-and-named-index-observations/dark-wide.png)
+
 ## What's new
 
 ### Workbench and the four role flows

@@ -270,14 +270,13 @@ def screenshot_sources(version, source=None):
 def interface_previews(version, commit, tag=None):
     if tuple(map(int, version.split("."))) < (1, 7, 1):
         return ""
-    if publication.screenshot_assets(version):
-        base = f"https://github.com/{REPOSITORY}/releases/download/{tag or identity(version)}"
+    screens = publication.listing_screen_urls(version)
+    if screens:
+        captions = ("AIRK Workbench in VS Code", "AIRK Workbench in the browser", "AIRK Workbench console",
+                    "AIRK Management in VS Code", "AIRK Admin in the browser")
         return ("\n## Screenshots\n\n"
-                f"![AIRK Admin in the browser]({base}/airk-admin-web.png)\n\n"
-                f"![AIRK Workbench in the browser]({base}/airk-workbench-web.png)\n\n"
-                f"![AIRK Workbench in VS Code]({base}/airk-workbench-vscode.png)\n\n"
-                f"![AIRK Workbench console]({base}/airk-workbench-console.png)\n\n"
-                "Captured from an installed build with a fictional fixture index.\n")
+                + "".join(f"![{caption}]({url})\n\n" for caption, url in zip(captions, screens))
+                + "Owner-approved 1.9 screens with fictional data, archived in docs/design/screens.\n")
     base = f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/docs"
     return ("\n## Workbench and Explorer\n\n"
             "Collect cited evidence directly in Workbench, or inspect sources and manage indexing in Explorer. "
@@ -745,8 +744,12 @@ def verify_marketplace_screenshots(archive, version, assets):
             raise ValueError("Marketplace README is empty or oversized")
         listing = package.read(entry).decode("utf-8")
     urls = extension.package.verify_listing_images(listing)
-    if sorted(urls) != sorted(media.screenshot_url(tag, name) for name in names):
-        raise ValueError("Marketplace README must link each matching GitHub release screenshot exactly once")
+    if sorted(urls) != sorted(publication.listing_screen_urls(version)):
+        raise ValueError("Marketplace README must link each approved main-branch screen exactly once")
+    for path in publication.LISTING_SCREENS:
+        source = ROOT / "docs" / "design" / "screens" / path
+        if source.is_symlink() or not source.is_file():
+            raise ValueError("Approved listing screen is missing from the release source: " + path)
     images = [asset for asset in assets if asset["name"] in names]
     if len(images) != len(names) or {asset["name"] for asset in images} != names:
         raise ValueError("Published GitHub release screenshot set differs")

@@ -22,7 +22,7 @@ Download [airk-1.9.0.vsix](https://github.com/iokaio/airk/releases/download/v1.9
 
 AIRK indexes your code and documents on your own machine. AIRK Workbench lets you search that evidence from VS Code, send exactly the passages you choose to the coding agent you pick, and keep a record the next person can reopen. Indexing, search and scoring run locally, with no cloud service or API key.
 
-![AIRK Workbench in VS Code with cited search results from a fictional fixture](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-workbench-vscode.png)
+![AIRK Workbench in VS Code with outgoing evidence from a fictional fixture](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/host/w08-outgoing-evidence-human-readable-covering-tests-and-exact-attachment-disclosure/dark-wide.png)
 
 ## Workbench
 
@@ -46,9 +46,9 @@ How an agent turn works:
 
 The same Workbench opens in the browser with `airk workbench --web` and in the terminal with `airk workbench`.
 
-![AIRK Workbench in the browser with cited search results from a fictional fixture](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-workbench-web.png)
+![AIRK Workbench in the browser with cited search results from a fictional fixture](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/workbench/005-search-scored-matches-and-inspected-passage/dark-wide.png)
 
-![AIRK Workbench console in a terminal with search results from a fictional fixture](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-workbench-console.png)
+![AIRK Workbench console in a terminal with search results from a fictional fixture](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/host/c07-search-indexed-passages-and-pagination/dark-120-columns.png)
 
 ## Agent CLIs
 
@@ -80,7 +80,9 @@ Use the **Dark** switch at the right of the AIRK title bar to choose Dark or Lig
 
 In Management, **Copy or save…** offers JSON and Markdown for either the complete results or the rows you select.
 
-![AIRK Admin project overview with a fictional project and source folder](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-admin-web.png)
+![AIRK Management in VS Code: indexes and sources for fictional projects](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/management/008-indexes-and-sources-index-list/dark-wide.png)
+
+![AIRK Admin in the browser: service overview with fictional indexes](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/admin/001-overview-service-running-and-named-index-observations/dark-wide.png)
 
 AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status** shows the model and CPU scoring readiness. You can turn off either scoring setting independently.
 
