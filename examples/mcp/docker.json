@@ -1,21 +1,12 @@
 {
-  "_airk_example_status": "Historical predecessor stdio example; not a supported 1.8.14 shared HTTPS connection. See README.md.",
-  "historical_mcpServers": {
+  "mcpServers": {
     "airk": {
-      "command": "docker",
-      "args": [
-        "exec",
-        "-i",
-        "airk",
-        "airk",
-        "--root",
-        "/workspaces/project-a",
-        "--data-dir",
-        "/data",
-        "--collection",
-        "project-a",
-        "mcp"
-      ]
+      "type": "http",
+      "url": "REPLACE_WITH_CONTAINER_ENDPOINT_URL",
+      "headers": {
+        "X-AIRK-Response-Mode": "terse",
+        "X-AIRK-Scope": "REPLACE_WITH_INDEX_ID"
+      }
     }
   }
 }
