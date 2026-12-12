@@ -174,40 +174,6 @@ class PlanTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     plan.require_results(checks, {**results, "native": "skipped" if full == "true" else "success"})
 
-    def test_canary_compiles_only_selected_packages_and_integration_targets(self):
-        packages = ["airk-catalog-control", "airk-cli", "airk-core", "airk-endpoint", "airk-frontend",
-                    "airk-host", "airk-https", "airk-inference", "airk-ingest", "airk-installer",
-                    "airk-ipc", "airk-kernel", "airk-mcp", "airk-process", "airk-retrieval",
-                    "airk-service", "airk-store", "airk-supervisor", "airkctl"]
-        metadata = {"packages": [
-            {"name": "airk-process", "targets": [{"kind": ["test"], "name": "child_group"}]},
-            {"name": "airkctl", "targets": [{"kind": ["test"], "name": "workbench_posix"}]},
-            {"name": "airk-cli", "targets": [{"kind": ["test"], "name": "unselected"}]},
-        ]}
-        for target, expected in (
-                ("x86_64-unknown-linux-gnu", ["bundled_model", "child_group", "combined_reads", "native_read_retry", "workbench_posix"]),
-                ("x86_64-pc-windows-msvc", ["bundled_model", "child_group", "combined_reads", "workbench_posix"])):
-            with self.subTest(target=target), patch.dict(plan.os.environ, {}, clear=True), \
-                    patch.object(plan.subprocess, "check_output", return_value=json.dumps(metadata)), \
-                    patch.object(plan.subprocess, "call", return_value=0) as run:
-                self.assertEqual(plan.run_canary(target), 0)
-                command = run.call_args.args[0]
-                self.assertNotIn("--workspace", command)
-                self.assertNotIn("--all-features", command)
-                self.assertEqual([command[i + 1] for i, value in enumerate(command) if value == "-p"], packages)
-                self.assertEqual([command[i + 1] for i, value in enumerate(command) if value == "--test"], expected)
-                self.assertIn("--no-tests", command)
-                expression = command[command.index("-E") + 1]
-                for case in ("package(=airk-process)", "package(=airkctl)", "private_storage::",
-                             "setup_role::in_place_journey::", "setup_role::shortcuts::", "legacy_processes::tests::",
-                             "service::registry::catalog::genesis::", "test_support::",
-                             "a_disappearing_control_child_wakes_startup_without_moving_the_deadline",
-                             "model_smoke_reports_both_embedded_cpu_models"):
-                    self.assertIn(case, expression)
-                for case in ("actual_native_cli_and_mcp_preserve_shared_index_scope_and_complete_results",
-                             "publication_retries_keep_exact_cursor_revision_and_retained_bytes"):
-                    self.assertEqual(case in expression, target == "x86_64-unknown-linux-gnu")
-
     def test_gate_accepts_only_the_exact_planned_results(self):
         selected = {"native-build": False, "native": False, "contracts": False, "extension": False, "container": False}
         results = {"plan": "success", "quick": "success", "native-build": "skipped", "native": "skipped",
@@ -394,6 +360,80 @@ class PlanTests(unittest.TestCase):
         labels = config.split("\nself-hosted-runner:\n  labels:\n", 1)[1].splitlines()
         self.assertEqual(labels, ["    - airk-linux-8", "    - airk-windows-8"])
 
+    def test_canary_builds_once_and_checks_the_release_runtime_on_each_platform(self):
+        # PRs and ordinary manual runs do one release build per selected platform,
+        # four checks of its binaries and the container smoke. They skip Rust
+        # suites and Clippy. Debug suites run locally on Windows, Linux (WSL) and
+        # Mac Neo before each release PR (CONTRIBUTING.md, Before a release PR).
+        # Qualification, main pushes and workflow_call keep the full steps.
+        workflow = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        build = workflow.split("\n  native-build:\n", 1)[1].split("\n  native:\n", 1)[0]
+        steps = build.split("\n      - ")[1:]
+        before_build = [
+            "uses: actions/checkout",
+            "uses: actions/setup-python",
+        ]
+        after_platform_setup = [
+            "Install pinned compiler and checks",
+            "Restore dependency compiler cache",
+            "uses: actions/setup-node",
+            "Check the locked admin bundle before the native build",
+            "Record runner capacity before native compilation",
+            "Prepare pinned bundled model build inputs",
+            "Build pinned native candidate",
+            "Set up Python for the runtime canary",
+            "Prepare runtime canary diagnostics",
+            "Installed process roles and client lifetime",
+            "Real embedded model indexing and vector retrieval",
+            "Source aliases and storage quota lifecycle through the public CLI",
+            "Abrupt process termination preserves a coherent published revision",
+            "Summarize build phase durations and slow tests",
+        ]
+        platform_conditions = {
+            "${{ runner.os == 'Windows' && steps.resume.outputs.restored != 'true' }}": "Windows",
+            "${{ runner.os == 'Linux' && steps.resume.outputs.restored != 'true' }}": "Linux",
+        }
+        for platform, target, setup, service, cli in (
+                ("Linux", "x86_64-unknown-linux-gnu", ["Prepare private Linux native test paths"], "airksvc", "airk"),
+                ("Windows", "x86_64-pc-windows-msvc", ["Prepare private Windows native test paths"], "airksvc.exe", "airk.exe"),
+                ("macOS", "aarch64-apple-darwin", [], "AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk")):
+            with self.subTest(platform=platform):
+                selected = {}
+                for step in steps:
+                    lines = step.splitlines()
+                    condition = next((line.removeprefix("        if: ") for line in lines
+                                      if line.startswith("        if: ")), "")
+                    if ("needs.plan.outputs.full == 'true'" in condition or condition in (
+                            "${{ steps.resume.outputs.restored != 'true' && inputs.qualification }}", "failure()")):
+                        continue
+                    if condition in platform_conditions:
+                        if platform_conditions[condition] != platform:
+                            continue
+                    else:
+                        self.assertIn(condition, ("", "steps.resume.outputs.restored != 'true'",
+                                                  "${{ !inputs.fresh_build && steps.resume.outputs.restored != 'true' }}",
+                                                  "needs.plan.outputs.full == 'false'", "always()"))
+                    name = lines[0].removeprefix("name: ").split("@", 1)[0]
+                    self.assertNotIn(name, selected)
+                    command = next((line.removeprefix("        run: ") for line in lines
+                                    if line.startswith("        run: ")), "")
+                    selected[name] = (command.replace("${{ matrix.target }}", target)
+                                      .replace("${{ matrix.executable }}", service)
+                                      .replace("${{ matrix.airkctl }}", cli))
+                self.assertEqual(list(selected), before_build + setup + after_platform_setup)
+                runtime = f"artifacts/runtime/{target}"
+                pair = f"--binary {runtime}/{service} --airkctl {runtime}/{cli}"
+                self.assertEqual(selected["Build pinned native candidate"],
+                                 "python scripts/ci-metrics.py run --name release-runtime -- "
+                                 f"python scripts/build-service-runtime.py --profile release --destination {runtime}")
+                self.assertEqual(list(selected.values())[-5:-1], [
+                    f"python scripts/check-service-install.py --runtime {runtime} --preserve-pair-metadata",
+                    f"python scripts/check-transformer-model.py {pair} --preserve-pair-metadata",
+                    f"python scripts/check-storage-lifecycle.py {pair} --preserve-pair-metadata",
+                    f"python scripts/check-publication-faults.py {pair} --preserve-pair-metadata "
+                    "--attempts 1 --output artifacts/ci/publication-faults.json",
+                ])
+
     def test_native_build_steps_select_the_platform_by_runner_os_not_by_label(self):
         # This workflow must select platform behavior by runner.os.
         workflow = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -408,7 +448,6 @@ class PlanTests(unittest.TestCase):
             elif text.startswith("if: ") and step is not None:
                 conditions[step] = text[len("if: "):]
         full = "${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' }}"
-        canary = "${{ needs.plan.outputs.full == 'false' && steps.resume.outputs.restored != 'true' }}"
         focused = ("${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' "
                    "&& runner.os != 'Linux' && !inputs.qualification }}")
         workspace = ("${{ needs.plan.outputs.full == 'true' && steps.resume.outputs.restored != 'true' "
@@ -416,29 +455,30 @@ class PlanTests(unittest.TestCase):
         validate = workflow.split("\n  native:\n", 1)[1].split("\n  container:\n", 1)[0]
         self.assertIn("needs.plan.outputs.native-build == 'true'", build)
         self.assertIn("needs.plan.outputs.native == 'true' && needs.native-build.result == 'success'", validate)
-        self.assertIn("--name canary-tests -- python scripts/ci-plan.py canary --target ${{ matrix.target }}", build)
         for name, condition in {
                 "Prepare private Windows native test paths": "${{ runner.os == 'Windows' && steps.resume.outputs.restored != 'true' }}",
                 "Prepare private Linux native test paths": "${{ runner.os == 'Linux' && steps.resume.outputs.restored != 'true' }}",
-                "Clippy for the airk CLI on hosts without workspace Clippy":
-                    "${{ steps.resume.outputs.restored != 'true' && runner.os != 'Linux' && !inputs.qualification }}",
+                "Clippy for the airk CLI on hosts without workspace Clippy": focused,
                 "Native platform ownership and retrieval regressions": focused,
                 "Extracted native component regressions": focused,
-                "Clippy for this native platform":
-                    "${{ steps.resume.outputs.restored != 'true' && (runner.os == 'Linux' || inputs.qualification) }}",
-                "Run native canary": canary,
+                "Clippy for this native platform": workspace,
+                "Reuse a successful build from this exact run when rerunning validation":
+                    "${{ needs.plan.outputs.full == 'true' && !inputs.fresh_build }}",
+                "Install pinned process-isolated test runner": full,
                 "Verify native child ownership before workspace qualification": full,
-                "Compile the separate lightweight CLI component configuration": "steps.resume.outputs.restored != 'true'",
-                "Prove the airkctl CLI carries no inference dependency": "steps.resume.outputs.restored != 'true'",
+                "Compile the separate lightweight CLI component configuration": full,
+                "Prove the airkctl CLI carries no inference dependency": full,
                 "airkctl unit and contract tests": full,
                 "Compile workspace tests": workspace,
                 "Run isolated workspace tests": workspace,
                 "Run documentation tests": workspace,
                 "Kernel real-model cache and incremental-work regressions":
                     "${{ steps.resume.outputs.restored != 'true' && inputs.qualification }}",
-                "Build pinned native candidate": full,
+                "Build pinned native candidate": "steps.resume.outputs.restored != 'true'",
                 "Seal the exact runtime handoff": full,
-                "Retain build output for validation and same-run reruns": full}.items():
+                "Retain build output for validation and same-run reruns": full,
+                "Retain build timing evidence even on failure":
+                    "${{ always() && needs.plan.outputs.full == 'true' }}"}.items():
             with self.subTest(step=name):
                 self.assertEqual(conditions.get(name), condition)
 
@@ -470,7 +510,7 @@ class PlanTests(unittest.TestCase):
         # On Windows an owned service needs the private I4 installed pair, a debug
         # test-i4-fixture build that hosted CI does not produce. Windows therefore leaves out
         # the pdf_worker and combined_reads binaries, and three named tests are ignored in a
-        # Windows build without the fixture. Every one still runs in CI: on macOS in this
+        # Windows build without the fixture. Full CI still runs them on macOS in this
         # focused step and on Linux in the workspace run. Reviewed literals throughout.
         root = Path(__file__).parents[2]
         workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
