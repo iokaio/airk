@@ -2,8 +2,9 @@
 
 Use `airk_host::test_support::tempdir()` to create a unique scratch directory
 under the native temporary parent. Keep the returned owner alive until the test
-finishes. On macOS the helper resolves the temporary parent so native no-follow
-readers can open the fixture even when Darwin returns a `/var/folders` path.
+finishes. On macOS and Linux the helper resolves the temporary parent so native
+no-follow readers can open the fixture when Darwin returns a `/var/folders`
+path or a Linux `TMPDIR` sits behind a link. Windows keeps the original spelling.
 Construct the test's paths from the returned directory. Tests can still create
 links below that directory to exercise refusal.
 

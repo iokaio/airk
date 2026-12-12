@@ -135,7 +135,8 @@ def main():
         return json.loads(result.stdout)
 
     with tempfile.TemporaryDirectory(prefix="airk-pool-smoke-") as temporary:
-        fixture = Path(temporary)
+        # Native readers refuse a temporary parent behind a link (Darwin /var).
+        fixture = Path(temporary).resolve(strict=True)
         runtime = fixture / "runtime"
         log = (fixture / "service.stderr").open("wb")
         service = subprocess.Popen([str(binary), "serve", "--runtime-dir", str(runtime)],
