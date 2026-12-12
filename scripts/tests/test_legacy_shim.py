@@ -92,7 +92,7 @@ function Test-AirkLegacyShimOwner($FileOwner, $TokenUser, $TokenDefaultOwner) {
         self.assertEqual(winreg.QueryValueEx(self.key, "Path"), (f"{self.installed};;%OTHER%", winreg.REG_EXPAND_SZ))
         self.cleanup_shim()
 
-    def test_administrator_default_owner_requires_the_exact_marker_in_setup_and_extension(self):
+    def test_token_default_owner_requires_the_exact_marker_in_setup_and_extension(self):
         import winreg
 
         administrators = "S-1-5-32-544"
@@ -102,7 +102,6 @@ function Test-AirkLegacyShimOwner($FileOwner, $TokenUser, $TokenDefaultOwner) {
                 for owners, marker in (
                     ((administrators, administrators), self.marker() + b"rem modified"),
                     ((other_group, administrators), self.marker()),
-                    ((other_group, other_group), self.marker()),
                     ((administrators, other_group), self.marker()),
                 ):
                     self.wrapper.write_bytes(marker)
@@ -110,11 +109,12 @@ function Test-AirkLegacyShimOwner($FileOwner, $TokenUser, $TokenDefaultOwner) {
                     self.assertEqual(self.wrapper.read_bytes(), marker)
                     self.assertEqual(winreg.QueryValueEx(self.key, "Path"), (self.before, winreg.REG_EXPAND_SZ))
 
-                self.wrapper.write_bytes(self.marker())
-                self.cleanup_shim(extension=extension, observed_owners=(administrators, administrators))
-                self.assertFalse(self.wrapper.exists())
-                self.assertEqual(winreg.QueryValueEx(self.key, "Path"), (f"{self.installed};;%OTHER%", winreg.REG_EXPAND_SZ))
-                winreg.SetValueEx(self.key, "Path", 0, winreg.REG_EXPAND_SZ, self.before)
+                for default_owner in (administrators, other_group):
+                    self.wrapper.write_bytes(self.marker())
+                    self.cleanup_shim(extension=extension, observed_owners=(default_owner, default_owner))
+                    self.assertFalse(self.wrapper.exists())
+                    self.assertEqual(winreg.QueryValueEx(self.key, "Path"), (f"{self.installed};;%OTHER%", winreg.REG_EXPAND_SZ))
+                    winreg.SetValueEx(self.key, "Path", 0, winreg.REG_EXPAND_SZ, self.before)
 
     def test_stream_record_accepts_both_default_names_and_rejects_extra_streams(self):
         # An unrecognized wrapper loads the native verifier without retiring a file.

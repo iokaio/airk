@@ -1560,13 +1560,8 @@ fn file_identity(file: &File) -> Result<String> {
 #[cfg(windows)]
 fn file_identity(file: &File) -> Result<String> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::{
-        Foundation::LocalFree,
-        Security::{
-            Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT},
-            OWNER_SECURITY_INFORMATION,
-        },
-        Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle},
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: live read handle and initialized fixed-size output storage.
@@ -1578,48 +1573,9 @@ fn file_identity(file: &File) -> Result<String> {
         info.nNumberOfLinks == 1 && info.dwFileAttributes & 0x400 == 0,
         "aliased or redirected legacy file"
     );
-    let (mut security, mut owner) = (std::ptr::null_mut(), std::ptr::null_mut());
-    // SAFETY: live handle and writable outputs; successful descriptor must be LocalFree'd.
-    let status = unsafe {
-        GetSecurityInfo(
-            file.as_raw_handle(),
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION,
-            &mut owner,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut security,
-        )
-    };
-    ensure!(status == 0, "cannot authenticate legacy file owner");
-    struct Allocation(*mut std::ffi::c_void);
-    impl Drop for Allocation {
-        fn drop(&mut self) {
-            unsafe {
-                LocalFree(self.0);
-            }
-        }
-    }
-    let _security = Allocation(security);
-    ensure!(!owner.is_null(), "missing legacy file owner");
-    let mut sid = std::ptr::null_mut();
-    // SAFETY: owner points inside retained native descriptor; writable SID text output.
     ensure!(
-        unsafe { ConvertSidToStringSidW(owner, &mut sid) } != 0,
-        "invalid legacy owner SID"
-    );
-    let _sid = Allocation(sid.cast());
-    let mut len = 0;
-    unsafe {
-        while len < 256 && *sid.add(len) != 0 {
-            len += 1;
-        }
-    }
-    ensure!(len < 256, "legacy SID exceeds bound");
-    let user = String::from_utf16(unsafe { std::slice::from_raw_parts(sid, len) })?;
-    ensure!(
-        user == crate::local_ipc::current_user()?,
+        airk_process::windows_owner::file_owned_by_current_token(file)
+            .context("cannot authenticate legacy file owner")?,
         "foreign legacy file owner"
     );
     Ok(format!(

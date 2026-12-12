@@ -13461,3 +13461,92 @@ Evidence limits: the local checks validate the planner, the workflow syntax and 
 Disk: no large write. Free space at the start was 467.7 GiB on C: and 1,806.7 GiB on D:, above the 100 GiB and 200 GiB floors.
 
 Next action: the coordinator reviews the commit and authorizes the push of `feat/workbench2`; the worker then watches CI and records job durations and paid minutes here.
+
+## 11 December 2026 — Windows token ownership in native storage and bootstrap
+
+Hosted Windows CI run 48935009874 reported `managed file has a foreign owner`
+from the pending Stop/activation test and the untouched-storage native worker
+test. The Store predicate compared an object's owner only with `TokenUser`.
+Windows uses `TokenOwner` for objects created without an explicit owner.
+When a built-in Administrator (`…-500`) or another elevated administrator has
+`S-1-5-32-544` as `TokenOwner`, a newly created file can have that owner while
+`TokenUser` remains the account SID. The hosted-token values are inferred.
+[Microsoft's Windows object ownership rules](https://learn.microsoft.com/en-us/windows/win32/secauthz/owner-of-a-new-object)
+
+The checked local probe observed `TYAI\tdotn` in interactive session 2. Its
+`TokenUser`, `TokenOwner`, Explorer SID and a new workspace file's owner were
+all `S-1-5-21-3678370870-3858642417-826968105-1002`. The shell used that
+same account and default owner for edits and child processes. The probe file
+was audited and removed. No elevation, account, ACL or policy change was used.
+Native tests inject both administrator account cases and unrelated SIDs.
+
+**Ownership sweep**
+
+| Site | Result |
+| --- | --- |
+| `crates/airk-process/src/windows_owner.rs` | Owns the Windows filesystem owner comparison. Reads `TokenUser` and `TokenOwner` through one process token handle and accepts either exact SID. |
+| `crates/airk-store/src/private_storage.rs:161`, `private_storage_windows.rs:158` | Managed leaf and private/native boundary checks use the shared comparison. The explicit DACL grant still uses the account SID. |
+| `crates/airk-ipc/src/endpoint/windows.rs:267,335,409`, `endpoint/handle_policy.rs:185` | Runtime roots, editor/private records, location parents and handle-based private objects and fixture parents share the comparison. Protected location parents and fixture ancestors retain their existing privileged-owner exceptions. |
+| `crates/airk-ipc/src/private_record.rs:54,180`, `crates/airk-cli/tests/common/i4_fixture.rs:125,259`, `crates/airk-cli/tests/common/reviewed.rs:127` | Records and CLI fixture helpers delegate to the IPC checks. |
+| `crates/airk-installer/src/runtime_legacy_origin.rs:1577`, `crates/airk-service/src/setup_role/files.rs:391,421` | The installer uses the shared check on held legacy file and directory handles. Setup locations use IPC's private-object and protected-parent checks. |
+| `crates/airk-service/src/setup_role/predecessor_roster/legacy_shim.ps1:4,112` | The script shared by Setup and VS Code compares the pinned file owner with the two SIDs from one `WindowsIdentity`. |
+| `packages/vscode/src/airkctl/verify.ts:79,218`, `packages/vscode/src/airkctl/bootstrap/system.ts:176` | The verifier and installer bootstrap use the user and default owner observed by their system PowerShell adapter before executing the installed image. The same verifier checks the allow ACEs and signature. |
+| `examples/local_http_client.ps1:83` | The standalone Windows example uses the two SIDs from one `WindowsIdentity` for protected file reads. |
+| `crates/airk-ipc/src/endpoint/windows/job.rs:41,71`, `crates/airk-process/src/client_owner.rs:70,218` | Named job ownership requires the explicit account SID from its creation descriptor. Retained launcher identity is process evidence. Neither check uses a filesystem object's default owner. |
+| `scripts/dev/assert-human-execution.ps1:10,43,113,124,155,169`, `scripts/ci-windows-test-paths.ps1:32` | Human execution and CI scratch explicitly require the human or runner SID. Daily review, integrated suite, indexing and cost-evaluation scripts that assert exact human ownership also keep that rule. |
+
+The branch starts at `onnx/integrate` commit `8dcbc4acbc1053c22fdb1a35ec72ccc21f70c6e6`.
+The five-path uninstall draft is preserved in stash
+`75594df3362524162dfc2b51ae886c0f400e891e`. AIRK MCP tools were unavailable
+and the worker used local tools. Windows uses this worktree's `target`,
+`CARGO_INCREMENTAL=1` and a 16-job ceiling. The initial build preflight measured
+498,945,949,696 free bytes on C: and 1,939,935,973,376 on D:. The C: peak
+reservation was 80 GiB for the warm Cargo target, model snapshots and child
+scratch plus 2 GiB for the extension dependencies and compile, with the
+100 GiB C: and 200 GiB D: floors. Model inputs read from the existing
+`wb-final-local/target/local-vector-model` fixture are checked by the build
+against the pinned digests.
+
+**Validation receipts.** Cargo timings and logs are in this worktree's
+`target/cargo-timings` and `temp/token-owner-validation`.
+`cargo fmt --all --check` passed in 14.2 s.
+`cargo clippy --offline --locked --no-default-features --all-targets --timings -p airk-process -p airk-store -p airk-ipc -p airk-installer -p airk-service -p airk-cli -- -D warnings`
+passed in 88.9 s. Its timing report is
+`cargo-timing-20261212T054557708Z-e8521542be59afe6.html`.
+`python -B -m unittest discover -v -s scripts/tests -p test_legacy_shim.py`
+passed all 7 tests in 10.7 s. The version check agreed on 1.9.0 across native,
+Admin and the extension.
+
+Nextest CI profile run `612a9c82-54d1-4139-94d2-e59e11d06d26` passed
+36 tests across seven binaries with 2,543 filtered out, no failures and no
+retries. The selected counts were Process 1, Store 19, IPC 6, Installer 5,
+Service 3 and CLI 2 (one library test and one native worker integration test).
+Both tests from hosted CI passed. The ten-case injected SID test includes a
+custom default group, rejects Administrators when the token names another
+default owner, and rejects foreign users and groups.
+
+```powershell
+$airkFilter = '(package(airk-process) & test(=windows_owner::tests::windows_file_owner_requires_the_token_user_or_default_owner)) | (package(airk-store) & (test(private_storage::windows::tests::) | test(service::registry::runtime_contract::tests::) | test(service::registry::live_wal::tests::))) | (package(airk-ipc) & (test(private_record::rooted_tests::) | test(=endpoint::handle_policy::tests::private_handle_policy_checks_private_objects_and_types) | test(=endpoint::handle_policy::tests::private_handle_policy_rejects_aliased_metadata_files) | test(native_private_create_and_acl_checks_support_long_unprefixed_paths) | test(same_user_endpoint_rejects_competing_listener_and_exchanges_bounded_messages))) | (package(airk-installer) & (test(captures_actual_original_bytes_without_approving_or_running_image) | test(rejects_hardlinked_original_image) | test(authenticates_existing_custom_editor_storage_without_trusting_a_location_claim) | test(accepts_exact_owned_named_profile_storage) | test(current_inert_fixture_has_one_main_and_client_preparation_creates_no_launcher))) | (package(airk-service) & (test(the_record_step_creates_missing_data_and_cache_locations) | test(a_program_folder_holds_only_listed_and_owned_files) | test(predecessor_orphan_receipts_and_caches_are_preserved_and_enumeration_is_bounded))) | (package(airk-cli) & (test(source_scope_preserves_pending_stop_and_activation_without_election) | test(native_worker_untouched_storage_drains_accepted_verify_and_reopens)))'
+cargo nextest run --offline --profile ci --test-threads 2 --no-default-features --features airk-cli/local-inference --locked --timings -p airk-process -p airk-store -p airk-ipc -p airk-installer -p airk-service -p airk-cli --lib --test native_worker_storage -E $airkFilter
+```
+
+Nextest took 240.7 s including build, with 5.279 s reported for test execution.
+The timing report is `cargo-timing-20261212T054832992Z-e8521542be59afe6.html`
+and the JUnit receipt is `target/nextest/ci/junit.xml`. The run reused
+348,742,462 bytes of existing model inputs. The post-run audit verified
+23,719 target paths and 598 scratch paths. C: had 473,046,634,496 free bytes
+and D: had 1,939,925,594,112. The local target stays warm for follow-up.
+
+`npm run compile --prefix packages/vscode` passed after restoring locked Admin
+and extension dependencies. `node --test packages/vscode/out/test/airkctlDiscovery.test.js packages/vscode/out/test/installerDownload.test.js`
+passed 28 tests with the native-emitted portable fixture skipped. The shipped
+PowerShell verifier reported both account SIDs and the checked file owner on
+this workstation. The standalone PowerShell example read an inherited-owner
+fixture byte-for-byte. Both disposable probe files were removed.
+
+`pwsh -NoProfile -File scripts/check-repo.ps1` passed for 6,607 public files.
+`python -B scripts/dev/boundary_check.py` and `git diff --check` passed.
+The boundary check reported existing stale exceptions. Tests that modify
+fixture ACLs were outside this selection. This is Windows validation under
+the workstation user. Copilot security review and the hosted Administrator
+rerun remain pending.

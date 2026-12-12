@@ -173,7 +173,7 @@ export class SystemInstaller {
         if (!facts.isFile() || facts.isSymbolicLink() || facts.nlink !== 1 || facts.size !== item.offer.bytes || await this.verifier.sha256(item.file) !== item.offer.sha256) { throw new Error('Private installer bytes changed.'); }
         if (item.offer.signature === 'authenticode') {
             const observation = await this.verifier.windows!([item.directory,item.file],item.file);
-            if (observation.acl.some(acl => windowsOwnerPrivate(acl,observation.user)) || authenticodeAccepted(observation.signature)) { throw new Error('Installer publisher, identity EKU or private ACL verification failed.'); }
+            if (observation.acl.some(acl => windowsOwnerPrivate(acl, observation)) || authenticodeAccepted(observation.signature)) { throw new Error('Installer publisher, identity EKU or private ACL verification failed.'); }
         } else if (item.offer.signature === 'developer_id') {
             if(!await this.verifier.codesign!(item.file,SIGNING_IDENTITY.macos.team_id)||!await assessMacInstaller(this.spawner,item.file,item.directory)){throw new Error('Installer Developer ID or notarization verification failed.');}
         }

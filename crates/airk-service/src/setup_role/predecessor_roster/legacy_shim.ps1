@@ -7,10 +7,9 @@ function Test-AirkLegacyShimOwner {
         [Security.Principal.SecurityIdentifier]$TokenUser,
         [Security.Principal.SecurityIdentifier]$TokenDefaultOwner
     )
-    # Elevated tokens can assign the built-in Administrators group as the default owner.
-    return $FileOwner -eq $TokenUser -or
-        ($null -ne $TokenDefaultOwner -and $FileOwner -eq $TokenDefaultOwner -and
-            $TokenDefaultOwner.IsWellKnown([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid))
+    return $null -ne $FileOwner -and
+        ($FileOwner -eq $TokenUser -or
+            ($null -ne $TokenDefaultOwner -and $FileOwner -eq $TokenDefaultOwner))
 }
 
 # Called only with the extension's storage directory, from native discovery or VS Code.
