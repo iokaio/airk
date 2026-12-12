@@ -188,6 +188,9 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       AIRK_QUALIFICATION: ${{ inputs.qualification || false }}
+      # The hosted Windows administrator creates a trusted junction. This
+      # fixture needs a non-elevated creator to exercise RedirectionGuard.
+      AIRK_HOSTED_WINDOWS_TEST_FILTER: 'not (package(airk-service) & test(=setup_role::shortcuts::tests::windows_alias_probe_skips_a_real_untrusted_junction_on_path))'
     permissions:
       contents: read
       actions: read
@@ -203,10 +206,6 @@ jobs:
     # the standard macos-15-intel. Steps select platform behavior with runner.os.
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout_minutes || 90 }}
-    env:
-      # The hosted Windows administrator creates a trusted junction. This
-      # fixture needs a non-elevated creator to exercise RedirectionGuard.
-      AIRK_HOSTED_WINDOWS_TEST_FILTER: 'not (package(airk-service) & test(=setup_role::shortcuts::tests::windows_alias_probe_skips_a_real_untrusted_junction_on_path))'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
