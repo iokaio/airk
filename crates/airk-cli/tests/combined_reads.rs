@@ -9039,11 +9039,12 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
     let index = index.to_string();
     let project = registration.binding.to_string();
     let one_shot = |argv: &[&str]| {
-        Ctl::new()
+        let mut command = Ctl::new();
+        command
             .arg("--service-runtime-dir")
             .arg(&fixture.control)
-            .args(argv)
-            .output()
+            .args(argv);
+        command
     };
     let owner = |argv: &[&str]| {
         let mut argv = argv.to_vec();
@@ -9058,7 +9059,7 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
         no_scope.to_vec(),
         [&["--service-project", &project][..], &no_scope[..]].concat(),
     ] {
-        let refused = one_shot(&args)?;
+        let refused = one_shot(&args).output()?;
         assert_eq!(refused.status.code(), Some(1));
         assert!(refused.stdout.is_empty());
         let error: Value = serde_json::from_slice(&refused.stderr)?;
@@ -9108,7 +9109,7 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
         let request = json!({"ref":{"class":class,"id":id(n)}});
         let reference_id = id(n).to_string();
         let argv = ["records", "show", command, &reference_id, "--output=json"];
-        let open = record_cli_envelope(owner(&argv)?, 0)?;
+        let open = record_cli_read(&owner(&argv))?;
         let record = &open["structuredContent"]["result"]["record"];
         assert_eq!(open["structuredContent"]["result"]["status"], "found");
         assert_eq!(
@@ -9126,18 +9127,15 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
             );
         }
         let class_flag = class.replace('_', "-");
-        let shown = record_cli_envelope(
-            owner(&[
-                "records",
-                "show",
-                &class_flag,
-                &reference_id,
-                "--output=json",
-            ])?,
-            0,
-        )?;
+        let shown = record_cli_read(&owner(&[
+            "records",
+            "show",
+            &class_flag,
+            &reference_id,
+            "--output=json",
+        ]))?;
         assert_eq!(shown, open);
-        let human = owner(&["records", "show", &class_flag, &reference_id])?;
+        let human = owner(&["records", "show", &class_flag, &reference_id]).output()?;
         assert!(
             human.status.success(),
             "{}",
@@ -9203,7 +9201,7 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
         }})
     );
 
-    let human = owner(&["records", "trace", "decision", &decision])?;
+    let human = owner(&["records", "trace", "decision", &decision]).output()?;
     assert!(
         human.status.success(),
         "{}",
@@ -9229,7 +9227,7 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
         "--output=json",
     ];
     let mut trace = json!({"ref":{"class":"decision","id":id(1)},"view":"trace","limit":1});
-    let cli_page = record_cli_envelope(owner(&argv)?, 0)?;
+    let cli_page = record_cli_read(&owner(&argv))?;
     let i2_page = record_session_envelope(&record_session_invoke(&mut i2, &argv, 0)?)?;
     let mcp_page = record_mcp_envelope(&mut mcp, 30, &trace)?;
     let first = &cli_page["structuredContent"]["result"]["references"][0];
@@ -9254,7 +9252,7 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
     let cli_cursor = cursor(&cli_page)?;
     let window_cursor = cursor(&i2_page)?;
     let mcp_cursor = cursor(&mcp_page)?;
-    let human_page = owner(&argv[..argv.len() - 1])?;
+    let human_page = owner(&argv[..argv.len() - 1]).output()?;
     assert!(human_page.status.success());
     assert!(
         std::str::from_utf8(&human_page.stdout)?
@@ -9263,7 +9261,7 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
     let cli_args = [&argv[..], &["--cursor", cli_cursor.as_str()]].concat();
     let window_args = [&argv[..], &["--cursor", window_cursor.as_str()]].concat();
     trace["cursor"] = json!(mcp_cursor);
-    let next_cli = record_cli_envelope(owner(&cli_args)?, 0)?;
+    let next_cli = record_cli_read(&owner(&cli_args))?;
     let next_i2 = record_session_envelope(&record_session_invoke(&mut i2, &window_args, 0)?)?;
     let next_mcp = record_mcp_envelope(&mut mcp, 31, &trace)?;
     let second = &next_cli["structuredContent"]["result"];
@@ -9297,7 +9295,7 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
     ] {
         let expected = record_mcp_envelope(&mut mcp, request_id, &request)?;
         assert_eq!(expected["structuredContent"]["result"]["reason"], code);
-        let output = owner(argv)?;
+        let output = owner(argv).output()?;
         let error: Value = serde_json::from_slice(&output.stderr)?;
         assert_eq!(error["code"], code);
         assert_eq!(error["native"], expected["structuredContent"]["result"]);
@@ -9313,7 +9311,7 @@ async fn assert_workbench_record_list_parity(
     fixture: &Fixture,
     i2: &mut AgentParitySession,
     mcp: &mut McpSession,
-    owner: impl Fn(&[&str]) -> std::io::Result<std::process::Output>,
+    owner: impl Fn(&[&str]) -> Ctl,
 ) -> Result<()> {
     let project = fixture.projects[2].to_string();
     let argv = [
@@ -9335,7 +9333,7 @@ async fn assert_workbench_record_list_parity(
         "view":"list","project_id":fixture.projects[2],"classes":["change_report","activity"],
         "retention":"days_90","limit":1
     });
-    let cli = record_cli_envelope(owner(&json_argv)?, 0)?;
+    let cli = record_cli_read(&owner(&json_argv))?;
     let window = record_session_envelope(&record_session_invoke(i2, &json_argv, 0)?)?;
     let loopback = record_mcp_envelope(mcp, 40, &request)?;
     assert_eq!(
@@ -9362,7 +9360,7 @@ async fn assert_workbench_record_list_parity(
         report["evidence"][0]["references"][0]["class"],
         "selected_evidence"
     );
-    let human = owner(&argv)?;
+    let human = owner(&argv).output()?;
     assert!(
         human.status.success(),
         "{}",
@@ -9398,7 +9396,7 @@ async fn assert_workbench_record_list_parity(
     let window_next = [&json_argv[..], &["--cursor", window_cursor.as_str()]].concat();
     let mut mcp_next = request.clone();
     mcp_next["cursor"] = json!(public_cursor);
-    let cli = record_cli_envelope(owner(&cli_next)?, 0)?;
+    let cli = record_cli_read(&owner(&cli_next))?;
     let window = record_session_envelope(&record_session_invoke(i2, &window_next, 0)?)?;
     assert_eq!(cli, window);
     let legacy_next = record_mcp_envelope(mcp, 41, &mcp_next)?;
@@ -9423,7 +9421,7 @@ async fn assert_workbench_record_list_parity(
     let activity_id = activity["ref"]["id"]
         .as_str()
         .context("saved Activity ID")?;
-    let human = owner(&["records", "show", "activity", activity_id])?;
+    let human = owner(&["records", "show", "activity", activity_id]).output()?;
     assert!(
         human.status.success(),
         "{}",
@@ -9435,7 +9433,7 @@ async fn assert_workbench_record_list_parity(
     assert!(human.contains("Through sequence: 7"));
 
     let stale = [&json_argv[..], &["--cursor", public_cursor.as_str()]].concat();
-    let refused = owner(&stale)?;
+    let refused = owner(&stale).output()?;
     let error: Value = serde_json::from_slice(&refused.stderr)?;
     assert_eq!(error["code"], "cursor_expired");
     let envelope = record_cli_envelope(refused, 1)?;
@@ -9461,6 +9459,10 @@ async fn assert_workbench_record_list_parity(
     assert_eq!(item["record"]["full_text"], Value::Null);
     workbench_policy(fixture, Some(true)).await?;
     Ok(())
+}
+
+fn record_cli_read(command: &Ctl) -> Result<Value> {
+    record_cli_envelope(read_retry::one_shot_read(command)?, 0)
 }
 
 fn record_cli_envelope(output: std::process::Output, code: i32) -> Result<Value> {
@@ -11045,6 +11047,104 @@ mod surface_closure {
         fixture.assert_sources_unchanged()
     }
 
+    #[test]
+    fn one_shot_read_retries_only_typed_replay_safe_refusals() -> Result<()> {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        use std::{
+            cell::Cell,
+            ffi::OsStr,
+            io,
+            process::{ExitStatus, Output},
+        };
+
+        struct ScriptedRead {
+            refusal: Output,
+            attempts: Cell<u32>,
+        }
+
+        impl read_retry::Invocation for ScriptedRead {
+            fn invocation_args(&self) -> Vec<&OsStr> {
+                Vec::new()
+            }
+
+            fn run_until(&self, _deadline: Instant) -> io::Result<Output> {
+                let attempt = self.attempts.get() + 1;
+                self.attempts.set(attempt);
+                if attempt == 1 {
+                    return Ok(self.refusal.clone());
+                }
+                Ok(Output {
+                    status: ExitStatus::from_raw(0),
+                    stdout: b"unchanged success".to_vec(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+
+        let refusal = json!({
+            "airkctl_error":1,"class":"refused","code":"combined_status_timeout","retryable":true,
+            "retry_after_ms":1,"message":"Workbench read refused. See the native result.",
+            "native":{"code":"combined_status_timeout","stage":"observation",
+                "query_submitted":null,"query_replay_safe":false,"retryable":true,
+                "fresh_brokerage_required":true}
+        });
+        #[cfg(unix)]
+        let refused = ExitStatus::from_raw(1 << 8);
+        #[cfg(windows)]
+        let refused = ExitStatus::from_raw(1);
+        for (pointer, field, retry) in [
+            ("", Value::Null, true),
+            ("/native/query_submitted", json!(false), true),
+            ("/native/query_submitted", json!(true), false),
+            ("/native/query_submitted", json!("false"), false),
+            ("/native/query_replay_safe", json!("true"), false),
+            ("/native/stage", json!("prepare"), false),
+            (
+                "/native",
+                json!({"code":"combined_status_timeout","retryable":true,
+                "query_submitted":true,"query_replay_safe":true,"fresh_brokerage_required":false}),
+                true,
+            ),
+            ("/native/fresh_brokerage_required", Value::Null, false),
+            ("/native/code", json!("different_code"), false),
+            ("/native/retryable", json!(false), false),
+            ("/retryable", json!(false), false),
+            ("/class", json!("internal"), false),
+            ("/airkctl_error", json!(0), false),
+            ("/native", Value::Null, false),
+        ] {
+            let mut line = refusal.clone();
+            if !pointer.is_empty() {
+                *line
+                    .pointer_mut(pointer)
+                    .context("scripted refusal field")? = field;
+            }
+            let mut stderr = b"diagnostic before the final error line\n".to_vec();
+            serde_json::to_writer(&mut stderr, &line)?;
+            stderr.push(b'\n');
+            let first = Output {
+                status: refused,
+                stdout: Vec::new(),
+                stderr,
+            };
+            let command = ScriptedRead {
+                refusal: first.clone(),
+                attempts: Cell::new(0),
+            };
+            let result = read_retry::one_shot_read(&command)?;
+            assert_eq!(command.attempts.get(), if retry { 2 } else { 1 }, "{line}");
+            if retry {
+                assert_eq!(result.stdout, b"unchanged success");
+            } else {
+                assert_eq!(result.stderr, first.stderr);
+            }
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn scoped_review_notes_page_across_both_ready_members() -> Result<()> {
         scoped_review_notes(true).await
@@ -11144,11 +11244,12 @@ mod surface_closure {
 
         let project_text = project.to_string();
         let run_cli = |args: &[&str]| {
-            Ctl::new()
+            let mut command = Ctl::new();
+            command
                 .arg("--service-runtime-dir")
                 .arg(&fixture.control)
-                .args(args)
-                .output()
+                .args(args);
+            command
         };
         let conflicting_project = fixture.projects[1].to_string();
         let rejected = run_cli(&[
@@ -11159,17 +11260,21 @@ mod surface_closure {
             "--project",
             &conflicting_project,
             "--output=json",
-        ])?;
+        ])
+        .output()?;
         assert_eq!(rejected.status.code(), Some(1));
         let refusal: Value = serde_json::from_slice(&rejected.stderr)?;
         assert_eq!(refusal["code"], "scoped_read_unavailable");
         assert_eq!(refusal["retryable"], false);
         assert!(rejected.stdout.is_empty());
 
-        let status = record_cli_envelope(
-            run_cli(&["index", "status", "--set", &project_text, "--output=json"])?,
-            0,
-        )?;
+        let status = record_cli_read(&run_cli(&[
+            "index",
+            "status",
+            "--set",
+            &project_text,
+            "--output=json",
+        ]))?;
         let status_members = status["structuredContent"]["publication_vector"]["members"]
             .as_array()
             .context("Records fixture publication roster")?;
@@ -11196,7 +11301,7 @@ mod surface_closure {
                 cli_args.extend([&project_text, "--project", &project_text]);
             }
             cli_args.extend(["--class", "review-note", "--limit", "1", "--output=json"]);
-            let cli = record_cli_envelope(run_cli(&cli_args)?, 0)?;
+            let cli = record_cli_read(&run_cli(&cli_args))?;
             let window_request = serde_json::to_string(&ProjectWorkList {
                 cursor: window_cursor.take(),
                 ..request.clone()
@@ -11380,17 +11485,17 @@ mod surface_closure {
             &project_text,
             "--output=json",
         ];
-        let owner = |argv: &[&str], code| -> Result<Value> {
-            let output = Ctl::new()
+        let owner = |argv: &[&str]| {
+            let mut command = Ctl::new();
+            command
                 .arg("--service-runtime-dir")
                 .arg(&fixture.control)
-                .args(argv)
-                .output()?;
-            record_cli_envelope(output, code)
+                .args(argv);
+            command
         };
         let mut input = json!({"view":"project_list","project_id":project,"limit":3});
         let argv = [&base[..], &["--limit", "3"]].concat();
-        let cli = owner(&argv, 0)?;
+        let cli = record_cli_read(&owner(&argv))?;
         let window = record_session_envelope(&record_session_invoke(&mut i2, &argv, 0)?)?;
         assert_eq!(
             with_scoped_record_cursor(&cli)?,
@@ -11465,12 +11570,12 @@ mod surface_closure {
         );
         let cli_next = [&argv[..], &["--cursor", cli_cursor.as_str()]].concat();
         let i2_next = [&argv[..], &["--cursor", i2_cursor.as_str()]].concat();
-        let cli = owner(&cli_next, 0)?;
+        let cli = record_cli_read(&owner(&cli_next))?;
         assert_eq!(
             cli,
             record_session_envelope(&record_session_invoke(&mut i2, &i2_next, 0)?)?
         );
-        let fresh = owner(&[&base[..], &["--limit", "4"]].concat(), 0)?;
+        let fresh = record_cli_read(&owner(&[&base[..], &["--limit", "4"]].concat()))?;
         let fresh_result = &fresh["structuredContent"]["result"];
         let fresh_rows = fresh_result["records"]
             .as_array()
@@ -11492,7 +11597,7 @@ mod surface_closure {
         // The known omissions fill the two-row page. The remaining saved
         // evidence is excluded by the class filter, so resuming ends empty.
         let filtered_argv = [&base[..], &["--limit", "2", "--class", "brief"]].concat();
-        let filtered_cli = owner(&filtered_argv, 0)?;
+        let filtered_cli = record_cli_read(&owner(&filtered_argv))?;
         let filtered_i2 =
             record_session_envelope(&record_session_invoke(&mut i2, &filtered_argv, 0)?)?;
         let mut filter_request =
@@ -11517,10 +11622,9 @@ mod surface_closure {
         let filtered_cli_cursor = cursor(&filtered_cli["structuredContent"])?;
         let filtered_i2_cursor = cursor(&filtered_i2["structuredContent"])?;
         filter_request["cursor"] = json!(cursor(&filtered_browser)?);
-        let terminal_cli = owner(
+        let terminal_cli = record_cli_read(&owner(
             &[&filtered_argv[..], &["--cursor", &filtered_cli_cursor]].concat(),
-            0,
-        )?;
+        ))?;
         let terminal_i2 = record_session_envelope(&record_session_invoke(
             &mut i2,
             &[&filtered_argv[..], &["--cursor", &filtered_i2_cursor]].concat(),
@@ -11582,7 +11686,7 @@ mod surface_closure {
         assert_eq!(other_grant["scope_identity"], selected["scope_identity"]);
         expired(record_session_invoke(&mut another_i2, &i2_next, 1)?)?;
         // A one-shot grant cannot be used to downgrade a window cursor.
-        let portable_replay = owner(&i2_next, 1)?;
+        let portable_replay = record_cli_envelope(owner(&i2_next).output()?, 1)?;
         assert_eq!(
             portable_replay["structuredContent"]["result"],
             json!({"reason":"cursor_expired"})

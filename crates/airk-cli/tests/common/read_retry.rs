@@ -382,6 +382,73 @@ pub fn output_until<C: Invocation + ?Sized>(
     }
 }
 
+fn one_shot_refusal(output: &std::process::Output) -> Option<(String, Duration, bool)> {
+    use airkctl::contract::{ErrorLine, ExitClass};
+
+    if output.status.code() != Some(i32::from(ExitClass::Refused.code())) {
+        return None;
+    }
+    let line = output
+        .stderr
+        .rsplit(|byte| *byte == b'\n')
+        .find(|line| line.iter().any(|byte| !byte.is_ascii_whitespace()))?;
+    let error: ErrorLine = serde_json::from_slice(line).ok()?;
+    error.validate().ok()?;
+    if error.class != ExitClass::Refused || !error.retryable {
+        return None;
+    }
+    let native = error.native?;
+    if native.get("code")?.as_str()? != error.code || native.get("retryable")? != true {
+        return None;
+    }
+    let fresh_brokerage = native.get("fresh_brokerage_required")?.as_bool()?;
+    let replay_safe = match native.get("query_replay_safe") {
+        Some(value) => value.as_bool()?,
+        None => false,
+    };
+    let unsubmitted = match native.get("query_submitted") {
+        Some(Value::Null | Value::Bool(false)) => true,
+        Some(Value::Bool(true)) | None => false,
+        _ => return None,
+    };
+    let observation = native.get("stage").and_then(Value::as_str) == Some("observation");
+    if !(replay_safe || observation && unsubmitted) {
+        return None;
+    }
+    let delay = error.retry_after_ms.unwrap_or(100);
+    (1..=1000).contains(&delay).then_some((
+        error.code,
+        Duration::from_millis(delay),
+        fresh_brokerage,
+    ))
+}
+
+/// A functional fixture read that expects success from a one-shot CLI command.
+/// Each invocation re-enters the CLI's scope resolution and brokerage path.
+/// A retained I2 window or direct connection needs its own grant checks.
+pub fn one_shot_read(command: &impl Invocation) -> std::io::Result<std::process::Output> {
+    assert!(
+        command.window_scope().is_none(),
+        "expected a one-shot CLI read"
+    );
+    let deadline = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(60));
+    let mut attempt = 1;
+    loop {
+        let output = once_until(command, deadline)?;
+        let Some((code, delay, fresh_brokerage)) = one_shot_refusal(&output) else {
+            return Ok(output);
+        };
+        if delay >= deadline.saturating_duration_since(Instant::now()) {
+            return Ok(output);
+        }
+        attempt += 1;
+        eprintln!(
+            "one-shot CLI read retry: code={code} attempt={attempt} fresh_brokerage_required={fresh_brokerage}"
+        );
+        std::thread::sleep(delay);
+    }
+}
+
 /// One deadline-bounded run of a fixture-owned CLI read (see `Invocation`).
 pub fn once_until<C: Invocation + ?Sized>(
     command: &C,
