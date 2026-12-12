@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise Windows runtime publish diagnostics with a real lock."""
-import json
+import shutil
 import os
 from pathlib import Path
 import runpy
@@ -12,35 +12,32 @@ import unittest
 
 @unittest.skipUnless(os.name == "nt", "requires Windows file sharing")
 class WindowsPublishDiagnosticsTests(unittest.TestCase):
-    def test_nested_file_holder_is_reported_and_release_allows_publication(self):
+    def test_open_executable_remains_in_place_through_publication(self):
         scripts = Path(__file__).resolve().parents[1]
         build = runpy.run_path(str(scripts / "build-service-runtime.py"))
         with tempfile.TemporaryDirectory() as temporary:
             destination = Path(temporary) / "published"
-            with build["runtime_staging"](destination) as staging:
-                held = staging / "notice.txt"
-                working = staging / "compiler-cwd"
-                working.mkdir()
-                command = [sys.executable, "-I", "-B", "-c", "import sys; sys.stdin.buffer.read(1)"]
-                # The child owns the inherited stdout handle as soon as Popen returns.
-                with held.open("wb") as stream:
-                    stream.write(b"notice")
-                    stream.flush()
-                    child = subprocess.Popen(command, cwd=working, stdin=subprocess.PIPE, stdout=stream)
-                with child:
+            with build["runtime_output"](destination) as runtime:
+                self.assertEqual(runtime, destination)
+                image = runtime / "airksvc.exe"
+                # Use an actual Windows executable and keep it running across
+                # publication. Windows will refuse to delete a mapped image.
+                shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32/cmd.exe", image)
+                with subprocess.Popen([image, "/D", "/Q"], cwd=runtime, stdin=subprocess.PIPE,
+                                      stdout=subprocess.DEVNULL) as child:
                     try:
-                        own_file = staging / "build.json"
-                        with own_file.open("wb"), self.assertRaises(PermissionError) as failure:
-                            build["publish_staging_with_diagnostics"](staging, destination)
-                        self.assertEqual(failure.exception.winerror, 5)
-                        evidence = json.loads(failure.exception.__notes__[-1])
-                        self.assertCountEqual(evidence["file_users"][str(child.pid)], ["notice.txt", "compiler-cwd"])
-                        self.assertEqual(evidence["file_users"][str(os.getpid())], ["build.json"])
+                        self.assertIsNone(child.poll())
+                        self.assertFalse((runtime / "airk-install.json").exists())
+                        build["publish_install_manifest"](runtime, "qualified")
+                        self.assertEqual((runtime / "airk-install.json").read_text(), "qualified")
+                        snapshot = runpy.run_path(str(scripts / "windows-staging-diagnostics.py"))["snapshot"]
+                        evidence = snapshot(runtime, destination)
                         row = next(p for p in evidence["processes"] if p["ProcessId"] == child.pid)
                         self.assertEqual(row["ParentProcessId"], os.getpid())
-                        self.assertIn(command[-1], row["CommandLine"])
-                        self.assertFalse(evidence["destination_exists"])
+                        self.assertEqual(Path(row["ExecutablePath"]), image)
                     finally:
-                        child.communicate(b"x", timeout=10)
-                build["publish_staging"](staging, destination)
-            self.assertEqual((destination / "notice.txt").read_text(encoding="ascii"), "notice")
+                        child.communicate(b"exit\r\n", timeout=10)
+            self.assertTrue(image.is_file())
+            with self.assertRaises(FileExistsError):
+                with build["runtime_output"](destination):
+                    self.fail("existing published output was reused")

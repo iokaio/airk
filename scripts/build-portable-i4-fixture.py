@@ -47,7 +47,7 @@ def main():
     builder.check_lightweight_dependencies(unified=True, features=features)
     builder.load_script("model-policy").catalog()
     source = builder.source_identity()
-    with builder.runtime_staging(destination, args.staging_parent) as staging:
+    with builder.runtime_output(destination, args.staging_parent) as staging:
         for binary in builder.cargo_pair("debug", features=features):
             shutil.copy2(binary, staging / binary.name)
         # Clap exits at --version before fixture admission or any profile lookup.
@@ -62,7 +62,6 @@ def main():
             staging, version, "windows", "x86_64", "debug", source,
             admin_inventory, admin_block,
         )
-        builder.publish_staging(staging, destination)
     print(f"Staged private Windows I4 debug runtime at {destination}")
 
 

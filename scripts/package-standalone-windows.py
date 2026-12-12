@@ -106,17 +106,18 @@ def verify_compiled_model(artifact, iscc, version, *, expected=None):
     extractor = Path(iscc).resolve(strict=True).parent.parent / "innounp.exe"
     inno.read_exact(extractor, inno.EXTRACTOR_BYTES, inno.EXTRACTOR_SHA256)
     before = signer.digest(plain(artifact))
-    with tempfile.TemporaryDirectory(prefix="inno-model-", dir=artifact.parent) as temporary:
-        extracted = Path(temporary)
-        subprocess.run([extractor, "-x", "-a", "-b", "-q", f"-d{extracted}", artifact.resolve(strict=True), *masks],
-                       cwd=extracted, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=120)
-        program = extracted / "{app}"
-        if signer.digest(plain(artifact)) != before:
-            raise ValueError("Compiled installer changed during its model audit")
-        actual = package.inventory(program)
-        if actual != expected:
-            raise ValueError("Compiled installer inventory differs from the staged files")
-        verify_compiled_build(program, version, expected)
+    # The release job owns this fresh audit directory through runner teardown.
+    # A hosted file observer may still have an extracted executable open.
+    extracted = Path(tempfile.mkdtemp(prefix="inno-model-", dir=artifact.parent))
+    subprocess.run([extractor, "-x", "-a", "-b", "-q", f"-d{extracted}", artifact.resolve(strict=True), *masks],
+                   cwd=extracted, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=120)
+    program = extracted / "{app}"
+    if signer.digest(plain(artifact)) != before:
+        raise ValueError("Compiled installer changed during its model audit")
+    actual = package.inventory(program)
+    if actual != expected:
+        raise ValueError("Compiled installer inventory differs from the staged files")
+    verify_compiled_build(program, version, expected)
 
 
 def verify_compiled_build(program, version, expected):

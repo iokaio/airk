@@ -42,10 +42,10 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                 self.assertEqual(failed.parent, private)
                 raise RuntimeError("fixture refused")
         self.assertFalse(failed.exists())
-        with build["runtime_staging"](destination, private) as accepted:
+        with build["runtime_output"](destination, private) as accepted:
             self.assertNotEqual(accepted, failed)
             (accepted/"example").write_text("complete", encoding="ascii")
-            build["publish_staging"](accepted, destination)
+            build["publish_install_manifest"](accepted, "complete inventory")
         self.assertEqual((destination/"example").read_text(encoding="ascii"), "complete")
         with self.assertRaisesRegex(ValueError, "immediately under"):
             with build["runtime_staging"](destination, root):
@@ -369,7 +369,8 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                                                   "--admin-inventory", str(inventory)])):
                 with self.assertRaisesRegex(RuntimeError, "source changed"):
                     builder.main()
-            self.assertFalse(destination.exists())
+            self.assertEqual(destination.exists(), os.name == "nt")
+            self.assertFalse((destination / "airk-install.json").exists())
             self.assertFalse(any(path.name.startswith(".airk-runtime-stage-") for path in root.iterdir()))
             self.assertEqual(cli.read_bytes(), b"Original CLI build fixture.")
             self.assertEqual(main.read_bytes(), b"Original main build fixture.")
