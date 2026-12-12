@@ -131,7 +131,29 @@ impl ServiceRegistry {
         Ok(())
     }
 
-    fn recover_wal(root: &Path, namespace: Incarnation) -> Result<()> {
+    /// Observe a stopped WAL catalog through the same authenticated private
+    /// preview as recovery. A DELETE-mode registry has no WAL state to observe.
+    pub(super) fn stopped_wal_catalog_state(
+        lease: &super::super::ServiceLease,
+    ) -> Result<Option<catalog::CatalogState>> {
+        let root = lease.root();
+        if !Self::has_live_wal(root)? {
+            return Ok(None);
+        }
+        Self::with_validated_wal_preview(root, retained_namespace(root)?, |registry, _| {
+            Ok(Some(
+                registry
+                    .catalog_state()?
+                    .context("completed genesis catalog missing")?,
+            ))
+        })
+    }
+
+    fn with_validated_wal_preview<T>(
+        root: &Path,
+        namespace: Incarnation,
+        action: impl FnOnce(&Self, std::time::Instant) -> Result<T>,
+    ) -> Result<T> {
         let mode = live_wal::Mode::Wal;
         live_wal::inspect(root, mode, true, true)?;
         let mut database = CapturedFile::open(root.join(live_wal::DATABASE), MAX_DATABASE_BYTES)?;
@@ -143,46 +165,54 @@ impl ServiceRegistry {
         let probe = preview.path().join(live_wal::DATABASE);
         fs::write(&probe, &database.bytes)?;
         fs::write(preview.path().join(live_wal::LOG), &log.bytes)?;
-        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE;
-        let write = Some(ExistingWrite::StoppedRecovery(namespace));
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let _busy = scope::busy_scope(Some(deadline), None);
-        let connection = live_wal::open(&probe, flags, mode)?;
+        let connection = live_wal::open(&probe, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE, mode)?;
         let registry = Self::validate_existing_connection(
             root.to_path_buf(),
             connection,
             namespace,
-            write,
+            None,
             Some(deadline),
         )?;
         registry
             .connection
             .progress_handler(1024, Some(move || std::time::Instant::now() >= deadline))?;
         catalog::backup::integrity(&registry.connection)?;
-        drop(registry);
         database.unchanged()?;
         log.unchanged()?;
         ensure!(
             retained_namespace(root)? == namespace,
             "stopped registry owner changed during WAL preview"
         );
-        let connection = live_wal::open(&database.path, flags, mode)?;
-        let registry = Self::validate_existing_connection(
-            root.to_path_buf(),
-            connection,
-            namespace,
-            write,
-            Some(deadline),
-        )?;
-        registry
-            .connection
-            .execute_batch("PRAGMA synchronous=FULL;")?;
-        let busy: i64 =
+        action(&registry, deadline)
+    }
+
+    fn recover_wal(root: &Path, namespace: Incarnation) -> Result<()> {
+        Self::with_validated_wal_preview(root, namespace, |_, deadline| {
+            let database = root.join(live_wal::DATABASE);
+            let connection = live_wal::open(
+                &database,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+                live_wal::Mode::Wal,
+            )?;
+            let registry = Self::validate_existing_connection(
+                root.to_path_buf(),
+                connection,
+                namespace,
+                Some(ExistingWrite::StoppedRecovery(namespace)),
+                Some(deadline),
+            )?;
             registry
                 .connection
-                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-        ensure!(busy == 0, live_wal::RegistryWalRefusal::RecoveryRequired);
-        validate_stopped_registry_files(&database.path)
+                .execute_batch("PRAGMA synchronous=FULL;")?;
+            let busy: i64 =
+                registry
+                    .connection
+                    .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+            ensure!(busy == 0, live_wal::RegistryWalRefusal::RecoveryRequired);
+            validate_stopped_registry_files(&database)
+        })
     }
 
     /// The caller retains process/image exclusion and this exact native lease.

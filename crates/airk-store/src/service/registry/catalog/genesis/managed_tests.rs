@@ -141,6 +141,50 @@ fn managed_origin_uses_real_genesis_and_is_bound_in_native_candidate_observation
 }
 
 #[test]
+fn settled_managed_genesis_restarts_after_clean_wal_shutdown() -> Result<()> {
+    use crate::service::registry::ServiceRegistry;
+
+    let temporary = tempfile::tempdir()?;
+    let origin = origin(&temporary.path().canonicalize()?);
+    existing_owned_control(&origin)?;
+    let root = &origin.control;
+    let genesis = CatalogGenesis::begin_managed(ServiceLease::acquire(root)?, &origin)?;
+    let genesis = activation::tests::qualify_genesis(genesis)?;
+    assert_eq!(genesis.settle_authority_v1()?.stage, GenesisStage::Settled);
+
+    let lease = genesis.into_service_lease();
+    let registry = ServiceRegistry::open_for_service(&lease, origin.namespace)?;
+    registry
+        .connection
+        .execute("UPDATE service_meta SET revision=revision+1", [])?;
+    require_managed_settled(root, &origin)?;
+    drop(registry);
+    drop(lease);
+
+    let database = root.join(DATABASE);
+    let wal = root.join(format!("{DATABASE}-wal"));
+    let shared = root.join(format!("{DATABASE}-shm"));
+    let original_database = fs::read(&database)?;
+    let original_wal = fs::read(&wal)?;
+    let original_shared = fs::read(&shared)?;
+    assert!(!original_wal.is_empty());
+    require_managed_settled(root, &origin)?;
+    assert_eq!(fs::read(&database)?, original_database);
+    assert_eq!(fs::read(&wal)?, original_wal);
+    assert_eq!(fs::read(&shared)?, original_shared);
+
+    let lease = ServiceLease::acquire(root)?;
+    ServiceRegistry::recover_wal_after_stop(&lease)?;
+    let registry = ServiceRegistry::open_for_service(&lease, origin.namespace)?;
+    let revision: i64 =
+        registry
+            .connection
+            .query_row("SELECT revision FROM service_meta", [], |row| row.get(0))?;
+    assert_eq!(revision, 1);
+    Ok(())
+}
+
+#[test]
 fn copied_or_changed_origin_cannot_resume_saved_managed_admission() -> Result<()> {
     let temporary = tempfile::tempdir()?;
     let origin = origin(&temporary.path().canonicalize()?);

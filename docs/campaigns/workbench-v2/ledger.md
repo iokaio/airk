@@ -14196,3 +14196,56 @@ scripts/tests -p <pattern>` for `test_container_check.py`,
 `test_raw_http_clients.py`, with `AIRK_TEST_TIME_SCALE=4`.
 `pwsh -NoProfile -File scripts/check-repo.ps1` and `git diff --check`
 passed.
+
+
+## 12 December 2026 — Managed genesis admission after a clean WAL shutdown
+
+Hosted container job 48952070364 at `d64cc0c7e` passed the scoped reads,
+HTTP and stdio checks, and collection isolation. The first container
+received SIGINT, and the smoke driver required Docker to return exit 0
+before removing it and starting the same image with the same volume at
+`/data` and UID/GID 10001. The first exit code is inferred from that
+control flow. At the second Health wait the container exited 1 with
+`unrecovered genesis registry overlay`. The log provides no checkpoint
+receipt or frame counts.
+
+This was a release-blocking product defect in settled managed genesis
+admission. The installer calls `require_managed_settled` before it runs the
+resident service. On the base commit, the exclusive-lease path at
+`crates/airk-store/src/service/registry/catalog/genesis/activation.rs:309`
+used the original DELETE-mode reader. Its overlay check at `genesis.rs:265`
+refused the WAL and shared index that Decision 91 deliberately retains at
+close. The service recovery at `crates/airk-service/src/service_runtime.rs:1592`
+never ran. The error requires successful lease acquisition, consistent with
+the old owner having exited.
+
+Settled managed genesis now verifies catalog identity through the same
+bounded, authenticated private WAL preview as stopped-owner recovery. The
+preview leaves the original database, WAL and shared index intact. The
+service checkpoints the original WAL under its own lease at startup.
+Unexplained DELETE-mode and fenced genesis overlays still refuse. The
+container driver and Decision 91 journal policy are unchanged.
+
+The regression uses the actual managed genesis entry point and native lease.
+It settles genesis, commits a revision under WAL, drops the registry and
+lease, qualifies the stopped catalog, verifies the original file set byte
+for byte, and reopens through startup recovery to read the committed
+revision. The test alone reproduced the hosted error before the product
+edit. Its nextest run ID was `26c08057-3569-4673-9750-5f7f2a3b5c5e`, with
+one failure and 831 filtered out. This is store-level evidence. No local
+container run was made. The hosted same-volume restart and teardown remain
+to be verified on the fix.
+
+Validation used the interactive Windows human `TYAI\tdotn`, effective and
+default-owner SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was
+unavailable. Cargo reused this worktree's `target` with Rust 1.100.1, 12 jobs
+and incremental compilation. Free space began at 425,625,071,616 bytes on C:
+and 1,939,233,398,784 bytes on D:. The first test build used under 2 GiB on
+C:, which stayed above the assignment floor. The build and test outputs
+were audited for the human owner. The coordinator received the registry
+diagnosis before integration.
+
+- Baseline reproduction: `cargo nextest run --profile ci -p airk-store --lib --no-default-features --offline --locked --timings -E 'test(settled_managed_genesis_restarts_after_clean_wal_shutdown)'`. Build time 1 minute 32 seconds. Test time 0.645 seconds.
+- Corrected registry: `cargo nextest run --profile ci -p airk-store --lib --no-default-features --offline --locked --timings -E 'test(::genesis::) | test(::live_wal::) | test(::stopped_recovery_tests::)'`. The first fixed run passed 45 of 45 with 787 filtered out in 27.182 seconds including build, nextest ID `cd1b12e9-cebf-48ff-b39d-5ee1a3490b3e`.
+- `python -B scripts/dev-check.py -p airk-store --offline` passed format and all-target Clippy with warnings denied in 78.278 seconds. Cargo timings are in `target/cargo-timings`, including `cargo-timing-20261212T090120847Z-be87d92efa60b000.html` for the baseline, `cargo-timing-20261212T090426403Z-be87d92efa60b000.html` for the fixed test run and `cargo-timing-20261212T090549369Z-be87d92efa60b000.html` for Clippy.
+- `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 6,611 files in 22.901 seconds with the Rust and contract changes. The final local gate also checks the ledger diff before the signed commit.

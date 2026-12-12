@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native producer port and durable, exact authority-1 activation evidence.
 use super::*;
+use crate::service::registry::ServiceRegistry;
 use airk_core::index_catalog::CatalogRevision;
 use std::collections::BTreeSet;
 
@@ -304,13 +305,15 @@ pub(super) fn validate_completed_genesis(root: &Path, receipt: &GenesisReceipt) 
 pub(super) fn validate_live_completed_genesis(root: &Path, receipt: &GenesisReceipt) -> Result<()> {
     let record = completed_genesis_record(receipt)?;
     let current = match crate::service::ServiceLease::acquire(root) {
-        Ok(_excluded) => {
-            // With no live owner, every unexplained overlay still requires its
-            // original recovery lane. This reader never replays a journal.
-            let read = registry(root, false)?;
-            super::super::validate_existing(&read)?;
-            super::super::state(&read)?
-        }
+        Ok(excluded) => match ServiceRegistry::stopped_wal_catalog_state(&excluded)? {
+            Some(current) => current,
+            None => {
+                // DELETE-mode overlays still require their fenced recovery lane.
+                let read = registry(root, false)?;
+                super::super::validate_existing(&read)?;
+                super::super::state(&read)?
+            }
+        },
         Err(error)
             if matches!(
                 error.downcast_ref::<std::fs::TryLockError>(),
@@ -319,9 +322,8 @@ pub(super) fn validate_live_completed_genesis(root: &Path, receipt: &GenesisRece
         {
             // An actual native owner can be committing an ordinary DELETE-mode
             // transaction. Reuse the canonical read-only saved-registry reader,
-            // which retains owner/namespace/schema/authority checks and rejects
-            // WAL/SHM, instead of calling that live rollback journal corruption.
-            super::super::super::ServiceRegistry::open_saved(root)?
+            // which authenticates its file set, namespace, schema and authority.
+            ServiceRegistry::open_saved(root)?
                 .catalog_state()?
                 .context("completed genesis catalog missing")?
         }
@@ -653,7 +655,7 @@ impl CatalogGenesis {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     struct OwnedGenesisProducer {
         root: PathBuf,
@@ -687,7 +689,12 @@ mod tests {
         )
     }
     fn qualified_genesis(root: &Path) -> Result<CatalogGenesis> {
-        let mut owner = begin_genesis(root)?;
+        qualify_genesis(begin_genesis(root)?)
+    }
+
+    pub(in crate::service::registry::catalog::genesis) fn qualify_genesis(
+        mut owner: CatalogGenesis,
+    ) -> Result<CatalogGenesis> {
         owner.backup()?;
         owner.migrate()?;
         owner.promote_authority_v1()?;
