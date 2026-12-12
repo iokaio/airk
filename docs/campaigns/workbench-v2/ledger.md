@@ -14825,3 +14825,86 @@ Validation of the canary set:
 | Mac Neo | Three canaries at `443ef853f`, clean checkout | Install 324 s, model 62 s, publication 64 s. All passed with the default aliased `TMPDIR`, and the runtime hashes were unchanged afterwards. |
 
 The canary commands were the three in `ci.yml`, with `--preserve-pair-metadata`, `AIRK_TEST_TIME_SCALE=4`, `AIRK_PROCESS_DIAGNOSTICS=1` and the model cache. WSL used a fresh `mktemp` directory for `TMPDIR` and `AIRK_PRIVATE_CENSUS_BASE`, as the workflow does on Linux. The Neo left both at their defaults, as the workflow does on macOS. Commands, logs and Cargo timing reports are in `/home/tyler/airk-builds/xplat-sweep-20d5f30bc/receipts` and `~/airk-builds/xplat-sweep-20d5f30bc/receipts`.
+
+### Sweep table for all eight classes
+
+The coordinator merged the canary set (`090c780ac`, `443ef853f`, `8d5aa4bcc`) into `onnx/integrate` and started the hosted canary run. The rest of the sweep followed. "Safe" means the instance was read and needs no change.
+
+| Class | Location | Platforms | State | Reason or fix |
+| --- | --- | --- | --- | --- |
+| 1 | `crates/airk-host/src/test_support/mod.rs`, `temp_base` | Linux with a linked `TMPDIR` or home | Fixed in `ae5776b3c` | It canonicalized on macOS only. In WSL with `TMPDIR` behind a link, the nine component crates failed 377 of 2,263 library tests; resolved on every Unix host, all 2,263 pass. Windows keeps its spelling because canonical Windows paths are verbatim. |
+| 1 | `check-local-providers.py`, `check-service-pool.py`, `check-tokenizer-calibration.py`, `check-service-source-fairness.py`, `benchmark-v2.py`, `check-managed-runtime.py`, `check-runtime-activation.py` | macOS, linked targets | Fixed in `ae5776b3c` | Each handed an unresolved temporary or target folder to a native image. |
+| 1 | `check-container-build-cache.py:24`, `check-published-help.py:60`, `build-downloads.py:346`, `ci-candidates.py`, `github-release.py`, `sign-native.py` | all | Safe | Their temporary folders never reach a native no-follow reader. |
+| 1 | `check-service-console.py`, `check-macos-direct-runtime.py`, `check-user-service.py`, `check-runtime-upgrade.py`, `scripts/dev/cli_golden.py`, the `.cjs` fixtures | all | Safe | They resolve the parent or the folder, or refuse a linked base. |
+| 1 | `packages/vscode/src/airkctl/bootstrap/system.ts:120`; `installers/macos`, `installers/linux` | macOS, Linux | Safe | The extension stages the installer under `os.tmpdir()`, and both installer scripts resolve their own folder with `pwd -P` or `cd -P` before the first native call. |
+| 1 | Rust tests in `airk-store`, `airk-ipc`, `airk-kernel`, `airk-installer`, `airkctl` | macOS, linked Linux | Open | 48 of 4,789 workspace library tests failed on the Mac Neo. Listed in the known-issues file. |
+| 2 | `scripts/check-document-tables.py:55` | all | Fixed in `5583f58ab` | It read project settings through the retired per-call scope. Runs in the full-mode Native job. |
+| 2 | `scripts/check-service-clients.py`, agent roster and schema rule | all | Fixed in `5583f58ab` | It expected three agent tools; 1.9 advertises six (decisions 8 and 64). `read_work` alone has root argument variants. |
+| 2 | `scripts/check-service-clients.py`, `related_code` | all | Open | The tool is off by default and returns `tool_disabled`. The full client qualification stops there. |
+| 2 | `check-retrieval-quality.py`, `check-usage-inputs.py` | all | Open | Qualification-only harnesses that no longer match 1.9. |
+| 2 | `check-service-install.py`, `check-transformer-model.py`, `check-publication-faults.py`, `check-container.py` | all | Safe | Already use named index calls and `--output json`. |
+| 2 | README, product guides, the service help guide | all | Open | Retired command forms remain in examples. Listed in the known-issues file. |
+| 3 | `scripts/check-service-clients.py`, `split_fixture_source` | Linux, Windows | Fixed in `443ef853f` | See the canary set above. |
+| 3 | `crates/airk-installer/src/runtime_macos_login.rs`, `bundle` and `native` | macOS | Fixed in `70ecff9db` | The interim login path checked the legacy main name, which is the CLI in a split bundle, and told the bridge it was a single image. |
+| 3 | `crates/airk-installer/src/service_manager.rs:435`, `runtime_install.rs` `service_path` | all | Safe | Fixed earlier in `b7c984981`. |
+| 3 | `process_roles.rs`, `standalone_setup.rs:138`, `retirement.rs`, `snapshot.rs` uses of `main_name()` | all | Safe | They serve schema-1 pairs and single-image predecessors; `retirement.rs:574` already lists the split service beside the legacy names. |
+| 3 | Local scripts that call one image named `airk` | all | Open | Not run by any workflow. Listed in the known-issues file and in the split inventory. |
+| 4 | `scripts/owned-runtime-processes.py`, `_Windows.pids` | Windows elevated | Fixed in `732cb4e0a` | The census failed on PID 4 under an elevated token, as the product audit did before `447931502`. |
+| 4 | `airk-ipc` endpoint, `airk-store` private storage, installer legacy origin | Windows | Safe | All owner comparisons use `airk_process::windows_owner::CurrentTokenOwner`. Job objects and private files are created with an explicit owner in their security descriptor, so `require_job_user` holds under elevation. |
+| 4 | `owned-runtime-processes.py` Linux and the publication check's macOS observer | Linux, macOS | Safe | Linux compares the process uid with the effective uid. The macOS path observes exit only. |
+| 5 | `registry/catalog/genesis.rs` `refuse_overlays` and its callers at `genesis.rs:488`, `activation.rs:340` and `:386` | all | Safe | These are the fenced genesis states that the 12 December fix left strict on purpose. A fenced genesis has never had a WAL service owner. |
+| 5 | `effects.rs:334`, `checkpoint.rs:495`, `clean_break_cleanup.rs:571`, `data_relocation.rs:342`, `service_runtime.rs:1592` | all | Safe | Each recovers or detects a retained WAL first. |
+| 5 | Workbench records and usage databases | all | Safe | They are DELETE-mode by contract and never WAL. |
+| 5 | `check-usage-inputs.py:224`, registry reads in the check scripts | all | Safe | They open read-only and already expect WAL. |
+| 6 | `build-service-runtime.py` `publish_staging` | Windows | Safe locally | Both local Windows release builds in this task published without a rename failure. The hosted holder is still unidentified; the diagnostics from `b18bfb880` remain. |
+| 6 | `ci-runtime.py:150`, `model-build-inputs.py:189`, `provision-local-model.py:69`, `local_signing.py:112` | Windows | Safe | Each renames a folder that only this process wrote and closed; no staged image runs first. |
+| 6 | Canary fixtures | all | Safe | After each of the canary runs on the three hosts, no `airksvc` or `airk` process and no fixture remained. |
+| 7 | `scripts/check-service-clients.py`, `cold_first_status` | all, slow hosts | Fixed in `5583f58ab` | A cold first read can return the documented `service_starting` status. The harness now reads again before its deadline, as the integrated suite does. |
+| 7 | Fixture waits in the three canaries and the shared `Fixture` | slow hosts | Open | They do not read `AIRK_TEST_TIME_SCALE`. All three passed unscaled on the Mac Neo, the slowest host here. Decision 102 schedules the remaining waits for after 1.9. |
+| 7 | Rust test waits | slow hosts | Open | `scaled_wait` has three callers. Same decision. |
+| 8 | Hosted Windows layout: runtime on `D:`, fixtures on `C:` | Windows | Safe | Reproduced locally; staging across volumes passed. |
+| 8 | Hard-coded drive and home paths in Rust tests | all | Safe | They are string cases for path parsing and never touch the file system. |
+| 8 | `launchctl print gui/<uid>` under the 64 KiB command bound | macOS | Fixed in `e986a7a63`, `cac63bf2a`, `292fc6931` | See the product fixes below. |
+
+### Product fixes on macOS
+
+Two product findings came from the Mac Neo, and the owner asked for both to be fixed here.
+
+`launchctl print gui/<uid>` returned 107,581 bytes on the Neo, above the 64 KiB bound in `airk-process::bounded_command`. The setup role's predecessor roster then reported the leftover `launchd AIRK registrations` as `discovery_unknown`, the legacy removal role's domain check failed, and the interim login observer failed. Each caller now asks about one label with `launchctl print gui/<uid>/<label>`; one label reply is 96 bytes. launchd names a missing service only inside a domain it found, so the same reply proves the domain. The roster queries both channel labels and every old identifier named anywhere in the roster. It also tries the whole listing once and merges its labels when it fits the bound; an oversized listing is no longer an unknown discovery by itself. Commits `e986a7a63`, `cac63bf2a` (review finding) and `292fc6931`.
+
+The interim Mac login path accepts the split service image and refuses the CLI beside it (`70ecff9db`). Job scope verification for a registered split job and the full `runtime login` journey on a Mac were not run; they are listed as follow-ups.
+
+A third observation was reported and not changed: `read_work` is advertised to agents with argument variants at the schema root.
+
+### Validation of the full sweep
+
+The final head for code is `732cb4e0a`. Each host rebuilt its release runtime there and ran the three `ci.yml` canary commands with `--preserve-pair-metadata` and `AIRK_TEST_TIME_SCALE=4`. WSL and the Neo produced the same source seal, `eb3e48685e60d9afcd1ea051f876cb68d4f500723e4c72788fb7f2e414ec0227`.
+
+| Host | Check | Result |
+| --- | --- | --- |
+| Windows | Release runtime, 16 Cargo jobs, this worktree's `target` | 612.4 s at `443ef853f` and 385.1 s at `732cb4e0a`. Both publish renames succeeded. |
+| Windows | Three canaries at `443ef853f` | Install 245 s, model 49.72 s, publication 61.4 s. Passed. |
+| Windows | Three canaries at `732cb4e0a` | Install 242.32 s, model 48.46 s, publication 56.63 s. Passed. The model and publication checks read the runtime from D: with fixtures on C:, as the hosted runner does. Python 3.13.7 and a non-elevated token; the hosted run uses Python 3.11 and an elevated token. |
+| Windows | `python -B -m unittest discover -s scripts/tests` at `732cb4e0a`, with the extension compiled | 1,406 ran in 261.6 s, 21 skipped, no failures. |
+| Windows | `python -B scripts/dev-check.py -p airk-host --offline` | Format and warnings-denied Clippy passed in 100.4 s. |
+| Windows | `cargo nextest run --profile ci -p airk-host --no-default-features --lib --locked --offline` | 86 passed. |
+| Windows | `python -B scripts/dev-check.py -p airk-installer -p airk-service --features local-inference --offline --skip-fmt` | Warnings-denied Clippy passed in 112.2 s, and again for `airk-service` after each roster change. |
+| Windows | Focused Mac login and roster tests in `airk-installer` and `airk-service` | 14 passed for the first two fixes; the 10 `predecessor_roster` tests passed after the last roster change. |
+| WSL | Nine component crates, library tests, `TMPDIR` behind a link, at `443ef853f` | 2,263 run: 1,886 passed, 377 failed, 27 skipped (220 s with compilation). |
+| WSL | The same selection with the `temp_base` change | 2,263 passed, 27 skipped (161 s). |
+| WSL | Release runtime at `732cb4e0a`, six Cargo jobs | Passed in 343 s. |
+| WSL | Three canaries at `732cb4e0a`, clean checkout | Install 152.16 s, model 38.11 s, publication 28.92 s. Passed. |
+| WSL | Full-mode commands at `732cb4e0a` | Document tables 26.41 s, plain install 158.01 s and cold clients 34.12 s passed. The full client qualification stopped at the `related_code` refusal after 58.25 s. Earlier at `443ef853f` with the fixes applied: transformer 37.05 s, `benchmark-code.py` 26.29 s and publication faults with three attempts 37.18 s passed; retrieval quality, usage inputs and the storage lifecycle failed as listed under left open. |
+| Mac Neo | Workspace library tests with `local-inference`, default `/var/folders` `TMPDIR`, `temp_base` change applied | 4,789 run in 682 s with compilation: 4,741 passed, 48 failed, 45 skipped. The 48 are the open class 1 item. |
+| Mac Neo | Release runtime at `732cb4e0a`, four Cargo jobs | Passed in 844 s. |
+| Mac Neo | Three canaries at `732cb4e0a`, clean checkout | Install 324 s, model 61 s, publication 64 s. Passed with the default aliased `TMPDIR`. |
+| Mac Neo | Focused Mac login and roster tests at `732cb4e0a` | 17 run, 17 passed (191 s with compilation). |
+| All | `pwsh -NoProfile -File scripts/check-repo.ps1`, `python -B scripts/dev/d6_archive_docs.py --check`, `git diff --check` | Passed before each commit. |
+
+No paid call was made. Exact commands, logs, JUnit files and Cargo timing reports are in `temp/xplat-sweep/win` in this worktree, `/home/tyler/airk-builds/xplat-sweep-20d5f30bc/receipts` in Ubuntu and `~/airk-builds/xplat-sweep-20d5f30bc/receipts` on the Neo.
+
+Cleanup: after the compilers and fixture services had exited and the owners were checked, the Windows release and debug targets, the staged runtime and its D: copy, the model copy, the fixture scratch and the Node folders this task created were removed, 19,573,104,640 bytes in all. C: finished with 391,440,400,384 bytes free and D: with 1,939,194,753,024. In Ubuntu the private source, target, Cargo cache, model copy and fixtures were removed, 19,555,900 KiB. The Ubuntu disk image grew from 135.5 GiB to 136.3 GiB and does not shrink by itself. On the Neo the Cargo target was removed after every batch and the private source, Cargo cache copy, model copy and transfer files at the end; 99,537,240 KiB were free afterwards, and 4,016 KiB of receipts remain. One fixture folder from an earlier task, `target/airk install original café fixture-o_ywmy64`, was left in place.
+
+### Left open
+
+The follow-ups are in [ui-known-issues.md](../../roadmap/ui-known-issues.md#follow-ups-from-the-cross-platform-sweep-12-december-2026): the 48 Rust tests on macOS that still use unresolved temporary folders, the `related_code` step of the full client qualification, three qualification-only harnesses, the local scripts and product documents that predate the pair, the unscaled fixture waits, whole-listing manager output on Windows and Linux, and the remaining interim Mac login checks.
