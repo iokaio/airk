@@ -14565,3 +14565,87 @@ verified `wb-final-local/target/local-vector-model` cache.
 Self-review confirmed the oversized fixture assertions match the prior
 source exactly. The hosted Intel recurrence remains the next opportunity
 to identify the original refusal.
+
+### 12 December 2026 — Decision 102 typed one-shot read retries
+
+Hosted Intel macOS run 48972481164 passed 178 of 179 native ownership and
+retrieval cases. The scoped Review Notes paging test received
+`combined_status_timeout` at observation, with `query_submitted: null`
+and `fresh_brokerage_required: true`. The fixture log recorded combined
+readiness at 7,060 ms and scorer settlement at 9,829 ms.
+
+The shared `record_cli_read` helper uses `read_retry::one_shot_read` for
+one-shot CLI reads that expect success. It checks the typed CLI refusal
+against its native error. Only a retryable refusal with explicit replay
+safety or an observation-stage submission of null or false qualifies.
+Each retry logs the code and attempt number, keeps the original command
+and passes through the native one-shot scope resolution and brokerage
+again. One `AIRK_TEST_TIME_SCALE`-scaled deadline bounds all attempts.
+Product deadlines and the original result and refusal assertions retain
+their existing values. [CI and builds](../../development/ci-and-builds.md#test-execution-and-measurements)
+
+The helper covers these cases in `airk-cli::combined_reads`:
+
+- `workbench_record_commands_reopen_with_native_disclosure`
+- `surface_closure::scoped_review_notes_page_across_both_ready_members`
+- `surface_closure::scoped_review_notes_do_not_depend_on_member_publication`
+- `surface_closure::project_record_browsing_preserves_pages_across_native_transports`
+
+The scripted regression `one_shot_read_retries_only_typed_replay_safe_refusals`
+drives the observed timeout and checks replay-safe replies, changed or
+malformed metadata and permanent refusals.
+
+The Windows run used verified human `TYAI\tdotn` with effective,
+default-owner and interactive SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The branch starts from `4d032feb4`, the assignment's pinned integration
+revision. AIRK MCP was unavailable in this session. Rust 1.100.1 used the
+worktree's `target`, `CARGO_INCREMENTAL=1`, a 12-job limit, locked offline
+inputs and `AIRK_TEST_TIME_SCALE=4`. The reservation was 64 GiB on C: with
+100/200 GiB floors on C:/D:. Initial observations were 404,906,852,352 and
+1,939,217,870,848 free bytes. The nine bundled model inputs matched the
+retained SHA-256 inventory.
+
+Formatting and warnings-denied Clippy passed. The initial Nextest launch
+ran the scripted regression but stopped 17 native cases at fixture
+admission because the ordinary Windows Temp parent inherited foreign
+mutation rights. The scratch path moved to the existing checkout
+`-source-scratch` workspace under the same user. The isolated Review Notes
+probe then passed (1 run, 126 filtered, 12.468 s of tests, run
+`dd4b04dd-1971-4eb7-b0b9-f509d5d00da3`). The corrected runs used the
+matching debug `airk.exe`, `airksvc.exe` and console example, plus local
+Python with pywin32. The Windows batch made no paid calls.
+
+```powershell
+cargo +1.100.1 fmt --all -- --check
+cargo +1.100.1 clippy -p airk-cli --tests --no-default-features --features local-inference,test-i4-fixture --locked --offline --jobs 12 --timings -- -D warnings
+cargo +1.100.1 build -p airkctl --features test-i4-fixture --bin airk --example i4_console --locked --offline --jobs 12 --timings
+cargo +1.100.1 nextest run --profile ci -p airk-cli --test combined_reads --no-default-features --features local-inference,test-i4-fixture --locked --offline --build-jobs 12 --timings --no-run
+cargo +1.100.1 nextest run --profile ci -p airk-cli --test combined_reads --no-default-features --features local-inference,test-i4-fixture --locked --offline --build-jobs 12 --timings --test-threads 2 --no-tests fail --status-level pass --success-output immediate -E 'test(surface_closure::) | test(=workbench_record_commands_reopen_with_native_disclosure)'
+pwsh -NoProfile -File scripts/check-repo.ps1
+git diff --check
+```
+
+| Windows check | Result | Receipt |
+| --- | --- | --- |
+| Final Clippy, all `airk-cli` tests | Passed in 8.160 s | `cargo-timing-20261212T134544437Z-be87d92efa60b000.html` |
+| Matched companion build | Passed in 36.168 s | `cargo-timing-20261212T134554952Z-be87d92efa60b000.html` |
+| Nextest compile | Passed in 182.582 s | `cargo-timing-20261212T134634371Z-be87d92efa60b000.html` |
+| Nextest 1 | 18 passed, 109 filtered in 112.058 s | `42b9c9c6-89be-4fa3-b53a-c4439cbddc12`, `cargo-timing-20261212T135600482Z-be87d92efa60b000.html` |
+| Nextest 2 | 18 passed, 109 filtered in 93.201 s | `fe53def2-6493-46dd-9f13-d3f13c46ec8b`, `cargo-timing-20261212T135756363Z-be87d92efa60b000.html` |
+| Nextest 3 | 18 passed, 109 filtered in 88.768 s | `cf23d283-71a5-445a-a970-752c6230117d`, `cargo-timing-20261212T135933428Z-be87d92efa60b000.html` |
+| Repository and whitespace checks | Passed, 6,611 public paths | `09-check-repo.log` |
+
+The isolated probe used the same Nextest command with one thread and
+`test(=surface_closure::scoped_review_notes_page_across_both_ready_members)`.
+Each group run retained three scripted retries in its output. All real reads
+in the selection completed without a logged retry. Test binary SHA-256
+was `30749ae09385afb8f41f260553f6d91c651d27b972a275c5b273734f6313ced6`.
+Service SHA-256 was
+`b3ee247c4d298c3450226e09fca72863f60e0e44928bfbc2611d2cbda7330c49`
+and companion CLI SHA-256 was
+`9bc41105c21c7628a8106c4713eed9fe7413f6b4960efbd0f9c10040bb68d05a`.
+Local receipts are in `temp/decision-102-typed-retry` and
+`target/cargo-timings`. The final native run recorded 391,388,479,488
+free bytes on C: and 1,939,217,154,048 on D:. The checked fixture
+directories are empty and the worktree target remains warm. Hosted
+Intel confirmation is pending.

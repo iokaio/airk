@@ -337,9 +337,15 @@ alias error classification tests.
 CI sets `AIRK_TEST_TIME_SCALE=4` for functional tests. The shared test helpers
 default to 1 locally and scale adopted fixture waits for service startup,
 indexing and readiness. The container smoke observes `airk_status` before
-reading each collection. Production request deadlines and the scoped-status
-and scoring timeouts keep their original values. Decision 102 schedules a
-local timing group after 1.9.
+reading each collection. The shared one-shot Records and scoped status
+test helper repeats a request that expects success only after a typed refusal
+marked retryable. Replay requires an observation-stage reply with
+`query_submitted` null or false, or an explicit `query_replay_safe: true`.
+The helper dispatches the same command through native brokerage after a short
+back-off, obtains fresh brokerage when required, and logs the refusal code
+and each retry attempt. One scaled fixture deadline bounds the whole read.
+Production request deadlines and the scoped-status and scoring timeouts keep
+their original values. Decision 102 schedules a local timing group after 1.9.
 
 The required extension suite exercises upgrade routing using the version in `package.json`, including existing 1.4, 1.5 and 1.6 installations, explicit repair/retry and quiet reopen. A future version bump that is missing from the automatic-upgrade policy fails these tests. Bootstrap tests separately cover interrupted predecessor activation and preserve mismatched-runtime, managed-ownership and rollback protections. Packaging contracts require the standalone uninstall hook to survive script stripping.
 
