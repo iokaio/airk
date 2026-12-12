@@ -14320,3 +14320,32 @@ The installer and service test images have SHA-256
 and `6CCBE34E7F50FCD25431570F4436DF32C854FE485895DCD15F7452DADA8D4A19`.
 C: had 423,924,998,144 free bytes before Clippy and 422,983,618,560
 after Nextest. D: had 1,939,231,866,880 free bytes after Nextest.
+
+### 12 December 2026 — Stopped WAL acceptance and refusal coverage
+
+The follow-up starts at integration commit `ca4330049`. The managed
+genesis test now compares catalog revision 3 and the full committed
+catalog state with the stopped WAL preview and the reopened registry. Two
+additional tests call `require_managed_settled` with a damaged complete
+frame and with a valid WAL commit that contains a foreign registry
+namespace. Each checks its distinct refusal and verifies byte equality
+of the database, WAL and shared index. The contract and source comment
+describe the temporary private preview directory, and the contract
+identifies the installer and host checks that intentionally accept a
+cleanly stopped retained WAL.
+
+The tests ran as `TYAI\tdotn` with matching effective, default-owner and
+interactive SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Cargo used
+Rust 1.100.1, 12 jobs, Windows incremental compilation and this
+worktree's `target`. Before the run, C: had 422,970,691,584 free bytes and
+D: had 1,939,231,145,984. The Nextest command was
+`cargo nextest run --profile ci -p airk-store --lib --no-default-features --offline --locked --timings -E 'test(::genesis::) | test(::live_wal::) | test(::stopped_recovery_tests::)'`.
+Run `b7f36197-2eb5-42d5-841b-97b89d46cf54` passed all 47 tests, with 787
+filtered out, in 25.413 seconds including build. The timing report is
+`target/cargo-timings/cargo-timing-20261212T091307060Z-be87d92efa60b000.html`.
+
+`python -B scripts/dev-check.py -p airk-store --offline` passed format and
+all-target Clippy with warnings denied in 23.904 seconds. Its timing
+report is `target/cargo-timings/cargo-timing-20261212T091345502Z-be87d92efa60b000.html`.
+The output audit confirmed the human owner. Repository and whitespace
+checks are the final local gate for the signed follow-up commit.

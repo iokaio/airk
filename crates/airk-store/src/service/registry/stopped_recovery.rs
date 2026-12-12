@@ -132,7 +132,9 @@ impl ServiceRegistry {
     }
 
     /// Observe a stopped WAL catalog through the same authenticated private
-    /// preview as recovery. A DELETE-mode registry has no WAL state to observe.
+    /// preview as recovery. This leaves the original registry files intact and
+    /// creates and removes a private `.registry-wal-preview-*` directory in the
+    /// control root. A DELETE-mode registry has no WAL state to observe.
     pub(super) fn stopped_wal_catalog_state(
         lease: &super::super::ServiceLease,
     ) -> Result<Option<catalog::CatalogState>> {
