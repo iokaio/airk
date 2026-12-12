@@ -4,6 +4,10 @@ mod common;
 use anyhow::{Result, ensure};
 use std::fs;
 #[test]
+#[cfg_attr(
+    all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))),
+    ignore = "Windows needs the debug test-i4-fixture build; Linux and macOS CI run this"
+)]
 fn explicit_old_derived_cleanup_uses_actual_cli_and_keeps_originals_and_settings() -> Result<()> {
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
@@ -108,6 +112,10 @@ fn explicit_old_derived_cleanup_uses_actual_cli_and_keeps_originals_and_settings
     Ok(())
 }
 #[test]
+#[cfg_attr(
+    all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))),
+    ignore = "Windows needs the debug test-i4-fixture build; Linux and macOS CI run this"
+)]
 fn legacy_review_never_executes_the_selected_old_binary_or_creates_project_state() -> Result<()> {
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
