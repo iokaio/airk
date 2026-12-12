@@ -118,7 +118,7 @@ fn require(file: &File, policy: Policy) -> Result<()> {
             );
             ensure!(information.nNumberOfLinks == 1, "aliased private metadata");
         }
-        windows::require(file, policy)
+        windows::require(policy, || windows::read_security(file))
     }
 }
 
@@ -131,10 +131,10 @@ mod windows {
     use windows_sys::Win32::{
         Foundation::LocalFree,
         Security::{
-            ACCESS_ALLOWED_ACE,
+            ACCESS_ALLOWED_ACE, ACL,
             Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
             DACL_SECURITY_INFORMATION, GetAce, GetSecurityDescriptorControl,
-            OWNER_SECURITY_INFORMATION, SE_DACL_PRESENT, SE_DACL_PROTECTED,
+            OWNER_SECURITY_INFORMATION, PSID, SE_DACL_PRESENT, SE_DACL_PROTECTED,
         },
         System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE},
     };
@@ -151,9 +151,13 @@ mod windows {
     const SYSTEM: &str = "S-1-5-18";
     const ADMINISTRATORS: &str = "S-1-5-32-544";
 
-    pub(super) fn require(file: &File, policy: Policy) -> Result<()> {
-        let token = CurrentTokenOwner::read()?;
-        let user = sid_string(token.user_sid())?;
+    pub(super) struct SecurityDescriptor {
+        allocation: Allocation,
+        owner: PSID,
+        dacl: *mut ACL,
+    }
+
+    pub(super) fn read_security(file: &File) -> Result<SecurityDescriptor> {
         let (mut descriptor, mut owner, mut dacl) = (
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -176,7 +180,69 @@ mod windows {
         if status != 0 {
             return Err(io::Error::from_raw_os_error(status as i32).into());
         }
-        let _descriptor = Allocation(descriptor);
+        Ok(SecurityDescriptor {
+            allocation: Allocation(descriptor),
+            owner,
+            dacl,
+        })
+    }
+
+    #[cfg(test)]
+    impl SecurityDescriptor {
+        pub(super) fn from_sddl(text: &str) -> Result<Self> {
+            use windows_sys::Win32::Security::{
+                Authorization::{
+                    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+                },
+                GetSecurityDescriptorDacl, GetSecurityDescriptorOwner,
+            };
+
+            let wide: Vec<_> = text.encode_utf16().chain([0]).collect();
+            let mut descriptor = std::ptr::null_mut();
+            // SAFETY: the fixture text is terminated and the descriptor output is writable.
+            if unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    wide.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    std::ptr::null_mut(),
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error().into());
+            }
+            let allocation = Allocation(descriptor);
+            let (mut owner, mut dacl) = (std::ptr::null_mut(), std::ptr::null_mut());
+            let (mut owner_defaulted, mut dacl_present, mut dacl_defaulted) = (0, 0, 0);
+            // SAFETY: the fixture allocation and writable outputs remain live for both queries.
+            ensure!(
+                unsafe {
+                    GetSecurityDescriptorOwner(descriptor, &mut owner, &mut owner_defaulted) != 0
+                        && GetSecurityDescriptorDacl(
+                            descriptor,
+                            &mut dacl_present,
+                            &mut dacl,
+                            &mut dacl_defaulted,
+                        ) != 0
+                } && dacl_present != 0,
+                "fixture owner or DACL unavailable"
+            );
+            Ok(Self {
+                allocation,
+                owner,
+                dacl,
+            })
+        }
+    }
+
+    pub(super) fn require(
+        policy: Policy,
+        read_security: impl FnOnce() -> Result<SecurityDescriptor>,
+    ) -> Result<()> {
+        let token = CurrentTokenOwner::read()?;
+        let user = sid_string(token.user_sid())?;
+        let security = read_security()?;
+        let (owner, dacl) = (security.owner, security.dacl);
         ensure!(
             !owner.is_null() && !dacl.is_null(),
             "private object has unrestricted security"
@@ -210,8 +276,9 @@ mod windows {
             let (mut control, mut revision) = (0, 0);
             // SAFETY: the OS allocation is live and both output scalars are writable.
             ensure!(
-                unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) }
-                    != 0
+                unsafe {
+                    GetSecurityDescriptorControl(security.allocation.0, &mut control, &mut revision)
+                } != 0
                     && control & (SE_DACL_PRESENT | SE_DACL_PROTECTED)
                         == SE_DACL_PRESENT | SE_DACL_PROTECTED
                     && count == 1,

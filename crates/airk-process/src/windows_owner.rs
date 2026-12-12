@@ -32,9 +32,15 @@ impl CurrentTokenOwner {
         }
         // SAFETY: success returns one owned token handle.
         let token = unsafe { OwnedHandle::from_raw_handle(token) };
+        Self::query(|class, minimum| token_information(&token, class, minimum))
+    }
+
+    fn query(
+        mut read: impl FnMut(TOKEN_INFORMATION_CLASS, usize) -> Result<Box<[usize; 64]>>,
+    ) -> Result<Self> {
         Ok(Self {
-            user: token_information(&token, TokenUser, mem::size_of::<TOKEN_USER>())?,
-            default_owner: token_information(&token, TokenOwner, mem::size_of::<TOKEN_OWNER>())?,
+            user: read(TokenUser, mem::size_of::<TOKEN_USER>())?,
+            default_owner: read(TokenOwner, mem::size_of::<TOKEN_OWNER>())?,
         })
     }
 
@@ -141,6 +147,38 @@ mod tests {
             0
         );
         LocalAllocation(sid)
+    }
+
+    #[test]
+    fn windows_file_owner_refuses_missing_or_invalid_sid() -> Result<()> {
+        let token = CurrentTokenOwner::read()?;
+        // This aligned buffer has enough space for a SID and an invalid revision.
+        let mut invalid = [0u32; 17];
+        invalid[0] = 0xff;
+        // SAFETY: the owner is null or points to the live, aligned fixture buffer.
+        unsafe {
+            assert!(!token.owns(null_mut()));
+            assert!(!token.owns(invalid.as_mut_ptr().cast()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn windows_file_owner_refuses_when_default_owner_is_unavailable() -> Result<()> {
+        let mut user = Some(CurrentTokenOwner::read()?.user);
+        let denied = io::ErrorKind::PermissionDenied;
+        let result = CurrentTokenOwner::query(|class, _| {
+            if class == TokenUser {
+                return Ok(user.take().expect("query the token user once"));
+            }
+            assert_eq!(class, TokenOwner);
+            Err(io::Error::from(denied).into())
+        });
+        let error = result
+            .err()
+            .expect("owner verification requires TokenOwner");
+        assert_eq!(error.downcast_ref::<io::Error>().unwrap().kind(), denied);
+        Ok(())
     }
 
     #[test]

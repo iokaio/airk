@@ -13721,3 +13721,64 @@ worktree alongside the retained receipts.
 This source validation used isolated fixtures and a schedule-only harness.
 The worker self-reviewed the diff. The coordinator owns independent
 review and signed installed confirmation.
+
+## 11 December 2026 — Windows token-owner refusal coverage
+
+Copilot approved the same-token owner fix, which was merged at `1e03f37ce`.
+This tests-and-documentation follow-up branches from the then-current
+`onnx/integrate` head `29063ca3450c20239bc90c2ff50f8b5a99db8f57`. The
+deferred uninstall stash `75594df3362524162dfc2b51ae886c0f400e891e` was retained.
+
+`require_owner_private` and the VS Code bootstrap's `windowsOwnerPrivate`
+accept an Administrators-owned install object only when the verifying token
+names Administrators as its default owner. If an elevated installer leaves
+an install object owned by Administrators, non-elevated VS Code verification
+with an individual-account default owner reports
+`installation_not_owner_private`. `require_not_writable_by_others` checks
+location parents and deliberately trusts SYSTEM and Administrators owners.
+It still checks the DACL for foreign write access.
+
+The Process tests exercise null and malformed owner SIDs and inject a failed
+`TokenOwner` query after a successful `TokenUser` observation. The IPC test
+passes an in-memory SYSTEM-owned descriptor through the Windows
+`handle_policy::require` path. It checks refusal across the private object
+policies and immediate fixture parent, and acceptance at the protected parent
+and fixture ancestor. This tests the existing rules without changing the
+test account or filesystem owners.
+
+The Windows preflight verified `TYAI\tdotn` in session 2 with effective,
+default owner and interactive SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The worktree's warm
+`target` is the only Cargo target for this run, with `CARGO_INCREMENTAL=1`
+and a 16-job limit. At build admission C: had 458,548,908,032 free bytes
+against a 100 GiB floor and a 12 GiB reservation for the target, cache and
+scratch. D: had 1,939,913,740,288 free bytes against a 200 GiB floor. The
+previous Nextest JUnit was retained in
+`temp/token-owner-validation/nextest-junit.xml` before the new run.
+
+The self-review confirmed that the production owner and DACL decisions still
+use the same observations and checks. The new SYSTEM fixture uses an in-memory
+descriptor. The Windows tests that mutate stored ACLs were outside this
+selection.
+
+```powershell
+cargo fmt --all --check
+cargo clippy -p airk-process -p airk-ipc --all-targets --no-default-features --offline --locked --timings -- -D warnings
+cargo nextest run --profile ci -p airk-process -p airk-ipc --lib --no-default-features --offline --locked --timings -E '(package(airk-process) & test(windows_owner::tests::)) | (package(airk-ipc) & (test(private_handle_policy_admits_system_owner_only_for_trusted_ancestry) | test(private_handle_policy_checks_private_objects_and_types) | test(private_handle_policy_rejects_aliased_metadata_files) | test(rooted_private_publication)))'
+pwsh -NoProfile -File scripts/check-repo.ps1
+python -B scripts/release-version.py check
+git diff --check
+```
+
+Formatting passed in 14.7 s and Clippy passed in 45.2 s. Nextest run
+`a629c8a0-0663-4b04-8d6a-3d99d8dc6555` passed all 8 selected tests
+(3 Process and 5 IPC) with 81 filtered, in 62.5 s including compilation.
+The repository check passed for 6,607 public files in 23.7 s. The version
+check agreed on 1.9.0. Logs and JUnit are in `temp/token-owner-followups`.
+Clippy and Nextest timings are under `target/cargo-timings` in
+`cargo-timing-20261212T060853520Z-e8521542be59afe6.html` and
+`cargo-timing-20261212T060940066Z-e8521542be59afe6.html`.
+
+The post-run owner audit checked 25,464 target paths and 4 scratch paths.
+C: had 456,714,539,008 free bytes and D: had 1,939,913,166,848. The target
+stays warm. The coordinator owns integration of this follow-up.

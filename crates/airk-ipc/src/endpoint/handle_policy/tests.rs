@@ -101,6 +101,37 @@ fn public_permissions(file: &File, write: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn private_handle_policy_admits_system_owner_only_for_trusted_ancestry() -> Result<()> {
+    let user = crate::endpoint::current_user()?;
+    ensure!(
+        user != "S-1-5-18",
+        "test requires a non-SYSTEM process token"
+    );
+    let descriptor = format!("O:SYD:P(A;;FA;;;{user})");
+
+    for policy in [
+        Policy::PrivateDirectory,
+        Policy::PrivateMetadata,
+        Policy::PrivatePendingMetadata,
+        Policy::SecretFile,
+        Policy::FixtureParent,
+    ] {
+        let error = windows::require(policy, || {
+            windows::SecurityDescriptor::from_sddl(&descriptor)
+        })
+        .expect_err("the owner-private policy must refuse SYSTEM");
+        assert_eq!(error.to_string(), "private object has a foreign owner");
+    }
+    for policy in [Policy::ProtectedParent, Policy::FixtureAncestor] {
+        windows::require(policy, || {
+            windows::SecurityDescriptor::from_sddl(&descriptor)
+        })?;
+    }
+    Ok(())
+}
+
 #[test]
 fn private_handle_policy_checks_private_objects_and_types() -> Result<()> {
     let temp = tempfile::tempdir()?;
