@@ -532,3 +532,5 @@ Native candidates carry both publisher licenses, their model catalogs and gte at
 Campaign publication first rehearses the signed assembly with publication disabled, then qualifies that exact retained bundle. The final manual release nominates both the exact source SHA and its earlier `signed_run_id`; it downloads and verifies the original assembly and preserves its original release run, attempt and asset bytes. Fresh signing, packaging and assembly jobs are skipped in this publication path. Actual GitHub API run/workflow/artifact provenance and the complete four-target extended CI producer remain mandatory.
 
 - **Manual runs skip Intel macOS.** A `workflow_dispatch` run builds Linux, Windows and Apple Silicon, like a pull request, because the Intel runner (`macos-15-large`) is the most expensive. Set `qualification` to include every host. Decision 103, 12 December 2026.
+
+- **Intel-only canary.** A manual run with `intel_canary` set builds and checks only macOS Intel on `macos-15-large`: one release build and the canary checks, without re-running the other platforms or the container. Qualification already includes Intel. Owner decision, 12 December 2026.

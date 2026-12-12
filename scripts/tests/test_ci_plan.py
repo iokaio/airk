@@ -174,6 +174,18 @@ class PlanTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     plan.require_results(checks, {**results, "native": "skipped" if full == "true" else "success"})
 
+    def test_intel_canary_is_a_manual_intel_only_canary(self):
+        # Owner decision, 12 December 2026: one manual run of only the macOS Intel canary.
+        self.assertTrue(plan.intel_canary("workflow_dispatch", False, True))
+        self.assertFalse(plan.intel_canary("workflow_dispatch", True, True), "qualification already covers Intel")
+        self.assertFalse(plan.intel_canary("workflow_dispatch", False, False))
+        for event in ("pull_request", "push", "workflow_call"):
+            self.assertFalse(plan.intel_canary(event, False, True), event)
+        self.assertEqual(plan.MAIN_TARGETS, ("x86_64-apple-darwin",))
+        self.assertEqual(plan.job_plan(plan.promoted_plan(), False),
+                         {"native": False, "native-build": True, "container": False, "extension": False, "contracts": False})
+        self.assertEqual([row["os"] for row in plan.native_matrix(plan.MAIN_TARGETS)["include"]], ["macos-15-large"])
+
     def test_gate_accepts_only_the_exact_planned_results(self):
         selected = {"native-build": False, "native": False, "contracts": False, "extension": False, "container": False}
         results = {"plan": "success", "quick": "success", "native-build": "skipped", "native": "skipped",

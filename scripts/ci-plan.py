@@ -130,6 +130,13 @@ def native_targets(event, promoted, qualification=False):
     return MAIN_TARGETS if promoted else tuple(row["target"] for row in NATIVE_ROWS)
 
 
+def intel_canary(event, qualification, requested):
+    """A manual Intel-only canary: the macOS Intel release build and its checks,
+    on the costly macos-15-large runner, without re-running the other platforms
+    (owner decision, 12 December 2026). Qualification already covers Intel."""
+    return bool(requested and event == "workflow_dispatch" and not qualification)
+
+
 def promoted_plan():
     # The promoted PR run already passed container, extension and contract gates
     # on this exact tree; main repeats only the macOS Intel native candidate.
@@ -193,10 +200,11 @@ def main():
     qualification = os.environ.get("AIRK_QUALIFICATION") == "true"
     full = full_run(event, qualification, os.environ.get("GITHUB_WORKFLOW_REF", ""),
                     os.environ.get("GITHUB_REPOSITORY", ""))
+    intel = intel_canary(event, qualification, os.environ.get("AIRK_INTEL_CANARY") == "true")
     # Only a direct PR canary narrows its jobs by changed paths.
-    plan = job_plan(promoted_plan() if promoted else classify([] if full else paths, event), full)
+    plan = job_plan(promoted_plan() if promoted or intel else classify([] if full else paths, event), full)
     value = json.dumps(plan, separators=(",", ":"))
-    targets = native_targets(event, promoted, full and not promoted)
+    targets = MAIN_TARGETS if intel else native_targets(event, promoted, full and not promoted)
     matrix = json.dumps(native_matrix(targets), separators=(",", ":"))
     print(value)
     print(matrix)

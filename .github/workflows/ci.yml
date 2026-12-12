@@ -19,6 +19,10 @@ on:
         description: Also run the full workspace on every OS, container tests and native lifecycle campaigns
         type: boolean
         default: false
+      intel_canary:
+        description: Run only the macOS Intel canary (release build and checks on macos-15-large)
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       channel:
@@ -72,6 +76,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AIRK_QUALIFICATION: ${{ inputs.qualification }}
+          AIRK_INTEL_CANARY: ${{ inputs.intel_canary }}
         run: python scripts/ci-plan.py plan --promotion artifacts/promotion
       - name: Retain the verified promotion record
         if: ${{ steps.plan.outputs.promoted == 'true' }}
