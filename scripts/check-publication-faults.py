@@ -283,7 +283,7 @@ def main():
     if parent and (parent == Path("/dev/shm") or parent == Path("/tmp") or any(parent.iterdir())):
         parser.error("isolated tmpfs must be a dedicated, initially empty mount")
     with owned_fault_fixture(parent) as temporary:
-        report = run_campaign(binary, Path(temporary), args.attempts, parent, args.airkctl,
+        report = run_campaign(binary, Path(temporary).resolve(strict=True), args.attempts, parent, args.airkctl,
                               preserve_pair_metadata=args.preserve_pair_metadata)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
