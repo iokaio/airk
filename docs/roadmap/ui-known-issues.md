@@ -53,3 +53,21 @@ During the 1.9 Linux release qualification in a container limited to 2 CPUs and 
 - **Proposed fix:** compute the working set as kubelet does: `memory.current` minus `inactive_file` from `memory.stat` (v1: `total_inactive_file`), saturating. Keep the existing honest None when `memory.stat` is unreadable.
 - If it does, measure available memory the way the kernel does: cgroup `memory.stat` inactive file and `MemAvailable`.
 - Add a Linux test that fills the file cache and still admits the scorer and a second worker.
+
+## Installed suite on 1.8.233 (12 December 2026)
+
+The guarded Windows installed suite on signed 1.8.233 recorded 66 passes, 22 failures, 33 cases not reached and one retired selector (13.12). On 1.8.231 it was 43 passes, 41 failures and 38 not reached. Report: `temp/airk-installed-1.8.233/report.md` in the QA worktree; ledger commit `6922afdef` on `qa/installed-1.8.233`.
+
+Changed results. Under the owner's overnight rule for minor failures, these ship in 1.9 as known risks, and none involves data loss or install safety:
+
+| Case | 1.8.231 | 1.8.233 | Classification |
+| --- | --- | --- | --- |
+| 3.2 | Pass | Fail | Test expectation. A default-path duplicate setup returns the typed refusal `index_name_conflict`, while the case expects `index_setup_already_registered`, which the exact registered path still returns. |
+| 4.9 | Pass | Fail | Existing known issue: intermittent `scoped_read_unavailable` under load. |
+| 6.10 | Not reached | Fail | Existing known issue: retirement under heavy load returns `catalog_apply_outcome_unknown`, and its receipt later shows the change applied. |
+| 6.12 | Not reached | Fail | Same `scoped_read_unavailable` known issue, HTTP 409 on a resumed selector. |
+| 6.4, 6.11 | Not reached | Fail | Browser harness timeouts: `selectOption` and a download event. Fixture cleanup was verified. |
+| 12.4 | Not reached | Fail | The VS Code test host exited before the driver handshake. |
+| 9.1 | Fail | Not reached | Blocked by the Windows uninstall error 32 known issue. |
+
+The remaining failures also failed on 1.8.231: 4.7, 5.7, 5.8, 5.12, 6.5, 6.8, 7.4, 12.8, 13.3, 13.5 and 13.7. The VS Code dialog refusals (13.5 and 13.7) and the Codex inventory (5.7) are harness limits of the private test profile. Owner: Workbench coordinator. Plan: triage each one after 1.9 with the contention method in `CONTRIBUTING.md`.
