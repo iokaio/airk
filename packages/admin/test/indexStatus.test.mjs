@@ -42,7 +42,7 @@ test('a scoped memory wait keeps index facts unobserved and presents the native 
   const view = indexStatusView(wait);
   assert.deepEqual(view, {
     readiness: 'waiting_memory', files: null, semanticState: null, semantic: null,
-    reason: 'AIRK will start this index worker when the service has enough memory. Check index status again shortly.',
+    reason: null,
     retryable: true,
   });
   assert.equal(READINESS_LABEL[view.readiness], message);

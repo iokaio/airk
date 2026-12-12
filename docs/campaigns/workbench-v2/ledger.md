@@ -13068,3 +13068,28 @@ The worker container, 11.51 GB volume and two images were removed.
 Docker reported zero images, containers, volumes and build cache after
 cleanup. The coordinator was told Docker was released. The Windows shell
 rejected removal of about 386 MiB of disposable clone and npm input files.
+
+
+### 11 December 2026 — Scoped memory wait presentation and regression
+
+The Decision 99 review follow-up uses one Waiting for memory message.
+The Admin badge uses the shared presenter label, and the VS Code status
+headline uses the native scoped status message. The existing Rust and
+TypeScript presenter text match. The test fills the actual kernel
+reservation budget with one resident slot still open, queues an index,
+asserts the scoped waiting response, restores headroom, and obtains
+readiness for the same selection through the private IPC test peer.
+Its observation is bounded by the existing three-second deadline.
+
+Same-user Windows validation used Rust 1.100.1 and the Nextest ci profile.
+The focused frontend test passed (1 selected, 163 filtered) after the
+fixture switched to the standard owner-only runtime directory. Clippy
+passed for airk-frontend and airk-cli with all targets, all features
+and warnings denied. The timing reports and JUnit are retained under
+temp/scoped-memory-post-review alongside both final command logs.
+Cargo used locked offline inputs, the retained verified model payload,
+the private target in that receipt folder, and incremental compilation.
+With Node 24.21.0, both Admin tests, the Admin asset check and the focused
+VS Code test passed. The Windows repository and whitespace checks passed.
+The effective account and default owner were TYAI\tdotn,
+SID S-1-5-21-3678370870-3858642417-826968105-1002.

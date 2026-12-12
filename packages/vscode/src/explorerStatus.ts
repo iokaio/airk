@@ -92,6 +92,8 @@ export function statusSummary(payload: Value, observedAt = Date.now(), rawPayloa
         freshness: pick(freshness.state, FRESHNESS, 'unknown'),
         observedAt,
         ...(typeof indexError.code === 'string' ? { indexError: indexError.code.slice(0, 128) } : {}),
+        ...(indexError.code === 'memory_budget' && typeof indexError.message === 'string'
+            ? { indexErrorMessage: indexError.message.slice(0, 96) } : {}),
         ...(typeof publication.token === 'string' ? { publication: publication.token } : {}),
         ...(count(payload.files) !== undefined ? { files: count(payload.files) } : {}),
         ...(count(payload.chunks) !== undefined ? { chunks: count(payload.chunks) } : {}),
@@ -199,6 +201,9 @@ export function headline(connection: ConnectionState, status: StatusSummary | un
     // sampled work, job, route and freshness are not current, so none of them
     // may replace it.
     if (status?.indexState === 'unknown' && status.indexError === 'service_starting') { return { word: 'starting…', severity: 'info' }; }
+    if (status?.indexState === 'unknown' && status.indexError === 'memory_budget' && status.indexErrorMessage) {
+        return { word: status.indexErrorMessage, severity: 'info' };
+    }
     // A paused index keeps its job record; pause is the cause to name.
     if ((work.paused ?? status?.workPaused) === true) { return { word: 'paused', severity: 'info' }; }
     const jobState = work.jobState ?? status?.workJobState;

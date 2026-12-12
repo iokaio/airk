@@ -104,7 +104,7 @@ export function indexStatusView(reply: CallResult): IndexStatusView {
     }
     if (status.indexError === 'memory_budget') {
       return { readiness: 'waiting_memory', files: null, semanticState: null, semantic: null,
-        retryable: indexError?.retryable === true, reason: statusFailure(status.indexError, indexError?.retryable === true) };
+        retryable: indexError?.retryable === true, reason: null };
     }
     return unavailable(status.indexError !== undefined
       ? statusFailure(status.indexError, indexError?.retryable === true)

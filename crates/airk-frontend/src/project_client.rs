@@ -2123,6 +2123,176 @@ mod selection_session_tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn scoped_status_observes_readiness_after_a_queued_resident_is_admitted() -> Result<()> {
+        use airk_core::{
+            identity::{Incarnation, Sha256Digest},
+            scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
+            service::{ConnectionGrant, JobKind, ScopedReadRef, WorkerIdentity},
+            service_resources::{ResourceConfiguration, WaitReason},
+        };
+        use airk_kernel::service_resources::Resources;
+        use std::sync::Mutex;
+
+        let owner = tempfile::tempdir()?;
+        let root = owner.path().join("runtime");
+        local_ipc::prepare_root(&root)?;
+        let identity = WorkerIdentity {
+            service: Incarnation::from_bytes([1; 16]),
+            worker: Incarnation::from_bytes([2; 16]),
+            project: Sha256Digest::from_bytes([3; 32]),
+            fencing_generation: 1,
+        };
+        let config = ResourceConfiguration {
+            memory_bytes: Some(2 << 30),
+            ..Default::default()
+        };
+        let mut resources = Resources::new(config.clone(), 2, Some(8 << 30))?;
+        resources.resident_started(WorkerIdentity {
+            worker: Incarnation::from_bytes([4; 16]),
+            project: Sha256Digest::from_bytes([5; 32]),
+            ..identity
+        })?;
+        resources.pending(
+            identity.project,
+            identity.project,
+            JobKind::Index,
+            Instant::now(),
+        )?;
+        let reserved = resources.snapshot().memory_reserved_bytes;
+        resources.reconfigure(ResourceConfiguration {
+            memory_bytes: Some(reserved),
+            ..config.clone()
+        })?;
+        let full = resources.snapshot();
+        assert_eq!(full.memory_limit_bytes, full.memory_reserved_bytes);
+        assert_eq!(
+            (
+                full.resident_workers,
+                full.resident_limit,
+                full.waiting_projects
+            ),
+            (1, 2, 1)
+        );
+        assert_eq!(
+            resources.work_wait_reason(identity.project),
+            Some(WaitReason::MemoryBudget)
+        );
+        let resources = Arc::new(Mutex::new(resources));
+        let admission = Arc::clone(&resources);
+
+        let scope = ScopedReadRef {
+            schema: 1,
+            lease_generation: 1,
+            index_id: "idx_01010101010101010101010101010101".parse()?,
+            selection: SelectionScopeRef {
+                owner: SelectionOwnerKind::Admin,
+                grant_nonce: Incarnation::from_bytes([6; 16]),
+                service_instance: identity.service,
+                scope_identity: Sha256Digest::from_bytes([7; 32]),
+                catalog_revision: serde_json::from_value(json!(12))?,
+            },
+            fingerprint: Sha256Digest::from_bytes([8; 32]),
+        };
+        let grant = ConnectionGrant {
+            protocol: PROTOCOL_VERSION,
+            identity,
+            caller: local_ipc::caller_identity()?,
+            token: Sha256Digest::from_bytes([9; 32]),
+            ttl_ms: 5000,
+            client: airk_core::usage::ClientFamily::Unknown,
+            scope: Some(scope),
+        };
+        let backend = selection_tools(
+            root.clone(),
+            identity.project,
+            SelectionSession {
+                log_setup_failure: Arc::new(|_| {}),
+                window_selection: serde_json::from_value(json!({
+                    "namespace": "0a".repeat(16), "expected_catalog_revision": 12,
+                    "index_ids": [scope.index_id], "project_ids": [],
+                }))?,
+                scope_identity: scope.selection.scope_identity,
+                index_id: scope.index_id,
+                connect: Arc::new(move || {
+                    let grant = grant.clone();
+                    let admission = Arc::clone(&admission);
+                    Box::pin(async move {
+                        let mut resources = admission.lock().unwrap();
+                        if resources.resident_wait_reason() == Some(WaitReason::MemoryBudget) {
+                            return Err(ConnectionSetupPending::ResidentMemoryBudget.into());
+                        }
+                        resources.resident_started(identity)?;
+                        Ok(grant)
+                    })
+                }),
+            },
+        )?;
+        let unified =
+            crate::tool_call::project_backend(backend, identity.project.to_string(), "fixture")?;
+        let waiting = unified
+            .call("airk_status".into(), Default::default())
+            .await?;
+        assert_eq!(waiting["isError"], false);
+        assert_eq!(waiting["structuredContent"]["index_state"], "unknown");
+        assert_eq!(
+            waiting["structuredContent"]["index_error"]["code"],
+            "memory_budget"
+        );
+        assert_eq!(
+            waiting["structuredContent"]["requested_scope"]["confirmed"],
+            false
+        );
+
+        // Let the same selection take its grant once enough memory is available.
+        let role = protocol::role(identity.worker);
+        let mut listener = local_ipc::Listener::bind(&local_ipc::endpoint(&root, &role)?)?;
+        let worker = async {
+            let mut stream = listener.accept().await?;
+            let grant =
+                local_ipc::read_message::<_, ConnectionGrant>(&mut stream, Duration::from_secs(3))
+                    .await?
+                    .context("missing selection grant")?;
+            assert_eq!(grant.scope, Some(scope));
+            local_ipc::write_message(&mut stream, &Accepted { identity }, Duration::from_secs(3))
+                .await?;
+            let query = local_ipc::read_message::<_, Query>(&mut stream, Duration::from_secs(3))
+                .await?
+                .context("missing status query")?;
+            assert_eq!(query.tool, "airk_status");
+            local_ipc::write_message(
+                &mut stream,
+                &protocol::QueryResult {
+                    read_admission: None,
+                    result: airk_mcp::unified::success(
+                        json!({"index_state": "available", "publication": {"token": "ready"}}),
+                    ),
+                    status_receipt: Default::default(),
+                    rebind: false,
+                },
+                Duration::from_secs(3),
+            )
+            .await
+        };
+        resources.lock().unwrap().reconfigure(config)?;
+        let (response, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::try_join!(
+                unified.call("airk_status".into(), Default::default()),
+                worker
+            )
+        })
+        .await??;
+        assert_eq!(response["isError"], false);
+        assert_eq!(response["structuredContent"]["index_state"], "available");
+        assert_eq!(
+            response["structuredContent"]["publication"]["token"],
+            "ready"
+        );
+        assert!(response["structuredContent"].get("index_error").is_none());
+        assert_eq!(resources.lock().unwrap().snapshot().resident_workers, 2);
+        Ok(())
+    }
+
     async fn selection_unified_setup_case(tool: &str) -> Result<()> {
         let root = tempfile::tempdir()?;
         let selection = serde_json::from_value(json!({

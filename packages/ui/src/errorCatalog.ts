@@ -24,11 +24,13 @@ export type ErrorPresentation = {
   checkOriginalRequest?: boolean;
 };
 
+const WAITING_FOR_MEMORY = 'Waiting for memory';
+
 type Copy = { title?: string; message: string; nextStep: string };
 const codes = new Map<string, Copy>([
   ['memory_budget', {
-    title: 'Waiting for memory',
-    message: 'AIRK will start this index worker when the service has enough memory.',
+    title: WAITING_FOR_MEMORY,
+    message: WAITING_FOR_MEMORY,
     nextStep: 'Check index status again shortly.',
   }],
   ['service_health_unavailable', {

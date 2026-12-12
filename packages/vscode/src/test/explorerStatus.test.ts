@@ -161,6 +161,16 @@ test('unavailable saved semantic pipelines retain native metadata without becomi
     assert.equal(statusSummary({schema:'airk.combined-read/1',members:[member('unavailable'),member('ready')]}).semantic,'partial');
 });
 
+test('a scoped memory wait takes precedence over retained work until readiness is observed', () => {
+    const waiting = statusSummary({ index_state: 'unknown', publication: null, files: null,
+        index_error: { code: 'memory_budget', stage: 'setup', message: 'Waiting for memory', retryable: true } });
+    assert.equal(waiting.files, undefined);
+    assert.equal(waiting.publication, undefined);
+    const retained = { jobState: 'running', paused: true, route: { state: 'not_readable' } } as const;
+    assert.deepEqual(headline('ready', waiting, 1, retained), { word: 'Waiting for memory', severity: 'info' });
+    assert.deepEqual(headline('ready', statusSummary({ index_state: 'available' }), 1), { word: 'ready', severity: 'ok' });
+});
+
 test('a service_starting status reads as starting, from the shared fixture', () => {
     const shared = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../fixtures/wire/service_starting_status.json'), 'utf8'));
     const starting = shared.cases.filter((entry: { expected: { outcome: string } }) => entry.expected.outcome === 'starting');
