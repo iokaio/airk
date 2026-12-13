@@ -1232,6 +1232,94 @@ mod ownership_tests {
         }
         Ok(())
     }
+    #[tokio::test]
+    async fn fresh_ipc_status_keeps_live_counts_and_only_reuses_the_old_shape() -> Result<()> {
+        let directory = airk_host::test_support::tempdir()?;
+        let root = directory.path().join("runtime");
+        local_ipc::prepare_root(&root)?;
+        let endpoint = local_ipc::endpoint(&root, "live-status-test")?;
+        let mut listener = local_ipc::Listener::bind(&endpoint)?;
+        let peer = tokio::spawn(async move {
+            let mut stream = listener.accept().await?;
+            let query: Query = local_ipc::read_message(&mut stream, Duration::from_secs(5))
+                .await?
+                .context("missing fresh status query")?;
+            ensure!(query.tool == "airk_status", "unexpected query");
+            let reply = protocol::QueryResult {
+                result: airk_mcp::unified::success(serde_json::json!({
+                    "index_state": "available",
+                    "publication": {"token": "original-query"},
+                    "vector_counts": {"vector_selected_files": 7, "vector_completed_files": 3}
+                })),
+                status_receipt: Default::default(),
+                rebind: false,
+                read_admission: None,
+            };
+            local_ipc::write_message(&mut stream, &reply, Duration::from_secs(5)).await?;
+            Ok::<_, anyhow::Error>(())
+        });
+
+        let project = "ab".repeat(32).parse()?;
+        let fence = SourceFence {
+            namespace: airk_core::identity::Incarnation::from_bytes([94; 16]),
+            revision: 1,
+            project,
+            fencing_generation: 1,
+        };
+        let owner = Arc::new(StatusOwner::default());
+        owner.source_scope(fence);
+        let now = Instant::now();
+        *owner.connection.lock().await = Some((
+            CacheScope::Source(fence),
+            Connection {
+                member_channel: airk_host::read_attempt::member::RedeemedChannel::from_token(
+                    airk_core::identity::Sha256Digest::from_bytes([18; 32]),
+                ),
+                scoped: false,
+                read_scope: None,
+                read_attempt_supported: false,
+                stream: Some(local_ipc::connect(&endpoint).await?),
+                identity: airk_core::service::WorkerIdentity {
+                    service: airk_core::identity::Incarnation::from_bytes([1; 16]),
+                    worker: airk_core::identity::Incarnation::from_bytes([2; 16]),
+                    project,
+                    fencing_generation: 1,
+                },
+                authorized_until: now + Duration::from_secs(55),
+                last_finished: now,
+                healthy: true,
+                status_receipt: Default::default(),
+            },
+        ));
+        let status = || {
+            owner.status(
+                root.clone(),
+                project,
+                Default::default(),
+                Some(fence),
+                None,
+                airk_core::usage::ClientFamily::Unknown,
+            )
+        };
+        let fresh = status().await?;
+        peer.await??;
+        let body = &fresh["structuredContent"];
+        assert_eq!(body["index_state"], "available");
+        assert_eq!(body["cached"], false);
+        assert_eq!(
+            body["vector_counts"],
+            serde_json::json!({"vector_selected_files": 7, "vector_completed_files": 3})
+        );
+        let reused = status().await?;
+        let reused = &reused["structuredContent"];
+        assert_eq!(reused["cached"], true);
+        assert_eq!(reused["publication"]["token"], "original-query");
+        assert_eq!(reused["observed_unix_ms"], body["observed_unix_ms"]);
+        assert!(reused.get("vector_counts").is_none());
+        owner.shutdown().await?;
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn coalesced_ipc_status_survives_all_waiters_then_eof_drain() -> Result<()> {
         let directory = airk_host::test_support::tempdir()?;

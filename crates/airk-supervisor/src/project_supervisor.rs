@@ -2293,10 +2293,9 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                     for (project, expected) in &mut restarting {
                         if let Some(worker) = workers.get(project)
                             && worker.identity == *expected
+                            && begin_worker_exit(&mut workers, *project, &mut pool, &mut resource_drains).is_err()
                         {
-                            if begin_worker_exit(&mut workers, *project, &mut pool, &mut resource_drains).is_err() {
-                                continue;
-                            }
+                            continue;
                         }
                         *expected = None;
                     }
@@ -3277,16 +3276,14 @@ WorkerAdmission {
                                             .duration_since(std::time::UNIX_EPOCH)
                                             .ok()
                                             .and_then(|time| u64::try_from(time.as_millis()).ok())
-                                    {
-                                        if registry
+                                        && registry
                                             .observe_progress(grant.identity, progress, now_ms)
                                             .is_ok()
-                                            && let Some(live) = &worker.live_vector_progress
-                                        {
-                                            let job = observation.vector_counts
-                                                .and_then(|_| registry.job(grant.job).ok());
-                                            live.record(grant, job.as_ref(), observation.vector_counts);
-                                        }
+                                        && let Some(live) = &worker.live_vector_progress
+                                    {
+                                        let job = observation.vector_counts
+                                            .and_then(|_| registry.job(grant.job).ok());
+                                        live.record(grant, job.as_ref(), observation.vector_counts);
                                     }
                                 }
                                 if let Some(finished) = observation.finished
