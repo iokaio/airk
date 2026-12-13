@@ -1433,7 +1433,7 @@ verification, which hashes a returned file to report whether it still
 matches. It delivers no content. There is no scan of retained text, no
 pattern match over file paths, no parse of a file at query time and no
 access to Git. The plan defers live-source reading until after the Windows
-review. [Current-files rule](completion-plan.md#retrieval-rounds-inside-one-answer)
+review. [Current-files rule](https://github.com/iokaio/airk/blob/23ebc9575935ef00e1aeae26cd1b1a5e50c414d5/docs/history/campaigns/arbiter/completion-plan.md#retrieval-rounds-inside-one-answer)
 
 **Inside Answer.** The loop on this branch may dispatch nine read kinds:
 Search, Symbols, Definitions, References, Imports, Outline, Read File,
@@ -1795,7 +1795,7 @@ answer.
 The plan already compares fixed excerpt sizes with need-based sizes in
 change set 1. The traces give that comparison a target: about 80 lines for
 a typical read and 150 to 300 lines for the decisive one in ten.
-[Read and delivery budgets](completion-plan.md#read-and-delivery-budgets)
+[Read and delivery budgets](https://github.com/iokaio/airk/blob/23ebc9575935ef00e1aeae26cd1b1a5e50c414d5/docs/history/campaigns/arbiter/completion-plan.md#read-and-delivery-budgets)
 
 ### 3.4 Count exactly before ranking
 

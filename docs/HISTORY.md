@@ -4,6 +4,8 @@ This page is for a reviewer who needs to know what the repository holds today an
 
 Written 6 December 2026 from `docs/releases/`, the campaign plans and ledgers, [the current assignment](campaigns/agent-current-work.md) and `git log` on `feat/workbench2` at `e5291f222`. The Workbench section was updated against integration commit `d2f2e69b7`. Each statement names its source. Where the records disagree or are silent, this page says so.
 
+The December delivery account includes the [1.9.0 publication on 13 December](releases/release-1.9.0.md#publication-2026-12-13).
+
 The repository's first commit is dated 13 October 2026, and it held 2,992 commits when this page was written: 200 in October, 1,994 in November and 798 in the first six days of December (`git log`).
 
 ## 1. Current structure
@@ -14,7 +16,7 @@ The [documentation hub](README.md) maps the `docs/` folders. In short: `product/
 
 ### Native code: `crates/`
 
-The Rust workspace has 19 crates. The [architecture guide](architecture/airk-architecture.md#the-19-crate-owners) is the maintained owner of this list. That guide predates the December rename of the binaries, so its rows for the two executables are ambiguous. The executable rows below follow [Workbench decision 19](campaigns/workbench-v2/decisions.md).
+The Rust workspace has 19 crates. The [architecture guide](architecture/airk-architecture.md#the-19-crate-owners) identifies each owner. [Decision 19](campaigns/workbench-v2/decisions.md) records the service and CLI rename.
 
 | Crate | Purpose |
 | --- | --- |
@@ -122,7 +124,7 @@ The version numbers below are source versions. A version with a release record w
 ### Startup and tool performance (1.8.0 to 1.8.7, 31 October to 1 November 2026)
 
 - **Problem.** A status timeout in 1.7.6 and slow first responses.
-- **Outcome.** 1.8.7 consolidated the unpublished 1.8.0 to 1.8.6 work and made CLI and Workbench reads use the MCP handlers. `v1.8.7`, dated 1 November, is the last version tag in the repository.
+- **Outcome.** 1.8.7 consolidated the unpublished 1.8.0 to 1.8.6 work and made CLI and Workbench reads use the MCP handlers. `v1.8.7`, dated 1 November, was the latest version tag at that checkpoint.
 - **Records.** [Optimization plan](history/optimizations.md), [performance analysis](performance-improvements-1.8.2.md), [1.8.7](releases/release-1.8.7.md).
 
 ### Research for 1.9.0 (2 to 7 November 2026)
@@ -166,12 +168,12 @@ The version numbers below are source versions. A version with a release record w
 - **Outcome.** Closed as a failure by the project owner on 1 December. An actor study delivered no facts in 36 treatment sessions. A revised plan reduced the design to one fact, the link from a failed test to an edit in the session, and two independent evaluations put its chance of a measurable benefit at about 1 percent. Candidates 1.8.210 to 1.8.213 belong to this work. Workbench decisions 9 and 10 then stopped hooks from adding context.
 - **Records.** [Closure record](history/campaigns/bearing/FAILURE.md), [charter](history/campaigns/bearing/charter.md), [revised plan](history/campaigns/bearing/revised-impl-plan.md), [ledger](history/campaigns/bearing/ledger.md), [actor study report](history/campaigns/bearing/reports/actor-study-2026-12-01.md).
 
-### Workbench v2 (1 December 2026 to the present)
+### Workbench v2 delivery (1–13 December 2026)
 
 - **Problem.** Give a person one place to gather indexed evidence, ask a chosen agent CLI for help and leave a decision another person can verify, in the browser, the editor and the terminal.
-- **Outcome so far.** The service becomes `airksvc` and the client becomes `airk` (19). Browser pages use a per-user local token (20, 25), and the MCP catalog has six tools (8, 64). Workbench scoring in 1.9 runs the built-in INT8 gte model on CPU on every platform (86). `AGENTS.md` becomes the sole standing agent rules file (87). The turn trail records observed changes in the write folder (88). Combined reads use one membership-aware request plan with per-member published readers and delivery checks (89). Candidates 1.8.214 to 1.8.219 were built from 5 to 6 December. Workbench v2 remains in development on `feat/workbench2`. [Workbench decisions](campaigns/workbench-v2/decisions.md)
+- **Delivery.** The service becomes `airksvc` and the client becomes `airk` (19). Browser pages use a per-user local token (20, 25), and the MCP catalog has six tools (8, 64). The early December candidates used an INT8 gte scorer (86). `AGENTS.md` becomes the sole standing agent rules file (87). The turn trail records observed changes in the write folder (88). Combined reads use one membership-aware request plan with per-member published readers and delivery checks (89). Candidates 1.8.214 to 1.8.219 were built from 5 to 6 December. Workbench shipped in 1.9.0 on 13 December. [Workbench decisions](campaigns/workbench-v2/decisions.md)
 - **Records.** [Implementation plan](campaigns/workbench-v2/implementation-plan.md), [decisions](campaigns/workbench-v2/decisions.md), [ledger](campaigns/workbench-v2/ledger.md), [known issues](campaigns/workbench-v2/known-issues.md), [installer notes](releases/workbench-v2-installer.md).
-- **10 December 2026.** Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. MiniLM supplies the index vectors and gte scores Workbench results. On upgrade, an index that contains previous-engine vectors requires an explicit reindex in Management before search can resume. [Embedded CPU models](product/indexing/embedded-models.md)
+- **10 December 2026.** Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with Candle. MiniLM supplies the index vectors and gte scores Workbench results. On upgrade, an index that contains previous-engine vectors requires an explicit reindex in Management before search can resume. [Embedded CPU models](product/indexing/embedded-models.md)
 
 ## 3. Release records
 
@@ -204,6 +206,6 @@ A Git tag shows that a version was tagged for release. Publication to GitHub Rel
 | [1.8.207](releases/release-1.8.207.md), [1.8.208](releases/release-1.8.208.md), [1.8.209](releases/release-1.8.209.md) | 15 to 24 November | Local source candidates | Arbiter final plan; local trust simplification; unified interface on loopback HTTP |
 | [1.8.210](releases/release-1.8.210.md), [1.8.211](releases/release-1.8.211.md), [1.8.212](releases/release-1.8.212.md), [1.8.213](releases/release-1.8.213.md) | 30 November to 1 December | Local source candidates | Bearing study builds; setup receipt and hook route fixes |
 | [1.8.214](releases/release-1.8.214.md), [1.8.215](releases/release-1.8.215.md), [1.8.216](releases/release-1.8.216.md), [1.8.217](releases/release-1.8.217.md), [1.8.218](releases/release-1.8.218.md), [1.8.219](releases/release-1.8.219.md) | 5 to 6 December | Workbench source candidates | Bundled gte scorer, portable setup, installed-suite fixes |
-| [1.9.0](releases/release-1.9.0.md) | 13 December | Published stable release | Workbench v2; GitHub release `v1.9.0` and Marketplace; the record also holds development checkpoints since 2 November |
+| [1.9.0](releases/release-1.9.0.md) | 13 December | Published stable release | Workbench v2; [GitHub release, Marketplace and downloads site](releases/release-1.9.0.md#publication-2026-12-13); the record also holds development checkpoints since 2 November |
 
 Versions with no record in `docs/releases/`: 1.7.4, 1.7.5, 1.8.0 to 1.8.6 (consolidated in 1.8.7), 1.8.13, 1.8.17, 1.8.21, 1.8.28 (its successor's record says it was unused) and 1.8.36 to 1.8.206. Dates in the table come from the records where they state one, and otherwise from the date the record was first committed.

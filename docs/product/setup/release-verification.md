@@ -4,7 +4,7 @@ Use this procedure to tie the exact package you install to its source revision a
 
 ## What the chain shows, and what it does not
 
-The trust root is the GitHub release for the tag, together with the producer workflow run it names. CI builds the native archive and the VSIX once. The release workflow authenticates those producer records again before publishing, signs Windows and macOS binaries, and publishes `SHA256SUMS` and `release.json` (see [release workflow](../../development/release-workflow.md) and [CI and builds](../../development/ci-and-builds.md#downloadable-candidates)).
+For 1.9.0 the producer was signed rehearsal `49071014250` on protected main. The GitHub publication used that exact assembly. Check the platform packages and universal VSIX against the published [release.json](https://github.com/iokaio/airk/releases/download/v1.9.0/release.json) and [SHA256SUMS](https://github.com/iokaio/airk/releases/download/v1.9.0/SHA256SUMS). [Publication record](../../releases/release-1.9.0.md#publication-2026-12-13)
 
 The check confirms that:
 
@@ -101,7 +101,7 @@ fails after the installer copies it outside the bundle. Those schema-1 layouts u
 separately signed `AIRK.app/Contents/MacOS/airk-launcher-image`; service and worker
 processes keep using the sealed app executables. Changing certificates does not
 repair the historical copy defect. The modern 1.8.14 single-image layout keeps
-its main inside the app bundle; use the [current signing contract](../../development/native-signing.md#current-1814-signing-contract)
+its main inside the app bundle; use the [current signing contract](../../development/native-signing.md#current-split-runtime-signing-contract)
 and its own installed-artifact evidence rather than applying these historical
 copied-launcher checks to a modern payload.
 
@@ -175,19 +175,6 @@ The first Linux check reported a mismatch for `LICENSE` and `README.md`. vsce st
 The Marketplace copy was not compared in this record. Packages for other platforms and versions need their own run of this procedure.
 
 
-For 1.9.0 `/3` publications, retain all optional model part assets alongside the
-published records when running `verify-published-release.py`. The checker uses
-the matching source's native-emitted publication projection and checks each
-original part's size/SHA-256 against native pins, `release.json` and
-`SHA256SUMS`; changing downloaded bytes and resealing the local records cannot
-replace those pins. Use the source revision identified by the release's live
-producer. This check does not establish native concatenation/full logical asset
-verification, provisioning, offline inference, resource fitness or platform
-qualification. Those remain separate required native journeys.
+## Recorded result for AIRK 1.9.0, 13 December 2026
 
-The campaign's final publication nominates an earlier qualified signed run. Its
-small assembly and separate bounded optional-part artifacts retain their
-original run/attempt and actual GitHub artifact digests. Publication verifies
-that complete original set and never rebuilds or resigns it. Read back the
-actual published parts and their GitHub-computed digests after publication;
-local staging success is not published-download verification.
+The service embeds both MiniLM and gte as FP16 weights and runs them at FP32 on the CPU. The 1.9.0 download check verified the published Windows installer’s Authenticode signature and matched the portable archive to its candidate. The gzip-decoded Marketplace VSIX matched the release checksum `a101c23c6064105f2d44de39e386904a959cf411741b0945dc91efff2d25b616`. Linux and macOS published-asset readbacks remain follow-ups. [Publication evidence](../../releases/release-1.9.0.md#publication-2026-12-13)

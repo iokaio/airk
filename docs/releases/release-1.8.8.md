@@ -264,7 +264,7 @@ this identity too. This working build is unpublished.
 P6b adds durable helper cooldown recovery, measured healthy reset, native exit
 codes and isolated worker-grant repair. Local Windows/Mac ARM gates and all 84
 unchanged-bound latency comparisons passed;
-see the [recovery contract](../architecture/service/service-embedding.md#helper-recovery) and ledger.
+see the [recovery contract](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/docs/architecture/service/service-embedding.md#helper-recovery) and ledger.
 
 The completed P1–P4 implementation includes compact plan repairs, independent
 Lean/Rich replies, evidence guidance and saved-source verification with **Report**

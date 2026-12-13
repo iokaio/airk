@@ -1,5 +1,57 @@
 # Known issues
 
+## Issues in AIRK 1.9.0
+
+### Windows uninstall stops with file in use
+
+Signed Windows installer, uninstall from Installed apps or `unins000.exe`. The uninstall removes the AIRK service, its startup task, PATH entry and install record, then stops with `inno_program_cleanup_incomplete ... being used by another process (os error 32)`. The uninstaller files (`unins000.exe`, `unins000.dat`, `unins000.msg`), `wrapper-handoff.json`, the Start-menu shortcut and the Installed apps entry remain. Indexes and settings are kept. A later install refuses with `kept_program_cleanup_incomplete` until the leftover files are gone. Cause: Inno 6.7.1 holds `unins000.dat` open without sharing during uninstall, and the final native cleanup step (`--finish-inno-removal`, `crates/airk-service/src/setup_role/inno.rs`) opens that file to verify it (`verify_wrapper_pair` → `hold_wrapper_file`, `inno.rs:281` and `:294`); Inno reopens it with no sharing (`Setup.Uninstall.pas:620`) and holds it through `usUninstall`. Seen on 1.8.232, 11 December 2026.
+
+**Workaround.** Close AIRK. Delete the remaining files in `%LOCALAPPDATA%\AIRK Service`, the AIRK Admin Start-menu shortcut and the registry key `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{1A421FBD-1C33-47AD-9770-AE490F2737CF}_is1` (otherwise setup exits 7), then install again. Indexes and settings are kept.
+
+**Open.** Owner decision, 11 December 2026: shipped in 1.9 as a known issue, not fixed for 1.9. Fix after release: verify the Inno wrapper files without opening the held DAT, or after Inno releases it.
+
+### Storage quotas for new plain indexes
+
+Indexes written by the current plain index writer, all platforms. An index can grow past the configured root or collection quota. In a WSL release check, a collection with a 1,282,387-byte limit published a 9,388,032-byte index. Disk-full protection and the hard maximum index size still apply.
+
+**Workaround.** Watch index sizes in Management, and keep enough free disk space.
+
+**Open.** Cause: `crates/airk-store/src/current/plain_writer.rs` `check_space` (lines 731–748) checks only volume growth and `MAX_INDEX_BYTES`, while capture reserves quota at `crates/airk-kernel/src/current/indexing.rs:612`. Owner decision, 12 December 2026: ships in 1.9 as a known issue, fix after release. The hosted release canary covers model indexing and retrieval. The quota regression belongs with the writer fix.
+
+### Linux file cache and memory
+
+AIRK service on Linux, especially in containers. After a lot of file reading, Linux keeps recently read files in a reclaimable file cache. The service may count that cache as memory in use, so in a long-running Linux container it could report "Waiting for memory" for a new project or fail to start the search scorer although memory is free. It was seen only in a constrained test container (2 CPUs, 7 GB, more than 5 GB of file cache).
+
+**Workaround.** Restart the service or container. Give the container more memory.
+
+**Accepted.** Owner decision, 11 December 2026: shipped in 1.9 as an accepted, rare risk. It is not planned for a fix unless users report it. The [Linux memory follow-up](../../roadmap/ui-known-issues.md#linux-file-cache-and-memory-admission) records the proposed fix.
+
+### Intel Mac qualification
+
+macOS on Intel processors. The install lifecycle (install, upgrade, rollback, uninstall) is validated locally on Windows, Linux (WSL) and Apple silicon (Mac Neo), and the release canary runs the real-model indexing check on hosted Intel macOS. The Intel install lifecycle passed on hosted Intel runners on 12 December 2026 but is not rerun for each release, and no physical Intel Mac is in the qualification set.
+
+**Workaround.** Report install problems on Intel Macs.
+
+**Accepted.** Owner decision, 13 December 2026 (decision 106). Add an Intel Mac to local qualification or a release-time install check if Intel install problems are reported.
+
+### macOS login startup
+
+macOS login startup. The interim and installer Mac login paths are covered by unit and focused tests on Mac Neo, but the complete login install, status and removal sequence has not been run end to end on a Mac.
+
+**Workaround.** Start AIRK manually with `airk service start` if login startup does not work.
+
+**Open.** Follow-up after 1.9: run the full login sequence on Mac Neo.
+
+### Portable paths on macOS
+
+macOS portable `airk service setup` with an explicit location. Setup refuses paths that traverse a symbolic link, including the macOS system links `/tmp`, `/var` and `/etc`.
+
+**Workaround.** Open `README.txt` or `manual.html` at the root of the macOS portable ZIP. Use the default data, state, cache and log locations or give physical paths such as `/private/tmp/...`.
+
+**Documented in the macOS portable package.** The 1.9 package includes the instructions for Apple silicon and Intel. [Setup instructions source](../../../scripts/package-portable.py).
+
+## Other open issues and dated candidate findings
+
 | Issue | Affected surface | User-visible effect | Workaround | Owner or next step | Status |
 | --- | --- | --- | --- | --- | --- |
 | Agent workspace scope requires a saved selection | MCP and local agent reads | The CLI can infer a single covering index from its folder. An MCP read that has only a workspace path returns `scope_required` until a default is saved. | Set `airk scope default` for the folder or pass an explicit index or set to the tool. | Folder inference for MCP requires a separate scope decision because it would let agents read without a user-configured scope. | Open |
@@ -46,9 +98,3 @@ The entries below are the original failure and isolation receipts. The fixed Edg
 | `airk-cli::cli_commands` · `same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empty` | In the full Windows 1.8.215 run on `ae107333c`, the explicit same-build Apply failed while planning replacement with Windows error 2. The retained command stderr names the install root. The missing path and the filesystem operation remain unidentified. | The fixture verified Stop and retained its disposable predecessor. The full run did not reach reactivation. The 53.637-second isolated case passed removal, empty reactivation and source preservation. | Installer replacement owner. Capture the failing path and operation from plan construction on the next occurrence. | Open intermittent failure |
 | `airk-cli::combined_reads` · `permanent_trim::deleted_source_recovery::post_p14_default_project_union_preserves_healthy_member_after_source_ancestor_loss` | In the full Windows 1.8.215 run, W2 renewal of the pre-retirement window returned `window_unknown` before the old scoped read could return `scoped_read_unavailable`. The fixture holds the old window across retirement and physical cleanup. Its 30-second lease can expire during that wait. The retained reply does not identify why the window was absent. | The isolated fixture passed in 50.784 seconds with its original deadline and assertions. The full run did not reach the remaining old-scope and healthy-member checks. | Phase 8 added independent renewal for the fixed fixture lease and checks for durable retirement. The case passed in all three full-workspace Windows runs. The original receipt does not establish why this fixture lost its Window. | Source fix verified in Windows load runs. Installed gate pending |
 | `airk-cli::tools` · `airkctl_resolves_the_project_its_folder_names` | Both Windows runs stopped before CLI reads with `reviewed Index work did not settle`. The index had published and progress reported `idle=false`. | The fixture timed out after 96.059 s on base `2bd9bdebd` and 95.889 s on `a91611db7` with the same fixture settings. | next candidate | Open fixture timeout |
-| Linux file cache may be counted as used memory | AIRK service on Linux, especially in containers | After a lot of file reading, Linux keeps recently read files in a reclaimable file cache. The service may count that cache as memory in use, so in a long-running Linux container it could report "Waiting for memory" for a new project or fail to start the search scorer although memory is free. It was seen only in a constrained test container (2 CPUs, 7 GB, more than 5 GB of file cache). | Restart the service or container. Give the container more memory. | Owner decision, 11 December 2026: shipped in 1.9 as an accepted, rare risk. It is not planned for a fix unless users report it. The known fix is recorded in docs/roadmap/ui-known-issues.md. | Accepted |
-| Windows uninstall stops with "file in use" | Signed Windows installer, uninstall from Installed apps or `unins000.exe` | The uninstall removes the AIRK service, its startup task, PATH entry and install record, then stops with `inno_program_cleanup_incomplete ... being used by another process (os error 32)`. The uninstaller files (`unins000.exe`, `unins000.dat`, `unins000.msg`), `wrapper-handoff.json`, the Start-menu shortcut and the Installed apps entry remain. Indexes and settings are kept. A later install refuses with `kept_program_cleanup_incomplete` until the leftover files are gone. Cause: Inno 6.7.1 holds `unins000.dat` open without sharing during uninstall, and the final native cleanup step (`--finish-inno-removal`, `crates/airk-service/src/setup_role/inno.rs`) opens that file to verify it (`verify_wrapper_pair` → `hold_wrapper_file`, `inno.rs:281` and `:294`); Inno reopens it with no sharing (`Setup.Uninstall.pas:620`) and holds it through `usUninstall`. Seen on 1.8.232, 11 December 2026. | Close AIRK. Delete the remaining files in `%LOCALAPPDATA%\AIRK Service`, the AIRK Admin Start-menu shortcut and the registry key `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{1A421FBD-1C33-47AD-9770-AE490F2737CF}_is1` (otherwise setup exits 7), then install again. Indexes and settings are kept. | Owner decision, 11 December 2026: shipped in 1.9 as a known issue, not fixed for 1.9. Fix after release: verify the Inno wrapper files without opening the held DAT, or after Inno releases it. | Open |
-| macOS portable setup refuses `/tmp` or `/var` spellings | macOS portable `airk service setup` with an explicit location | Setup refuses paths that traverse a symbolic link, including the macOS system links `/tmp`, `/var` and `/etc`. | Open `README.txt` or `manual.html` at the root of the macOS portable ZIP. Use the default data, state, cache and log locations or give physical paths such as `/private/tmp/...`. | The 1.9 package includes the instructions for Apple silicon and Intel. [Setup instructions source](../../../scripts/package-portable.py). | Documented in the macOS portable package |
-| Configured storage quotas are not enforced for new indexes | Indexes written by the current plain index writer, all platforms | An index can grow past the configured root or collection quota. In a WSL release check, a collection with a 1,282,387-byte limit published a 9,388,032-byte index. Disk-full protection and the hard maximum index size still apply. | Watch index sizes in Management, and keep enough free disk space. | Cause: `crates/airk-store/src/current/plain_writer.rs` `check_space` (lines 731–748) checks only volume growth and `MAX_INDEX_BYTES`, while capture reserves quota at `crates/airk-kernel/src/current/indexing.rs:612`. Owner decision, 12 December 2026: ships in 1.9 as a known issue, fix after release. The storage quota check is dropped from the CI canary until then. | Open |
-| Intel Mac install not validated before each release | macOS on Intel processors | The install lifecycle (install, upgrade, rollback, uninstall) is validated locally on Windows, Linux (WSL) and Apple silicon (Mac Neo), and the release canary runs the real-model indexing check on hosted Intel macOS. The Intel install lifecycle passed on hosted Intel runners on 12 December 2026 but is not rerun for each release, and no physical Intel Mac is in the qualification set. | Report install problems on Intel Macs. | Owner decision, 13 December 2026 (decision 106). Add an Intel Mac to local qualification or a release-time install check if Intel install problems are reported. | Accepted | | Full macOS login sequence not run end to end | macOS login startup | The interim and installer Mac login paths are covered by unit and focused tests on Mac Neo, but the complete login install, status and removal sequence has not been run end to end on a Mac. | Start AIRK manually with `airk service start` if login startup does not work. | Follow-up after 1.9: run the full login sequence on Mac Neo. | Open |
-| Full macOS login sequence not run end to end | macOS login startup | The interim and installer Mac login paths are covered by unit and focused tests on Mac Neo, but the complete login install, status and removal sequence has not been run end to end on a Mac. | Start AIRK manually with `airk service start` if login startup does not work. | Follow-up after 1.9: run the full login sequence on Mac Neo. | Open |

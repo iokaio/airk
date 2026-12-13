@@ -68,5 +68,5 @@ existing 1C authority revocation and containment drain independently of
 delivery. A replacement can observe authorized durable 1D evidence under a
 new grant, without reading the old owner's private event buffer.
 
-[Admin delivery and I2 projection](../../../airk-https/src/admin_plane/CONTRACT.md#workbench-events-draft-for-wb-1e) ·
+[Admin delivery and I2 projection](../../../airk-https/src/admin_plane/CONTRACT.md#workbench-events) ·
 [1D trail contract](../workbench_records/CONTRACT.md)

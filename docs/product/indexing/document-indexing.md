@@ -75,19 +75,18 @@ Facts are capped at 10,000 per file, statements at 1,024 UTF-8 bytes and date/qu
 
 ## Query and upgrade
 
-Index with the updated helper, then retrieve only the category needed:
-
-~~~console
-airk --root /projects/a --data-dir /indexes/airk --collection project-a index
-airk --root /projects/a --data-dir /indexes/airk --collection project-a facts docs/ --kind requirement
-airk --root /projects/a --data-dir /indexes/airk --collection project-a facts docs/ --kind date
-airk --root /projects/a --data-dir /indexes/airk --collection project-a facts docs/ --kind architecture
-~~~
-
-For MCP, use the existing read-only document tool within the unreleased sixteen-tool inventory:
+For the indexed text of one exact document, use the public MCP tool `read_document` in the admitted index or saved workspace scope. Supply the canonical indexed path, including its root alias when present. An optional `index` narrows the selection. Use `section`, `page`, or `sheet` and `range` to select a span. When the byte or time budget cuts the reply, repeat the selection with the returned `continuation`. [Request and reply](../../../crates/airk-core/src/agent_assist/CONTRACT.md#workbench-decision-64--the-read_document-reply-airkagentdocument1)
 
 ~~~json
-{"name":"airk_document_facts","arguments":{"kind":"requirement","path_prefix":"docs/","name":"latency","limit":10,"max_bytes":8192}}
+{"name":"read_document","arguments":{"path":"docs/design.md","section":"Requirements"}}
+~~~
+
+For filtered facts, use `airk facts` from the project folder or pass `--project` with its catalog project ID. [Native fact filters](../../cli-reference.md#airk-facts)
+
+~~~console
+airk facts docs/ --kind requirement
+airk facts docs/ --kind date
+airk facts docs/ --kind architecture
 ~~~
 
 The `kind` filter is exact; `name` matches a case-insensitive substring of the source statement or fact name, and path_prefix is literal. Date fact names expose normalized dates when available, so a date substring can find English dates with an ISO representation. Unknown categories return no matches; there is no date-range, unit-converting numeric predicate, project-wide requirements graph or conflict-resolution service yet. Outline also returns these facts and their document metadata.

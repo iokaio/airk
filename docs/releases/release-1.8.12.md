@@ -474,7 +474,7 @@ campaign, signing, notarization or keychain change occurred in this preflight.
 No additional production launcher-source or process-role defect was found in
 this review. Current Intel, notarization/staple, downloaded-artifact Gatekeeper,
 historical affected-editor upgrade and published-channel acceptance remain
-separate gates. The [release verification procedure](../product/setup/release-verification.md#mac-installed-artifact-and-channel-acceptance)
+separate gates. The [release verification procedure](../product/setup/release-verification.md#historical-schema-1-mac-installed-artifact-and-channel-acceptance)
 now names these checks explicitly. Neither issue 66 nor issue 67 is established
 as resolved in a public release by this local review.
 

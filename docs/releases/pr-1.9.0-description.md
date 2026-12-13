@@ -1,5 +1,7 @@
 # AIRK 1.9.0: Workbench
 
+**Preparation history.** This is the pre-merge draft for [PR #85](https://github.com/iokaio/airk/pull/85). Its proposed wording and empty fields record what was known before merge. AIRK 1.9.0 shipped on 13 December 2026. For the final packages, screenshots, signing and current limitations, see the [publication](release-1.9.0.md#publication-2026-12-13) and [Workbench known issues](../campaigns/workbench-v2/known-issues.md).
+
 Merge `feat/workbench2` into `main` for the AIRK 1.9.0 release.
 
 > **Not ready to open.** This PR is opened only after the [1.9.0 release gate](../development/testing/integrated-suite.md#11-release-gate-for-190) passes on the installed 1.8.x candidate specified by the release gate, and the user authorizes the PR. Items marked `TBD` are filled in at that point.

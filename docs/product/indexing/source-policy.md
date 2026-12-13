@@ -1,9 +1,8 @@
 # Permanent source exclusions
 
-P9 implements permanent exclusions in the unpublished 1.8.8 working build.
-Local Windows and focused Mac ARM qualification passed; measured coverage and
-remaining platform/release limits are tracked in the
-[implementation ledger](../../research/implementation-v190.md).
+In 1.9 permanent exclusions belong to a single index. Review an exact file or a directory subtree under its source root before applying the change. Other indexes keep their own source policies.
+
+**November 2026 implementation record.** P9 introduced permanent exclusions in the 1.8.8 working build. Local Windows and focused Mac ARM checks passed for that build. [Implementation evidence and limits](../../research/implementation-v190.md)
 
 Index split (P10) reused these owners until decision 85 (6 December 2026)
 removed it from 1.9; the [dated evidence](../../research/implementation-v190.md#p10--local-phase-checkpoint-5-november-2026)

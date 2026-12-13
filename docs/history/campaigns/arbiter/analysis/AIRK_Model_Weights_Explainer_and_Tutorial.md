@@ -17,33 +17,33 @@ Select a chapter title to jump to that section.
 
 [<u>About this guide</u>](#about_guide) [3](#about_guide)
 
-[<u>1 The evidence retrieval architecture</u>](#the-evidence-retrieval-architecture) [4](#the-evidence-retrieval-architecture)
+[<u>1 The evidence retrieval architecture</u>](#1-the-evidence-retrieval-architecture) [4](#1-the-evidence-retrieval-architecture)
 
-[<u>2 Concepts and the effective model identity</u>](#concepts-and-the-effective-model-identity) [7](#concepts-and-the-effective-model-identity)
+[<u>2 Concepts and the effective model identity</u>](#2-concepts-and-the-effective-model-identity) [7](#2-concepts-and-the-effective-model-identity)
 
-[<u>3 MiniLM embeddings and training</u>](#minilm-embeddings-and-training) [9](#minilm-embeddings-and-training)
+[<u>3 MiniLM embeddings and training</u>](#3-minilm-embeddings-and-training) [9](#3-minilm-embeddings-and-training)
 
-[<u>4 Focus relevance scoring</u>](#focus-relevance-scoring) [14](#focus-relevance-scoring)
+[<u>4 Focus relevance scoring</u>](#4-focus-relevance-scoring) [14](#4-focus-relevance-scoring)
 
-[<u>5 Context decisions over whole action cards</u>](#context-decisions-over-whole-action-cards) [17](#context-decisions-over-whole-action-cards)
+[<u>5 Context decisions over whole action cards</u>](#5-context-decisions-over-whole-action-cards) [17](#5-context-decisions-over-whole-action-cards)
 
-[<u>6 Export precision and quantization</u>](#export-precision-and-quantization) [21](#export-precision-and-quantization)
+[<u>6 Export precision and quantization</u>](#6-export-precision-and-quantization) [21](#6-export-precision-and-quantization)
 
-[<u>7 Building evidence data that matches deployment</u>](#building-evidence-data-that-matches-deployment) [25](#building-evidence-data-that-matches-deployment)
+[<u>7 Building evidence data that matches deployment</u>](#7-building-evidence-data-that-matches-deployment) [25](#7-building-evidence-data-that-matches-deployment)
 
-[<u>8 Adapting the models with controlled experiments</u>](#adapting-the-models-with-controlled-experiments) [29](#adapting-the-models-with-controlled-experiments)
+[<u>8 Adapting the models with controlled experiments</u>](#8-adapting-the-models-with-controlled-experiments) [29](#8-adapting-the-models-with-controlled-experiments)
 
-[<u>9 Calibrating scores into accepted decisions</u>](#calibrating-scores-into-accepted-decisions) [33](#calibrating-scores-into-accepted-decisions)
+[<u>9 Calibrating scores into accepted decisions</u>](#9-calibrating-scores-into-accepted-decisions) [33](#9-calibrating-scores-into-accepted-decisions)
 
-[<u>10 A worked evidence retrieval example</u>](#a-worked-evidence-retrieval-example) [35](#a-worked-evidence-retrieval-example)
+[<u>10 A worked evidence retrieval example</u>](#10-a-worked-evidence-retrieval-example) [35](#10-a-worked-evidence-retrieval-example)
 
-[<u>11 Evaluating the complete system</u>](#evaluating-the-complete-system) [38](#evaluating-the-complete-system)
+[<u>11 Evaluating the complete system</u>](#11-evaluating-the-complete-system) [38](#11-evaluating-the-complete-system)
 
-[<u>12 Deployment identity and recovery</u>](#deployment-identity-and-recovery) [42](#deployment-identity-and-recovery)
+[<u>12 Deployment identity and recovery</u>](#12-deployment-identity-and-recovery) [42](#12-deployment-identity-and-recovery)
 
-[<u>13 Pros cons and choosing a deployment</u>](#pros-cons-and-choosing-a-deployment) [45](#pros-cons-and-choosing-a-deployment)
+[<u>13 Pros cons and choosing a deployment</u>](#13-pros-cons-and-choosing-a-deployment) [45](#13-pros-cons-and-choosing-a-deployment)
 
-[<u>14 A practical tutorial for reproducing the method</u>](#a-practical-tutorial-for-reproducing-the-method) [52](#a-practical-tutorial-for-reproducing-the-method)
+[<u>14 A practical tutorial for reproducing the method</u>](#14-a-practical-tutorial-for-reproducing-the-method) [52](#14-a-practical-tutorial-for-reproducing-the-method)
 
 [<u>Appendix A Implementation file map</u>](#appendix-a-implementation-file-map) [56](#appendix-a-implementation-file-map)
 

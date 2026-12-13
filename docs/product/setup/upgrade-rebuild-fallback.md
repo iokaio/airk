@@ -1,11 +1,6 @@
 # Clean break and rebuild at the 1.8.16 baseline
 
-> **Historical rebuild record, superseded 4 December 2026.** The current
-> installer completes the owned predecessor's uninstall, including on a
-> same-build reinstall, and creates fresh state. Original source files stay
-> in place. Review sources and index them explicitly after installation.
-> Compatibility work begins after 1.9, using 1.9 as the first baseline.
-> [Current installation and recovery](service-installation.md#workbench-clean-reinstall)
+> **Historical rebuild record, November 2026.** In 1.9.0 Windows Setup upgrades compatible current-format installations in place, including same-build installs, after verifying the retained state. Schema-1 installations (1.8.213 or earlier) require uninstall and a consented reset of verified leftovers. Original source files survive. [1.9.0 upgrade and compatibility](../../releases/release-1.9.0.md#upgrade-and-compatibility)
 
 **Approved 8 November 2026 after the installed upgrade failures.** The user
 approved replacing all pre-1.8.16 index migration with a forced clean break. The

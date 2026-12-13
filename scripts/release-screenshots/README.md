@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Release screenshots
 
-These scripts capture the four product screenshots that the downloads page, the GitHub release and the VS Code Marketplace listing show:
+These scripts capture the four fixture images listed below. The [published 1.9 gallery](../../docs/releases/release-1.9.0.md#screenshots) selected five images, including VS Code Management. Use the [release manifest](https://github.com/iokaio/airk/releases/download/v1.9.0/release.json) for the assets distributed with the release.
 
 | File | Surface | Harness reused |
 | --- | --- | --- |

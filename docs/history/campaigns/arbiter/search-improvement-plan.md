@@ -993,4 +993,4 @@ right regression test. Its index experiments cover exact and fielded lookup,
 relationships, passage boundaries and alternative embedding inputs. The
 decision to build a new full publication follows a measured small pilot and
 discussion of its gain, cost and rollout.
-[Agent task reviews](completion-plan.md#what-an-agent-must-be-able-to-do-with-the-reply) · [Index experiment choices](completion-plan.md#when-to-change-an-index)
+[Agent task reviews](https://github.com/iokaio/airk/blob/23ebc9575935ef00e1aeae26cd1b1a5e50c414d5/docs/history/campaigns/arbiter/completion-plan.md#what-an-agent-must-be-able-to-do-with-the-reply) · [Index experiment choices](completion-plan.md#when-to-change-an-index)

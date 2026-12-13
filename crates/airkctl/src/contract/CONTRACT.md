@@ -626,7 +626,7 @@ requires the same native turn receipt and observation. Reconnect and
 `trail_read` only observe, and replacement authority cannot claim the old
 owner's turn buffer.
 [Native observation owner](../../../airk-core/src/service_events/CONTRACT.md) ·
-[I3 delivery](../../../airk-https/src/admin_plane/CONTRACT.md#workbench-events-draft-for-wb-1e)
+[I3 delivery](../../../airk-https/src/admin_plane/CONTRACT.md#workbench-events)
 
 ### Client picker read
 

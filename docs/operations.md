@@ -138,6 +138,8 @@ log locations and sizes. The **Storage** page previews cache or closed-log
 cleanup before asking for confirmation.
 [Admin storage](product/setup/admin-pages.md#what-works-in-this-version)
 
+New plain indexes can exceed configured storage quotas. Monitor index sizes and free space. A constrained Linux host can also count reclaimable file cache as used memory and report “Waiting for memory.” Restart the service or container, or increase available memory. [Quota exception](campaigns/workbench-v2/known-issues.md#storage-quotas-for-new-plain-indexes) · [Linux memory issue](campaigns/workbench-v2/known-issues.md#linux-file-cache-and-memory)
+
 To queue index maintenance, save a request and then submit its returned
 `prepared` nonce as `NONCE`:
 

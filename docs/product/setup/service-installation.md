@@ -1,14 +1,8 @@
 # Offline service installation and lifecycle
 
-Before replacing a schema-1 Inno installation, uninstall the earlier AIRK
-through Windows Settings or its original uninstaller. Run Windows Setup again
-and confirm the cleanup of any verified leftover state. The replacement starts
-with a fresh installation identity and empty catalog. Original source files
-and unrelated folders stay in place. Add the sources to a new index before
-connecting agents. [Workbench clean reinstall](#workbench-clean-reinstall)
+For a fresh installation, choose the service installer for your platform from [AIRK downloads](https://airk.ioka.io/). Install the VS Code extension separately if you use it. Add your source folders and create an index in Management.
 
-AIRK's first compatibility baseline is 1.9. Compatibility work starts after
-that release.
+Windows Setup upgrades a current-format (`airk-install-record/2`) installation in place, including a same-build reinstall. It verifies the retained installation and preserves its identity and indexes. For a schema-1 installation (1.8.213 or earlier), uninstall the old version first and confirm the reset of verified leftovers. Setup creates an empty catalog and leaves the original sources in place. [Upgrade and compatibility](../../releases/release-1.9.0.md#upgrade-and-compatibility)
 
 ## Historical installer implementation
 
@@ -52,7 +46,7 @@ and Mac Neo acceptance are separate pending gates. Use the
 [1.8.23 candidate record](../../releases/release-1.8.23.md) and its linked task ledger
 for preparation and source validation; older release evidence is historical.
 
-## Split installer and setup role (Phase 7, in progress)
+## Split installer and setup role (Phase 7 record, 12 November 2026)
 
 **Status (12 November 2026): source only. Nothing below has been built,
 installed or qualified on any host.** It is the split replacement for the
@@ -778,6 +772,8 @@ the program, its login registration and its PATH entry while keeping local
 data. Choose **Remove everything** to delete the service's indexes, settings,
 cache and logs as well. Both choices preserve your source files.
 
+The signed uninstaller can stop with “file in use” (`os error 32`). With Keep, indexes and settings survive, but setup can refuse with `kept_program_cleanup_incomplete`. The [recovery instructions](../../campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use) identify the leftover program files, Start-menu shortcut and registry entry. Leave the retained data at its original locations.
+
 Silent uninstall keeps data by default. To delete local data, pass both
 `/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. Uninstall stops before removal if
 only one of those flags is present.
@@ -799,7 +795,7 @@ switching to the other kind.
 ## Replacing an installation through 1.9.0
 
 The 10 November 2026 replacement design and its evidence follow. For the
-current workflow, see [Workbench clean reinstall](#workbench-clean-reinstall).
+current workflow, see [1.9 upgrade and compatibility](../../releases/release-1.9.0.md#upgrade-and-compatibility).
 The [manual-test ledger](../../history/campaigns/simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026)
 retains the original receipts and the 1.8.22 failure.
 

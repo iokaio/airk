@@ -12057,7 +12057,7 @@ Compare the returned evidence with the known cause or the changed hunk,
 caller and counterevidence. Report a reproduction or confirmed finding only
 when independently checked. These examples stay outside the 20-scenario
 gate and its four scored task kinds.
-[Diagnostic procedure](../arbiter/completion-plan.md#what-an-agent-must-be-able-to-do-with-the-reply)
+[Diagnostic procedure](https://github.com/iokaio/airk/blob/23ebc9575935ef00e1aeae26cd1b1a5e50c414d5/docs/history/campaigns/arbiter/completion-plan.md#what-an-agent-must-be-able-to-do-with-the-reply)
 
 The planning review now covers the public Answer call, Windows retrieval
 experiments, index rebuild criteria, Sol's complete-evidence experiment

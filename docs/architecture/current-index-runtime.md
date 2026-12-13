@@ -1,4 +1,6 @@
-# AIRK 1.3.0 current index (unreleased)
+# Historical AIRK 1.3 index runtime
+
+AIRK 1.9 uses plain index format 2. Earlier indexes require rebuilding before search. See the [current store contract](../../crates/airk-store/src/current/CONTRACT.md) and [upgrade rules](../releases/release-1.9.0.md#upgrade-and-compatibility). The following writer and recovery records refer to the builds named in each entry.
 
 **F13b candidate follow-up:** optional native relationships and source-bound imported assertions now have immutable pages and keyed selection. Imported original vector positions and per-path cursor ranks are retained separately. Zero native edges use a checked metadata declaration. Replay verifies the selected source bindings and membership; explicit Verify resumes physical pages without decoding the authoritative analysis again. Strict public queries are unchanged; fast consumers and automatic audit scheduling remain pending.
 
@@ -91,7 +93,7 @@ From 1.3.0, source batches persist pending semantic work without running inferen
 
 The first batch targets 32 changed files or two seconds of scan time. Each successful batch doubles the count target up to 4,096; the 64 MiB source-byte trigger remains. Later scan intervals are four times the previous publication duration, clamped to 2-30 seconds, to amortize expensive transactions. These are checked between captured artifacts; extraction and publication can take longer than the interval.
 
-`airk_changes` (retired 29 November 2026) validated current remembered citations/handles; AIRK keeps no observed-change history. The unreleased source removes the unsupported `airk_history` MCP endpoint; published 1.2.4 helpers still list it. Capabilities advertise history/checkpoints as unsupported; the extension exposes no historical controls.
+`airk_changes` (retired 29 November 2026) validated current remembered citations/handles; AIRK keeps no observed-change history. At that checkpoint the source removed the unsupported `airk_history` MCP endpoint; published 1.2.4 helpers still list it. Capabilities advertise history/checkpoints as unsupported; the extension exposes no historical controls.
 
 ## Recovery and cleanup
 

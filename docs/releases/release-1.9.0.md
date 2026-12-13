@@ -83,7 +83,7 @@ Every AIRK tool call on that connection is recorded in the turn's trail, with th
 
 ### Agent CLIs and permission levels
 
-Workbench offers three permission levels that map onto each CLI's own modes: **Full access**, **Auto** and **Ask before editing**. Full access is the default. Before the first launch at that level, you acknowledge that the agent can edit files and run commands without asking. You can revoke the acknowledgement, lower any agent's level, and save a level per agent. Where a CLI cannot express a level exactly, Workbench uses the nearest stricter mode and shows it (decisions 53–55).
+Workbench offers four permission levels that map onto each CLI's own modes: **Full access**, **Auto**, **Ask before editing** and **Read-only**. Full access is the default. Before the first launch at that level, you acknowledge that the agent can edit files and run commands without asking. You can revoke the acknowledgement, lower any agent's level, and save a level per agent. Where a CLI cannot express a level exactly, Workbench uses the nearest stricter mode and shows it (decisions 53–55).
 
 These versions were checked on Windows x64 on 6 December 2026. [Current adapter status](../campaigns/workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
 
@@ -158,9 +158,11 @@ The licence and attribution to Alibaba-NLP (gte), Answer.AI and LightOn (ModernB
 
 ### Keep-data uninstall and copy-only setup
 
-Windows uninstall asks whether to **Keep my indexes and settings (recommended)** or **Remove everything** (decision 77). Silent uninstall keeps data by default. Deleting data needs both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. Keep-data removes the program, the login registration and the PATH entry.
+Windows uninstall asks whether to **Keep my indexes and settings (recommended)** or **Remove everything** (decision 77). Silent uninstall keeps data by default. Deleting data needs both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. A successful Keep uninstall removes the program, the login registration and the PATH entry.
 
 A later installer setup or copy-only (portable) setup under the same account can adopt kept data at its original locations, in either direction, after its format checks pass. Choose separate locations to start fresh and leave the kept data in place. If an index contains vectors from the previous engine, open Management and choose **Reindex** to search it again. Data in a format this build cannot read is refused with a clear message, and is never reset without your consent. [Keep indexes when uninstalling](../product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
+
+The signed Windows uninstaller can stop with “file in use” (OS error 32). Indexes and settings survive, but a subsequent setup can refuse with `kept_program_cleanup_incomplete`. Close AIRK and follow the [program-file, shortcut and registry cleanup instructions](../campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use) before installing again.
 
 Setup can recover a Keep uninstall from setup history after an intervening install elsewhere, provided Keep is the latest recorded operation at the original locations.
 
@@ -235,7 +237,7 @@ AIRK offers at least two resident project slots, including on a one- or two-CPU 
 
 ## Platforms and packages
 
-**Published artifacts and SHA-256 pending.** Fill from the workflow’s `release.json` and `SHA256SUMS`. The downloads page shows each installer, portable archive and developer ZIP with its size and digest. [AIRK downloads](https://airk.ioka.io/)
+The downloads page lists the published installers and archives. Use the release manifest to identify each asset and the checksum file to verify your download. [Downloads](https://airk.ioka.io/) · [release.json](https://github.com/iokaio/airk/releases/download/v1.9.0/release.json) · [SHA256SUMS](https://github.com/iokaio/airk/releases/download/v1.9.0/SHA256SUMS) · [Publication checks](#publication-2026-12-13)
 
 | Platform | Release workflow outputs |
 | --- | --- |
@@ -249,11 +251,14 @@ AIRK offers at least two resident project slots, including on a one- or two-CPU 
 
 The Workbench issue register also retains dated candidate findings and test-harness exceptions. [Workbench known issues](../campaigns/workbench-v2/known-issues.md)
 
+- **Windows Keep uninstall.** A locked uninstaller file can block reinstall. Indexes and settings survive. [Recovery steps](../campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use)
+- **Configured storage quotas.** New plain indexes can exceed root and collection quotas. Watch size and free space. Disk-full protection and the hard maximum still apply. [Storage quotas](../campaigns/workbench-v2/known-issues.md#storage-quotas-for-new-plain-indexes)
+- **Constrained Linux systems.** After extensive reading, reclaimable file cache can make the service report “Waiting for memory.” Restart the service or container, or give it more memory. [Linux memory issue](../campaigns/workbench-v2/known-issues.md#linux-file-cache-and-memory)
 - **Agent scope over MCP.** An MCP read that has only a workspace path returns `scope_required` until you save a default with `airk scope default` or pass an explicit index or set. CLI reads can infer the single index that covers the current folder.
 - **Grok and Antigravity.** Both run in Full access only. Workbench-managed child start and limits, vendor resume and read-only Help chat are unavailable for both. Antigravity's startup allowance is 45 seconds. [Agent CLI limits](../history/campaigns/arbiter/knownissues.md#workbench-agent-cli-limits-in-the-19-candidate)
 - **Agent answer text in full-text trails.** The streamed answer is shown to you unchanged. With full-text recording on, the retained trail uses its existing partial secret filter rather than the shared diagnostic redactor. Deferred until after 1.9.
 - **Scoring speed.** A long request can reach the time limit before all 10 results are scored. The result says how many were scored.
-- **Intel Mac qualification.** The retained scoring check ran under Rosetta on Apple silicon. Scoring on a physical Intel Mac remains unqualified.
+- **Intel Mac qualification.** The hosted Intel release canary indexed and searched with the real models. The install lifecycle passed on hosted Intel on 12 December and is not run for every release. Physical Intel hardware remains unqualified. [Intel Mac coverage](../campaigns/workbench-v2/known-issues.md#intel-mac-qualification)
 - **Case witnesses.** Version 1 supports only a direct native executable that reads the fixture on stdin and writes Manuscript DOCX on stdout, within 60 seconds, a 256 MiB executable, a 1 MiB fixture and an 8 MiB document. Other cases return `custody_unavailable` before launch.
 - **Python test counts.** Python `unittest` has no qualified runner, and a pytest console report does not establish its pass count. Review these runs as indexed logs.
 - **Under heavy load.** Retirement can return `registry_response_unknown_retry_with_key` or `combined_read_unavailable`. One index in a project search can occasionally report unavailable before its query starts; Coverage by index shows it.
@@ -264,6 +269,8 @@ The Workbench issue register also retains dated candidate findings and test-harn
 ## Validation
 
 Installed 1.8.227 also verified CPU scoring, the live appearance switch and clean and forced exit records. Installed 1.8.228 verified the in-place upgrade with its existing WAL registry, the same-panel Stop and Start followed by Restart review, all 17 browser project routes and the Records transfer and retirement fixes. The 1.8.228 Restart recheck covered review only. These results cover the recorded Windows configurations. [Workbench ledger](../campaigns/workbench-v2/ledger.md)
+
+The [Windows 1.8.233 suite](../campaigns/workbench-v2/ledger.md#11-december-2026--installed-windows-18233-comparison-and-default-adoption-refusal) recorded 66 passes, 22 failed or unresolved cases, 33 unreached cases and one retired case. The [1.8.234 check](../campaigns/workbench-v2/ledger.md#11-december-2026--windows-18234-adopted-the-owners-kept-munarium-index) covered retained data, search and the VSIX. These are scoped installed results. The [publication record](#publication-2026-12-13) identifies the signed rehearsal and the checks on downloaded assets.
 
 The installed 1.8.229 gate result above covers the release acceptance decision, including the relevant browser, console, editor, scoring and setup cases and any accepted exceptions.
 
@@ -372,7 +379,7 @@ versions. Publication and installed-artifact acceptance require separate gates.
 P6b adds durable helper cooldown recovery, measured healthy reset, native exit
 codes and isolated worker-grant repair. Local Windows/Mac ARM gates and all 84
 unchanged-bound latency comparisons passed;
-see the [recovery contract](../architecture/service/service-embedding.md#helper-recovery) and ledger.
+see the [recovery contract](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/docs/architecture/service/service-embedding.md#helper-recovery) and ledger.
 
 ### Accepted work and current behavior
 

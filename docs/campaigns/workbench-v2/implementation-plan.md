@@ -1,5 +1,7 @@
 # Workbench v2 implementation plan
 
+**Delivery, 13 December 2026.** AIRK 1.9.0 shipped the service packages and universal VSIX. The phases and checkboxes below record the original plan. For delivered outputs, installed evidence and outstanding limits, see the [publication](../../releases/release-1.9.0.md#publication-2026-12-13), [validation](../../releases/release-1.9.0.md#validation) and [known issues](known-issues.md).
+
 **Delivery target.** Ship one Workbench through the integrated HTTP host and a VS Code editor panel. A person can start from a contract dispute, selected code, a previous test, or a draft sentence, gather indexed evidence, ask their chosen CLI to help, and leave a decision another person can verify. Produce the service installers and one universal VSIX. Qualify their installed behavior together.
 
 **Precedence.** The owner's clean-break direction governs installation. A new installation starts with an empty catalog and empty Workbench records. There is no task to recover, back up, convert, or replay records from a past install. The four role flows and trust wording in [design recommendations v2](design-recommendations-v2.md) take precedence over the [original design](design-recommendations.md) and its copied screens. Use the [owner’s goals](design/goals.md) for settled product behavior and the original design for details the revision carries forward. The [14 numbered screens](design/images2/) are examples with fictional data. Tests need independent expected outcomes.

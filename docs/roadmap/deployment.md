@@ -43,7 +43,7 @@ This is a proposal for after the 1.9 release. Nothing here is done for 1.9. The 
 1. **Publish a `.deb` and an `.rpm`** that install the same per-user portable payload, or a system location with a per-user setup step, and that declare the runtime dependencies.
 2. **Signed packages and a package repository** (apt and dnf), so users get updates through their package manager. The release workflow signs and publishes them alongside the archive.
 3. **Document the non-systemd setups:** running the service under the user's own supervisor, or starting it by hand, and how the Linux installer handles a missing systemd user session.
-4. **Restore the storage quota check** to CI once the plain-writer quota known issue is fixed. It's listed in [ui-known-issues.md](ui-known-issues.md).
+4. Add a regression when the plain writer enforces configured quotas. Any hosted quota job would need a new decision under the model-only release canary. [Quota follow-up](ui-known-issues.md)
 
 ## Container
 
@@ -53,18 +53,11 @@ This is a proposal for after the 1.9 release. Nothing here is done for 1.9. The 
 - **Operator guidance pending:** upgrades, backups and resource limits.
 - **The Linux file-cache known issue matters most here:** a long-running container may count reclaimable file cache as used memory.
 
-**Proposal:**
-1. **Decide whether to publish an image.** If yes:
-   - publish a signed, versioned image to GitHub Container Registry from the release workflow, with provenance;
-   - use a non-root user, read-only source mounts and a named data volume;
-   - document the upgrade path, which reuses the data volume and keeps indexes in the current format;
-   - document CLI access, the supported MCP deployment, resource limits and backups.
-2. **Fix the memory accounting** in the Linux file-cache known issue before recommending containers for long-running use.
-3. **Keep the CI container smoke test.** It already builds the image and checks indexing, isolation, restart and teardown end to end.
+The owner retained the Dockerfile for source builds. No registry image or hosted container build is planned. For an optional local build and isolation, restart and teardown checks, follow the [contributor instructions](../../CONTRIBUTING.md). Document upgrade, backup and resource limits for self-hosters. Investigate cache accounting if users report the Linux memory issue. [Decision 107](../campaigns/workbench-v2/decisions.md) · [Linux memory issue](../campaigns/workbench-v2/known-issues.md#linux-file-cache-and-memory)
 
 ## Order of work
 
 1. The WSL install section.
 2. Detecting WSL and missing systemd in the Linux installer.
 3. Linux packages and a repository.
-4. The container image, if the owner decides to publish one, after the memory-accounting fix.
+4. Document operation of the source-built container. Revisit Linux cache accounting if users report it.

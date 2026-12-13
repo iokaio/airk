@@ -6,7 +6,7 @@ record selectors, discovery, publication vectors, plan verification and the
 current qualification boundary. Legacy source bindings retain their one-index
 meaning. Use the actual connection catalog for supported inputs.
 
-Since split Phase 4, `airksvc` is the service only and `airk` is the command-line client. Run `airksvc` with no arguments to start the installed service in the background, or to see that it is already running. The installer and extension are being reworked under the [split plan](split/split-plan.md) (Phases 6–7).
+Since split Phase 4, `airksvc` is the service only and `airk` is the command-line client. Run `airksvc` with no arguments to start the installed service in the background, or to see that it is already running. Install the native service separately from the optional VS Code extension.
 
 Examples use the `rk` shortcut for `airk`. See [platform and portable invocation](cli.md#run-commands-with-rk) for Windows, macOS and Linux PATH prerequisites.
 
@@ -26,22 +26,15 @@ For command purpose, implementation ownership, effects and catalog differences, 
 | Index, pause, resume, watch | `rk <scope> index`, `pause`, `resume`, `watch on`/`watch off`, `inspect` |
 | Vector search setup | `rk <scope> setup-model`, then `rk <scope> configure --stdin` with `{"operation":"vectors","enabled":true}` |
 | Project settings | `rk <scope> settings <view>` to read; `configure --file`/`--stdin` to change |
-| Search and navigation | `search`, `files`, `read`, `info`, `outline`, `symbol`, `imports`, `facts`, `refs`, `context`, `changes`, `code-facts`, `relationships`, or any tool through `tools call` |
+| Search and navigation | `search`, `files`, `read`, `info`, `outline`, `symbol`, `imports`, `facts`, `refs`, `context`, `code-facts`, `relationships`, or any tool through `tools call` |
 | Workbench evidence plans | `rk <scope> parse "<request>"` (plan only) and `--execute` |
-| Agent connection | `rk agents connect --client claude` (or `codex`, `vscode`) writes AIRK's entry; use `rk scope default` to set a workspace default (see [agent integration](product/setup/agent-integration.md#connect-from-a-terminal)); `agents list`, `repair`, `remove`, `verify`, `launch` and `revoke` manage connections. Agents connect over HTTPS; the stdio `mcp` command is retired |
+| Agent connection | `rk agents connect --client claude` (or `codex`, `vscode`) writes AIRK's entry; use `rk scope default` to set a workspace default (see [agent integration](product/setup/agent-integration.md#connect-from-a-terminal)); `airk agents list`, `airk agents repair` and `airk agents remove` manage entries. Check a scoped read over the loopback HTTP connection |
 | Usage reports | `rk <scope> usage report`, `policy`, `configure`, `clear`, `feedback`, `import` |
 | Management status and logs | `rk service status`, `service health`, `service logs`, `service rpc`, `tools call airk_status` and `airk_diagnostics` |
 | Retire an index | Prepare `catalog_source_mutation_draft` with `change: {"operation":"retire_index"}`, then explicitly apply its exact native request and preview digest through `catalog_apply`; inspect the exact receipt. [Retirement and physical cleanup](product/setup/service-project-retirement.md) are separate. |
-| Review and remove AIRK data, login startup, uninstall | Not yet `airk` commands. Until the Phase 7 setup role and installer replace them, the pre-split `runtime inventory`, `runtime purge`, `runtime login …` and `runtime uninstall` are reachable only as `airksvc __airk_role setup-interim runtime …` (non-shippable interim, U93) |
+| Inspect, install or remove AIRK | [`airk service inventory`](cli-reference.md#airk-service-inventory) lists locations. [`airk service setup`](cli-reference.md#airk-service-setup) supports portable installation. [`airk service uninstall`](cli-reference.md#airk-service-uninstall) describes removal options. |
 
-For current evidence reads, `<scope>` can be `--catalog-session <reviewed-session-json>`
-or `--combined-session <reviewed-session-json>`, with `--service-runtime-dir <control>`
-for an explicitly selected service. Sessions bind the reviewed grant and explicit
-Project/index selection; paths and saved defaults grant no access. Do not combine
-these session flags with legacy root/data/collection/project selectors. Imported
-legacy connections retain their qualified one-index binding. [Current setup](cli.md#reviewed-index-and-project-setup-in-188)
-describes the separate management flow; management/index-job commands use their
-native backing registration rather than an evidence-session flag.
+Use `--index` or `--set` to select the index or set for a read, or save a workspace selection with `airk scope default`. A native CLI read can infer the single index covering the working folder. An MCP read with only a workspace path needs a saved default. [Scope and agent setup](product/setup/agent-integration.md#select-scope-and-provision-the-actual-client)
 
 ## Editor-only features
 

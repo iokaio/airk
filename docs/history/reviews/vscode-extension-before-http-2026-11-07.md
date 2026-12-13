@@ -93,7 +93,7 @@ In a trusted workspace, automatic setup:
 - updates the user PATH or adds marked shell-profile blocks;
 - registers folders for background indexing.
 
-Before the first installation, 1.7.6 shows a [first-use review](#first-use-review-176) of these effects and lets you defer or decline them. The service can keep indexing after the editor closes; login startup is a separate opt-in. Use an isolated OS environment when evaluating untrusted binaries.
+Before the first installation, 1.7.6 shows a [first-use review](https://github.com/iokaio/airk/blob/v1.7.6/docs/vscode-extension.md#first-use-review-176) of these effects and lets you defer or decline them. The service can keep indexing after the editor closes; login startup is a separate opt-in. Use an isolated OS environment when evaluating untrusted binaries.
 
 ### Native execution control
 

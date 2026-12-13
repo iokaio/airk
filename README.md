@@ -6,9 +6,7 @@
 
 AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your code and documents on your own machine. You, your coding agents and the AIRK Workbench use it to find definitions, uses, passages and document facts. Each result keeps its source location and indexed revision. Indexing, search and scoring run locally with bundled models, so AIRK needs no cloud service or API key.
 
-**Current source version: 1.9.0.** See the release notes for installed qualification. [1.9.0 release notes](docs/releases/release-1.9.0.md) · [Release notes index](docs/releases/README.md)
-
-AIRK 1.9.0 was published on 13 December 2026. [1.9.0 publication record](docs/releases/release-1.9.0.md#publication-2026-12-13)
+**AIRK 1.9.0 shipped on 13 December 2026.** [Release notes and publication record](docs/releases/release-1.9.0.md#publication-2026-12-13) · [Earlier releases](docs/releases/README.md)
 
 ## What AIRK includes
 
@@ -42,6 +40,8 @@ When an agent asks about folder trust, a permission or sign-in, or stops with a 
 5. Connect a coding agent, as described below.
 
 Windows Setup upgrades a current-format installation in place and keeps its indexes. AIRK converts a supported 1.8.x registry to WAL once on first start. Older builds cannot open the converted registry. Windows uninstall keeps indexes and settings unless you choose **Remove everything**; silent uninstall keeps them too. A later setup under the same account can reuse the kept data at its original locations or start fresh at separate locations. [Keep indexes when uninstalling](docs/product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
+
+If the signed Windows uninstaller reports “file in use,” it may leave program files behind and setup can report `kept_program_cleanup_incomplete`. Keep preserves your indexes and settings. [Windows recovery steps](docs/campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use)
 
 ## Connect a coding agent
 
@@ -108,7 +108,7 @@ Open **AIRK: Open Workbench** to search from the main editor panel, inspect cite
 
 ## Try AIRK
 
-1. Install [AIRK Service](docs/product/setup/service-installation.md), then optionally install the extension from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=iokaio.airk), or use an identified candidate VSIX when testing unreleased changes. The extension contains no service runtime; VS Code 1.140+ is required for the editor client.
+1. Follow the [installation steps](#install) to install AIRK Service and the optional VS Code extension.
 2. **Create an index and choose what to search.** Open a trusted folder, then use **Indexes > Index library** to review source, storage and watching choices and create the index. In **Search scope**, check the indexes or index sets you want and apply the selection. Opening a folder alone does not register or index it. Activity and index details show progress, readiness and skipped or failed work.
 3. Run **AIRK: Open Workbench**. Search for a term from your project, inspect a cited result and open its source.
 4. To connect an agent, use **AIRK: Connect and Repair Agents** or run `airk agents connect --client claude` from the project folder. Use `codex` or `vscode` for those clients. Verify the connection with a scoped read.
@@ -176,7 +176,7 @@ Successful runtime activation finishes quietly. The active AIRK loader handles l
 
 For 1.8.14, trusted startup and **Install or Repair CLI** migrate recognized owned project-local Codex, Claude Code and VS Code/Copilot Chat connections to the native HTTPS endpoint, preserving complete original authority, other servers, disabled state and tool policies. Successful installation then requires verified native removal of old launcher images, their processes and eligible approved superseded runtime executables, including skipped-release and later modern-to-modern updates. Unsupported clients, unproven/custom declarations, conflicts, unsafe files, unsaved edits and blocked cleanup remain incomplete. Restart external agents to load the new connection; a saved file alone does not prove reconnection.
 
-The current published stable release is **1.7.6** (see its [release record](docs/releases/release-1.7.6.md)); the previous release, 1.7.3, is described in [its record](docs/releases/release-1.7.3.md). The earlier 1.5.0 candidate superseded 1.4.4; its [release notes](docs/releases/release-1.5.0.md) retain their original validation scope.
+At this checkpoint the published stable release was **1.7.6** (see its [release record](docs/releases/release-1.7.6.md)); the previous release, 1.7.3, is described in [its record](docs/releases/release-1.7.3.md). The earlier 1.5.0 candidate superseded 1.4.4; its [release notes](docs/releases/release-1.5.0.md) retain their original validation scope.
 
 Successful CLI installation removes obsolete extension-managed terminal executable copies and eligible approved nonselected runtime payloads regardless of version, after activation and complete known-client configuration migration. It preserves the selected runtime, sources, indexes and settings. In that release, locked files left cleanup pending until old clients disconnected and the installation resumed. Close old terminal sessions completely; **Developer: Reload Window** can preserve their environment.
 
@@ -221,7 +221,7 @@ The MCP provider advertises only reviewed bindings. **Connect Coding Agent** cre
 
 The console separately reviews old login startup and offers ownership-verified removal with its own approval and resumable receipts. Review never executes the old command. Startup removal preserves sources, settings and indexes; candidate process matches do not authorize stopping unrelated workers. A separate [offline CLI preview and deletion](docs/architecture/service/service-legacy-transition.md) retires owner-verified 1.3 derived files while preserving sources, settings and usage history. Mac loaded-registration proof is implemented; actual native removal qualification remains pending.
 
-Approved managed payloads can remain read-only. In 1.8.14, clients use HTTPS and the provider retains control of its payload and direct service lifecycle; no client launcher is copied. Separately signed copied launcher images belong only to historical predecessor payloads. Development test evidence and remaining gates are recorded in [cutover qualification](docs/history/service-cutover-qualification.md).
+The 1.8.14 managed payload used HTTPS. AIRK 1.9 clients use the local HTTP interface. [Local HTTP API](docs/product/interfaces/local-http-api.md) · [Current architecture](docs/architecture/airk-architecture.md) · [1.8.14 cutover qualification](docs/history/service-cutover-qualification.md)
 
 ## Native CLI
 
@@ -261,7 +261,7 @@ Workbench ranks retrieved passages and selects suggested Screen context locally.
 
 Developer references: [every MCP tool: purpose, contracts and examples](docs/product/interfaces/mcp-developer-guide.md) and [every CLI command: behavior and implementation](docs/product/interfaces/cli-developer-guide.md). Current CLI `tools list/help/call/shell` and the local HTTP API share the Rust-owned unified catalog. Read `rk tools list --json` for the actual complete schemas and supported operations.
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md), [architecture and dependency boundaries](docs/architecture/architecture.md) and the [documentation index](docs/README.md). For scoped Clippy, persistent targets and timed local iteration, follow the [local Rust workflow](CONTRIBUTING.md#local-rust-iteration). The runtime builder stages a matched native service and client. The service contains both models. The universal UI-only VSIX is packaged separately. Formatting, Clippy, workspace tests, repository checks and exact artifact verification remain release gates. Installed-platform evidence is recorded separately from development fixtures. AIRK 1.8.7 shipped a CI update that separates builds from validation, reuses verified payloads from the same run and adds bounded Darwin failure diagnostics. The release build passed the Intel cold-client checks. The original intermittent failure remains undiagnosed. [CI history](docs/development/ci-and-builds.md#native-build-reuse-and-darwin-failure-diagnostics)
+Read [CONTRIBUTING.md](CONTRIBUTING.md), [architecture and dependency boundaries](docs/architecture/airk-architecture.md) and the [documentation index](docs/README.md). For scoped Clippy, persistent targets and timed local iteration, follow the [local Rust workflow](CONTRIBUTING.md#local-rust-iteration). The runtime builder stages a matched native service and client. The service contains both models. The universal UI-only VSIX is packaged separately. Formatting, Clippy, workspace tests, repository checks and exact artifact verification remain release gates. Installed-platform evidence is recorded separately from development fixtures. AIRK 1.8.7 shipped a CI update that separates builds from validation, reuses verified payloads from the same run and adds bounded Darwin failure diagnostics. The release build passed the Intel cold-client checks. The original intermittent failure remains undiagnosed. [CI history](docs/development/ci-and-builds.md#native-build-reuse-and-darwin-failure-diagnostics)
 
 Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. MiniLM produces 384-dimensional vectors for retrieval, and gte scores Workbench candidates. After upgrading an index that contains vectors from the previous engine, open Management and choose **Reindex**. [Semantic index optimization](docs/product/indexing/semantic-index-optimization.md)
 

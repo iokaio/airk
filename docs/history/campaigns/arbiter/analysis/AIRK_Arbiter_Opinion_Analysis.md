@@ -42,23 +42,23 @@ Contents
 
 [Executive summary](#executive_summary) [2](#executive_summary)
 
-[1 The case for preparing better evidence](#the-case-for-preparing-better-evidence) [4](#the-case-for-preparing-better-evidence)
+[1 The case for preparing better evidence](#1-the-case-for-preparing-better-evidence) [4](#1-the-case-for-preparing-better-evidence)
 
-[2 What AIRK and Arbiter contribute](#what-airk-and-arbiter-contribute) [5](#what-airk-and-arbiter-contribute)
+[2 What AIRK and Arbiter contribute](#2-what-airk-and-arbiter-contribute) [5](#2-what-airk-and-arbiter-contribute)
 
-[3 Why richer context can reduce agent work](#why-richer-context-can-reduce-agent-work) [8](#why-richer-context-can-reduce-agent-work)
+[3 Why richer context can reduce agent work](#3-why-richer-context-can-reduce-agent-work) [8](#3-why-richer-context-can-reduce-agent-work)
 
-[4 The economics of turns tokens and local computation](#the-economics-of-turns-tokens-and-local-computation) [10](#the-economics-of-turns-tokens-and-local-computation)
+[4 The economics of turns tokens and local computation](#4-the-economics-of-turns-tokens-and-local-computation) [10](#4-the-economics-of-turns-tokens-and-local-computation)
 
-[5 Benefits for code requirements and development documents](#benefits-for-code-requirements-and-development-documents) [13](#benefits-for-code-requirements-and-development-documents)
+[5 Benefits for code requirements and development documents](#5-benefits-for-code-requirements-and-development-documents) [13](#5-benefits-for-code-requirements-and-development-documents)
 
-[6 How AIRK fits Claude Code Codex and GitHub Copilot](#how-airk-fits-claude-code-codex-and-github-copilot) [17](#how-airk-fits-claude-code-codex-and-github-copilot)
+[6 How AIRK fits Claude Code Codex and GitHub Copilot](#6-how-airk-fits-claude-code-codex-and-github-copilot) [17](#6-how-airk-fits-claude-code-codex-and-github-copilot)
 
-[7 Where the approach can fail](#where-the-approach-can-fail) [19](#where-the-approach-can-fail)
+[7 Where the approach can fail](#7-where-the-approach-can-fail) [19](#7-where-the-approach-can-fail)
 
-[8 What would establish a convincing benefit](#what-would-establish-a-convincing-benefit) [21](#what-would-establish-a-convincing-benefit)
+[8 What would establish a convincing benefit](#8-what-would-establish-a-convincing-benefit) [21](#8-what-would-establish-a-convincing-benefit)
 
-[9 My assessment and priorities](#my-assessment-and-priorities) [24](#my-assessment-and-priorities)
+[9 My assessment and priorities](#9-my-assessment-and-priorities) [24](#9-my-assessment-and-priorities)
 
 [References](#references) [25](#references)
 

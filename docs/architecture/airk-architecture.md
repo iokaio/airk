@@ -1,18 +1,12 @@
 # AIRK Architecture
 
-This is a source-level map of the **current unpublished branch**, reviewed against
-the current crate manifests and owning contracts. It describes implemented
-owners and request paths, not a released artifact or a claim that all platforms,
-models, installed journeys and transports are qualified. The [current release
-record](../releases/release-1.9.0.md) and [execution
-ledger](../history/campaigns/simplify/one-process-ledger.md) carry that evidence separately.
+This guide maps the crate owners and request paths in AIRK 1.9.0. The [release record](../releases/release-1.9.0.md#publication-2026-12-13) identifies the published source and signed packages. The [Workbench ledger](../campaigns/workbench-v2/ledger.md) records the builds, platforms and installed journeys tested.
 
 AIRK is a local Artifact Indexing and Retrieval Kernel. Original workspaces are
 authoritative; indexes are derived. Users and AI agents obtain scoped evidence
 through native service APIs. Optional Workbench scoring uses a built-in local
 model, is on by default, can be switched off and runs inside the existing service.
-It does not execute coding goals, run an agent, route cloud models or give a
-client direct access to a store.
+When the user chooses Send, the temporary Workbench host can launch one selected agent CLI. The agent may start children only when the user allows sub-agents and the client supports them. The resident service indexes and searches locally. Clients access stored evidence through the service APIs.
 
 The figures use blue for ordinary components, teal for authority/source
 boundaries and amber for optional model work. Arrows show the named request,
@@ -62,7 +56,7 @@ selected subset.
 `airk` provides commands, diagnostics, setup, an interactive tool shell and
 the framed session used by the editor. External agents ordinarily connect
 directly to the service's loopback HTTP `/mcp` endpoint, which takes no token
-(U110); no AIRK process runs per agent.
+(U110); standalone agent connections share the resident service.
 
 ### Typical journeys
 

@@ -268,7 +268,7 @@ an implication already exposed. Track host-visible result exposure,
 delivered additions and later actor action independently. This receipt
 cannot establish N2 assertion strength or N28 release readiness. Use the
 existing A14 deadline and byte budgets and retain the settings stamp.
-[Novelty and delivery](product-roadmap.md#phase-1--one-receipt-three-decisions) · [A14 settings](../../../../crates/airk-core/src/agent_assist/CONTRACT.md#decision-a14-agent-assistance-settings-airkagentsettings1)
+[Novelty and delivery](product-roadmap.md#phase-1--one-receipt-three-decisions) · [A14 settings](../../../../crates/airk-core/src/agent_assist/CONTRACT.md#decision-a14-agent-settings-airkagentsettings1)
 
 ## Contract boundaries
 

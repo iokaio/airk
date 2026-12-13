@@ -1,6 +1,10 @@
 # AIRK processes and ownership
 
-## Current process model (1.8.22)
+## Process model in 1.9.0
+
+`airksvc` is the single resident service per user and installation. `airk` is the command-line client. Each VS Code window uses a native `airk session`. Standalone MCP clients connect to the resident service over loopback HTTP. A user-started Workbench session can run a temporary host and launch one selected agent CLI on Send. Closing the session ends its temporary processes. [Architecture](airk-architecture.md) · [Workbench release notes](../releases/release-1.9.0.md#per-turn-airk-tools-for-workbench-agents)
+
+## Historical process model (1.8.22)
 
 > **Split Phase 4 (non-shippable interim).** The one-resident-process rule is
 > unchanged. `airksvc` is now the service only: `airksvc` with no arguments, or

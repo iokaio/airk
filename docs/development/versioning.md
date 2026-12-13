@@ -1,19 +1,14 @@
 # Versioning from local installation to publication
 
-**Current source candidate 1.8.219.** The service and extension share the
-[Workbench candidate version](../releases/release-1.8.219.md). Version 1.9.0 is
-reserved for final delivery after its applicable gates pass.
+**Released example.** AIRK Service and the VS Code extension both shipped as 1.9.0 on 13 December 2026. [Publication record](../releases/release-1.9.0.md#publication-2026-12-13)
 
 Use one numeric `major.minor.patch` version for the Rust workspace, every local
 AIRK crate in `Cargo.lock`, the Admin and VS Code package manifests, and both
 root entries in each package lockfile. Compiled images, runtime metadata,
-native packages and VSIX must match that source version. The 1.8.219
-increment has already been applied for this milestone; do not repeat it for the
-same candidate or rewrite an earlier binary, package or receipt to match it.
-A later changed installable candidate needs its own reviewed unused version.
+native packages and VSIX must match that source version. Allocate one approved unused version per changed installable candidate and preserve earlier binary, package and receipt identities.
 
 ```console
-python scripts/release-version.py check --expected 1.8.219
+python scripts/release-version.py check --expected 1.9.0
 ```
 
 After a version or interface change, regenerate native Help, the native-emitted
@@ -43,29 +38,9 @@ installation is preserved unless separately authorized.
 
 ## Current publication authority
 
-Local candidate implementation, packaging and testing do not authorize a public
-release. Current work on `feat/arbiter-final` allows reviewed local human
-DCO-signed milestone commits. Push, PR creation, merge, deployment and publication
-require their separate authorization. Keep existing owner and ACL policies,
-private artifacts and historical evidence intact.
+The [current assignment](../campaigns/agent-current-work.md) defines branch and publication authority. An approved protected-main commit enters the manual four-target release rehearsal. It builds and tests the native pairs, signs Windows and both Mac installers, and assembles the packages and universal VSIX. Record the commit, producer run, attempt and digests.
 
-Public release still requires all applicable gates on the identified source,
-including workspace/doctest, real transport, supported platform, installed and
-artifact qualification. Final-series optional-model publication also requires
-all three qualified selected profiles, rights/source maps and the native
-publication capture. A local Windows pass does not qualify another platform.
-Missing hosts, evidence or public availability remain explicit blockers.
-
-The release workflow continues to require reviewed human DCO changes through
-the protected PR/merge flow and full successful main CI on the exact final
-commit. Promote one authenticated platform candidate set from that run and
-attempt; dirty local artifacts are not substitutes. After concrete artifacts and
-all required gates are ready, publication needs explicit approval through the
-[release workflow](release-workflow.md). GitHub and Marketplace use the same
-reviewed tested version; its GitHub tag adds `v`. Never allocate a different
-version after testing, overwrite a release with changed bytes or manufacture a
-sign-off. A failed publication job retries only its original matching artifacts.
-The version-PR fallback does not replace reviewed version choice or these gates.
+With separate publication authorization, publish the exact signed assembly. The GitHub tag adds `v` to the tested version. Marketplace consumes the matching VSIX. A retry must use the same identified artifacts. [Release procedure](release-workflow.md) · [1.9.0 publication evidence](../releases/release-1.9.0.md#publication-2026-12-13)
 
 <details>
 <summary>Historical development and predecessor installation guidance (9–13 November 2026)</summary>

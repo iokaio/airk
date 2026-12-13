@@ -8,7 +8,7 @@ Part of the [agent entry set](README.md). Use this page to decide how much weigh
 | --- | --- | --- |
 | `crates/**/CONTRACT.md` | Current, authoritative | The owner of a component's behavior. Prefer it over any prose elsewhere |
 | [AGENTS.md](../../AGENTS.md), [CONTRIBUTING.md](../../CONTRIBUTING.md) | Current policy | Binding on contributors |
-| [docs/campaigns/workbench-v2/](../campaigns/workbench-v2/implementation-plan.md) | Active | Decisions and plan for the current product. A later decision supersedes an earlier one; the table says which |
+| [docs/campaigns/workbench-v2/](../campaigns/workbench-v2/implementation-plan.md) | 1.9 delivery record | Decisions, implementation plan and [open issues](../campaigns/workbench-v2/known-issues.md) |
 | [docs/campaigns/agent-current-work.md](../campaigns/agent-current-work.md) | Active | The current assignment at the top; earlier entries below it are history |
 | [docs/cli-reference.md](../cli-reference.md) | Current, generated | Exact commands of the source build |
 | [docs/product/](../product/), [docs/architecture/](../architecture/airk-architecture.md), [docs/development/](../development/) | Current in intent, uneven in fact | Many pages open with dated notices and keep text from earlier versions. Check the date in the page and confirm against a contract or the decisions |
@@ -20,7 +20,7 @@ Part of the [agent entry set](README.md). Use this page to decide how much weigh
 
 | Campaign | Status | Entry record |
 | --- | --- | --- |
-| Workbench v2 | **Active** since 1 December 2026 | [Implementation plan](../campaigns/workbench-v2/implementation-plan.md) |
+| Workbench v2 | Delivered Workbench in 1.9.0 on 13 December 2026 | [Implementation plan](../campaigns/workbench-v2/implementation-plan.md) |
 | Bearing | **Historical.** Closed as a failure, 1 December 2026 | [FAILURE.md](../history/campaigns/bearing/FAILURE.md) |
 | Arbiter | **Historical.** Closed 29 November 2026; legacy stack removed 4 December 2026 | [Overview](../history/campaigns/arbiter/README.md) |
 | Split | **Historical.** November 2026 | [Split plan](../split/split-plan.md) |
@@ -45,7 +45,7 @@ Older documents use earlier names, and an automated rename left some passages am
 | collection, project | Usually an index; see the [terms](../architecture/airk-architecture.md#9-terms-used-in-this-guide) | Architecture guide |
 | Answer, Gather Context, Focus, Arbiter | Retired model features. The embedded gte model now scores Search and Screen context on the CPU. | [Workbench scoring contract](../campaigns/workbench-v2/scoring-contract.md) |
 | `answer`, and catalogs of 16, 27, 28 or 29 MCP tools | Earlier tool catalogs. The current agent catalog has six tools | Decisions 8 and 64 |
-| Explorer | The VS Code interface since 1.5.0 | [Extension guide](../product/setup/vscode-extension.md) |
+| Explorer | Earlier editor name. In 1.9 use Workbench and Management | [Extension guide](../product/setup/vscode-extension.md) |
 | Repository-root `CLAUDE.md` | [AGENTS.md](../../AGENTS.md) supplies the standing agent rules for Codex and Claude Code | [Decision 87](../campaigns/workbench-v2/decisions.md) |
 
 ## Rules of thumb
@@ -53,5 +53,5 @@ Older documents use earlier names, and an automated rename left some passages am
 1. When two documents disagree, the order of authority is: the owning `CONTRACT.md` and the code, then the Workbench decisions by number, then product and architecture pages, then everything dated.
 2. A date in a page's opening lines is a warning. Text below a "historical" or "dated" notice describes that date.
 3. "Implemented", "candidate" and "built" do not mean published. Section 3 of the [history](../HISTORY.md#3-release-records) states what each release record claims.
-4. The root [README.md](../../README.md) keeps a long block of historical notices under a collapsed heading. Only the text above it describes the current candidate.
+4. The root [README.md](../../README.md) describes released 1.9.0. Its collapsed “Development updates and earlier release history” block records earlier versions.
 5. Older documents used 1.9.0 for development checkpoints. The release notes identify the release source, gate and publication status. [1.9.0 release notes](../releases/release-1.9.0.md)

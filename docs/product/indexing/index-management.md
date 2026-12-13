@@ -1,8 +1,12 @@
 # Managing project indexes
 
+In 1.9 open **AIRK: Open Management** and choose **Indexes and Sources** to inspect an index and its source folders. [Released Management view](../../releases/release-1.9.0.md#screenshots) · [Index setup](../setup/service-project-setup.md)
+
+## Historical eight-tab layout, October 2026
+
 Updated for 1.5.12 development, 28 October 2026. The tabbed design originated in 1.5.7; dated release records retain their original validation scope.
 
-Management → Agents also offers optional [project instructions](../setup/agent-integration.md#project-instructions-1512), with a copy button and separate open-file buttons for Claude Code, Codex and GitHub Copilot. Existing files are unchanged and missing files open as unsaved drafts; the user reviews and saves the suggestion. The bundled help topic covers other assistants and the distinction between instructions, MCP configuration and actual tool access.
+Management → Agents also offers optional [project instructions](../../history/reviews/agent-integration-before-http-2026-11-07.md#project-instructions-1512), with a copy button and separate open-file buttons for Claude Code, Codex and GitHub Copilot. Existing files are unchanged and missing files open as unsaved drafts; the user reviews and saves the suggestion. The bundled help topic covers other assistants and the distinction between instructions, MCP configuration and actual tool access.
 
 Management uses eight horizontal tabs: Indexing, Activity, Storage, Recovery, Service, Agents, Usage and Logs. Project tabs share a persistent project selector. The banner explains the observed state and offers a recovery action when one is known. Otherwise Update index or Pause indexing is the main action. Search availability describes the published index; current work describes its own attempt. Old counters are labeled retained when worker, service, generation or job identity differs.
 

@@ -2,7 +2,7 @@
 
 October 26, 2026 — source candidate on `feat/airkexplorer`; not yet merged or published. Publication remains controlled by protected-main CI and the release workflows.
 
-1.5.0 adds the **AIRK Explorer**, an editor workbench that replaces the Service Console, and **Explorer Assistance**, a separate extension-owned MCP server that helps coding agents use it. The design is [AIRK Explorer: Final Design](../history/campaigns/explorer/AIRK_Explorer_Final_Design.md); user-facing behavior is in the [extension guide](../product/setup/vscode-extension.md#airk-explorer-150).
+1.5.0 adds the **AIRK Explorer**, an editor workbench that replaces the Service Console, and **Explorer Assistance**, a separate extension-owned MCP server that helps coding agents use it. The design is [AIRK Explorer: Final Design](../history/campaigns/explorer/AIRK_Explorer_Final_Design.md); user-facing behavior is in the [extension guide](https://github.com/iokaio/airk/blob/8d0fc802029e98a9f2da7ab27270a4a0acbd1a0e/docs/vscode-extension.md#airk-explorer-150).
 
 ## What changed
 

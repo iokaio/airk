@@ -16,6 +16,8 @@ Bundled `airk-framework-cues/1` rules recognize selected app/router route calls,
 
 ## Queries
 
+Agents use `find_code` to find indexed symbols and `related_code` to follow related evidence. For exact fact and relationship filters, use the native CLI commands below. [Agent tool contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md)
+
 ~~~console
 airk code-facts --name "Auth::authenticate" --kind definition
 airk code-facts --kind route_registration --path-prefix src/
@@ -24,7 +26,7 @@ airk relationships db.query --kind call --direction incoming
 
 Use actual `code.symbol_id` values returned by facts for identity lookup. Syntax call queries use exact written targets. Imported SCIP IDs have producer prefixes, and local identities include document paths. External targets remain identifiers and never authorize source reads outside the collection.
 
-The MCP tools `airk_code_facts` and `airk_relationships` are part of the unreleased sixteen-tool read-only inventory. The change-history tool `airk_changes` was retired on 29 November 2026 ([changes](../interfaces/changes.md)). Exact facts accept names, qualified names or IDs plus kind/language/path filters. Incoming call edges find syntax caller candidates; incoming implements edges find optional producer assertions; outgoing edges inspect dependencies/containment. Exploration allows 1–3 hops, 100 visited symbols, 100 results and 65536 payload bytes. Traversal/SQLite instructions have a 250 ms deadline; instruction interruption returns an error, while traversal/result/byte bounds set truncation. Missing edges do not prove absence of impact. `airk_references` remains explicitly textual.
+The change-history tool `airk_changes` was retired on 29 November 2026 ([changes](../interfaces/changes.md)). Exact facts accept names, qualified names or IDs plus kind/language/path filters. Incoming call edges find syntax caller candidates; incoming implements edges find optional producer assertions; outgoing edges inspect dependencies/containment. Exploration allows 1–3 hops, 100 visited symbols, 100 results and 65536 payload bytes. Traversal/SQLite instructions have a 250 ms deadline; instruction interruption returns an error, while traversal/result/byte bounds set truncation. Missing edges do not prove absence of impact. `airk_references` remains explicitly textual.
 
 Fact budgets count names, paths and document/code details; citation/envelope framing is additional. Relationship budgets count each serialized edge including its citation. Authenticated path postings select exact facts and incoming/outgoing edges without loading the complete corpus. Lexical search uses the head-bound SQLite FTS5 seal; exact reads verify individual retained source objects.
 
@@ -96,4 +98,4 @@ Bounded retained objects and admitted database growth keep preparation explicit.
 python scripts/benchmark-code.py --binary target/release/airk --files 256 --output artifacts/code-benchmark.json
 ~~~
 
-The checked Windows build and each native CI target run a 64-file smoke and retain measurements. Rust integration tests cover migration, rollback, shared readers/writers, isolation, duplicate names, Unicode/ranges, stale/unbound imports and source/build invalidation. Provider tests additionally cover framing, bounded processes and original source-copy fixtures; optional real-provider tests use `AIRK_TEST_LSP` and `AIRK_TEST_CTAGS`. Broad external producer/project qualification, broader framework/version packs, dependency-specific invalidation, held-out precision/recall and paired agent tasks remain follow-ups. No Atlas, StakGraph, Munarium or VCP implementation is included.
+For a local diagnostic, run the benchmark above with `--files 64` and retain its measurements. [Hosted PR checks and release rehearsal](../../development/ci-and-builds.md#checks-selected-by-the-change) Rust integration tests cover migration, rollback, shared readers/writers, isolation, duplicate names, Unicode/ranges, stale/unbound imports and source/build invalidation. Provider tests additionally cover framing, bounded processes and original source-copy fixtures; optional real-provider tests use `AIRK_TEST_LSP` and `AIRK_TEST_CTAGS`. Broad external producer/project qualification, broader framework/version packs, dependency-specific invalidation, held-out precision/recall and paired agent tasks remain follow-ups. No Atlas, StakGraph, Munarium or VCP implementation is included.

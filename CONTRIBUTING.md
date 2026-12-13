@@ -17,21 +17,13 @@ Offline results disclose that npm advisories and fresh/yanked Rust coverage were
 
 PRs and main pushes run free feedback checks. The manual release workflow builds and tests the four shipping pairs on a nominated main commit. [CI selection](docs/development/ci-and-builds.md#checks-selected-by-the-change)
 
-**Current installation policy.** Complete the owned predecessor's uninstall
-before installing, including when reinstalling the same build. The new install
-has its own identity and starts with empty data, state and catalogs. Reopen the
-editor to use the current service. Add sources and index them explicitly after
-installing. Original source files remain in place. Qualify exact shutdown,
-resumable removal, owned-artifact cleanup and the empty successor before
-claiming installed acceptance. Keep native and extension versions and lockfiles
-synchronized for each candidate. Compatibility work begins after 1.9, using 1.9
-as its first baseline. [Installation and recovery](docs/product/setup/service-installation.md#workbench-clean-reinstall)
+**Installation policy for 1.9.** Windows Setup upgrades a current-format installation in place and verifies retained state, including on a same-build reinstall. A later setup can adopt Keep data at the original locations after program cleanup and format checks. For schema-1 installations (1.8.213 or earlier), uninstall the predecessor and confirm the reset of verified leftovers. Preserve original sources. Qualify shutdown, removal, cleanup and the resulting installation for the path under test. Keep native and extension versions and lockfiles synchronized. [Upgrade rules](docs/releases/release-1.9.0.md#upgrade-and-compatibility) · [Windows Keep recovery](docs/campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use)
 
 **Candidate builds** use a matched `airksvc` service and lightweight `airk` CLI. The service runs MiniLM and gte on the CPU with Candle 0.11.1. It embeds both models as pinned FP16 safetensors.
 
 Prepare the cache before Cargo with `python -I -B scripts/provision-local-model.py --source-directory <publisher-inputs> --destination <cache>`. Set `AIRK_BUNDLED_MODEL_DIR` to the absolute cache path for subsequent commands. To verify a populated cache, omit `--source-directory`. [Model provisioning](docs/product/indexing/embedded-models.md) · [Build gates](docs/development/ci-and-builds.md)
 
-Contributions to code, extraction fixtures, retrieval quality and documentation are welcome. Read the [architecture](docs/architecture/architecture.md) and [roadmap](docs/history/superseded/roadmap.md) before choosing a change. Small focused pull requests are easiest to review; discuss changes to collection identity, index formats, MCP contracts and default dependencies in an issue first.
+Contributions to code, extraction fixtures, retrieval quality and documentation are welcome. Read the [architecture](docs/architecture/architecture.md) and [roadmap](docs/roadmap/README.md) before choosing a change. Small focused pull requests are easiest to review; discuss changes to collection identity, index formats, MCP contracts and default dependencies in an issue first.
 
 ## Development
 
@@ -113,13 +105,13 @@ python -m unittest discover -s scripts/tests -v
 git diff --check
 ```
 
-Use the pinned Cargo Nextest 0.9.148 for local source qualification. Run the full debug suites on Windows, in WSL and on Mac Neo before a release PR. Developer checks and the required product qualification are described below. Hosted CI runs Python contracts, extension/Admin tests, a lightweight CLI launch and focused Windows/macOS fixtures. The four shipping runtimes and the container are built only in the release rehearsal. [Build matrix](docs/development/ci-and-builds.md#build-matrix)
+Use the pinned Cargo Nextest 0.9.148 for local source qualification. Run the full debug suites on Windows, in WSL and on Mac Neo before a release PR. Developer checks and the required product qualification are described below. Hosted CI runs Python contracts, extension/Admin tests, a lightweight CLI launch and focused Windows/macOS fixtures. The release rehearsal builds the four shipping service/CLI pairs and runs a real-model indexing and search canary on each. [Build matrix](docs/development/ci-and-builds.md#build-matrix)
 
 The local hosted-runner reproduction defaults to four logical processors. The macOS Intel runner and the free standard runners are smaller than a workstation; see [runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners). Deadline races and memory pressure on those hosts may not appear on a high-core workstation. Before a PR that touches native service, MCP, installer or smoke-test code, run `pwsh -File scripts/ci-local.ps1` on Windows. It builds a fresh source-sealed runtime (a modern main, or an explicitly selected historical pair), then repeats the managed MCP, native-client and installed-process smokes five times while every child process is restricted to four processors. `-Cores`, `-Repeat`, `-Load` and `-Suites` adjust it; `-SkipBuild` reuses `artifacts/runtime/x86_64-pc-windows-msvc`; add `-RuntimeDir <path>` to select a separately staged versioned runtime without replacing that default. Its logs stay in ignored `artifacts/ci-local/`. Native test reads must use the shared typed-retry helpers in `packages/vscode/src/test/nativeReadRetry.ts`. A raw MCP call that must run exactly once, such as a deliberate negative test, needs a `// native read:` comment that gives the reason. Every native error assertion includes the reply. `scripts/tests/test_native_read_contract.py` enforces these rules.
 
 The local Nextest `ci` profile has a default filter for three long workloads. Use `--ignore-default-filter` to select the full non-ignored suite for extended qualification. Record manual multi-project and multi-editor checks separately. The optional Docker test stage takes `--build-arg AIRK_QUALIFICATION=true`.
 
-With Docker available, use `docker build --target test -t airk:local-test .` for the Linux test stage, then `docker build -t airk:dev .` and `python scripts/check-container.py --image airk:dev` for an isolated one-container smoke test. It creates/removes only its uniquely named test container and volume.
+For an optional local check with Docker available, use `docker build --target test -t airk:local-test .` for the Linux test stage, then `docker build -t airk:dev .` and `python scripts/check-container.py --image airk:dev` for an isolated one-container smoke test. It creates/removes only its uniquely named test container and volume.
 
 ## Changes and fixtures
 
