@@ -1,6 +1,6 @@
 # AIRK 1.9.0 UI simplification proposal
 
-AIRK 1.9.0 puts too much in front of someone who wants to choose a project, search it, inspect one result and send it to an agent. This proposal covers 69 UI layouts, rates the 68 that ship for busyness and makes 181 recommendations, S-001 to S-181, to keep, merge, move, conditionally show or remove controls. It is a static review of the 1.9.0 source: nothing was run. A Codex Astra agent wrote the first draft; Claude Fable 5.2 then checked it against the code and the [1.9.1 remediation plan](1.9.1/README.md), corrected eleven facts and changed about thirty recommendations ([Review notes](#review-notes)). The owner decides what 1.9.1 does.
+AIRK 1.9.0 puts too much in front of someone who wants to choose a project, search it, inspect one result and send it to an agent. This proposal covers 69 UI layouts, rates the 68 that ship for busyness and makes 181 recommendations, S-001 to S-181, to keep, merge, move, conditionally show or remove controls. It is a static review of the 1.9.0 source: nothing was run. A Codex Astra agent wrote the first draft; Claude Fable 5.2 then checked it against the code and the [1.9.1 remediation plan](README.md), corrected eleven facts and changed about thirty recommendations ([Review notes](#review-notes)). The owner decides what 1.9.1 does.
 
 ## Executive summary
 
@@ -59,7 +59,7 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 **Evidence and its limits.** The review is of commit `d947f801c` on `main`, the 1.9.0 source. Runtime behaviour, pixel layout and usage are unconfirmed. "Today (verified)" means the reviewer read the code and the inventory matches. "Labels spot-checked, counts unconfirmed" means the quoted labels exist in the source and the control counts are the first draft's. Some 260 quoted labels were checked this way.
 
-**Rules every recommendation obeys.** They come from [AGENTS.md](../../AGENTS.md#L34) and are why "Details" appears so often.
+**Rules every recommendation obeys.** They come from [AGENTS.md](../../../AGENTS.md#L34) and are why "Details" appears so often.
 
 - A read keeps its provenance, original location and revision, readiness, per-index coverage, limits, continuation, and error and retry details in every view, copy and export. These may move behind one Details disclosure. They are never deleted.
 - Truncation and subsets are disclosed. A partial, stale or failed result says so outside Details.
@@ -71,13 +71,13 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | # | Document | # | Document | # | Document |
 | --- | --- | --- | --- | --- | --- |
-| 1 | [setup readiness and first run](1.9.1/setup-readiness-and-first-run.md) | 8 | [agent discovery](1.9.1/agent-discovery-fix.md) | 15 | [context, briefs, conflicts](1.9.1/context-briefs-conflicts-fix.md) |
-| 2 | [action feedback and errors](1.9.1/action-feedback-and-errors-fix.md) | 9 | [design sample content](1.9.1/design-sample-content-fix.md) | 16 | [browser Workbench navigation](1.9.1/browser-workbench-navigation-fix.md) |
-| 3 | [installer first run](1.9.1/installer-first-run-fix.md) | 10 | [inspect passage](1.9.1/inspect-passage-fix.md) | 17 | [browser Management pages](1.9.1/browser-management-pages-fix.md) |
-| 4 | [VS Code entry points](1.9.1/vscode-entry-points-fix.md) | 11 | [add to context](1.9.1/add-to-context-fix.md) | 18 | [index build display](1.9.1/index-build-display-fix.md) |
-| 5 | [project spaces and terminology](1.9.1/project-spaces-and-terminology-fix.md) | 12 | [Evidence desk actions](1.9.1/evidence-desk-actions-fix.md) | 19 | [terminal Workbench](1.9.1/terminal-workbench-fix.md) |
-| 6 | [Management–Workbench navigation](1.9.1/management-workbench-navigation-fix.md) | 13 | [search consistency](1.9.1/search-consistency-fix.md) | 20 | [VS Code Management](1.9.1/vscode-management-fix.md) |
-| 7 | [agent chat readiness](1.9.1/agent-chat-readiness-fix.md) | 14 | [search notices](1.9.1/search-notices-collapse-fix.md) | 21 | [shared catalogs and wording](1.9.1/shared-catalogs-and-wording-fix.md) |
+| 1 | [setup readiness and first run](setup-readiness-and-first-run.md) | 8 | [agent discovery](agent-discovery-fix.md) | 15 | [context, briefs, conflicts](context-briefs-conflicts-fix.md) |
+| 2 | [action feedback and errors](action-feedback-and-errors-fix.md) | 9 | [design sample content](design-sample-content-fix.md) | 16 | [browser Workbench navigation](browser-workbench-navigation-fix.md) |
+| 3 | [installer first run](installer-first-run-fix.md) | 10 | [inspect passage](inspect-passage-fix.md) | 17 | [browser Management pages](browser-management-pages-fix.md) |
+| 4 | [VS Code entry points](vscode-entry-points-fix.md) | 11 | [add to context](add-to-context-fix.md) | 18 | [index build display](index-build-display-fix.md) |
+| 5 | [project spaces and terminology](project-spaces-and-terminology-fix.md) | 12 | [Evidence desk actions](evidence-desk-actions-fix.md) | 19 | [terminal Workbench](terminal-workbench-fix.md) |
+| 6 | [Management–Workbench navigation](management-workbench-navigation-fix.md) | 13 | [search consistency](search-consistency-fix.md) | 20 | [VS Code Management](vscode-management-fix.md) |
+| 7 | [agent chat readiness](agent-chat-readiness-fix.md) | 14 | [search notices](search-notices-collapse-fix.md) | 21 | [shared catalogs and wording](shared-catalogs-and-wording-fix.md) |
 
 **Busyness ratings.** Low: one task and one clear next action. Moderate: one task with a few understandable choices. High: repeated navigation, actions or status compete with the task. Very high: several workflows share the first view, the controls multiply with the results, or prerequisites are scattered across nested forms. The top five also weigh how often a screen is seen.
 
@@ -99,11 +99,11 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-001 | M1 | "Overview", "Indexes and sources", "Jobs and logs", "Service and recovery", "Agents", "Help" | **Keep.** These are the six operator destinations. | Stable entry points. 1.9.1 #21 moves them into one shared catalog and #6 adds a Workbench entry. | [app.tsx:381](../../packages/admin/src/app.tsx#L381) |
-| S-002 | M1 | "Search and evidence", "Review", "Project spaces" | **Merge.** One "Open Workbench" entry. Show the project picker only when there is more than one project. A review bookmark still lands in review. | Three routes to the same picker become one. 1.9.1 #6 asks the owner this question (its decision 1); this is the "single Workbench entry" answer. | [app.tsx:382](../../packages/admin/src/app.tsx#L382) · [app.tsx:410](../../packages/admin/src/app.tsx#L410) · [app.tsx:470](../../packages/admin/src/app.tsx#L470) |
-| S-003 | M1 | "Workspace switching", "Record settings", "Local scoring status" | **Move.** Put them behind one "Settings" entry, as the VS Code Management rail already groups them. | Three fewer permanent entries; one more click for three rarely used pages. 1.9.1 #17 renames "Workspace switching" to "Folder defaults". | [app.tsx:411](../../packages/admin/src/app.tsx#L411) · [webview.ts:177](../../packages/vscode/src/management/webview.ts#L177) |
-| S-004 | M1 | Breadcrumb "Management / [page]" above the page heading | **Remove.** Drop the breadcrumb. Keep the heading and the highlighted sidebar entry. | No loss: the page name still shows twice. | [app.tsx:436](../../packages/admin/src/app.tsx#L436) |
-| S-005 | M1 | Session gate actions | **Show only when relevant.** Show the recovery action that fits the gate state, and "Read offline Help". Say which session ended. | The user sees one applicable action. 1.9.1 #17 adds the missing gate buttons and a reason on disabled entries. | [app.tsx:131](../../packages/admin/src/app.tsx#L131) · [app.tsx:156](../../packages/admin/src/app.tsx#L156) |
+| S-001 | M1 | "Overview", "Indexes and sources", "Jobs and logs", "Service and recovery", "Agents", "Help" | **Keep.** These are the six operator destinations. | Stable entry points. 1.9.1 #21 moves them into one shared catalog and #6 adds a Workbench entry. | [app.tsx:381](../../../packages/admin/src/app.tsx#L381) |
+| S-002 | M1 | "Search and evidence", "Review", "Project spaces" | **Merge.** One "Open Workbench" entry. Show the project picker only when there is more than one project. A review bookmark still lands in review. | Three routes to the same picker become one. 1.9.1 #6 asks the owner this question (its decision 1); this is the "single Workbench entry" answer. | [app.tsx:382](../../../packages/admin/src/app.tsx#L382) · [app.tsx:410](../../../packages/admin/src/app.tsx#L410) · [app.tsx:470](../../../packages/admin/src/app.tsx#L470) |
+| S-003 | M1 | "Workspace switching", "Record settings", "Local scoring status" | **Move.** Put them behind one "Settings" entry, as the VS Code Management rail already groups them. | Three fewer permanent entries; one more click for three rarely used pages. 1.9.1 #17 renames "Workspace switching" to "Folder defaults". | [app.tsx:411](../../../packages/admin/src/app.tsx#L411) · [webview.ts:177](../../../packages/vscode/src/management/webview.ts#L177) |
+| S-004 | M1 | Breadcrumb "Management / [page]" above the page heading | **Remove.** Drop the breadcrumb. Keep the heading and the highlighted sidebar entry. | No loss: the page name still shows twice. | [app.tsx:436](../../../packages/admin/src/app.tsx#L436) |
+| S-005 | M1 | Session gate actions | **Show only when relevant.** Show the recovery action that fits the gate state, and "Read offline Help". Say which session ended. | The user sees one applicable action. 1.9.1 #17 adds the missing gate buttons and a reason on disabled entries. | [app.tsx:131](../../../packages/admin/src/app.tsx#L131) · [app.tsx:156](../../../packages/admin/src/app.tsx#L156) |
 
 **Proposed first view.** "Management" and "Open Workbench" → six destinations and "Settings" → page heading.
 
@@ -117,9 +117,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-006 | M2 | "Check again" and "Check indexes again" | **Merge.** One "Refresh" with a time per read. A failed read keeps its own error and retry on the page, with technical detail in Details. | One refresh instead of two; a failure is never visible only inside Details. | [overview.tsx:40](../../packages/admin/src/overview.tsx#L40) · [overview.tsx:115](../../packages/admin/src/overview.tsx#L115) |
-| S-007 | M2 | Next action and build progress | **Keep.** One next action for an empty or rebuilding index, and real build progress including vector builds. | A new user can tell whether to wait or act. 1.9.1 #1 places the setup checklist here and #18 corrects the vector-build text. | [progress.tsx:316](../../packages/admin/src/progress.tsx#L316) |
-| S-008 | M2 | "Check index workers" with "Select all shown" and "Check workers" | **Move.** To "Service and recovery". Per-folder results, the full observation and retry move with it. | A diagnostic leaves the landing page; one more click for an operator. | [overview.tsx:147](../../packages/admin/src/overview.tsx#L147) |
+| S-006 | M2 | "Check again" and "Check indexes again" | **Merge.** One "Refresh" with a time per read. A failed read keeps its own error and retry on the page, with technical detail in Details. | One refresh instead of two; a failure is never visible only inside Details. | [overview.tsx:40](../../../packages/admin/src/overview.tsx#L40) · [overview.tsx:115](../../../packages/admin/src/overview.tsx#L115) |
+| S-007 | M2 | Next action and build progress | **Keep.** One next action for an empty or rebuilding index, and real build progress including vector builds. | A new user can tell whether to wait or act. 1.9.1 #1 places the setup checklist here and #18 corrects the vector-build text. | [progress.tsx:316](../../../packages/admin/src/progress.tsx#L316) |
+| S-008 | M2 | "Check index workers" with "Select all shown" and "Check workers" | **Move.** To "Service and recovery". Per-folder results, the full observation and retry move with it. | A diagnostic leaves the landing page; one more click for an operator. | [overview.tsx:147](../../../packages/admin/src/overview.tsx#L147) |
 
 **Proposed first view.** Service state → indexes ready, building or needing attention → next action.
 
@@ -133,9 +133,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-009 | M3 | Project cards with "Open Workbench" and "Manage" | **Move.** To the project picker behind "Open Workbench" (S-002). Still open the Workbench on the chosen project or index. | The index list starts the page. 1.9.1 #6 links each index to its Workbench. | [app.tsx:448](../../packages/admin/src/app.tsx#L448) · [BrowserProjects.tsx:57](../../packages/admin/src/BrowserProjects.tsx#L57) |
-| S-010 | M3 | Index name and "Open details" | **Merge.** The name opens the details. "Check again" and "View rebuild options" stay separate because they resolve a problem. | One control per healthy row instead of two. | [indexLibrary.tsx:338](../../packages/admin/src/indexLibrary.tsx#L338) |
-| S-011 | M3 | Folder, readiness, file count, filter, "Load more", empty-state "Add a folder" | **Keep.** Put exact paths and revision in Details and mark a partial list beside the count. | The facts needed to pick an index stay on the row. | [indexLibrary.tsx:402](../../packages/admin/src/indexLibrary.tsx#L402) · [indexLibrary.tsx:2481](../../packages/admin/src/indexLibrary.tsx#L2481) |
+| S-009 | M3 | Project cards with "Open Workbench" and "Manage" | **Move.** To the project picker behind "Open Workbench" (S-002). Still open the Workbench on the chosen project or index. | The index list starts the page. 1.9.1 #6 links each index to its Workbench. | [app.tsx:448](../../../packages/admin/src/app.tsx#L448) · [BrowserProjects.tsx:57](../../../packages/admin/src/BrowserProjects.tsx#L57) |
+| S-010 | M3 | Index name and "Open details" | **Merge.** The name opens the details. "Check again" and "View rebuild options" stay separate because they resolve a problem. | One control per healthy row instead of two. | [indexLibrary.tsx:338](../../../packages/admin/src/indexLibrary.tsx#L338) |
+| S-011 | M3 | Folder, readiness, file count, filter, "Load more", empty-state "Add a folder" | **Keep.** Put exact paths and revision in Details and mark a partial list beside the count. | The facts needed to pick an index stay on the row. | [indexLibrary.tsx:402](../../../packages/admin/src/indexLibrary.tsx#L402) · [indexLibrary.tsx:2481](../../../packages/admin/src/indexLibrary.tsx#L2481) |
 
 **Proposed first view.** "Indexes and sources" and "Add a folder" → filter → name, folder, status, files.
 
@@ -149,10 +149,10 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-012 | M4 | "Folder to index", "Browse…", "Name", watch choice, "Review setup" | **Keep.** The review of real paths separates choosing a folder from starting work. | 1.9.1 #17 lists the missing inputs under a disabled "Review setup". | [indexLibrary.tsx:1105](../../packages/admin/src/indexLibrary.tsx#L1105) |
-| S-013 | M4 | "Index storage folder", its "Browse…", "Add another source folder" | **Move.** Behind "Advanced". The review still shows a non-default storage path. | A first-time user sees two fields; one more click for a multi-folder index. | [indexLibrary.tsx:1155](../../packages/admin/src/indexLibrary.tsx#L1155) |
-| S-014 | M4 | "Check local models" and "Read model catalog" | **Move.** To "Local scoring status". Show a model prerequisite here only if it blocks this folder. | Removes a model question from folder setup. | [indexLibrary.tsx:1176](../../packages/admin/src/indexLibrary.tsx#L1176) |
-| S-015 | M4 | "Check index library", "View index details", "Open Jobs and logs", "Check original request" | **Merge.** One "View indexing progress" and a return to the list. Show "Check original request" only when the outcome is uncertain. | One next step after adding a folder; recovery stays available when needed. | [indexLibrary.tsx:946](../../packages/admin/src/indexLibrary.tsx#L946) |
+| S-012 | M4 | "Folder to index", "Browse…", "Name", watch choice, "Review setup" | **Keep.** The review of real paths separates choosing a folder from starting work. | 1.9.1 #17 lists the missing inputs under a disabled "Review setup". | [indexLibrary.tsx:1105](../../../packages/admin/src/indexLibrary.tsx#L1105) |
+| S-013 | M4 | "Index storage folder", its "Browse…", "Add another source folder" | **Move.** Behind "Advanced". The review still shows a non-default storage path. | A first-time user sees two fields; one more click for a multi-folder index. | [indexLibrary.tsx:1155](../../../packages/admin/src/indexLibrary.tsx#L1155) |
+| S-014 | M4 | "Check local models" and "Read model catalog" | **Move.** To "Local scoring status". Show a model prerequisite here only if it blocks this folder. | Removes a model question from folder setup. | [indexLibrary.tsx:1176](../../../packages/admin/src/indexLibrary.tsx#L1176) |
+| S-015 | M4 | "Check index library", "View index details", "Open Jobs and logs", "Check original request" | **Merge.** One "View indexing progress" and a return to the list. Show "Check original request" only when the outcome is uncertain. | One next step after adding a folder; recovery stays available when needed. | [indexLibrary.tsx:946](../../../packages/admin/src/indexLibrary.tsx#L946) |
 
 **Proposed first view.** Choose folder → name and watch choice → "Advanced" → "Review setup".
 
@@ -166,9 +166,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-016 | M5 | Library list plus detail, each with its own reload | **Merge.** One index page with "Back to indexes" and one refresh. With S-022, S-026 and S-028 the six tabs become three: "Overview", "Sources", "Settings". | One page, three tabs. | [indexLibrary.tsx:2293](../../packages/admin/src/indexLibrary.tsx#L2293) · [indexLibrary.tsx:2297](../../packages/admin/src/indexLibrary.tsx#L2297) |
-| S-017 | M5 | "Make readable" | **Show only when relevant.** Only when membership or project access actually prevents searching. Keep its reviewed change and recoverable outcome. | Removes a step that looks required. Same as 1.9.1 #5. | [indexLibrary.tsx:1547](../../packages/admin/src/indexLibrary.tsx#L1547) |
-| S-018 | M5 | "Open Workbench", status, "Review rebuild" | **Keep.** Details holds revision, readiness reason and source evidence. | The way from an index to using it. 1.9.1 #6 fixes "Open Workbench" dropping the index. | [CatalogProjectSettings.tsx:239](../../packages/admin/src/CatalogProjectSettings.tsx#L239) |
+| S-016 | M5 | Library list plus detail, each with its own reload | **Merge.** One index page with "Back to indexes" and one refresh. With S-022, S-026 and S-028 the six tabs become three: "Overview", "Sources", "Settings". | One page, three tabs. | [indexLibrary.tsx:2293](../../../packages/admin/src/indexLibrary.tsx#L2293) · [indexLibrary.tsx:2297](../../../packages/admin/src/indexLibrary.tsx#L2297) |
+| S-017 | M5 | "Make readable" | **Show only when relevant.** Only when membership or project access actually prevents searching. Keep its reviewed change and recoverable outcome. | Removes a step that looks required. Same as 1.9.1 #5. | [indexLibrary.tsx:1547](../../../packages/admin/src/indexLibrary.tsx#L1547) |
+| S-018 | M5 | "Open Workbench", status, "Review rebuild" | **Keep.** Details holds revision, readiness reason and source evidence. | The way from an index to using it. 1.9.1 #6 fixes "Open Workbench" dropping the index. | [CatalogProjectSettings.tsx:239](../../../packages/admin/src/CatalogProjectSettings.tsx#L239) |
 
 **Proposed first view.** Index name and readiness → "Open Workbench" or the repair → sources and settings → Details.
 
@@ -182,9 +182,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-019 | M6 | Source list, full paths, scoped exclusions, before-and-after review | **Keep.** Removing a source changes future coverage, so the review stays. | The user sees exactly what the index covers. | [indexLibrary.tsx:2320](../../packages/admin/src/indexLibrary.tsx#L2320) · [indexLibrary.tsx:1956](../../packages/admin/src/indexLibrary.tsx#L1956) |
-| S-020 | M6 | Change form and pending-change recovery | **Show only when relevant.** Show the form after "Edit sources" and the recovery only while a change is pending. | The list comes first. 1.9.1 #17 adds a folder browser and "Load more sources" here. | [indexLibrary.tsx:1897](../../packages/admin/src/indexLibrary.tsx#L1897) · [indexLibrary.tsx:2188](../../packages/admin/src/indexLibrary.tsx#L2188) |
-| S-021 | M6 | Source policy and source list | **Merge.** One "Sources" section with exclusions as rows. A failed read says which read failed. | One list instead of two panels. | [indexLibrary.tsx:2384](../../packages/admin/src/indexLibrary.tsx#L2384) |
+| S-019 | M6 | Source list, full paths, scoped exclusions, before-and-after review | **Keep.** Removing a source changes future coverage, so the review stays. | The user sees exactly what the index covers. | [indexLibrary.tsx:2320](../../../packages/admin/src/indexLibrary.tsx#L2320) · [indexLibrary.tsx:1956](../../../packages/admin/src/indexLibrary.tsx#L1956) |
+| S-020 | M6 | Change form and pending-change recovery | **Show only when relevant.** Show the form after "Edit sources" and the recovery only while a change is pending. | The list comes first. 1.9.1 #17 adds a folder browser and "Load more sources" here. | [indexLibrary.tsx:1897](../../../packages/admin/src/indexLibrary.tsx#L1897) · [indexLibrary.tsx:2188](../../../packages/admin/src/indexLibrary.tsx#L2188) |
+| S-021 | M6 | Source policy and source list | **Merge.** One "Sources" section with exclusions as rows. A failed read says which read failed. | One list instead of two panels. | [indexLibrary.tsx:2384](../../../packages/admin/src/indexLibrary.tsx#L2384) |
 
 **Proposed first view.** "Sources" → included folders and exclusions → "Edit sources" → Details.
 
@@ -198,7 +198,7 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-022 | M7 | "Access" tab | **Merge.** A "Projects using this index" section on the index Overview. The full list, its continuation and any partial-read warning stay available. | One fewer tab, and no label that promises permission editing. | [indexLibrary.tsx:2331](../../packages/admin/src/indexLibrary.tsx#L2331) |
+| S-022 | M7 | "Access" tab | **Merge.** A "Projects using this index" section on the index Overview. The full list, its continuation and any partial-read warning stay available. | One fewer tab, and no label that promises permission editing. | [indexLibrary.tsx:2331](../../../packages/admin/src/indexLibrary.tsx#L2331) |
 
 **Proposed first view.** Index → "Projects using this index" → project names or "Add to project".
 
@@ -212,9 +212,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-023 | M8 | "Pause indexing…" / "Resume indexing…" and "Watch for source changes…" / "Stop watching for source changes…" | **Show only when relevant.** Show the one action of each pair that applies to the observed state. When the state is unknown, show "Check settings". | Two buttons instead of four, and no action that cannot apply. Same as 1.9.1 #17. | [CatalogProjectSettings.tsx:293](../../packages/admin/src/CatalogProjectSettings.tsx#L293) |
-| S-024 | M8 | "Setting to check" and raw setting reads | **Move.** To Details, with every setting, its provenance and failure and retry detail. | The page shows changes; the browser of raw values is one click away. | [CatalogProjectSettings.tsx:134](../../packages/admin/src/CatalogProjectSettings.tsx#L134) |
-| S-025 | M8 | Rename, semantic-indexing review, "Update the index…" | **Keep.** A setting change and a queued job finish differently, so each keeps its own review. | No loss. | [CatalogProjectSettings.tsx:307](../../packages/admin/src/CatalogProjectSettings.tsx#L307) |
+| S-023 | M8 | "Pause indexing…" / "Resume indexing…" and "Watch for source changes…" / "Stop watching for source changes…" | **Show only when relevant.** Show the one action of each pair that applies to the observed state. When the state is unknown, show "Check settings". | Two buttons instead of four, and no action that cannot apply. Same as 1.9.1 #17. | [CatalogProjectSettings.tsx:293](../../../packages/admin/src/CatalogProjectSettings.tsx#L293) |
+| S-024 | M8 | "Setting to check" and raw setting reads | **Move.** To Details, with every setting, its provenance and failure and retry detail. | The page shows changes; the browser of raw values is one click away. | [CatalogProjectSettings.tsx:134](../../../packages/admin/src/CatalogProjectSettings.tsx#L134) |
+| S-025 | M8 | Rename, semantic-indexing review, "Update the index…" | **Keep.** A setting change and a queued job finish differently, so each keeps its own review. | No loss. | [CatalogProjectSettings.tsx:307](../../../packages/admin/src/CatalogProjectSettings.tsx#L307) |
 
 **Proposed first view.** Index settings → monitoring, semantic indexing, name → "Review change".
 
@@ -228,8 +228,8 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-026 | M9 | "Progress" tab | **Merge.** A progress line in the index header that links to the job for history. | One fewer tab. 1.9.1 #18 fixes the vector-build wording; apply it to the surviving line. | [indexLibrary.tsx:2354](../../packages/admin/src/indexLibrary.tsx#L2354) |
-| S-027 | M9 | Counts with units, stage, freshness, error and retry | **Keep.** Details holds the full observation. | Progress stays honest when it is one line. | [progress.tsx:98](../../packages/admin/src/progress.tsx#L98) |
+| S-026 | M9 | "Progress" tab | **Merge.** A progress line in the index header that links to the job for history. | One fewer tab. 1.9.1 #18 fixes the vector-build wording; apply it to the surviving line. | [indexLibrary.tsx:2354](../../../packages/admin/src/indexLibrary.tsx#L2354) |
+| S-027 | M9 | Counts with units, stage, freshness, error and retry | **Keep.** Details holds the full observation. | Progress stays honest when it is one line. | [progress.tsx:98](../../../packages/admin/src/progress.tsx#L98) |
 
 **Proposed first view.** Index name → "Building vectors" with files done → job history.
 
@@ -243,7 +243,7 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-028 | M10 | "Review retirement" | **Move.** Under "Advanced" in the index Settings. Keep the separate review, the exact target and the outcome. | One fewer tab; one more step for a rare action. | [indexLibrary.tsx:2075](../../packages/admin/src/indexLibrary.tsx#L2075) · [indexLibrary.tsx:2396](../../packages/admin/src/indexLibrary.tsx#L2396) |
+| S-028 | M10 | "Review retirement" | **Move.** Under "Advanced" in the index Settings. Keep the separate review, the exact target and the outcome. | One fewer tab; one more step for a rare action. | [indexLibrary.tsx:2075](../../../packages/admin/src/indexLibrary.tsx#L2075) · [indexLibrary.tsx:2396](../../../packages/admin/src/indexLibrary.tsx#L2396) |
 
 **Proposed first view.** Index settings → "Advanced" → "Retire this index" → reviewed impact.
 
@@ -257,9 +257,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-029 | M11 | Index-set list and "Review new index set" | **Merge.** With the project picker, under one user-facing name. | One place to create or choose a project. 1.9.1 #5 owns the name (owner decision: "project" or "project space"). | [indexLibrary.tsx:1250](../../packages/admin/src/indexLibrary.tsx#L1250) · [indexLibrary.tsx:2527](../../packages/admin/src/indexLibrary.tsx#L2527) |
-| S-030 | M11 | "Review rename", "Review deletion" | **Move.** To the project's settings. Keep the targeted review and original-request recovery. | Membership is the page's main task; rare changes are one click away. | [indexLibrary.tsx:1471](../../packages/admin/src/indexLibrary.tsx#L1471) |
-| S-031 | M11 | "Remove from this set", "Index to add", "Read its sources", "Review adding this index" | **Keep.** Membership decides what a project can read. | No loss. | [indexLibrary.tsx:1413](../../packages/admin/src/indexLibrary.tsx#L1413) |
+| S-029 | M11 | Index-set list and "Review new index set" | **Merge.** With the project picker, under one user-facing name. | One place to create or choose a project. 1.9.1 #5 owns the name (owner decision: "project" or "project space"). | [indexLibrary.tsx:1250](../../../packages/admin/src/indexLibrary.tsx#L1250) · [indexLibrary.tsx:2527](../../../packages/admin/src/indexLibrary.tsx#L2527) |
+| S-030 | M11 | "Review rename", "Review deletion" | **Move.** To the project's settings. Keep the targeted review and original-request recovery. | Membership is the page's main task; rare changes are one click away. | [indexLibrary.tsx:1471](../../../packages/admin/src/indexLibrary.tsx#L1471) |
+| S-031 | M11 | "Remove from this set", "Index to add", "Read its sources", "Review adding this index" | **Keep.** Membership decides what a project can read. | No loss. | [indexLibrary.tsx:1413](../../../packages/admin/src/indexLibrary.tsx#L1413) |
 
 **Proposed first view.** Projects → selected project → member indexes and "Add index" → project settings.
 
@@ -273,7 +273,7 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-032 | M12 | The whole picker, including "↑ Parent" | **Keep.** Warn at the list when it is partial. The first draft merged "↑ Parent" into the breadcrumb; that saves one button and removes a control every file dialog has. | No change, no loss. | [folderPicker.tsx:281](../../packages/admin/src/folderPicker.tsx#L281) · [folderPicker.tsx:321](../../packages/admin/src/folderPicker.tsx#L321) |
+| S-032 | M12 | The whole picker, including "↑ Parent" | **Keep.** Warn at the list when it is partial. The first draft merged "↑ Parent" into the breadcrumb; that saves one button and removes a control every file dialog has. | No change, no loss. | [folderPicker.tsx:281](../../../packages/admin/src/folderPicker.tsx#L281) · [folderPicker.tsx:321](../../../packages/admin/src/folderPicker.tsx#L321) |
 
 **Proposed first view.** Path and "Go" → folder list → selected path, "Cancel", "Use this folder".
 
@@ -287,9 +287,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-033 | M13 | "Pause or resume an index" panel | **Move.** To the index's Settings, where S-023 shows the action that applies. Keep the explicit target and confirmation. | The job list no longer shares the page with a control that changes indexing. | [activity.tsx:401](../../packages/admin/src/activity.tsx#L401) |
-| S-034 | M13 | Recent jobs, time, status, "View job logs", original-job recovery | **Keep.** Details holds the operation, progress, missing names and full result. | No loss. | [activity.tsx:479](../../packages/admin/src/activity.tsx#L479) · [activity.tsx:364](../../packages/admin/src/activity.tsx#L364) |
-| S-035 | M13 | The five tabs | **Keep.** The first draft folded "Events" and "Logs" under a new "Diagnostics" entry and "Usage" under "Reports". That adds two new names and a click to the two pages an operator opens when something is wrong. | Tabs cost one row. No loss. | [jobsAndLogs.tsx:7](../../packages/admin/src/jobsAndLogs.tsx#L7) |
+| S-033 | M13 | "Pause or resume an index" panel | **Move.** To the index's Settings, where S-023 shows the action that applies. Keep the explicit target and confirmation. | The job list no longer shares the page with a control that changes indexing. | [activity.tsx:401](../../../packages/admin/src/activity.tsx#L401) |
+| S-034 | M13 | Recent jobs, time, status, "View job logs", original-job recovery | **Keep.** Details holds the operation, progress, missing names and full result. | No loss. | [activity.tsx:479](../../../packages/admin/src/activity.tsx#L479) · [activity.tsx:364](../../../packages/admin/src/activity.tsx#L364) |
+| S-035 | M13 | The five tabs | **Keep.** The first draft folded "Events" and "Logs" under a new "Diagnostics" entry and "Usage" under "Reports". That adds two new names and a click to the two pages an operator opens when something is wrong. | Tabs cost one row. No loss. | [jobsAndLogs.tsx:7](../../../packages/admin/src/jobsAndLogs.tsx#L7) |
 
 **Proposed first view.** Jobs → active and recent jobs → selected job's progress, errors and logs.
 
@@ -303,7 +303,7 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-036 | M14 | "Events" tab, filter, "Load more", "View job" | **Keep.** As a tab (S-035). Keep rotation and omission visible beside the range; exact event data in Details. | No loss. | [activity.tsx:314](../../packages/admin/src/activity.tsx#L314) · [activity.tsx:522](../../packages/admin/src/activity.tsx#L522) |
+| S-036 | M14 | "Events" tab, filter, "Load more", "View job" | **Keep.** As a tab (S-035). Keep rotation and omission visible beside the range; exact event data in Details. | No loss. | [activity.tsx:314](../../../packages/admin/src/activity.tsx#L314) · [activity.tsx:522](../../../packages/admin/src/activity.tsx#L522) |
 
 **Proposed first view.** Events → index and filter → newest events with their range.
 
@@ -317,7 +317,7 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-037 | M15 | "Requests" tab | **Keep.** As a tab, with the number of unfinished requests in its label. The first draft showed it only from an unresolved operation; a user must be able to check for one before repeating a change. | The check stays one click away; the count says when it matters. | [activity.tsx:382](../../packages/admin/src/activity.tsx#L382) · [activity.tsx:562](../../packages/admin/src/activity.tsx#L562) |
+| S-037 | M15 | "Requests" tab | **Keep.** As a tab, with the number of unfinished requests in its label. The first draft showed it only from an unresolved operation; a user must be able to check for one before repeating a change. | The check stays one click away; the count says when it matters. | [activity.tsx:382](../../../packages/admin/src/activity.tsx#L382) · [activity.tsx:562](../../../packages/admin/src/activity.tsx#L562) |
 
 **Proposed first view.** Unfinished requests → original operation and current outcome → "Check again".
 
@@ -331,8 +331,8 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-038 | M16 | Folder and job filters, counts, timestamps, failure text | **Keep.** Keep truncation visible and the raw result in Details. | No loss. 1.9.1 #17 adds "Load older entries". | [logs.tsx:94](../../packages/admin/src/logs.tsx#L94) |
-| S-039 | M16 | Service Logs page and project Logs page | **Merge.** One Logs destination that carries the selected folder. | The folder survives navigation. This needs 1.9.1 #17's decision 5: letting a service session read one folder's logs changes admin authorization. Without it, use #17's "Open logs in [project]" link. | [logs.tsx:113](../../packages/admin/src/logs.tsx#L113) · [BrowserProjectPage.tsx:228](../../packages/admin/src/BrowserProjectPage.tsx#L228) |
+| S-038 | M16 | Folder and job filters, counts, timestamps, failure text | **Keep.** Keep truncation visible and the raw result in Details. | No loss. 1.9.1 #17 adds "Load older entries". | [logs.tsx:94](../../../packages/admin/src/logs.tsx#L94) |
+| S-039 | M16 | Service Logs page and project Logs page | **Merge.** One Logs destination that carries the selected folder. | The folder survives navigation. This needs 1.9.1 #17's decision 5: letting a service session read one folder's logs changes admin authorization. Without it, use #17's "Open logs in [project]" link. | [logs.tsx:113](../../../packages/admin/src/logs.tsx#L113) · [BrowserProjectPage.tsx:228](../../../packages/admin/src/BrowserProjectPage.tsx#L228) |
 
 **Proposed first view.** Logs for a folder or the service → job filter → recent entries and their range.
 
@@ -346,9 +346,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-040 | M17 | "Index settings" menu and "Read settings" | **Move.** To the index's Settings. "Usage" itself stays a tab (S-035). | The usage page holds only usage. | [usage.tsx:831](../../packages/admin/src/usage.tsx#L831) |
-| S-041 | M17 | Measurements, estimates and recording policy, labelled separately | **Keep.** Report time, coverage and full reads stay in Details. | An estimate is never read as a measurement. | [usage.tsx:664](../../packages/admin/src/usage.tsx#L664) · [usage.tsx:809](../../packages/admin/src/usage.tsx#L809) |
-| S-042 | M17 | "Prepare export" with copy and download | **Merge.** Into the common "Export…" (S-142), keeping the report's own formats. | One export pattern. Which formats Usage offers is unconfirmed. | [usage.tsx:781](../../packages/admin/src/usage.tsx#L781) |
+| S-040 | M17 | "Index settings" menu and "Read settings" | **Move.** To the index's Settings. "Usage" itself stays a tab (S-035). | The usage page holds only usage. | [usage.tsx:831](../../../packages/admin/src/usage.tsx#L831) |
+| S-041 | M17 | Measurements, estimates and recording policy, labelled separately | **Keep.** Report time, coverage and full reads stay in Details. | An estimate is never read as a measurement. | [usage.tsx:664](../../../packages/admin/src/usage.tsx#L664) · [usage.tsx:809](../../../packages/admin/src/usage.tsx#L809) |
+| S-042 | M17 | "Prepare export" with copy and download | **Merge.** Into the common "Export…" (S-142), keeping the report's own formats. | One export pattern. Which formats Usage offers is unconfirmed. | [usage.tsx:781](../../../packages/admin/src/usage.tsx#L781) |
 
 **Proposed first view.** Usage → index, date range, "Show usage" → measured activity → Details and "Export…".
 
@@ -362,9 +362,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-043 | M18 | "Review restart", "Review stop" and other recovery actions | **Show only when relevant.** Show the action that fits the health state beside it. Keep the typed confirmation, and distinguish an accepted stop from an observed restart. | One applicable action. 1.9.1 #17 renames "Review restart" to "Stop the service…" until a real restart exists. | [service.tsx:424](../../packages/admin/src/service.tsx#L424) · [service.tsx:436](../../packages/admin/src/service.tsx#L436) |
-| S-044 | M18 | "Resources" panel and "Refresh resources" | **Move.** Into a collapsed section below the status. "Start AIRK when I sign in" is already collapsed and stays. | Health is the first thing on the page. | [service.tsx:467](../../packages/admin/src/service.tsx#L467) |
-| S-045 | M18 | "Review recovery options" and the "Verification" tab | **Merge.** Keep the tab. Show the button only when a health check fails. | One permanent route instead of two with different names. | [service.tsx:438](../../packages/admin/src/service.tsx#L438) |
+| S-043 | M18 | "Review restart", "Review stop" and other recovery actions | **Show only when relevant.** Show the action that fits the health state beside it. Keep the typed confirmation, and distinguish an accepted stop from an observed restart. | One applicable action. 1.9.1 #17 renames "Review restart" to "Stop the service…" until a real restart exists. | [service.tsx:424](../../../packages/admin/src/service.tsx#L424) · [service.tsx:436](../../../packages/admin/src/service.tsx#L436) |
+| S-044 | M18 | "Resources" panel and "Refresh resources" | **Move.** Into a collapsed section below the status. "Start AIRK when I sign in" is already collapsed and stays. | Health is the first thing on the page. | [service.tsx:467](../../../packages/admin/src/service.tsx#L467) |
+| S-045 | M18 | "Review recovery options" and the "Verification" tab | **Merge.** Keep the tab. Show the button only when a health check fails. | One permanent route instead of two with different names. | [service.tsx:438](../../../packages/admin/src/service.tsx#L438) |
 
 **Proposed first view.** Service status and last check → the applicable recovery action → resources (collapsed).
 
@@ -378,7 +378,7 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-046 | M19 | The two "Review purge plan" buttons, file table, typed confirmation | **Keep.** Keep two separate plans and name the buttons for their target: "Review cache cleanup", "Review closed-log cleanup". The first draft merged them into one "Choose cleanup target" control, which adds a mode to a destructive action to save one button. | The target is named on the button the user presses. 1.9.1 #17 calls this two-step purge a good pattern. | [service.tsx:58](../../packages/admin/src/service.tsx#L58) · [service.tsx:130](../../packages/admin/src/service.tsx#L130) |
+| S-046 | M19 | The two "Review purge plan" buttons, file table, typed confirmation | **Keep.** Keep two separate plans and name the buttons for their target: "Review cache cleanup", "Review closed-log cleanup". The first draft merged them into one "Choose cleanup target" control, which adds a mode to a destructive action to save one button. | The target is named on the button the user presses. 1.9.1 #17 calls this two-step purge a good pattern. | [service.tsx:58](../../../packages/admin/src/service.tsx#L58) · [service.tsx:130](../../../packages/admin/src/service.tsx#L130) |
 
 **Proposed first view.** Storage used → cache, closed logs → named review → exact files and confirmation.
 
@@ -392,8 +392,8 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-047 | M20 | "Check plan" and "View planned checks" | **Merge.** One plan view. Each read reports its own failure. | One click to understand a plan. | [service.tsx:185](../../packages/admin/src/service.tsx#L185) |
-| S-048 | M20 | Plan review, target, impact, outcome, original request, continuation | **Keep.** Never present a planned check as executed. | 1.9.1 #17 adds "Run verification"; until then the page must say checks are only planned. | [verificationPlan.tsx:41](../../packages/admin/src/verificationPlan.tsx#L41) |
+| S-047 | M20 | "Check plan" and "View planned checks" | **Merge.** One plan view. Each read reports its own failure. | One click to understand a plan. | [service.tsx:185](../../../packages/admin/src/service.tsx#L185) |
+| S-048 | M20 | Plan review, target, impact, outcome, original request, continuation | **Keep.** Never present a planned check as executed. | 1.9.1 #17 adds "Run verification"; until then the page must say checks are only planned. | [verificationPlan.tsx:41](../../../packages/admin/src/verificationPlan.tsx#L41) |
 
 **Proposed first view.** Folder → "Review verification plan" → planned checks and impact → outcome.
 
@@ -407,9 +407,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-049 | M21 | One row per agent: installed, connected, signed in | **Keep.** Keep an honest "unknown" and one next action per row. | Answers "can I use this agent here?". 1.9.1 #8 lets the browser show connection and sign-in. | [agents.tsx:481](../../packages/admin/src/agents.tsx#L481) |
-| S-050 | M21 | "Check installed agents" and "Refresh" | **Merge.** One check with a time per read; a failed read stays visible. | One button instead of two. | [agents.tsx:152](../../packages/admin/src/agents.tsx#L152) · [agents.tsx:638](../../packages/admin/src/agents.tsx#L638) |
-| S-051 | M21 | "Manual setup" with four tabs | **Show only when relevant.** Offer manual setup for the selected agent, or when automatic connection is unavailable. Keep "Other MCP clients". | No tab row for agents the user did not pick. | [agents.tsx:579](../../packages/admin/src/agents.tsx#L579) · [agents.tsx:271](../../packages/admin/src/agents.tsx#L271) |
+| S-049 | M21 | One row per agent: installed, connected, signed in | **Keep.** Keep an honest "unknown" and one next action per row. | Answers "can I use this agent here?". 1.9.1 #8 lets the browser show connection and sign-in. | [agents.tsx:481](../../../packages/admin/src/agents.tsx#L481) |
+| S-050 | M21 | "Check installed agents" and "Refresh" | **Merge.** One check with a time per read; a failed read stays visible. | One button instead of two. | [agents.tsx:152](../../../packages/admin/src/agents.tsx#L152) · [agents.tsx:638](../../../packages/admin/src/agents.tsx#L638) |
+| S-051 | M21 | "Manual setup" with four tabs | **Show only when relevant.** Offer manual setup for the selected agent, or when automatic connection is unavailable. Keep "Other MCP clients". | No tab row for agents the user did not pick. | [agents.tsx:579](../../../packages/admin/src/agents.tsx#L579) · [agents.tsx:271](../../../packages/admin/src/agents.tsx#L271) |
 
 **Proposed first view.** Agent, installed, connected, signed in → next action → "Manual setup".
 
@@ -423,9 +423,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-052 | M22 | "Find a project helper" and the "Project space" menu | **Merge.** Into the one Project selector (S-139). Bind agent actions to the selected agent and folder. | One way to say which project. | [AgentProfiles.tsx:178](../../packages/admin/src/AgentProfiles.tsx#L178) |
-| S-053 | M22 | Release versions, file paths, skill maintenance, grouped policy values | **Move.** Behind "Advanced". Details keeps the requested and effective level, source, revision and failures. | The page shows the effective access first. | [settings.tsx:359](../../packages/admin/src/settings.tsx#L359) |
-| S-054 | M22 | Full access acknowledgement and revocation | **Keep.** Next to the effective permission, with the read-only fallback stated. | The risk decision stays explicit. 1.9.1 #17 decision 1 settles whether the browser may change these. | [AgentProfiles.tsx:126](../../packages/admin/src/AgentProfiles.tsx#L126) |
+| S-052 | M22 | "Find a project helper" and the "Project space" menu | **Merge.** Into the one Project selector (S-139). Bind agent actions to the selected agent and folder. | One way to say which project. | [AgentProfiles.tsx:178](../../../packages/admin/src/AgentProfiles.tsx#L178) |
+| S-053 | M22 | Release versions, file paths, skill maintenance, grouped policy values | **Move.** Behind "Advanced". Details keeps the requested and effective level, source, revision and failures. | The page shows the effective access first. | [settings.tsx:359](../../../packages/admin/src/settings.tsx#L359) |
+| S-054 | M22 | Full access acknowledgement and revocation | **Keep.** Next to the effective permission, with the read-only fallback stated. | The risk decision stays explicit. 1.9.1 #17 decision 1 settles whether the browser may change these. | [AgentProfiles.tsx:126](../../../packages/admin/src/AgentProfiles.tsx#L126) |
 
 **Proposed first view.** Project and agent → effective access and its source → "Change permission" → skills and policy.
 
@@ -439,8 +439,8 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-055 | M23 | "Workspace switching" page | **Move.** Under Management "Settings" (S-003) as "Folder defaults", saying that it changes future sessions. The current project is chosen with the Project selector. The first draft named two homes; this one matches 1.9.1 #17. | The name stops promising a switch. | [app.tsx:455](../../packages/admin/src/app.tsx#L455) · [workspaceDefaults.tsx:230](../../packages/admin/src/workspaceDefaults.tsx#L230) |
-| S-056 | M23 | "Review removal" | **Show only when relevant.** Only when a saved default is selected. | One fewer button on entry. | [workspaceDefaults.tsx:263](../../packages/admin/src/workspaceDefaults.tsx#L263) |
+| S-055 | M23 | "Workspace switching" page | **Move.** Under Management "Settings" (S-003) as "Folder defaults", saying that it changes future sessions. The current project is chosen with the Project selector. The first draft named two homes; this one matches 1.9.1 #17. | The name stops promising a switch. | [app.tsx:455](../../../packages/admin/src/app.tsx#L455) · [workspaceDefaults.tsx:230](../../../packages/admin/src/workspaceDefaults.tsx#L230) |
+| S-056 | M23 | "Review removal" | **Show only when relevant.** Only when a saved default is selected. | One fewer button on entry. | [workspaceDefaults.tsx:263](../../../packages/admin/src/workspaceDefaults.tsx#L263) |
 
 **Proposed first view.** "Folder defaults" → choose folder → selected indexes → "Review folder default".
 
@@ -454,8 +454,8 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-057 | M24 | Per-project "View records" links | **Merge.** Into the Workbench "Records" destination. The policy stays here. | A settings page without a second project picker. | [app.tsx:468](../../packages/admin/src/app.tsx#L468) |
-| S-058 | M24 | "Capture" and "Retention" menus, "Review changes" | **Show only when relevant.** Editable controls only where the host can save. Elsewhere show the values as text and name the host that can change them. | No control that cannot be operated. 1.9.1 #17 decision 1 settles whether the browser may edit. | [recordSettings.tsx:146](../../packages/admin/src/recordSettings.tsx#L146) · [recordSettings.tsx:310](../../packages/admin/src/recordSettings.tsx#L310) |
+| S-057 | M24 | Per-project "View records" links | **Merge.** Into the Workbench "Records" destination. The policy stays here. | A settings page without a second project picker. | [app.tsx:468](../../../packages/admin/src/app.tsx#L468) |
+| S-058 | M24 | "Capture" and "Retention" menus, "Review changes" | **Show only when relevant.** Editable controls only where the host can save. Elsewhere show the values as text and name the host that can change them. | No control that cannot be operated. 1.9.1 #17 decision 1 settles whether the browser may edit. | [recordSettings.tsx:146](../../../packages/admin/src/recordSettings.tsx#L146) · [recordSettings.tsx:310](../../../packages/admin/src/recordSettings.tsx#L310) |
 
 **Proposed first view.** Record policy → class, capture, retention → "Review changes" or the host that can.
 
@@ -469,8 +469,8 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-059 | M25 | "Local scoring status" page and per-project "Scoring options" links | **Move.** Under Management "Settings" (S-003). In Search, say that scoring changed the order only when it did. Full status, error and fallback stay in Details. | One home for the scorer. 1.9.1 #6 removes the loop between this page and the Workbench. | [app.tsx:469](../../packages/admin/src/app.tsx#L469) · [localScoring.tsx:80](../../packages/admin/src/localScoring.tsx#L80) |
-| S-060 | M25 | The two disabled checkboxes | **Show only when relevant.** A working switch where the host can change it; elsewhere "On" or "Off" as text and one hand-off line. | Same as 1.9.1 #17. | [localScoring.tsx:14](../../packages/admin/src/localScoring.tsx#L14) · [localScoring.tsx:116](../../packages/admin/src/localScoring.tsx#L116) |
+| S-059 | M25 | "Local scoring status" page and per-project "Scoring options" links | **Move.** Under Management "Settings" (S-003). In Search, say that scoring changed the order only when it did. Full status, error and fallback stay in Details. | One home for the scorer. 1.9.1 #6 removes the loop between this page and the Workbench. | [app.tsx:469](../../../packages/admin/src/app.tsx#L469) · [localScoring.tsx:80](../../../packages/admin/src/localScoring.tsx#L80) |
+| S-060 | M25 | The two disabled checkboxes | **Show only when relevant.** A working switch where the host can change it; elsewhere "On" or "Off" as text and one hand-off line. | Same as 1.9.1 #17. | [localScoring.tsx:14](../../../packages/admin/src/localScoring.tsx#L14) · [localScoring.tsx:116](../../../packages/admin/src/localScoring.tsx#L116) |
 
 **Proposed first view.** Local scoring availability → passage ranking state, context selection state.
 
@@ -484,9 +484,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-061 | M26 | Help rail: "Help home", "Getting started", "Search guides", three topic buttons | **Remove.** The body already has each of them. Keep the rail's "Workbench" and "Management" links in the header: they are the way back. | Six duplicate buttons go. 1.9.1 #17's fix to the "Getting started" highlight is then unnecessary. | [serviceHelp.tsx:260](../../packages/admin/src/serviceHelp.tsx#L260) · [serviceHelp.tsx:270](../../packages/admin/src/serviceHelp.tsx#L270) |
-| S-062 | M26 | Starting tasks, "Browse by topic", "Common problems", "All guides" | **Keep.** The first draft merged them into one list. "I have a problem" and "I want to learn" are different entries, and without the rail the page is a search box and three short lists. | No loss. | [serviceHelp.tsx:342](../../packages/admin/src/serviceHelp.tsx#L342) |
-| S-063 | M26 | Installed or release edition, version, "Read next section", retry, "Report a problem" | **Keep.** | Help stays usable offline and honest about a truncated guide. | [serviceHelp.tsx:309](../../packages/admin/src/serviceHelp.tsx#L309) · [serviceHelp.tsx:353](../../packages/admin/src/serviceHelp.tsx#L353) |
+| S-061 | M26 | Help rail: "Help home", "Getting started", "Search guides", three topic buttons | **Remove.** The body already has each of them. Keep the rail's "Workbench" and "Management" links in the header: they are the way back. | Six duplicate buttons go. 1.9.1 #17's fix to the "Getting started" highlight is then unnecessary. | [serviceHelp.tsx:260](../../../packages/admin/src/serviceHelp.tsx#L260) · [serviceHelp.tsx:270](../../../packages/admin/src/serviceHelp.tsx#L270) |
+| S-062 | M26 | Starting tasks, "Browse by topic", "Common problems", "All guides" | **Keep.** The first draft merged them into one list. "I have a problem" and "I want to learn" are different entries, and without the rail the page is a search box and three short lists. | No loss. | [serviceHelp.tsx:342](../../../packages/admin/src/serviceHelp.tsx#L342) |
+| S-063 | M26 | Installed or release edition, version, "Read next section", retry, "Report a problem" | **Keep.** | Help stays usable offline and honest about a truncated guide. | [serviceHelp.tsx:309](../../../packages/admin/src/serviceHelp.tsx#L309) · [serviceHelp.tsx:353](../../../packages/admin/src/serviceHelp.tsx#L353) |
 
 **Proposed first view.** Search Help → three starting tasks → topics and common problems.
 
@@ -500,9 +500,9 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-064 | M27 | Picker links and project switching | **Merge.** Into the one Project selector (S-139). Keep the intended destination when a choice is needed. | One control names and changes the project. | [BrowserProjects.tsx:57](../../packages/admin/src/BrowserProjects.tsx#L57) |
-| S-065 | M27 | "Service", "Agents", "Jobs and logs", "Policy settings", "Local model" in the project rail | **Move.** To Management, linked once. Link to the scoped page itself, not to a forwarding page. | The project rail matches the Workbench rail (S-067). 1.9.1 #16 builds every rail from one list and #17 gives project pages real content. | [browserProjectNavigation.ts:6](../../packages/admin/src/browserProjectNavigation.ts#L6) · [BrowserProjectPage.tsx:190](../../packages/admin/src/BrowserProjectPage.tsx#L190) |
-| S-066 | M27 | Coverage, missing or moved roots, partial membership, exact paths, "Refresh project" | **Keep.** Show an incomplete scope beside the project name; the rest in Details. | The user knows what a search can reach. | [BrowserProjectPage.tsx:139](../../packages/admin/src/BrowserProjectPage.tsx#L139) |
+| S-064 | M27 | Picker links and project switching | **Merge.** Into the one Project selector (S-139). Keep the intended destination when a choice is needed. | One control names and changes the project. | [BrowserProjects.tsx:57](../../../packages/admin/src/BrowserProjects.tsx#L57) |
+| S-065 | M27 | "Service", "Agents", "Jobs and logs", "Policy settings", "Local model" in the project rail | **Move.** To Management, linked once. Link to the scoped page itself, not to a forwarding page. | The project rail matches the Workbench rail (S-067). 1.9.1 #16 builds every rail from one list and #17 gives project pages real content. | [browserProjectNavigation.ts:6](../../../packages/admin/src/browserProjectNavigation.ts#L6) · [BrowserProjectPage.tsx:190](../../../packages/admin/src/BrowserProjectPage.tsx#L190) |
+| S-066 | M27 | Coverage, missing or moved roots, partial membership, exact paths, "Refresh project" | **Keep.** Show an incomplete scope beside the project name; the rest in Details. | The user knows what a search can reach. | [BrowserProjectPage.tsx:139](../../../packages/admin/src/BrowserProjectPage.tsx#L139) |
 
 **Proposed first view.** Project selector → covered folders, marked partial if so → "Open Workbench" and membership.
 
@@ -536,10 +536,10 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-067 | W1 | The 19-entry rail | **Merge.** Seven entries: "Search", "Evidence", "Context", "Activity", "Records", then "Management" and "Help". Old addresses and bookmarks map to the new home. Opening Management must not discard the draft. | The rail names the five things a user does. The first draft proposed four working entries and left the Evidence desk's reads without a home. 1.9.1 #16 gives each existing destination its own address and stops six reloads; decide the rail first, or #16 builds addresses for entries this removes. | [shell.ts:4](../../packages/ui/src/workbench/shell.ts#L4) · [BrowserWorkbench.tsx:146](../../packages/admin/src/BrowserWorkbench.tsx#L146) |
-| S-068 | W1 | Always-open project tree; "Switch workspace"; "Active project" label | **Merge.** The Project selector (S-139) names and changes the project. The tree opens from "Browse files". | The rail is short enough to read; the tree is one click away. | [shell.ts:84](../../packages/ui/src/workbench/shell.ts#L84) · [BrowserWorkbench.tsx:400](../../packages/admin/src/BrowserWorkbench.tsx#L400) |
-| S-069 | W1 | Per-index "Manage" and "Jobs"; per-file "Open cited file", "Add to context", "Search" | **Move.** Index actions into one menu on the index; file actions appear on the selected file. Keep each node's status, and keep missing, partial and intended-versus-enforced access visible. | Fewer buttons per expanded node. 1.9.1 #13 makes the file actions honest and #16 carries the index into "Jobs and logs". | [projectTree.ts:26](../../packages/ui/src/workbench/projectTree.ts#L26) · [BrowserWorkbench.tsx:308](../../packages/admin/src/BrowserWorkbench.tsx#L308) |
-| S-070 | W1 | Conversation column | **Keep, collapsible.** Owner decision D-03 (13 December 2026): the conversation stays open by default beside Search, because sending cited evidence to an agent is half of AIRK's value. Add a collapse control that is remembered per user. When collapsed, a visible "Chat" control shows a pending draft or permission request, and opens automatically when a turn needs attention. Keep the draft. | Chat stays visible as a core task; users who want full-width search can collapse it. The first draft closed it by default; the owner rejected that. [BrowserWorkbench.tsx:404](../../packages/admin/src/BrowserWorkbench.tsx#L404) · [shell.ts:92](../../packages/ui/src/workbench/shell.ts#L92) |
+| S-067 | W1 | The 19-entry rail | **Merge.** Seven entries: "Search", "Evidence", "Context", "Activity", "Records", then "Management" and "Help". Old addresses and bookmarks map to the new home. Opening Management must not discard the draft. | The rail names the five things a user does. The first draft proposed four working entries and left the Evidence desk's reads without a home. 1.9.1 #16 gives each existing destination its own address and stops six reloads; decide the rail first, or #16 builds addresses for entries this removes. | [shell.ts:4](../../../packages/ui/src/workbench/shell.ts#L4) · [BrowserWorkbench.tsx:146](../../../packages/admin/src/BrowserWorkbench.tsx#L146) |
+| S-068 | W1 | Always-open project tree; "Switch workspace"; "Active project" label | **Merge.** The Project selector (S-139) names and changes the project. The tree opens from "Browse files". | The rail is short enough to read; the tree is one click away. | [shell.ts:84](../../../packages/ui/src/workbench/shell.ts#L84) · [BrowserWorkbench.tsx:400](../../../packages/admin/src/BrowserWorkbench.tsx#L400) |
+| S-069 | W1 | Per-index "Manage" and "Jobs"; per-file "Open cited file", "Add to context", "Search" | **Move.** Index actions into one menu on the index; file actions appear on the selected file. Keep each node's status, and keep missing, partial and intended-versus-enforced access visible. | Fewer buttons per expanded node. 1.9.1 #13 makes the file actions honest and #16 carries the index into "Jobs and logs". | [projectTree.ts:26](../../../packages/ui/src/workbench/projectTree.ts#L26) · [BrowserWorkbench.tsx:308](../../../packages/admin/src/BrowserWorkbench.tsx#L308) |
+| S-070 | W1 | Conversation column | **Keep, collapsible.** Owner decision D-03 (13 December 2026): the conversation stays open by default beside Search, because sending cited evidence to an agent is half of AIRK's value. Add a collapse control that is remembered per user. When collapsed, a visible "Chat" control shows a pending draft or permission request, and opens automatically when a turn needs attention. Keep the draft. | Chat stays visible as a core task; users who want full-width search can collapse it. The first draft closed it by default; the owner rejected that. [BrowserWorkbench.tsx:404](../../../packages/admin/src/BrowserWorkbench.tsx#L404) · [shell.ts:92](../../../packages/ui/src/workbench/shell.ts#L92) |
 
 **Proposed first view.** Project selector, "Search", "Evidence", "Context", "Activity", "Records" → query → results, "Browse files", "Chat".
 
@@ -553,11 +553,11 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-071 | W2 | "Global project search" (header) and "Search the index" (page) | **Merge.** One query field. Ctrl+K focuses it. It keeps the tree filter and the search type. | One place to type. 1.9.1 #13 keeps both fields and gives them one behaviour; this goes one step further. | [BrowserWorkbench.tsx:401](../../packages/admin/src/BrowserWorkbench.tsx#L401) · [WorkbenchSearchScreen.tsx:459](../../packages/admin/src/WorkbenchSearchScreen.tsx#L459) |
-| S-072 | W2 | Result title and "Inspect passage" | **Merge.** The title opens the passage in place, with its busy state and error on that row. "+ Add to context" stays on the row. Pin from the opened passage and from Context. | Two actions per result instead of three. 1.9.1 #10 shows the passage where it was clicked. #13 instead adds "Pin to brief" to every row. | [roleSurface.ts:64](../../packages/ui/src/workbench/roleSurface.ts#L64) · [roleSurface.ts:67](../../packages/ui/src/workbench/roleSurface.ts#L67) |
-| S-073 | W2 | Header-search card and "Search results and tools" | **Remove.** A header search shows the normal list, with a coverage summary above it when the result is partial. | One result list. Nothing is lost: the second copy is the same card. Same as 1.9.1 #13. | [WorkbenchSearchScreen.tsx:79](../../packages/admin/src/WorkbenchSearchScreen.tsx#L79) · [WorkbenchSearchScreen.tsx:535](../../packages/admin/src/WorkbenchSearchScreen.tsx#L535) |
-| S-074 | W2 | "Current source" card: "Inspect source →", "+ Add to context", "Pin to brief" | **Show only when relevant.** Show the card after a source is selected. | Three disabled buttons leave the first view. | [WorkbenchSearchScreen.tsx:526](../../packages/admin/src/WorkbenchSearchScreen.tsx#L526) |
-| S-075 | W2 | Search status, coverage lines, notices, scoring notes | **Keep.** One status line that states partial, stale or omitted results. A failed search and a missing index stay visible with their fix. Per-folder lines, locator and revision, readiness, scores and the raw result go in Details (S-143). | Results start near the top and nothing is deleted. Same as 1.9.1 #14, which calls the section "Search details". | [WorkbenchSearchScreen.tsx:431](../../packages/admin/src/WorkbenchSearchScreen.tsx#L431) · [WorkbenchSearchScreen.tsx:481](../../packages/admin/src/WorkbenchSearchScreen.tsx#L481) |
+| S-071 | W2 | "Global project search" (header) and "Search the index" (page) | **Merge.** One query field. Ctrl+K focuses it. It keeps the tree filter and the search type. | One place to type. 1.9.1 #13 keeps both fields and gives them one behaviour; this goes one step further. | [BrowserWorkbench.tsx:401](../../../packages/admin/src/BrowserWorkbench.tsx#L401) · [WorkbenchSearchScreen.tsx:459](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L459) |
+| S-072 | W2 | Result title and "Inspect passage" | **Merge.** The title opens the passage in place, with its busy state and error on that row. "+ Add to context" stays on the row. Pin from the opened passage and from Context. | Two actions per result instead of three. 1.9.1 #10 shows the passage where it was clicked. #13 instead adds "Pin to brief" to every row. | [roleSurface.ts:64](../../../packages/ui/src/workbench/roleSurface.ts#L64) · [roleSurface.ts:67](../../../packages/ui/src/workbench/roleSurface.ts#L67) |
+| S-073 | W2 | Header-search card and "Search results and tools" | **Remove.** A header search shows the normal list, with a coverage summary above it when the result is partial. | One result list. Nothing is lost: the second copy is the same card. Same as 1.9.1 #13. | [WorkbenchSearchScreen.tsx:79](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L79) · [WorkbenchSearchScreen.tsx:535](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L535) |
+| S-074 | W2 | "Current source" card: "Inspect source →", "+ Add to context", "Pin to brief" | **Show only when relevant.** Show the card after a source is selected. | Three disabled buttons leave the first view. | [WorkbenchSearchScreen.tsx:526](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L526) |
+| S-075 | W2 | Search status, coverage lines, notices, scoring notes | **Keep.** One status line that states partial, stale or omitted results. A failed search and a missing index stay visible with their fix. Per-folder lines, locator and revision, readiness, scores and the raw result go in Details (S-143). | Results start near the top and nothing is deleted. Same as 1.9.1 #14, which calls the section "Search details". | [WorkbenchSearchScreen.tsx:431](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L431) · [WorkbenchSearchScreen.tsx:481](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L481) |
 
 **Proposed first view.** Project and scope → query and "Search" → match count, marked partial if so → result with locator, open and add.
 
@@ -571,9 +571,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-076 | W3 | Six-button row: "Search", "Evidence", "Context", "Brief", "Run activity", "Records" | **Remove.** The rail reaches the same places. Bind the one Context list to the conversation's items (S-083). | A hidden second navigation goes, with a context list that disagrees with the real one. Same as 1.9.1 #16. | [WorkbenchSearchScreen.tsx:354](../../packages/admin/src/WorkbenchSearchScreen.tsx#L354) · [WorkbenchSearchScreen.tsx:477](../../packages/admin/src/WorkbenchSearchScreen.tsx#L477) |
-| S-077 | W3 | "Search type" and "Read scope" | **Keep.** Show both beside the query, not inside the closed disclosure. Keep the missing-index check and its per-folder fix in the options. | The user sees what will be searched. 1.9.1 #13 does the same for search type and makes Passages the default; #16 renames the folder chooser "Find unindexed folders". | [WorkbenchSearchScreen.tsx:419](../../packages/admin/src/WorkbenchSearchScreen.tsx#L419) · [WorkbenchSearchScreen.tsx:372](../../packages/admin/src/WorkbenchSearchScreen.tsx#L372) |
-| S-078 | W3 | "Role guide", "Workflow guide" rail entry, role-dependent launchers | **Move.** Role guidance becomes a Help topic. Reviews open from "New review" in Records and from the evidence they need (S-148, S-151, S-154). | Search has no role mode. The loss is one-click sample prompts. 1.9.1 #9 keeps role guides in the Workbench as neutral tips and keeps the launchers visible with disabled reasons; owner decision D-04. | [WorkbenchSearchScreen.tsx:361](../../packages/admin/src/WorkbenchSearchScreen.tsx#L361) · [BrowserWorkbench.tsx:359](../../packages/admin/src/BrowserWorkbench.tsx#L359) |
+| S-076 | W3 | Six-button row: "Search", "Evidence", "Context", "Brief", "Run activity", "Records" | **Remove.** The rail reaches the same places. Bind the one Context list to the conversation's items (S-083). | A hidden second navigation goes, with a context list that disagrees with the real one. Same as 1.9.1 #16. | [WorkbenchSearchScreen.tsx:354](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L354) · [WorkbenchSearchScreen.tsx:477](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L477) |
+| S-077 | W3 | "Search type" and "Read scope" | **Keep.** Show both beside the query, not inside the closed disclosure. Keep the missing-index check and its per-folder fix in the options. | The user sees what will be searched. 1.9.1 #13 does the same for search type and makes Passages the default; #16 renames the folder chooser "Find unindexed folders". | [WorkbenchSearchScreen.tsx:419](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L419) · [WorkbenchSearchScreen.tsx:372](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L372) |
+| S-078 | W3 | "Role guide", "Workflow guide" rail entry, role-dependent launchers | **Move.** Role guidance becomes a Help topic. Reviews open from "New review" in Records and from the evidence they need (S-148, S-151, S-154). | Search has no role mode. The loss is one-click sample prompts. 1.9.1 #9 keeps role guides in the Workbench as neutral tips and keeps the launchers visible with disabled reasons; owner decision D-04. | [WorkbenchSearchScreen.tsx:361](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L361) · [BrowserWorkbench.tsx:359](../../../packages/admin/src/BrowserWorkbench.tsx#L359) |
 
 **Proposed first view.** Query → type and scope → the missing-index fix when one applies.
 
@@ -587,10 +587,10 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-079 | W4 | "Find a symbol", "Find references", "Show file outline", "Read indexed lines", "Check original file", "Check citations" | **Keep.** The Evidence desk stays one rail destination. The first draft moved these reads into a per-result menu and gave the citation checker no home; that is new design, and 1.9.1 #12 is repairing this form. | Structured reads and the citation check stay reachable without a selected result. Contextual shortcuts can follow later. | [WorkbenchEvidenceScreen.tsx:138](../../packages/admin/src/WorkbenchEvidenceScreen.tsx#L138) · [evidenceReads.ts:27](../../packages/vscode/src/workbench/evidenceReads.ts#L27) |
-| S-080 | W4 | "Find passages" task | **Merge.** Into Search, which already searches passages and can be limited to a folder from the tree. | One passage search. 1.9.1 #12 fills "Passage to check" from desk results; with this merge it is filled from Search results only. | [WorkbenchSearchScreen.tsx:474](../../packages/admin/src/WorkbenchSearchScreen.tsx#L474) |
-| S-081 | W4 | Evidence task form and citation form shown together | **Show only when relevant.** One form at a time. Preselect the source when the desk is opened from a result. | The user fills in one task. | [evidenceDesk.ts:158](../../packages/vscode/src/editorWebview/evidenceDesk.ts#L158) |
-| S-082 | W4 | "Impact and agent facts" | **Move.** To "Review changes" under Activity (S-093). | The desk holds evidence reads only. 1.9.1 #16 keeps both panes alive across this toggle; that is unnecessary once the toggle is gone. | [WorkbenchSearchScreen.tsx:487](../../packages/admin/src/WorkbenchSearchScreen.tsx#L487) |
+| S-079 | W4 | "Find a symbol", "Find references", "Show file outline", "Read indexed lines", "Check original file", "Check citations" | **Keep.** The Evidence desk stays one rail destination. The first draft moved these reads into a per-result menu and gave the citation checker no home; that is new design, and 1.9.1 #12 is repairing this form. | Structured reads and the citation check stay reachable without a selected result. Contextual shortcuts can follow later. | [WorkbenchEvidenceScreen.tsx:138](../../../packages/admin/src/WorkbenchEvidenceScreen.tsx#L138) · [evidenceReads.ts:27](../../../packages/vscode/src/workbench/evidenceReads.ts#L27) |
+| S-080 | W4 | "Find passages" task | **Merge.** Into Search, which already searches passages and can be limited to a folder from the tree. | One passage search. 1.9.1 #12 fills "Passage to check" from desk results; with this merge it is filled from Search results only. | [WorkbenchSearchScreen.tsx:474](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L474) |
+| S-081 | W4 | Evidence task form and citation form shown together | **Show only when relevant.** One form at a time. Preselect the source when the desk is opened from a result. | The user fills in one task. | [evidenceDesk.ts:158](../../../packages/vscode/src/editorWebview/evidenceDesk.ts#L158) |
+| S-082 | W4 | "Impact and agent facts" | **Move.** To "Review changes" under Activity (S-093). | The desk holds evidence reads only. 1.9.1 #16 keeps both panes alive across this toggle; that is unnecessary once the toggle is gone. | [WorkbenchSearchScreen.tsx:487](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L487) |
 
 **Proposed first view.** Evidence task → its inputs → result with provenance → "Add to context".
 
@@ -604,8 +604,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-083 | W5 | "Briefs" page, "Selected context" list, Context tab | **Merge.** One Context list of the items that will be sent, with a "Pinned" filter. The buttons read "Pin" and "Unpin". Unpin and reopen work after a new search. | One list, one name. 1.9.1 #15 makes pinned items open after a new search and #16 binds the list to the conversation's items; both repairs land in this one list. | [WorkbenchSearchScreen.tsx:343](../../packages/admin/src/WorkbenchSearchScreen.tsx#L343) · [WorkbenchSearchScreen.tsx:509](../../packages/admin/src/WorkbenchSearchScreen.tsx#L509) |
-| S-084 | W5 | Saved "Briefs" record class | **Keep.** A pin on the current draft and a saved brief need different labels. | The record class exists in Record settings. Whether a graphical host can save a brief is unconfirmed; owner decision D-06. | [recordSettings.tsx:22](../../packages/admin/src/recordSettings.tsx#L22) |
+| S-083 | W5 | "Briefs" page, "Selected context" list, Context tab | **Merge.** One Context list of the items that will be sent, with a "Pinned" filter. The buttons read "Pin" and "Unpin". Unpin and reopen work after a new search. | One list, one name. 1.9.1 #15 makes pinned items open after a new search and #16 binds the list to the conversation's items; both repairs land in this one list. | [WorkbenchSearchScreen.tsx:343](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L343) · [WorkbenchSearchScreen.tsx:509](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L509) |
+| S-084 | W5 | Saved "Briefs" record class | **Keep.** A pin on the current draft and a saved brief need different labels. | The record class exists in Record settings. Whether a graphical host can save a brief is unconfirmed; owner decision D-06. | [recordSettings.tsx:22](../../../packages/admin/src/recordSettings.tsx#L22) |
 
 **Proposed first view.** Context → "All" or "Pinned" → source, locator, pin state → open.
 
@@ -619,9 +619,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-085 | W6 | "Conflicts" rail entry and its empty claim cards | **Show only when relevant.** A "Compare sources" action in Context, opened with the selected items. Role and statement stay editable. | No empty comparison page. Cost: comparison is found from evidence, not from the rail. | [BrowserWorkbench.tsx:365](../../packages/admin/src/BrowserWorkbench.tsx#L365) · [roleReview.ts:139](../../packages/ui/src/workbench/roleReview.ts#L139) |
-| S-086 | W6 | "Compare remedies →" | **Show only when relevant.** Show it when two claims have sources, under a neutral name such as 1.9.1 #9's "Compare two options and record a decision", and carry the claims into the decision draft as #15 proposes. The first draft removed it and proposed a new "Save comparison"; that removes the only route to a saved decision and needs a new record. | A comparison can end in a saved decision using the existing record. | [BrowserWorkbench.tsx:384](../../packages/admin/src/BrowserWorkbench.tsx#L384) |
-| S-087 | W6 | Claim statement, cited source and role, side by side | **Keep.** Exact revision and source state in Details. Either pass statements into the decision (S-086) or label them as scratch that is not saved. | The comparison stays readable, and the user knows what is kept. | [roleReview.ts:11](../../packages/ui/src/workbench/roleReview.ts#L11) · [BrowserWorkbench.tsx:379](../../packages/admin/src/BrowserWorkbench.tsx#L379) |
+| S-085 | W6 | "Conflicts" rail entry and its empty claim cards | **Show only when relevant.** A "Compare sources" action in Context, opened with the selected items. Role and statement stay editable. | No empty comparison page. Cost: comparison is found from evidence, not from the rail. | [BrowserWorkbench.tsx:365](../../../packages/admin/src/BrowserWorkbench.tsx#L365) · [roleReview.ts:139](../../../packages/ui/src/workbench/roleReview.ts#L139) |
+| S-086 | W6 | "Compare remedies →" | **Show only when relevant.** Show it when two claims have sources, under a neutral name such as 1.9.1 #9's "Compare two options and record a decision", and carry the claims into the decision draft as #15 proposes. The first draft removed it and proposed a new "Save comparison"; that removes the only route to a saved decision and needs a new record. | A comparison can end in a saved decision using the existing record. | [BrowserWorkbench.tsx:384](../../../packages/admin/src/BrowserWorkbench.tsx#L384) |
+| S-087 | W6 | Claim statement, cited source and role, side by side | **Keep.** Exact revision and source state in Details. Either pass statements into the decision (S-086) or label them as scratch that is not saved. | The comparison stays readable, and the user knows what is kept. | [roleReview.ts:11](../../../packages/ui/src/workbench/roleReview.ts#L11) · [BrowserWorkbench.tsx:379](../../../packages/admin/src/BrowserWorkbench.tsx#L379) |
 
 **Proposed first view.** "Compare sources" → two claims with locators → add a source, record a decision.
 
@@ -635,9 +635,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-088 | W7 | Sample queries "Manuscript DOCX", "settlement date", "Cut scene", "omit scenes marked Cut" | **Remove.** | An unrelated project no longer looks pre-filled. The loss is a demonstration query. Same as 1.9.1 #9. | [search.ts:6](../../packages/ui/src/workbench/search.ts#L6) |
-| S-089 | W7 | Saved-search and guide forms in Search options and on Records | **Merge.** Keep the Records copy only, as "Saved searches and guides". Name, scope and Save in one form; Run beside the selected item. | One place to manage them. 1.9.1 #13 adds the missing name field and renames the sections. | [WorkbenchSearchScreen.tsx:360](../../packages/admin/src/WorkbenchSearchScreen.tsx#L360) · [ProjectRecords.tsx:253](../../packages/admin/src/ProjectRecords.tsx#L253) |
-| S-090 | W7 | Plan budgets, step results, import review, omitted citations, continuation | **Keep.** Exact inputs and the complete export in Details. | A run stays reviewable. | [WorkbenchRecipes.tsx:275](../../packages/admin/src/WorkbenchRecipes.tsx#L275) |
+| S-088 | W7 | Sample queries "Manuscript DOCX", "settlement date", "Cut scene", "omit scenes marked Cut" | **Remove.** | An unrelated project no longer looks pre-filled. The loss is a demonstration query. Same as 1.9.1 #9. | [search.ts:6](../../../packages/ui/src/workbench/search.ts#L6) |
+| S-089 | W7 | Saved-search and guide forms in Search options and on Records | **Merge.** Keep the Records copy only, as "Saved searches and guides". Name, scope and Save in one form; Run beside the selected item. | One place to manage them. 1.9.1 #13 adds the missing name field and renames the sections. | [WorkbenchSearchScreen.tsx:360](../../../packages/admin/src/WorkbenchSearchScreen.tsx#L360) · [ProjectRecords.tsx:253](../../../packages/admin/src/ProjectRecords.tsx#L253) |
+| S-090 | W7 | Plan budgets, step results, import review, omitted citations, continuation | **Keep.** Exact inputs and the complete export in Details. | A run stays reviewable. | [WorkbenchRecipes.tsx:275](../../../packages/admin/src/WorkbenchRecipes.tsx#L275) |
 
 **Proposed first view.** Records → "Saved searches and guides" → select or create → review scope and run.
 
@@ -651,9 +651,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-091 | W8 | "Run activity", "Change reports", "Find recorded sessions" | **Merge.** One Activity view that lists recorded runs, with time, recording gaps and continuation. Records links to the same run. | One answer to "what happened?". 1.9.1 #9 recommends the same meaning for "Run activity". | [BrowserWorkbench.tsx:48](../../packages/admin/src/BrowserWorkbench.tsx#L48) · [ProjectRunActivity.tsx:104](../../packages/admin/src/ProjectRunActivity.tsx#L104) |
-| S-092 | W8 | "Change reports" | **Show only when relevant.** A filter over saved change reviews, plus a "Review changes" action. Never an empty decision form. | The name opens what it says. 1.9.1 #9 recommends the same; owner decision D-05. | [editorShell.tsx:322](../../packages/vscode/src/editorWebview/editorShell.tsx#L322) |
-| S-093 | W8 | The other six tasks in the "Task" menu | **Move.** To a "Review changes" view opened from Activity. The run list comes first. Label test candidates as candidates, not as tests that ran. | Activity opens on runs, not on a tool menu. Cost: one more click to impact tools. | [BrowserImpact.tsx:23](../../packages/admin/src/impact/BrowserImpact.tsx#L23) |
+| S-091 | W8 | "Run activity", "Change reports", "Find recorded sessions" | **Merge.** One Activity view that lists recorded runs, with time, recording gaps and continuation. Records links to the same run. | One answer to "what happened?". 1.9.1 #9 recommends the same meaning for "Run activity". | [BrowserWorkbench.tsx:48](../../../packages/admin/src/BrowserWorkbench.tsx#L48) · [ProjectRunActivity.tsx:104](../../../packages/admin/src/ProjectRunActivity.tsx#L104) |
+| S-092 | W8 | "Change reports" | **Show only when relevant.** A filter over saved change reviews, plus a "Review changes" action. Never an empty decision form. | The name opens what it says. 1.9.1 #9 recommends the same; owner decision D-05. | [editorShell.tsx:322](../../../packages/vscode/src/editorWebview/editorShell.tsx#L322) |
+| S-093 | W8 | The other six tasks in the "Task" menu | **Move.** To a "Review changes" view opened from Activity. The run list comes first. Label test candidates as candidates, not as tests that ran. | Activity opens on runs, not on a tool menu. Cost: one more click to impact tools. | [BrowserImpact.tsx:23](../../../packages/admin/src/impact/BrowserImpact.tsx#L23) |
 
 **Proposed first view.** Activity → recorded runs → one run's timeline with observed changes → "Review changes".
 
@@ -667,8 +667,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-094 | W9 | "Assignments" rail entry | **Remove.** Keep the old address as a link to Activity. | A misleading shortcut goes; nothing it reached is lost. 1.9.1 #9 and #16 both list it as a duplicate. | [browserProjectNavigation.ts:26](../../packages/admin/src/browserProjectNavigation.ts#L26) · [editorShell.tsx:74](../../packages/vscode/src/editorWebview/editorShell.tsx#L74) |
-| S-095 | W9 | "Saved activity sessions" list | **Keep.** Reach it from Activity. Agent connection settings stay in Management. | 1.9.1 #16 makes each session open its activity. | [AgentTrailSessions.tsx:94](../../packages/admin/src/AgentTrailSessions.tsx#L94) |
+| S-094 | W9 | "Assignments" rail entry | **Remove.** Keep the old address as a link to Activity. | A misleading shortcut goes; nothing it reached is lost. 1.9.1 #9 and #16 both list it as a duplicate. | [browserProjectNavigation.ts:26](../../../packages/admin/src/browserProjectNavigation.ts#L26) · [editorShell.tsx:74](../../../packages/vscode/src/editorWebview/editorShell.tsx#L74) |
+| S-095 | W9 | "Saved activity sessions" list | **Keep.** Reach it from Activity. Agent connection settings stay in Management. | 1.9.1 #16 makes each session open its activity. | [AgentTrailSessions.tsx:94](../../../packages/admin/src/AgentTrailSessions.tsx#L94) |
 
 **Proposed first view.** Activity → filter by folder or session → recorded events.
 
@@ -682,9 +682,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-096 | W10 | "Query records", "Local records", "Browse project records", "Recently opened" | **Merge.** One Records list with type and retention filters and a "Recent" filter. Label a page-only filter and browser-local history as what they are. | The page opens on records. 1.9.1 #16 removes the duplicate rail entry, makes bookmarks portable and labels a one-page export honestly. | [ProjectRecords.tsx:243](../../packages/admin/src/ProjectRecords.tsx#L243) · [ProjectRecords.tsx:173](../../packages/admin/src/ProjectRecords.tsx#L173) |
-| S-097 | W10 | Run lookup, decision form, record transfer | **Move.** Run lookup to Activity; the decision form to a "New decision" action (S-145); export to the selected record; import to one page-level "Import records…". Keep paging, omissions and exact exports. | Three forms leave the landing view. Cost: one click to each. | [ProjectRecords.tsx:245](../../packages/admin/src/ProjectRecords.tsx#L245) · [WorkbenchRecordTransfer.tsx:95](../../packages/admin/src/WorkbenchRecordTransfer.tsx#L95) |
-| S-098 | W10 | "Reopen a QA Decision →" | **Remove.** Once a saved case decision opens from its record row. Until then it is the only browser route to one. | No fixed launcher on a general list. 1.9.1 #9 adds "Find saved decisions" to case review, which this depends on, and would otherwise keep a renamed launcher. | [BrowserWorkbench.tsx:387](../../packages/admin/src/BrowserWorkbench.tsx#L387) |
+| S-096 | W10 | "Query records", "Local records", "Browse project records", "Recently opened" | **Merge.** One Records list with type and retention filters and a "Recent" filter. Label a page-only filter and browser-local history as what they are. | The page opens on records. 1.9.1 #16 removes the duplicate rail entry, makes bookmarks portable and labels a one-page export honestly. | [ProjectRecords.tsx:243](../../../packages/admin/src/ProjectRecords.tsx#L243) · [ProjectRecords.tsx:173](../../../packages/admin/src/ProjectRecords.tsx#L173) |
+| S-097 | W10 | Run lookup, decision form, record transfer | **Move.** Run lookup to Activity; the decision form to a "New decision" action (S-145); export to the selected record; import to one page-level "Import records…". Keep paging, omissions and exact exports. | Three forms leave the landing view. Cost: one click to each. | [ProjectRecords.tsx:245](../../../packages/admin/src/ProjectRecords.tsx#L245) · [WorkbenchRecordTransfer.tsx:95](../../../packages/admin/src/WorkbenchRecordTransfer.tsx#L95) |
+| S-098 | W10 | "Reopen a QA Decision →" | **Remove.** Once a saved case decision opens from its record row. Until then it is the only browser route to one. | No fixed launcher on a general list. 1.9.1 #9 adds "Find saved decisions" to case review, which this depends on, and would otherwise keep a renamed launcher. | [BrowserWorkbench.tsx:387](../../../packages/admin/src/BrowserWorkbench.tsx#L387) |
 
 **Proposed first view.** Records → title, type, filters → rows with source and date → open record.
 
@@ -698,10 +698,10 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-099 | W11 | "Propose Options" (both hosts) and "Use in draft" (VS Code) | **Remove.** | The send row holds "Preview outgoing turn" and "Send". The loss is a canned sentence the user can type. 1.9.1 #7 would instead repair "Propose Options" in both hosts and asks the owner about "Use in draft"; owner decision D-09. | [BrowserComposer.tsx:583](../../packages/admin/src/BrowserComposer.tsx#L583) |
-| S-100 | W11 | "Allow sub-agents" | **Show only when relevant.** Show the checkbox only on a host that can set it. Elsewhere show 1.9.1 #7's one line pointing to the terminal's `/subagents on`. The preview still states the admission. | No control that cannot be used. Same as 1.9.1 #7, whose decision 1 asks whether the graphical hosts should support it. | [BrowserComposer.tsx:574](../../packages/admin/src/BrowserComposer.tsx#L574) · [editorShell.tsx:500](../../packages/vscode/src/editorWebview/editorShell.tsx#L500) |
-| S-101 | W11 | Repeated agent, folder, permission and warning lines | **Merge.** One summary: agent, working folder, effective permission, and "This client can write elsewhere." once, when true. Never present an intended folder as an enforced boundary. | The user reads the destination once. The warning and the risk acknowledgement stay. | [roleSurface.ts:28](../../packages/ui/src/workbench/roleSurface.ts#L28) · [BrowserComposer.tsx:573](../../packages/admin/src/BrowserComposer.tsx#L573) |
-| S-102 | W11 | "Preview outgoing turn", then "Send" | **Keep.** Say why either is disabled. Before an agent is chosen, show how to set one up. | The reviewed send is the product's safeguard. 1.9.1 #7 adds the reasons and loads agents on open. | [BrowserComposer.tsx:584](../../packages/admin/src/BrowserComposer.tsx#L584) |
+| S-099 | W11 | "Propose Options" (both hosts) and "Use in draft" (VS Code) | **Remove.** | The send row holds "Preview outgoing turn" and "Send". The loss is a canned sentence the user can type. 1.9.1 #7 would instead repair "Propose Options" in both hosts and asks the owner about "Use in draft"; owner decision D-09. | [BrowserComposer.tsx:583](../../../packages/admin/src/BrowserComposer.tsx#L583) |
+| S-100 | W11 | "Allow sub-agents" | **Show only when relevant.** Show the checkbox only on a host that can set it. Elsewhere show 1.9.1 #7's one line pointing to the terminal's `/subagents on`. The preview still states the admission. | No control that cannot be used. Same as 1.9.1 #7, whose decision 1 asks whether the graphical hosts should support it. | [BrowserComposer.tsx:574](../../../packages/admin/src/BrowserComposer.tsx#L574) · [editorShell.tsx:500](../../../packages/vscode/src/editorWebview/editorShell.tsx#L500) |
+| S-101 | W11 | Repeated agent, folder, permission and warning lines | **Merge.** One summary: agent, working folder, effective permission, and "This client can write elsewhere." once, when true. Never present an intended folder as an enforced boundary. | The user reads the destination once. The warning and the risk acknowledgement stay. | [roleSurface.ts:28](../../../packages/ui/src/workbench/roleSurface.ts#L28) · [BrowserComposer.tsx:573](../../../packages/admin/src/BrowserComposer.tsx#L573) |
+| S-102 | W11 | "Preview outgoing turn", then "Send" | **Keep.** Say why either is disabled. Before an agent is chosen, show how to set one up. | The reviewed send is the product's safeguard. 1.9.1 #7 adds the reasons and loads agents on open. | [BrowserComposer.tsx:584](../../../packages/admin/src/BrowserComposer.tsx#L584) |
 
 **Proposed first view.** Agent, destination and actual edit boundary → message → context count → "Preview outgoing turn" → "Send".
 
@@ -715,9 +715,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-103 | W12 | "Edit" button, "Edit" link, "Edit context", "Send screen context" and "Include context" | **Merge.** The Context list is the editor, with one include switch for the turn. | One route to the items. 1.9.1 #7 renames the checkbox "Attach selected evidence (N items)". | [BrowserComposer.tsx:503](../../packages/admin/src/BrowserComposer.tsx#L503) · [ComposerContext.tsx:88](../../packages/admin/src/ComposerContext.tsx#L88) |
-| S-104 | W12 | Trim, edit, pin, remove, restore, original text, provenance, budget and omissions | **Keep.** Distinguish a screen capture from an indexed source. Raw origin and revision in Details. | The user controls exactly what is sent. 1.9.1 #15 fixes the item cap and adds Cancel to "Edit excerpt". | [ComposerContext.tsx:35](../../packages/admin/src/ComposerContext.tsx#L35) |
-| S-105 | W12 | "Curate messages" and restore actions | **Show only when relevant.** "Curate messages" when earlier messages exist; a restore action when something can be undone. | No control with nothing to act on. | [BrowserComposer.tsx:490](../../packages/admin/src/BrowserComposer.tsx#L490) · [BrowserComposer.tsx:590](../../packages/admin/src/BrowserComposer.tsx#L590) |
+| S-103 | W12 | "Edit" button, "Edit" link, "Edit context", "Send screen context" and "Include context" | **Merge.** The Context list is the editor, with one include switch for the turn. | One route to the items. 1.9.1 #7 renames the checkbox "Attach selected evidence (N items)". | [BrowserComposer.tsx:503](../../../packages/admin/src/BrowserComposer.tsx#L503) · [ComposerContext.tsx:88](../../../packages/admin/src/ComposerContext.tsx#L88) |
+| S-104 | W12 | Trim, edit, pin, remove, restore, original text, provenance, budget and omissions | **Keep.** Distinguish a screen capture from an indexed source. Raw origin and revision in Details. | The user controls exactly what is sent. 1.9.1 #15 fixes the item cap and adds Cancel to "Edit excerpt". | [ComposerContext.tsx:35](../../../packages/admin/src/ComposerContext.tsx#L35) |
+| S-105 | W12 | "Curate messages" and restore actions | **Show only when relevant.** "Curate messages" when earlier messages exist; a restore action when something can be undone. | No control with nothing to act on. | [BrowserComposer.tsx:490](../../../packages/admin/src/BrowserComposer.tsx#L490) · [BrowserComposer.tsx:590](../../../packages/admin/src/BrowserComposer.tsx#L590) |
 
 **Proposed first view.** Context with count and budget → cited excerpts with pin and remove → edit the selected excerpt.
 
@@ -731,8 +731,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-106 | W13 | "Tool activity" tab | **Show only when relevant.** Show it, with an event count, once a turn starts. Keep permission requests above every tab and "Stop" visible during a turn. | Two tabs until there is activity. | [BrowserComposer.tsx:510](../../packages/admin/src/BrowserComposer.tsx#L510) · [BrowserComposer.tsx:477](../../packages/admin/src/BrowserComposer.tsx#L477) |
-| S-107 | W13 | Timeline under "Conversation" and under "Tool activity" | **Merge.** One timeline. Conversation shows the latest state and links to it. Witness, gaps, revision, capture limits, error and retry stay in Details. | The same events are not listed twice. | [BrowserComposer.tsx:475](../../packages/admin/src/BrowserComposer.tsx#L475) · [TurnActivity.tsx:36](../../packages/admin/src/TurnActivity.tsx#L36) |
+| S-106 | W13 | "Tool activity" tab | **Show only when relevant.** Show it, with an event count, once a turn starts. Keep permission requests above every tab and "Stop" visible during a turn. | Two tabs until there is activity. | [BrowserComposer.tsx:510](../../../packages/admin/src/BrowserComposer.tsx#L510) · [BrowserComposer.tsx:477](../../../packages/admin/src/BrowserComposer.tsx#L477) |
+| S-107 | W13 | Timeline under "Conversation" and under "Tool activity" | **Merge.** One timeline. Conversation shows the latest state and links to it. Witness, gaps, revision, capture limits, error and retry stay in Details. | The same events are not listed twice. | [BrowserComposer.tsx:475](../../../packages/admin/src/BrowserComposer.tsx#L475) · [TurnActivity.tsx:36](../../../packages/admin/src/TurnActivity.tsx#L36) |
 
 **Proposed first view.** Current turn, running or needing permission → latest event → activity and "Stop".
 
@@ -746,8 +746,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-108 | W14 | "Outgoing preview" disclosure and "Inspect packet in workspace" | **Merge.** One review view with a clear return to the draft. | One preview to read. | [BrowserComposer.tsx:531](../../packages/admin/src/BrowserComposer.tsx#L531) · [BrowserWorkbench.tsx:330](../../packages/admin/src/BrowserWorkbench.tsx#L330) |
-| S-109 | W14 | Destination, billing or "unknown", message, working folder, effective permission, attachment, omitted and changed sources, "Send" | **Keep.** All visible at the moment of decision. Receipt and digest in Details; the complete export stays. | The send decision is informed. | [roleReview.ts:168](../../packages/ui/src/workbench/roleReview.ts#L168) · [BrowserWorkbench.tsx:338](../../packages/admin/src/BrowserWorkbench.tsx#L338) |
+| S-108 | W14 | "Outgoing preview" disclosure and "Inspect packet in workspace" | **Merge.** One review view with a clear return to the draft. | One preview to read. | [BrowserComposer.tsx:531](../../../packages/admin/src/BrowserComposer.tsx#L531) · [BrowserWorkbench.tsx:330](../../../packages/admin/src/BrowserWorkbench.tsx#L330) |
+| S-109 | W14 | Destination, billing or "unknown", message, working folder, effective permission, attachment, omitted and changed sources, "Send" | **Keep.** All visible at the moment of decision. Receipt and digest in Details; the complete export stays. | The send decision is informed. | [roleReview.ts:168](../../../packages/ui/src/workbench/roleReview.ts#L168) · [BrowserWorkbench.tsx:338](../../../packages/admin/src/BrowserWorkbench.tsx#L338) |
 
 **Proposed first view.** Review outgoing message → recipient and access → included and omitted evidence → edit or "Send".
 
@@ -761,8 +761,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-110 | W15 | VS Code "Feedback and issue reporting" under "Project actions" | **Move.** Make Help's "Report a problem" the one entry in both hosts, and link to it from failure messages. Keep the draft across the trip. | One place to report. 1.9.1 #17 fixes the browser's hand-off into the form. | [editorShell.tsx:335](../../packages/vscode/src/editorWebview/editorShell.tsx#L335) · [app.tsx:478](../../packages/admin/src/app.tsx#L478) |
-| S-111 | W15 | Opt-in diagnostics, exact public preview, redaction, separate confirmation, uncertain-post recovery, local copy | **Keep.** Removing a step here could publish text by accident. | No loss. | [BrowserFeedback.tsx:104](../../packages/admin/src/BrowserFeedback.tsx#L104) · [BrowserFeedback.tsx:128](../../packages/admin/src/BrowserFeedback.tsx#L128) |
+| S-110 | W15 | VS Code "Feedback and issue reporting" under "Project actions" | **Move.** Make Help's "Report a problem" the one entry in both hosts, and link to it from failure messages. Keep the draft across the trip. | One place to report. 1.9.1 #17 fixes the browser's hand-off into the form. | [editorShell.tsx:335](../../../packages/vscode/src/editorWebview/editorShell.tsx#L335) · [app.tsx:478](../../../packages/admin/src/app.tsx#L478) |
+| S-111 | W15 | Opt-in diagnostics, exact public preview, redaction, separate confirmation, uncertain-post recovery, local copy | **Keep.** Removing a step here could publish text by accident. | No loss. | [BrowserFeedback.tsx:104](../../../packages/admin/src/BrowserFeedback.tsx#L104) · [BrowserFeedback.tsx:128](../../../packages/admin/src/BrowserFeedback.tsx#L128) |
 
 **Proposed first view.** Help → "Report a problem" → preview the exact public text → confirm or copy the draft.
 
@@ -782,10 +782,10 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-112 | E1 | "Result order and pin controls" | **Remove.** First move pin to the opened passage (S-072) and the scored-or-ordinary order switch to the main list. Keep location, score, the complete result and its export. | Ten results stop producing thirty hidden buttons. Same as 1.9.1 #13. | [editorShell.tsx:424](../../packages/vscode/src/editorWebview/editorShell.tsx#L424) · [webview.ts:34](../../packages/vscode/src/workbench/webview.ts#L34) |
-| S-113 | E1 | Header search and "Search the index" | **Merge.** One query field (S-071). Keep "Search selection in Workbench", tree-scoped search, the error and the receipt. A header search shows the normal list. | One place to type and one list. 1.9.1 #13 fixes the replaced list and keeps both fields. | [editorShell.tsx:515](../../packages/vscode/src/editorWebview/editorShell.tsx#L515) · [editorShell.tsx:387](../../packages/vscode/src/editorWebview/editorShell.tsx#L387) |
-| S-114 | E1 | "Switch project" button and "Workspaces" rail entry | **Merge.** Into the Project selector (S-139). Keep the window-scope review when the scope changes. | One control for the project, named the same in both hosts. | [editorShell.tsx:514](../../packages/vscode/src/editorWebview/editorShell.tsx#L514) |
-| S-115 | E1 | "Project actions": "Help", "Feedback and issue reporting", "Refresh project tree", "Open Management Impact" | **Merge.** "Help" is already in the rail; feedback moves to Help (S-110); impact opens from Activity (S-093); the refresh sits on the tree. The disclosure then holds nothing. The first draft kept it. | One fewer disclosure, and each button is where a user would look for it. 1.9.1 #20 renames "Open Management Impact" to match its command. | [editorShell.tsx:335](../../packages/vscode/src/editorWebview/editorShell.tsx#L335) |
+| S-112 | E1 | "Result order and pin controls" | **Remove.** First move pin to the opened passage (S-072) and the scored-or-ordinary order switch to the main list. Keep location, score, the complete result and its export. | Ten results stop producing thirty hidden buttons. Same as 1.9.1 #13. | [editorShell.tsx:424](../../../packages/vscode/src/editorWebview/editorShell.tsx#L424) · [webview.ts:34](../../../packages/vscode/src/workbench/webview.ts#L34) |
+| S-113 | E1 | Header search and "Search the index" | **Merge.** One query field (S-071). Keep "Search selection in Workbench", tree-scoped search, the error and the receipt. A header search shows the normal list. | One place to type and one list. 1.9.1 #13 fixes the replaced list and keeps both fields. | [editorShell.tsx:515](../../../packages/vscode/src/editorWebview/editorShell.tsx#L515) · [editorShell.tsx:387](../../../packages/vscode/src/editorWebview/editorShell.tsx#L387) |
+| S-114 | E1 | "Switch project" button and "Workspaces" rail entry | **Merge.** Into the Project selector (S-139). Keep the window-scope review when the scope changes. | One control for the project, named the same in both hosts. | [editorShell.tsx:514](../../../packages/vscode/src/editorWebview/editorShell.tsx#L514) |
+| S-115 | E1 | "Project actions": "Help", "Feedback and issue reporting", "Refresh project tree", "Open Management Impact" | **Merge.** "Help" is already in the rail; feedback moves to Help (S-110); impact opens from Activity (S-093); the refresh sits on the tree. The disclosure then holds nothing. The first draft kept it. | One fewer disclosure, and each button is where a user would look for it. 1.9.1 #20 renames "Open Management Impact" to match its command. | [editorShell.tsx:335](../../../packages/vscode/src/editorWebview/editorShell.tsx#L335) |
 
 **Proposed first view.** Project selector → query, or the editor selection → results → passage with add and "Open file".
 
@@ -799,9 +799,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-116 | E2 | Project and agent chosen separately in search, review and send | **Merge.** Choose each once. Keep the folder, permission level, billing and Help-chat limits tied to the reviewed turn. | No second selection to keep in step. 1.9.1 #7 adds a "Working folder" menu to VS Code. | [editorShell.tsx:504](../../packages/vscode/src/editorWebview/editorShell.tsx#L504) · [editorShell.tsx:490](../../packages/vscode/src/editorWebview/editorShell.tsx#L490) |
-| S-117 | E2 | "Use [role] search" buttons, role launchers, rail aliases that open fixed forms | **Remove.** Rail entries open real runs and records (S-091, S-096); reviews open from "New review" and from their evidence (S-078). | The rail opens what it names, and no search runs by itself. 1.9.1 #9 fixes the aliases the same way but keeps renamed launchers visible with disabled reasons; owner decision D-04. | [editorShell.tsx:321](../../packages/vscode/src/editorWebview/editorShell.tsx#L321) · [editorShell.tsx:362](../../packages/vscode/src/editorWebview/editorShell.tsx#L362) · [editorShell.tsx:382](../../packages/vscode/src/editorWebview/editorShell.tsx#L382) |
-| S-118 | E2 | "More turn actions", history curation, custom instruction fields, permission choices | **Show only when relevant.** Show each when it can be used. "Stop" is always visible during a turn, outside "More turn actions". | Fewer idle controls; "Stop" is never hidden. 1.9.1 #7 also moves "Stop" out. | [webview.ts:25](../../packages/vscode/src/workbench/webview.ts#L25) · [editorShell.tsx:482](../../packages/vscode/src/editorWebview/editorShell.tsx#L482) |
+| S-116 | E2 | Project and agent chosen separately in search, review and send | **Merge.** Choose each once. Keep the folder, permission level, billing and Help-chat limits tied to the reviewed turn. | No second selection to keep in step. 1.9.1 #7 adds a "Working folder" menu to VS Code. | [editorShell.tsx:504](../../../packages/vscode/src/editorWebview/editorShell.tsx#L504) · [editorShell.tsx:490](../../../packages/vscode/src/editorWebview/editorShell.tsx#L490) |
+| S-117 | E2 | "Use [role] search" buttons, role launchers, rail aliases that open fixed forms | **Remove.** Rail entries open real runs and records (S-091, S-096); reviews open from "New review" and from their evidence (S-078). | The rail opens what it names, and no search runs by itself. 1.9.1 #9 fixes the aliases the same way but keeps renamed launchers visible with disabled reasons; owner decision D-04. | [editorShell.tsx:321](../../../packages/vscode/src/editorWebview/editorShell.tsx#L321) · [editorShell.tsx:362](../../../packages/vscode/src/editorWebview/editorShell.tsx#L362) · [editorShell.tsx:382](../../../packages/vscode/src/editorWebview/editorShell.tsx#L382) |
+| S-118 | E2 | "More turn actions", history curation, custom instruction fields, permission choices | **Show only when relevant.** Show each when it can be used. "Stop" is always visible during a turn, outside "More turn actions". | Fewer idle controls; "Stop" is never hidden. 1.9.1 #7 also moves "Stop" out. | [webview.ts:25](../../../packages/vscode/src/workbench/webview.ts#L25) · [editorShell.tsx:482](../../../packages/vscode/src/editorWebview/editorShell.tsx#L482) |
 
 **Proposed first view.** Search or Context → Chat → recipient and access → "Preview outgoing turn" → "Send".
 
@@ -815,9 +815,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-119 | E3 | "Back to Workbench" (rail) and "Return to Workbench" (focused index) | **Merge.** One "Back to Workbench" that keeps the focused index and the last selected job. | One way back. | [webview.ts:192](../../packages/vscode/src/management/webview.ts#L192) · [management.tsx:329](../../packages/vscode/src/editorWebview/management.tsx#L329) |
-| S-120 | E3 | Eight buttons under "Copy or save observations" | **Merge.** One "Export…" (S-142): format, all or selected, copy or save. Keep exact JSON and Markdown, per-observation times and the file name. | Eight verbs become one. Same as 1.9.1 #20, which names it "Export this page"; agree one label (D-12). | [webview.ts:77](../../packages/vscode/src/management/webview.ts#L77) |
-| S-121 | E3 | Focused index view with reviewed resume and update | **Keep.** Adopt 1.9.1 #20's Overview as the landing page and keep the commands that open individual pages. | A tree click still lands on the right index. | [webview.ts:174](../../packages/vscode/src/management/webview.ts#L174) · [contracts.ts:14](../../packages/vscode/src/management/contracts.ts#L14) |
+| S-119 | E3 | "Back to Workbench" (rail) and "Return to Workbench" (focused index) | **Merge.** One "Back to Workbench" that keeps the focused index and the last selected job. | One way back. | [webview.ts:192](../../../packages/vscode/src/management/webview.ts#L192) · [management.tsx:329](../../../packages/vscode/src/editorWebview/management.tsx#L329) |
+| S-120 | E3 | Eight buttons under "Copy or save observations" | **Merge.** One "Export…" (S-142): format, all or selected, copy or save. Keep exact JSON and Markdown, per-observation times and the file name. | Eight verbs become one. Same as 1.9.1 #20, which names it "Export this page"; agree one label (D-12). | [webview.ts:77](../../../packages/vscode/src/management/webview.ts#L77) |
+| S-121 | E3 | Focused index view with reviewed resume and update | **Keep.** Adopt 1.9.1 #20's Overview as the landing page and keep the commands that open individual pages. | A tree click still lands on the right index. | [webview.ts:174](../../../packages/vscode/src/management/webview.ts#L174) · [contracts.ts:14](../../../packages/vscode/src/management/contracts.ts#L14) |
 
 **Proposed first view.** Management → Overview, Indexes, Jobs, Agents, Service, Settings → "Back to Workbench".
 
@@ -831,9 +831,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-122 | E4 | "Check installed agents and sign-in", "Review connection", "Review repairs", "Review disconnection", "Refresh" | **Merge.** Per agent, offer the one action that applies and say why another is blocked. Disconnecting keeps its own confirmation. | The page answers "can I use this agent here?". 1.9.1 #20 adds the reasons and #8 fixes discovery. | [agents.tsx:479](../../packages/admin/src/agents.tsx#L479) |
-| S-123 | E4 | "Browse saved run activity" | **Move.** To Activity (S-091), with the saved-session removal review. | History is found with history. | [recordSettings.tsx:242](../../packages/admin/src/recordSettings.tsx#L242) |
-| S-124 | E4 | "Skills and permissions", "Activity recording", "Agent policy settings" | **Move.** To a settings page for the selected agent. The first draft sent recording to Record settings; hooks change one agent's configuration, so they stay with that agent, linked from Record settings. | The connection page is short; everything about one agent is in one place. 1.9.1 #20 instead keeps the sections here and adds a pointer line. | [management.tsx:224](../../packages/vscode/src/editorWebview/management.tsx#L224) · [settings.tsx:243](../../packages/admin/src/settings.tsx#L243) |
+| S-122 | E4 | "Check installed agents and sign-in", "Review connection", "Review repairs", "Review disconnection", "Refresh" | **Merge.** Per agent, offer the one action that applies and say why another is blocked. Disconnecting keeps its own confirmation. | The page answers "can I use this agent here?". 1.9.1 #20 adds the reasons and #8 fixes discovery. | [agents.tsx:479](../../../packages/admin/src/agents.tsx#L479) |
+| S-123 | E4 | "Browse saved run activity" | **Move.** To Activity (S-091), with the saved-session removal review. | History is found with history. | [recordSettings.tsx:242](../../../packages/admin/src/recordSettings.tsx#L242) |
+| S-124 | E4 | "Skills and permissions", "Activity recording", "Agent policy settings" | **Move.** To a settings page for the selected agent. The first draft sent recording to Record settings; hooks change one agent's configuration, so they stay with that agent, linked from Record settings. | The connection page is short; everything about one agent is in one place. 1.9.1 #20 instead keeps the sections here and adds a pointer line. | [management.tsx:224](../../../packages/vscode/src/editorWebview/management.tsx#L224) · [settings.tsx:243](../../../packages/admin/src/settings.tsx#L243) |
 
 **Proposed first view.** Agents → agent, connection, sign-in → "Connect" or "Repair" → agent settings.
 
@@ -847,9 +847,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-125 | E5 | "This window" and "Saved folder defaults" | **Keep.** Name both effects at review time: one applies now, the other changes future sessions. | The user knows which scope a change touches. | [workspaceDefaults.tsx:99](../../packages/admin/src/workspaceDefaults.tsx#L99) |
-| S-126 | E5 | "Browse saved run activity" and "Saved searches and workflow guides" inside Record settings | **Move.** To Activity and Records. Capture, retention and access reviews stay together. | A settings page holds settings. | [management.tsx:69](../../packages/vscode/src/editorWebview/management.tsx#L69) |
-| S-127 | E5 | Indicator checkbox plus "Review setting", twice | **Merge.** One row per setting: its state as text and one action, confirmed before it changes. | No checkbox that cannot be clicked. Same as 1.9.1 #17. | [localScoring.tsx:86](../../packages/admin/src/localScoring.tsx#L86) · [management.tsx:42](../../packages/vscode/src/editorWebview/management.tsx#L42) |
+| S-125 | E5 | "This window" and "Saved folder defaults" | **Keep.** Name both effects at review time: one applies now, the other changes future sessions. | The user knows which scope a change touches. | [workspaceDefaults.tsx:99](../../../packages/admin/src/workspaceDefaults.tsx#L99) |
+| S-126 | E5 | "Browse saved run activity" and "Saved searches and workflow guides" inside Record settings | **Move.** To Activity and Records. Capture, retention and access reviews stay together. | A settings page holds settings. | [management.tsx:69](../../../packages/vscode/src/editorWebview/management.tsx#L69) |
+| S-127 | E5 | Indicator checkbox plus "Review setting", twice | **Merge.** One row per setting: its state as text and one action, confirmed before it changes. | No checkbox that cannot be clicked. Same as 1.9.1 #17. | [localScoring.tsx:86](../../../packages/admin/src/localScoring.tsx#L86) · [management.tsx:42](../../../packages/vscode/src/editorWebview/management.tsx#L42) |
 
 **Proposed first view.** Choose scope → settings or status → review the exact change → changed, queued or unknown.
 
@@ -863,9 +863,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-128 | E6 | Help editor navigation | **Merge.** Apply the [M26](#m26) changes (S-061). Keep deep-linked articles and the offline guides. | One Help layout in both hosts. | [helpPanel.ts:54](../../packages/vscode/src/management/helpPanel.ts#L54) |
-| S-129 | E6 | Walkthrough steps and how they complete | **Keep.** Keep the steps; complete each on real state, not on a command. | A step is ticked when it is true. 1.9.1 #4 rewrites the walkthrough as five steps on context keys, adding "Trust this workspace"; adopt that. | [package.json:134](../../packages/vscode/package.json#L134) · [package.json:161](../../packages/vscode/package.json#L161) |
-| S-130 | E6 | When the walkthrough is offered | **Show only when relevant.** Prominent while setup is incomplete; reachable from Help afterwards. | Experienced users are not prompted again. | [package.json:136](../../packages/vscode/package.json#L136) |
+| S-128 | E6 | Help editor navigation | **Merge.** Apply the [M26](#m26) changes (S-061). Keep deep-linked articles and the offline guides. | One Help layout in both hosts. | [helpPanel.ts:54](../../../packages/vscode/src/management/helpPanel.ts#L54) |
+| S-129 | E6 | Walkthrough steps and how they complete | **Keep.** Keep the steps; complete each on real state, not on a command. | A step is ticked when it is true. 1.9.1 #4 rewrites the walkthrough as five steps on context keys, adding "Trust this workspace"; adopt that. | [package.json:134](../../../packages/vscode/package.json#L134) · [package.json:161](../../../packages/vscode/package.json#L161) |
+| S-130 | E6 | When the walkthrough is offered | **Show only when relevant.** Prominent while setup is incomplete; reachable from Help afterwards. | Experienced users are not prompted again. | [package.json:136](../../../packages/vscode/package.json#L136) |
 
 **Proposed first view.** Getting started → the next incomplete step and its action → Search Help.
 
@@ -879,8 +879,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-131 | E7 | Status bar click | **Merge.** The click runs the fix its text names; when healthy it opens the Workbench. | The status item does what it says. Same as 1.9.1 #4. | [serviceExtension.ts:148](../../packages/vscode/src/serviceExtension.ts#L148) |
-| S-132 | E7 | Auto-open of the Workbench and auto-close of the side bar | **Remove.** The view lists the setup steps and "Open Workbench", as 1.9.1 #4 plans, and stays open. | The side bar behaves like any other view. Cost: one click to open the Workbench. 1.9.1 #4 recommends keeping the auto-open once setup is complete; owner decision D-11. | [index.ts:202](../../packages/vscode/src/workbench/index.ts#L202) · [package.json:436](../../packages/vscode/package.json#L436) |
+| S-131 | E7 | Status bar click | **Merge.** The click runs the fix its text names; when healthy it opens the Workbench. | The status item does what it says. Same as 1.9.1 #4. | [serviceExtension.ts:148](../../../packages/vscode/src/serviceExtension.ts#L148) |
+| S-132 | E7 | Auto-open of the Workbench and auto-close of the side bar | **Remove.** The view lists the setup steps and "Open Workbench", as 1.9.1 #4 plans, and stays open. | The side bar behaves like any other view. Cost: one click to open the Workbench. 1.9.1 #4 recommends keeping the auto-open once setup is complete; owner decision D-11. | [index.ts:202](../../../packages/vscode/src/workbench/index.ts#L202) · [package.json:436](../../../packages/vscode/package.json#L436) |
 
 **Proposed first view.** AIRK, ready or action needed → "Open Workbench" or the named setup step.
 
@@ -894,8 +894,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-133 | E8 | All listed commands, including the per-page ones | **Keep.** Keep the command identifiers. Fix the titles and drop the hidden duplicate as 1.9.1 #4 plans. The first draft moved the per-page commands behind a second picker; a palette entry costs nothing until typed, and "AIRK jobs" would stop working. | Keyboard users keep direct access to every page. | [package.json:191](../../packages/vscode/package.json#L191) · [serviceExtension.ts:626](../../packages/vscode/src/serviceExtension.ts#L626) |
-| S-134 | E8 | "Enable Native Execution", "Manage Workspace Trust", "AIRK Service Installation Instructions", "Check for AIRK Service Again" | **Show only when relevant.** List a recovery command when its condition holds. An untrusted window still lists its safe fix. | Fewer irrelevant matches. 1.9.1 #4 moves the other way for gated commands, listing them greyed out so users can see they exist; settle one rule. | [package.json:265](../../packages/vscode/package.json#L265) |
+| S-133 | E8 | All listed commands, including the per-page ones | **Keep.** Keep the command identifiers. Fix the titles and drop the hidden duplicate as 1.9.1 #4 plans. The first draft moved the per-page commands behind a second picker; a palette entry costs nothing until typed, and "AIRK jobs" would stop working. | Keyboard users keep direct access to every page. | [package.json:191](../../../packages/vscode/package.json#L191) · [serviceExtension.ts:626](../../../packages/vscode/src/serviceExtension.ts#L626) |
+| S-134 | E8 | "Enable Native Execution", "Manage Workspace Trust", "AIRK Service Installation Instructions", "Check for AIRK Service Again" | **Show only when relevant.** List a recovery command when its condition holds. An untrusted window still lists its safe fix. | Fewer irrelevant matches. 1.9.1 #4 moves the other way for gated commands, listing them greyed out so users can see they exist; settle one rule. | [package.json:265](../../../packages/vscode/package.json#L265) |
 
 **Proposed first view.** AIRK → "Open Workbench", "Open Management", "Open Help" and any recovery command that applies.
 
@@ -909,8 +909,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-135 | E9 | The four settings and their scopes | **Keep.** | Removing native execution or registration would remove real control. | [package.json:411](../../packages/vscode/package.json#L411) |
-| S-136 | E9 | Setting groups | **Move.** `airk.mcp.responseMode` joins "AIRK: Agent connections"; retitle "AIRK: Command Line" to "AIRK". The first draft proposed three groups for four settings and a merge of the appearance preference that already exists. | Each setting sits under a title that describes it. Same as 1.9.1 #4. | [package.json:411](../../packages/vscode/package.json#L411) · [appearance.ts:5](../../packages/vscode/src/appearance.ts#L5) |
+| S-135 | E9 | The four settings and their scopes | **Keep.** | Removing native execution or registration would remove real control. | [package.json:411](../../../packages/vscode/package.json#L411) |
+| S-136 | E9 | Setting groups | **Move.** `airk.mcp.responseMode` joins "AIRK: Agent connections"; retitle "AIRK: Command Line" to "AIRK". The first draft proposed three groups for four settings and a merge of the appearance preference that already exists. | Each setting sits under a title that describes it. Same as 1.9.1 #4. | [package.json:411](../../../packages/vscode/package.json#L411) · [appearance.ts:5](../../../packages/vscode/src/appearance.ts#L5) |
 
 **Proposed first view.** AIRK settings → appearance and native execution → agent connections.
 
@@ -924,8 +924,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-137 | E10 | Impact, saved-search and record-export pickers | **Move.** Offer each action on the selected source, run or record, with its scope filled in. Keep the commands for work that starts with no selection. | The user does not have to name a tool first. | [impact.ts:23](../../packages/vscode/src/management/impact/impact.ts#L23) · [workbenchRecipes.ts:96](../../packages/vscode/src/workbenchRecipes.ts#L96) |
-| S-138 | E10 | Result panel's own navigation | **Merge.** "Back to [origin]" and the common shell. Keep the exact input and result, source identity, incomplete rows, continuation, retry and raw export in Details. | One navigation, not a third. | [resultPanel.ts:10](../../packages/vscode/src/management/impact/resultPanel.ts#L10) · [resultPanel.ts:79](../../packages/vscode/src/management/impact/resultPanel.ts#L79) |
+| S-137 | E10 | Impact, saved-search and record-export pickers | **Move.** Offer each action on the selected source, run or record, with its scope filled in. Keep the commands for work that starts with no selection. | The user does not have to name a tool first. | [impact.ts:23](../../../packages/vscode/src/management/impact/impact.ts#L23) · [workbenchRecipes.ts:96](../../../packages/vscode/src/workbenchRecipes.ts#L96) |
+| S-138 | E10 | Result panel's own navigation | **Merge.** "Back to [origin]" and the common shell. Keep the exact input and result, source identity, incomplete rows, continuation, retry and raw export in Details. | One navigation, not a third. | [resultPanel.ts:10](../../../packages/vscode/src/management/impact/resultPanel.ts#L10) · [resultPanel.ts:79](../../../packages/vscode/src/management/impact/resultPanel.ts#L79) |
 
 **Proposed first view.** Selected item → action → result and its limits → back to the source.
 
@@ -945,9 +945,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-139 | S1 | "Active project" label, breadcrumb project, "Switch workspace" / "Switch project" | **Merge.** One named Project selector that shows the project and its covered folders and changes it. Changing project keeps the draft or asks what to do with it. | The project is named once, in the same place in both hosts. 1.9.1 #5 owns the word (owner decision D-02). | [shell.ts:84](../../packages/ui/src/workbench/shell.ts#L84) · [shell.ts:87](../../packages/ui/src/workbench/shell.ts#L87) · [shell.ts:90](../../packages/ui/src/workbench/shell.ts#L90) |
-| S-140 | S1 | Headings, keyboard navigation, alert and loading states, high contrast, accessible names | **Keep.** | They explain state or make the page usable. | [presentation.ts:77](../../packages/ui/src/presentation.ts#L77) |
-| S-141 | S1 | "Dark" switch in the title bar | **Keep.** The first draft moved it into settings. The owner decided on 10 December 2026 that one Light/Dark switch appears on every surface. | No change. | [appearance.ts:16](../../packages/ui/src/appearance.ts#L16) · [ui-fix-inventory.md:33](../campaigns/workbench-v2/ui-fix-inventory.md#L33) |
+| S-139 | S1 | "Active project" label, breadcrumb project, "Switch workspace" / "Switch project" | **Merge.** One named Project selector that shows the project and its covered folders and changes it. Changing project keeps the draft or asks what to do with it. | The project is named once, in the same place in both hosts. 1.9.1 #5 owns the word (owner decision D-02). | [shell.ts:84](../../../packages/ui/src/workbench/shell.ts#L84) · [shell.ts:87](../../../packages/ui/src/workbench/shell.ts#L87) · [shell.ts:90](../../../packages/ui/src/workbench/shell.ts#L90) |
+| S-140 | S1 | Headings, keyboard navigation, alert and loading states, high contrast, accessible names | **Keep.** | They explain state or make the page usable. | [presentation.ts:77](../../../packages/ui/src/presentation.ts#L77) |
+| S-141 | S1 | "Dark" switch in the title bar | **Keep.** The first draft moved it into settings. The owner decided on 10 December 2026 that one Light/Dark switch appears on every surface. | No change. | [appearance.ts:16](../../../packages/ui/src/appearance.ts#L16) · [ui-fix-inventory.md:33](../../campaigns/workbench-v2/ui-fix-inventory.md#L33) |
 
 **Proposed first view.** Project selector and task → the task and its result → actions on the selection.
 
@@ -961,9 +961,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-142 | S2 | Export banks in the three places | **Merge.** One "Export…": format; complete result or selected rows; copy or save. State how many rows and pages it holds and what was withheld. | One export to learn. The bytes are unchanged, and a subset is never called complete. 1.9.1 #16 and #20 make the same repairs separately. | [WorkbenchExportControls.tsx:80](../../packages/admin/src/WorkbenchExportControls.tsx#L80) · [WorkbenchExportControls.tsx:99](../../packages/admin/src/WorkbenchExportControls.tsx#L99) |
-| S-143 | S2 | "Technical details" and the notices printed above results | **Move.** One "Details" disclosure per result: readable provenance, original location and revision, readiness, per-folder coverage, limits and omissions, continuation and error detail first; the raw JSON with copy and download below. The count, the scope, any partial, stale or omitted warning, and a failure with its retry stay outside it. | Results come first and nothing is deleted. 1.9.1 #14 calls its section "Search details" and #2 keeps "technical details"; agree one label (D-12). | [presentation.ts:51](../../packages/ui/src/presentation.ts#L51) |
-| S-144 | S2 | Row selection; complete observed result versus whole collection | **Keep.** | Users need portable evidence and an honest subset label. | [WorkbenchExportControls.tsx:85](../../packages/admin/src/WorkbenchExportControls.tsx#L85) · [CatalogObservation.tsx:34](../../packages/admin/src/CatalogObservation.tsx#L34) |
+| S-142 | S2 | Export banks in the three places | **Merge.** One "Export…": format; complete result or selected rows; copy or save. State how many rows and pages it holds and what was withheld. | One export to learn. The bytes are unchanged, and a subset is never called complete. 1.9.1 #16 and #20 make the same repairs separately. | [WorkbenchExportControls.tsx:80](../../../packages/admin/src/WorkbenchExportControls.tsx#L80) · [WorkbenchExportControls.tsx:99](../../../packages/admin/src/WorkbenchExportControls.tsx#L99) |
+| S-143 | S2 | "Technical details" and the notices printed above results | **Move.** One "Details" disclosure per result: readable provenance, original location and revision, readiness, per-folder coverage, limits and omissions, continuation and error detail first; the raw JSON with copy and download below. The count, the scope, any partial, stale or omitted warning, and a failure with its retry stay outside it. | Results come first and nothing is deleted. 1.9.1 #14 calls its section "Search details" and #2 keeps "technical details"; agree one label (D-12). | [presentation.ts:51](../../../packages/ui/src/presentation.ts#L51) |
+| S-144 | S2 | Row selection; complete observed result versus whole collection | **Keep.** | Users need portable evidence and an honest subset label. | [WorkbenchExportControls.tsx:85](../../../packages/admin/src/WorkbenchExportControls.tsx#L85) · [CatalogObservation.tsx:34](../../../packages/admin/src/CatalogObservation.tsx#L34) |
 
 **Proposed first view.** Result with its scope and any partial flag → Details and "Export…" → scope and format → copy or save.
 
@@ -977,9 +977,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-145 | S3 | Decision form on the Records landing page | **Move.** To a "New decision" action on a selected source or on Records filtered to decisions. Keep reviewer, note, destination index and the source checks before saving. | Records opens on records. | [dispositionScreen.ts:207](../../packages/ui/src/workbench/dispositionScreen.ts#L207) |
-| S-146 | S3 | "Find saved decisions" and the "Saved decision" menu | **Merge.** Into the Records list (S-096). Keep "Show more decisions" and the note and citation reads, with omissions and retry. | One way to find a saved decision. | [dispositionScreen.ts:234](../../packages/ui/src/workbench/dispositionScreen.ts#L234) |
-| S-147 | S3 | Save button named for the disposition | **Keep.** A recommendation, a patch offer, a hold and a wording acceptance have different consequences. | The button says what will be recorded. | [disposition.ts:4](../../packages/ui/src/workbench/disposition.ts#L4) |
+| S-145 | S3 | Decision form on the Records landing page | **Move.** To a "New decision" action on a selected source or on Records filtered to decisions. Keep reviewer, note, destination index and the source checks before saving. | Records opens on records. | [dispositionScreen.ts:207](../../../packages/ui/src/workbench/dispositionScreen.ts#L207) |
+| S-146 | S3 | "Find saved decisions" and the "Saved decision" menu | **Merge.** Into the Records list (S-096). Keep "Show more decisions" and the note and citation reads, with omissions and retry. | One way to find a saved decision. | [dispositionScreen.ts:234](../../../packages/ui/src/workbench/dispositionScreen.ts#L234) |
+| S-147 | S3 | Save button named for the disposition | **Keep.** A recommendation, a patch offer, a hold and a wording acceptance have different consequences. | The button says what will be recorded. | [disposition.ts:4](../../../packages/ui/src/workbench/disposition.ts#L4) |
 
 **Proposed first view.** Decisions → a saved decision or "New decision" → note and cited sources → save.
 
@@ -993,9 +993,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-148 | S4 | How the two forms are opened | **Show only when relevant.** Open them from "New review" in Records, from a comparison (S-086) or from a saved record. Both record types and their reopen paths stay. | Searchers do not meet review forms. Cost: reviews are found from Records, not from Search. 1.9.1 #9 keeps launchers on Search; owner decision D-04. | [editorialReview.ts:27](../../packages/ui/src/workbench/editorialReview.ts#L27) |
-| S-149 | S4 | "Edit review" link and separate draft and decision steps | **Merge.** One editable form with an explicit final save and the standard source inspector. Keep author, destination, citations and the pending-owner state. | The inputs are visible. 1.9.1 #9 opens the form when empty and lists what is missing beside the disabled button. | [editorialScreen.ts:89](../../packages/ui/src/workbench/editorialScreen.ts#L89) · [editorialScreen.ts:114](../../packages/ui/src/workbench/editorialScreen.ts#L114) |
-| S-150 | S4 | Storyboard titles and instructions | **Remove.** Use neutral names and the user's own subject and sources. | No story from another project. Same as 1.9.1 #9, whose wording the owner approves. | [editorialScreen.ts:124](../../packages/ui/src/workbench/editorialScreen.ts#L124) |
+| S-148 | S4 | How the two forms are opened | **Show only when relevant.** Open them from "New review" in Records, from a comparison (S-086) or from a saved record. Both record types and their reopen paths stay. | Searchers do not meet review forms. Cost: reviews are found from Records, not from Search. 1.9.1 #9 keeps launchers on Search; owner decision D-04. | [editorialReview.ts:27](../../../packages/ui/src/workbench/editorialReview.ts#L27) |
+| S-149 | S4 | "Edit review" link and separate draft and decision steps | **Merge.** One editable form with an explicit final save and the standard source inspector. Keep author, destination, citations and the pending-owner state. | The inputs are visible. 1.9.1 #9 opens the form when empty and lists what is missing beside the disabled button. | [editorialScreen.ts:89](../../../packages/ui/src/workbench/editorialScreen.ts#L89) · [editorialScreen.ts:114](../../../packages/ui/src/workbench/editorialScreen.ts#L114) |
+| S-150 | S4 | Storyboard titles and instructions | **Remove.** Use neutral names and the user's own subject and sources. | No story from another project. Same as 1.9.1 #9, whose wording the owner approves. | [editorialScreen.ts:124](../../../packages/ui/src/workbench/editorialScreen.ts#L124) |
 
 **Proposed first view.** New recommendation or wording review → two options and a source → author and explicit save.
 
@@ -1009,9 +1009,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-151 | S5 | How the three forms are opened | **Show only when relevant.** Open the matching review from a selected change, worksheet or recorded run, or from "New review". Keep the evidence scope and the reason a sign-off is on hold visible. | A review starts from its evidence. 1.9.1 #9 as for S-148. | [runReview.ts:7](../../packages/ui/src/workbench/runReview.ts#L7) |
-| S-152 | S5 | Per-form source inspection, "+ Add to context", "Pin to brief" | **Merge.** Use the standard inspector. Keep the tested revision, source and log, observations, note and follow-up in Details. | One inspector to learn. 1.9.1 #15 renames the context button for what it does ("Show in context", "Restore to context"). | [runEvidenceScreen.ts:115](../../packages/ui/src/workbench/runEvidenceScreen.ts#L115) |
-| S-153 | S5 | "Save review note", "Inspect exported output", "Save hold decision" | **Keep.** Inspecting indexed output and recording a review have different outcomes. | A worksheet check is not mistaken for a witnessed run. | [runEvidenceScreen.ts:105](../../packages/ui/src/workbench/runEvidenceScreen.ts#L105) |
+| S-151 | S5 | How the three forms are opened | **Show only when relevant.** Open the matching review from a selected change, worksheet or recorded run, or from "New review". Keep the evidence scope and the reason a sign-off is on hold visible. | A review starts from its evidence. 1.9.1 #9 as for S-148. | [runReview.ts:7](../../../packages/ui/src/workbench/runReview.ts#L7) |
+| S-152 | S5 | Per-form source inspection, "+ Add to context", "Pin to brief" | **Merge.** Use the standard inspector. Keep the tested revision, source and log, observations, note and follow-up in Details. | One inspector to learn. 1.9.1 #15 renames the context button for what it does ("Show in context", "Restore to context"). | [runEvidenceScreen.ts:115](../../../packages/ui/src/workbench/runEvidenceScreen.ts#L115) |
+| S-153 | S5 | "Save review note", "Inspect exported output", "Save hold decision" | **Keep.** Inspecting indexed output and recording a review have different outcomes. | A worksheet check is not mistaken for a witnessed run. | [runEvidenceScreen.ts:105](../../../packages/ui/src/workbench/runEvidenceScreen.ts#L105) |
 
 **Proposed first view.** The selected change or worksheet → checked revision, outcome and gap → inspect evidence or save.
 
@@ -1025,9 +1025,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-154 | S6 | Case entry by typed "Witnessed run ID" and "Saved Decision ID" | **Move.** Start from a list of witnessed runs or from the record. Keep typed identifiers under "Advanced" for recovery. | The user picks a run. Same direction as 1.9.1 #9, which adds "Find witnessed runs". | [caseScreen.ts:286](../../packages/ui/src/workbench/caseScreen.ts#L286) |
-| S-155 | S6 | Two expected hashes, inclusion and exclusion checks, author, coverage note, "Accept this case" | **Keep.** The reviewer supplies the expected values. Never copy observed values into the expected fields. | Acceptance means an independent check. | [caseScreen.ts:266](../../packages/ui/src/workbench/caseScreen.ts#L266) |
-| S-156 | S6 | Label "Manuscript DOCX" and format value `manuscript_docx` | **Keep.** Keep the format value; show it as "Word document (DOCX)". The first draft removed "Manuscript DOCX" as sample text. The value is part of the saved case decision, and changing it needs a contract decision. | The label stops sounding like a sample project and saved decisions still open. Same as 1.9.1 #9. | [caseScreen.ts:236](../../packages/ui/src/workbench/caseScreen.ts#L236) · [caseReview.ts:31](../../packages/ui/src/workbench/caseReview.ts#L31) |
+| S-154 | S6 | Case entry by typed "Witnessed run ID" and "Saved Decision ID" | **Move.** Start from a list of witnessed runs or from the record. Keep typed identifiers under "Advanced" for recovery. | The user picks a run. Same direction as 1.9.1 #9, which adds "Find witnessed runs". | [caseScreen.ts:286](../../../packages/ui/src/workbench/caseScreen.ts#L286) |
+| S-155 | S6 | Two expected hashes, inclusion and exclusion checks, author, coverage note, "Accept this case" | **Keep.** The reviewer supplies the expected values. Never copy observed values into the expected fields. | Acceptance means an independent check. | [caseScreen.ts:266](../../../packages/ui/src/workbench/caseScreen.ts#L266) |
+| S-156 | S6 | Label "Manuscript DOCX" and format value `manuscript_docx` | **Keep.** Keep the format value; show it as "Word document (DOCX)". The first draft removed "Manuscript DOCX" as sample text. The value is part of the saved case decision, and changing it needs a contract decision. | The label stops sounding like a sample project and saved decisions still open. Same as 1.9.1 #9. | [caseScreen.ts:236](../../../packages/ui/src/workbench/caseScreen.ts#L236) · [caseReview.ts:31](../../../packages/ui/src/workbench/caseReview.ts#L31) |
 
 **Proposed first view.** Witnessed run by name → expected build and fixture, compared → coverage note → "Accept this case".
 
@@ -1041,7 +1041,7 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-157 | S7 | Older "Query" / "Evidence tools" page; "Shared view preview" pane | **Remove.** Delete the dead code as 1.9.1 #17 plans: confirm with a clean compile that nothing imports it, move the tests that use it, and delete it in one mechanical change. | No user-visible change. The labels stop shaping tests and searches of the source. | [app.tsx:71](../../packages/admin/src/app.tsx#L71) · [main.tsx:43](../../packages/admin/src/main.tsx#L43) · [pilotPane.tsx:36](../../packages/admin/src/pilotPane.tsx#L36) |
+| S-157 | S7 | Older "Query" / "Evidence tools" page; "Shared view preview" pane | **Remove.** Delete the dead code as 1.9.1 #17 plans: confirm with a clean compile that nothing imports it, move the tests that use it, and delete it in one mechanical change. | No user-visible change. The labels stop shaping tests and searches of the source. | [app.tsx:71](../../../packages/admin/src/app.tsx#L71) · [main.tsx:43](../../../packages/admin/src/main.tsx#L43) · [pilotPane.tsx:36](../../../packages/admin/src/pilotPane.tsx#L36) |
 
 <a id="terminal-workbench"></a>
 
@@ -1059,8 +1059,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-158 | T1 | Project selection, paging, membership, coverage at entry | **Keep.** A short coverage warning on entry; per-index readiness, errors and retry in Details. | The user knows what the session can read. 1.9.1 #19 adds feedback for an invalid entry and lets Enter open a typed number. | [project.rs:83](../../crates/airkctl/src/cli/workbench/chat/live/project.rs#L83) · [project.rs:100](../../crates/airkctl/src/cli/workbench/chat/live/project.rs#L100) |
-| S-159 | T1 | Raw project identifiers on each row | **Move.** To Details, unless two projects share a name. Row numbers stay: they are how a row is picked. | Rows read as names. Operators can still get the identifier. | [project.rs:129](../../crates/airkctl/src/cli/workbench/chat/live/project.rs#L129) |
+| S-158 | T1 | Project selection, paging, membership, coverage at entry | **Keep.** A short coverage warning on entry; per-index readiness, errors and retry in Details. | The user knows what the session can read. 1.9.1 #19 adds feedback for an invalid entry and lets Enter open a typed number. | [project.rs:83](../../../crates/airkctl/src/cli/workbench/chat/live/project.rs#L83) · [project.rs:100](../../../crates/airkctl/src/cli/workbench/chat/live/project.rs#L100) |
+| S-159 | T1 | Raw project identifiers on each row | **Move.** To Details, unless two projects share a name. Row numbers stay: they are how a row is picked. | Rows read as names. Operators can still get the identifier. | [project.rs:129](../../../crates/airkctl/src/cli/workbench/chat/live/project.rs#L129) |
 
 **Proposed first view.** Choose project → name and coverage → Enter to open.
 
@@ -1074,9 +1074,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-160 | T2 | Header strip "[Search]   Chat   Sub-agents   Records   Help" | **Merge.** One plain label, "[Project] / [view]". F1 and typed commands move between views. | No control that looks clickable and is not. 1.9.1 #19 recommends making the strip navigable with Tab instead; owner decision D-08. | [layout.rs:243](../../crates/airkctl/src/cli/workbench/chat/live/terminal/layout.rs#L243) |
-| S-161 | T2 | Footer of six function keys | **Show only when relevant.** Show the keys that fit the current focus, plus "F1 Actions" and exit. Show "F8 Stop" only when something can be stopped. Keep paging and the plain rendering. | A shorter footer that is always true. 1.9.1 #19 proposes one fixed four-item footer; either works if it is short. | [layout.rs:83](../../crates/airkctl/src/cli/workbench/chat/live/terminal/layout.rs#L83) |
-| S-162 | T2 | Preview, then explicit Send confirmation; paste protection | **Keep.** Show what Enter and F2 will do wherever input is accepted. | A pasted line never sends. 1.9.1 #19 lets Enter run a typed slash command and keeps the protection for pasted text. | [live.rs:736](../../crates/airkctl/src/cli/workbench/chat/live.rs#L736) · [live.rs:744](../../crates/airkctl/src/cli/workbench/chat/live.rs#L744) |
+| S-160 | T2 | Header strip "[Search]   Chat   Sub-agents   Records   Help" | **Merge.** One plain label, "[Project] / [view]". F1 and typed commands move between views. | No control that looks clickable and is not. 1.9.1 #19 recommends making the strip navigable with Tab instead; owner decision D-08. | [layout.rs:243](../../../crates/airkctl/src/cli/workbench/chat/live/terminal/layout.rs#L243) |
+| S-161 | T2 | Footer of six function keys | **Show only when relevant.** Show the keys that fit the current focus, plus "F1 Actions" and exit. Show "F8 Stop" only when something can be stopped. Keep paging and the plain rendering. | A shorter footer that is always true. 1.9.1 #19 proposes one fixed four-item footer; either works if it is short. | [layout.rs:83](../../../crates/airkctl/src/cli/workbench/chat/live/terminal/layout.rs#L83) |
+| S-162 | T2 | Preview, then explicit Send confirmation; paste protection | **Keep.** Show what Enter and F2 will do wherever input is accepted. | A pasted line never sends. 1.9.1 #19 lets Enter run a typed slash command and keeps the protection for pasted text. | [live.rs:736](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L736) · [live.rs:744](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L744) |
 
 **Proposed first view.** "[Project] / Search" → current result → focused input → what Enter does, "F1 Actions", "F10 Exit".
 
@@ -1090,9 +1090,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-163 | T3 | The two extra "/context list" rows | **Remove.** | No command is lost. | [live.rs:143](../../crates/airkctl/src/cli/workbench/chat/live.rs#L143) · [draft.rs:14](../../crates/airkctl/src/cli/workbench/chat/draft.rs#L14) |
-| S-164 | T3 | Flat list of 59 rows | **Merge.** Four task groups: Search, Draft and send, Records, Help. One row per distinct staged command. An "All commands" entry and the filter reach every advertised verb. | A beginner sees about a dozen tasks. 1.9.1 #19 wants every draft option listed in the palette; list them under "All commands". | [views.rs:1210](../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1210) · [live.rs:137](../../crates/airkctl/src/cli/workbench/chat/live.rs#L137) |
-| S-165 | T3 | Permission answers, sub-agent controls, index set-up, witnessed-case actions | **Show only when relevant.** List each when its prerequisite exists. Typing the command still works and explains what is missing. | The list reflects what can be done now. | [live.rs:101](../../crates/airkctl/src/cli/workbench/chat/live.rs#L101) |
+| S-163 | T3 | The two extra "/context list" rows | **Remove.** | No command is lost. | [live.rs:143](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L143) · [draft.rs:14](../../../crates/airkctl/src/cli/workbench/chat/draft.rs#L14) |
+| S-164 | T3 | Flat list of 59 rows | **Merge.** Four task groups: Search, Draft and send, Records, Help. One row per distinct staged command. An "All commands" entry and the filter reach every advertised verb. | A beginner sees about a dozen tasks. 1.9.1 #19 wants every draft option listed in the palette; list them under "All commands". | [views.rs:1210](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1210) · [live.rs:137](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L137) |
+| S-165 | T3 | Permission answers, sub-agent controls, index set-up, witnessed-case actions | **Show only when relevant.** List each when its prerequisite exists. Typing the command still works and explains what is missing. | The list reflects what can be done now. | [live.rs:101](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L101) |
 
 **Proposed first view.** "F1 Actions" → filter or choose a group → task → staged with its required arguments.
 
@@ -1106,8 +1106,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-166 | T4 | Result list, selected source, complete native output, `/export` | **Keep.** Keep original locations, revisions, member coverage, limits, continuation and retry. Describe test candidates as candidates. | The terminal already has the one list the graphical hosts need. | [views.rs:1242](../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1242) |
-| S-167 | T4 | `/more`, `/evidence add`, `/index-setup` | **Show only when relevant.** Offer each on the result when it applies. Specialist reads stay under F1 and as typed commands. | The next step is shown where the result is. | [live.rs:82](../../crates/airkctl/src/cli/workbench/chat/live.rs#L82) |
+| S-166 | T4 | Result list, selected source, complete native output, `/export` | **Keep.** Keep original locations, revisions, member coverage, limits, continuation and retry. Describe test candidates as candidates. | The terminal already has the one list the graphical hosts need. | [views.rs:1242](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1242) |
+| S-167 | T4 | `/more`, `/evidence add`, `/index-setup` | **Show only when relevant.** Offer each on the result when it applies. Specialist reads stay under F1 and as typed commands. | The next step is shown where the result is. | [live.rs:82](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L82) |
 
 **Proposed first view.** Query → passage list, marked partial if so → open passage → attach, Details.
 
@@ -1121,9 +1121,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-168 | T5 | `/evidence` and `/context` vocabulary | **Merge.** One word for attached material, the same word the graphical hosts use. Keep both commands as aliases. The first draft proposed "Attachments", a third word; 1.9.1 #7 renames the graphical control to "evidence". | One name across three hosts. Owner decision D-12. | [views.rs:1305](../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1305) |
-| S-169 | T5 | Prompt, agent and destination, effective write permission, admission, billing uncertainty, warnings, omissions, explicit send | **Keep.** Exact payload, history, original provenance and failure detail stay available. | The send decision is informed. | [views.rs:1407](../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1407) · [live.rs:804](../../crates/airkctl/src/cli/workbench/chat/live.rs#L804) |
-| S-170 | T5 | `/skill` administration and the JSON forms of `/context add`, `/history add`, `/skill set` | **Move.** Under "All commands" (S-164). | Everyday draft tasks come first; the exact verbs still work. | [draft.rs:14](../../crates/airkctl/src/cli/workbench/chat/draft.rs#L14) |
+| S-168 | T5 | `/evidence` and `/context` vocabulary | **Merge.** One word for attached material, the same word the graphical hosts use. Keep both commands as aliases. The first draft proposed "Attachments", a third word; 1.9.1 #7 renames the graphical control to "evidence". | One name across three hosts. Owner decision D-12. | [views.rs:1305](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1305) |
+| S-169 | T5 | Prompt, agent and destination, effective write permission, admission, billing uncertainty, warnings, omissions, explicit send | **Keep.** Exact payload, history, original provenance and failure detail stay available. | The send decision is informed. | [views.rs:1407](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1407) · [live.rs:804](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L804) |
+| S-170 | T5 | `/skill` administration and the JSON forms of `/context add`, `/history add`, `/skill set` | **Move.** Under "All commands" (S-164). | Everyday draft tasks come first; the exact verbs still work. | [draft.rs:14](../../../crates/airkctl/src/cli/workbench/chat/draft.rs#L14) |
 
 **Proposed first view.** Draft → agent, folder, permission → preview of prompt, attachments and omissions → confirm send.
 
@@ -1137,9 +1137,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-171 | T6 | Permission answers, stop targets, sub-agent admission | **Show only when relevant.** Answers when a request is pending; stop targets while something runs; admission only for an agent that supports it. An unavailable capability keeps its reason in Details. | Nothing idle looks actionable. | [views.rs:1120](../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1120) · [views.rs:1162](../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1162) |
-| S-172 | T6 | `/activity`, `/turn-activity`, `/trail` | **Merge.** One "Activity" task with live and recorded views. Keep the three commands, the source and time of each event, recording gaps and continuation. | One name for "what happened", matching the graphical Activity (S-091). | [live.rs:111](../../crates/airkctl/src/cli/workbench/chat/live.rs#L111) |
-| S-173 | T6 | Full access acknowledgement; exact target for Stop | **Keep.** Keep availability, sign-in and a pending choice distinguishable. | The risky steps stay explicit. | [live.rs:116](../../crates/airkctl/src/cli/workbench/chat/live.rs#L116) |
+| S-171 | T6 | Permission answers, stop targets, sub-agent admission | **Show only when relevant.** Answers when a request is pending; stop targets while something runs; admission only for an agent that supports it. An unavailable capability keeps its reason in Details. | Nothing idle looks actionable. | [views.rs:1120](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1120) · [views.rs:1162](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1162) |
+| S-172 | T6 | `/activity`, `/turn-activity`, `/trail` | **Merge.** One "Activity" task with live and recorded views. Keep the three commands, the source and time of each event, recording gaps and continuation. | One name for "what happened", matching the graphical Activity (S-091). | [live.rs:111](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L111) |
+| S-173 | T6 | Full access acknowledgement; exact target for Stop | **Keep.** Keep availability, sign-in and a pending choice distinguishable. | The risky steps stay explicit. | [live.rs:116](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L116) |
 
 **Proposed first view.** Agent and effective permission → the urgent request or active run → Details, stop a named target.
 
@@ -1153,8 +1153,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-174 | T7 | `/records`, `/record <number>`, reopening a decision | **Merge.** One "Records" task: a list and a type choice. Keep every record class, unavailable and omitted items, and paging. Recorded activity stays under Activity (S-172); the first draft placed it in both. | One starting point for saved items. | [live.rs:106](../../crates/airkctl/src/cli/workbench/chat/live.rs#L106) |
-| S-175 | T7 | `/transfer` | **Show only when relevant.** Offer it on the selected type or record, then choose export or import and preview. Keep destination, format, omitted references and the reviewed confirmation. | Transfer starts from a record. Cost: one more step for bulk transfers. | [transfer.rs:461](../../crates/airkctl/src/cli/workbench/chat/live/transfer.rs#L461) |
+| S-174 | T7 | `/records`, `/record <number>`, reopening a decision | **Merge.** One "Records" task: a list and a type choice. Keep every record class, unavailable and omitted items, and paging. Recorded activity stays under Activity (S-172); the first draft placed it in both. | One starting point for saved items. | [live.rs:106](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L106) |
+| S-175 | T7 | `/transfer` | **Show only when relevant.** Offer it on the selected type or record, then choose export or import and preview. Keep destination, format, omitted references and the reviewed confirmation. | Transfer starts from a record. Cost: one more step for bulk transfers. | [transfer.rs:461](../../../crates/airkctl/src/cli/workbench/chat/live/transfer.rs#L461) |
 
 **Proposed first view.** Records → type and item → read details → export or import.
 
@@ -1168,8 +1168,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-176 | T8 | `/worksheet`, `/review`, `/case` | **Move.** To a "Review" group under "All commands", and offer each on a record that qualifies. The verbs, saved decisions and receipts are unchanged. | Eleven rows leave the default list. | [live.rs:122](../../crates/airkctl/src/cli/workbench/chat/live.rs#L122) · [live.rs:128](../../crates/airkctl/src/cli/workbench/chat/live.rs#L128) |
-| S-177 | T8 | Explicit save and accept; independent expectations; qualification failures | **Keep.** A worksheet that passes is a check of output, not proof of the program. | A decision records only what was checked. | [cases.rs:350](../../crates/airkctl/src/cli/workbench/chat/live/cases.rs#L350) · [decisions.rs:245](../../crates/airkctl/src/cli/workbench/chat/live/decisions.rs#L245) |
+| S-176 | T8 | `/worksheet`, `/review`, `/case` | **Move.** To a "Review" group under "All commands", and offer each on a record that qualifies. The verbs, saved decisions and receipts are unchanged. | Eleven rows leave the default list. | [live.rs:122](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L122) · [live.rs:128](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L128) |
+| S-177 | T8 | Explicit save and accept; independent expectations; qualification failures | **Keep.** A worksheet that passes is a check of output, not proof of the program. | A decision records only what was checked. | [cases.rs:350](../../../crates/airkctl/src/cli/workbench/chat/live/cases.rs#L350) · [decisions.rs:245](../../../crates/airkctl/src/cli/workbench/chat/live/decisions.rs#L245) |
 
 **Proposed first view.** Record or evidence → the review that applies → checks and gaps → confirm the outcome.
 
@@ -1183,8 +1183,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-178 | T9 | `/help` with paging; review before a model send; confirmation before a public issue | **Keep.** | Offline Help comes first, and nothing is sent unreviewed. | [help.rs:143](../../crates/airkctl/src/cli/workbench/chat/live/help.rs#L143) · [help.rs:195](../../crates/airkctl/src/cli/workbench/chat/live/help.rs#L195) |
-| S-179 | T9 | `/help-chat`, `/feedback` | **Show only when relevant.** Offer Help chat after a Help search or article, and feedback as a secondary action. | The offline guide gets the first line; both routes stay. | [live.rs:118](../../crates/airkctl/src/cli/workbench/chat/live.rs#L118) |
+| S-178 | T9 | `/help` with paging; review before a model send; confirmation before a public issue | **Keep.** | Offline Help comes first, and nothing is sent unreviewed. | [help.rs:143](../../../crates/airkctl/src/cli/workbench/chat/live/help.rs#L143) · [help.rs:195](../../../crates/airkctl/src/cli/workbench/chat/live/help.rs#L195) |
+| S-179 | T9 | `/help-chat`, `/feedback` | **Show only when relevant.** Offer Help chat after a Help search or article, and feedback as a secondary action. | The offline guide gets the first line; both routes stay. | [live.rs:118](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L118) |
 
 **Proposed first view.** Help question → guide title and section → next, ask in Help chat, feedback.
 
@@ -1198,8 +1198,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-180 | T10 | `airk workbench send` in help | **Remove.** Hide it from help, keep the refusal, and have the refusal say how to send from the live console. | Nobody loses a working route. Same as 1.9.1 #19. | [workbench.rs:77](../../crates/airkctl/src/cli/workbench.rs#L77) |
-| S-181 | T10 | `clients`, `preview`, the `agent` operations, launch scope, browser hand-off | **Keep.** Report the real failure or the real destination, and how long the helper lives. | 1.9.1 #19 adds specific `--web` errors and a success line. | [workbench.rs:116](../../crates/airkctl/src/workbench.rs#L116) · [workbench.rs:702](../../crates/airkctl/src/workbench.rs#L702) |
+| S-180 | T10 | `airk workbench send` in help | **Remove.** Hide it from help, keep the refusal, and have the refusal say how to send from the live console. | Nobody loses a working route. Same as 1.9.1 #19. | [workbench.rs:77](../../../crates/airkctl/src/cli/workbench.rs#L77) |
+| S-181 | T10 | `clients`, `preview`, the `agent` operations, launch scope, browser hand-off | **Keep.** Report the real failure or the real destination, and how long the helper lives. | 1.9.1 #19 adds specific `--web` errors and a success line. | [workbench.rs:116](../../../crates/airkctl/src/workbench.rs#L116) · [workbench.rs:702](../../../crates/airkctl/src/workbench.rs#L702) |
 
 **Proposed first view.** `airk workbench [project]` → terminal or `--web` → live session → `/preview`, `/send`.
 
@@ -1207,7 +1207,7 @@ Where each of the 19 entries goes:
 
 ### Terminal command catalogue
 
-These are the commands the 1.9.0 console advertises, checked against the source. A numbered argument selects an entry from the page on screen. The palette shows the first 36 verbs as 53 rows and the last four as six rows ([T3](#t3)). [live.rs:80](../../crates/airkctl/src/cli/workbench/chat/live.rs#L80) · [draft.rs:14](../../crates/airkctl/src/cli/workbench/chat/draft.rs#L14)
+These are the commands the 1.9.0 console advertises, checked against the source. A numbered argument selects an entry from the page on screen. The palette shows the first 36 verbs as 53 rows and the last four as six rows ([T3](#t3)). [live.rs:80](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L80) · [draft.rs:14](../../../crates/airkctl/src/cli/workbench/chat/draft.rs#L14)
 
 | Verb | Syntax in the console | Purpose | Layout |
 | --- | --- | --- | --- |
@@ -1307,7 +1307,7 @@ Benefit and effort are estimates for sequencing, not measurements. "Rides with" 
 
 ## User impact scores
 
-Added by the coordinator on 13 December 2026. Every recommendation is scored with the rubric below, so the owner can weigh user benefit against loss and effort. The scores are judgements, but they are made consistently: similar changes get similar scores. The "1.9.1 plan" column names the [1.9.1 plan](1.9.1/README.md) items each recommendation affects. The next section explains those effects.
+Added by the coordinator on 13 December 2026. Every recommendation is scored with the rubric below, so the owner can weigh user benefit against loss and effort. The scores are judgements, but they are made consistently: similar changes get similar scores. The "1.9.1 plan" column names the [1.9.1 plan](README.md) items each recommendation affects. The next section explains those effects.
 
 Each recommendation is scored on five dimensions. The first three are user benefit, the fourth is user cost, and the fifth is implementation cost. Effort is shown separately and is not part of the impact score.
 
@@ -1555,7 +1555,7 @@ These keep a control the draft or the audit would have changed. The "Why" column
 
 ## Effect on the 1.9.1 plan
 
-Added by the coordinator on 13 December 2026. For each [1.9.1 plan](1.9.1/README.md) item, this lists the simplification recommendations that interact with it:
+Added by the coordinator on 13 December 2026. For each [1.9.1 plan](README.md) item, this lists the simplification recommendations that interact with it:
 
 - **replaces:** the recommendation removes what the item planned to fix, so that part of the fix is no longer needed.
 - **changes:** the fix still applies, but in a different or smaller form.
@@ -1566,27 +1566,27 @@ Items with no entries are independent of the simplification and proceed as plann
 
 | # | 1.9.1 item | Replaces | Changes | Conflicts | Supports |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | [setup-readiness-and-first-run.md](1.9.1/setup-readiness-and-first-run.md) | — | — | S-165 | S-007, S-014 |
-| 2 | [action-feedback-and-errors-fix.md](1.9.1/action-feedback-and-errors-fix.md) | — | S-143 | — | S-006, S-075 |
-| 3 | [installer-first-run-fix.md](1.9.1/installer-first-run-fix.md) | — | — | — | — |
-| 4 | [vscode-entry-points-fix.md](1.9.1/vscode-entry-points-fix.md) | — | — | S-132, S-134 | S-129, S-130, S-131, S-133, S-136 |
-| 5 | [project-spaces-and-terminology-fix.md](1.9.1/project-spaces-and-terminology-fix.md) | S-022 | S-009, S-015, S-068, S-114 | — | S-017, S-029, S-055, S-064, S-139 |
-| 6 | [management-workbench-navigation-fix.md](1.9.1/management-workbench-navigation-fix.md) | S-002 | S-009, S-029, S-064 | — | S-001, S-018, S-059, S-119 |
-| 7 | [agent-chat-readiness-fix.md](1.9.1/agent-chat-readiness-fix.md) | — | S-101, S-103, S-116, S-168 | S-099 | S-100, S-102, S-118 |
-| 8 | [agent-discovery-fix.md](1.9.1/agent-discovery-fix.md) | — | S-050, S-051, S-052, S-124 | — | S-049, S-122 |
-| 9 | [design-sample-content-fix.md](1.9.1/design-sample-content-fix.md) | — | S-067, S-146, S-149 | S-078, S-098, S-117, S-148, S-151 | S-086, S-088, S-091, S-092, S-094, S-150, S-154, S-156 |
-| 10 | [inspect-passage-fix.md](1.9.1/inspect-passage-fix.md) | — | — | — | S-072 |
-| 11 | [add-to-context-fix.md](1.9.1/add-to-context-fix.md) | — | — | — | — |
-| 12 | [evidence-desk-actions-fix.md](1.9.1/evidence-desk-actions-fix.md) | — | S-080, S-082 | — | S-079, S-081 |
-| 13 | [search-consistency-fix.md](1.9.1/search-consistency-fix.md) | — | S-069, S-071, S-089, S-113 | S-072 | S-073, S-077, S-112 |
-| 14 | [search-notices-collapse-fix.md](1.9.1/search-notices-collapse-fix.md) | — | — | — | S-075, S-143 |
-| 15 | [context-briefs-conflicts-fix.md](1.9.1/context-briefs-conflicts-fix.md) | — | S-083, S-152 | — | S-086, S-087, S-104, S-139 |
-| 16 | [browser-workbench-navigation-fix.md](1.9.1/browser-workbench-navigation-fix.md) | S-082 | S-065, S-091 | S-067 | S-069, S-076, S-077, S-083, S-094, S-095, S-096, S-142 |
-| 17 | [browser-management-pages-fix.md](1.9.1/browser-management-pages-fix.md) | S-057, S-059, S-061, S-128 | S-006, S-016, S-021, S-039, S-043, S-047, S-065 | — | S-003, S-005, S-012, S-020, S-023, S-033, S-038, S-046, S-048, S-054, S-055, S-058, S-060, S-066, S-110, S-127, S-157 |
-| 18 | [index-build-display-fix.md](1.9.1/index-build-display-fix.md) | — | S-026 | — | S-007, S-027 |
-| 19 | [terminal-workbench-fix.md](1.9.1/terminal-workbench-fix.md) | — | S-161, S-164 | S-160 | S-158, S-162, S-180, S-181 |
-| 20 | [vscode-management-fix.md](1.9.1/vscode-management-fix.md) | — | S-115 | S-124 | S-120, S-121, S-122, S-142 |
-| 21 | [shared-catalogs-and-wording-fix.md](1.9.1/shared-catalogs-and-wording-fix.md) | — | S-003, S-065, S-067 | — | S-001, S-157 |
+| 1 | [setup-readiness-and-first-run.md](setup-readiness-and-first-run.md) | — | — | S-165 | S-007, S-014 |
+| 2 | [action-feedback-and-errors-fix.md](action-feedback-and-errors-fix.md) | — | S-143 | — | S-006, S-075 |
+| 3 | [installer-first-run-fix.md](installer-first-run-fix.md) | — | — | — | — |
+| 4 | [vscode-entry-points-fix.md](vscode-entry-points-fix.md) | — | — | S-132, S-134 | S-129, S-130, S-131, S-133, S-136 |
+| 5 | [project-spaces-and-terminology-fix.md](project-spaces-and-terminology-fix.md) | S-022 | S-009, S-015, S-068, S-114 | — | S-017, S-029, S-055, S-064, S-139 |
+| 6 | [management-workbench-navigation-fix.md](management-workbench-navigation-fix.md) | S-002 | S-009, S-029, S-064 | — | S-001, S-018, S-059, S-119 |
+| 7 | [agent-chat-readiness-fix.md](agent-chat-readiness-fix.md) | — | S-101, S-103, S-116, S-168 | S-099 | S-100, S-102, S-118 |
+| 8 | [agent-discovery-fix.md](agent-discovery-fix.md) | — | S-050, S-051, S-052, S-124 | — | S-049, S-122 |
+| 9 | [design-sample-content-fix.md](design-sample-content-fix.md) | — | S-067, S-146, S-149 | S-078, S-098, S-117, S-148, S-151 | S-086, S-088, S-091, S-092, S-094, S-150, S-154, S-156 |
+| 10 | [inspect-passage-fix.md](inspect-passage-fix.md) | — | — | — | S-072 |
+| 11 | [add-to-context-fix.md](add-to-context-fix.md) | — | — | — | — |
+| 12 | [evidence-desk-actions-fix.md](evidence-desk-actions-fix.md) | — | S-080, S-082 | — | S-079, S-081 |
+| 13 | [search-consistency-fix.md](search-consistency-fix.md) | — | S-069, S-071, S-089, S-113 | S-072 | S-073, S-077, S-112 |
+| 14 | [search-notices-collapse-fix.md](search-notices-collapse-fix.md) | — | — | — | S-075, S-143 |
+| 15 | [context-briefs-conflicts-fix.md](context-briefs-conflicts-fix.md) | — | S-083, S-152 | — | S-086, S-087, S-104, S-139 |
+| 16 | [browser-workbench-navigation-fix.md](browser-workbench-navigation-fix.md) | S-082 | S-065, S-091 | S-067 | S-069, S-076, S-077, S-083, S-094, S-095, S-096, S-142 |
+| 17 | [browser-management-pages-fix.md](browser-management-pages-fix.md) | S-057, S-059, S-061, S-128 | S-006, S-016, S-021, S-039, S-043, S-047, S-065 | — | S-003, S-005, S-012, S-020, S-023, S-033, S-038, S-046, S-048, S-054, S-055, S-058, S-060, S-066, S-110, S-127, S-157 |
+| 18 | [index-build-display-fix.md](index-build-display-fix.md) | — | S-026 | — | S-007, S-027 |
+| 19 | [terminal-workbench-fix.md](terminal-workbench-fix.md) | — | S-161, S-164 | S-160 | S-158, S-162, S-180, S-181 |
+| 20 | [vscode-management-fix.md](vscode-management-fix.md) | — | S-115 | S-124 | S-120, S-121, S-122, S-142 |
+| 21 | [shared-catalogs-and-wording-fix.md](shared-catalogs-and-wording-fix.md) | — | S-003, S-065, S-067 | — | S-001, S-157 |
 
 ### Conflicts the owner decided
 

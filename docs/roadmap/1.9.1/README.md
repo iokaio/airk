@@ -69,11 +69,11 @@ Fix the foundations first. They make every other screen honest about what is rea
 
 ## Related work
 
-- [../simplification.md](../simplification.md): a separate review of how busy each screen is and which controls and features to cut, with impact scores and [mockups](../simplification-mockups/README.md). The owner's choices where it conflicted with this plan are recorded above.
+- [simplification.md](simplification.md): a separate review of how busy each screen is and which controls and features to cut, with impact scores and [mockups](simplification-mockups/README.md). The owner's choices where it conflicted with this plan are recorded above.
 
 ## Owner choices between this plan and the simplification proposal (13 December 2026)
 
-The simplification proposal (`docs/roadmap/simplification.md`) conflicted with this plan in 13 places. The owner decided them as nine choices; where the simplification won, the affected item's fix shrinks or changes as described. The owner also decided D-03: the Workbench agent conversation stays open by default and is collapsible.
+The simplification proposal ([simplification.md](simplification.md)) conflicted with this plan in 13 places. The owner decided them as nine choices; where the simplification won, the affected item's fix shrinks or changes as described. The owner also decided D-03: the Workbench agent conversation stays open by default and is collapsible.
 
 | # | Decision | Recommendations | 1.9.1 item | Chosen | Result |
 | ---: | --- | --- | ---: | --- | --- |
