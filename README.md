@@ -13,7 +13,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your 
 - **The AIRK service and the `airk` CLI.** One per-user service, `airksvc`, owns indexing, storage and reads. It runs in the background and is the only AIRK process that stays resident. Its SQLite registry uses write-ahead logging (WAL), so writes can commit alongside saved readers. The `airk` command-line client, installed with the default shortcut `rk`, covers indexing, search, scope, records, scoring, agent setup and the Workbench. [CLI guide](docs/cli.md) · [CLI reference](docs/cli-reference.md) · [Running AIRK headless](docs/headless-cli.md) · [Process ownership](docs/architecture/process-model.md)
 - **Admin and Workbench in the browser.** `airk open` opens the Admin pages: Overview, Index library, Activity, Agents, Storage, Recovery, Service, Logs, Usage, Records, Scoring, Search and Help. `airk workbench --web` opens the browser Workbench for the current project. Both are served only on the loopback address.
 - **The Workbench console.** `airk workbench` with no subcommand opens the Workbench in the terminal. One-shot subcommands such as `airk workbench preview` and `airk workbench send` run the same steps from a script.
-- **The VS Code extension (optional).** The extension adds the Workbench and Management views to VS Code 1.140 or later. Install AIRK Service first. Use the **Dark** switch at the right of the AIRK title bar to choose Dark or Light. Dark is the default. VS Code views share the user setting, and the browser remembers its own choice.[^agents-window]
+- **The VS Code extension (optional).** The extension adds the Workbench and Management views to VS Code 1.140 or later. Install AIRK Service first. Use the **Dark** switch at the right of the AIRK title bar to choose Dark or Light. Dark is the default. VS Code views share the user setting, and the browser remembers its own choice.<sup>[1](#notes)</sup>
 - **MCP tools for coding agents.** Claude Code, Codex and GitHub Copilot in VS Code connect to the service over MCP and read the indexes you assign. See [Connect a coding agent](#connect-a-coding-agent).
 
 ## AIRK Workbench
@@ -271,4 +271,6 @@ Arbiter research credits include [CoSQA (Huang et al., 2021)](https://aclantholo
 
 AIRK is [Apache-2.0 licensed](LICENSE). Preserve [NOTICE](NOTICE), [third-party notices](THIRD_PARTY_NOTICES.md), original SPDX headers and dependency license bundles. Commits use the authorized human contributor's DCO sign-off.
 
-[^agents-window]: To try AIRK in the VS Code Agents window, see [Using AIRK in the VS Code Agents window](docs/agents-window.md).
+## Notes
+
+1. To try AIRK in the VS Code Agents window, see [Using AIRK in the VS Code Agents window](docs/agents-window.md).
