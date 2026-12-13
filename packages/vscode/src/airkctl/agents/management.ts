@@ -12,7 +12,9 @@ export function runAgentCommand(airkctl: Pick<Airkctl, 'oneShotJson' | 'session'
         if (stdin === undefined) throw new Error('Missing reviewed agent settings request.');
         return airkctl.oneShotJson(argv, { input: stdin });
     }
-    if (argv[0] === 'settings' && argv[1] === 'permission' || argv[0] === 'agents' && ['skills', 'sessions'].includes(argv[1])) return airkctl.oneShotJson(argv);
+    if (argv[0] === 'settings' && argv[1] === 'permission'
+        || argv[0] === 'agents' && ['skills', 'sessions'].includes(argv[1])
+        || argv[0] === 'workbench' && argv[1] === 'clients') return airkctl.oneShotJson(argv);
     return airkctl.session.json(argv);
 }
 
