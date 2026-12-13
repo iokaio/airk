@@ -15065,3 +15065,24 @@ check in `release-version.py verify-published` allows 180 seconds, shorter
 than Marketplace's listing delay; re-running that job alone cannot fetch the
 first attempt's artifact. Linux and macOS published assets were not
 downloaded and re-verified locally.
+
+## 13 December 2026 — Agent CLI updates before 1.9.1
+
+The owner had every agent CLI updated before 1.9.1 work starts, so the plan's G-PROBE check re-qualifies the versions users will have. Each CLI was updated with its own updater, as TYAI	dotn.
+
+| CLI | Before | After | Updater |
+| --- | --- | --- | --- |
+| Codex (standalone CLI that Orca launches) | 0.171.0 | 0.177.4 | `codex update` |
+| Claude Code | 2.1.330 | 2.1.346 | `claude update` |
+| Google Antigravity (`agy`) | 1.5.21 | 1.5.30 | `agy update` |
+| GitHub Copilot CLI | 1.0.125 | 1.0.125 (already current) | `copilot update` |
+| Grok | 1.0.112 | 1.0.112 (already current) | `grok update` |
+
+**Codex.**
+- 0.171.0 refused `gpt-6.3-astra` ("not supported when using Codex with a ChatGPT account").
+- After the update, `orca agent models --agent codex` lists it, and a one-line request ran on it.
+- The Codex app had changed the shared default in `~/.codex/config.toml` to `gpt-6.3-astra`. At the owner's request it is back to `gpt-6.2-sol` (effort unchanged), and a request with no model named ran on Sol.
+
+**Peer plugin.** After the updates, the `peer` plugin 0.2.0 is still enabled in Claude Code, Codex and Antigravity (16 skills in Antigravity), and the 16 linked peer skills still resolve for Copilot and Grok.
+
+**What changed since 1.9 qualification.** Codex, Claude Code and Antigravity changed versions, and Grok 1.0.112 is newer than the 1.0.100 used for 1.9. G-PROBE re-probes each of them before any 1.9.1 package relies on it.
