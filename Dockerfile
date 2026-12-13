@@ -82,6 +82,7 @@ COPY packages/admin/src/indexPage.tsx ./packages/admin/src/indexPage.tsx
 COPY packages/admin/src/projectCatalog.tsx ./packages/admin/src/projectCatalog.tsx
 COPY packages/admin/src/reviewRead.ts ./packages/admin/src/reviewRead.ts
 COPY packages/admin/src/workflowLifetime.ts ./packages/admin/src/workflowLifetime.ts
+COPY packages/ui/src/destinations.ts ./packages/ui/src/destinations.ts
 COPY packages/ui/src/evidenceCore.ts ./packages/ui/src/evidenceCore.ts
 COPY packages/ui/src/nativeMetadataCodec.ts ./packages/ui/src/nativeMetadataCodec.ts
 COPY packages/ui/src/review.ts ./packages/ui/src/review.ts

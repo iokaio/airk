@@ -18,7 +18,8 @@ import { currentSession, dropSession, logout, onSessionChange, type BrowserSessi
 import { Usage } from './usage';
 import { BundledHelp } from './bundledHelp';
 import { BrowserServiceHelp, browserHelpDestinations } from './browserServiceHelp';
-import { browserDestination, evidenceDestination, EVIDENCE_TOOLS, DESTINATION_ICONS, MAIN_DESTINATIONS } from '../../ui/src/navigation';
+import { browserDestination, evidenceDestination, EVIDENCE_TOOLS, DESTINATION_ICONS, MAIN_DESTINATIONS, type Destination } from '../../ui/src/navigation';
+import { DESTINATIONS, pageName, type DestinationGroup, type DestinationId } from '../../ui/src/destinations';
 import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { browserReviewAction, isBrowserReviewRoute } from './ReviewScreen';
 import { guidedEvidenceAction } from './EvidenceToolsScreen';
@@ -54,7 +55,7 @@ const serviceTabRoutes: Record<ServiceTab, 'service' | 'storage' | 'recovery'> =
   runtime: 'service', storage: 'storage', verification: 'recovery',
 };
 const servicePages = {
-  'workspace-switching': 'Workspace switching', records: 'Record settings', scoring: 'Local scoring status',
+  'workspace-switching': pageName('workspace-switching'), records: pageName('records'), scoring: pageName('scoring'),
 } as const;
 export type PageId = (typeof PAGES)[number][0] | keyof typeof servicePages;
 
@@ -67,6 +68,21 @@ export type PageId = (typeof PAGES)[number][0] | keyof typeof servicePages;
 export type Route = { page: PageId; params: URLSearchParams; seq: number; logLabel?: string };
 /** Agent settings is a second view of the Agents destination. */
 const destinationOf = (page: string) => browserDestination(page === 'agent-settings' ? 'agents' : page);
+type NavigationEntry = { id: DestinationId | Destination; label: string; icon: string };
+type NavigationGroup = { title: string; entries: readonly NavigationEntry[] };
+const BROWSER_GROUPS: readonly NavigationGroup[] = (['Manage', 'Investigate', 'Open'] as const satisfies readonly DestinationGroup[])
+  .map(title => ({ title, entries: DESTINATIONS.filter(entry => entry.group === title) }));
+/** The Management pages outside the browser keep the evidence tools in the menu. */
+const NATIVE_GROUPS: readonly NavigationGroup[] = ([
+  { title: 'Manage', ids: ['overview', 'indexes', 'activity', 'service', 'agents'] },
+  { title: 'Investigate', ids: ['search', 'code', 'docs', 'evidence', 'review'] },
+  { title: 'Help', ids: ['help'] },
+] as const satisfies readonly { title: string; ids: readonly Destination[] }[]).map(({ title, ids }) => ({ title, entries: ids.map(id => {
+  const entry = MAIN_DESTINATIONS.find(item => item.id === id)!;
+  const label = DESTINATIONS.find(item => item.id === id && item.group === 'Manage')?.label ?? entry.title;
+  return { id: entry.id, label, icon: DESTINATION_ICONS[entry.id] };
+}) }));
+
 /** Browser hub is inert: unavailable guided editor operations stay explicitly limited. */
 export function SearchWorkspace(props:{route:Route;onView(tools:boolean,tool?:string):void}):JSX.Element {
   const tools=props.route.params.get('view')==='tools',guided=props.route.params.get('tool'),route=isBrowserEvidenceRoute(guided)?guided:undefined,queryMounted=useRef(false);const lastTool=useRef<string>();if(route)lastTool.current=route;
@@ -248,7 +264,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
   const pageDestination = destinationOf(page);
   const workspacePage = pageDestination === 'service' || pageDestination === 'activity' ? pageDestination : page;
   const guidedTool = route.params.get('tool');
-  const currentDestination = page === 'search' && guidedTool ? evidenceDestination(guidedTool) : pageDestination;
+  const currentDestination = page === 'search' && guidedTool ? evidenceDestination(guidedTool) : pageDestination ?? page;
   const pageTitle = page === 'help' ? null
     : page === 'workspace-switching' || page === 'records' || page === 'scoring' ? servicePages[page]
     : page === 'search' ? (browser ? isBrowserReviewRoute(guidedTool) ? 'Review' : 'Search and evidence' : null)
@@ -367,6 +383,13 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
     void logout();
   };
 
+  const openDestination = (id: NavigationEntry['id']): void => {
+    const name = MAIN_DESTINATIONS.find(entry => entry.id === id)?.title;
+    const tool = EVIDENCE_TOOLS.find(group => group.title === name)?.entries[0][0];
+    if (tool) navigateSearch(true, tool);
+    else setPage(DESTINATIONS.find(entry => entry.id === id)!.browser);
+  };
+
   const titleBar = appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), page === 'help' ? 'AIRK Help' : 'AIRK Management');
 
   return (
@@ -377,46 +400,16 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
         {!browser && session && <button type="button" class="small secondary" onClick={() => endWith({ kind: 'logged_out' })}>Close connection</button>}
       </header>
       <nav id="console-navigation" class={'wk-navigation' + (menuOpen ? ' menu-open' : '')} aria-label="AIRK main navigation">
-        {[
-          { title: 'Manage', destinations: ['overview', 'indexes', 'activity', 'service', 'agents'] },
-          { title: 'Investigate', destinations: browser ? ['search', 'review'] : ['search', 'code', 'docs', 'evidence', 'review'] },
-          { title: browser ? 'Open' : 'Help', destinations: ['help'] },
-        ].map(group => <section class="console-nav-group" key={group.title} aria-label={group.title}>
+        {(browser ? BROWSER_GROUPS : NATIVE_GROUPS).map(group => <section class="console-nav-group" key={group.title} aria-label={group.title}>
           <h2>{group.title}</h2>
-          {group.destinations.flatMap(id => MAIN_DESTINATIONS.filter(entry => entry.id === id)).map(({ id, title, browser: target }) => {
-            const label = id === 'indexes' || id === 'activity' || id === 'service'
-              ? PAGES.find(([key]) => key === target)![1]
-              : browser && id === 'search' ? 'Search and evidence' : title;
-            return (
-          <button
-            key={id}
-            type="button"
-            title={label} aria-label={label}
+          {group.entries.map(({ id, label, icon }) => <button key={id} type="button" title={label} aria-label={label}
             class={`nav${id === currentDestination ? ' current' : ''}${id === 'code' ? ' nav-divider' : id === 'help' ? ' nav-help' : ''}`}
-            aria-current={id === currentDestination ? 'page' : undefined}
-            disabled={session === null && id !== 'overview' && id !== 'help'}
-            onClick={() => {
-              const tool = EVIDENCE_TOOLS.find(group => group.title === title)?.entries[0][0];
-              if (tool) navigateSearch(true, tool);
-              else setPage(target);
-              setMenuOpen(false);
-              content.current?.focus();
-            }}
-          >
-            <svg class="destination-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={DESTINATION_ICONS[id]} /></svg><span class="nav-label">{label}</span>
-          </button>
-            );
-          })}
+            aria-current={id === currentDestination ? 'page' : undefined} disabled={session === null && id !== 'overview' && id !== 'help'}
+            onClick={() => { openDestination(id); setMenuOpen(false); content.current?.focus(); }}>
+            <svg class="destination-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icon} /></svg><span class="nav-label">{label}</span>
+          </button>)}
           {browser && group.title === 'Open' && session !== null && <a href={PICKER}>Project spaces</a>}
-          {browser && group.title === 'Manage' && (['workspace-switching', 'records', 'scoring'] as const).map(id => (
-            <button key={id} type="button" title={servicePages[id]} aria-label={servicePages[id]}
-              class={'nav' + (id === page ? ' current' : '')} aria-current={id === page ? 'page' : undefined} disabled={session === null}
-              onClick={() => { setPage(id); setMenuOpen(false); content.current?.focus(); }}>
-              <svg class="destination-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"
-                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={DESTINATION_ICONS[id === 'records' ? 'review' : id === 'workspace-switching' ? 'indexes' : 'service']} /></svg>
-              <span class="nav-label">{servicePages[id]}</span>
-            </button>
-          ))}
         </section>)}
       </nav>
       <main ref={content} tabIndex={-1} aria-label={session === null ? 'Management session' : 'Admin workspace'}>

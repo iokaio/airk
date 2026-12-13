@@ -307,6 +307,7 @@
     "packages/ui/src/appearance.ts",
     "packages/ui/src/browserPilot.ts",
     "packages/ui/src/density.css",
+    "packages/ui/src/destinations.ts",
     "packages/ui/src/errorCatalog.ts",
     "packages/ui/src/errorMessages.ts",
     "packages/ui/src/evidenceCore.ts",

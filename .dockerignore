@@ -277,6 +277,7 @@ packages/vscode/src/test/fixtures/**
 !packages/ui/generated/help-manifest.json
 !packages/ui/src/apiPort.ts
 !packages/ui/src/browserPilot.ts
+!packages/ui/src/destinations.ts
 !packages/ui/src/helpMarkdown.ts
 !packages/ui/src/helpRoute.ts
 !packages/ui/src/helpSchema.ts
