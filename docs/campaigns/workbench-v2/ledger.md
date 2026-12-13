@@ -15125,3 +15125,14 @@ Screens still need the owner's approval before visible changes are built.
 **Coordinator decisions.**
 - C-109 routes: `search`, `evidence`, `context`, `activity` and `records` are Workbench views. Management and Help stay the existing `manage/overview` and `manage/help` project addresses. Only `compose` and `records` accept an ID. Lane B holds the contract-generation lock first.
 - WP-05 may also change `AdminPage.for_folder` in `crates/airkctl/src/cli.rs`, one condition in `packages/admin/src/main.tsx`, the generated Admin, CLI and Help outputs, and a new `scripts/appearance-review/capture-projects.mjs`. The folder travels in the page fragment, so it is never sent to the service, and it is removed from the address after the form reads it.
+
+## 13 December 2026 — Decision 110 amended: vector counts are live only
+
+**Finding (lane C, C-110).** `WorkProgress` is persisted and its reader rejects unknown fields. Saved counts would stop 1.9.0 from reading or updating a project's progress if a 1.9.1 activation rolled back; the installer refuses a downgrade, but an executable rollback does not downgrade metadata. This comes from reading the code at `1d8622c89`. The store replay that demonstrates it is part of C-110 and had not been reported when this was written.
+
+**Owner decision.** "Amend with option A": the counts are shown live and never saved. Persisted progress does not change. [Decision 110](decisions.md) and the C-110 and WP-18 blocks of the [plan](../../roadmap/1.9.1/impl-plan.md) are updated.
+
+**Other coordinator decisions since launch.**
+- C-109 may edit `scripts/tests/test_contract_types.py`, `scripts/dev/check-workbench-help.py` and its test. An admitted Workbench view with no screen must be a pending row owned by WP-16.
+- WP-05 may add `scripts/appearance-review/project_console.py` if no existing console driver fits. After scope approval it may admit `packages/ui/src/terms.ts` to the VS Code bundles that use it.
+- WP-21 owns the old project names in Help article text, which no package owned before.

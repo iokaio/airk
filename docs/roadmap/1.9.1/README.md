@@ -95,5 +95,5 @@ Several files end with "Owner decisions". The ones that block implementation are
 - ~~**Project name.**~~ Decided 13 December 2026: "project" everywhere users see it (item 5).
 - ~~**Workbench URLs.**~~ Decided 13 December 2026: each of the seven rail entries gets its own route (decision 109, item 16).
 - ~~**Gemini CLI.**~~ Decided 13 December 2026: Gemini CLI becomes a full Workbench agent in 1.9.1 (item 8a).
-- ~~**Progress fields.**~~ Decided 13 December 2026: `WorkProgress` gains optional vector-build file counts (decision 110, item 18).
+- ~~**Progress fields.**~~ Decided 13 December 2026: vector-build file counts are shown live beside the progress record and never saved (decision 110 as amended, item 18).
 - **Sample content.** Which design-sample features are removed outright and which wait for real data: item 9.
