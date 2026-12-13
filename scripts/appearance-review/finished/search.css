@@ -72,3 +72,10 @@
 .wk-shell .wk-rail .browse summary { color: var(--wk-rail-ink); }
 .wk-shell .wk-main button:disabled, .wk-shell button.wk-primary:disabled { opacity: .7; border: 1px dashed var(--wk-edge); background: transparent; color: var(--wk-muted); }
 .wk-shell .alert .command { display: block; margin: 6px 0; padding: 7px 9px; border: 1px solid var(--wk-edge); background: var(--wk-canvas); font-size: 12px; }
+.wk-agent .latest { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 6px 0; font-size: 13px; }
+.wk-agent .latest .refused { color: var(--wk-error); font-weight: 600; }
+.wk-agent .wk-inline-activity { margin-top: 8px; }
+.wk-agent .wk-inline-activity ol { margin: 0; padding-left: 20px; }
+.wk-agent .wk-inline-activity li { display: list-item; padding: 3px 0; overflow-wrap: anywhere; }
+.wk-agent .wk-inline-activity .refused { color: var(--wk-error); font-weight: 600; margin-left: 8px; }
+.wk-agent ol.detail-list { list-style: decimal; padding-left: 20px; }

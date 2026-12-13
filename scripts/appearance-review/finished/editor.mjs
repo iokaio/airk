@@ -11,7 +11,7 @@ export const styles = 'packages/admin/src/browser.css';
 export const sheets = ['search', 'editor'];
 export const after = [{ file: '02-editor-search.png', box: [40, 1293, 1242, 770] }, { file: '10-editor-turn.png', box: [40, 1202, 1242, 526] }];
 
-const { button, primary, select, code, details, form, list, results, found, inContext, scored, recipient, caution, viewTabs, attached, message, send, options, pane, ready, opened, searched, MESSAGE, FOLDER, PASSAGE } = parts;
+const { button, primary, select, code, details, form, list, results, found, inContext, scored, recipient, caution, viewTabs, attached, message, send, options, pane, ready, opened, searched, latest, READ, MESSAGE, FOLDER, PASSAGE } = parts;
 const shared = browser.flatMap(([, items]) => items);
 /** A state that looks the same as in the browser, under its own number and caption here. */
 const same = (name, changes) => {
@@ -119,12 +119,15 @@ export const groupsOfStates = [
     same('permission'),
     { name: 'finished', title: 'The reply', caption: 'The message box is ready for the next turn.', ...searched(passages, inContext),
       chat: pane(recipient('Codex · Ready') + caution + viewTabs('Conversation', 5) + `<div class="turn"><strong>You</strong><p>${MESSAGE}</p></div><div class="turn"><strong>Codex</strong> <span class="muted">· Finished</span><p>The limit is RETRY_LIMIT in src/config/retry.ts, line 13. It is read in two places: shouldRetry in the API and submitPayment in the web checkout.</p></div>`
-        + details('Activity · 5 events') + attached + message('') + options + send('Type a message.', { preview: false })) },
+        + latest(READ, 5) + attached + message('') + options + send('Type a message.', { preview: false })) },
     same('collapsed'),
+    same('tool-activity'),
+    same('refused-event'),
   ]],
 ];
 
 export const differences = [
+  ['A turn’s events have one list, under Tool activity. Conversation names the latest one and has a button that opens the list.', 'You chose this for the browser. A refused event is named on the Conversation line, and a permission request stays above the tabs.'],
   ['Everything that differs in the browser drawing differs here in the same way.', 'Both hosts use the same list and conversation, so you learn them once.'],
   ['The line about local scoring appears only when the results are scored.', 'An ordinary list has no second order to show.'],
   ['The review page has Back to search and Restore.', 'Edit selection opens the evidence list. Back to search returns to your results, and Restore puts back an item you removed.'],
@@ -137,4 +140,3 @@ export const question = {
   text: 'Should the review of an outgoing message fill the page, as drawn?',
   recommendation: 'We drew it in place of the results, because you can then read the whole message and its evidence at once. The browser would use the same page, in place of its preview section.',
 };
-export const optional = ['Show one activity timeline. Today the same events are listed under Conversation and again under Tool activity; Conversation would keep only the latest state and a link.'];

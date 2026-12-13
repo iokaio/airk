@@ -54,6 +54,14 @@ const found = passages.length + ' matches · 3 of 3 indexes searched';
 const scored = `Locally scored · ${button('Show ordinary order', 'wk-link')}`;
 const inContext = { 0: { added: true } };
 
+/** The turn's events have one list, under Tool activity. Conversation names the latest and leads to it. */
+const latest = (text, count, note = '') => `<p class="latest"><span class="muted">Latest</span> <span>${text}</span>${note ? `<span class="refused">${note}</span>` : ''}${button(`Show all ${count} events`, 'wk-link')}</p>`;
+const READ = `AIRK · airk_read_file · ${code('src/config/retry.ts')}`;
+/** One row for each event, oldest first. Who saw it and the indexed version are in the one Details below the list. */
+const EVENTS = [['AIRK · airk_search', 'Refused'], ['AIRK · airk_search', '', 'Indexed version 12'], [READ, '', 'Indexed version 12'], [`AIRK · airk_read_file · ${code('src/checkout/submit.ts')}`, '', 'Indexed version 9']];
+const activity = `<section class="wk-inline-activity" aria-label="Recorded tool activity"><ol aria-label="Recorded events">${EVENTS.map(([text, refused]) => `<li><span>${text}</span>${refused ? `<span class="refused">${refused}</span>` : ''}</li>`).join('')}</ol></section>`
+  + details('Details', `<ol class="detail-list">${EVENTS.map(([, refused, version = 'No indexed version']) => `<li>Seen by Workbench · ${version}</li>`).join('')}</ol><p class="why">Some revisions are unavailable.</p><div class="row-actions">${button('Refresh', 'wk-link')}</div>`, true);
+
 const MESSAGE = 'Which setting controls the retry limit, and where is it used?';
 /** The agent menu goes with the other two, unless choosing another agent is the way out. */
 const recipient = (agent, off, folder = api.path, agentOff = off) => `<div class="recipient"><label>Agent</label><span>${select('Agent', agent, agentOff)}${button('Refresh agents')}</span>
@@ -128,12 +136,17 @@ export const groupsOfStates = [
         + details('Outgoing preview · Ready to send', `<dl><dt>Destination</dt><dd>Codex · OpenAI</dd><dt>Billing</dt><dd>Unknown</dd><dt>Can read</dt><dd>payments-api, payments-web, payments-docs</dd><dt>Working folder</dt><dd>${code(api.path)}</dd><dt>Editing</dt><dd>Ask before editing</dd><dt>Attachment</dt><dd>214 bytes of 8,192</dd><dt>Included</dt><dd>${code('src/config/retry.ts')} · lines 12–18</dd><dt>Omitted</dt><dd>Nothing</dd><dt>Sub-agents</dt><dd>Off. The terminal Workbench can allow them with ${code('/subagents&nbsp;on')}</dd></dl><div class="row-actions">${button('Inspect packet in workspace')}</div>`, true) + send('', { ready: true })) },
     { name: 'running', title: 'A turn is running', caption: 'Stop is always in view. Tool activity appears once there is some, with a count.', ...searched(passages, inContext),
       chat: pane(recipient('Codex · Ready', true) + caution + viewTabs('Conversation', 3) + `<div class="turn"><strong>You</strong><p>${MESSAGE}</p></div><div class="turn"><strong>Codex</strong> <span class="muted">· Responding</span><p>The limit is RETRY_LIMIT in src/config/retry.ts, line 13. It is read in two places: shouldRetry in the API and submitPayment in the web checkout…</p></div>`
-        + details('Activity · 3 events') + message('', true) + `<div class="row-actions send">${button('Stop', 'wk-primary')}${button('Check turn status')}</div><p class="why">You can write the next message when this turn ends.</p>`) },
+        + latest(READ, 3) + message('', true) + `<div class="row-actions send">${button('Stop', 'wk-primary')}${button('Check turn status')}</div><p class="why">You can write the next message when this turn ends.</p>`) },
     { name: 'permission', title: 'The agent asks for permission', caption: 'The request sits above the tabs and cannot be missed. If the conversation is collapsed, it opens.', ...searched(passages, inContext),
       chat: pane(recipient('Codex · Ready', true) + caution + `<section class="ask"><strong>Permission requested</strong><p>Codex wants to edit a file.</p><p>Target ${code(api.path + '\\src\\config\\retry.ts')}</p><div class="row-actions">${primary('Allow once')}${button('Deny')}</div></section>`
-        + viewTabs('Conversation', 4) + `<div class="turn"><strong>You</strong><p>Raise the retry limit to 5.</p></div><div class="turn"><strong>Codex</strong> <span class="muted">· Waiting for permission</span><p>I will change RETRY_LIMIT from 3 to 5.</p></div>` + details('Activity · 4 events') + `<div class="row-actions send">${button('Stop')}${button('Check turn status')}</div>`) },
+        + viewTabs('Conversation', 4) + `<div class="turn"><strong>You</strong><p>Raise the retry limit to 5.</p></div><div class="turn"><strong>Codex</strong> <span class="muted">· Waiting for permission</span><p>I will change RETRY_LIMIT from 3 to 5.</p></div>` + latest('Permission requested', 4) + `<div class="row-actions send">${button('Stop')}${button('Check turn status')}</div>`) },
     { name: 'collapsed', title: 'The conversation collapsed', caption: 'Search takes the full width. Chat shows that a draft is waiting, and your choice is remembered.', ...searched(passages, inContext), chat: '',
       closed: `<span class="chat-closed">${button('<span class="dot" style="display:inline-block;margin-right:6px"></span>Chat · draft')}</span>` },
+    { name: 'tool-activity', title: 'Tool activity', caption: 'The one list of what happened in this turn. A refused event says so in its row. Details, drawn open here, says who saw each event and which indexed version it used.', ...searched(passages, inContext),
+      chat: pane(recipient('Codex · Ready', true) + caution + viewTabs('Tool activity', 4) + activity + `<div class="row-actions send">${button('Stop', 'wk-primary')}${button('Check turn status')}</div>`) },
+    { name: 'refused-event', title: 'A refused event', caption: 'The Conversation line says that something was refused, so a failure is never hidden behind the tab.', ...searched(passages, inContext),
+      chat: pane(recipient('Codex · Ready', true) + caution + viewTabs('Conversation', 4) + `<div class="turn"><strong>You</strong><p>${MESSAGE}</p></div><div class="turn"><strong>Codex</strong> <span class="muted">· Responding</span><p>The limit is RETRY_LIMIT in src/config/retry.ts, line 13.</p></div>`
+        + latest(`AIRK · airk_read_file · ${code('src/checkout/submit.ts')}`, 4, '1 refused') + message('', true) + `<div class="row-actions send">${button('Stop', 'wk-primary')}${button('Check turn status')}</div><p class="why">You can write the next message when this turn ends.</p>`) },
   ]],
 ];
 
@@ -144,6 +157,7 @@ export const differences = [
   ['Working folder and Permission are menus.', 'You choose both today. The After panel printed them as text.'],
   ['Refresh agents is beside the agent.', 'Today it is inside a closed section, so a new user cannot find it.'],
   ['One closed line holds outgoing instructions and the saved permission.', 'Those controls exist, and the After panel left them out.'],
+  ['A turn’s events have one list, under Tool activity. Conversation names the latest one and has a button that opens the list.', 'You chose this. Today both places list the same events. A refused event is named on the Conversation line, and a permission request stays above the tabs.'],
   ['The line about sub-agents is in the preview.', 'One After panel printed it under every message. It matters when you check what will be sent.'],
   ['Results have no “Indexed passages” heading.', 'It repeated the Results heading just above it.'],
   ['Each result keeps its file type and its excerpt on one line.', 'This is today’s row, and it shows more results on the page.'],
@@ -162,7 +176,6 @@ export const assumed = [
   ['The preview shows the size limit for evidence. The browser has no control to change it.', 'The browser uses this fixed limit today, and a control would add a setting to a busy column.'],
   ['The middle permission level is called “Edit automatically” in every place. It is not visible in these drawings.', 'Some places call it “Auto” today. The longer name says what the agent will do.'],
 ];
-export const optional = ['Show one activity timeline. Today the same events are listed under Conversation and again under Tool activity; Conversation would keep only the latest state and a link.'];
 
 /** The parts that the VS Code screen shares, so both hosts show the same thing. */
-export const parts = { button, primary, select, code, details, form, list, results, found, inContext, scored, recipient, caution, viewTabs, attached, message, send, options, pane, ready, blocked, opened, searched, MESSAGE, FOLDER, PASSAGE };
+export const parts = { button, primary, select, code, details, form, list, results, found, inContext, scored, recipient, caution, viewTabs, attached, message, send, options, pane, ready, blocked, opened, searched, latest, activity, READ, MESSAGE, FOLDER, PASSAGE };
