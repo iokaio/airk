@@ -74,3 +74,20 @@ The command writes a PNG of every drawing at 1440 by 900 or taller, dark and
 light, and one self-contained `index.html`. It refuses a page that shows a
 local path outside the fictional folders or that is wider than the window.
 Delete a screen's module once the built screen replaces its drawings.
+
+## Built screens
+
+`capture-built.mjs` compares a built screen with its approved drawing. For each
+drawing, `finished/projectsBuilt.mjs` gives the fictional service replies and
+the steps that bring the product to the same state. Run it from the repository
+root, after `npm ci` in `packages/admin` and `packages/vscode`:
+
+```text
+node scripts/appearance-review/capture-built.mjs projects <empty-folder> [drawing name …]
+```
+
+The product is bundled from its current sources and opened in an isolated
+Chromium profile, with no AIRK service. Each drawing gives four PNGs, drawn and
+built, dark and light, numbered as in the gallery. `differences.json` and the
+printed report list the text and controls that only one of the two has. Text
+that only changes place is not reported, so look at the pictures too.
