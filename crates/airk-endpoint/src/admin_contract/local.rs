@@ -136,7 +136,7 @@ pub(super) const WORKBENCH_ROUTES: &[WorkbenchRoute] = &[
 
 fn screen(space: Space, path: &str) -> Option<Screen> {
     if let Some(view) = path.strip_prefix("manage/") {
-        if matches!(view, "records" | "scoring") {
+        if matches!(view, "projects" | "records" | "scoring") {
             return (space == Space::Service).then_some(Screen::Manage);
         }
         return matches!(

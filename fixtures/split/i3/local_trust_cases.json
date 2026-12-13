@@ -464,6 +464,18 @@
       "service_shell"
     ],
     [
+      "/admin/spaces/service/manage/projects",
+      "service_shell"
+    ],
+    [
+      "/admin/spaces/service/manage/projects/extra",
+      "missing"
+    ],
+    [
+      "/admin/spaces/prj_01010101010101010101010101010101/manage/projects",
+      "missing"
+    ],
+    [
       "/admin/spaces/service/manage/records",
       "service_shell"
     ],
