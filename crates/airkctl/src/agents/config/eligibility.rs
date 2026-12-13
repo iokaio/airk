@@ -135,7 +135,7 @@ fn resolve_git_path(
     Ok(None)
 }
 
-fn invoke_git(
+fn git(
     program: &Path,
     at: &Path,
     args: &[&str],
@@ -168,8 +168,13 @@ fn invoke_git(
         .map_err(|_| format!("Git {} did not complete within the archive proof", args[0]))
 }
 
-fn git(program: &Path, at: &Path, args: &[&str], input: Option<Vec<u8>>) -> Result<String, String> {
-    let result = invoke_git(program, at, args, input)?;
+fn git_stdout(
+    program: &Path,
+    at: &Path,
+    args: &[&str],
+    input: Option<Vec<u8>>,
+) -> Result<String, String> {
+    let result = git(program, at, args, input)?;
     if !result.output.success || result.output.text != result.stdout {
         return Err(format!(
             "Git {} did not confirm archive eligibility",
@@ -266,15 +271,15 @@ fn source_with_git<'a>(
     let markers = ancestor_markers(parent, ancestors, user_level)?;
     let installed = locate(parent)?;
     match (markers.closest_worktree, installed) {
-        (None, git) => {
+        (None, installed) => {
             if let Some(package) = markers.package {
                 return Err(format!(
                     "Package marker {} prevents an outside-Git edit",
                     package.display()
                 ));
             }
-            if let Some(program) = &git {
-                let result = invoke_git(program, parent, &["rev-parse", "--show-toplevel"], None)?;
+            if let Some(program) = &installed {
+                let result = git(program, parent, &["rev-parse", "--show-toplevel"], None)?;
                 if result.output.success
                     || !result.stdout.is_empty()
                     || result.output.text.trim()
@@ -286,13 +291,13 @@ fn source_with_git<'a>(
                     );
                 }
             }
-            Ok(Source::OutsideGit { git })
+            Ok(Source::OutsideGit { git: installed })
         }
         (Some(_), None) => {
             Err("A Git marker was found, but no trusted Git executable is available".into())
         }
         (Some(expected), Some(program)) => {
-            let output = git(&program, parent, &["rev-parse", "--show-toplevel"], None)?;
+            let output = git_stdout(&program, parent, &["rev-parse", "--show-toplevel"], None)?;
             let root = Path::new(output.trim())
                 .canonicalize()
                 .map_err(|_| "Cannot resolve the Git worktree reported by Git")?;
@@ -575,7 +580,7 @@ impl Eligibility {
             } else {
                 "literal"
             };
-            let tracked = git(
+            let tracked = git_stdout(
                 program,
                 root,
                 &[
@@ -613,7 +618,7 @@ impl Eligibility {
                 input.extend_from_slice(path.as_bytes());
                 input.push(0);
             }
-            let result = invoke_git(
+            let result = git(
                 program,
                 root,
                 &["check-ignore", "--no-index", "-z", "--stdin"],
