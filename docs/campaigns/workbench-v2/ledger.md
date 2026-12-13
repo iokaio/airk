@@ -15235,3 +15235,12 @@ Screens still need the owner's approval before visible changes are built.
 
 **Recovery copy message (coordinator ruling, WP-08).** A successful edit of an existing agent settings file returns an optional `recovery` object with the copy's path and a message. It is added to the local command result only, and no generated schema changes. The plain text output shows it too. SCR-06 must show it on the Agents pages in the browser and VS Code.
 - **Exports (coordinator ruling).** When a user copies or downloads the result of their own Connect, repair or removal, it keeps the recovery copy's path. That result already names the settings file. The path stays out of support diagnostics, logs and the installed-agent export. SCR-06 must say that the downloaded result includes local paths.
+
+**SCR-09 terminal drawings approved (coordinator, 13 December 2026).** The coordinator looked at all 23 scenes and approved them for implementation with these corrections, to be shown in the built captures:
+- Enter runs `refresh` and `next` in the index picker, and the prompt says Enter. F2 keeps working.
+- The running-turn screen says what the first and second Ctrl+C do.
+- `/help` lists F6 and F8 if they still work, because the footer no longer shows them.
+- Each permission level has one name on every screen.
+- The refusal on screen 20 and the Linux browser helper failures on screen 16 say what to do next.
+- A finished vector build row uses a sentence, not raw JSON.
+- The context and removed-item limits follow decision 123.

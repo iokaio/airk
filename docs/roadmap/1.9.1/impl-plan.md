@@ -363,6 +363,8 @@ Native work with no screen of its own: C-109, C-110 and C-111 (landed), the WP-1
 
 **Choices made for SCR-03** (decision 117). In both hosts, the review of an outgoing message takes the place of the search results while the user reads it. VS Code keeps its control for the evidence size limit, on the Context page that SCR-04 builds. The browser only shows the limit.
 
+**Context limits for SCR-09 and SCR-04** (decision 123). The limit of 128 counts active context items only. Up to 32 removed items are kept separately and can be restored. SCR-09 builds this in the terminal; SCR-04 builds it in the browser and VS Code.
+
 **Changes not in 1.9.1 unless the owner adds them.** These 20 simplification recommendations are in neither a package nor an After design. The coordinator lists the ones that touch a screen when that screen's drawing goes to the owner.
 
 | Screen | Recommendations |
