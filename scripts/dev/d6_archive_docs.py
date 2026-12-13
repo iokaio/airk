@@ -138,6 +138,7 @@ UNRESOLVED_OK = {
 ADDED = {
     "docs/history/architecture-log-2026-11-09.md": "docs/architecture/architecture.md (phase log, step D6c)",
     "docs/history/operations-1.2.md": "docs/operations.md (predecessor instructions)",
+    "docs/history/readme-candidate-notices-1.8.md": "README.md (1.8.x candidate notices, moved for 1.9.0)",
 }
 
 LINK_SUFFIXES = {".md", ".html"}
