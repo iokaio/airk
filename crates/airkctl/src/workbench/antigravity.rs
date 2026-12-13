@@ -17,10 +17,6 @@ pub(super) const SIGN_IN: &str = "Sign in with agy acp --login in a terminal.";
 pub(super) const LIMITS: &str = "Full access only. Antigravity ACP can edit without approval. Workbench child controls are unavailable.";
 #[cfg(not(windows))]
 pub(super) const LIMITS: &str = "Antigravity Workbench turns are supported on Windows only.";
-#[cfg(windows)]
-pub(super) const EDIT_MODES: &[EditMode] = &[EditMode::FullAccess];
-#[cfg(not(windows))]
-pub(super) const EDIT_MODES: &[EditMode] = &[];
 
 pub(super) fn arguments() -> Vec<String> {
     [

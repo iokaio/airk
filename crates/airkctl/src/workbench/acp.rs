@@ -186,15 +186,11 @@ impl Client {
     }
 
     fn edit_modes(self) -> &'static [EditMode] {
-        match self {
-            Self::Copilot => &[
-                EditMode::FullAccess,
-                EditMode::AskBeforeEditing,
-                EditMode::ReadOnly,
-            ],
-            Self::Grok => grok::EDIT_MODES,
-            Self::Antigravity => antigravity::EDIT_MODES,
-        }
+        admitted_modes(match self {
+            Self::Copilot => "copilot",
+            Self::Grok => "grok",
+            Self::Antigravity => "agy",
+        })
     }
 
     pub fn arguments(self, mode: EditMode) -> Vec<String> {
@@ -765,11 +761,9 @@ impl Permission {
 type Probe = fn(&str, &Path) -> auth::Status;
 
 pub(super) fn admitted_modes(id: &str) -> &'static [EditMode] {
-    use EditMode::{AskBeforeEditing, Automatic, FullAccess, ReadOnly};
-    match id {
-        "claude" | "codex" => &[FullAccess, Automatic, AskBeforeEditing, ReadOnly],
-        other => Client::from_id(other).map_or(&[], Client::edit_modes),
-    }
+    use airk_core::workbench_owner::agent_catalog::{self, AgentPlatform};
+
+    agent_catalog::admitted_modes(id, AgentPlatform::current())
 }
 
 /// Claude is excluded until its coordinator server survives safe mode (1.9.x).
