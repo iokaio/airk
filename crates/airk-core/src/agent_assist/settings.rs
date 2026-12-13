@@ -1730,6 +1730,96 @@ mod tests {
     }
 
     #[test]
+    fn gemini_permission_round_trips_with_v1_9_0_settings() {
+        use workbench_permissions::{
+            AgentCli, PermissionChange, PermissionLevel, PermissionUpdate,
+        };
+
+        // Handwritten from the v1.9.0 settings catalog and JSON writer.
+        let fixture = concat!(
+            "{\n",
+            "  \"workbench.permissions.generation\": 1,\n",
+            "  \"workbench.permissions.codex\": \"ask_before_editing\"\n",
+            "}\n",
+        );
+        let (store, dir) = temp_store("gemini-v1-9-0-permissions", Some(fixture));
+        let document = store.document("");
+        assert!(document.exists);
+        assert!(document.problems.is_empty());
+        assert_eq!(std::fs::read(store.path()).unwrap(), fixture.as_bytes());
+        assert_eq!(
+            document
+                .agent_permission_policy(AgentCli::Codex)
+                .unwrap()
+                .saved_level,
+            Some(PermissionLevel::AskBeforeEditing)
+        );
+        assert_eq!(
+            document
+                .agent_permission_policy(AgentCli::Gemini)
+                .unwrap()
+                .saved_level,
+            None
+        );
+
+        store
+            .apply_permission(&PermissionUpdate {
+                action_token: None,
+                agent: AgentCli::Gemini,
+                expected_revision: document.revision,
+                change: PermissionChange::Save {
+                    level: PermissionLevel::Automatic,
+                },
+            })
+            .unwrap();
+        let persisted: Value =
+            serde_json::from_slice(&std::fs::read(store.path()).unwrap()).unwrap();
+        assert_eq!(
+            persisted,
+            serde_json::json!({
+                "workbench.permissions.generation": 2,
+                "workbench.permissions.codex": "ask_before_editing",
+                "workbench.permissions.gemini": "automatic",
+            })
+        );
+        let reopened = Store::new(store.path().to_path_buf()).document("");
+        assert!(reopened.problems.is_empty());
+        assert_eq!(
+            reopened
+                .agent_permission_policy(AgentCli::Gemini)
+                .unwrap()
+                .saved_level,
+            Some(PermissionLevel::Automatic)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn gemini_permission_review_refuses_every_level_without_a_qualified_mode() {
+        use workbench_permissions::{
+            AgentCli, AgentPermissionPolicy, PermissionLevel, PermissionSource,
+        };
+
+        let policy = AgentPermissionPolicy {
+            agent: AgentCli::Gemini,
+            settings_revision: "fixture".into(),
+            saved_level: Some(PermissionLevel::FullAccess),
+            full_access_acknowledged: true,
+        };
+        for level in [
+            PermissionLevel::FullAccess,
+            PermissionLevel::Automatic,
+            PermissionLevel::AskBeforeEditing,
+        ] {
+            let review = policy.review(Some(level), &[]);
+            assert_eq!(review.requested.level, level);
+            assert_eq!(review.requested.source, PermissionSource::Draft);
+            assert_eq!(review.effective, None, "{level:?}");
+            assert!(!review.acknowledgement_required);
+        }
+    }
+
+    #[test]
     fn workbench_permission_fallback_cannot_increase_access() {
         use workbench_permissions::PermissionLevel::{AskBeforeEditing, Automatic, FullAccess};
         assert_eq!(
