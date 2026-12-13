@@ -14,3 +14,43 @@ Each baseline pair shows the same renderer because those panels had no
 appearance switch. The revised pass checks that each renderer received its
 requested mode before capture. The captures cover the webview contents
 without VS Code window chrome or a running AIRK Service.
+
+## Project screens
+
+`capture-projects.mjs` captures every screen where a user meets a project:
+today's browser Management and Workbench pages, the VS Code pages and the
+terminal project picker, each dark and light. `project_console.py` opens the
+terminal picker in a pseudoconsole and reuses the renderer in
+[`scripts/ui-review/console_theme.py`](../ui-review/console_theme.py). The
+existing console drivers could not be called directly, because they need their
+own inner process and role boards.
+
+The browser and terminal captures run while the private service from
+[`scripts/ui-review`](../ui-review/README.md) is alive. That service has its
+own folders, projects and browser profile. Build it as that README describes,
+then run from the repository root:
+
+```powershell
+$env:AIRK_UI_REVIEW_DRIVER = "$PWD\scripts\appearance-review\capture-projects.mjs"
+$env:NODE_OPTIONS = '--import=' + ([uri]"$PWD\scripts\ui-review\fixture-hook.mjs").AbsoluteUri
+$env:AIRK_PROJECT_SCREENS = '<existing empty private folder>'
+$env:AIRK_PROJECT_PYTHON = '<python.exe with pywinpty, pyte and Pillow>'
+cargo test -p airk-cli --no-default-features --features test-i4-fixture --test combined_reads --locked --timings -- --exact combined_reads::ui_review::capture_ui_review --ignored --nocapture
+```
+
+`node scripts/appearance-review/capture-projects.mjs editor` adds the VS Code
+pages to the same folder. They use the compiled extension and sample data, with
+no VS Code window or service. `AIRK_PROJECT_STEPS` limits a run to the named
+steps. Later steps use folders and projects that earlier steps make.
+
+With `AIRK_PROJECT_PROPOSALS=1`, the script also draws the proposed version
+of each screen over the captured page.
+`node scripts/appearance-review/capture-projects.mjs gallery <captures> <output.html>`
+puts both beside the matching panel in
+[the simplification mockups](../../docs/roadmap/1.9.1/simplification-mockups/README.md)
+in one self-contained page.
+
+The run also checks `--for-folder` from the command to the form with folder
+names that contain a space, `#`, `&`, `%`, `+` and non-ASCII letters. Every
+capture is refused if it shows a local path. Keep the output outside the
+repository or in an ignored folder.
