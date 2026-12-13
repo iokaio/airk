@@ -122,7 +122,7 @@ pub struct Hooks {
         Option<airk_core::service::RuntimeProcess>,
     ) -> Observation<'a>,
     /// Work summary for an unscoped `airk_diagnostics` call.
-    pub(crate) runtime_work: for<'a> fn(&'a Path, WorkerIdentity) -> Observation<'a>,
+    pub(crate) runtime_work: for<'a> fn(&'a Path, WorkerIdentity, bool) -> Observation<'a>,
     /// Rebuild observation bound to the project's kernel.
     pub(crate) rebuild_observation: fn(
         &Path,
@@ -560,7 +560,14 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                     None => {
                         if request.tool == "airk_diagnostics" && grant.scope.is_none() {
                             tools.set_runtime((state.hooks.runtime_bundle)(&state.control, state.identity, request.frontend).await);
-                            tools.set_work((state.hooks.runtime_work)(&state.control, state.identity).await);
+                            tools.set_work(
+                                (state.hooks.runtime_work)(
+                                    &state.control,
+                                    state.identity,
+                                    state.execution.is_some(),
+                                )
+                                .await,
+                            );
                         }
                         mark("worker_status_handler_started");
                         let result = match &read_context {
