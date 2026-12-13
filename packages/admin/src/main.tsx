@@ -4,6 +4,7 @@ import { bindAppearanceControl, browserAppearancePreference } from '../../ui/src
 import { App } from './app';
 import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { BrowserProjectPage } from './BrowserProjectPage';
+import { folderPrefill } from './folderPrefill';
 import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR } from './browserRoutes';
 import { browserServiceUnreachable, observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace, currentSession, dropSession } from './session';
@@ -34,7 +35,8 @@ async function start(): Promise<void> {
   const jobsAnchor = route.area === 'manage' && route.space === 'service'
     && (route.view === 'activity' || route.view === 'logs' || route.view === 'usage')
     && hash.startsWith('#' + route.view + '?');
-  const anchor = searchAnchor || evidenceAnchor || workspaceAnchor || jobsAnchor ? hash : '';
+  const folderAnchor = path === PICKER && folderPrefill(hash) !== undefined;
+  const anchor = searchAnchor || evidenceAnchor || workspaceAnchor || jobsAnchor || folderAnchor ? hash : '';
   if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
   root.className = '';
   root.replaceChildren();
@@ -57,6 +59,9 @@ async function start(): Promise<void> {
       openingHealth={owner && health?.kind === 'ok' && serviceObservedAt !== undefined ? {
         owner, observation: { phase: 'done', operation: 'service.health', result: health, at: serviceObservedAt },
       } : undefined} />, root);
+    // The page holds the folder now, so drop it from the address and history.
+    // A page that could not open keeps it for the next reload.
+    if (folderAnchor && kind === 'none') window.history.replaceState(null, '', path);
   } else {
     adoptBrowserSpace(route.space, null);
     render(<BrowserProjectPage route={route} />, root);

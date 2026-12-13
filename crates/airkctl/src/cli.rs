@@ -302,9 +302,9 @@ struct AdminPage {
     /// The page to open.
     #[arg(long, value_parser = crate::admin::PAGES)]
     page: Option<String>,
-    /// Open the index library from a folder action.
-    #[arg(long = "for-folder", requires = "page")]
-    _for_folder: Option<PathBuf>,
+    /// Fill in this folder on Add a folder. Works with --page index-library.
+    #[arg(long = "for-folder", value_name = "FOLDER", requires = "page")]
+    for_folder: Option<PathBuf>,
     /// Open the index library from an index action.
     #[arg(long = "show-index", requires = "page")]
     _show_index: Option<String>,
@@ -1906,7 +1906,13 @@ fn admin_command(cx: &mut Context, selection: Selection, action: AdminCommand) -
             Err(code) => return code,
         },
     };
-    match crate::admin::url(&control, VERSION, project, screen) {
+    match crate::admin::url(
+        &control,
+        VERSION,
+        project,
+        screen,
+        page.for_folder.as_deref(),
+    ) {
         Ok(url) => match cx.output {
             Output::Json => json_line(cx, &serde_json::json!({ "url": url })),
             Output::Text => {
@@ -3774,6 +3780,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                     VERSION,
                     selection.catalog_project,
                     page.page.as_deref(),
+                    page.for_folder.as_deref(),
                 )
                 .map(|_| ())
             };

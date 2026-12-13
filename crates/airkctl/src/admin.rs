@@ -45,16 +45,84 @@ fn bookmark(project: Option<QueryProjectId>, page: Option<&str>) -> Result<Strin
     Ok(format!("/admin/spaces/{space}/manage/{screen}"))
 }
 
+/// The longest prefill fragment. Windows opens addresses of up to 2,083
+/// characters, and the one-time entry address takes about 100 of them.
+const MAX_PREFILL: usize = 1_900;
+
+fn usage(message: &str) -> ErrorLine {
+    ErrorLine::new(ExitClass::Usage, "usage", false, message)
+}
+
+/// `#index-library?root=<folder>`, which fills in Add a folder and starts
+/// nothing. The browser keeps a fragment across the entry redirect and never
+/// sends it, so the folder stays out of requests, launch targets and logs.
+fn prefill(
+    project: Option<QueryProjectId>,
+    page: Option<&str>,
+    folder: Option<&Path>,
+) -> Result<String, ErrorLine> {
+    use std::fmt::Write as _;
+    let Some(folder) = folder else {
+        return Ok(String::new());
+    };
+    if page != Some("index-library") || project.is_some() {
+        return Err(usage(
+            "--for-folder works only with --page index-library and without --project.",
+        ));
+    }
+    let missing = || {
+        failed(
+            "admin_folder_unavailable",
+            &format!("{} is not a folder that can be read.", folder.display()),
+        )
+    };
+    // Keep the spelling the user knows on Windows, where resolving links
+    // turns a mapped drive into a network share.
+    let full = if cfg!(windows) {
+        std::path::absolute(folder)
+    } else {
+        folder.canonicalize()
+    }
+    .map_err(|_| missing())?;
+    let full: std::path::PathBuf = full.components().collect();
+    if !full.is_dir() {
+        return Err(missing());
+    }
+    let text = full.to_str().ok_or_else(|| {
+        failed(
+            "admin_folder_not_text",
+            "This folder name is not valid Unicode. Open the page without --for-folder and choose the folder there.",
+        )
+    })?;
+    let mut fragment = String::from("#index-library?root=");
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            fragment.push(char::from(byte));
+        } else {
+            let _ = write!(fragment, "%{byte:02X}");
+        }
+    }
+    if fragment.len() > MAX_PREFILL {
+        return Err(failed(
+            "admin_folder_too_long",
+            "This folder path is too long to send to the browser. Open the page without --for-folder and choose the folder there.",
+        ));
+    }
+    Ok(fragment)
+}
+
 /// Resolve the current loopback listener over private native control.
 pub fn url(
     control: &Path,
     version: &str,
     project: Option<QueryProjectId>,
     page: Option<&str>,
+    folder: Option<&Path>,
 ) -> Result<String, ErrorLine> {
     let path = bookmark(project, page)?;
+    let prefill = prefill(project, page, folder)?;
     let port = endpoint(control, version)?.url.port();
-    Ok(format!("http://127.0.0.1:{port}{path}"))
+    Ok(format!("http://127.0.0.1:{port}{path}{prefill}"))
 }
 
 pub(crate) fn endpoint(control: &Path, version: &str) -> Result<EndpointDescriptor, ErrorLine> {
@@ -156,9 +224,11 @@ pub fn open(
     version: &str,
     project: Option<QueryProjectId>,
     page: Option<&str>,
+    folder: Option<&Path>,
 ) -> Result<(), ErrorLine> {
     let path = bookmark(project, page)?;
-    open_path(control, &endpoint(control, version)?, &path)
+    let prefill = prefill(project, page, folder)?;
+    open_entry(control, &endpoint(control, version)?, &path, &prefill)
 }
 
 pub(crate) fn open_path(
@@ -166,7 +236,16 @@ pub(crate) fn open_path(
     endpoint: &EndpointDescriptor,
     path: &str,
 ) -> Result<(), ErrorLine> {
-    let entry = browser_entry(control, endpoint, path)?;
+    open_entry(control, endpoint, path, "")
+}
+
+fn open_entry(
+    control: &Path,
+    endpoint: &EndpointDescriptor,
+    path: &str,
+    prefill: &str,
+) -> Result<(), ErrorLine> {
+    let entry = browser_entry(control, endpoint, path)? + prefill;
     #[cfg(all(windows, debug_assertions, feature = "test-support"))]
     if FIXTURE_BROWSER_ENTRY.load(std::sync::atomic::Ordering::Relaxed) {
         use std::io::Write;
@@ -267,6 +346,74 @@ mod tests {
             assert_eq!(
                 bookmark(Some(project), Some(page)).unwrap_err().code,
                 "admin_page_requires_service"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_prefill_encodes_every_character_the_address_would_change() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        for (name, encoded) in [
+            ("My Docs", "My%20Docs"),
+            ("a#b", "a%23b"),
+            ("a&b", "a%26b"),
+            ("a%41b", "a%2541b"),
+            ("a+b", "a%2Bb"),
+            ("caf\u{e9} \u{6587}", "caf%C3%A9%20%E6%96%87"),
+        ] {
+            let folder = base.join(name);
+            std::fs::create_dir(&folder).unwrap();
+            let fragment = prefill(None, Some("index-library"), Some(&folder)).unwrap();
+            assert!(fragment.starts_with("#index-library?root="), "{fragment}");
+            let separator = if cfg!(windows) { "%5C" } else { "%2F" };
+            assert!(
+                fragment.ends_with(&format!("{separator}{encoded}")),
+                "{fragment}"
+            );
+            assert!(!fragment[1..].contains(['#', '&', '+', ' ']), "{fragment}");
+            let trailing = folder.join("");
+            assert_eq!(
+                prefill(None, Some("index-library"), Some(&trailing)).unwrap(),
+                fragment
+            );
+        }
+        assert_eq!(prefill(None, Some("overview"), None).unwrap(), "");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_prefill_keeps_a_windows_drive_path() {
+        assert_eq!(
+            prefill(None, Some("index-library"), Some(Path::new(r"C:\"))).unwrap(),
+            "#index-library?root=C%3A%5C"
+        );
+    }
+
+    #[test]
+    fn a_folder_prefill_refuses_other_pages_projects_and_missing_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let project = "prj_01010101010101010101010101010101".parse().unwrap();
+        for (project, page) in [
+            (None, Some("overview")),
+            (None, None),
+            (Some(project), Some("index-library")),
+        ] {
+            let refused = prefill(project, page, Some(root.path())).unwrap_err();
+            assert_eq!(refused.code, "usage");
+            assert_eq!(
+                refused.message,
+                "--for-folder works only with --page index-library and without --project."
+            );
+        }
+        let file = root.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        for unavailable in [root.path().join("absent"), file] {
+            assert_eq!(
+                prefill(None, Some("index-library"), Some(&unavailable))
+                    .unwrap_err()
+                    .code,
+                "admin_folder_unavailable"
             );
         }
     }
