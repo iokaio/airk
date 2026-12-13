@@ -13,7 +13,8 @@ const primary = (name, off) => button(name, '', off);
 const link = name => button(name, 'link');
 const path = value => `<span class="folder-path">${value}</span>`;
 const state = (name, tone = '') => `<span class="state ${tone}">${name}</span>`;
-const details = '<details class="airk-technical-details"><summary>Details</summary></details>';
+const disclosure = (name, body = '', open = false) => `<details class="airk-technical-details"${open ? ' open' : ''}><summary>${name}</summary>${body}</details>`;
+const details = disclosure('Details');
 const panel = (name, body) => `<section class="panel">${name ? `<h2>${name}</h2>` : ''}${body}</section>`;
 const actions = (...items) => `<div class="actions">${items.join('')}</div>`;
 const head = (name, ...items) => `<div class="page-head"><h1>${name}</h1>${items.join('')}</div>`;
@@ -80,12 +81,14 @@ function projects(name, summary, rows, { waiting, extra = '', choose = picker(na
       + actions(button('Add index', rows.length ? 'secondary' : ''), button('Project settings')) + details);
 }
 
-const indexes = head('Indexes and sources', button('Refresh'), primary('Add a folder'))
-  + panel('Indexes', `<div class="actions filter-row"><label>Filter <input type="search"></label><span class="muted">${folders.length} indexes</span></div>`
-    + table(['Index', 'Source folder', 'Status', 'Indexed files', 'Action'], folders.map(item =>
-      [link(item.name), path(item.path), state('Ready'), count(item.files), link('Open details')])) + details);
+function indexes(repair = {}) {
+  return head('Indexes and sources', button('Refresh'), primary('Add a folder'))
+    + panel('Indexes', `<div class="actions filter-row"><label>Filter <input type="search"></label><span class="muted">${folders.length} indexes</span></div>`
+      + table(['Index', 'Source folder', 'Status', 'Indexed files'], folders.map(item =>
+        [link(item.name), path(item.path), repair[item.name] ?? state('Ready'), count(item.files)])) + details);
+}
 
-const INDEX_TABS = ['Overview', 'Sources', 'Settings', 'Maintenance'];
+const INDEX_TABS = ['Overview', 'Sources', 'Settings'];
 function index(item, tab, known, body, open = primary('Open Workbench')) {
   return back('Indexes and sources') + head(item.name, button('Refresh'), open) + facts(...known, path(item.path)) + tabs(INDEX_TABS, tab) + body;
 }
@@ -99,14 +102,22 @@ const sources = extra => panel('Sources', table(['Folder or path', 'In this inde
 const setting = (name, now, change) => `<div class="setting"><strong>${name}</strong>${now}${button(change)}</div>`;
 const rename = panel('Rename', form(row(field('New name'), button('Review rename', 'secondary', true), why('Enter a new name first.'))));
 
+const retire = reviewed => '<h3>Retire this index</h3><p>Retiring this index removes it from every project and keeps its history. Your original files stay in place.</p>'
+  + actions(button('Check what will change'), button('Review retirement', 'secondary', !reviewed), reviewed ? '' : why('Check what will change first.'))
+  + (reviewed ? '<p class="checked">No earlier retirement was reported for this index.</p><h3>Retire payments-api</h3>'
+    + '<dl class="summary"><dt>Current</dt><dd>Index available</dd><dt>Proposed</dt><dd>Index retired, and removed from every project</dd></dl>' + confirm('payments-api', 'Retire index') : '');
+const indexSettings = ({ advanced, details: open = false } = {}) => panel('Index settings', setting('Indexing', state('On'), 'Pause indexing…') + setting('Watch for file changes', state('On'), 'Stop watching…')
+  + setting('Meaning-based search', state('On'), 'Turn off…') + setting('Saved source changes', '<span class="muted">Up to date</span>', 'Update the index…')) + rename
+  + disclosure('Advanced', advanced, !!advanced)
+  + disclosure('Details', open ? form(row(choice('Setting to check', 'Source folders'), button('Check settings'))) : '', open);
+
 const addHead = back('Indexes and sources') + head('Add a folder');
-const addForm = (folder, name, need) => addHead + panel('', form(
+const addForm = (folder, name, need, { storage = STORAGE + name, refused, more = '', open = false } = {}) => addHead + panel('', form(
   row(field('Folder to index', folder, 'wide'), button('Browse…')),
   row(field('Name', name)),
-  row(field('Index storage folder', STORAGE + name, 'wide'), button('Browse…')),
-  '<p class="muted">AIRK creates a storage folder for the index. You can use the default or choose an empty folder.</p>',
-  row(button('Add another source folder')),
   row('<label class="check"><input type="checkbox" checked> Watch for file changes and keep the index current</label>'),
+  disclosure('Advanced', row(field('Index storage folder', storage, 'wide'), button('Browse…')) + (refused ? `<p class="error" role="alert">${refused}</p>` : '')
+    + '<p class="muted">AIRK creates a storage folder for the index. You can use the default or choose an empty folder.</p>' + more + row(button('Add another source folder')), open),
   need ? `<p class="need">To continue, ${need}.</p>` : '', actions(primary('Review setup', !!need), button('Cancel'))));
 const settingsHead = back('Payments') + head('Project settings · Payments') + rename;
 
@@ -118,7 +129,7 @@ function folderDefaults(folder, { chosen, saved = false, need, hint } = {}) {
       + `<ul class="airk-compact-list choices">${groups.map(({ name, members }) => `<li><label><input type="checkbox"${name === chosen ? ' checked' : ''}> ${name}</label><span class="muted">Project · ${members.length} index${members.length === 1 ? '' : 'es'}</span></li>`).join('')}`
       + folders.map(item => `<li><label><input type="checkbox"> ${item.name}</label>${path(item.path)}</li>`).join('') + '</ul>'
       + (need ? `<p class="need">To continue, ${need}.</p>` : '')
-      + actions(primary('Review folder default', !!need), button('Review removal', 'secondary', !saved), saved ? '' : why('Removal needs a folder that has a saved default.')) + details);
+      + actions(primary('Review folder default', !!need), saved ? button('Review removal') : '') + details);
 }
 
 /** The state the owner sees first, beside today's page. */
@@ -155,7 +166,9 @@ export const groupsOfStates = [
         + `<dl class="summary"><dt>Indexes that stay</dt><dd>${payments.map(item => item.name).join(', ')}</dd></dl>` + confirm('Payments', 'Delete project') + details) },
   ]],
   ['Indexes and sources', [
-    { name: 'indexes', current: 'Indexes and sources', today: 'indexes', title: 'The index list', caption: 'The page starts with the list. The project cards and the row of view buttons are gone, and every folder path is in view.', body: indexes },
+    { name: 'indexes', current: 'Indexes and sources', today: 'indexes', title: 'The index list', caption: 'The page starts with the list. The project cards and the row of view buttons are gone, and every folder path is in view. An index’s name opens its page.', body: indexes() },
+    { name: 'index-needs-repair', current: 'Indexes and sources', title: 'An index that needs attention', caption: 'A link appears beside the status only when there is something to fix.',
+      body: indexes({ 'support-handbook': state('Rebuild required', 'warn') + ' ' + link('View rebuild options') }) },
     { name: 'no-indexes', current: 'Indexes and sources', title: 'No folders yet', caption: 'A new installation shows one next step.',
       body: head('Indexes and sources', button('Refresh')) + empty('Add your first folder', 'AIRK indexes the folder so you can search it. Your original files stay in place.', primary('Add a folder'), link('Open the setup guide')) },
     { name: 'indexes-unreadable', current: 'Indexes and sources', title: 'The index list could not be read', caption: 'The message replaces the list and has its own retry.',
@@ -164,7 +177,7 @@ export const groupsOfStates = [
       body: back('Indexes and sources') + head('Index not found') + outcome('error', 'No index is named ledger-old', '<p>It may have been renamed or retired.</p>', actions(primary('Back to Indexes and sources'))) },
   ]],
   ['One index', [
-    { name: 'index', current: 'Indexes and sources', today: 'index', title: 'One index', caption: 'An index has its own page, with one Refresh and a way back. Access and Progress no longer need tabs.',
+    { name: 'index', current: 'Indexes and sources', today: 'index', title: 'One index', caption: 'An index has its own page, with one Refresh and a way back. Three tabs replace six.',
       body: index(api, 'Overview', apiReady, panel('Projects using this index', `<p>Searchable in: ${link('Payments')}</p>`) + idle + details) },
     { name: 'index-building', current: 'Indexes and sources', title: 'An index that is still building', caption: 'The progress line counts the files that have vectors, instead of showing 0 of 0.',
       body: index(api, 'Overview', [state('Indexing', 'busy'), '<span>412 files</span>', watching], panel('Projects using this index', `<p>Searchable in: ${link('Payments')}. Text search works now. Meaning-based search improves as vectors finish.</p>`)
@@ -175,18 +188,24 @@ export const groupsOfStates = [
       body: index(api, 'Sources', apiReady, sources(actions(button('Edit sources')) + details)) },
     { name: 'index-edit-sources', current: 'Indexes and sources', title: 'Adding a source folder later', caption: 'The folder can be chosen with Browse. Today its path must be typed.',
       body: index(api, 'Sources', apiReady, sources(details) + panel('Edit sources', form(row(choice('Change', 'Add a source folder'), field('Folder name in this index', 'shared')), row(field('Folder path', 'C:\\work\\payments\\shared', 'wide'), button('Browse…')), actions(primary('Review source change'), button('Cancel'))))) },
-    { name: 'index-settings', current: 'Indexes and sources', title: 'Index settings', caption: 'Each setting shows its current state and only the action that applies to it.',
-      body: index(api, 'Settings', apiReady, panel('Index settings', setting('Indexing', state('On'), 'Pause indexing…') + setting('Watch for file changes', state('On'), 'Stop watching…')
-        + setting('Meaning-based search', state('On'), 'Turn off…') + setting('Saved source changes', '<span class="muted">Up to date</span>', 'Update the index…')) + rename
-        + panel('Other settings', form(row(choice('Setting to check', 'Source folders'), button('Check settings'))))) },
-    { name: 'index-maintenance', current: 'Indexes and sources', title: 'Maintenance', caption: 'This tab still holds one task, retiring an index.',
-      body: index(api, 'Maintenance', apiReady, panel('Retire', '<p>Retiring this index removes it from every project and keeps its history. Your original files stay in place.</p>' + actions(button('Check what will change'), button('Review retirement', 'secondary', true), why('Check what will change first.')))) },
+    { name: 'index-settings', current: 'Indexes and sources', title: 'Index settings', caption: 'Each setting shows its current state and only the action that applies to it. Rarely used controls are closed under Advanced and Details.',
+      body: index(api, 'Settings', apiReady, indexSettings()) },
+    { name: 'index-settings-details', current: 'Indexes and sources', title: 'Index settings with Details open', caption: 'Details holds the menu that reads one saved setting at a time.',
+      body: index(api, 'Settings', apiReady, indexSettings({ details: true })) },
+    { name: 'index-retire', current: 'Indexes and sources', title: 'Index settings with Advanced open', caption: 'Retiring an index is here, where it had its own Maintenance tab. Its two steps have not changed.',
+      body: index(api, 'Settings', apiReady, indexSettings({ advanced: retire(false) })) },
+    { name: 'index-retire-review', current: 'Indexes and sources', title: 'Reviewing a retirement', caption: 'The review says what the change does to projects. Retiring still needs the index’s name.',
+      body: index(api, 'Settings', apiReady, indexSettings({ advanced: retire(true) })) },
   ]],
   ['Add a folder', [
-    { name: 'add-folder', current: 'Indexes and sources', today: 'add', title: 'Add a folder', caption: 'The line above the button says what is still missing. The check for local models has left this form.',
+    { name: 'add-folder', current: 'Indexes and sources', today: 'add', title: 'Add a folder', caption: 'A new user sees a folder, a name and one checkbox. The line above the button says what is still missing.',
       body: addForm('', '', 'choose a folder to index and enter a name') },
     { name: 'add-folder-filled', current: 'Indexes and sources', title: 'Ready to review', caption: 'A folder sent from a terminal fills in the form in the same way. Nothing starts until you review it.',
       body: addForm(ledger.path, ledger.name, '') },
+    { name: 'add-folder-advanced', current: 'Indexes and sources', title: 'Advanced open', caption: 'Advanced holds the storage folder and any further source folders. It is closed until you open it.',
+      body: addForm(ledger.path, ledger.name, '', { open: true, more: `<ul class="airk-compact-list choices"><li>${path('C:\\work\\ledger-shared')}${link('Remove')}</li></ul>` }) },
+    { name: 'add-folder-refused-storage', current: 'Indexes and sources', title: 'A refused value under Advanced', caption: 'Advanced opens by itself when the problem is inside it.',
+      body: addForm(ledger.path, ledger.name, '', { open: true, storage: ledger.path + '\\index', refused: 'These source and storage locations overlap. Choose separate locations and review the new paths.' }) },
     { name: 'add-folder-review', current: 'Indexes and sources', title: 'Review', caption: 'The exact folders, and the project that will hold them, are shown before anything is created.',
       body: addHead + panel('Review ledger-export', `<dl class="summary"><dt>Folder</dt><dd>${path(ledger.path)}</dd><dt>Index storage</dt><dd>${path(STORAGE + ledger.name)}</dd><dt>Watch for file changes</dt><dd>On</dd><dt>Project</dt><dd>A new project named ledger-export</dd></dl><p>Your original files stay in place.</p>${actions(primary('Add folder'), button('Cancel'))}${details}`) },
     { name: 'folder-added', current: 'Indexes and sources', today: 'added', title: 'Folder just added and still indexing', caption: 'The result replaces the review. It names the project and leads to the Workbench.',
@@ -198,17 +217,17 @@ export const groupsOfStates = [
   ]],
   ['Settings', [
     { name: 'folder-defaults', current: 'Settings', today: 'defaults', title: 'Folder defaults', caption: 'This replaces the page called Workspace switching. One sentence says what a default is, and the line above the buttons says what is missing.',
-      body: folderDefaults('', { need: 'enter a folder path' }) },
-    { name: 'folder-defaults-edit', current: 'Settings', title: 'Changing a saved default', caption: 'Edit fills in the form with what is saved.',
+      body: folderDefaults('', { need: 'enter a folder path and choose at least one project or index' }) },
+    { name: 'folder-defaults-edit', current: 'Settings', title: 'Changing a saved default', caption: 'Edit fills in the form with what is saved. Review removal appears only here.',
       body: folderDefaults('C:\\work\\payments', { chosen: 'Payments', saved: true }) },
     { name: 'folder-defaults-path', current: 'Settings', title: 'A folder path that is not complete', caption: 'The page says what is wrong with the path. Today the button is disabled with no reason.',
-      body: folderDefaults('payments', { need: 'enter a full folder path', hint: 'Enter a full folder path, for example C:\\work\\payments.' }) },
+      body: folderDefaults('payments', { need: 'enter a full folder path and choose at least one project or index', hint: 'Enter a full folder path, for example C:\\work\\payments.' }) },
   ]],
 ];
 
 /** What the owner reads beside the pictures. */
 export const differences = [
-  ['Projects has its own page and side-menu entry.', 'The After panel shows Projects under Indexes and sources. A project is what the Workbench opens, so it needs a page that Open Workbench and Switch project can go to.'],
+  ['Projects has its own page and side-menu entry.', 'You chose this. Open Workbench and Switch project land on it, and Indexes and sources starts with its list.'],
   ['An index is Ready, not Published, and the project line says how many are ready to search.', 'Ready is the word that the index list already uses. A published index is not always ready.'],
   ['The Readiness column is called Status, and an index’s name opens its page.', 'Status is the heading that the index list uses. The name is the shortest way to that index.'],
   ['The project’s name is not repeated above its indexes.', 'The selector just above shows it.'],
@@ -217,14 +236,11 @@ export const differences = [
   ['The title bar has Sign out.', 'The browser has no way to end its session today. The After panel did not draw one.'],
   ['The side menu has one heading above its pages.', 'The After panel printed both Management and Manage.'],
 ];
-export const question = {
-  text: 'Should Projects be its own page, or a part of Indexes and sources?',
-  recommendation: 'We drew its own page, because Open Workbench and Switch project then land on your projects and Indexes and sources starts with its list.',
-};
-export const optional = [
-  'Remove Open details from each index row, because the index name opens the same page.',
-  'On Add a folder, move Index storage folder and Add another source folder behind Advanced, so a new user sees two fields.',
-  'On an index’s Settings, move the Setting to check menu into Details.',
-  'Move the Maintenance tab’s one task, retiring an index, under Advanced in Settings. That leaves three tabs.',
-  'On Folder defaults, show Review removal only when a saved default is selected.',
+/** The owner's further choices, with the drawings that show each one. */
+export const accepted = [
+  ['The index list has no Open details link. The index’s name opens its page.', ['indexes', 'index-needs-repair']],
+  ['On Add a folder, the storage folder and further source folders are under Advanced.', ['add-folder', 'add-folder-advanced', 'add-folder-refused-storage']],
+  ['On an index’s Settings, the Setting to check menu is in Details.', ['index-settings-details']],
+  ['Retiring an index is under Advanced in Settings, and the Maintenance tab is gone.', ['index-retire', 'index-retire-review']],
+  ['Folder defaults shows Review removal only when a saved default is selected.', ['folder-defaults', 'folder-defaults-edit']],
 ];

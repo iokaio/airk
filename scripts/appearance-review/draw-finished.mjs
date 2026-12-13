@@ -129,11 +129,12 @@ const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
   dialog{width:100vw;max-width:none;height:100vh;max-height:none;padding:0;border:0;background:#0c121b;overflow:auto} dialog img{display:block;width:1440px;max-width:none;margin:0 auto;cursor:zoom-out}
   </style></head><body><div class="bar"><h1>${escape(screen.heading)}</h1><span>Show</span><button data-mode="dark" aria-pressed="true">Dark</button><button data-mode="light" aria-pressed="false">Light</button></div><main>
   <p>${escape(screen.normal.caption)} Select any picture to see it at full size.</p>${pair(screen.normal)}
-  <h2>The question this drawing asks</h2><p><strong>${escape(screen.question.text)}</strong> ${escape(screen.question.recommendation)}</p>
+  ${screen.question ? `<h2>The question this drawing asks</h2><p><strong>${escape(screen.question.text)}</strong> ${escape(screen.question.recommendation)}</p>` : ''}
   <h2>The After design you approved</h2>${afters.map(({ box: [x, y, width, height], data }) => `<svg class="after" viewBox="${x} ${y} ${width} ${height}" width="${width}" role="img" aria-label="After design"><image href="data:image/png;base64,${data}"/></svg>`).join('<br>')}
   <h3>What differs from it, and why</h3><table><tr><th>Difference</th><th>Reason</th></tr>${screen.differences.map(cells => `<tr>${cells.map(cell => `<td>${escape(cell)}</td>`).join('')}</tr>`).join('')}</table>
+  ${screen.accepted ? `<h3>The further changes you chose</h3><ul>${screen.accepted.map(([text, names]) => `<li>${escape(text)} <span>Drawing${names.length > 1 ? 's' : ''} ${names.map(name => states.findIndex(item => item.name === name) + 1).map(at => `<a href="#n${at}">${at}</a>`).join(', ')}.</span></li>`).join('')}</ul>` : ''}
   ${screen.groupsOfStates.map(([group, items]) => `<h2>${escape(group)}</h2>${items.map(section).join('')}`).join('')}
-  <h2>Changes you can still add</h2><p>These are not in the drawings. Each one is your choice.</p><ul>${screen.optional.map(text => `<li>${escape(text)}</li>`).join('')}</ul>
+  ${screen.optional ? `<h2>Changes you can still add</h2><p>These are not in the drawings. Each one is your choice.</p><ul>${screen.optional.map(text => `<li>${escape(text)}</li>`).join('')}</ul>` : ''}
   </main><dialog><img alt=""></dialog><script>
   const dialog=document.querySelector('dialog');
   for(const button of document.querySelectorAll('[data-mode]'))button.onclick=()=>{document.body.classList.toggle('light',button.dataset.mode==='light');for(const other of document.querySelectorAll('[data-mode]'))other.setAttribute('aria-pressed',other===button)};
