@@ -258,13 +258,14 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/indexStatus.ts
 !packages/admin/src/main.tsx
 !packages/admin/src/operations.ts
+!packages/admin/src/pageParts.tsx
 !packages/admin/src/pageVisibility.ts
 !packages/admin/src/pages.tsx
 !packages/admin/src/pilotPane.tsx
 !packages/admin/src/preparedActions.tsx
 !packages/admin/src/preparedMutations.ts
 !packages/admin/src/progress.tsx
-!packages/admin/src/projectCatalog.tsx
+!packages/admin/src/projectsPage.tsx
 !packages/admin/src/render.tsx
 !packages/admin/src/scopeConcurrency.ts
 !packages/admin/src/session.ts
@@ -288,6 +289,7 @@ packages/vscode/src/test/fixtures/**
 !packages/ui/src/pilotContract.ts
 !packages/ui/src/pilotPresentation.ts
 !packages/ui/src/pilotProjection.ts
+!packages/ui/src/terms.ts
 !packages/ui/src/usagePresentation.ts
 !packages/vscode/src/adminUiContract.ts
 !packages/vscode/src/generated/i2.schema.json

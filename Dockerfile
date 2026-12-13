@@ -79,13 +79,15 @@ COPY packages/admin/src/evidenceExports.ts ./packages/admin/src/evidenceExports.
 COPY packages/admin/src/folderPrefill.ts ./packages/admin/src/folderPrefill.ts
 COPY packages/admin/src/guidedEvidence.ts ./packages/admin/src/guidedEvidence.ts
 COPY packages/admin/src/indexPage.tsx ./packages/admin/src/indexPage.tsx
-COPY packages/admin/src/projectCatalog.tsx ./packages/admin/src/projectCatalog.tsx
+COPY packages/admin/src/pageParts.tsx ./packages/admin/src/pageParts.tsx
+COPY packages/admin/src/projectsPage.tsx ./packages/admin/src/projectsPage.tsx
 COPY packages/admin/src/reviewRead.ts ./packages/admin/src/reviewRead.ts
 COPY packages/admin/src/workflowLifetime.ts ./packages/admin/src/workflowLifetime.ts
 COPY packages/ui/src/destinations.ts ./packages/ui/src/destinations.ts
 COPY packages/ui/src/evidenceCore.ts ./packages/ui/src/evidenceCore.ts
 COPY packages/ui/src/nativeMetadataCodec.ts ./packages/ui/src/nativeMetadataCodec.ts
 COPY packages/ui/src/review.ts ./packages/ui/src/review.ts
+COPY packages/ui/src/terms.ts ./packages/ui/src/terms.ts
 COPY packages/vscode/package-lock.json ./packages/vscode/package-lock.json
 COPY packages/vscode/package.json ./packages/vscode/package.json
 COPY packages/vscode/scripts/build-metadata-codec.cjs ./packages/vscode/scripts/build-metadata-codec.cjs

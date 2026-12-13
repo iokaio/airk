@@ -9,7 +9,7 @@ import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.m
 import { describe, indexes, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
-import { logBinding, picker, projectBase, projectName, projectRoot, projectShellFixture } from './projectShellFixture.mjs';
+import { indexLibrary, logBinding, projectBase, projectName, projectRoot, projectsPage, projectShellFixture } from './projectShellFixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const [script, style] = await Promise.all([
@@ -117,7 +117,7 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
         assert.equal(rendered.railBrand, null);
         assert.deepEqual(rendered.groups, ['Workspace', 'Supervision', 'Manage', 'Settings', 'Help'], path);
         assert.equal(rendered.active, active, path);
-        assert.equal(rendered.picker, picker, path);
+        assert.equal(rendered.picker, projectsPage, path);
         if (content === 'Project coverage') assert.equal(rendered.coverage, content);
         else assert.ok(rendered.main.includes(content), path + '\n' + rendered.main);
       }
@@ -243,9 +243,9 @@ test('the Indexes sidebar link opens the in-page Index Library from project mana
         await browser.call('Page.navigate', { url: fixture.origin + url });
         await browser.observed('document.querySelector(".wk-breadcrumb strong")?.textContent === ' + JSON.stringify(projectName));
         const indexes = `[...document.querySelectorAll('.wk-rail a')].find(link => link.textContent === 'Indexes')`;
-        assert.equal(await browser.evaluate(indexes + '.getAttribute("href")'), picker);
+        assert.equal(await browser.evaluate(indexes + '.getAttribute("href")'), indexLibrary);
         await browser.evaluate(indexes + '.click()');
-        const library = `document.querySelector('.wk-main [aria-label="Index setup"] [aria-label="Index library views"]')`;
+        const library = `[...document.querySelectorAll('.wk-main [aria-label="Index setup"] h2')].find(heading => heading.checkVisibility() && heading.textContent === 'Indexes and sources')`;
         await browser.observed('location.pathname !== ' + JSON.stringify(url) + ' || !!(' + library + ')');
         assert.equal(await browser.evaluate('location.pathname'), url, route);
         assert.ok(await browser.evaluate('!!(' + library + ')'), route);
@@ -288,19 +288,20 @@ test('every installation-wide Admin page uses the Management shell',
     }
   });
 
-test('Workspace switching has a saved Management destination and keeps its navigation',
+test('Folder defaults keeps its saved link and opens in Settings',
   { skip: !browserAvailable, timeout: 30_000 }, async () => {
     const fixture = await projectShellFixture(files);
     const agents = '/admin/spaces/service/manage/agents';
     const bookmark = agents + '#agents?view=workspaces';
     const entry = name => 'document.querySelector(' + JSON.stringify('#console-navigation [aria-label="' + name + '"]') + ')';
-    const selected = entry('Workspace switching') + '?.getAttribute("aria-current") === "page"';
+    const selected = entry('Settings') + '?.getAttribute("aria-current") === "page" && '
+      + '[...document.querySelectorAll(\'main [aria-label="Settings views"] [aria-pressed=true]\')].map(tab => tab.textContent).join() === "Folder defaults"';
     let browser;
     try {
       browser = await browserHarness();
       await browser.call('Page.navigate', { url: fixture.origin + bookmark });
       await browser.observed(selected);
-      await browser.observed('document.querySelector("main h1")?.textContent === "Workspace switching"');
+      await browser.observed('document.querySelector("main h1")?.textContent === "Settings"');
       await browser.observed('document.querySelector("#workspace-defaults-heading")');
       assert.equal(await browser.evaluate('location.pathname + location.hash'), bookmark);
       await browser.evaluate(entry('Agents') + '.click()');
@@ -382,7 +383,9 @@ test('Record settings provides read-only policy beside the same scoped project p
       browser = await browserHarness();
       await browser.call('Page.navigate', { url: fixture.origin + '/admin/spaces/service/manage/records' });
       await browser.observed(policyView + '?.innerText.includes("Reading saved settings")');
-      await browser.observed('document.querySelector(\'#console-navigation [aria-label="Record settings"][aria-current=page]\')');
+      await browser.observed('document.querySelector(\'#console-navigation [aria-label="Settings"][aria-current=page]\')');
+      assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(\'main [aria-label="Settings views"] button\')].map(tab => [tab.textContent, tab.getAttribute("aria-pressed")])'),
+        [['Folder defaults', 'false'], ['Record settings', 'true'], ['Local scoring status', 'false']]);
       policy.resolve();
       await browser.observed(policyView + '?.innerText.includes("The policy applies to this AIRK installation.")');
       const selects = await browser.evaluate('[...' + policyView + '.querySelectorAll("select")].map(node=>[node.selectedOptions[0].textContent,node.disabled])');
@@ -420,13 +423,13 @@ test('project Management and Help keep named breadcrumbs while the project loads
         const breadcrumb = 'document.querySelector(".wk-breadcrumb")';
         await browser.observed(breadcrumb + '?.querySelector("strong")?.textContent === ' + JSON.stringify(loading));
         assert.equal(await browser.evaluate(breadcrumb + '.innerText.includes(' + JSON.stringify(projectId) + ')'), false);
-        assert.equal(await browser.evaluate('document.querySelector(".wk-switch a").getAttribute("href")'), picker);
+        assert.equal(await browser.evaluate('document.querySelector(".wk-switch a").getAttribute("href")'), projectsPage);
         if (directory) {
           const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-' + view + '-loading' });
           paths.forEach(path => t.diagnostic(path));
         }
         ready.resolve();
-        await browser.observed('document.querySelector(".wk-shell .wk-main h1")?.textContent === "Project space not found"');
+        await browser.observed('document.querySelector(".wk-shell .wk-main h1")?.textContent === "Project not found"');
         assert.equal(await browser.evaluate(breadcrumb + '.querySelector("strong").textContent'), unavailable);
         assert.equal(await browser.evaluate(breadcrumb + '.innerText.includes(' + JSON.stringify(projectId) + ')'), false);
         if (directory) {
@@ -434,7 +437,7 @@ test('project Management and Help keep named breadcrumbs while the project loads
           paths.forEach(path => t.diagnostic(path));
         }
         await browser.evaluate('document.querySelector(".wk-switch a").click()');
-        await browser.observed('location.pathname === ' + JSON.stringify(picker) + ' && !!document.querySelector("#console-navigation")');
+        await browser.observed('location.pathname === ' + JSON.stringify(projectsPage) + ' && !!document.querySelector("#console-navigation")');
       }
     } finally {
       ready.resolve();
@@ -703,8 +706,8 @@ test('unavailable project keeps the shared shell and a picker recovery link',
     try {
       browser = await browserHarness();
       await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/workbench/search' });
-      await browser.observed('document.querySelector(".wk-shell .wk-main h1")?.textContent === "Project space not found"');
-      assert.equal(await browser.evaluate('document.querySelector(".wk-main section a").getAttribute("href")'), picker);
+      await browser.observed('document.querySelector(".wk-shell .wk-main h1")?.textContent === "Project not found"');
+      assert.equal(await browser.evaluate('document.querySelector(".wk-main section a").getAttribute("href")'), projectsPage);
     } finally {
       try { await browser?.close(); } finally { await fixture.close(); }
     }

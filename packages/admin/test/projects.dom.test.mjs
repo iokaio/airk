@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0
+// What a user sees of projects: the Projects page, a new folder's project,
+// where an index can be searched, and what to do without a project.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { adminBundle } from './adminBundle.mjs';
+import { catalogControls } from './catalogSetup.mjs';
+import { indexLibrary, projectsPage, projectShellFixture } from './projectShellFixture.mjs';
+
+const files = await adminBundle();
+const options = { skip: browserAvailable ? false : 'Chromium unavailable.', timeout: 60_000 };
+const namespace = '13'.repeat(16);
+const indexId = 'idx_' + '47'.repeat(16);
+const sourceId = 'src_' + '18'.repeat(16);
+const notes = 'prj_' + '2a'.repeat(16);
+const payments = 'prj_' + '2b'.repeat(16);
+const source = 'C:\\Projects\\Field Notes';
+const workbenchOf = id => '/admin/spaces/' + id + '/workbench/search';
+
+const named = (scope, name) => `[...document.querySelectorAll(${JSON.stringify(scope)})].find(node => node.checkVisibility() && (node.getAttribute('aria-label') ?? node.textContent.trim()) === ${JSON.stringify(name)})`;
+const button = name => named('main button', name);
+const control = name => named('main button, main a', name);
+const menu = name => named('nav button', name);
+const shows = text => `document.querySelector('main')?.innerText.includes(${JSON.stringify(text)})`;
+
+/** A catalog that holds one index, and the projects that contain it. */
+function catalogOf(projects, revision) {
+  const index = { id: indexId, name: 'Field Notes', tombstone: false, source_import: 'complete',
+    backing: { root: source, data_root: 'C:\\AIRK\\Indexes', collection: 'field-notes', binding: 'c7'.repeat(32) } };
+  const items = {
+    projects: projects.map(([id, name]) => ({ kind: 'project', value: { id, name } })),
+    indexes: [{ kind: 'index', value: index }],
+    memberships: projects.map(([id]) => ({ kind: 'membership', value: { project_id: id, index_id: indexId,
+      scope: [{ source_root_id: sourceId, kind: 'subtree', path: '' }] } })),
+    sources: [{ kind: 'source', value: { id: sourceId, index_id: indexId, canonical_path: source, enabled: true, owner: true, aliases: [] } }],
+  };
+  return {
+    page: kind => ({ status: 'catalog_page', page: { namespace, revision, items: items[kind] ?? [], continuation: null } }),
+    detail: { detail: { namespace, revision, item: { kind: 'index', value: index } } },
+  };
+}
+const noFolders = { page: () => ({ status: 'catalog_page', page: { namespace, revision: 12, items: [], continuation: null } }), detail: { detail: null } };
+
+/** Serves the catalog that `state.catalog` holds when each request arrives. */
+async function withCatalog(catalog, exercise, page = indexLibrary) {
+  const state = { catalog };
+  const fixture = await projectShellFixture(files, { exchange: ({ operation, body }) => state.respond?.(operation, body), scopedResult: ({ operation, body }) => {
+    if (operation === 'catalog.page') return state.catalog.page(body.catalog_page.request.kind);
+    if (operation === 'catalog.detail') return state.catalog.detail;
+    if (operation === 'files.browse') return { status: 'folders', listing: { schema: 1, breadcrumb: [], truncated: false, marks_complete: true,
+      entries: [{ name: 'Indexes', path: 'C:\\AIRK\\Indexes', kind: 'folder', start: 'airk_location', airk_location: 'data' }] } };
+    return undefined;
+  } });
+  let browser;
+  try {
+    browser = await browserHarness();
+    const ui = catalogControls(browser, button);
+    const see = expression => browser.observed(expression).catch(async () => assert.fail(`Waiting for ${expression}; the page shows: `
+      + (await browser.evaluate(`document.querySelector('main')?.innerText ?? ''`)).slice(0, 1500)));
+    await browser.call('Page.navigate', { url: fixture.origin + page });
+    await see(`document.querySelector('main h1')?.textContent === ${JSON.stringify(page === projectsPage ? 'Projects' : 'Indexes and sources')}`);
+    await exercise({ browser, fixture, state, see, ...ui });
+  } finally {
+    try { await browser?.close(); } finally { await fixture.close(); }
+  }
+}
+
+/** Waits for another document, whose arrival ends any observation of this one. */
+async function arrives(browser, path) {
+  const until = Date.now() + 5000;
+  for (;;) {
+    const at = await browser.evaluate('location.pathname').catch(() => null);
+    if (at === path) return;
+    assert.ok(Date.now() < until, `${at} is open instead of ${path}`);
+  }
+}
+
+/** Opens the index's details and gives its Overview time to read the projects. */
+async function openIndex({ see, click }) {
+  await see(shows('Field Notes'));
+  await click('Field Notes');
+  await see(`[...document.querySelectorAll('main h1')].some(node => node.checkVisibility() && node.textContent === 'Field Notes')`);
+}
+
+test('adding a folder shows its project without a reload and leads to the Workbench', options, () =>
+  withCatalog(noFolders, async ({ browser, fixture, state, see, click, fill }) => {
+    const review = '01'.padStart(32, '0');
+    let draft;
+    state.respond = (operation, body) => {
+      if (operation === 'catalog.index_setup_draft') {
+        const { selection } = body.catalog_index_setup_draft;
+        draft = { schema: 1, storage_action: 'create_missing_leaf', review_digest: 'b3'.repeat(32), request: {
+          caller: '42'.repeat(16), key: { namespace, epoch: 1, nonce: review }, expected_catalog_revision: 12,
+          name: selection.name, setup_watch: selection.setup_watch,
+          registration: { root: source, data_root: selection.data_root, collection: selection.collection, binding: 'c7'.repeat(32) },
+          sources: [{ canonical_path: source, aliases: [], owner: true }],
+        } };
+        return { envelope: { review, result: { status: 'catalog_index_setup_draft', draft } } };
+      }
+      if (operation === 'catalog.index_setup_apply') {
+        // The service creates the folder's project in the same setup.
+        state.catalog = catalogOf([[notes, 'Field Notes']], 13);
+        return { envelope: { request: { nonce: review, state: 'completed' }, result: { status: 'catalog_index_setup_applied', receipt: {
+          schema: 1, operation_id: review, request: draft.request, request_digest: '9b'.repeat(32),
+          index_id: indexId, source_ids: [sourceId], stage: 'ready', catalog_revision: 13, source_revision: 1,
+          preparation: null, completion: null,
+        } } } };
+      }
+      return undefined;
+    };
+    await see(shows('Add your first folder'));
+    await browser.evaluate('window.sameDocument = true');
+    await click('Add a folder');
+    await fill('Folder to index', source);
+    await click('Review setup');
+    await click('Add folder');
+    await see(shows('was added to the project “Field Notes”'));
+    assert.equal(await browser.evaluate('window.sameDocument'), true, 'the page did not reload');
+    assert.equal(await browser.evaluate(`!!(${control('Follow progress')})`), true);
+    assert.equal(fixture.requests.filter(call => call.operation === 'catalog.index_setup_apply').length, 1);
+    assert.equal(await browser.evaluate(`(${control('Open in Workbench')}).getAttribute('href')`), '/admin/spaces/prj_2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a/workbench/search');
+    // The next folder starts with an empty form, and the list has the new index.
+    await click('Back to Indexes and sources');
+    await see(button('Field Notes'));
+    await click('Add a folder');
+    const folder = `[...document.querySelectorAll('label.field')].find(node => node.checkVisibility() && node.textContent.trim() === 'Folder to index').querySelector('input').value`;
+    assert.equal(await browser.evaluate(folder), '');
+    assert.equal(await browser.evaluate(shows('Folder added')), false);
+    await browser.evaluate(`(${menu('Projects')}).click()`);
+    await see(`document.querySelector('main select[aria-label="Project"]')?.selectedOptions[0].textContent === 'Field Notes'`);
+  }));
+
+test('an index in a project names the project and offers no second way to make it readable', options, () =>
+  withCatalog(catalogOf([[notes, 'Field Notes']], 13), async ui => {
+    await openIndex(ui);
+    await ui.see(shows('Searchable in: Field Notes'));
+    assert.equal(await ui.browser.evaluate(`(${control('Open Workbench')}).getAttribute('href')`), workbenchOf(notes));
+    assert.equal(await ui.browser.evaluate(shows('Make this folder searchable')), false);
+    assert.equal(await ui.browser.evaluate(shows('Make readable')), false);
+  }));
+
+test('an index in two projects names both', options, () =>
+  withCatalog(catalogOf([[notes, 'Field Notes'], [payments, 'Payments']], 13), async ui => {
+    await openIndex(ui);
+    await ui.see(shows('Searchable in: Field Notes, Payments'));
+  }));
+
+test('an index in no project offers to make its folder searchable', options, () =>
+  withCatalog(catalogOf([], 13), async ui => {
+    await openIndex(ui);
+    await ui.see(shows('Not in a project'));
+    await ui.see(shows('Make this folder searchable'));
+    assert.equal(await ui.browser.evaluate(shows('Searchable in:')), false);
+    assert.equal(await ui.browser.evaluate(`(${button('Open Workbench')}).disabled`), true);
+    await ui.see(shows('Not in a project yet'));
+  }));
+
+test('without a project, the Projects page gives the step that creates one', options, () =>
+  withCatalog(noFolders, async ({ browser, see, click }) => {
+    await see(shows('No projects yet'));
+    await see(shows('A project is created when you add a folder.'));
+    await click('Add a folder');
+    await see(`location.pathname === '${indexLibrary}' && [...document.querySelectorAll('label.field')].some(node => node.checkVisibility() && node.textContent.trim().startsWith('Folder to index'))`);
+    await browser.evaluate('history.back()');
+    await see(`location.pathname === '${projectsPage}'`);
+    await see(shows('No projects yet'));
+  }, projectsPage));
+
+test('a project list that could not be read is not called empty and can be read again', options, () => {
+  const unreadable = { page: kind => kind === 'projects' ? { status: 'catalog_page', page: null } : noFolders.page(kind), detail: noFolders.detail };
+  return withCatalog(unreadable, async ({ browser, state, see, click }) => {
+    await see(`document.querySelector('main [role="alert"]')?.innerText.includes('Could not load your projects')`);
+    assert.equal(await browser.evaluate(shows('No projects yet')), false);
+    state.catalog = catalogOf([[notes, 'Field Notes']], 13);
+    await click('Try again');
+    await see(`document.querySelector('main select[aria-label="Project"]')?.selectedOptions[0].textContent === 'Field Notes'`);
+  }, projectsPage);
+});
+
+const twoProjects = catalogOf([[notes, 'Field Notes'], [payments, 'Payments']], 13);
+const chosen = id => `document.querySelector('main select[aria-label="Project"]')?.value === '${id}'`;
+
+test('the project selector changes what the page shows and which Workbench opens', options, () =>
+  withCatalog(twoProjects, async ({ browser, see, set, click }) => {
+    await see(chosen(notes));
+    assert.deepEqual(await browser.evaluate(`[...document.querySelector('main select[aria-label="Project"]').options].map(node => node.textContent)`),
+      ['Field Notes · 1 index', 'Payments · 1 index']);
+    await set(`document.querySelector('main select[aria-label="Project"]')`, payments, 'change');
+    await see(`(${control('Open Workbench')})?.getAttribute('href') === '${workbenchOf(payments)}'`);
+    await see(`document.querySelector('table[aria-label="Member indexes"]')?.innerText.includes(${JSON.stringify(source)})`);
+    await click('Field Notes');
+    await see(`location.pathname === '${indexLibrary}' && document.querySelector('main h1:not([hidden] *)')?.textContent === 'Field Notes'`);
+  }, projectsPage));
+
+test('Open Workbench in the menu opens the last project, the only project, or the Projects page', options, async () => {
+  const opened = async (catalog, last, expected) => withCatalog(catalog, async ({ browser, see }) => {
+    if (last) await browser.evaluate(`localStorage.setItem('airk.browser.project', '${last}')`);
+    await browser.evaluate(`(${menu('Open Workbench')}).click()`);
+    await arrives(browser, expected);
+  });
+  await opened(twoProjects, payments, workbenchOf(payments));
+  await opened(twoProjects, null, projectsPage);
+  // A project that was deleted since is not opened.
+  await opened(twoProjects, 'prj_' + '77'.repeat(16), projectsPage);
+  await opened(catalogOf([[payments, 'Payments']], 13), null, workbenchOf(payments));
+  await opened(noFolders, null, projectsPage);
+});
+
+test('a link names one project or one index, opens it and leaves the address', options, () =>
+  withCatalog(twoProjects, async ({ browser, fixture, see }) => {
+    const open = async path => {
+      await browser.call('Page.navigate', { url: 'about:blank' });
+      await browser.call('Page.navigate', { url: fixture.origin + path });
+    };
+    await open(projectsPage + '#projects?project=' + payments);
+    await see(chosen(payments) + " && location.hash === ''");
+    await open(indexLibrary + '#index-library?index=Field%20Notes');
+    await see(shows('Searchable in: Field Notes, Payments') + " && location.hash === ''");
+    await open(indexLibrary + '#index-library?index=' + indexId);
+    await see(shows('Searchable in: Field Notes, Payments') + " && location.hash === ''");
+    await open(indexLibrary + '#index-library?index=ledger-old');
+    await see(shows('No index is named ledger-old') + " && location.hash === ''");
+    for (const dropped of ['#projects?project=Payments', `#projects?project=${payments}&index=${indexId}`]) {
+      await open(projectsPage + dropped);
+      await see(chosen(notes) + " && location.hash === ''");
+    }
+  }));
+
+test('creating, renaming and deleting a project are each reviewed before they are sent', options, () =>
+  withCatalog(twoProjects, async ({ browser, fixture, state, see, click, fill }) => {
+    const review = '02'.repeat(16), digest = 'd4'.repeat(32);
+    state.respond = (operation, body) => operation === 'catalog.preview' ? { envelope: { review, result: { status: 'catalog_preview', preview_digest: digest,
+        preview: { before: [], after: [] } } } }
+      : operation === 'catalog.apply' ? { envelope: { request: { nonce: review, state: 'completed' }, result: { status: 'catalog_applied',
+        receipt: { operation_id: review, entity: { kind: 'project', id: payments } } } } } : undefined;
+    const sent = operation => fixture.requests.filter(call => call.operation === operation).map(call => call.body);
+    await click('Create project');
+    assert.equal(await browser.evaluate(`(${button('Review new project')}).disabled`), true);
+    await see(shows('Enter a name first.'));
+    await fill('Project name', 'Month-end close');
+    await click('Review new project');
+    await see(shows('Create Month-end close'));
+    const { operation: { id, ...operation }, ...request } = sent('catalog.preview').at(-1).catalog_preview.request;
+    assert.match(id, /^prj_[0-9a-f]{32}$/);
+    assert.deepEqual({ ...request, operation }, { expected_catalog_revision: 13, operation: { operation: 'create_project', name: 'Month-end close' } });
+    assert.equal(sent('catalog.apply').length, 0);
+    await click('Cancel');
+    await see(chosen(notes));
+
+    await click('Project settings');
+    await see(shows('Project settings · Field Notes'));
+    await click('Review deletion');
+    const confirm = `[...document.querySelectorAll('form.confirm input')].find(node => node.checkVisibility())`;
+    await see(confirm);
+    assert.equal(sent('catalog.preview').at(-1).catalog_preview.request.operation.operation, 'delete_project');
+    assert.equal(await browser.evaluate(`(${button('Delete project')}).disabled`), true);
+    await browser.evaluate(`{ const input = ${confirm}; input.value = 'Field Notes'; input.dispatchEvent(new Event('input', { bubbles: true })); }`);
+    await click('Delete project');
+    await see(shows('Field Notes was deleted.'));
+    assert.deepEqual(sent('catalog.apply'), [{ review, confirm_text: 'Field Notes', method: { catalog_apply: {
+      request: sent('catalog.preview').at(-1).catalog_preview.request, preview_digest: digest } } }]);
+  }, projectsPage));
+
+test('Sign out ends the browser session', options, () =>
+  withCatalog(twoProjects, async ({ browser, see }) => {
+    await browser.evaluate(`[...document.querySelectorAll('.wk-title-bar button')].find(node => node.textContent === 'Sign out').click()`);
+    await see(`!document.querySelector('.sign-out') && document.querySelector('main[aria-label="Management session"]')`);
+  }, projectsPage));

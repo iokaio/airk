@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Destination } from '../../ui/src/workbench/shell';
-import { browserPath, LOCAL_SCORING_ANCHOR, PICKER, type ManageView } from './browserRoutes';
+import { browserPath, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, type ManageView } from './browserRoutes';
 
 // Role activities without their own URL stay in the Workbench search screen.
 export const projectPageDestinations = [
@@ -19,7 +19,7 @@ export const projectManagementPages: Partial<Record<ManageView, { title: string;
 
 export function projectDestinationPath(space: string, item: Destination): string {
   switch (item) {
-    case 'Indexes': return PICKER; // Link fallback for the in-page Index Library action.
+    case 'Indexes': return INDEX_LIBRARY; // Link fallback for the in-page Index Library action.
     case 'Local model': return browserPath({ space, area: 'workbench', view: 'search' }) + LOCAL_SCORING_ANCHOR;
     case 'Service': return browserPath({ space: 'service', area: 'manage', view: 'service' });
     case 'Jobs and logs': return browserPath({ space, area: 'manage', view: 'logs' });

@@ -13,14 +13,14 @@ export const appearanceMode = (value: unknown): AppearanceMode => value === 'lig
 
 type View<N> = (tag: string, attributes: Record<string, unknown> | null, ...children: (N | string | null)[]) => N;
 
-export function appearanceTitleBar<N>(h: View<N>, title: AppearanceTitle, selected: AppearanceMode = 'dark'): N {
+export function appearanceTitleBar<N>(h: View<N>, title: AppearanceTitle, selected: AppearanceMode = 'dark', end: N | null = null): N {
   return h('header', { class: 'wk-title-bar' },
     h('div', { class: 'wk-brand' }, h('i', { 'aria-hidden': 'true' }), h('span', null, title)),
     h('div', { class: 'airk-appearance' },
       h('button', { class: 'airk-appearance-toggle', type: 'button', role: 'switch',
         'aria-label': 'Dark appearance', 'aria-checked': String(selected === 'dark') },
         h('span', { class: 'airk-appearance-track', 'aria-hidden': 'true' }), 'Dark'),
-      h('span', { id: 'airk-high-contrast-note', class: 'airk-high-contrast-label', hidden: true }, 'High contrast from VS Code')));
+      h('span', { id: 'airk-high-contrast-note', class: 'airk-high-contrast-label', hidden: true }, 'High contrast from VS Code'), end));
 }
 
 const controlSelector = '.airk-appearance-toggle';

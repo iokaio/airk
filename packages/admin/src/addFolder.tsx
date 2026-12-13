@@ -1,156 +1,166 @@
 // SPDX-License-Identifier: Apache-2.0
 // Add a folder: catalog.index_setup_draft, its review, then
-// catalog.index_setup_apply and its receipt.
+// catalog.index_setup_apply and its receipt. Setup also creates the project
+// that can search the new folder.
 import { type JSX } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { reviewedCall } from './api';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { folderAdded, TERMS } from '../../ui/src/terms';
+import { observeBrowserIndexStatus, reviewedCall, type CallResult } from './api';
 import { body, isCatalogId, OPS } from './operations';
-import { browse, FolderPicker, joinPath } from './folderPicker';
+import { browse, FolderPicker, joinPath, readableFolderPath } from './folderPicker';
 import { dataLocationOf, dataRootChoice, dataRootShown } from './dataRootDefault';
-import { Field, Outcome, useCall, type CallState } from './render';
-import { ui, Rec, rec, str, arr, okResult, reviewIn, unknownIn, historicalReply, collectionFrom, folderName, parseAdditional, aliasFor, ReviewHint, ReceiptHint } from './catalogChange';
-
-// ---------------------------------------------------------------------------
-// Set up an index: index_setup_draft → full draft → index_setup_apply → receipt.
-
-const DATA_ROOT_HINT =
-  "AIRK creates a storage folder for the index. You can use the default or choose an empty folder.";
+import { Field, Outcome, Panel, useCall, type CallState } from './render';
+import { Rec, rec, str, arr, describe, okResult, reviewIn, text, unknownIn, historicalReply, collectionFrom, folderName, parseAdditional, aliasFor, ReviewHint, ReceiptHint } from './catalogChange';
+import { useIndexStatuses, useKeptPages } from './catalogList';
+import { indexActivity } from './indexStatus';
+import { IndexingLine } from './indexPage';
+import { FolderPath, MoreDetails } from './pageParts';
+import { PageVisible } from './pageVisibility';
+import type { WorkbenchEntry } from './projectsPage';
+import { currentSession } from './session';
 
 /** Readable reasons for definitive setup refusals. */
 const SETUP_FAILURES: Record<string, string> = {
   index_name_conflict: 'An existing index already uses this name. Choose a different name.',
-  catalog_revision_changed: 'The index library changed after review. Refresh the library and review the setup again.',
-  index_setup_already_registered: 'This storage is already registered. Refresh the library to find the existing index.',
-  index_setup_path_missing:
-    "A folder does not exist: the folder to index, or the data root's parent folder. Check the paths, or use Browse….",
-  index_setup_paths_overlap:
-    "The folders overlap: the folder to index, the additional folders and the data root must not contain each other or AIRK's own service folders.",
-  index_setup_storage_occupied:
-    'The data root already holds files that belong to something else. Choose an empty or new folder (the default does this).',
-  index_setup_path_redirected:
-    'A path goes through a link or junction. Choose the real folder instead.',
+  catalog_revision_changed: 'Your indexes changed after this review. Review the setup again.',
+  index_setup_already_registered: 'This storage folder already belongs to an index. Look for it in Indexes and sources.',
+  index_setup_path_missing: 'A folder does not exist. Check the folder to index and the index storage folder, or use Browse….',
+  index_setup_paths_overlap: 'These source and storage locations overlap. Choose separate locations and review the new paths.',
+  index_setup_storage_occupied: 'The index storage folder already holds other files. Choose an empty or new folder, or clear the field to use the default.',
+  index_setup_path_redirected: 'A path goes through a link or junction. Choose the real folder instead.',
   index_setup_path_not_a_folder: 'A path names a file, not a folder.',
-  index_setup_alias_unavailable:
-    "An additional folder's alias is already taken inside the folder to index (it holds a folder named @alias). Change the alias.",
+  index_setup_alias_unavailable: 'The folder to index already holds a folder with the name AIRK needs for an added source folder. Rename one of them.',
+  model_unavailable: 'AIRK’s local model is missing, so it cannot index this folder. Install AIRK again, then review the setup again.',
+  model_absent: 'AIRK’s local model is missing, so it cannot index this folder. Install AIRK again, then review the setup again.',
 };
+/** Refusals whose cause is a field under Advanced. */
+const UNDER_ADVANCED = ['index_setup_paths_overlap', 'index_setup_storage_occupied', 'index_setup_already_registered', 'index_setup_alias_unavailable'];
 
-function setupFailure(state: CallState): string | undefined {
-  if (state.phase !== 'done' || state.result.kind !== 'failed') return undefined;
-  const { code } = state.result.envelope.error;
-  return SETUP_FAILURES[code];
-}
+const refusalCode = (state: CallState) => state.phase === 'done' && state.result.kind === 'failed' ? state.result.envelope.error.code : undefined;
+const unreadable = (code?: string) => code === 'folder_not_readable' || code?.startsWith('index_setup_path_') === true;
 
-function DraftSummary(props: { draft: Rec }): JSX.Element {
-  const request = rec(props.draft.request);
+function ReviewSummary({ request }: { request: Rec | null }): JSX.Element {
   const registration = rec(request?.registration);
-  const folder = str(registration?.root);
-  const storage = str(registration?.data_root);
-  const sources = arr(request?.sources).flatMap(value => {
-    const source = rec(value);
+  const folder = str(registration?.root), storage = str(registration?.data_root), name = str(request?.name) ?? 'this folder';
+  const others = arr(request?.sources).map(rec).flatMap(source => {
     const path = str(source?.canonical_path);
     return path && source?.owner !== true ? [path] : [];
   });
   return <>
-    <h3>Review {str(request?.name) ?? 'the folder'}</h3>
     <dl class="summary">
-      {folder && <><dt>Folder</dt><dd>{folder}</dd></>}
-      {storage && <><dt>Index storage</dt><dd>{storage}</dd></>}
-      {sources.length > 0 && <><dt>Additional folders</dt><dd><ul>{sources.map(path => <li key={path}>{path}</li>)}</ul></dd></>}
-      <dt>Update after file changes</dt><dd>{request?.setup_watch === true ? 'On' : 'Off'}</dd>
+      {folder && <><dt>Folder</dt><dd><FolderPath value={readableFolderPath(folder)} /></dd></>}
+      {others.map((path, at) => <><dt>{at === 0 ? 'Other source folders' : ''}</dt><dd><FolderPath value={readableFolderPath(path)} /></dd></>)}
+      {storage && <><dt>Index storage</dt><dd><FolderPath value={readableFolderPath(storage)} /></dd></>}
+      <dt>Watch for file changes</dt><dd>{request?.setup_watch === true ? 'On' : 'Off'}</dd>
+      <dt>Project</dt><dd>A new project named {name}</dd>
     </dl>
-    <p>AIRK will add this folder to the index library. Your original files stay in place.</p>
+    <p>Your original files stay in place.</p>
   </>;
 }
 
-function ApplySetup(props: {
-  token: string;
-  draft: Rec;
-  onRefresh: () => void;
-  onActivity: (job?: string) => void;
-  onIndex: (id: string) => void;
-  onReviewAgain: () => void;
-  onCancel: () => void;
-  onChooseFolder?(): void;
+/** The folder is in the library. Its progress and its project come from the service. */
+function FolderAdded({ name, indexId, value, workbench, readIndexStatus, onOpenIndex, onBack }: {
+  name: string; indexId: string; value: unknown; workbench?: WorkbenchEntry;
+  readIndexStatus?(id: string): Promise<CallResult>; onOpenIndex(id: string): void; onBack(): void;
+}): JSX.Element {
+  const visible = useContext(PageVisible);
+  const read = { reload: 0, onRevision: () => undefined };
+  const memberships = useKeptPages({ kind: 'memberships', indexId, ...read });
+  const projects = useKeptPages({ kind: 'projects', ...read });
+  const statuses = useIndexStatuses(visible ? [indexId] : [], currentSession(), 0, readIndexStatus ?? observeBrowserIndexStatus);
+  const status = statuses.entries.get(indexId);
+  const project = text(memberships.rows?.[0]?.value.project_id);
+  const named = projects.rows?.find(item => item.value.id === project);
+  return <section class="airk-outcome airk-outcome-success">
+    <div role="status"><h3>Folder added</h3><p>{folderAdded(name, named ? describe(named).name : name)}</p></div>
+    <IndexingLine activity={status?.phase === 'done' ? indexActivity(status.result) : null} />
+    <div class="actions">
+      {workbench && ('open' in workbench ? <button type="button" onClick={workbench.open}>{TERMS.openInWorkbench}</button>
+        : named ? <a class="admin-action" href={workbench.href(project)}>{TERMS.openInWorkbench}</a>
+        : <button type="button" disabled>{TERMS.openInWorkbench}</button>)}
+      <button type="button" class="secondary" onClick={() => onOpenIndex(indexId)}>{TERMS.followProgress}</button>
+      <button type="button" class="secondary" onClick={onBack}>Back to Indexes and sources</button>
+    </div>
+    <MoreDetails filename="airk-folder-added.json" value={value} />
+  </section>;
+}
+
+type Ways = {
+  workbench?: WorkbenchEntry;
+  readIndexStatus?(id: string): Promise<CallResult>;
+  /** The library changed, so its list reads again. */
+  onAdded(): void;
+  onOpenIndex(id: string): void;
+  onBack(): void;
+};
+
+function ApplySetup(props: Ways & {
+  token: string; draft: Rec; onReviewAgain(): void;
+  /** Return to the filled form, with the folder picker open when the folder was the problem. */
+  onEdit(choose: boolean): void;
 }): JSX.Element {
   const [apply, runApply] = useCall();
   const [receipt, runReceipt] = useCall();
-  const confirmButton = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => confirmButton.current?.focus(), []);
-  const applied = okResult(apply);
-  const refusal = setupFailure(apply);
-  const saved = rec(okResult(receipt)?.receipt);
-  const originalConfirmed = saved?.stage === 'ready' && isCatalogId('idx_', str(saved.index_id) ?? '');
-  const unresolved = unknownIn(apply) && !originalConfirmed;
-  const request = rec(props.draft.request);
-  const submittedDraft = body.indexSetupApply(props.draft);
-  const name = str(request?.name) ?? 'The folder';
-  const indexId = str(applied?.index_id) ?? str(rec(applied?.receipt)?.index_id) ?? (originalConfirmed ? str(saved.index_id) : null);
-  const checkOriginal = () => void runReceipt(OPS.catalogIndexSetupReceipt,
-    reviewedCall(body.indexSetupReceipt(), props.token), { publicInput: { folder: rec(request?.registration)?.root } });
-  const setupResult = (result: unknown, original: boolean) => {
-    const stage = rec(rec(result)?.receipt)?.stage;
-    const title = original ? 'Original folder request for ' + name : 'Add ' + name;
-    if (stage === 'ready') return { title: original ? title : 'Folder added',
-      status: name + ' was added. Follow indexing in Jobs and logs.' };
-    if (stage === 'reserved' || stage === 'prepared') return {
-      title: original ? title : 'Folder request accepted',
-      status: stage === 'reserved' ? 'AIRK reserved a place for ' + name + '. Setup is still pending.'
-        : 'AIRK prepared setup for ' + name + '. The folder registration has yet to complete.',
-    };
-    return { title, status: 'AIRK found no receipt that confirms that ' + name + ' was added.' };
-  };
-  const resultDescription = {
-    title: 'Add a folder', pending: `Adding ${name}…`,
-    submitted: () => ({ title: 'Folder request sent', status: `Waiting for AIRK to confirm the request for ${name}.` }),
-    accepted: () => ({ title: 'Indexing request accepted', status: `AIRK accepted the request for ${name}. Follow it in Jobs and logs.` }),
-    success: (result: unknown) => setupResult(result, false),
-    errorTitle: (diagnostic: { code?: string }) => diagnostic.code === 'folder_not_readable' || diagnostic.code?.startsWith('index_setup_path_')
-      ? 'Folder could not be read' : undefined,
-    recover: (diagnostic: { code?: string }) => props.onChooseFolder && (diagnostic.code === 'folder_not_readable' || diagnostic.code?.startsWith('index_setup_path_'))
-      ? { label: 'Choose another folder', run: props.onChooseFolder } : undefined,
-  };
-  return (
-    <section class="panel apply">
-      <DraftSummary draft={props.draft} />
+  const add = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => add.current?.focus(), []);
+  const request = rec(props.draft.request), name = str(request?.name) ?? 'The folder';
+  const submitted = body.indexSetupApply(props.draft);
+  const applied = okResult(apply), saved = rec(okResult(receipt)?.receipt);
+  const result = rec(applied?.receipt) ?? saved;
+  const indexId = str(applied?.index_id) ?? str(result?.index_id);
+  // Only a finished stage is success. A reserved or prepared setup is still uncertain.
+  const ready = result?.stage === 'ready' && indexId !== null && isCatalogId('idx_', indexId);
+  // At commit, so that leaving the page at once cannot drop it.
+  useLayoutEffect(() => { if (ready) props.onAdded(); }, [ready]);
+  const checkOriginal = () => void runReceipt(OPS.catalogIndexSetupReceipt, reviewedCall(body.indexSetupReceipt(), props.token),
+    { publicInput: { folder: rec(request?.registration)?.root } });
+  if (ready) return <FolderAdded name={name} indexId={indexId!} workbench={props.workbench} readIndexStatus={props.readIndexStatus}
+    onOpenIndex={props.onOpenIndex} onBack={props.onBack} value={{ apply: historicalReply(apply), receipt: historicalReply(receipt) }} />;
+  const sent = apply.phase === 'done';
+  const uncertain = sent && (unknownIn(apply) || applied !== null);
+  const code = refusalCode(apply);
+  const pendingStage = (stage: unknown) => stage === 'reserved' ? `AIRK reserved a place for ${name}. Setup has not finished.`
+    : stage === 'prepared' ? `AIRK prepared setup for ${name}. The folder is not in the list yet.`
+    : `AIRK found no record that ${name} was added.`;
+  const back = { label: 'Back to Indexes and sources', run: props.onBack };
+  return <>
+    {!sent && <Panel title={`Review ${name}`}>
+      <ReviewSummary request={request} />
       <div class="actions">
-        <button ref={confirmButton} type="button" disabled={apply.phase === 'pending' || applied !== null || unknownIn(apply)} onClick={() =>
-          void runApply(OPS.catalogIndexSetupApply, reviewedCall(submittedDraft, props.token),
-            { publicInput: submittedDraft })
-        }>Add folder</button>
-        <button type="button" class="secondary" onClick={props.onCancel} disabled={apply.phase === 'pending' || unresolved}>
-          {applied !== null || originalConfirmed ? 'Back to folder setup' : 'Cancel'}
-        </button>
+        <button ref={add} type="button" disabled={apply.phase === 'pending'} onClick={() =>
+          void runApply(OPS.catalogIndexSetupApply, reviewedCall(submitted, props.token), { publicInput: submitted })}>Add folder</button>
+        <button type="button" class="secondary" disabled={apply.phase === 'pending'} onClick={() => props.onEdit(false)}>Cancel</button>
       </div>
-      {refusal !== undefined && <p class="error" role="alert">{refusal}</p>}
-      {originalConfirmed && unknownIn(apply) ? ui.TechnicalDetails({
-        filename: 'airk-earlier-folder-response.json', description: 'Earlier response before the original receipt confirmed setup.',
-        value: historicalReply(apply),
-      }) : <>
-        <Outcome state={apply} description={resultDescription} checkOriginalRequest={{ label: 'Check original request', run: checkOriginal }} />
-        <ReviewHint state={apply} confirm={null} onReviewAgain={props.onReviewAgain} />
-      </>}
-      {(applied !== null || originalConfirmed) && <div class="actions">
-        {!originalConfirmed && <button type="button" class="secondary" onClick={checkOriginal}>Check original request</button>}
-        <button type="button" class="secondary" onClick={props.onRefresh}>Check index library</button>
-        {indexId !== null && isCatalogId('idx_', indexId) && <button type="button" onClick={() => props.onIndex(indexId)}>View index details</button>}
-        <button type="button" class="secondary" onClick={() => props.onActivity()}>Open Jobs and logs</button>
-      </div>}
-      <Outcome state={receipt} receiptOnly description={{
-        title: 'Check the original folder request for ' + name, pending: 'Checking the folder request…',
-        success: result => setupResult(result, true),
-      }} />
-      <ReceiptHint state={receipt} />
-    </section>
-  );
+      <MoreDetails filename="airk-folder-review.json" value={props.draft} />
+    </Panel>}
+    <Outcome state={apply} checkOriginalRequest={{ label: 'Check original request', run: checkOriginal }} description={{
+      title: 'Add a folder', pending: `Adding ${name}…`,
+      submitted: () => ({ title: 'Folder request sent', status: `AIRK has not confirmed ${name} yet.` }),
+      accepted: () => ({ title: 'Folder request accepted', status: `AIRK has not finished adding ${name}.` }),
+      success: () => ({ title: 'Folder request accepted', status: pendingStage(result?.stage) }),
+      errorTitle: diagnostic => unreadable(diagnostic.code) ? 'Folder could not be read' : undefined,
+      recover: diagnostic => unreadable(diagnostic.code) ? { label: 'Choose another folder', run: () => props.onEdit(true) }
+        : diagnostic.code === 'admin_review_unknown' ? undefined : { label: 'Change the setup', run: () => props.onEdit(false) },
+      more: [back],
+    }} />
+    {code && SETUP_FAILURES[code] && !unreadable(code) && <p class="error" role="alert">{SETUP_FAILURES[code]}</p>}
+    {uncertain && !unknownIn(apply) && <div class="actions">
+      <button type="button" onClick={checkOriginal}>Check original request</button>
+      <button type="button" class="secondary" onClick={back.run}>{back.label}</button>
+    </div>}
+    <ReviewHint state={apply} confirm={null} onReviewAgain={props.onReviewAgain} />
+    <Outcome state={receipt} receiptOnly description={{
+      title: 'Check the original request for ' + name, pending: 'Checking the original request…',
+      success: value => ({ title: 'Original request for ' + name, status: pendingStage(rec(rec(value)?.receipt)?.stage) }),
+    }} />
+    <ReceiptHint state={receipt} />
+  </>;
 }
 
-export function SetupIndex(props: {
+export function SetupIndex(props: Ways & {
   revision: number | null;
   root: string | null;
   seq: number;
-  onRefresh: () => void;
-  onActivity: (job?: string) => void;
-  onIndex: (id: string) => void;
 }): JSX.Element {
   const [name, setName] = useState('');
   const [primary, setPrimary] = useState('');
@@ -164,11 +174,15 @@ export function SetupIndex(props: {
   const [dataBase, setDataBase] = useState<string | null>(null);
   const [picking, setPicking] = useState<'primary' | 'data' | 'additional' | null>(null);
   const [draft, runDraft] = useCall();
-  const [models, runModels] = useCall();
   const [cancelled, setCancelled] = useState(false);
   const reviewControl = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { if (cancelled) reviewControl.current?.focus(); }, [cancelled]);
-  const refusal = setupFailure(draft);
+  const code = refusalCode(draft);
+  const refusal = code && SETUP_FAILURES[code];
+  const hidden = code !== undefined && UNDER_ADVANCED.includes(code);
+  // A problem the user cannot see would look like a button that does nothing.
+  const [advanced, setAdvanced] = useState(false);
+  useEffect(() => { if (hidden) setAdvanced(true); }, [draft]);
 
   const applyRoot = (root: string, force: boolean): void => {
     setPrimary(root);
@@ -198,7 +212,7 @@ export function SetupIndex(props: {
     }
     const found = dataLocationOf(starts.listing);
     if (found === null) {
-      setLookupError('the service listed no data location');
+      setLookupError('the service listed no storage location');
       return null;
     }
     setLookupError(null);
@@ -250,148 +264,85 @@ export function SetupIndex(props: {
   const draftValue = rec(result?.draft);
   const token = reviewIn(draft);
   const reviewing = draftValue !== null && token !== null && !cancelled;
-  return (
-    <>
-      <form hidden={reviewing}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void review();
-        }}
-      >
+  // The folder itself was refused, so its message and the next step replace the form.
+  const blocked = !reviewing && !cancelled && unreadable(code);
+  const needs = [...primary.trim() === '' ? ['choose a folder to index'] : [], ...name.trim() === '' ? ['enter a name'] : []];
+  const need = needs.length ? `To continue, ${needs.join(' and ')}.`
+    : !collectionValid ? 'To continue, enter a name with at least one letter or digit.'
+    : props.revision === null ? 'Waiting for the list of indexes. If this does not change, go back and choose Refresh.' : '';
+  return <>
+    <section class="panel" hidden={reviewing || blocked}>
+      <form class="form" onSubmit={event => { event.preventDefault(); void review(); }}>
         <div class="row">
-          <Field
-            label="Folder to index"
-            wide
-            value={primary}
-            onInput={(value) => applyRoot(value, false)}
-          />
-          <button type="button" class="secondary" onClick={() => setPicking('primary')}>
-            Browse…
-          </button>
+          <Field label="Folder to index" wide value={primary} onInput={value => applyRoot(value, false)} />
+          <button type="button" class="secondary" onClick={() => setPicking('primary')}>Browse…</button>
         </div>
-        <div class="row">
-          <Field
-            label="Name"
-            value={name}
-            onInput={(value) => {
-              setName(value);
-              setNameTouched(true);
-            }}
-          />
-        </div>
-        <div class="row">
-          <Field
-            label="Index storage folder"
-            wide
-            value={shownDataRoot}
-            onInput={(value) => {
+        <div class="row"><Field label="Name" value={name} onInput={value => { setName(value); setNameTouched(true); }} /></div>
+        <div class="row"><label class="check">
+          <input type="checkbox" checked={watch} onChange={event => setWatch(event.currentTarget.checked)} />
+          Watch for file changes and keep the index current
+        </label></div>
+        <details class="airk-technical-details" open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}>
+          <summary>Advanced</summary>
+          <div class="row">
+            <Field label="Index storage folder" wide value={shownDataRoot} onInput={value => {
               setDataRoot(value);
               // Clearing the field returns to the default.
               setDataTouched(value.trim() !== '');
-            }}
-          />
-          <button type="button" class="secondary" onClick={() => setPicking('data')}>
-            Browse…
-          </button>
+            }} />
+            <button type="button" class="secondary" onClick={() => setPicking('data')}>Browse…</button>
+          </div>
+          {hidden && <p class="error" role="alert">{refusal}</p>}
+          <p class="muted">AIRK creates a storage folder for the index. You can use the default or choose an empty folder.</p>
+          {extra.length > 0 && <ul class="airk-compact-list choices" aria-label="Other source folders">{extra.map(entry => entry && <li key={entry.alias}>
+            <FolderPath value={entry.path} />
+            <button type="button" class="link" aria-label={`Remove ${entry.path}`} onClick={() => setAdditional(current =>
+              parseAdditional(current).filter(folder => folder?.alias !== entry.alias && folder !== null)
+                .map(folder => `${folder!.alias}=${folder!.path}`).join('\n'))}>Remove</button>
+          </li>)}</ul>}
+          <div class="row"><button type="button" class="secondary" onClick={() => setPicking('additional')}>Add another source folder</button></div>
+        </details>
+        {'missing' in choice && collectionValid && <p class="error" role="alert">{choice.missing}{' '}
+          <button type="button" class="link" onClick={() => void lookupDataBase()}>Try again</button></p>}
+        {need && <p class="need">{need}</p>}
+        <div class="actions">
+          <button ref={reviewControl} type="submit" disabled={!ready || draft.phase === 'pending'}>Review setup</button>
+          <button type="button" class="secondary" onClick={props.onBack}>Cancel</button>
         </div>
-        <p class="muted">{DATA_ROOT_HINT}</p>
-        {'pending' in choice ? (
-          <p class="muted">
-            AIRK will check the default storage folder when you review.
-          </p>
-        ) : null}
-        {'missing' in choice && collectionValid ? (
-          <p class="error">
-            {choice.missing}{' '}
-            <button type="button" class="secondary" onClick={() => void lookupDataBase()}>
-              Try again
-            </button>
-          </p>
-        ) : null}
-        <div class="row">
-          <button type="button" class="secondary" onClick={() => setPicking('additional')}>Add another source folder</button>
-        </div>
-        {extra.length > 0 && <ul aria-label="Additional folders">{extra.map(entry => entry && <li key={entry.alias}>
-          {entry.path} <button type="button" class="secondary" onClick={() => setAdditional(current =>
-            parseAdditional(current).filter(folder => folder?.alias !== entry.alias && folder !== null)
-              .map(folder => `${folder!.alias}=${folder!.path}`).join('\n')
-          )}>Remove</button>
-        </li>)}</ul>}
-        <div class="row">
-          <label class="check">
-            <input type="checkbox" checked={watch} onChange={(event) => setWatch(event.currentTarget.checked)} />
-            Keep the index current after edits (watch sources)
-          </label>
-        </div>
-        <p class="muted">
-          {props.revision === null ? 'Check the index library before reviewing setup.' : ''}
-        </p>
-        <button ref={reviewControl} type="submit" disabled={!ready || draft.phase === 'pending'}>
-          Review setup
-        </button>
       </form>
-      <details hidden={reviewing}><summary>Check local models</summary>
-        <button type="button" class="secondary" onClick={() => void runModels('models.catalog', { model_catalog: {} })}>Read model catalog</button>
-        <Outcome state={models} description={{
-          title: 'Local models', pending: 'Checking local models…',
-          success: value => {
-            const document = rec(rec(value)?.document);
-            const manifest = rec(rec(document?.bundled_model)?.manifest);
-            return { title: 'Local model information is available',
-              status: 'Open Local scoring status to review how AIRK uses scoring.',
-              facts: typeof manifest?.name === 'string' ? [{ label: 'Bundled model', value: manifest.name }] : undefined };
-          },
-        }} />
-      </details>
-      {picking !== null ? (
-        <FolderPicker
-          title={
-            picking === 'primary'
-              ? 'Choose the folder to index'
-              : picking === 'data'
-                ? "Choose where this index's storage goes"
-                : 'Choose an additional folder to index'
-          }
-          initial={picking === 'primary' ? primary : picking === 'data' ? shownDataRoot || (dataBase ?? '') : ''}
-          allowNew={picking === 'data'}
-          onClose={() => setPicking(null)}
-          onPick={(chosen) => {
-            if (picking === 'primary') applyRoot(chosen, false);
-            else if (picking === 'data') {
-              setDataRoot(chosen);
-              setDataTouched(true);
-            } else {
-              setAdditional((current) => {
-                const alias = aliasFor(chosen, parseAdditional(current));
-                return `${current.trim() === '' ? '' : `${current.trimEnd()}\n`}${alias}=${chosen}`;
-              });
-            }
-            setPicking(null);
-          }}
-        />
-      ) : null}
-      {refusal !== undefined ? <p class="error">{refusal}</p> : null}
-      {!reviewing && <Outcome state={draft} description={{
-        title: 'Review the folder', pending: 'Checking the folder…',
-        success: () => ({ title: 'Folder reviewed', status: 'Review the folder again to make a change.' }),
-      }} />}
-      {result !== null && token === null ? (
-        <p class="error">AIRK could not prepare this folder. Check the folder and review again.</p>
-      ) : null}
-      {reviewing ? (
-        <ApplySetup
-          key={token}
-          token={token}
-          draft={draftValue}
-          onRefresh={props.onRefresh}
-          onActivity={props.onActivity}
-          onIndex={props.onIndex}
-          onReviewAgain={review}
-          onCancel={() => setCancelled(true)}
-          onChooseFolder={() => { setCancelled(true); setPicking('primary'); }}
-        />
-      ) : null}
-      {reviewing && ui.TechnicalDetails({ filename: 'airk-folder-review.json', value: draftValue })}
-    </>
-  );
+    </section>
+    {picking !== null ? (
+      <FolderPicker
+        title={picking === 'primary' ? 'Choose the folder to index'
+          : picking === 'data' ? "Choose where this index's storage goes" : 'Choose another source folder'}
+        initial={picking === 'primary' ? primary : picking === 'data' ? shownDataRoot || (dataBase ?? '') : ''}
+        allowNew={picking === 'data'}
+        onClose={() => setPicking(null)}
+        onPick={chosen => {
+          if (picking === 'primary') applyRoot(chosen, false);
+          else if (picking === 'data') { setDataRoot(chosen); setDataTouched(true); }
+          else setAdditional(current => {
+            const alias = aliasFor(chosen, parseAdditional(current));
+            return `${current.trim() === '' ? '' : `${current.trimEnd()}\n`}${alias}=${chosen}`;
+          });
+          setPicking(null);
+        }}
+      />
+    ) : null}
+    {refusal && !reviewing && !blocked && <>
+      {!hidden && <p class="error" role="alert">{refusal}</p>}
+      <MoreDetails filename="airk-folder-review.json" value={historicalReply(draft)} />
+    </>}
+    {!reviewing && (blocked || !refusal) && !cancelled && (draft.phase === 'pending' || draft.phase === 'done' && draft.result.kind !== 'ok') && <Outcome state={draft} description={{
+      title: 'Review the folder', pending: 'Checking the folder…', success: () => ({ title: '', status: '' }),
+      errorTitle: diagnostic => unreadable(diagnostic.code) ? 'Folder could not be read' : undefined,
+      recover: diagnostic => unreadable(diagnostic.code) ? { label: 'Choose another folder', run: () => { setCancelled(true); setPicking('primary'); } } : undefined,
+      more: blocked ? [{ label: 'Back to Indexes and sources', run: () => { setCancelled(true); props.onBack(); } }] : undefined,
+    }} />}
+    {result !== null && token === null && <p class="error" role="alert">AIRK could not prepare this folder. Check the folder and review again.</p>}
+    {reviewing && <ApplySetup key={token} token={token} draft={draftValue} onReviewAgain={review}
+      onEdit={choose => { setCancelled(true); if (choose) setPicking('primary'); }}
+      workbench={props.workbench} readIndexStatus={props.readIndexStatus} onAdded={props.onAdded} onOpenIndex={props.onOpenIndex}
+      onBack={() => { setCancelled(true); props.onBack(); }} />}
+  </>;
 }

@@ -2,6 +2,7 @@
 import type { WindowScopeSelection } from '../../contracts-gen/i3';
 import { call, callProject, type CallResult } from './api';
 import { body, isCatalogId, isIncarnation, OPS } from './operations';
+import { TERMS } from '../../ui/src/terms';
 import { array, absoluteRoot, fields, string } from '../../ui/src/workbench/search';
 import { projectId } from './browserRoutes';
 
@@ -21,7 +22,7 @@ export function browserResult(reply: CallResult): unknown {
 
 export function projectObservation(value: unknown, id: string): ProjectSpace {
   const row = fields(value);
-  if (!projectId(id) || row.project_id !== id) throw Error('The service answered for a different project space.');
+  if (!projectId(id) || row.project_id !== id) throw Error('The service answered for a different project.');
   if (row.state === 'not_found') return { id, state: 'not_found' };
   const state = row.state, namespace = string(row.namespace), revision = row.catalog_revision;
   if ((state !== 'catalogued' && state !== 'unindexed' && state !== 'partial') || !isIncarnation(namespace)
@@ -48,12 +49,21 @@ export function projectObservation(value: unknown, id: string): ProjectSpace {
     }
     members.push({ id: index, name: string(member.name) || roots[0]?.path || 'Unavailable folder', state: status, roots });
   }
-  return { id, state, name: string(row.name) || 'Unnamed workspace', namespace, revision: revision === null ? null : Number(revision),
+  return { id, state, name: string(row.name) || TERMS.unnamedProject, namespace, revision: revision === null ? null : Number(revision),
     members, truncated: row.members_truncated };
 }
 
 export async function describeProject(id: string): Promise<ProjectSpace> {
   return projectObservation(browserResult(await callProject(id, 'project.describe', {})), id);
+}
+
+const LAST_PROJECT = 'airk.browser.project';
+/** The project that this browser opened last. It may no longer exist. */
+export function rememberedProject(): string | null {
+  try { return localStorage.getItem(LAST_PROJECT); } catch { return null; }
+}
+export function rememberProject(id: string): void {
+  try { localStorage.setItem(LAST_PROJECT, id); } catch { /* The menu then opens the Projects page. */ }
 }
 
 export type KnownProject = { id: string; name: string };
@@ -75,7 +85,7 @@ export async function listProjects(check: () => void): Promise<KnownProject[]> {
       const item = fields(raw), value = fields(item.value);
       if (item.kind !== 'project' || !projectId(value.id) || seen.has(value.id)) throw Error('The project catalog returned an invalid project.');
       seen.add(value.id);
-      result.push({ id: value.id, name: string(value.name) || 'Unnamed workspace' });
+      result.push({ id: value.id, name: string(value.name) || TERMS.unnamedProject });
     }
     if (response.continuation === null) return result;
     const cursor = fields(response.continuation), key = JSON.stringify(cursor);

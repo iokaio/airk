@@ -1,6 +1,54 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-table[aria-label="Index library"] :is(th, td):first-child { min-inline-size: 8ch; }
-table[aria-label="Index library"] :is(th, td):nth-child(3) { min-inline-size: 11ch; overflow-wrap: normal; }
+/* The project, index and folder pages, in the browser and in VS Code. */
+:is(.admin-console, .airk-management) .page-head { display: flex; align-items: center; gap: var(--airk-gap); min-height: 38px; margin-bottom: var(--airk-gap); border-bottom: 1px solid var(--wk-edge); }
+:is(.admin-console, .airk-management) .page-head > :is(h1, h2, .page-head-space) { flex: 1; min-width: 0; margin: 0; }
+:is(.admin-console, .airk-management) .back-link { display: flex; align-items: center; min-height: var(--airk-row-height); margin: 4px 0 0; }
+:is(.admin-console, .airk-management) .back-link button.link { padding: 0 !important; }
+:is(.admin-console, .airk-management) p:not(.back-link) button.link { min-height: 0; padding: 0 !important; }
+:is(.admin-console, .airk-management) .page-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: var(--airk-row-height); margin: 0 0 var(--airk-gap); }
+:is(.admin-console, .airk-management) .panel .page-facts { margin: 0; }
+:is(.admin-console, .airk-management) .project-pick.actions { align-items: center; }
+:is(.admin-console, .airk-management) .project-pick select { min-width: 18em; font-weight: 600; }
+:is(.admin-console, .airk-management) .folder-path { font: 12px/1.4 var(--wk-code); color: var(--wk-muted); }
+:is(.admin-console, .airk-management) .state { display: inline-block; padding: 1px 7px; border-radius: 4px; background: var(--wk-mint); color: var(--wk-green); font-weight: 600; }
+:is(.admin-console, .airk-management) .state.busy { background: var(--wk-lilac); color: var(--wk-purple); }
+:is(.admin-console, .airk-management) .state.warn { background: transparent; box-shadow: inset 0 0 0 1px var(--wk-warn); color: var(--wk-warn); }
+:is(.admin-console, .airk-management) .airk-compact-table td button.link { min-height: 0; padding: 0; }
+:is(.admin-console, .airk-management) .airk-compact-table:is([aria-label="Indexes"], [aria-label="Member indexes"], [aria-label="Sources"], [aria-label="Saved folder defaults"]) :is(th, td):last-child { text-align: end; }
+:is(.admin-console, .airk-management) .airk-technical-details h3 { margin: var(--airk-gap) 0 2px; }
+:is(.admin-console, .airk-management) .form > .airk-technical-details { margin-bottom: var(--airk-gap); }
+:is(.admin-console, .airk-management) .filter-row.actions { align-items: center; }
+:is(.admin-console, .airk-management) .filter-row label { display: flex; align-items: center; gap: var(--airk-gap); }
+:is(.admin-console, .airk-management) .form { max-width: 60rem; }
+:is(.admin-console, .airk-management) .form .row { align-items: end; margin-block: 0 var(--airk-gap); }
+:is(.admin-console, .airk-management) .form .field:not(.wide, .narrow) { flex: 0 1 24rem; }
+:is(.admin-console, .airk-management) .form .row > .reviewed { display: contents; }
+:is(.admin-console, .airk-management) .form .row > .reviewed > .actions { margin: 0; }
+:is(.admin-console, .airk-management) .form .row > .reviewed > :not(.actions) { flex-basis: 100%; margin-block: 0; }
+:is(.admin-console, .airk-management) .reviewed .apply { margin: 0; padding: 0; border: 0; }
+:is(.admin-console, .airk-management) .reviewed .confirm { display: flex; flex-wrap: wrap; align-items: end; gap: var(--airk-gap); margin: var(--airk-gap) 0; padding: 0; border: 0; }
+:is(.admin-console, .airk-management) .reviewed .confirm code { padding: 0; background: none; font: inherit; }
+:is(.admin-console, .airk-management) .reviewed .confirm label { display: grid; flex: 0 1 24rem; gap: .2rem; color: var(--wk-muted); }
+:is(.admin-console, .airk-management) .page-panel:focus { outline: none; }
+:is(.admin-console, .airk-management) .panel .need { margin: 0 0 4px; color: var(--wk-warn); }
+:is(.admin-console, .airk-management) .why { align-self: center; color: var(--wk-muted); }
+:is(.admin-console, .airk-management) .form .row > .why { align-self: end; padding-bottom: 5px; }
+:is(.admin-console, .airk-management) .summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; margin: var(--airk-gap) 0; }
+:is(.admin-console, .airk-management) .summary dt { color: var(--wk-muted); }
+:is(.admin-console, .airk-management) .summary dd { margin: 0; }
+:is(.admin-console, .airk-management) .choices { margin-block: var(--airk-gap); border: 1px solid var(--wk-edge); }
+:is(.admin-console, .airk-management) .choices:empty { display: none; }
+:is(.admin-console, .airk-management) .choices li { display: flex; align-items: center; gap: 10px; }
+:is(.admin-console, .airk-management) .choices label { display: flex; align-items: center; gap: var(--airk-gap); min-width: 17em; }
+:is(.admin-console, .airk-management) .setting { display: grid; grid-template-columns: 14em 7em minmax(0, max-content); align-items: center; gap: 4px 14px; min-height: 34px; border-bottom: 1px solid var(--wk-edge); }
+:is(.admin-console, .airk-management) .setting:last-child { border-bottom: 0; }
+:is(.admin-console, .airk-management) .setting .state { justify-self: start; }
+:is(.admin-console, .airk-management) .setting .actions { margin: 0; }
+:is(.admin-console, .airk-management) .setting-review { padding-block: 0 var(--airk-gap); border-bottom: 1px solid var(--wk-edge); }
+:is(.admin-console, .airk-management) :is(.airk-outcome, .airk-empty-state) .actions { margin-top: 10px; }
+:is(.admin-console, .airk-management) progress { width: 160px; height: 8px; accent-color: var(--wk-purple); }
+:is(.admin-console, .airk-management) code.command { padding: 3px 8px; border: 1px solid var(--wk-edge); font: 12px/1.6 var(--wk-code); }
+
 .airk-source-path { max-inline-size: 28ch; overflow-wrap: anywhere; }
 .airk-source-path > summary { cursor: pointer; }
 .airk-source-path > p { margin-block: var(--airk-gap); }

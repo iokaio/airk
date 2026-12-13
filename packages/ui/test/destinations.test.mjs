@@ -12,11 +12,15 @@ const bundled = await build({ stdin: { contents: `export * from './packages/ui/s
 const actual = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
 
 test('the browser menu has these pages, in this order and under these headings', () => {
-  assert.deepEqual(actual.DESTINATIONS.map(entry => [entry.group, entry.label, entry.browser]), [
-    ['Manage', 'Overview', 'overview'], ['Manage', 'Indexes and sources', 'index-library'], ['Manage', 'Jobs and logs', 'activity'],
-    ['Manage', 'Service and recovery', 'service'], ['Manage', 'Agents', 'agents'], ['Manage', 'Workspace switching', 'workspace-switching'],
-    ['Manage', 'Record settings', 'records'], ['Manage', 'Local scoring status', 'scoring'],
-    ['Investigate', 'Search and evidence', 'search'], ['Investigate', 'Review', 'search'], ['Open', 'Help', 'help'],
+  assert.deepEqual(actual.DESTINATIONS.filter(entry => entry.group).map(entry => [entry.group, entry.label, entry.browser]), [
+    ['Manage', 'Overview', 'overview'], ['Manage', 'Projects', 'projects'], ['Manage', 'Indexes and sources', 'index-library'],
+    ['Manage', 'Jobs and logs', 'activity'], ['Manage', 'Service and recovery', 'service'], ['Manage', 'Agents', 'agents'],
+    ['Manage', 'Settings', 'workspace-switching'], ['Open', 'Open Workbench', 'projects'], ['Open', 'Help', 'help'],
+  ]);
+  // These pages are opened from Settings or from another page.
+  assert.deepEqual(actual.DESTINATIONS.filter(entry => !entry.group).map(entry => [entry.label, entry.browser]), [
+    ['Folder defaults', 'workspace-switching'], ['Record settings', 'records'], ['Local scoring status', 'scoring'],
+    ['Search and evidence', 'search'], ['Review', 'search'],
   ]);
 });
 
@@ -33,6 +37,6 @@ test('airk open --page names the pages that the browser has', async () => {
   const command = [.../pub const PAGES: \[&str; \d+\] = \[([^\]]*)\]/.exec(source)[1].matchAll(/"([a-z-]+)"/g)].map(match => match[1]);
   const pages = ['overview', 'index-library', 'activity', 'agents', 'storage', 'recovery', 'service', 'logs', 'usage', 'records', 'scoring', 'search', 'help'];
   assert.deepEqual(command.toSorted(), pages.toSorted());
-  // The command has no name for Agent settings, which is a view of Agents.
-  assert.deepEqual([...actual.MANAGE_VIEWS].toSorted(), [...pages, 'agent-settings'].toSorted());
+  // The command has no name for Projects, or for Agent settings, which is a view of Agents.
+  assert.deepEqual([...actual.MANAGE_VIEWS].toSorted(), [...pages, 'agent-settings', 'projects'].toSorted());
 });

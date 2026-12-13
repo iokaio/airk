@@ -11,12 +11,14 @@ import { isDigest, OPS, type Operation } from './operations';
 import { resultOf, useCall } from './render';
 import { useCatalogCall } from './CatalogObservation';
 import { currentSession } from './session';
+import type { IndexActivity } from './indexStatus';
+import { StateLabel } from './pageParts';
 
 const ui = presentationComponents<JSX.Element>(h);
 const views: Record<typeof PROJECT_SETTING_VIEWS[number], string> = {
   extraction_policy: 'File extraction',
-  vector_selection: 'Semantic indexing',
-  vector_status: 'Semantic index status',
+  vector_selection: 'Meaning-based search rules',
+  vector_status: 'Meaning-based search',
   roots: 'Source folders',
   scan_limits: 'File scan limits',
   quota_policy: 'Storage limits',
@@ -57,11 +59,11 @@ function settingFacts(view: SettingView, value: unknown): SettingFact[] {
     case 'vector_selection': return [
       ['Exclusions', count(Array.isArray(policy?.exclusions) ? policy.exclusions.length : undefined)],
       ['Inclusions', count(Array.isArray(policy?.inclusions) ? policy.inclusions.length : policy ? 0 : undefined)],
-      ['Semantic settings waiting to be indexed', pending(doc.pending_reindex)],
+      ['Changes waiting to be indexed', pending(doc.pending_reindex)],
     ];
     case 'vector_status': return [
-      ['Semantic indexing', onOff(doc.enabled)], ['Indexed vectors', count(doc.indexed_vectors)],
-      ['Semantic settings waiting to be indexed', pending(doc.pending_reindex)],
+      ['Meaning-based search', onOff(doc.enabled)], ['Indexed vectors', count(doc.indexed_vectors)],
+      ['Changes waiting to be indexed', pending(doc.pending_reindex)],
     ];
     case 'roots': return [
       ['Primary folder', typeof doc.primary_root === 'string' ? doc.primary_root : 'Not reported'],
@@ -114,8 +116,8 @@ function configuredRules(view: SettingView, document: unknown): RuleRow[] | unde
   }
   if (view === 'vector_selection' && Array.isArray(policy?.exclusions)) {
     const groups = [
-      ['Exclude from semantic indexing', policy.exclusions],
-      ['Include in semantic indexing', Array.isArray(policy.inclusions) ? policy.inclusions : []],
+      ['Exclude from meaning-based search', policy.exclusions],
+      ['Include in meaning-based search', Array.isArray(policy.inclusions) ? policy.inclusions : []],
     ] as const;
     return groups.flatMap(([action, rules]) => rules.map((value, index) => {
       const rule = record(value);
@@ -206,7 +208,7 @@ function ChangeOutcome({ held, label, name, check, onJob }: {
       return { title: `Indexing ${paused ? 'paused' : 'resumed'} for ${name}`, status: '' };
     }
     if (held.intent?.operation === OPS.indexesWatch && typeof watch === 'boolean') {
-      return { title: `Source watching ${watch ? 'on' : 'off'} for ${name}`, status: '' };
+      return { title: `Watching for file changes is ${watch ? 'on' : 'off'} for ${name}`, status: '' };
     }
     return { title: target, status: phase === 'submitted' ? 'Request sent. AIRK has yet to confirm it.'
       : phase === 'accepted' ? 'AIRK accepted the request. Completion was not reported.'
@@ -248,7 +250,7 @@ export function ReindexAction({ project, name = 'this folder', onActivity }: { p
         <button type="button" class="secondary" onClick={close}>Cancel</button>
       </div>
     </section>}
-    {held?.intent?.operation === OPS.jobsEnqueue && <ChangeOutcome held={held} label="Rebuild" name={name} onJob={onActivity} check={onActivity ? { label: 'Open Jobs and logs', nextStep: `Look for a Rebuild job for ${name} around the time you requested it before trying again.`, run: () => onActivity() } : undefined} />}
+    {held?.intent?.operation === OPS.jobsEnqueue && <ChangeOutcome held={held} label={indexActionLabel(held.intent)} name={name} onJob={onActivity} check={onActivity ? { label: 'Open Jobs and logs', nextStep: `Look for a Rebuild job for ${name} around the time you requested it before trying again.`, run: () => onActivity() } : undefined} />}
   </>;
 }
 
@@ -257,103 +259,123 @@ function indexActionLabel(intent: { operation: Operation; method: unknown } | nu
   switch (intent?.operation) {
     case OPS.indexesConfigure:
       return record(record(record(method?.configure_project)?.request)?.configuration)?.enabled === true
-        ? 'Turn on semantic indexing' : 'Turn off semantic indexing';
+        ? 'Turn on meaning-based search' : 'Turn off meaning-based search';
     case OPS.indexesPause:
       return record(method?.pause)?.paused === true ? 'Pause indexing' : 'Resume indexing';
     case OPS.indexesWatch:
-      return record(method?.configure_watch)?.enabled === true ? 'Start source watching' : 'Stop source watching';
-    default: return 'Index update';
+      return record(method?.configure_watch)?.enabled === true ? 'Start watching' : 'Stop watching';
+    default: return record(method?.enqueue)?.kind === 'rebuild' ? 'Rebuild' : 'Index update';
   }
 }
 
-export function CatalogProjectSettings({ project, name, onActivity }: { project: string; name: string; onActivity?(job?: string): void }) {
+/** One saved setting at a time, for the few people who need the exact values. */
+export function SettingCheck({ project, name }: { project: string; name: string }): JSX.Element {
   const [view, setView] = useState<SettingView>('roots');
-  const [enabled, setEnabled] = useState<boolean>();
-  const [review, runReview] = useCall();
-  const [prepared, setPrepared] = useState<{ request: unknown; previous: unknown; enabled: boolean; observation: CallResult }>();
-  const [currentSetting, readCurrentSetting] = useCall();
-  const [action, setAction] = useState<'pause' | 'resume' | 'watch' | 'stop-watch' | 'reindex'>();
-  const revision = useRef(0);
-  const { session, held, blocked, mutate } = useIndexAction(project);
   if (!isDigest(project)) return <p>Index settings become available after the folder is registered.</p>;
-  const prepare = async () => {
-    if (enabled === undefined) return;
-    const ticket = ++revision.current;
-    setPrepared(undefined);
-    const observation = await readCurrentSetting(OPS.usageDocument, projectSettingsBody(project, 'vector_status'));
-    if (session !== currentSession() || revision.current !== ticket) return;
-    const document = observation.kind === 'ok' ? record(record(observation.envelope.result)?.document) : undefined;
-    const result = await runReview(OPS.indexesPrepareConfiguration, { prepare_configuration: { project, draft: { operation: 'vectors', enabled } } });
-    if (session !== currentSession() || revision.current !== ticket || result.kind !== 'ok') return;
-    const output = result.envelope.result as { status?: string; request?: unknown } | null;
-    if (output?.status === 'configuration_prepared' && output.request) {
-      setPrepared({ request: output.request, previous: document?.enabled, enabled, observation });
-    }
-  };
-  const labels = {
-    pause: 'Pause indexing', resume: 'Resume indexing', watch: 'Watch for source changes', 'stop-watch': 'Stop watching for source changes', reindex: 'Update the index',
-  };
-  function apply() {
-    if (!action) return;
-    setAction(undefined);
-    if (action === 'pause' || action === 'resume') {
-      void mutate(OPS.indexesPause, { pause: { project, paused: action === 'pause' } });
-    } else if (action === 'watch' || action === 'stop-watch') {
-      void mutate(OPS.indexesWatch, { configure_watch: { project, enabled: action === 'watch' } });
-    } else {
-      void mutate(OPS.jobsEnqueue, { enqueue: { project, kind: 'index' } });
-    }
-  }
-  return <section>
-    <h3>Index settings</h3>
-    <label>Setting to check
+  return <div class="form">
+    <div class="row"><label class="field half">Setting to check
       <select value={view} onChange={event => setView(event.currentTarget.value as SettingView)}>
         {PROJECT_SETTING_VIEWS.map(key => <option key={key} value={key}>{views[key]}</option>)}
       </select>
-    </label>
+    </label></div>
     <ProjectSettingObservation key={project + ':' + view} project={project} name={name} view={view} />
-    <h4>Semantic indexing</h4>
-    <label>New setting
-      <select value={enabled === undefined ? '' : String(enabled)} onChange={event => {
-        revision.current++;
-        setEnabled(event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true');
-        setPrepared(undefined);
-      }}>
-        <option value="">Choose a setting</option><option value="true">On</option><option value="false">Off</option>
-      </select>
-    </label>
-    <button type="button" disabled={blocked || enabled === undefined || review.phase === 'pending' || currentSetting.phase === 'pending'} onClick={() => void prepare()}>Review change</button>
-    {(review.phase === 'pending' || currentSetting.phase === 'pending') && ui.LoadingState({ message: 'Preparing the settings review…' })}
-    {review.phase === 'done' && review.result.kind !== 'ok' && <p role="alert">AIRK could not prepare this change. Check the current index settings.</p>}
-    {prepared !== undefined && <section class="panel">
-      <h4>Turn semantic indexing {prepared.enabled ? 'on' : 'off'} for {name}</h4>
-      <dl class="summary">
-        <dt>Current setting</dt><dd>{prepared.previous === true ? 'On' : prepared.previous === false ? 'Off' : 'Not reported'}</dd>
-        <dt>Proposed setting</dt><dd>{prepared.enabled ? 'On' : 'Off'}</dd>
-      </dl>
-      <p>This setting applies when AIRK indexes this folder.</p>
-      {ui.TechnicalDetails({ filename: 'airk-current-semantic-setting.json', value: prepared.observation })}
-      <div class="actions">
-        <button type="button" disabled={blocked} onClick={() => {
-          setPrepared(undefined);
-          void mutate(OPS.indexesConfigure, { configure_project: { project, request: prepared.request } });
-        }}>Apply setting</button>
-        <button type="button" class="secondary" onClick={() => setPrepared(undefined)}>Cancel</button>
-      </div>
-    </section>}
-    {review.phase === 'done' && ui.TechnicalDetails({ filename: 'airk-index-settings-review.json', value: review.result })}
-    <h4>Indexing and source changes</h4>
-    <div class="actions">{(Object.entries(labels) as [keyof typeof labels, string][]).map(([key, label]) =>
-      <button type="button" key={key} class="secondary" disabled={blocked} onClick={() => setAction(key)}>{label}…</button>)}
+  </div>;
+}
+
+type Change = 'pause' | 'resume' | 'watch' | 'stop-watch' | 'reindex' | 'meaning-on' | 'meaning-off';
+const CHANGES: Readonly<Record<Change, { row: string; title: string; effect: string; apply: string }>> = {
+  pause: { row: 'Pause indexing…', title: 'Pause indexing', apply: 'Pause indexing',
+    effect: 'AIRK stops indexing changes to this folder. You can still search what is already indexed.' },
+  resume: { row: 'Resume indexing…', title: 'Resume indexing', apply: 'Resume indexing', effect: 'AIRK indexes the changes that are waiting.' },
+  'stop-watch': { row: 'Stop watching…', title: 'Stop watching for file changes', apply: 'Stop watching',
+    effect: 'New edits are not indexed until you update the index yourself.' },
+  watch: { row: 'Start watching…', title: 'Watch for file changes', apply: 'Start watching', effect: 'AIRK updates the index after you save a file.' },
+  'meaning-off': { row: 'Turn off…', title: 'Turn off meaning-based search', apply: 'Apply setting', effect: 'This applies the next time AIRK indexes this folder. Text search stays.' },
+  'meaning-on': { row: 'Turn on…', title: 'Turn on meaning-based search', apply: 'Apply setting', effect: 'This applies the next time AIRK indexes this folder.' },
+  reindex: { row: 'Update the index…', title: 'Update the index', apply: 'Update the index', effect: 'AIRK checks this folder and indexes what changed.' },
+};
+const SAVED_CHANGES: Readonly<Record<string, string>> = {
+  idle: 'Up to date', running: 'Indexing', pending: 'Waiting', failed: 'Failed', blocked: 'Blocked', paused: 'Paused',
+};
+
+/** Each setting with its current state and only the action that applies to it. */
+export function IndexSettings({ project, name, activity, onActivity, onChanged }: {
+  project: string; name: string; activity: IndexActivity | null; onActivity?(job?: string): void; onChanged(): void;
+}): JSX.Element {
+  const [open, setOpen] = useState<Change>();
+  const [review, runReview] = useCall();
+  const [prepared, setPrepared] = useState<unknown>();
+  const revision = useRef(0);
+  const opener = useRef<HTMLElement | null>(null);
+  const confirm = useRef<HTMLButtonElement>(null);
+  const { session, held, blocked, mutate } = useIndexAction(project);
+  const meaning = open === 'meaning-on' || open === 'meaning-off';
+  useLayoutEffect(() => { if (open && (!meaning || prepared !== undefined)) confirm.current?.focus(); }, [open, prepared]);
+  // The rows repeat what the service reports, so a confirmed change reads them again.
+  const settled = held?.result?.kind === 'ok' ? held.result : undefined;
+  const seen = useRef(settled);
+  useLayoutEffect(() => {
+    if (settled === seen.current) return;
+    seen.current = settled;
+    if (settled) onChanged();
+  }, [settled]);
+  if (!isDigest(project)) return <section class="panel"><h2>Index settings</h2><p>Index settings become available after the folder is registered.</p></section>;
+  async function choose(change: Change, button: HTMLElement) {
+    opener.current = button;
+    const ticket = ++revision.current;
+    setPrepared(undefined);
+    setOpen(change);
+    if (change !== 'meaning-on' && change !== 'meaning-off') return;
+    const result = await runReview(OPS.indexesPrepareConfiguration,
+      { prepare_configuration: { project, draft: { operation: 'vectors', enabled: change === 'meaning-on' } } });
+    if (session !== currentSession() || revision.current !== ticket || result.kind !== 'ok') return;
+    const output = record(result.envelope.result);
+    if (output?.status === 'configuration_prepared' && output.request) setPrepared(output.request);
+  }
+  function close() {
+    revision.current++;
+    setOpen(undefined);
+    opener.current?.focus();
+  }
+  function apply(change: Change) {
+    const request = prepared;
+    close();
+    if (change === 'pause' || change === 'resume') void mutate(OPS.indexesPause, { pause: { project, paused: change === 'pause' } });
+    else if (change === 'watch' || change === 'stop-watch') void mutate(OPS.indexesWatch, { configure_watch: { project, enabled: change === 'watch' } });
+    else if (change === 'reindex') void mutate(OPS.jobsEnqueue, { enqueue: { project, kind: 'index' } });
+    else void mutate(OPS.indexesConfigure, { configure_project: { project, request } });
+  }
+  // A setting the service did not report keeps both of its actions.
+  function row(label: string, on: boolean | null, offText: string, turnOff: Change, turnOn: Change) {
+    const changes = on === null ? [turnOff, turnOn] : [on ? turnOff : turnOn];
+    return <div class="setting"><strong>{label}</strong>
+      {on === null ? <span class="muted">Not reported</span> : <StateLabel tone={on ? '' : 'warn'}>{on ? 'On' : offText}</StateLabel>}
+      <span class="actions">{changes.map(change => <button key={change} type="button" class="secondary" disabled={blocked || open !== undefined}
+        onClick={event => void choose(change, event.currentTarget)}>{CHANGES[change].row}</button>)}</span>
+    </div>;
+  }
+  const refused = meaning && review.phase === 'done' && prepared === undefined;
+  return <section class="panel">
+    <h2>Index settings</h2>
+    {row('Indexing', activity?.paused == null ? null : !activity.paused, 'Paused', 'pause', 'resume')}
+    {row('Watch for file changes', activity?.watching ?? null, 'Off', 'stop-watch', 'watch')}
+    {row('Meaning-based search', activity?.meaning ?? null, 'Off', 'meaning-off', 'meaning-on')}
+    <div class="setting"><strong>Saved source changes</strong>
+      <span class="muted">{SAVED_CHANGES[activity?.changes ?? ''] ?? 'Not reported'}</span>
+      <span class="actions"><button type="button" class="secondary" disabled={blocked || open !== undefined}
+        onClick={event => void choose('reindex', event.currentTarget)}>{CHANGES.reindex.row}</button></span>
     </div>
-    {action && <section class="panel">
-      <h4>{labels[action]}</h4>
-      <p>{action === 'pause' ? 'Search can continue using the published index while indexing is paused.' : 'This change applies to the selected folder.'}</p>
+    {open && <div class="setting-review" role="group" aria-label={CHANGES[open].title}>
+      <h3>{CHANGES[open].title}</h3>
+      <p>{CHANGES[open].effect}</p>
+      {meaning && review.phase === 'pending' && ui.LoadingState({ message: 'Preparing this change…' })}
+      {refused && <p class="error" role="alert">AIRK could not prepare this change. Choose Cancel, then try again.</p>}
       <div class="actions">
-        <button type="button" disabled={blocked} onClick={apply}>{labels[action]}</button>
-        <button type="button" class="secondary" onClick={() => setAction(undefined)}>Cancel</button>
+        {(!meaning || prepared !== undefined) && <button ref={confirm} type="button" disabled={blocked} onClick={() => apply(open)}>{CHANGES[open].apply}</button>}
+        <button type="button" class="secondary" onClick={close}>Cancel</button>
       </div>
-    </section>}
+      {meaning && review.phase === 'done' && ui.TechnicalDetails({ filename: 'airk-index-settings-review.json', value: review.result })}
+    </div>}
     <ChangeOutcome held={held} name={name} onJob={onActivity} label={indexActionLabel(held?.intent)} />
   </section>;
 }

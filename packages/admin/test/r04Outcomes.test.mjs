@@ -20,6 +20,8 @@ function receiptCase(name) {
 const token = '5f'.repeat(16);
 const indexId = `idx_${'01'.repeat(16)}`;
 const operationId = '02'.repeat(16);
+// The Sources tab is closed, so only a click reads the policy here.
+const policyProps = { indexId, open: false, reload: 0, onRead() {} };
 // Prepare-first browser admission requires retaining the opaque acknowledgment
 // before submit. This callback harness supplies that actual browser dependency.
 const preparationStorage = new Map();
@@ -29,7 +31,7 @@ globalThis.window = { sessionStorage: { getItem: key => preparationStorage.get(k
 const bundled = await build({
   stdin: { contents: `export * from './api'; export * from './envelope'; export { Outcome } from './render';
     export { ApplyCatalog, ReviewHint } from './catalogChange'; export { ApplySetup } from './addFolder';
-    export { MakeReadable, PolicyPanel } from './indexPage';`,
+    export { MakeSearchable, PolicyPanel } from './indexPage';`,
     resolveDir: sourceDir, sourcefile: 'r04-observation.ts' },
   bundle: true, write: false, format: 'esm', platform: 'node', target: 'node24',
   jsx: 'automatic', jsxImportSource: 'preact',
@@ -56,7 +58,7 @@ const bundled = await build({
       export function currentSession(){return globalThis.__airkR04Session;}
       export function dropSession(){globalThis.__airkR04Session=null;}
     ` }));
-    for (const [file, names] of [['catalogChange', 'ApplyCatalog'], ['addFolder', 'ApplySetup'], ['indexPage', 'MakeReadable, PolicyPanel']])
+    for (const [file, names] of [['catalogChange', 'ApplyCatalog'], ['addFolder', 'ApplySetup'], ['indexPage', 'MakeSearchable, PolicyPanel']])
       plugin.onLoad({ filter: new RegExp(`${file}\\.tsx$`) }, async args => ({
         contents: `${await readFile(args.path, 'utf8')}\nexport { ${names} };`, loader: 'tsx', resolveDir: dirname(args.path),
       }));
@@ -335,9 +337,9 @@ test('setup Apply displays definitive refusal reasons', async () => {
   for (const [code, reason, native] of [
     ['index_name_conflict', /An existing index already uses this name/,
       { status: 'catalog_index_name_conflict', code: 'index_name_conflict', index_id: indexId }],
-    ['index_setup_already_registered', /storage is already registered/],
-    ['catalog_revision_changed', /library changed after review/],
-    ['index_setup_storage_occupied', /already holds files/],
+    ['index_setup_already_registered', /storage folder already belongs to an index/],
+    ['catalog_revision_changed', /indexes changed after this review/],
+    ['index_setup_storage_occupied', /already holds other files/],
   ]) {
     const f = host();
     try {
@@ -358,7 +360,7 @@ for (const row of recoveryCases.applicability.filter(row => row.receipt !== null
     const f = host();
     try {
       const component = actual.PolicyPanel;
-      const props = { indexId };
+      const props = policyProps;
       let tree = f.render(component, props);
       tree = await observePolicy(f, props, operationId);
       f.queue(row.operation, failed('catalog_apply_outcome_unknown', { handle: true }));
@@ -376,12 +378,12 @@ for (const row of recoveryCases.applicability.filter(row => row.receipt !== null
 }
 
 for (const stage of ['create', 'member']) {
-  test(`actual Make readable stops at typed unknown ${stage} apply and keeps its original receipt`, async () => {
+  test(`actual Make this folder searchable stops at typed unknown ${stage} apply and keeps its original receipt`, async () => {
     for (const code of recoveryCases.unknown_codes) {
       const f = host();
       try {
         const props = { index: { id: indexId, name: 'Docs' }, memberCount: 0,
-          onChanged() { assert.fail('unknown Make readable progressed'); } };
+          onChanged() { assert.fail('unknown Make this folder searchable progressed'); } };
         const page = items => ({ status: 'catalog_page', page: { revision: 3, items, continuation: null } });
         const projectId = `prj_${'09'.repeat(16)}`;
         f.queue('catalog.page', succeeded('catalog.page', page([{ kind: 'source', value: {
@@ -398,13 +400,13 @@ for (const stage of ['create', 'member']) {
         }
         f.queue('catalog.preview', succeeded('catalog.preview', nativeCases.review.response, token));
         f.queue('catalog.apply', failed(code));
-        click(f.render(actual.MakeReadable, props), 'Make readable');
+        click(f.render(actual.MakeSearchable, props), 'Make this folder searchable');
         await f.idle();
-        const tree = f.render(actual.MakeReadable, props);
+        const tree = f.render(actual.MakeSearchable, props);
         assert.equal(f.calls.at(-1).operation, 'catalog.apply', 'never advance after unknown');
-        assert.doesNotMatch(text(tree), /The index is readable through/);
+        assert.doesNotMatch(text(tree), /The Workbench and your agents can search this folder in the project/);
         f.queue('catalog.receipt', succeeded('catalog.receipt', { retained: 'complete receipt' }));
-        click(tree, stage === 'create' ? 'Read index set receipt' : 'Read membership receipt');
+        click(tree, 'Check original request');
         await f.idle();
         assert.equal(f.calls.at(-1).operation, 'catalog.receipt');
         assert.equal(f.calls.at(-1).body.review, token);
@@ -418,18 +420,26 @@ test('actual accepted/completed controls preserve success progression and ordina
     const native = nativeCases.cases.find(row => row.name === name).response;
     const f = host();
     try {
-      const props = { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {} };
+      let added = 0;
+      const props = { token, draft: {}, onAdded() { added++; }, onReviewAgain() {} };
       const reply = name === 'catalog_completed' ? succeeded('catalog.index_setup_apply', {
-        status: 'catalog_index_setup_applied', receipt: { stage: 'ready' },
+        status: 'catalog_index_setup_applied', index_id: indexId, receipt: { stage: 'ready' },
       }) : succeeded('catalog.index_setup_apply', native);
       reply.body.request = { nonce: token, state: name === 'job_accepted' ? 'accepted' : 'completed' };
       f.queue('catalog.index_setup_apply', reply);
       click(f.render(actual.ApplySetup, props), 'Add folder');
       await f.idle();
       const tree = f.render(actual.ApplySetup, props);
+      if (name === 'catalog_completed') {
+        assert.equal(tree.type.name, 'FolderAdded', 'a finished receipt replaces the review');
+        assert.equal(tree.props.indexId, indexId);
+        assert.equal(added, 1);
+        continue;
+      }
       const visible = actual.Outcome(nodes(tree).find(node => node?.type === actual.Outcome && node.props.state.phase === 'done').props);
-      assert.match(text(visible), name === 'job_accepted' ? /Indexing request accepted/ : /Folder added/);
+      assert.match(text(visible), /Folder request accepted/);
       assert.ok(button(tree, 'Check original request'));
+      assert.equal(added, 0);
     } finally { f.close(); }
   }
 });
@@ -440,7 +450,7 @@ test('actual expired policy receipt guidance never replays the generating mutati
     try {
       // useCall occupies state/ref pairs: status, generated mutation, receipt.
       f.hooks.slots[4] = done('receipt', observed(failed('admin_review_unknown', { status: 409 })));
-      const tree = f.render(component, { indexId });
+      const tree = f.render(component, policyProps);
       const hints = nodes(tree).filter(node => node?.type?.name === 'ReviewHint');
       for (const hint of hints) {
         const rendered = hint.type(hint.props);
@@ -472,7 +482,7 @@ test('custody policy recovery keeps submitted intent after form edits and cannot
     const missing = receiptCase('policy_receipt_missing');
     assert.equal(known.expect.resolved, true);
     assert.equal(missing.expect.resolved, false);
-    const props = { indexId };
+    const props = policyProps;
     const original = known.request.catalog_policy_resume.operation_id;
     const replacement = '09'.repeat(16);
     let tree = f.render(actual.PolicyPanel, props);
@@ -528,7 +538,7 @@ test('custody policy recovery keeps submitted intent after form edits and cannot
   } finally { f.close(); }
 });
 
-test('custody Make readable cannot generate fresh preview identities while original unknown remains unresolved', async () => {
+test('custody Make this folder searchable cannot generate fresh preview identities while original unknown remains unresolved', async () => {
   for (const stage of ['create', 'member']) {
     const f = host();
     try {
@@ -550,20 +560,20 @@ test('custody Make readable cannot generate fresh preview identities while origi
       }
       f.queue('catalog.preview', succeeded('catalog.preview', nativeCases.review.response, token));
       f.queue('catalog.apply', failed('catalog_apply_outcome_unknown'));
-      click(f.render(actual.MakeReadable, props), 'Make readable');
+      click(f.render(actual.MakeSearchable, props), 'Make this folder searchable');
       await f.idle();
-      let tree = f.render(actual.MakeReadable, props);
-      assert.equal(button(tree, 'Make readable').props.disabled, true, 'do not restart the auto-apply chain');
+      let tree = f.render(actual.MakeSearchable, props);
+      assert.equal(button(tree, 'Make this folder searchable').props.disabled, true, 'do not restart the auto-apply chain');
       const progress = nodes(tree).find(node => node?.type === 'ul' && node.props.role === 'status');
-      assert.match(text(progress), /1 enabled source folder found/);
-      const selectedFolders = nodes(progress).find(node => node?.props?.['aria-label'] === 'Enabled source folders');
+      assert.match(text(progress), /1 folder found/);
+      const selectedFolders = nodes(progress).find(node => node?.props?.['aria-label'] === 'Folders to search');
       assert.equal(text(selectedFolders).trim(), 'C:/Projects/Field Notes');
       assert.doesNotMatch(text(progress), /catalog revision|prj_|src_/);
-      const technical = nodes(tree).find(node => node?.type === 'details' && node.props.class === 'complete');
+      const technical = nodes(tree).find(node => node?.type?.name === 'MoreDetails');
       assert.equal(technical.props.open, undefined);
-      if (stage === 'member') assert.match(text(progress), /Using the empty index set "Docs" left by an earlier attempt/);
+      if (stage === 'member') assert.match(text(progress), /Using the empty project "Docs" from an earlier attempt/);
       assert.equal(refreshed, 0);
-      const label = stage === 'create' ? 'Read index set receipt' : 'Read membership receipt';
+      const label = 'Check original request';
       const known = nativeCases.cases.find(row => row.name === 'catalog_completed').expect.native.receipt;
       for (const result of [
         { status: 'catalog_receipt', receipt: null },
@@ -572,27 +582,27 @@ test('custody Make readable cannot generate fresh preview identities while origi
         f.queue('catalog.receipt', succeeded('catalog.receipt', result));
         click(tree, label);
         await f.idle();
-        tree = f.render(actual.MakeReadable, props);
-        assert.equal(button(tree, 'Make readable').props.disabled, true, 'absent/mismatched receipt is not permission to regenerate');
+        tree = f.render(actual.MakeSearchable, props);
+        assert.equal(button(tree, 'Make this folder searchable').props.disabled, true, 'absent/mismatched receipt is not permission to regenerate');
         assert.equal(refreshed, 0);
       }
       f.queue('catalog.receipt', succeeded('catalog.receipt', { status: 'catalog_receipt', receipt: known }));
       click(tree, label);
       await f.idle();
-      tree = f.render(actual.MakeReadable, props);
+      tree = f.render(actual.MakeSearchable, props);
       assert.equal(f.calls.filter(call => call.operation === 'catalog.preview').length, 1, 'receipt never auto-reviews');
       assert.equal(f.calls.filter(call => call.operation === 'catalog.apply').length, 1, 'receipt never auto-applies');
       if (stage === 'create') {
-        assert.notEqual(button(tree, 'Make readable').props.disabled, true, 'known CREATE acknowledgment allows an explicit reread/review');
+        assert.notEqual(button(tree, 'Make this folder searchable').props.disabled, true, 'known CREATE acknowledgment allows an explicit reread/review');
         assert.equal(refreshed, 0);
         f.queue('catalog.page', succeeded('catalog.page', page([])));
-        click(tree, 'Make readable');
+        click(tree, 'Make this folder searchable');
         await f.idle();
         assert.equal(f.calls.at(-1).operation, 'catalog.page', 'only explicit Go starts the next observation');
       } else {
         assert.equal(refreshed, 1, 'known MEMBERSHIP acknowledgment refreshes the actual library');
-        assert.match(text(tree), /The index is readable through/);
-        const go = nodes(tree).find(node => node?.type === 'button' && text(node.props.children).trim() === 'Make readable');
+        assert.match(text(tree), /The Workbench and your agents can search this folder in the project/);
+        const go = nodes(tree).find(node => node?.type === 'button' && text(node.props.children).trim() === 'Make this folder searchable');
         assert.ok(!go || go.props.disabled === true, 'finished membership cannot start another set before refresh');
       }
     } finally { f.close(); }
@@ -602,7 +612,7 @@ test('custody Make readable cannot generate fresh preview identities while origi
 test('review-boundary a known refusal publishes a render after releasing synchronous admission', async () => {
   const f = host();
   try {
-    const props = { indexId };
+    const props = policyProps;
     let tree = f.render(actual.PolicyPanel, props);
     tree = await observePolicy(f, props, operationId);
     f.automaticRenders();
@@ -623,7 +633,7 @@ test('review-boundary a new held request never presents a previous receipt as it
     const known = receiptCase('policy_known_accepted');
     const original = known.request.catalog_policy_resume.operation_id;
     const next = '09'.repeat(16);
-    const props = { indexId };
+    const props = policyProps;
     let tree = f.render(actual.PolicyPanel, props);
     tree = await observePolicy(f, props, original);
     f.queue('catalog.policy_resume', failed('catalog_apply_outcome_unknown', { handle: true }));
@@ -654,7 +664,7 @@ test('review-boundary a new held request never presents a previous receipt as it
 test('review-boundary generated callbacks require the same live session before dispatch and after reply', async () => {
   const f = host();
   try {
-    const props = { indexId };
+    const props = policyProps;
     let tree = f.render(actual.PolicyPanel, props);
     tree = await observePolicy(f, props, operationId);
     const stale = button(tree, 'Resume policy change').props.onClick;
@@ -667,7 +677,7 @@ test('review-boundary generated callbacks require the same live session before d
 
   const g = host();
   try {
-    const props = { indexId };
+    const props = policyProps;
     let release;
     const wait = new Promise(resolve => { release = resolve; });
     let tree = g.render(actual.PolicyPanel, props);
@@ -702,7 +712,7 @@ async function observePolicy(host, props, operationId, { application = null, sta
 test('source policy resume is available only for unfinished work in a retryable phase', async () => {
   const f = host();
   try {
-    const props = { indexId };
+    const props = policyProps;
     const operationId = '59'.repeat(16);
     for (const [state, application, available] of [
       ['failed', null, true], ['canceled', null, true], ['running', null, false],
@@ -731,7 +741,7 @@ for (const kind of ['policy']) test(`R17 actual ${kind} component recovers origi
     const operation = 'catalog.policy_resume';
     const known = receiptCase('policy_known_accepted');
     const method = known.request.catalog_policy_resume;
-    const component = actual.PolicyPanel, props = { indexId };
+    const component = actual.PolicyPanel, props = policyProps;
     let tree = f.render(component, props); tree = await observePolicy(f, props, method.operation_id);
     const preparation = { preparation: token, receipt_operation: known.operation };
     f.queue(operation, succeeded(operation, preparation));
@@ -788,7 +798,7 @@ for (const kind of ['policy']) {
         const method = known.request.catalog_policy_resume;
         const operation = 'catalog.policy_resume';
         const component = actual.PolicyPanel;
-        const props = { indexId };
+        const props = policyProps;
         const replacement = '09'.repeat(16);
         let tree = f.render(component, props);
         tree = await observePolicy(f, props, method.operation_id);
@@ -853,7 +863,7 @@ function queueReadableApply(f, stage, applyReply) {
 
 for (const stage of ['create', 'member']) {
   for (const phase of ['unknown', 'pending']) {
-    test(`remount Make readable ${stage} ${phase} retains reviewed identity and blocks a new preview`, async () => {
+    test(`remount Make this folder searchable ${stage} ${phase} retains reviewed identity and blocks a new preview`, async () => {
       const session = browserView('shared-readable-remount');
       let f = host(session);
       let release;
@@ -862,7 +872,7 @@ for (const stage of ['create', 'member']) {
           onChanged() { assert.fail('unresolved remount must not report readable'); } };
         const wait = phase === 'pending' ? new Promise(resolve => { release = resolve; }) : undefined;
         queueReadableApply(f, stage, { ...failed('catalog_apply_outcome_unknown'), wait });
-        click(f.render(actual.MakeReadable, props), 'Make readable');
+        click(f.render(actual.MakeSearchable, props), 'Make this folder searchable');
         await waitForCalls(f, stage === 'create' ? 4 : 6);
         assert.equal(f.calls.at(-1).operation, 'catalog.apply');
         assert.equal(f.calls.at(-1).body.review, token);
@@ -871,27 +881,27 @@ for (const stage of ['create', 'member']) {
         f.close();
         f = host(session);
         const renamed = { ...props, index: { ...props.index, name: 'Edited name after remount' } };
-        let tree = f.render(actual.MakeReadable, renamed);
-        assert.equal(button(tree, 'Make readable').props.disabled, true, 'same index remount cannot discard pending/unknown chain');
-        button(tree, 'Make readable').props.onClick();
+        let tree = f.render(actual.MakeSearchable, renamed);
+        assert.equal(button(tree, 'Make this folder searchable').props.disabled, true, 'same index remount cannot discard pending/unknown chain');
+        button(tree, 'Make this folder searchable').props.onClick();
         assert.equal(f.calls.length, 0, 'changed name does not start catalog reads or mint another preview');
         if (release) {
           release();
           await originalHost.idle();
-          tree = f.render(actual.MakeReadable, renamed);
+          tree = f.render(actual.MakeSearchable, renamed);
         }
-        const label = stage === 'create' ? 'Read index set receipt' : 'Read membership receipt';
+        const label = 'Check original request';
         f.queue('catalog.receipt', succeeded('catalog.receipt', { status: 'catalog_receipt', receipt: null }));
         click(tree, label);
         await f.idle();
         assert.deepEqual(f.calls, [{ operation: 'catalog.receipt', body: { method: { catalog_receipt: {} }, review: token } }],
           'remount retains original apply review, not a newly generated identity');
-        tree = f.render(actual.MakeReadable, renamed);
-        assert.equal(button(tree, 'Make readable').props.disabled, true, 'missing original receipt leaves remounted chain locked');
+        tree = f.render(actual.MakeSearchable, renamed);
+        assert.equal(button(tree, 'Make this folder searchable').props.disabled, true, 'missing original receipt leaves remounted chain locked');
         f.close();
         f = host(browserView('separate-readable-session'));
-        tree = f.render(actual.MakeReadable, renamed);
-        assert.notEqual(button(tree, 'Make readable').props.disabled, true, 'new session has independent admission');
+        tree = f.render(actual.MakeSearchable, renamed);
+        assert.notEqual(button(tree, 'Make this folder searchable').props.disabled, true, 'new session has independent admission');
         assert.equal(nodes(tree).some(node => node?.type === 'button' && text(node.props.children).trim() === label), false,
           'new session cannot inherit the old receipt handle');
         assert.equal(f.calls.length, 0);
@@ -906,14 +916,14 @@ for (const kind of ['policy', 'readable']) {
     let f = host(session);
     let release;
     try {
-      const component = kind === 'policy' ? actual.PolicyPanel : actual.MakeReadable;
+      const component = kind === 'policy' ? actual.PolicyPanel : actual.MakeSearchable;
       const props = kind === 'readable' ? { index: { id: indexId, name: 'Docs' }, memberCount: 0,
-        onChanged() { assert.fail('unknown predecessor cannot complete the workflow'); } } : { indexId };
+        onChanged() { assert.fail('unknown predecessor cannot complete the workflow'); } } : policyProps;
       const wait = new Promise(resolve => { release = resolve; });
       let tree = f.render(component, props);
       if (kind === 'readable') {
         queueReadableApply(f, 'create', { ...failed('catalog_apply_outcome_unknown'), wait });
-        click(tree, 'Make readable');
+        click(tree, 'Make this folder searchable');
         await waitForCalls(f, 4);
       } else {
         tree = await observePolicy(f, props, operationId);
@@ -932,7 +942,7 @@ for (const kind of ['policy', 'readable']) {
       await f.idle();
       // No explicit render after release: actual subscriptions must notify B.
       tree = f.latestTree();
-      const label = kind === 'policy' ? 'Check original request' : 'Read index set receipt';
+      const label = 'Check original request';
       assert.notEqual(button(tree, label).props.disabled, true, 'the successor publishes the original recovery handle');
       const receiptOperation = kind === 'policy' ? 'catalog.policy_resume_receipt' : 'catalog.receipt';
       f.queue(receiptOperation, succeeded(receiptOperation, kind === 'readable'
@@ -955,7 +965,7 @@ for (const kind of ['policy']) {
       const known = receiptCase('policy_known_accepted');
       const method = known.request.catalog_policy_resume;
       const component = actual.PolicyPanel;
-      const props = { indexId };
+      const props = policyProps;
       let tree = f.render(component, props);
       tree = await observePolicy(f, props, method.operation_id);
       f.queue('catalog.policy_resume', failed('catalog_apply_outcome_unknown', { handle: true }));
@@ -985,9 +995,9 @@ for (const kind of ['policy', 'readable']) {
     const f = host();
     let release;
     try {
-      const component = kind === 'policy' ? actual.PolicyPanel : actual.MakeReadable;
-      const props = kind === 'policy' ? { indexId } : { index: { id: indexId, name: 'Docs' }, memberCount: 0,
-        onChanged() { assert.fail('create receipt alone never completes Make readable'); } };
+      const component = kind === 'policy' ? actual.PolicyPanel : actual.MakeSearchable;
+      const props = kind === 'policy' ? policyProps : { index: { id: indexId, name: 'Docs' }, memberCount: 0,
+        onChanged() { assert.fail('create receipt alone never completes Make this folder searchable'); } };
       let tree = f.render(component, props);
       const known = kind === 'policy' ? receiptCase('policy_known_accepted').expect.native
         : { status: 'catalog_receipt', receipt: nativeCases.cases.find(row => row.name === 'catalog_completed').expect.native.receipt };
@@ -997,12 +1007,12 @@ for (const kind of ['policy', 'readable']) {
         invokeGenerating(tree, 'policy');
       } else {
         queueReadableApply(f, 'create', failed('catalog_apply_outcome_unknown'));
-        click(tree, 'Make readable');
+        click(tree, 'Make this folder searchable');
       }
       await f.idle();
       tree = f.render(component, props);
       const operation = kind === 'policy' ? 'catalog.policy_resume_receipt' : 'catalog.receipt';
-      const label = kind === 'policy' ? 'Check original request' : 'Read index set receipt';
+      const label = 'Check original request';
       const missing = kind === 'policy' ? receiptCase('policy_receipt_missing').expect.native
         : { status: 'catalog_receipt', receipt: null };
       const wait = new Promise(resolve => { release = resolve; });
@@ -1014,12 +1024,18 @@ for (const kind of ['policy', 'readable']) {
       release();
       await f.idle();
       tree = f.render(component, props);
-      const visible = nodes(tree).filter(node => node?.type?.name === 'Outcome'
-        && node.props.state?.phase === 'done' && node.props.state.operation === operation);
-      assert.equal(visible.length, 1, 'one current receipt outcome');
-      assert.deepEqual(visible[0].props.state.result.envelope.result, known,
-        'the older missing result is returned only to its original caller');
-      const control = kind === 'policy' ? generatingControl(tree, 'policy') : button(tree, 'Make readable');
+      if (kind === 'policy') {
+        const visible = nodes(tree).filter(node => node?.type?.name === 'Outcome'
+          && node.props.state?.phase === 'done' && node.props.state.operation === operation);
+        assert.equal(visible.length, 1, 'one current receipt outcome');
+        assert.deepEqual(visible[0].props.state.result.envelope.result, known,
+          'the older missing result is returned only to its original caller');
+      } else {
+        const progress = nodes(tree).filter(node => node?.type === 'ul' && node.props.role === 'status').map(text).join(' ');
+        assert.match(progress, /The project was created\. Choose Make this folder searchable to finish\./);
+        assert.doesNotMatch(text(tree), /could not be confirmed|Check original request/);
+      }
+      const control = kind === 'policy' ? generatingControl(tree, 'policy') : button(tree, 'Make this folder searchable');
       assert.notEqual(control.props.disabled, true, 'late missing receipt cannot undo the newer immutable acknowledgment');
       assert.equal(f.calls.filter(call => call.operation === operation).length, 2);
       assert.equal(f.calls.filter(call => call.operation === (kind === 'policy' ? 'catalog.policy_resume' : 'catalog.preview')).length, 1,

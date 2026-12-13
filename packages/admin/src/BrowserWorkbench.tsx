@@ -11,9 +11,10 @@ import { CLAIM_ROLES, indexedSourceLabel, type ClaimRole, type ClaimSelection, t
 import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { array, fields, indexedVersion, publicationNotice, relativePath, string, type SearchCoverage, type WriteAccess } from '../../ui/src/workbench/search';
+import { TERMS } from '../../ui/src/terms';
 import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
 import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
-import { browserPath, LOCAL_SCORING_ANCHOR, PICKER, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
+import { browserPath, LOCAL_SCORING_ANCHOR, PROJECTS, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { projectDestinationPath } from './browserProjectNavigation';
 import { currentSession, onSessionChange } from './session';
 import { PageVisible } from './pageVisibility';
@@ -397,7 +398,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   </>;
   return <>{workbench.Shell({
     notice:props.notice,project:project.name,destination,tree,title,subtitle:activeCase ? 'Open the witnessed output and record a decision for this build and fixture.' : visibleSelection ? 'The header search runs locally. See which project indexes were searched.' : activeReview?.subtitle ?? subtitle,projectTools:<>{props.projectTools}{watchError && <p role="status" data-tree-watch-problem>{watchError}</p>}</>,link:item=>projectDestinationPath(project.id,item),onNavigate:go,
-    switchProject:<a href={PICKER}>Switch workspace</a>,
+    switchProject:<a href={PROJECTS}>{TERMS.switchProject}</a>,
     search:<input type="search" aria-label="Global project search" placeholder="Search code and documents in every root…"
       ref={globalInput} value={globalQuery} onInput={event=>setGlobalQuery(event.currentTarget.value)}
       onKeyDown={event=>{if(event.key==='Enter' && globalQuery.trim())go('Search',globalQuery.trim());}}/>,

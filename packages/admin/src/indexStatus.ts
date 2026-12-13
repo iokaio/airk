@@ -145,3 +145,40 @@ export function indexStatusView(reply: CallResult): IndexStatusView {
   if (status.semantic === 'unavailable') return { ...shared, readiness: 'attention', retryable: false, reason: 'The semantic pipeline is unavailable. Text search is still readable.' };
   return { ...shared, readiness: 'ready', retryable: false, reason: null };
 }
+
+/** What one `indexes.status` reply says about searching and current work. */
+export type IndexActivity = {
+  /** A published index answers searches, even while newer changes are indexed. */
+  searchable: boolean;
+  /** null when the service did not report it. */
+  paused: boolean | null;
+  watching: boolean | null;
+  /** Files that have vectors, when the index builds any. */
+  vectors: { done: number; total: number } | null;
+  work: { phase: string | null; job: string | null; done: number | null; total: number | null } | null;
+  /** The saved meaning-based search setting; null when it was not reported. */
+  meaning: boolean | null;
+  /** What happened to the latest saved source changes; `idle` when none wait. */
+  changes: string;
+};
+
+export function indexActivity(reply: CallResult): IndexActivity {
+  const payload = statusBody(reply);
+  if (payload === null) return { searchable: false, paused: null, watching: null, vectors: null, work: null, meaning: null, changes: 'unknown' };
+  const status = statusSummary(payload);
+  const working = status.workJobState === 'running' || status.workJobState === 'pending';
+  const work = rec(payload.work), watch = rec(work?.watch);
+  const sample = rec(work?.progress), progress = rec(sample?.progress);
+  const number = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return {
+    searchable: status.indexState === 'available',
+    paused: status.workPaused ?? null,
+    watching: typeof watch?.enabled === 'boolean' ? watch.enabled : null,
+    vectors: status.semanticCompleted !== undefined && status.semanticSelected !== undefined && status.semanticSelected > 0
+      ? { done: status.semanticCompleted, total: status.semanticSelected } : null,
+    work: working ? { phase: status.workPhase ?? null, job: str(rec(sample?.job)?.id),
+      done: number(progress?.captured_files), total: number(progress?.total_files) } : null,
+    meaning: status.vectorsEnabled ?? null,
+    changes: status.freshness,
+  };
+}

@@ -278,7 +278,7 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
           selectedJob = job;
           send({ type: 'screen', screen: 'jobs' });
         }}
-          onUseScope={() => send({ type: 'open-workbench' })} onSetupGuide={() => send({ type: 'open-guides' })}
+          workbench={{ open: () => send({ type: 'open-workbench' }) }} onSetupGuide={() => send({ type: 'open-guides' })}
           readIndexStatus={id => indexStatus(id, send)} />
       </NativeCatalogExport.Provider>, root);
     } else {

@@ -9,7 +9,7 @@ import test from 'node:test';
 import { build } from 'esbuild';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
-import { picker, projectBase, projectShellFixture } from './projectShellFixture.mjs';
+import { indexLibrary, projectBase, projectShellFixture } from './projectShellFixture.mjs';
 import { catalogControls } from './catalogSetup.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -96,15 +96,15 @@ test('the production Index Library keeps navigation through setup outcomes and t
   const failure = (status, code, kind, extra = {}) => ({
     status, envelope: { ok: false, error: { code, class: kind, retryable: false }, ...extra },
   });
-  const receipt = () => ({
+  const receipt = (stage = 'ready') => ({
     schema: 1, operation_id: nonce, request: draft.request, request_digest: '9b'.repeat(32),
     index_id: 'idx_' + '47'.repeat(16), source_ids: ['src_' + '18'.repeat(16)],
-    stage: 'ready', catalog_revision: 13, source_revision: 1, preparation: null, completion: null,
+    stage, catalog_revision: 13, source_revision: 1, preparation: null, completion: null,
   });
   const confirmed = state => () => ({
     status: state === 'completed' ? 200 : 202,
     envelope: { request: { nonce, state }, result: state === 'submitted' ? null
-      : { status: 'catalog_index_setup_applied', receipt: receipt() } },
+      : { status: 'catalog_index_setup_applied', receipt: receipt(state === 'accepted' ? 'prepared' : 'ready') } },
   });
   const fixture = await productionBrowserFixture(async ({ operation, body }) => {
     if (operation === 'catalog.page') return { envelope: { result: catalog } };
@@ -130,17 +130,16 @@ test('the production Index Library keeps navigation through setup outcomes and t
   let browser;
   try {
     browser = await browserHarness();
-    const indexPath = fixture.origin + picker;
+    const indexPath = fixture.origin + indexLibrary;
     const overview = 'document.querySelector("nav button[aria-label=Overview]")';
     const visibleButton = label => '[...document.querySelectorAll("main button")].find(button => button.checkVisibility() && button.textContent.trim() === ' + JSON.stringify(label) + ')';
     const { click, fill } = catalogControls(browser, visibleButton);
     const read = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
-    const shown = selector => read(selector) + '?.checkVisibility()';
     const outcome = (phase, text) => {
-      const selector = phase === 'loading' ? '.apply > .airk-loading-state' : '.apply > .airk-outcome-' + phase;
-      return browser.observed(shown(selector) + ' && ' + read(selector) + '.innerText.includes(' + JSON.stringify(text) + ')')
+      const selector = phase === 'loading' ? 'main .airk-loading-state' : 'main .airk-outcome-' + phase;
+      return browser.observed('[...document.querySelectorAll(' + JSON.stringify(selector) + ')].some(node => node.checkVisibility() && node.innerText.includes(' + JSON.stringify(text) + '))')
         .catch(async error => {
-          const actual = await browser.evaluate('document.querySelector(".apply")?.innerText');
+          const actual = await browser.evaluate('document.querySelector("main")?.innerText');
           throw new Error('Expected ' + phase + ' with ' + text + ', observed ' + actual, { cause: error });
         });
     };
@@ -174,7 +173,7 @@ test('the production Index Library keeps navigation through setup outcomes and t
     await returnToOverview();
     for (const [scene, phase, text, reply] of [
       ['submitted', 'submitted', 'Folder request sent', confirmed('submitted')],
-      ['accepted', 'accepted', 'Indexing request accepted', confirmed('accepted')],
+      ['accepted', 'accepted', 'Folder request accepted', confirmed('accepted')],
       ['completed', 'success', 'Folder added', confirmed('completed')],
       ['error', 'error', 'Your account cannot read this location', failure(403, 'folder_not_readable', 'forbidden')],
       ['unknown', 'error', 'Change could not be confirmed', failure(503, 'catalog_index_setup_outcome_unknown', 'unavailable')],
@@ -187,7 +186,7 @@ test('the production Index Library keeps navigation through setup outcomes and t
       await click('Add folder');
       await outcome('loading', 'Adding Field Notes');
       if (scene === 'submitted') {
-        await captureState('result-loading', '.apply > .airk-loading-state');
+        await captureState('result-loading', 'main .airk-loading-state');
         await returnToOverview();
         await resumeSetup();
         await outcome('loading', 'Adding Field Notes');
@@ -196,7 +195,7 @@ test('the production Index Library keeps navigation through setup outcomes and t
       await outcome(phase, text);
       const sent = fixture.requests.findLast(call => call.operation === 'catalog.index_setup_apply');
       assert.deepEqual(sent.body, { review, method: { catalog_index_setup_apply: { draft } } });
-      const selector = '.apply > .airk-outcome-' + phase;
+      const selector = 'main .airk-outcome-' + phase;
       const details = read(selector + ' details');
       assert.equal(await browser.evaluate(details + '.open'), false);
       await captureState('result-' + scene, selector);
@@ -209,7 +208,8 @@ test('the production Index Library keeps navigation through setup outcomes and t
       if (scene === 'unknown') {
         await resumeSetup();
         await click('Check original request');
-        await browser.observed('[...document.querySelectorAll(".apply > .airk-outcome-success")].some(node => node.innerText.includes("Original folder request for"))');
+        // The saved receipt shows that the first request finished, so the page ends where a confirmed add does.
+        await outcome('success', 'Folder added');
         const checked = fixture.requests.findLast(call => call.operation === 'catalog.index_setup_receipt');
         assert.deepEqual(checked.body, { review, method: { catalog_index_setup_receipt: {} } });
       }

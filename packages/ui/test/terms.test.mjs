@@ -31,7 +31,7 @@ test('the shared terms are the words the owner approved', () => {
     noSearchableFolder: 'This project has no searchable folder yet. Add a folder, then wait for text indexing to finish.',
   });
   assert.equal(folderAdded('Field Notes', 'Field Notes 2'),
-    'Field Notes was added to the project "Field Notes 2". You can search it in the Workbench once text indexing finishes; meaning-based search improves when vectors finish.');
+    'Field Notes was added to the project “Field Notes 2”. You can search it in the Workbench once text indexing finishes; meaning-based search improves when vectors finish.');
   assert.equal(searchableIn(['Docs', 'Source']), 'Searchable in: Docs, Source');
   assert.equal(searchableIn([]), 'Not in a project');
   assert.deepEqual(oldNames([...Object.values(TERMS), folderAdded('a', 'b'), searchableIn(['a'])].join('\n')), []);

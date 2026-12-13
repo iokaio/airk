@@ -6,7 +6,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AgentCli, AgentSkillInventory, PermissionChange, PermissionLevel, PermissionReview, SkillAction, SkillFailure, SkillMutationResult, SkillRow } from '../../contracts-gen/i3';
 import { callProject } from './api';
 import { browserResult, listProjects, type KnownProject } from './projectSpace';
-import { browserPath, PICKER } from './browserRoutes';
+import { browserPath, PROJECTS } from './browserRoutes';
 
 const ui = presentationComponents<JSX.Element>(h);
 const states = {
@@ -134,7 +134,7 @@ export function AgentProfiles({ project, editor }: { project?: string; editor?: 
     {failure && <div role="alert"><p>AIRK could not finish changing this skill.</p>
       {failure.uncertain && <p>Check the current skill before trying again.</p>}</div>}
     {!editor && offline && <><p>Open the project with its Workbench helper running to review skills and permissions.</p>
-      {!project && <a href={PICKER}>Open a project space</a>}</>}
+      {!project && <a href={PROJECTS}>Open a project</a>}</>}
     {permission && <fieldset disabled={blocked}><legend>Saved permission</legend>
       <p>{sources[permission.requested.source]}. Effective permission is {permission.effective ? labels[permission.effective] : 'unavailable'}.</p>
       <select aria-label="Saved permission level" value={level} onChange={e => setLevel(e.currentTarget.value as PermissionLevel)}>
@@ -185,7 +185,7 @@ export function AdminAgentProfiles() {
     try {
       const known = await listProjects(() => {});
       setProjects(known);
-      setError(known.length ? '' : 'No project spaces are configured.');
+      setError(known.length ? '' : 'No projects are available.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Project spaces are unavailable.');
     } finally { setBusy(false); }

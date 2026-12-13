@@ -494,7 +494,7 @@ window.adminReply = function(message) {
   await contains('Add your first folder');
   await contains('Your original files stay in place.');
   await contains('Open the setup guide');
-  for (const label of ['Filter loaded indexes', 'Load more', '0 shown', 'Export']) {
+  for (const label of ['Filter', 'Load more', '0 indexes', 'Export']) {
     assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(label) + ')'), false);
   }
   const messageCount = await browser.evaluate('window.fixtureMessages.length');
@@ -580,17 +580,12 @@ window.adminReply = function(message) {
   await contains('Coastal Atlas');
   const longSource = 'C:\\Synthetic data\\' + 'Fictional source directory\\'.repeat(8) + 'Coastal Atlas';
   await browser.evaluate('window.managementFixture.indexRow.value.backing.root = ' + JSON.stringify('\\\\?\\' + longSource));
-  await click('Reload');
-  const sourceCell = 'document.querySelector(\'table[aria-label="Index library"] .airk-source-path\')';
-  await browser.observed(sourceCell + '?.querySelector("p")?.textContent === ' + JSON.stringify(longSource));
-  assert.equal(await browser.evaluate(sourceCell + '.innerText.trim()'), 'Coastal Atlas');
+  await click('Refresh');
+  const sourceCell = 'document.querySelector(\'table[aria-label="Indexes"] .folder-path\')';
+  await browser.observed(sourceCell + '?.innerText === ' + JSON.stringify(longSource));
   await capture('editor-indexes-long-source');
-  await browser.evaluate(sourceCell + '.querySelector("summary").click()');
-  await contains(longSource);
-  assert.equal(await browser.evaluate(sourceCell + '.open'), true);
-  await browser.evaluate(sourceCell + '.querySelector("summary").click()');
   await browser.evaluate('window.managementFixture.indexRow.value.backing.root = ' + JSON.stringify(folder));
-  await click('Reload');
+  await click('Refresh');
   await browser.evaluate('window.managementFixture.partialNames = true');
   await show('jobs');
   await contains('Load more folders');
@@ -603,22 +598,25 @@ window.adminReply = function(message) {
   await contains('Coastal Atlas');
   await contains('248');
   await capture('editor-indexes');
-  await click('Index sets');
-  await click('Open', '#shared-management .catalog-list .items button');
-  await contains('Index set · Field guides');
+  // VS Code has no Projects destination, so its index library shows projects in place.
+  await click('Projects');
+  await contains('Member indexes');
+  await contains('This project has no indexes, so there is nothing to search yet.');
+  assert.equal(await browser.evaluate('[...document.querySelectorAll("#shared-management a[href]")].some(link => link.getAttribute("href").startsWith("/admin"))'), false);
+  await click('Add index');
+  const pickIndex = '[...document.querySelectorAll("#shared-management label")].find(node => node.getClientRects().length && node.firstChild?.textContent.trim() === "Index to add")?.querySelector("select")';
+  await browser.observed(pickIndex);
   await browser.evaluate(`{
-    const options = [...document.querySelectorAll('#shared-management label')].find(node => node.getClientRects().length && node.firstChild?.textContent.trim() === 'Index to add').querySelector('select');
+    const options = ${pickIndex};
     options.value = ${JSON.stringify(index)};
     options.dispatchEvent(new Event('change', { bubbles: true }));
   }`);
-  await click('Read its sources');
-  const exposure = 'document.querySelector(\'ul[aria-label="Folders this index set can search"]\')';
-  await browser.observed(exposure);
-  assert.deepEqual(await browser.evaluate('[...(' + exposure + ').children].map(node => node.innerText)'), [folder]);
-  assert.ok(!(await browser.evaluate(panel + '.innerText')).includes('Result available\u000aMember indexes'));
-  await capture('editor-audit-member-folders', false, 'lets Field guides search');
-  await click('Close index set details');
-  await click('Indexes', '[aria-label="Index library views"] button');
+  await contains('Field guides will be able to search this folder and its contents: ' + folder);
+  await capture('editor-audit-member-folders', false, 'will be able to search this folder');
+  await click('Cancel');
+  await click('← Indexes and sources');
+  const listDetails = '[...document.querySelectorAll("#shared-management summary")].find(node => node.textContent === "Details" && node.checkVisibility())';
+  await browser.evaluate(listDetails + '.click()');
   await browser.evaluate('document.querySelector("#shared-management .wb-export > summary").click()');
   await click('Select rows', '#shared-management .wb-export button');
   await contains('Filter rows on export');
@@ -628,27 +626,40 @@ window.adminReply = function(message) {
   assert.equal(exported.pages[0].request.catalog_page.request.kind, 'indexes');
   assert.deepEqual(exported.pages[0].response.envelope.result.page.items, [indexRow]);
   await browser.evaluate('document.querySelector("#shared-management .wb-export > summary").click()');
-  const filter = '#shared-management .catalog-list input[type=search]';
+  await browser.evaluate(listDetails + '.click()');
+  const filter = '#shared-management .filter-row input[type=search]';
   await browser.evaluate('(() => { const input = document.querySelector(' + JSON.stringify(filter) + '); input.value = "no match"; input.dispatchEvent(new Event("input", { bubbles: true })); })()');
-  await contains('No matching entries');
+  await contains('No index has a name like that');
   await capture('editor-indexes-filtered');
   await click('Clear filter');
   await contains('Coastal Atlas');
   await browser.evaluate('window.managementFixture.status = window.managementFixture.rebuildRequired');
-  await click('Coastal Atlas', '#shared-management table button');
-  await contains('Selected index · Coastal Atlas');
-  await click('Check status');
+  await click('Refresh');
+  await click('View rebuild options');
+  await contains('Rebuild Coastal Atlas to search it again.');
   await contains('Review rebuild');
+  assert.equal(await browser.evaluate('[...document.querySelectorAll("#shared-management h1")].length'), 0, 'VS Code prints the page name itself');
+  // This window searches its own folders, so an index in no project can still be opened in the Workbench.
+  await contains('Not in a project');
+  await click('Open Workbench');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
+  const openFold = async name => {
+    const summary = '[...document.querySelectorAll("#shared-management summary")].find(node => node.textContent === ' + JSON.stringify(name) + ' && node.checkVisibility())';
+    await browser.observed(summary);
+    await browser.evaluate(summary + '.click()');
+  };
   await capture('editor-indexes-selected');
   for (const [label, expected] of [
-    ['Sources', 'Change sources'], ['Access', 'Index sets containing it'], ['Settings', 'Check settings'],
-    ['Progress', 'Indexing progress'], ['Maintenance', 'Check what will change'],
+    ['Sources', 'Edit sources'], ['Settings', 'Index settings'],
   ]) {
     await click(label);
     await contains(expected);
     await capture('editor-indexes-' + label.toLowerCase());
     if (label === 'Sources') {
       const sourceSection = '#shared-management section:not([hidden])';
+      await contains(folder + '\\drafts');
+      await contains('Excluded · folder and its contents');
+      await click('Edit sources');
       const setField = async (label, value) => {
         await browser.evaluate(`{
           const label = [...document.querySelectorAll('#shared-management label')].find(item => item.firstChild?.textContent.trim() === ${JSON.stringify(label)});
@@ -665,7 +676,11 @@ window.adminReply = function(message) {
       await contains('Included after indexing');
       await contains(additional);
       await capture('editor-audit-source-review', false, 'This folder is outside the index');
-      await setField('Type', 'Coastal Atlas');
+      await browser.evaluate(`{
+        const input = document.querySelector('#shared-management form.confirm input');
+        input.value = 'Coastal Atlas';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }`);
       await click('Apply source change');
       await contains('AIRK recorded the source change.');
       await click('Check original request');
@@ -684,6 +699,7 @@ window.adminReply = function(message) {
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.source_resolve").payload.body'),
         { catalog_source_change_resolve: { begin_operation: operationId } });
       await capture('editor-audit-source-resolution', false, 'AIRK confirmed the folder update.');
+      await openFold('Details');
       await click('Check source policy');
       await contains('Source policy for Coastal Atlas');
       await contains('All configured source folders are eligible');
@@ -722,16 +738,10 @@ window.adminReply = function(message) {
       await contains('The policy was applied. Storage cleanup is still pending.');
       assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /publication was not reported|The resumed policy job failed/);
     }
-    if (label === 'Maintenance') {
-      await click('Check what will change');
-      await contains('Retirement check for Coastal Atlas');
-      await contains('No prior retirement was reported');
-      await contains('Retiring this index removes it from every index set and keeps its history.');
-      await capture('editor-audit-retirement', false, 'Retirement check for Coastal Atlas');
-    }
     if (label === 'Settings') {
       const document = { primary_root: folder, configured: {}, indexed: {}, generation: 8, pending_index: false };
       await browser.evaluate('window.managementFixture.replies["usage.document"] = ' + JSON.stringify({ status: 'usage_document', document }));
+      await openFold('Details');
       await click('Check settings');
       await contains('Source folders for Coastal Atlas');
       await contains('Indexed version');
@@ -760,27 +770,24 @@ window.adminReply = function(message) {
       } });
       await browser.observed(matches + '?.rows.length === 2');
       assert.deepEqual(await browser.evaluate('[...(' + matches + ').rows].map(row => row.cells[1].textContent)'),
-        ['Exclude from semantic indexing', 'Include in semantic indexing']);
+        ['Exclude from meaning-based search', 'Include in meaning-based search']);
       assert.equal(await browser.evaluate(matches + '.innerText.includes("internal-")'), false);
       await capture('editor-indexes-semantic-rules');
       await chooseSetting('extraction_policy', { configured_detail: 'balanced', pending_reindex: false, policy: { rules: [] } });
       await contains('No matching rules are configured.');
       assert.equal(await browser.evaluate(matches), null);
       await capture('editor-indexes-no-rules');
-      const vectorConfig = '[...document.querySelectorAll("#shared-management label")].find(label => label.firstChild?.textContent.trim() === "New setting")?.querySelector("select")';
-      await browser.evaluate('window.managementFixture.replies["usage.document"] = {status:"usage_document", document:{ enabled:false }}');
-      await browser.evaluate('{ const field = ' + vectorConfig + '; field.value = "true"; field.dispatchEvent(new Event("change", { bubbles: true })); }');
-      await click('Review change');
-      await contains('Turn semantic indexing on for Coastal Atlas');
-      const review = '[...document.querySelectorAll("#shared-management dl.summary")].find(node => node.textContent.includes("Current setting"))';
-      await browser.observed(review);
-      assert.deepEqual(await browser.evaluate('[...(' + review + ').children].map(node => node.textContent)'),
-        ['Current setting', 'Off', 'Proposed setting', 'On']);
+      await openFold('Details');
+      // The status reports no meaning-based search setting, so both changes stay available.
+      await click('Turn on…');
+      await contains('Turn on meaning-based search');
+      await contains('This applies the next time AIRK indexes this folder.');
+      await browser.observed('[...document.querySelectorAll("#shared-management button")].some(button => button.textContent === "Apply setting")');
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "indexes.prepare_configuration").payload.body'),
         { prepare_configuration: { project: binding, draft: { operation: 'vectors', enabled: true } } });
-      await capture('editor-audit-semantic-review', false, 'Turn semantic indexing on for Coastal Atlas');
+      await capture('editor-audit-semantic-review', false, 'This applies the next time AIRK indexes this folder.');
       await click('Apply setting');
-      await contains('Turn on semantic indexing for Coastal Atlas');
+      await contains('Turn on meaning-based search for Coastal Atlas');
       await contains('Configuration job: Running.');
       await click('Update the index…');
       assert.equal(await browser.evaluate('window.fixtureMessages.some(message => message.operation === "jobs.enqueue")'), false);
@@ -789,6 +796,11 @@ window.adminReply = function(message) {
       await capture('editor-audit-job-phase', false, 'Index update queued for Coastal Atlas');
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "jobs.enqueue").payload.body'),
         { enqueue: { project: binding, kind: 'index' } });
+      await openFold('Advanced');
+      await contains('Retiring this index removes it from every project and keeps its history.');
+      await click('Check what will change');
+      await contains('No earlier retirement was reported for this index.');
+      await capture('editor-audit-retirement', false, 'Retire this index');
     }
   }
   await click('Overview');
@@ -974,7 +986,7 @@ window.adminReply = function(message) {
   ], workspaceRevision: { namespace, revision: 1 } });
   await contains('This window');
   await contains('Field guides');
-  await contains('No workspace defaults are saved');
+  await contains('No folder defaults are saved.');
   await capture('editor-workspace');
   await browser.evaluate('document.querySelector(' + JSON.stringify('#shared-management input[value="' + set + '"]') + ').click()');
   await click('Review selection');
@@ -985,7 +997,7 @@ window.adminReply = function(message) {
     { folder, index_ids: [index], index_set_ids: [set], applied_unix_ms: timestamp },
   ]));
   await click('Check again', '[aria-labelledby=workspace-defaults-heading] button');
-  await click('Edit ' + folder);
+  await click('Edit');
   await capture('editor-workspace-saved-defaults');
   await click('Review folder default');
   await contains('Apply folder default');
@@ -1166,19 +1178,9 @@ window.adminReply = function(message) {
       + '; field.dispatchEvent(new Event("input", { bubbles: true })); })()');
   }
 
-  await show('indexes');
-  await click('Add a folder');
-  await browser.evaluate('window.managementFixture.replies["models.catalog"] = { status: "model_catalog",'
-    + ' document: { bundled_model: { manifest: { name: "Fixture embedding model" } } } }');
-  await openDetail('Check local models');
-  await click('Read model catalog');
-  await contains('Bundled model');
-  await contains('Fixture embedding model');
-  await capture('editor-indexes-bundled-model');
-
   for (const [phase, notice] of [
     ['submitted', 'Folder request sent'],
-    ['accepted', 'Indexing request accepted'],
+    ['accepted', 'Folder request accepted'],
     ['completed', 'Folder added'],
     ['refused', 'Folder could not be read'],
     ['unknown', 'Change could not be confirmed'],
@@ -1191,7 +1193,8 @@ window.adminReply = function(message) {
     await fill('Folder to index', folder);
     await fill('Index storage folder', 'C:/AIRK Fixture/Indexes/Coastal Atlas');
     await click('Review setup');
-    await contains('AIRK will add this folder to the index library.');
+    await contains('Your original files stay in place.');
+    await contains('A new project named Coastal Atlas');
     assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify('ac'.repeat(32)) + ')'), false);
     assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify('92'.repeat(32)) + ')'), false);
     if (phase === 'submitted') await capture('editor-add-folder-review');
@@ -1201,30 +1204,33 @@ window.adminReply = function(message) {
       await capture('editor-add-folder-loading');
       await browser.evaluate('window.completeSetup()');
     }
-    const outcome = '#shared-management .apply .airk-outcome';
+    const outcome = '#shared-management > div:not([hidden]) .airk-outcome';
     await browser.observed('document.querySelector(' + JSON.stringify(outcome)
       + ')?.innerText.includes(' + JSON.stringify(notice) + ')');
     assert.equal(await browser.evaluate('document.querySelector(' + JSON.stringify(outcome + ' .airk-technical-details') + ').open'), false);
     await capture('editor-add-folder-' + phase);
     if (phase === 'unknown') {
       await click('Check original request', outcome + ' button');
-      await contains('Original folder request for');
-      await contains('was added. Follow indexing in Jobs and logs.');
+      await contains('Folder added');
       assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /Change could not be confirmed|may have taken effect/);
-      await contains('View index details');
-      await capture('editor-audit-setup-receipt', false, 'Original folder request for');
+      await capture('editor-audit-setup-receipt', false, 'Folder added');
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.index_setup_receipt").payload.body'),
         { method: { catalog_index_setup_receipt: {} }, review: '42'.repeat(16) });
     }
     if (phase === 'completed') {
-      await browser.evaluate('document.querySelector(' + JSON.stringify(outcome + ' .airk-technical-details summary') + ').click()');
-      const details = await browser.evaluate('JSON.parse(document.querySelector(' + JSON.stringify(outcome + ' .airk-technical-details pre') + ').textContent)');
+      await contains('Coastal Atlas was added to the project “Coastal Atlas”.');
+      await openFold('Details');
+      await openFold('Raw data');
+      const details = (await browser.evaluate('JSON.parse(document.querySelector(' + JSON.stringify(outcome + ' .airk-technical-details pre') + ').textContent)')).apply;
       const dispatchedSetup = await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.index_setup_apply").payload.body');
       assert.deepEqual(details.input, dispatchedSetup.method);
       assert.equal(details.input.catalog_index_setup_apply.draft.request.registration.binding, 'ac'.repeat(32));
       assert.equal(JSON.stringify(details.input).includes('42'.repeat(16)), false, 'the editor preparation token stays private');
       assert.equal(details.response.envelope.result.receipt.index_id, index);
       await capture('editor-add-folder-technical-details', true);
+      // This window's Workbench does not wait for a project.
+      await click('Open in Workbench');
+      assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
     }
   }
   assert.deepEqual(narrowFailures, [], 'Management page states and controls fit at 600 px');

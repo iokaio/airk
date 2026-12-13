@@ -3,7 +3,7 @@ import manifest from '../../ui/generated/help-manifest.json';
 import { call, type CallResult } from './api';
 import { body, OPS } from './operations';
 import { helpObject } from '../../ui/src/nativeHelp';
-import { browserPath, PICKER, type ManageView } from './browserRoutes';
+import { browserPath, PROJECTS, type ManageView } from './browserRoutes';
 import { ServiceHelp, type HelpNavigationProps, type HelpObservation, type HelpReader } from './serviceHelp';
 
 export function browserHelpResponse(result: CallResult): HelpObservation {
@@ -21,7 +21,7 @@ export function browserHelpDestinations(project?: string): NonNullable<HelpNavig
   return {
     indexes: manage('index-library'), agents: manage('agents'), jobs: manage('activity'),
     service: manage('service'), workspace: manage('overview'), records: manage('records'), management: manage('index-library'),
-    workbench: { href: project ? browserPath({ space: project, area: 'workbench', view: 'search' }) : PICKER },
+    workbench: { href: project ? browserPath({ space: project, area: 'workbench', view: 'search' }) : PROJECTS },
     trust: { label: 'How to review workspace trust', instruction: 'In the VS Code Command Palette, run Workspaces: Manage Workspace Trust.' },
   };
 }

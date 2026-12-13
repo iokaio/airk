@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: Apache-2.0
+// Projects: choose one, see what it searches, and change it. The browser gives
+// this page its own address; VS Code shows it inside Indexes and sources.
+import { type JSX } from 'preact';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { TERMS } from '../../ui/src/terms';
+import { observeBrowserIndexStatus, type CallResult } from './api';
+import { arr, describe, fromPreview, indexName, num, previewOf, rec, okResult, ReviewedChange, str, text, ui, type Rec } from './catalogChange';
+import { indexedFiles, IndexState, sourceFolder, useIndexStatuses, useKeptPages, type IndexStatuses } from './catalogList';
+import { itemOf, type Item } from './catalogRequests';
+import { ConcurrencyNote, useQueryConcurrency } from './concurrencyNote';
+import { readableFolderPath } from './folderPicker';
+import { indexActivity, indexStatusView } from './indexStatus';
+import { body, newProjectId, OPS, type ScopeAtom } from './operations';
+import { BackLink, FolderPath, LoadFailure, MoreDetails, PageHead } from './pageParts';
+import { PageVisible } from './pageVisibility';
+import { Field, Outcome, Panel, useCall } from './render';
+import { concurrencyNote } from './scopeConcurrency';
+import { currentSession } from './session';
+import { WorkbenchExportControls } from './WorkbenchExportControls';
+
+/** The browser opens one project's Workbench at its address. VS Code opens its own window. */
+export type WorkbenchEntry = { href(project: string): string } | { open(): void };
+
+export function OpenWorkbench({ entry, project }: { entry: WorkbenchEntry; project: string }): JSX.Element {
+  return 'href' in entry ? <a class="admin-action" href={entry.href(project)}>Open Workbench</a>
+    : <button type="button" onClick={entry.open}>Open Workbench</button>;
+}
+
+type ProjectRow = { id: string; name: string; value: Rec; indexes: Rec[] };
+
+/** Join the two catalog lists by ID. A project with no indexes stays in the list. */
+export function projectRows(projects: readonly Item[], memberships: readonly Item[]): ProjectRow[] {
+  return projects.filter(item => item.kind === 'project').map(item => {
+    const { id, name } = describe(item);
+    return { id, name, value: item.value,
+      indexes: memberships.filter(row => row.kind === 'membership' && row.value.project_id === id).map(row => row.value) };
+  }).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+const plural = (count: number) => count + (count === 1 ? ' index' : ' indexes');
+
+/** What this project can search now, and what it cannot search yet. */
+export function readinessLine(members: readonly { id: string; name: string }[], statuses: Pick<IndexStatuses, 'entries'>): string {
+  if (members.length === 0) return 'No indexes yet.';
+  let ready = 0;
+  const waiting: string[] = [];
+  for (const { id, name } of members) {
+    const entry = statuses.entries.get(id);
+    if (entry?.phase !== 'done') return `Checking ${plural(members.length)}…`;
+    if (indexActivity(entry.result).searchable) ready += 1;
+    else {
+      const { readiness } = indexStatusView(entry.result);
+      waiting.push(readiness === 'indexing' ? `${name} is still indexing.`
+        : readiness === 'starting' ? `${name} is waiting for AIRK Service to start.`
+        : readiness === 'waiting_memory' ? `${name} is waiting for memory.` : `${name} needs attention.`);
+    }
+  }
+  return [`${ready} of ${plural(members.length)} ${members.length === 1 ? 'is' : 'are'} ready to search.`, ...waiting].join(' ');
+}
+
+function CreateProject({ revision, onCreated, onCancel }: {
+  revision: number | null; onCreated(id: string, name: string): void; onCancel(): void;
+}): JSX.Element {
+  const [name, setName] = useState('');
+  const project = useRef({ id: newProjectId(), name: '' }).current;
+  return <Panel title="Create a project">
+    <div class="form">
+      <div class="row"><Field label="Project name" value={name} onInput={setName} /></div>
+      <p class="muted">You choose its indexes next.</p>
+      <ReviewedChange reviewLabel="Review new project" disabled={revision === null || name.trim() === ''} why="Enter a name first."
+        draftOperation={OPS.catalogPreview} extract={fromPreview} confirm={null} applyLabel="Create project"
+        makeDraft={() => {
+          project.name = name.trim();
+          return previewOf(revision, { operation: 'create_project', id: project.id, name: project.name });
+        }}
+        onApplied={() => onCreated(project.id, project.name)} onCancel={onCancel} />
+    </div>
+  </Panel>;
+}
+
+function AddIndex({ project, indexes, onAdded, onAddFolder, onCancel }: {
+  project: ProjectRow; indexes: readonly Item[]; onAdded(name: string): void; onAddFolder(): void; onCancel(): void;
+}): JSX.Element {
+  const [indexId, setIndexId] = useState('');
+  const [sources, readSources] = useCall();
+  const concurrency = useQueryConcurrency();
+  const members = project.indexes.map(row => row.index_id);
+  const choices = indexes.filter(item => item.kind === 'index' && item.value.tombstone !== true && !members.includes(item.value.id));
+  const index = choices.find(item => item.value.id === indexId);
+  const name = index ? indexName(index.value) : '';
+  const page = index ? rec(okResult(sources)?.page) : null;
+  const enabled = arr(page?.items).map(itemOf).filter((item): item is Item =>
+    item !== null && item.kind === 'source' && item.value.enabled === true && item.value.index_id === indexId);
+  const scope: ScopeAtom[] = enabled.map(item => ({ source_root_id: text(item.value.id), kind: 'subtree', path: '' }));
+  const folders = enabled.map(item => readableFolderPath(str(item.value.canonical_path) ?? 'Folder unavailable'));
+  const more = page !== null && page.continuation != null;
+  const scopeRevision = num(project.value.scope_revision), revision = num(page?.revision);
+  if (choices.length === 0) return <Panel title={`Add an index to ${project.name}`}>
+    <p>{indexes.length ? 'Every index is already in this project.' : 'There is no index to add yet.'}</p>
+    <div class="actions"><button type="button" onClick={onAddFolder}>{TERMS.addFolder}</button>
+      <button type="button" class="secondary" onClick={onCancel}>Cancel</button></div>
+  </Panel>;
+  return <Panel title={`Add an index to ${project.name}`}>
+    <div class="form">
+      <div class="row"><label class="field half">Index to add
+        <select value={indexId} onChange={event => {
+          const id = event.currentTarget.value;
+          setIndexId(id);
+          if (id) void readSources(OPS.catalogPage, body.catalogPage('sources', { indexId: id }, null, null));
+        }}>
+          <option value="">Choose an index…</option>
+          {choices.map(item => <option key={text(item.value.id)} value={text(item.value.id)}>{indexName(item.value)}</option>)}
+        </select>
+      </label></div>
+      {index && sources.phase === 'pending' && <p role="status">Reading the folders in {name}…</p>}
+      {index && sources.phase === 'done' && sources.result.kind !== 'ok' && <Outcome state={sources} description={{
+        title: 'Read the folders in ' + name, pending: '', success: () => ({ title: '', status: '' }) }} />}
+      {folders.length === 1 && <p>{project.name} will be able to search this folder and its contents: <FolderPath value={folders[0]} /></p>}
+      {folders.length > 1 && <><p>{project.name} will be able to search these folders and their contents:</p>
+        <ul aria-label="Folders this project can search">{folders.map(folder => <li key={folder}><FolderPath value={folder} /></li>)}</ul></>}
+      {page !== null && folders.length === 0 && <p class="error">{name} has no folder that can be searched.</p>}
+      {more && <p class="error">{name} has more folders than this page can read. Add it with the airk command.</p>}
+      {index && concurrency !== null && <ConcurrencyNote text={concurrencyNote({ indexes: members.length + 1, atLeast: false, concurrency, subject: 'set' })} />}
+      <ReviewedChange key={indexId} reviewLabel="Review adding this index" why={indexId ? undefined : 'Choose an index first.'}
+        disabled={scope.length === 0 || more || scopeRevision === null || revision === null}
+        draftOperation={OPS.catalogPreview} extract={fromPreview} confirm={null} applyLabel="Add to project" target={`${name} to ${project.name}`}
+        makeDraft={() => scopeRevision === null ? null : previewOf(revision, {
+          operation: 'set_membership', membership: { project_id: project.id, index_id: indexId, revision: 1, scope },
+          expected_scope_revision: scopeRevision, expected_membership_revision: null,
+        })}
+        onApplied={() => onAdded(name)} onCancel={onCancel} />
+    </div>
+  </Panel>;
+}
+
+function ProjectSettings({ project, members, revision, onBack, onRenamed, onDeleted }: {
+  project: ProjectRow; members: readonly string[]; revision: number | null;
+  onBack(): void; onRenamed(name: string): void; onDeleted(): void;
+}): JSX.Element {
+  const [name, setName] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const definition = num(project.value.definition_revision);
+  return <>
+    <BackLink to={project.name} onClick={onBack} />
+    <PageHead title={`Project settings · ${project.name}`} />
+    <Panel title="Rename">
+      <div class="form">
+        <div class="row"><Field label="New name" value={name} onInput={setName} />
+        <ReviewedChange reviewLabel="Review rename" disabled={name.trim() === ''} why="Enter a new name first."
+          draftOperation={OPS.catalogPreview} extract={fromPreview} confirm={null} applyLabel="Rename project"
+          makeDraft={() => previewOf(revision, { operation: 'rename_project', id: project.id, expected_definition_revision: definition, name: name.trim() })}
+          onApplied={() => onRenamed(name.trim())} /></div>
+      </div>
+    </Panel>
+    {deleting ? <Panel title={`Delete ${project.name}`}>
+      <p>The Workbench and your agents can no longer search through this project. Its indexes and their data stay.</p>
+      <dl class="summary"><dt>Indexes that stay</dt><dd>{members.length ? members.join(', ') : 'None. This project is empty.'}</dd></dl>
+      <ReviewedChange auto reviewLabel="Review deletion" draftOperation={OPS.catalogPreview} extract={fromPreview}
+        confirm={project.name} applyLabel="Delete project"
+        makeDraft={() => previewOf(revision, { operation: 'delete_project', id: project.id, expected_definition_revision: definition,
+          expected_scope_revision: num(project.value.scope_revision), expected_defaults_revision: num(project.value.defaults_revision) })}
+        onApplied={onDeleted} onCancel={() => setDeleting(false)} />
+    </Panel> : <Panel title="Delete">
+      <p>Deleting a project removes it from the Workbench. Its indexes and their data stay.</p>
+      <div class="actions"><button type="button" class="secondary" onClick={() => setDeleting(true)}>Review deletion</button></div>
+    </Panel>}
+  </>;
+}
+
+type Open = { view: 'project' | 'create' | 'add' | 'settings' } | { view: 'remove'; index: string };
+
+export function ProjectsPage(props: {
+  /** The project a link asked for. `seq` changes when a link asks again. */
+  wanted?: string | null;
+  seq?: number;
+  /** The project opened last, shown first when no link names one. */
+  preferred?: string | null;
+  workbench?: WorkbenchEntry;
+  onOpenIndex(id: string): void;
+  onAddFolder(): void;
+  /** Something changed that a neighbouring index list also shows. */
+  onChanged?(): void;
+  readIndexStatus?(id: string): Promise<CallResult>;
+}): JSX.Element {
+  const [reload, setReload] = useState(0);
+  const [chosen, setChosen] = useState(props.wanted ?? null);
+  const [open, setOpen] = useState<Open>({ view: 'project' });
+  const [notice, setNotice] = useState('');
+  useEffect(() => { if (props.wanted) { setChosen(props.wanted); setOpen({ view: 'project' }); } }, [props.seq, props.wanted]);
+  // Another page may have changed the projects since this one was last open.
+  const opened = useRef(props.seq);
+  useEffect(() => {
+    if (opened.current === props.seq) return;
+    opened.current = props.seq;
+    setReload(value => value + 1);
+  }, [props.seq]);
+  const read = { reload, onRevision: () => undefined };
+  const projects = useKeptPages({ kind: 'projects', ...read });
+  const memberships = useKeptPages({ kind: 'memberships', ...read });
+  const indexes = useKeptPages({ kind: 'indexes', ...read });
+  const rows = projects.rows && memberships.rows ? projectRows(projects.rows, memberships.rows) : null;
+  const project = rows?.find(row => row.id === chosen) ?? rows?.find(row => row.id === props.preferred) ?? rows?.[0];
+  const indexOf = (id: unknown) => indexes.rows?.find(item => item.value.id === id);
+  const members = (project?.indexes ?? []).map(value => {
+    const item = indexOf(value.index_id);
+    return { id: text(value.index_id), name: item ? indexName(item.value) : 'Name unavailable', item, membership: value };
+  });
+  const visible = useContext(PageVisible);
+  const statuses = useIndexStatuses(visible && indexes.rows ? members.filter(row => row.item).map(row => row.id) : [],
+    currentSession(), reload, props.readIndexStatus ?? observeBrowserIndexStatus);
+  const refresh = (): void => setReload(value => value + 1);
+  const done = (message: string): void => {
+    setNotice(message);
+    setOpen({ view: 'project' });
+    refresh();
+    props.onChanged?.();
+  };
+  const start = (next: Open): void => { setNotice(''); setOpen(next); };
+  // A panel opened below the page head takes the keyboard with it.
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (open.view !== 'project') (panel.current?.querySelector<HTMLElement>('input, select, button:not([disabled])') ?? panel.current)?.focus();
+  }, [open]);
+
+  const failed = [projects, memberships, indexes].find(list => list.failed || list.problem !== null);
+  const loading = !failed && (rows === null || indexes.rows === null);
+  const revision = projects.revision;
+  const head = <PageHead title={TERMS.projects}>
+    <button type="button" class="secondary" disabled={loading} onClick={() => { setNotice(''); refresh(); }}>Refresh</button>
+  </PageHead>;
+  if (failed) return <>{head}<LoadFailure what={failed === indexes ? 'indexes' : 'projects'} state={failed.state} problem={failed.problem} retry={refresh} /></>;
+  if (loading) return <>{head}<Panel title="Project">
+    <div class="actions project-pick"><select disabled aria-label="Project"><option>Loading projects…</option></select>
+      <button type="button" class="secondary" disabled>Create project</button><button type="button" disabled>Open Workbench</button></div>
+    <p role="status">Loading projects…</p>
+  </Panel></>;
+  if (open.view === 'create') return <>{head}<div ref={panel} class="page-panel" tabIndex={-1}>
+    <CreateProject revision={revision} onCancel={() => start({ view: 'project' })}
+      onCreated={(id, name) => { setChosen(id); done(`${name} was created. Add an index so that it has something to search.`); }} /></div></>;
+  if (!project) return <>{head}
+    {notice && <p role="status">{notice}</p>}
+    <section class="airk-empty-state"><h3>No projects yet</h3>
+      <p>A project is created when you add a folder. The Workbench and your agents search projects.</p>
+      <div class="actions"><button type="button" onClick={props.onAddFolder}>{TERMS.addFolder}</button>
+        <button type="button" class="secondary" onClick={() => start({ view: 'create' })}>Create project</button></div>
+    </section></>;
+  if (open.view === 'settings') return <ProjectSettings project={project} members={members.map(row => row.name)} revision={revision}
+    onBack={() => start({ view: 'project' })} onRenamed={name => done(`The project is now named ${name}.`)}
+    onDeleted={() => { setChosen(null); done(`${project.name} was deleted. Its indexes and their data stay.`); }} />;
+  const removing = open.view === 'remove' ? members.find(row => row.id === open.index) : undefined;
+  return <>{head}
+    <Panel title="Project">
+      <div class="actions project-pick">
+        <select aria-label="Project" value={project.id} onChange={event => { setChosen(event.currentTarget.value); start({ view: 'project' }); }}>
+          {rows!.map(row => <option key={row.id} value={row.id}>{row.name}{rows!.length > 1 ? ` · ${plural(row.indexes.length)}` : ''}</option>)}
+        </select>
+        <button type="button" class="secondary" onClick={() => start({ view: 'create' })}>Create project</button>
+        {props.workbench && (members.length ? <OpenWorkbench entry={props.workbench} project={project.id} />
+          : <><button type="button" disabled>Open Workbench</button><span class="why">Add an index first.</span></>)}
+      </div>
+      <p role="status">{notice && <>{notice} </>}{readinessLine(members, statuses)}</p>
+    </Panel>
+    <div ref={panel} class="page-panel" tabIndex={-1}>
+      {open.view === 'add' && <AddIndex project={project} indexes={indexes.rows ?? []} onAddFolder={props.onAddFolder}
+        onAdded={name => done(`${name} was added to ${project.name}.`)} onCancel={() => start({ view: 'project' })} />}
+      {removing && <Panel title={`Remove ${removing.name} from ${project.name}`}>
+        <p>Searches in {project.name} stop reading this index. The index and its data stay, and other projects can still use it.</p>
+        <ReviewedChange key={removing.id} auto reviewLabel="Review removal" draftOperation={OPS.catalogPreview} extract={fromPreview}
+          confirm={project.name} applyLabel="Remove index" target={`${removing.name} from ${project.name}`}
+          makeDraft={() => previewOf(revision, { operation: 'remove_membership', project_id: project.id, index_id: removing.id,
+            expected_scope_revision: num(project.value.scope_revision), expected_membership_revision: num(removing.membership.revision) })}
+          onApplied={() => done(`${removing.name} was removed from ${project.name}. The index and its data stay.`)} onCancel={() => start({ view: 'project' })} />
+      </Panel>}
+    </div>
+    <Panel title="Member indexes">
+      {members.length ? ui.CompactTable({ label: 'Member indexes', rows: members, key: row => row.id, columns: [
+        { label: 'Index', cell: row => row.item ? <button type="button" class="link" onClick={() => props.onOpenIndex(row.id)}>{row.name}</button> : row.name },
+        { label: 'Source folder', cell: row => sourceFolder(row.item) },
+        { label: 'Status', cell: row => row.item ? <IndexState id={row.id} statuses={statuses} repair={() => props.onOpenIndex(row.id)} /> : 'Not found' },
+        { label: 'Files', cell: row => indexedFiles(row.id, statuses) },
+        { label: 'Action', cell: row => <button type="button" class="link" aria-label={`Remove ${row.name}…`}
+          onClick={() => start({ view: 'remove', index: row.id })}>Remove…</button> },
+      ] }) : <p>This project has no indexes, so there is nothing to search yet.</p>}
+      <div class="actions">
+        <button type="button" class={members.length ? 'secondary' : ''} onClick={() => start({ view: 'add' })}>Add index</button>
+        <button type="button" class="secondary" onClick={() => start({ view: 'settings' })}>Project settings</button>
+      </div>
+      <MoreDetails filename="airk-projects.json" value={{ projects: projects.exportPages, memberships: memberships.exportPages }}>
+        <WorkbenchExportControls kind="catalog" pages={projects.exportPages} />
+      </MoreDetails>
+    </Panel>
+  </>;
+}

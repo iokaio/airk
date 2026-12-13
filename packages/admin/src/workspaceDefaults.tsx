@@ -7,14 +7,18 @@ import { presentationComponents } from '../../ui/src/presentation';
 import { presentResult } from '../../ui/src/resultPresenter';
 import { absoluteRoot, fields } from '../../ui/src/workbench/search';
 import { call, isUnknownOutcome, type CallResult } from './api';
-import { FolderPicker } from './folderPicker';
+import { TERMS } from '../../ui/src/terms';
+import { useKeptPages } from './catalogList';
+import { FolderPicker, readableFolderPath } from './folderPicker';
+import { FolderPath, MoreDetails } from './pageParts';
+import { Field } from './render';
 import { body, isCatalogId, OPS } from './operations';
 import { currentSession } from './session';
 
 const ui = presentationComponents<JSX.Element>(h);
 const empty = { folder: '', indexes: [] as string[], sets: [] as string[] };
 const change = (values: string[], id: string, checked: boolean) => checked ? [...values, id] : values.filter(value => value !== id);
-type Choice = NameEntry & { kind: 'index' | 'set'; memberNames?: readonly string[] };
+type Choice = NameEntry & { kind: 'index' | 'set'; memberNames?: readonly string[]; members?: number };
 
 function defaultEntry(value: unknown): value is WorkspaceDefault {
   const entry = fields(value);
@@ -56,20 +60,21 @@ function Choices({ items, indexes, sets, select, disabled }: {
   select(choice: Choice, checked: boolean): void; disabled: boolean;
 }): JSX.Element {
   const names = createNameResolver(items);
-  return ui.CompactList({ label: 'Available folders and index sets', items: items.map(choice => {
+  return <ul class="airk-compact-list choices" aria-label="Projects and indexes">{items.map(choice => {
     const named = names.resolve(choice.kind, choice.id);
-    return { key: choice.id, content: <div class="row">
+    return <li key={choice.id}>
       <label>
         <input type="checkbox" value={choice.id} checked={(choice.kind === 'index' ? indexes : sets).includes(choice.id)}
           disabled={disabled || named.unavailable} onChange={event => select(choice, event.currentTarget.checked)} />
         {named.label}
       </label>
-      {named.folder && named.folder !== named.label && <span class="muted">{named.folder}</span>}
-      {choice.memberNames?.length ? <details><summary>{choice.memberNames.length} member folders</summary>
+      {choice.kind === 'set' && choice.members !== undefined && <span class="muted">Project · {choice.members} index{choice.members === 1 ? '' : 'es'}</span>}
+      {named.folder && named.folder !== named.label && <FolderPath value={readableFolderPath(named.folder)} />}
+      {choice.memberNames?.length ? <details><summary>{choice.memberNames.length} folders</summary>
         <ul>{choice.memberNames.map((member, index) => <li key={index}>{member}</li>)}</ul>
       </details> : null}
-    </div> };
-  }) });
+    </li>;
+  })}</ul>;
 }
 
 export type LiveWorkspace = {
@@ -121,11 +126,16 @@ function WindowSelection({ live }: { live: LiveWorkspace }): JSX.Element {
   </section>;
 }
 
-export function WorkspaceDefaults({ live, activeProject }: { live?: LiveWorkspace; activeProject?: { name: string; href: string } } = {}): JSX.Element {
+export function WorkspaceDefaults({ live, reload = 0 }: {
+  /** The VS Code window whose folders this page can also choose. */
+  live?: LiveWorkspace;
+  /** Counts the Refresh button of a host that has one. */
+  reload?: number;
+} = {}): JSX.Element {
   const [stored, setStored] = useState<WorkspaceScopeDefaultsResult>();
   const [draft, setDraft] = useState(empty);
   const [picking, setPicking] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(() => currentSession() !== null);
   const [needsReload, setNeedsReload] = useState(false);
   const [reply, setReply] = useState<CallResult>();
   const [outcome, setOutcome] = useState<'saved' | 'cleared'>();
@@ -137,7 +147,10 @@ export function WorkspaceDefaults({ live, activeProject }: { live?: LiveWorkspac
   const original = useRef<HTMLButtonElement>();
   const confirm = useRef<HTMLButtonElement>(null);
   const session = currentSession();
-  const choices = [...catalog?.indexes.values ?? [], ...catalog?.projects.values ?? []];
+  const memberships = useKeptPages({ kind: 'memberships', reload: catalog?.projects.revision ?? 0, skip: !catalog, onRevision: () => undefined });
+  const sets = (catalog?.projects.values ?? []).map(set => ({ ...set,
+    members: memberships.rows?.filter(row => row.kind === 'membership' && row.value.project_id === set.id).length }));
+  const choices: Choice[] = [...sets, ...catalog?.indexes.values ?? []];
   const names = createNameResolver(choices);
   useEffect(() => { if (review) confirm.current?.focus(); }, [review]);
 
@@ -172,6 +185,12 @@ export function WorkspaceDefaults({ live, activeProject }: { live?: LiveWorkspac
     if (session) void refresh();
     return () => { sequence.current++; pending.current = false; };
   }, [session]);
+  const asked = useRef(reload);
+  useEffect(() => {
+    if (asked.current === reload) return;
+    asked.current = reload;
+    if (session) void refresh();
+  }, [reload]);
 
   async function apply() {
     if (!review || !stored || needsReload || catalogFailed || pending.current) return;
@@ -220,66 +239,89 @@ export function WorkspaceDefaults({ live, activeProject }: { live?: LiveWorkspac
     return [...indexes.map(id => names.resolve('index', id).label), ...sets.map(id => names.resolve('set', id).label)].join(', ');
   }
 
-  const path = /^[a-z]:\//i.test(draft.folder) ? draft.folder.replaceAll('/', '\\') : draft.folder;
-  const folder = absoluteRoot(path) ? draft.folder : undefined;
-  const canReview = !!folder && !!stored && !!catalog && !busy && !needsReload && !catalogFailed;
-  const canClear = canReview && stored?.entries.some(row => row.folder === folder);
+  const typed = draft.folder.trim();
+  const path = /^[a-z]:\//i.test(typed) ? typed.replaceAll('/', '\\') : typed;
+  const full = absoluteRoot(path) !== undefined;
+  const row = full ? stored?.entries.find(entry => readableFolderPath(entry.folder) === typed) : undefined;
+  // A saved default keeps the exact folder the service recorded.
+  const folder = row?.folder ?? (full ? typed : undefined);
+  const ready = !!stored && !!catalog && !busy && !needsReload && !catalogFailed;
+  const needs = [...!typed ? ['enter a folder path'] : !full ? ['enter a full folder path'] : [],
+    ...!draft.indexes.length && !draft.sets.length ? ['choose at least one project or index'] : []];
   const error = reply?.kind === 'failed' ? reply.envelope.error : undefined;
   const latestResult = reply?.kind === 'ok' || reply?.kind === 'failed' ? reply.envelope : undefined;
+  function start(clear: boolean, button: HTMLButtonElement) {
+    original.current = button;
+    if (folder && catalog) setReview({ revision: catalog.indexes.revision,
+      request: { folders: [folder], index_ids: clear ? [] : [...draft.indexes], index_set_ids: clear ? [] : [...draft.sets] } });
+  }
   return <>
     {live && <WindowSelection live={live} />}
-    {activeProject && <section class="panel"><h2>Current project</h2><a href={activeProject.href}>{activeProject.name}</a></section>}
-    <section class="panel" aria-labelledby="workspace-defaults-heading">
-      <h2 id="workspace-defaults-heading">Saved folder defaults</h2>
-      <p>These defaults apply when AIRK opens this folder without a specified search selection.</p>
-      {busy && ui.LoadingState({ message: 'Checking saved folder defaults…' })}
-      {catalogFailed && <p role="alert">Check the current indexes and sets before reviewing a change.</p>}
-      <button type="button" class="secondary" disabled={busy || !session} onClick={() => void refresh()}>
-        {needsReload ? 'Check current settings' : 'Check again'}
-      </button>
-      {outcome && <p role="status">Workspace default {outcome}.</p>}
-      {reply && !document(reply) && ui.Outcome(presentResult({ phase: 'error', diagnostic: { code: error?.code, class: error?.class },
-        context: { action: 'checking the folder default', dispatch: needsReload ? 'unknown' : 'read' } }, {
-        title: 'Saved folder defaults', pending: 'Checking saved folder defaults…', success: () => ({ title: '', status: '' }),
-      }))}
-      {stored && (stored.entries.length ? ui.CompactTable({
-        label: 'Stored defaults', rows: stored.entries, key: entry => entry.folder,
-        columns: [
-          { label: 'Folder', cell: entry => <button type="button" class="link" disabled={busy} onClick={() =>
-            setDraft({ folder: entry.folder, indexes: entry.index_ids, sets: entry.index_set_ids })}>Edit {entry.folder}</button> },
-          { label: 'Search selection', cell: entry => namesOf(entry.index_ids, entry.index_set_ids) },
-        ],
-      }) : ui.EmptyState({ title: 'No workspace defaults are saved.' }))}
-      <div class="row">
-        <label class="field">Folder path <input value={draft.folder} disabled={busy} onInput={event => setDraft({ ...draft, folder: event.currentTarget.value })} /></label>
-        <button type="button" class="secondary" disabled={busy || !session} onClick={() => setPicking(true)}>Browse for folder…</button>
+    <section aria-labelledby="workspace-defaults-heading">
+      <div class="panel">
+        <h2 id="workspace-defaults-heading">{TERMS.folderDefaults}</h2>
+        <p>A folder default is what AIRK searches when it opens a folder and nothing else is chosen. A change applies the next time the folder is opened.</p>
+        {busy && !stored && ui.LoadingState({ message: 'Reading saved folder defaults…' })}
+        {reply && !document(reply) && ui.Outcome(presentResult({ phase: 'error', diagnostic: { code: error?.code, class: error?.class },
+          context: { action: 'checking the folder default', dispatch: needsReload ? 'unknown' : 'read' } }, {
+          title: 'Folder defaults', pending: 'Reading saved folder defaults…', success: () => ({ title: '', status: '' }),
+        }))}
+        {catalogFailed && <p role="alert">The projects and indexes changed or could not be read. Check them again before you review a change.</p>}
+        {(live || needsReload || catalogFailed || reply && !document(reply)) && <div class="actions">
+          <button type="button" class="secondary" disabled={busy || !session} onClick={() => void refresh()}>
+            {needsReload ? 'Check current settings' : 'Check again'}
+          </button>
+        </div>}
+        {outcome && <p role="status">{outcome === 'saved' ? 'Folder default saved.' : 'Folder default removed.'}</p>}
+        {stored && (stored.entries.length ? ui.CompactTable({
+          label: 'Saved folder defaults', rows: stored.entries, key: entry => entry.folder,
+          columns: [
+            { label: 'Folder', cell: entry => <FolderPath value={readableFolderPath(entry.folder)} /> },
+            { label: 'Searches', cell: entry => namesOf(entry.index_ids, entry.index_set_ids) },
+            { label: 'Action', cell: entry => <button type="button" class="link" aria-label={'Edit ' + readableFolderPath(entry.folder)} disabled={busy}
+              onClick={() => { setReview(undefined); setOutcome(undefined);
+                setDraft({ folder: readableFolderPath(entry.folder), indexes: entry.index_ids, sets: entry.index_set_ids }); }}>Edit</button> },
+          ],
+        }) : <p class="muted">No folder defaults are saved.</p>)}
       </div>
-      {picking && <FolderPicker title="Choose a folder for saved defaults" initial={draft.folder}
-        onPick={folder => { setDraft(previous => ({ ...previous, folder })); setReview(undefined); setPicking(false); }}
-        onClose={() => setPicking(false)} />}
-      <Choices items={choices} indexes={draft.indexes} sets={draft.sets} disabled={busy || needsReload}
-        select={(choice, checked) => setDraft(previous => choice.kind === 'index'
-          ? { ...previous, indexes: change(previous.indexes, choice.id, checked) } : { ...previous, sets: change(previous.sets, choice.id, checked) })} />
-      {catalog?.indexes.cursor != null && <button type="button" disabled={busy} onClick={() => void more('indexes')}>Load more folders</button>}
-      {catalog?.projects.cursor != null && <button type="button" disabled={busy} onClick={() => void more('projects')}>Load more index sets</button>}
-      <div class="actions">
-        {[false, true].map(clear => <button key={String(clear)} type="button" disabled={clear ? !canClear : !canReview || (!draft.indexes.length && !draft.sets.length)}
-          onClick={event => {
-            original.current = event.currentTarget;
-            if (folder && catalog) setReview({ revision: catalog.indexes.revision,
-              request: { folders: [folder], index_ids: clear ? [] : [...draft.indexes], index_set_ids: clear ? [] : [...draft.sets] } });
-          }}>{clear ? 'Review removal' : 'Review folder default'}</button>)}
-      </div>
-      {review && <section class="panel">
-        <h3>{review.request.index_ids.length || review.request.index_set_ids.length ? 'Save folder default' : 'Clear folder default'}</h3>
-        <p>{review.request.folders[0]}</p>
-        <p>{namesOf(review.request.index_ids, review.request.index_set_ids) || 'Future opens will use the ordinary folder selection.'}</p>
-        <div class="actions">
-          <button ref={confirm} type="button" disabled={busy} onClick={() => void apply()}>Apply folder default</button>
-          <button type="button" class="secondary" disabled={busy} onClick={() => { setReview(undefined); original.current?.focus(); }}>Cancel</button>
+      <div class="panel">
+        <h2>{row ? 'Change a default' : 'Set a default'}</h2>
+        <div class="form">
+          <div class="row">
+            <Field label="Folder path" wide value={draft.folder} disabled={busy} invalid={!!typed && !full}
+              onInput={folder => { setDraft({ ...draft, folder }); setReview(undefined); }} />
+            <button type="button" class="secondary" disabled={busy || !session} onClick={() => setPicking(true)}>Browse…</button>
+          </div>
+          {typed && !full && <p class="need">Enter a full folder path, for example {navigator.platform.startsWith('Win') ? 'C:\\work\\payments' : '/home/me/payments'}.</p>}
         </div>
-      </section>}
-      {latestResult !== undefined && ui.TechnicalDetails({ filename: 'airk-workspace-defaults.json', value: latestResult })}
+        {picking && <FolderPicker title="Choose a folder for saved defaults" initial={draft.folder}
+          onPick={folder => { setDraft(previous => ({ ...previous, folder: readableFolderPath(folder) })); setReview(undefined); setPicking(false); }}
+          onClose={() => setPicking(false)} />}
+        <Choices items={choices} indexes={draft.indexes} sets={draft.sets} disabled={busy || needsReload}
+          select={(choice, checked) => { setReview(undefined); setDraft(previous => choice.kind === 'index'
+            ? { ...previous, indexes: change(previous.indexes, choice.id, checked) } : { ...previous, sets: change(previous.sets, choice.id, checked) }); }} />
+        {(catalog?.indexes.cursor != null || catalog?.projects.cursor != null) && <div class="actions">
+          {catalog?.projects.cursor != null && <button type="button" class="secondary" disabled={busy} onClick={() => void more('projects')}>Show more projects</button>}
+          {catalog?.indexes.cursor != null && <button type="button" class="secondary" disabled={busy} onClick={() => void more('indexes')}>Show more indexes</button>}
+        </div>}
+        {stored && needs.length > 0 && <p class="need">To continue, {needs.join(' and ')}.</p>}
+        <div class="actions">
+          <button type="button" disabled={!ready || needs.length > 0} onClick={event => start(false, event.currentTarget)}>Review folder default</button>
+          {row && <button type="button" class="secondary" disabled={!ready} onClick={event => start(true, event.currentTarget)}>Review removal</button>}
+        </div>
+        {review && <section class="panel">
+          <h3>{review.request.index_ids.length || review.request.index_set_ids.length ? 'Save folder default' : 'Remove folder default'}</h3>
+          <dl class="summary">
+            <dt>Folder</dt><dd><FolderPath value={readableFolderPath(review.request.folders[0])} /></dd>
+            <dt>Searches</dt><dd>{namesOf(review.request.index_ids, review.request.index_set_ids) || 'What AIRK finds for the folder when it opens.'}</dd>
+          </dl>
+          <div class="actions">
+            <button ref={confirm} type="button" disabled={busy} onClick={() => void apply()}>Apply folder default</button>
+            <button type="button" class="secondary" disabled={busy} onClick={() => { setReview(undefined); original.current?.focus(); }}>Cancel</button>
+          </div>
+        </section>}
+        {latestResult !== undefined && <MoreDetails filename="airk-folder-defaults.json" value={latestResult} />}
+      </div>
     </section>
   </>;
 }

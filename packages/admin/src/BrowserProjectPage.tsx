@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { browserPath, parseBrowserPath, PICKER, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
+import { browserPath, parseBrowserPath, PROJECTS, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { BrowserFeedback } from './BrowserFeedback';
 import { BrowserWorkbench } from './BrowserWorkbench';
 import { BrowserComposer } from './BrowserComposer';
 import type { ContextItem } from '../../ui/src/workbench/composeDraft';
-import { describeProject, type ProjectSpace } from './projectSpace';
+import { describeProject, rememberProject, type ProjectSpace } from './projectSpace';
 import { ProjectRecords } from './ProjectRecords';
 import type { KnownSpace } from './recordBrowser';
 import { WorkbenchSearchScreen } from './WorkbenchSearchScreen';
@@ -19,6 +19,7 @@ import { folderLabels } from './folderPicker';
 import { Logs } from './pages';
 import { PageVisible } from './pageVisibility';
 import { onSessionChange } from './session';
+import { TERMS } from '../../ui/src/terms';
 import { fields } from '../../ui/src/workbench/search';
 import type { Destination } from '../../ui/src/workbench/shell';
 import { projectDestinationPath, projectManagementPages, projectPageDestinations } from './browserProjectNavigation';
@@ -68,6 +69,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       }
       setObservation(project);
       if (project.state === 'not_found') return;
+      rememberProject(project.id);
       try {
         const next = await locationStamps(project);
         if (!live) return;
@@ -164,7 +166,8 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             <button type="button" class="secondary" data-help-action="return-to-project" onClick={() => { setSetup(undefined); setReload(n => n + 1); }}>Return to project</button>
             <a href={browserPath({ space: 'service', area: 'manage', view: 'activity' })} target="_blank" rel="noopener">Indexing activity</a>
           </div>
-          <IndexLibrary params={setup.params} seq={setup.seq} onActivity={job => {
+          <IndexLibrary params={setup.params} seq={setup.seq} preferred={space}
+            workbench={{ href: id => browserPath({ space: id, area: 'workbench', view: 'search' }) }} onActivity={job => {
             const activity = browserPath({ space: 'service', area: 'manage', view: 'activity' });
             window.open(activity + (job ? '#activity?' + new URLSearchParams({ job }) : ''), '_blank', 'noopener');
           }} />
@@ -181,7 +184,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const destination = page?.destination ?? (route.area === 'workbench'
     ? route.view === 'search' ? (reviewBookmark ? 'Evidence desk' : 'Search') : route.view === 'records' ? 'Local records' : 'Conversation'
     : undefined);
-  const title = observation?.state === 'not_found' ? 'Project space not found'
+  const title = observation?.state === 'not_found' ? 'Project not found'
     : page?.title ?? (reviewBookmark ? 'Evidence desk' : route.view[0].toUpperCase() + route.view.slice(1).replaceAll('-', ' '));
   const unavailable = problem || observation?.state === 'not_found';
   const fallbackName = route.view === 'help' ? 'Help'
@@ -193,7 +196,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     link: item => projectDestinationPath(space, item) + (item === 'Evidence desk' ? WORKBENCH_REVIEW_ANCHOR : ''),
     onNavigate: item => { if (!reviewBookmark || item !== 'Evidence desk') navigate(item); },
     mainRef: node => { main.current = node; },
-    switchProject: <><a href={PICKER}>Project picker</a>{' '}
+    switchProject: <><a href={PROJECTS}>{TERMS.switchProject}</a>{' '}
       <a data-help-action="help" href={browserPath({ space: 'service', area: 'manage', view: 'help' })}>Help</a></>,
     content: <>
       {route.view === 'help' ? <BrowserServiceHelp params={help.params} seq={help.seq}
@@ -202,13 +205,13 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           setReport(true);
           requestAnimationFrame(() => document.getElementById('project-help-report')?.focus());
         } } : {
-          label: 'Report a problem', instruction: 'Choose a project space, then open Help and select Report a problem to prepare a draft.',
+          label: 'Report a problem', instruction: 'Choose a project, then open Help and select Report a problem to prepare a draft.',
         } }}
         reportPanel={report && project ? <div id="project-help-report" tabIndex={-1}>
           <BrowserFeedback key={space} project={space} />
         </div> : undefined} /> : null}
       {route.view !== 'help' && observation?.state === 'not_found' ? <section class="wk-card">
-        <p><a href={PICKER}>Choose a project space</a></p>
+        <p><a href={PROJECTS}>Choose a project</a></p>
       </section> : null}
       {route.view !== 'help' ? problem ? <p role="alert">{problem}</p> : !observation ? <p role="status">Loading project…</p> : null : null}
       {route.view !== 'help' && problem ? <button type="button" class="secondary" onClick={() => setReload(n => n + 1)}>Reload project</button> : null}

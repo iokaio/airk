@@ -4,8 +4,9 @@
 import { itemOf, type Item } from './catalogRequests';
 import { h, type ComponentChildren, type JSX } from 'preact';
 import { createNameResolver } from '../../ui/src/nameResolver';
+import { TERMS } from '../../ui/src/terms';
 import { presentationComponents } from '../../ui/src/presentation';
-import { useLayoutEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import { bindPreparationScope, isUnknownOutcome, onPreparationChange, preparationOf, recoverPreparedResult, receiptAcknowledges, recoveryOf, reviewedCall, reviewOf, type CallResult } from './api';
 import { currentSession } from './session';
 import { body, OPS, type CatalogRequestBody, type Operation } from './operations';
@@ -114,7 +115,7 @@ export function describe(item: Item): Described {
       };
     }
     case 'project':
-      return { id: text(v.id), name: str(v.name) ?? 'Unnamed index set', retired: false, facts: [] };
+      return { id: text(v.id), name: str(v.name) ?? TERMS.unnamedProject, retired: false, facts: [] };
     case 'membership': {
       const scope = arr(v.scope);
       return {
@@ -187,20 +188,20 @@ function catalogReview(staged: Staged, label: string, target?: string): CatalogR
       return { title: label + ' for ' + subject, before: beforeName ?? 'Current name not reported',
         after: afterName ?? 'Proposed name not reported', impact: 'The name changes. The original files stay in place.' };
     case 'create_project':
-      return { title: 'Create ' + subject, before: 'No index set', after: 'Empty index set',
-        impact: 'Choose the indexes this set can search after creating it.' };
+      return { title: 'Create ' + subject, before: 'No project', after: 'A project with no indexes',
+        impact: 'You choose its indexes next.' };
     case 'delete_project':
-      return { title: 'Delete ' + subject, before: 'Index set available', after: 'Index set removed',
-        impact: 'Its indexes and their data stay. Searches through this set stop.' };
+      return { title: 'Delete ' + subject, before: 'Project available', after: 'Project deleted',
+        impact: 'The Workbench and your agents can no longer search through this project. Its indexes and their data stay.' };
     case 'set_membership':
-      return { title: 'Add ' + subject, before: 'Outside this index set', after: 'Included in this index set',
-        impact: 'Searches through this set can include the enabled source folders listed above.' };
+      return { title: 'Add ' + subject, before: 'Outside this project', after: 'Included in this project',
+        impact: 'Searches in this project can include the folders listed above.' };
     case 'remove_membership':
-      return { title: 'Remove ' + subject, before: 'Included in this index set', after: 'Outside this index set',
-        impact: 'The index remains available outside this set.' };
+      return { title: 'Remove ' + subject, before: 'Included in this project', after: 'Outside this project',
+        impact: 'Searches in this project stop reading this index. The index and its data stay.' };
     case 'retire_index':
-      return { title: 'Retire ' + subject, before: 'Index available', after: 'Index retired',
-        impact: 'Retirement removes the index from every index set and keeps its history. Original files stay in place.' };
+      return { title: 'Retire ' + subject, before: 'Index available', after: 'Index retired, and removed from every project',
+        impact: 'AIRK keeps the history of this index. Your original files stay in place.' };
     case 'change_index_policy': {
       const impact = rec(staged.preview?.source_policy_impact);
       const selector = rec(impact?.target);
@@ -278,7 +279,7 @@ export function ReviewHint(props: { state: CallState; confirm: string | null; on
 /** Receipt expiry never offers a generating mutation as a recovery action. */
 export function ReceiptHint(props: { state: CallState }): JSX.Element | null {
   return failedCode(props.state) === 'admin_review_unknown'
-    ? <p class="error">The receipt handle expired. Read status or Activity to inspect the original operation; do not regenerate it.</p>
+    ? <p class="error">AIRK no longer holds the original request. Check Jobs and logs before you make this change again.</p>
     : null;
 }
 
@@ -421,6 +422,7 @@ function ApplyCatalog(props: {
   danger?: boolean;
   onApplied?: (result: Rec) => void;
   onReviewAgain: () => void;
+  onCancel?: () => void;
   review?: CatalogReview;
   resolvedSource?: string;
 }): JSX.Element {
@@ -433,17 +435,22 @@ function ApplyCatalog(props: {
     if (result.kind === 'ok') props.onApplied?.(rec(result.envelope.result) ?? {});
   };
   const applied = apply.phase === 'done' && apply.result.kind === 'ok';
+  // A sent change keeps its result in view, so there is nothing left to cancel.
+  const cancel = apply.phase === 'idle' || apply.phase === 'done' && !applied && !unknownIn(apply) ? props.onCancel : undefined;
   const previous = props.resolvedSource !== undefined && props.resolvedSource === rec(okResult(apply)?.receipt)?.operation_id;
   if (previous) return <>{ui.TechnicalDetails({ filename: 'airk-source-request-history.json',
     description: 'Earlier source change responses.', value: { apply: historicalReply(apply), receipt: historicalReply(receipt) } })}</>;
   return (
     <div class="apply">
       {props.confirm !== null ? (
-        <Confirm phrase={props.confirm} action={props.label} danger={props.danger ?? true} onConfirm={() => void go()} />
+        <Confirm phrase={props.confirm} action={props.label} danger={props.danger ?? true} onConfirm={() => void go()} onCancel={cancel} />
       ) : (
-        <button type="button" disabled={apply.phase === 'pending'} onClick={() => void go()}>
-          {props.label}
-        </button>
+        <div class="actions">
+          <button type="button" disabled={apply.phase === 'pending'} onClick={() => void go()}>
+            {props.label}
+          </button>
+          {cancel && <button type="button" class="secondary" onClick={cancel}>Cancel</button>}
+        </div>
       )}
       <Outcome state={apply} description={{
         title: review.title, pending: 'Submitting the reviewed change…',
@@ -481,6 +488,8 @@ function ApplyCatalog(props: {
 export function ReviewedChange(props: {
   reviewLabel: string;
   disabled?: boolean;
+  /** Why the review is unavailable, shown beside its button. */
+  why?: string;
   draftOperation: Operation;
   makeDraft: () => unknown;
   extract: (result: Rec, sent: unknown) => Staged | null;
@@ -490,32 +499,49 @@ export function ReviewedChange(props: {
   resolvedSource?: string;
   danger?: boolean;
   onApplied?: (result: Rec) => void;
+  /** Prepare the review at once, for a page that already says what will change. */
+  auto?: boolean;
+  /** Read for this change before its review, and kept with it under Details. */
+  evidence?: unknown;
+  onCancel?: () => void;
 }): JSX.Element {
   const [draft, runDraft] = useCall();
   const [sent, setSent] = useState<{ method: unknown; target?: string; resolvedSource?: string }>();
+  const [dismissed, setDismissed] = useState(false);
   const review = async (): Promise<void> => {
     const method = props.makeDraft();
     if (method === null) return;
+    setDismissed(false);
     setSent({ method, target: props.target, resolvedSource: props.resolvedSource });
     await runDraft(props.draftOperation, method, { publicInput: method });
   };
+  useEffect(() => { if (props.auto) void review(); }, []);
   const token = reviewIn(draft);
   const result = okResult(draft);
-  const staged = result !== null && token !== null && sent ? props.extract(result, sent.method) : null;
+  const prepared = result !== null && token !== null && sent ? props.extract(result, sent.method) : null;
+  const staged = dismissed ? null : prepared;
   const summary = staged && catalogReview(staged, props.applyLabel, sent?.target);
+  const cancelReview = props.onCancel && <button type="button" class="secondary" onClick={props.onCancel}>Cancel</button>;
   const historical = staged !== null && props.resolvedSource !== undefined && props.resolvedSource !== sent?.resolvedSource;
   return (
     <div class="reviewed">
-      <button type="button" class="secondary" disabled={props.disabled ?? false} onClick={() => void review()}>
-        {props.reviewLabel}
-      </button>
-      {historical ? ui.TechnicalDetails({ filename: 'airk-source-review-history.json',
+      {props.auto ? staged === null && draft.phase === 'done' && <div class="actions">
+        <button type="button" onClick={() => void review()}>Try again</button>
+        {cancelReview}
+      </div> : <div class="actions">
+        <button type="button" class={staged === null && props.onCancel ? '' : 'secondary'} disabled={props.disabled ?? false} onClick={() => void review()}>
+          {props.reviewLabel}
+        </button>
+        {staged === null && cancelReview}
+        {props.disabled && props.why && <span class="why">{props.why}</span>}
+      </div>}
+      {dismissed || staged !== null && !historical ? null : historical ? ui.TechnicalDetails({ filename: 'airk-source-review-history.json',
         description: 'Earlier source change review.', value: historicalReply(draft) }) :
         <Outcome state={draft} description={{
-          title: 'Prepare a catalog change', pending: 'Preparing the review…',
-          success: () => ({ title: summary?.title ?? props.reviewLabel, status: summary?.impact ?? '' }),
+          title: 'Prepare a catalog change', pending: 'Preparing the review…', success: () => ({ title: props.reviewLabel, status: '' }),
         }} />}
-      {!historical && summary && (summary.folder || summary.before || summary.after) && <dl class="summary">
+      {!historical && !props.auto && summary && <><h3>{summary.title}</h3><p>{summary.impact}</p></>}
+      {!historical && !props.auto && summary && (summary.folder || summary.before || summary.after) && <dl class="summary">
         {summary.folder && <><dt>Path</dt><dd>{summary.folder}</dd></>}
         {summary.before && <><dt>Current</dt><dd>{summary.before}</dd></>}
         {summary.after && <><dt>Proposed</dt><dd>{summary.after}</dd></>}
@@ -523,7 +549,7 @@ export function ReviewedChange(props: {
       {result !== null && token === null ? (
         <p class="error">AIRK could not prepare this change. Check the selected item and review again.</p>
       ) : null}
-      {result !== null && token !== null && staged === null ? (
+      {result !== null && token !== null && prepared === null ? (
         <p class="error">AIRK could not prepare this change. Check the selected item and review again.</p>
       ) : null}
       {staged !== null && token !== null ? (
@@ -538,8 +564,11 @@ export function ReviewedChange(props: {
           danger={props.danger ?? props.confirm !== null}
           onApplied={props.onApplied}
           onReviewAgain={() => void review()}
+          onCancel={props.onCancel ?? (() => setDismissed(true))}
         />
       ) : null}
+      {staged !== null && !historical && ui.TechnicalDetails({ filename: 'airk-catalog-review.json',
+        value: props.evidence === undefined ? historicalReply(draft) : { evidence: props.evidence, review: historicalReply(draft) } })}
     </div>
   );
 }

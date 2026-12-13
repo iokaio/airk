@@ -82,7 +82,7 @@ export function createCatalogRequests(callbacks: CatalogCallbacks) {
       return;
     }
     const page = rec(rec(result.envelope.result)?.page);
-    if (page === null) return;
+    if (page === null) { fail('AIRK returned a list that this page cannot read. Try again.'); return; }
     const namespace = str(page.namespace), revision = num(page.revision);
     if (namespace === null || revision === null || (pinnedNamespace !== null && namespace !== pinnedNamespace) || (header !== null && namespace !== header.namespace) || (after !== null &&
       revision !== header?.revision)) {

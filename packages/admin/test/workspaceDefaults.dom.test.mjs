@@ -105,10 +105,10 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
     opened = true;
     await read;
     await browser.observed(panel + '?.innerText.includes("Recorded reports")');
-    await click('Edit ' + folder);
+    await click('Edit');
     await browser.observed(selected + '.length === 4');
     assert.equal(await browser.evaluate(path + '.value'), folder);
-    assert.deepEqual(await browser.evaluate(selected), [...indexIds, ...setIds]);
+    assert.deepEqual(await browser.evaluate(selected), [...setIds, ...indexIds]);
     assert.equal(await browser.evaluate(panel + '.querySelector("details.airk-technical-details").open'), false);
     assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(indexIds[0]) + ')'), false);
   }
@@ -127,13 +127,13 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
   await browser.observed(panel + '.innerText.includes("Reference papers, Recorded reports")');
   assert.equal(calls.length, 1, 'review does not write a default');
   await click('Apply folder default');
-  await browser.observed(panel + '.innerText.includes("Workspace default saved.")');
+  await browser.observed(panel + '.innerText.includes("Folder default saved.")');
   await reopen();
   await browser.observed(panel + '.innerText.includes("Reference papers, Recorded reports")');
   await click('Review removal');
   assert.equal(calls.length, 3, 'review does not clear a default');
   await click('Apply folder default');
-  await browser.observed(panel + '.innerText.includes("No workspace defaults are saved.")');
+  await browser.observed(panel + '.innerText.includes("No folder defaults are saved.")');
   assert.deepEqual(calls, [
     { operation: 'scope.defaults', body: { workspace_scope_defaults: {} } },
     { operation: 'scope.default', body: { workspace_scope_default: { folders: [folder], index_ids: reversed, index_set_ids: setIds } } },
@@ -142,7 +142,7 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
   ]);
 
   await browser.evaluate('{const input = ' + path + '; input.value = ""; input.dispatchEvent(new Event("input", { bubbles: true }));}');
-  await click('Browse for folder…');
+  await click('Browse…');
   const choice = 'document.querySelector(' + JSON.stringify('.folders button[title="' + pickedFolder + '"]') + ')';
   await browser.observed(choice + ' && !' + choice + '.disabled');
   await browser.evaluate(choice + '.click()');
@@ -165,7 +165,7 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
     { operation: 'files.browse', body: { folder_browse: { path: pickedFolder } } },
   ], 'choosing and reviewing a folder makes no change');
   await click('Apply folder default');
-  await browser.observed(panel + '.innerText.includes("Workspace default saved.")');
+  await browser.observed(panel + '.innerText.includes("Folder default saved.")');
   assert.deepEqual(calls.at(-1), { operation: 'scope.default',
     body: { workspace_scope_default: { folders: [pickedFolder], index_ids: [indexIds[1]], index_set_ids: [] } } });
 });

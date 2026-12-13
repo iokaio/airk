@@ -253,6 +253,7 @@ export function Confirm(props: {
   busy?: string;
   danger?: boolean;
   onConfirm: () => void;
+  onCancel?: () => void;
 }): JSX.Element {
   const [typed, setTyped] = useState('');
   const ready = typed === props.phrase && !props.disabled;
@@ -267,7 +268,7 @@ export function Confirm(props: {
       }}
     >
       <label>
-        Type <code>{props.phrase}</code> to confirm
+        <span>Type <code>{props.phrase}</code> to confirm</span>
         <input
           type="text"
           autocomplete="off"
@@ -279,6 +280,7 @@ export function Confirm(props: {
       <button type="submit" class={props.danger ? 'danger' : ''} disabled={!ready} aria-busy={props.busy ? true : undefined}>
         {props.busy ?? props.action}
       </button>
+      {props.onCancel && <button type="button" class="secondary" onClick={props.onCancel}>Cancel</button>}
     </form>
   );
 }
@@ -290,6 +292,7 @@ export function Field(props: {
   placeholder?: string;
   invalid?: boolean;
   wide?: boolean;
+  disabled?: boolean;
 }): JSX.Element {
   return (
     <label class={props.wide ? 'field wide' : 'field'}>
@@ -301,6 +304,7 @@ export function Field(props: {
         class={props.invalid ? 'invalid' : ''}
         placeholder={props.placeholder ?? ''}
         value={props.value}
+        disabled={props.disabled}
         onInput={(event) => props.onInput(event.currentTarget.value)}
       />
     </label>

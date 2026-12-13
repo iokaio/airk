@@ -398,7 +398,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
   await browser.observed(breadcrumb + ' === "Workspace unavailable"');
   assert.ok(!(await browser.evaluate(breadcrumb)).includes(project));
   assert.equal(await browser.evaluate('document.querySelector(".wk-rail [aria-current=page]").textContent'), 'Search');
-  assert.equal(await browser.evaluate('document.querySelector(".wk-switch a").textContent'), 'Project picker');
+  assert.equal(await browser.evaluate('document.querySelector(".wk-switch a").textContent'), 'Switch project');
   await captureReview(t, browser, origin, 'workspace-unavailable');
 });
 
@@ -1501,7 +1501,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
   const start = calls.length;
   const missingPath = '/admin/spaces/' + missing + '/manage/overview';
   await go(missingPath);
-  await browser.observed('document.body.textContent.includes("Project space not found")');
+  await browser.observed('document.body.textContent.includes("Project not found")');
   assert.equal(await browser.evaluate('location.pathname'), missingPath);
   assert.deepEqual(calls.slice(start).map(call => call.operation), ['project.describe']);
   await go('/admin/spaces/' + unindexed + '/workbench/search');

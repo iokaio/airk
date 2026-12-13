@@ -9,7 +9,8 @@ export const projectName = 'Payout demo';
 export const logBinding = '06'.repeat(32);
 export const projectRoot = 'C:\\Users\\demo\\payout';
 export const projectBase = '/admin/spaces/' + project;
-export const picker = '/admin/spaces/service/manage/index-library';
+export const projectsPage = '/admin/spaces/service/manage/projects';
+export const indexLibrary = '/admin/spaces/service/manage/index-library';
 
 export async function projectShellFixture(files, { state = 'catalogued', beforeDescribe, scopedResult, exchange } = {}) {
   const index = indexes[0];

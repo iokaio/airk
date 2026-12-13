@@ -3,18 +3,19 @@
 // each index, read one at a time.
 import { createCatalogRequests, type Item, type CatalogHeader } from './catalogRequests';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
-import { type ComponentChildren, type JSX } from 'preact';
+import { type JSX } from 'preact';
 import { browserPath } from './browserRoutes';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { INDEX_STATUS_OPERATION, type CallResult } from './api';
-import { indexStatusView, READINESS_LABEL } from './indexStatus';
+import { TERMS } from '../../ui/src/terms';
+import { type CallResult } from './api';
+import { indexStatusView, READINESS_LABEL, type IndexReadiness } from './indexStatus';
 import { currentSession } from './session';
 import { type CatalogKind } from './operations';
-import { folderLabels, readableFolderPath } from './folderPicker';
-import { ReindexAction } from './CatalogProjectSettings';
+import { readableFolderPath } from './folderPicker';
 import { PageVisible } from './pageVisibility';
-import { Text, useCall, type CallState } from './render';
-import { ui, describe, ItemView } from './catalogChange';
+import { Panel, useCall, type CallState } from './render';
+import { ui, describe } from './catalogChange';
+import { FolderPath, LoadFailure, MoreDetails, StateLabel, type Tone } from './pageParts';
 
 // ---------------------------------------------------------------------------
 // Index status: readiness, file count and semantic status of each index.
@@ -29,6 +30,8 @@ export type IndexStatuses = { entries: ReadonlyMap<string, StatusEntry>; check: 
 
 /** How long a "service starting" row waits before it is read again. */
 const STARTING_RECHECK_MS = 5_000;
+/** How long an indexing row waits before its progress is read again. */
+const INDEXING_RECHECK_MS = 10_000;
 
 export function useIndexStatuses(ids: readonly string[], session: unknown, reload: number, read: (id: string) => Promise<CallResult>): IndexStatuses {
   const [entries, setEntries] = useState<ReadonlyMap<string, StatusEntry>>(() => new Map());
@@ -88,17 +91,20 @@ export function useIndexStatuses(ids: readonly string[], session: unknown, reloa
       enqueue(id);
     }
   }, [key, session, reload]);
-  // Startup and memory admission can resolve without user action. Keep the
-  // current progress label while a fresh status request checks for readiness.
+  // Startup, memory admission and indexing finish without user action. Keep the
+  // current state in view while a fresh status request checks it.
   useEffect(() => {
     if (!pageVisible) return;
+    let starting = false;
     const waiting = [...entries].flatMap(([id, entry]) => {
       if (!ids.includes(id) || entry.phase !== 'done') return [];
       const view = indexStatusView(entry.result);
-      return view.retryable && (view.readiness === 'starting' || view.readiness === 'waiting_memory') ? [id] : [];
+      const soon = view.readiness === 'starting' || view.readiness === 'waiting_memory';
+      starting ||= view.retryable && soon;
+      return view.retryable && (soon || view.readiness === 'indexing') ? [id] : [];
     });
     if (waiting.length === 0) return;
-    const timer = window.setTimeout(() => waiting.forEach(enqueue), STARTING_RECHECK_MS);
+    const timer = window.setTimeout(() => waiting.forEach(enqueue), starting ? STARTING_RECHECK_MS : INDEXING_RECHECK_MS);
     return () => window.clearTimeout(timer);
   }, [entries, pageVisible, key]);
   const check = (id: string): void => {
@@ -109,88 +115,42 @@ export function useIndexStatuses(ids: readonly string[], session: unknown, reloa
   return { entries, check };
 }
 
-export function IndexStatusFacts(props: { id: string; name: string; project: string; statuses: IndexStatuses; onActivity(job?: string): void }): JSX.Element {
-  const entry = props.statuses.entries.get(props.id);
-  if (entry === undefined || entry.phase === 'pending') {
-    return (
-      <div class="index-status" data-index-id={props.id} data-index-status="pending">
-        <div class="facts" role="status">
-          <span class="fact" data-field="readiness">Reading status…</span>
-        </div>
-      </div>
-    );
-  }
-  const view = indexStatusView(entry.result);
-  const observed = view.readiness !== 'starting' && view.readiness !== 'unavailable';
-  return (
-    <div class="index-status" data-index-id={props.id} data-index-status={view.readiness}>
-      <div class="facts" role="status">
-        <span class="fact wk-badge" data-field="readiness">{READINESS_LABEL[view.readiness]}</span>
-        {view.files !== null ? (
-          <span class="fact" data-field="files" data-value={String(view.files)}>
-            Files: {view.files.toLocaleString('en-US')}
-          </span>
-        ) : observed ? (
-          <span class="fact" data-field="files" data-value="">Files: not reported</span>
-        ) : null}
-        {view.semantic !== null ? (
-          <span class="fact" data-field="semantic" data-value={view.semanticState ?? ''}>
-            Semantic: <Text value={view.semantic} />
-          </span>
-        ) : null}
-        {view.reason !== null ? (
-          <p class="fact" data-field="reason">
-            <Text value={view.reindexRequired ? `Rebuild ${props.name} to search it again.` : view.reason} />
-          </p>
-        ) : null}
-      </div>
-      <div class="row">
-        {view.reindexRequired && <ReindexAction project={props.project} name={props.name} onActivity={props.onActivity} />}
-        <button type="button" class="small secondary" onClick={() => props.statuses.check(props.id)}>
-          Check status
-        </button>
-      </div>
-      {ui.TechnicalDetails({ filename: 'airk-index-status.json', value: {
-        operation: INDEX_STATUS_OPERATION, input: { index_id: props.id }, result: entry.result, observedAt: entry.at,
-      } })}
-    </div>
-  );
+/** One word for an index, with how much it needs the reader's attention. */
+const TONE: Readonly<Record<IndexReadiness, Tone>> = {
+  ready: '', indexing: 'busy', starting: 'busy', waiting_memory: 'busy', attention: 'warn', failed: 'warn', unavailable: 'warn',
+};
+
+/** The state of one index, with a link only when there is something to do. */
+export function IndexState({ id, statuses, retired = false, repair }: {
+  id: string; statuses: IndexStatuses; retired?: boolean; repair?(): void;
+}): JSX.Element {
+  const entry = statuses.entries.get(id);
+  const view = entry?.phase === 'done' ? indexStatusView(entry.result) : null;
+  return <span class="index-state" data-index-id={id} data-index-status={view?.readiness ?? 'pending'}>
+    {retired ? <span class="muted">Retired</span> : view === null ? <span class="muted">Checking…</span>
+      : <StateLabel tone={TONE[view.readiness]}>{view.reindexRequired ? 'Rebuild required' : READINESS_LABEL[view.readiness]}</StateLabel>}
+    {!retired && view?.reindexRequired && repair && <>{' '}<button type="button" class="link" onClick={repair}>View rebuild options</button></>}
+    {!retired && view?.retryable && view.readiness !== 'indexing' &&
+      <>{' '}<button type="button" class="link" onClick={() => statuses.check(id)}>Check again</button></>}
+  </span>;
+}
+
+/** Files in the published index, or a dash while none were reported. */
+export function indexedFiles(id: string, statuses: IndexStatuses): string {
+  const entry = statuses.entries.get(id);
+  return entry?.phase === 'done' ? indexStatusView(entry.result).files?.toLocaleString('en-US') ?? '—' : '—';
+}
+
+/** Where an index keeps its original files. */
+export function sourceFolder(index: Item | undefined): JSX.Element | string {
+  const [folder] = index ? describe(index).facts : [];
+  return folder ? <FolderPath value={readableFolderPath(folder)} /> : 'Folder unavailable';
 }
 
 // ---------------------------------------------------------------------------
 // Catalog pages with continuation.
 
-type IndexRow = { id: string; label: string; folder?: string; retired: boolean; status: ReturnType<typeof indexStatusView> | null };
-function IndexTable({ items, statuses, open }: {
-  items: readonly Item[]; statuses: IndexStatuses; open?(id: string): void;
-}): JSX.Element {
-  const rows: IndexRow[] = items.map(item => {
-    const { id, name, facts, retired } = describe(item);
-    const entry = statuses.entries.get(id);
-    return { id, label: name, folder: facts[0] && readableFolderPath(facts[0]), retired,
-      status: entry?.phase === 'done' ? indexStatusView(entry.result) : null };
-  });
-  const folders = folderLabels(rows.flatMap(row => row.folder ? [row.folder] : []));
-  return ui.CompactTable({
-    label: 'Index library', rows, key: row => row.id,
-    columns: [
-      { label: 'Index', cell: row => <button type="button" class="link" onClick={() => open?.(row.id)}>{row.label}</button> },
-      { label: 'Source folder', cell: row => row.folder ? <details class="airk-source-path">
-        <summary aria-label={'Show source folder for ' + row.label}>{folders.get(row.folder)}</summary>
-        <p>{row.folder}</p>
-      </details> : 'Folder unavailable' },
-      { label: 'Status', cell: row => <span data-index-id={row.id} data-index-status={row.status?.readiness ?? 'pending'}>
-        {row.retired ? 'Retired' : row.status?.reindexRequired ? 'Rebuild required' : row.status ? READINESS_LABEL[row.status.readiness] : 'Checking…'}
-      </span> },
-      { label: 'Indexed files', cell: row => row.status?.files?.toLocaleString() ?? '—' },
-      { label: 'Action', cell: row => row.status?.retryable && row.status.readiness === 'starting'
-        ? <button type="button" class="link" onClick={() => statuses.check(row.id)}>Check again</button>
-        : <button type="button" class="link" onClick={() => open?.(row.id)}>{row.status?.reindexRequired ? 'View rebuild options' : 'Open details'}</button> },
-    ],
-  });
-}
-
-export function CatalogList(props: {
+type PagesRequest = {
   kind: CatalogKind;
   indexId?: string | null;
   projectId?: string | null;
@@ -198,78 +158,99 @@ export function CatalogList(props: {
   onRevision: (revision: number, namespace?: string) => void;
   /** Every row read so far; `complete` once no continuation remains. */
   onItems?: (items: Item[], complete: boolean, header?: CatalogHeader) => void;
-  actions?: (item: Item) => ComponentChildren;
-  displayName?(item: Item): string | undefined;
-  statuses?: IndexStatuses;
-  openIndex?(id: string): void;
-  onEmptyAction?(): void;
-  onSetupGuide?(): void;
-  empty: string;
-}): JSX.Element {
+  /** Read every page, up to `MAX_PAGES`, without waiting for Load more. */
+  all?: boolean;
+  /** Nothing is selected yet, so there is nothing to read. */
+  skip?: boolean;
+};
+
+/** 64 pages of 32 rows. A longer list keeps its Load more button. */
+const MAX_PAGES = 64;
+
+/** One catalog list, with its rows, continuation and failure. */
+export function useCatalogPages(props: PagesRequest) {
   const [state, run] = useCall();
   const [, setItems] = useState<Item[]>([]);
   const [, setCursor] = useState<unknown>(null);
   const [, setHeader] = useState<{ namespace: string; revision: number } | null>(null);
   const [, changed] = useState(0);
-  const filter = { indexId: props.indexId ?? null, projectId: props.projectId ?? null };
   const model = useRef<ReturnType<typeof createCatalogRequests> | null>(null);
   model.current ??= createCatalogRequests({ run, setItems, setCursor, setHeader, currentContext: currentSession,
     changed: () => changed(value => value + 1) });
-  const catalogRequests = model.current;
-  const context = catalogRequests.bind({ kind: props.kind, ...filter, reload: props.reload, session: currentSession() });
-  const { items, cursor, capturedPages, problem, callCurrent } = catalogRequests.view(context);
+  const requests = model.current;
+  const context = requests.bind({ kind: props.kind, indexId: props.indexId ?? null, projectId: props.projectId ?? null,
+    reload: props.reload, session: currentSession() });
+  const { items, cursor, header, capturedPages, problem, callCurrent } = requests.view(context);
   const exportPages = useMemo(() => capturedPages.map(page => ({ request: page.input, response: page.output })), [capturedPages]);
-  const [query, setQuery] = useState('');
-  const searchable = props.kind === 'indexes' || props.kind === 'projects';
-  const needle = query.trim().toLowerCase();
-  const shown = !searchable || !needle ? items : items.filter(item => {
-    const { name } = describe(item);
-    return name.toLowerCase().includes(needle);
-  });
   const visibleState: CallState = callCurrent ? state : { phase: 'idle' };
-  const load = (after: unknown): Promise<void> => catalogRequests.load(after, props, context);
-  useLayoutEffect(() => () => catalogRequests.dispose(), [catalogRequests]);
+  const load = (after: unknown): Promise<void> => requests.load(after, props, context);
+  useLayoutEffect(() => () => requests.dispose(), [requests]);
   useEffect(() => {
-    void load(null);
-  }, [context]);
+    if (!props.skip) void load(null);
+  }, [context, props.skip]);
   const failed = visibleState.phase === 'done' && visibleState.result.kind !== 'ok';
-  const empty = items.length === 0 && cursor === null && visibleState.phase === 'done' && !failed && problem === null;
-  return (
-    <div class="catalog-list">
-      {searchable && items.length > 0 && <label class="row">Filter loaded {props.kind === 'indexes' ? 'indexes' : 'index sets'}
-        <input type="search" value={query} onInput={event => setQuery(event.currentTarget.value)} />
-      </label>}
-      <div class="row">
-        <button type="button" class="secondary" onClick={() => void load(null)}>
-          Reload
-        </button>
-        {cursor !== null && <button type="button" class="secondary" onClick={() => void load(cursor)}>Load more</button>}
-        {items.length > 0 && <span class="muted">
-          {shown.length} shown{needle && searchable ? ` of ${items.length} loaded` : ''}{cursor !== null ? ', more available' : ''}
-        </span>}
-      </div>
-      {problem !== null ? <p class="error" role="alert"><Text value={problem} /></p> : null}
-      {visibleState.phase === 'pending' && ui.LoadingState({ message: props.kind === 'indexes' ? 'Checking your indexes…' : 'Checking the catalog…' })}
-      {empty && <>
-        {ui.EmptyState({
-          title: props.empty,
-          description: props.onEmptyAction ? 'AIRK indexes the folder so you can search it. Your original files stay in place.' : undefined,
-          action: props.onEmptyAction ? { label: 'Add a folder', run: props.onEmptyAction } : undefined,
-        })}
-        {props.onEmptyAction && (props.onSetupGuide
-          ? <button type="button" class="link" onClick={props.onSetupGuide}>Open the setup guide</button>
-          : <a href={currentSession()?.kind === 'browser' ? browserPath({ space: 'service', area: 'manage', view: 'help' }) : '#help?guide=workbench-manage-indexes'}>Open the setup guide</a>)}
-      </>}
-      {props.kind === 'indexes' && props.statuses ? shown.length > 0 && <IndexTable items={shown} statuses={props.statuses} open={props.openIndex} />
-        : <ul class="items">{shown.map(item => <ItemView key={`${item.kind}:${describe(item).id}`} item={item} name={props.displayName?.(item)}>{props.actions?.(item)}</ItemView>)}</ul>}
-      {needle && searchable && items.length > 0 && shown.length === 0 && ui.EmptyState({
-        title: 'No matching entries',
-        description: cursor !== null ? 'Load more entries to check the rest of the catalog.' : undefined,
-        action: { label: 'Clear filter', run: () => setQuery('') },
-      })}
-      {failed && <p role="alert">{props.kind === 'indexes' ? 'AIRK could not read the index list.' : 'AIRK could not read this catalog page.'}</p>}
-      {visibleState.phase === 'done' && ui.TechnicalDetails({ filename: 'airk-catalog-page.json', value: { pages: exportPages, last: visibleState } })}
-      {items.length > 0 && exportPages.length > 0 && <WorkbenchExportControls kind="catalog" pages={exportPages} filter={query} />}
+  const settled = visibleState.phase === 'done' && !failed && problem === null;
+  const more = props.all === true && settled && cursor !== null && capturedPages.length < MAX_PAGES;
+  useEffect(() => {
+    if (more) void load(cursor);
+  }, [more, cursor]);
+  return { items, cursor, header, problem, failed, state: visibleState, exportPages, load,
+    /** The last read succeeded, and no further page follows by itself. */
+    settled: settled && !more,
+    /** The read ended, and the list has no rows. */
+    empty: items.length === 0 && cursor === null && settled };
+}
+
+/** The same list, which keeps its last complete rows while it is read again. */
+export function useKeptPages(request: Omit<PagesRequest, 'all'>) {
+  const pages = useCatalogPages({ ...request, all: true });
+  const kept = useRef<{ items: Item[]; revision: number } | null>(null);
+  if (pages.settled && pages.header) kept.current = { items: pages.items, revision: pages.header.revision };
+  return { ...pages, rows: kept.current?.items ?? null, revision: kept.current?.revision ?? null };
+}
+
+/** Every index, its folder and its state. An index's name opens its page. */
+export function IndexList(props: Pick<PagesRequest, 'reload' | 'onRevision' | 'onItems'> & {
+  statuses: IndexStatuses; openIndex(id: string): void; onRetry(): void; onAddFolder(): void; onSetupGuide?(): void;
+  /** Whether the list is in view, and not its empty state or its failure. */
+  onListed(listed: boolean): void;
+}): JSX.Element {
+  const { items, cursor, problem, failed, empty, state, exportPages, load } = useCatalogPages({ kind: 'indexes', ...props });
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? items.filter(item => describe(item).name.toLowerCase().includes(needle)) : items;
+  const broken = problem !== null || failed;
+  const listed = !empty && !(broken && items.length === 0);
+  useEffect(() => props.onListed(listed), [listed]);
+  if (broken && items.length === 0) return <LoadFailure what="indexes" state={state} problem={problem} retry={props.onRetry} />;
+  if (empty) return <section class="airk-empty-state">
+    <h3>Add your first folder</h3>
+    <p>AIRK indexes the folder so you can search it. Your original files stay in place.</p>
+    <div class="actions">
+      <button type="button" onClick={props.onAddFolder}>{TERMS.addFolder}</button>
+      {props.onSetupGuide ? <button type="button" class="link" onClick={props.onSetupGuide}>Open the setup guide</button>
+        : <a href={currentSession()?.kind === 'browser' ? browserPath({ space: 'service', area: 'manage', view: 'help' }) : '#help?guide=workbench-manage-indexes'}>Open the setup guide</a>}
     </div>
-  );
+  </section>;
+  return <Panel title="Indexes">
+    {items.length === 0 ? <p role="status">Loading indexes…</p> : <>
+      <div class="actions filter-row">
+        <label>Filter <input type="search" value={query} onInput={event => setQuery(event.currentTarget.value)} /></label>
+        <span class="muted">{needle ? shown.length + ' of ' : ''}{items.length} {cursor !== null ? 'loaded' : items.length === 1 ? 'index' : 'indexes'}</span>
+        {cursor !== null && <button type="button" class="secondary" disabled={state.phase === 'pending'} onClick={() => void load(cursor)}>Load more</button>}
+      </div>
+      {broken && <p class="error" role="alert">{problem ?? 'AIRK could not read more of the index list.'}</p>}
+      {shown.length > 0 ? ui.CompactTable({ label: 'Indexes', rows: shown, key: item => describe(item).id, columns: [
+        { label: 'Index', cell: item => <button type="button" class="link" onClick={() => props.openIndex(describe(item).id)}>{describe(item).name}</button> },
+        { label: 'Source folder', cell: sourceFolder },
+        { label: 'Status', cell: item => <IndexState id={describe(item).id} statuses={props.statuses} retired={describe(item).retired}
+          repair={() => props.openIndex(describe(item).id)} /> },
+        { label: 'Indexed files', cell: item => indexedFiles(describe(item).id, props.statuses) },
+      ] }) : ui.EmptyState({ title: 'No index has a name like that',
+        description: cursor !== null ? 'Load more indexes to check the rest.' : undefined, action: { label: 'Clear filter', run: () => setQuery('') } })}
+    </>}
+    {exportPages.length > 0 && <MoreDetails filename="airk-index-list.json" value={{ pages: exportPages }}>
+      <WorkbenchExportControls kind="catalog" pages={exportPages} filter={query} />
+    </MoreDetails>}
+  </Panel>;
 }

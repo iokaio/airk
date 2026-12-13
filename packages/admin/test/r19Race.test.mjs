@@ -367,7 +367,7 @@ test('boundary reload binding cannot adopt another namespace within the same ses
   assert.deepEqual(requests.view(reloaded).items, []);
 });
 
-test('boundary first namespace observation preserves the actual index and set detail component keys', async () => {
+test('boundary first namespace observation preserves the actual index and projects page keys', async () => {
   const source = capture?.files?.['indexLibrary.tsx'] ?? await readFile(resolve(sourceDir, 'indexLibrary.tsx'), 'utf8');
   const file = ts.createSourceFile('indexLibrary.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const keyExpression = name => {
@@ -381,11 +381,12 @@ test('boundary first namespace observation preserves the actual index and set de
     };
     visit(file);
     assert.ok(expression, `${name} must retain an explicit selection/session key`);
-    return new Function('sessionScope', 'namespace', 'openIndex', 'openSet', `return (${expression});`);
+    return new Function('generation', 'namespace', 'openIndex', `return (${expression});`);
   };
-  for (const name of ['IndexDetail', 'SetDetail']) {
-    const key = keyExpression(name), sessionScope = { current: { generation: 3 } };
-    assert.equal(key(sessionScope, null, 'index-A', 'set-A'), key(sessionScope, 'ns-A', 'index-A', 'set-A'),
+  for (const name of ['IndexDetail', 'ProjectsPage']) {
+    const key = keyExpression(name);
+    assert.notEqual(key(3, 'ns-A', 'index-A'), key(4, 'ns-A', 'index-A'), `${name} must start again in another session`);
+    assert.equal(key(3, null, 'index-A'), key(3, 'ns-A', 'index-A'),
       `${name} must not discard an accepted review/receipt while the initial namespace becomes known`);
   }
 });

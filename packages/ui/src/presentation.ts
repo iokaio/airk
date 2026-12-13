@@ -8,6 +8,8 @@ export type TechnicalDetailsOptions<N = never> = {
   value: unknown;
   filename: string;
   description?: string;
+  /** Names the data when the page already has its own Details. */
+  label?: string;
   allowDownload?: boolean;
   extraActions?: N;
   copy?(text: string): Promise<void>;
@@ -63,7 +65,7 @@ export function presentationComponents<N>(h: View<N>) {
       }
     }
     return h('details', { class: 'airk-technical-details', key: options.filename },
-      h('summary', null, 'Technical details'),
+      h('summary', null, options.label ?? 'Technical details'),
       options.description ? h('p', null, options.description) : null,
       h('div', { class: 'airk-technical-actions' },
         h('button', { type: 'button', onClick: copy }, 'Copy JSON'),
@@ -92,7 +94,10 @@ export function presentationComponents<N>(h: View<N>) {
         h('div', { key: fact.label }, h('dt', null, fact.label), h('dd', null, String(fact.value))))) : null,
       view.nextStep ? h('p', null, view.nextStep) : null);
     return h('section', { class: 'airk-outcome airk-outcome-' + view.phase, key: view.phase }, contents,
-      actionNode(view.action), technical ? TechnicalDetails(technical) : null);
+      view.more?.length ? h('div', { class: 'actions' }, actionNode(view.action),
+        ...view.more.map(action => 'href' in action ? actionNode(action)
+          : h('button', { type: 'button', class: 'secondary', key: action.label, onClick: action.run }, action.label)))
+        : actionNode(view.action), technical ? TechnicalDetails(technical) : null);
   }
 
   function CompactTable<Row>(options: CompactTableOptions<Row, N>): N {

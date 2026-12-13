@@ -4,7 +4,7 @@ import { projectId } from './operations';
 import { recordId } from '../../ui/src/workbench/disposition';
 
 export const MANAGE_VIEWS = [
-  'overview', 'index-library', 'activity', 'agents', 'agent-settings',
+  'overview', 'projects', 'index-library', 'activity', 'agents', 'agent-settings',
   'storage', 'recovery', 'service', 'logs', 'usage', 'search', 'help', 'records', 'scoring',
 ] as const;
 export type ManageView = typeof MANAGE_VIEWS[number];
@@ -16,7 +16,9 @@ export type BrowserRoute =
 export const LOCAL_SCORING_ANCHOR = '#local-scoring';
 export const WORKBENCH_REVIEW_ANCHOR = '#review/changes';
 export const WORKSPACE_SWITCHING_ANCHOR = '#agents?view=workspaces';
-export const PICKER = '/admin/spaces/service/manage/index-library';
+/** Where the user chooses a project. */
+export const PROJECTS = '/admin/spaces/service/manage/projects';
+export const INDEX_LIBRARY = '/admin/spaces/service/manage/index-library';
 export { projectId };
 export { recordId };
 
@@ -25,7 +27,7 @@ export function parseBrowserPath(path: string): BrowserRoute | undefined {
   if (!match) return undefined;
   const [, space, area, view, record] = match;
   if (area === 'manage' && !record && MANAGE_VIEWS.some(entry => entry === view)) {
-    if (space !== 'service' && (view === 'records' || view === 'scoring')) return undefined;
+    if (space !== 'service' && (view === 'projects' || view === 'records' || view === 'scoring')) return undefined;
     return { space, area, view: view as ManageView };
   }
   if (!projectId(space) || area !== 'workbench') return undefined;

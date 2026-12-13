@@ -7,7 +7,7 @@ import { createNameResolver } from '../../ui/src/nameResolver';
 import { presentationComponents } from '../../ui/src/presentation';
 import { Complete, IndexSelect, ProblemLine, useIndexes, type LogTarget } from './activity';
 import { call, callProject } from './api';
-import { PICKER } from './browserRoutes';
+import { PROJECTS } from './browserRoutes';
 import { body, isDigest, OPS } from './operations';
 import { Panel, resultOf, useCall } from './render';
 import { currentSession } from './session';
@@ -110,7 +110,7 @@ export function Logs({ target, project, onTargetChange }: { target?: LogTarget; 
     </div>
     {project && member && !selected && ui.LoadingState({ message: 'Checking the selected folder…' })}
     {selected && !selected.binding && <p role="alert">AIRK could not identify this folder. Reload the project and choose it again.</p>}
-    {browserOwner && filter?.project && <p><a href={PICKER}>Open a project space</a> to check logs for {names.nameOf(filter.project)}.</p>}
+    {browserOwner && filter?.project && <p><a href={PROJECTS}>Open a project</a> to check logs for {names.nameOf(filter.project)}.</p>}
     {filter?.job && <p>{filter.label || 'Selected job'}{' '}
       <button type="button" class="secondary" onClick={() => selectFilter({ project: filter.project })}>Clear job filter</button>
     </p>}

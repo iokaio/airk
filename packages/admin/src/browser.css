@@ -221,6 +221,7 @@
   padding-block: 2px;
 }
 .admin-console .admin-action {
+  font: inherit;
   min-height: var(--airk-control-height);
   padding: 2px 7px;
 }
@@ -336,4 +337,26 @@
 .admin-session-actions button {
   min-height: var(--airk-control-height);
   padding: 2px 7px;
+}
+
+/* A control that cannot be used yet keeps its place, beside its reason. */
+.admin-console button:disabled:is(:not([class]), [class=""], .secondary, .danger) {
+  opacity: .7;
+  border: 1px dashed var(--wk-edge);
+  background: transparent;
+  color: var(--wk-muted);
+}
+.admin-console > main .page-head h1 {
+  margin: 0;
+}
+.wk-title-bar .airk-appearance {
+  gap: 10px;
+}
+.wk-title-bar .sign-out {
+  min-height: var(--airk-control-height);
+  padding: 2px 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--wk-title-bar-ink);
+  font: 500 var(--airk-body-size)/18px var(--wk-font);
 }

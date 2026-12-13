@@ -32,12 +32,16 @@ import { PageVisible } from './pageVisibility';
 import { BrowserProjects } from './BrowserProjects';
 import { BrowserRecordSettings } from './recordSettings';
 import { WorkspaceDefaults } from './workspaceDefaults';
-import { browserPath, parseBrowserPath, PICKER, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
+import { browserPath, parseBrowserPath, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
+import { PageHead, PageTabs, standalone } from './pageParts';
+import { listProjects, rememberedProject } from './projectSpace';
+import { ProjectsPage } from './projectsPage';
 
 const ui = presentationComponents<JSX.Element>(h);
 
 const PAGES = [
   ['overview', 'Overview'],
+  ['projects', 'Projects'],
   ['index-library', 'Indexes and sources'],
   ['activity', 'Jobs and logs'],
   ['agents', 'Agents'],
@@ -54,10 +58,13 @@ const PAGES = [
 const serviceTabRoutes: Record<ServiceTab, 'service' | 'storage' | 'recovery'> = {
   runtime: 'service', storage: 'storage', verification: 'recovery',
 };
-const servicePages = {
-  'workspace-switching': pageName('workspace-switching'), records: pageName('records'), scoring: pageName('scoring'),
-} as const;
-export type PageId = (typeof PAGES)[number][0] | keyof typeof servicePages;
+/** The tabs of the Settings page, each with its own address. */
+const SETTINGS = [
+  ['workspace-switching', pageName('folder-defaults')], ['records', pageName('records')], ['scoring', pageName('scoring')],
+] as const;
+type SettingsPage = (typeof SETTINGS)[number][0];
+export type PageId = (typeof PAGES)[number][0] | SettingsPage;
+const settingsPage = (page: PageId): SettingsPage | undefined => SETTINGS.find(([id]) => id === page)?.[0];
 
 /**
  * A page route from the fragment, `#<page>[?<query>]`, for example
@@ -70,8 +77,8 @@ export type Route = { page: PageId; params: URLSearchParams; seq: number; logLab
 const destinationOf = (page: string) => browserDestination(page === 'agent-settings' ? 'agents' : page);
 type NavigationEntry = { id: DestinationId | Destination; label: string; icon: string };
 type NavigationGroup = { title: string; entries: readonly NavigationEntry[] };
-const BROWSER_GROUPS: readonly NavigationGroup[] = (['Manage', 'Investigate', 'Open'] as const satisfies readonly DestinationGroup[])
-  .map(title => ({ title, entries: DESTINATIONS.filter(entry => entry.group === title) }));
+const BROWSER_GROUPS: readonly NavigationGroup[] = (['Manage', 'Open'] as const satisfies readonly DestinationGroup[])
+  .map(title => ({ title, entries: DESTINATIONS.filter(entry => 'group' in entry && entry.group === title) }));
 /** The Management pages outside the browser keep the evidence tools in the menu. */
 const NATIVE_GROUPS: readonly NavigationGroup[] = ([
   { title: 'Manage', ids: ['overview', 'indexes', 'activity', 'service', 'agents'] },
@@ -79,7 +86,7 @@ const NATIVE_GROUPS: readonly NavigationGroup[] = ([
   { title: 'Help', ids: ['help'] },
 ] as const satisfies readonly { title: string; ids: readonly Destination[] }[]).map(({ title, ids }) => ({ title, entries: ids.map(id => {
   const entry = MAIN_DESTINATIONS.find(item => item.id === id)!;
-  const label = DESTINATIONS.find(item => item.id === id && item.group === 'Manage')?.label ?? entry.title;
+  const label = DESTINATIONS.find(item => item.id === id && 'group' in item && item.group === 'Manage')?.label ?? entry.title;
   return { id: entry.id, label, icon: DESTINATION_ICONS[entry.id] };
 }) }));
 
@@ -264,9 +271,11 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
   const pageDestination = destinationOf(page);
   const workspacePage = pageDestination === 'service' || pageDestination === 'activity' ? pageDestination : page;
   const guidedTool = route.params.get('tool');
-  const currentDestination = page === 'search' && guidedTool ? evidenceDestination(guidedTool) : pageDestination ?? page;
-  const pageTitle = page === 'help' ? null
-    : page === 'workspace-switching' || page === 'records' || page === 'scoring' ? servicePages[page]
+  const setting = settingsPage(page);
+  const currentDestination = setting ? 'settings' : page === 'search' && guidedTool ? evidenceDestination(guidedTool) : pageDestination ?? page;
+  // These pages print their own name, with their actions beside it.
+  const ownHead = page === 'index-library' ? standalone() : browser && (page === 'projects' || setting !== undefined);
+  const pageTitle = page === 'help' ? null : setting ? pageName('settings')
     : page === 'search' ? (browser ? isBrowserReviewRoute(guidedTool) ? 'Review' : 'Search and evidence' : null)
     : PAGES.find(([id]) => id === workspacePage)?.[1];
   const retained = useRef({ generation: sessionOwner.current.generation, routes: new Map<PageId, Route>() });
@@ -324,12 +333,32 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
       window.history.pushState(null, '', path);
     }
   };
-  const navigateCatalogItem = (selection?: { index?: string; set?: string }): void => {
-    const params = new URLSearchParams(selection?.index ? { index: selection.index } : selection?.set ? { set: selection.set } : {});
+  const navigateCatalogItem = (selection?: { index?: string }): void => {
+    const params = new URLSearchParams(selection?.index ? { index: selection.index } : {});
     setRoute(current => ({ page: 'index-library', params, seq: current.seq + 1 }));
     const path = destination('index-library', `#index-library${params.size ? '?' + params : ''}`);
     if ((browser ? window.location.pathname : window.location.hash) !== path) window.history.pushState(null, '', path);
   };
+  const navigateProjects = (project?: string): void => {
+    setRoute(current => ({ page: 'projects', params: new URLSearchParams(project ? { project } : {}), seq: current.seq + 1 }));
+    const path = destination('projects', '#projects');
+    if (window.location.pathname !== path) window.history.pushState(null, '', path);
+  };
+  /** The project opened last, else the only one, else the page that lists them. */
+  const latest = useRef(route);
+  latest.current = route;
+  const openWorkbench = async (): Promise<void> => {
+    const asked = latest.current;
+    const current = (): boolean => latest.current === asked && currentSession() === session;
+    const projects = await listProjects(() => { if (!current()) throw Error('Another page was opened.'); }).catch(() => []);
+    if (!current()) return;
+    const target = projects.find(({ id }) => id === rememberedProject()) ?? (projects.length === 1 ? projects[0] : undefined);
+    if (target) window.location.assign(workbench.href(target.id));
+    else navigateProjects();
+  };
+  const workbench = { href: (space: string) => browserPath({ space, area: 'workbench', view: 'search' }) };
+  const [settingsRead, readSettings] = useState(0);
+  const [projectChanges, setProjectChanges] = useState(0);
   const navigateHelp = (params: URLSearchParams, replace: boolean): void => {
     setRoute(current => ({ page: 'help', params, seq: current.seq + 1 }));
     const path = destination('help', `#help${params.size ? `?${params}` : ''}`);
@@ -384,13 +413,15 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
   };
 
   const openDestination = (id: NavigationEntry['id']): void => {
+    if (id === 'workbench') { void openWorkbench(); return; }
     const name = MAIN_DESTINATIONS.find(entry => entry.id === id)?.title;
     const tool = EVIDENCE_TOOLS.find(group => group.title === name)?.entries[0][0];
     if (tool) navigateSearch(true, tool);
     else setPage(DESTINATIONS.find(entry => entry.id === id)!.browser);
   };
 
-  const titleBar = appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), page === 'help' ? 'AIRK Help' : 'AIRK Management');
+  const titleBar = appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), page === 'help' ? 'AIRK Help' : 'AIRK Management', undefined,
+    browser && session !== null ? <button type="button" class="sign-out" onClick={() => endWith({ kind: 'logged_out' })}>Sign out</button> : null);
 
   return (
     <>{titleBar}<div class={'layout admin-console wk-theme' + (browser ? ' browser-management' : '')}>
@@ -409,7 +440,6 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
             <svg class="destination-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"
               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icon} /></svg><span class="nav-label">{label}</span>
           </button>)}
-          {browser && group.title === 'Open' && session !== null && <a href={PICKER}>Project spaces</a>}
         </section>)}
       </nav>
       <main ref={content} tabIndex={-1} aria-label={session === null ? 'Management session' : 'Admin workspace'}>
@@ -426,8 +456,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
             {lifecycle && <BrowserLifecycleStatus observation={lifecycle} />}
           </>
           : <div key={sessionOwner.current.generation}>
-        {pageTitle && page !== 'help' ? <p class="admin-breadcrumb">Management <span aria-hidden="true">/</span> <strong>{pageTitle}</strong></p> : null}
-        {pageTitle ? <h1>{pageTitle}</h1> : null}
+        {pageTitle && !ownHead ? <><p class="admin-breadcrumb">Management <span aria-hidden="true">/</span> <strong>{pageTitle}</strong></p><h1>{pageTitle}</h1></> : null}
         {page !== 'help' && <>
           {lifecycle && <BrowserLifecycleStatus observation={lifecycle} showService={page !== 'service'} />}
           <PreparedActions recoveryInPage={page === 'service' && lifecycle?.unknown
@@ -437,15 +466,23 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
           <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
         {view('overview', <Overview onIndexes={() => setPage('index-library')} onActivity={() => setPage('activity')}
           onService={() => setPage('service')} />)}
-        {view('index-library', <>
-          {browser && page === 'index-library' ? <BrowserProjects /> : null}
-          <IndexLibrary params={pageRoute('index-library').params} seq={pageRoute('index-library').seq}
-            onActivity={job => job ? navigateJobs('jobs', { job }) : setPage('activity')} onOpenItem={navigateCatalogItem} />
-        </>)}
+        {browser && view('projects', <ProjectsPage wanted={pageRoute('projects').params.get('project')} seq={pageRoute('projects').seq}
+          preferred={rememberedProject()} workbench={workbench} onOpenIndex={index => navigateCatalogItem({ index })}
+          onChanged={() => setProjectChanges(value => value + 1)} onAddFolder={() => {
+            setRoute(current => ({ page: 'index-library', params: new URLSearchParams({ view: 'add' }), seq: current.seq + 1 }));
+            window.history.pushState(null, '', destination('index-library', '#index-library'));
+          }} />)}
+        {view('index-library', <IndexLibrary params={pageRoute('index-library').params} seq={pageRoute('index-library').seq}
+          workbench={browser ? workbench : undefined} onProjects={browser ? navigateProjects : undefined} changes={projectChanges} preferred={browser ? rememberedProject() : null}
+          onActivity={job => job ? navigateJobs('jobs', { job }) : setPage('activity')} onOpenItem={navigateCatalogItem} />)}
         {view('activity', <JobsAndLogs tab={jobsTab} initialJob={jobsTab === 'jobs' ? logId('job') : undefined} target={{ job: logId('job'), project: logId('project'), label: jobRoute.logLabel }}
           onTab={navigateJobs} usage={<Usage />} />)}
         {view('agents', <Agents showInventory={browser} />)}
-        {browser && view('workspace-switching', <WorkspaceDefaults />)}
+        {browser && setting && <>
+          <PageHead title={pageName('settings')}><button type="button" class="secondary" onClick={() => readSettings(value => value + 1)}>Refresh</button></PageHead>
+          <PageTabs label="Settings views" tabs={SETTINGS} current={setting} choose={id => setPage(id)} />
+        </>}
+        {browser && view('workspace-switching', <WorkspaceDefaults reload={settingsRead} />)}
         {view('agent-settings', <><AdminAgentProfiles /><AgentSettings readOnly={browser} /></>)}
         {view('service', <ServiceWorkspace tab={serviceTab} onTab={tab => setPage(serviceTabRoutes[tab])}
           openingHealth={props.openingHealth?.owner === session ? props.openingHealth.observation : undefined}
@@ -458,8 +495,8 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
               lastSeenRunningAt: previous?.session === session ? previous.lastSeenRunningAt ?? props.serviceObservedAt : props.serviceObservedAt,
             })) : undefined}
         />)}
-        {browser && page === 'records' && <><BrowserRecordSettings /><BrowserProjects purpose="records" /></>}
-        {browser && page === 'scoring' && <><BrowserScoringStatus allowDownload={false} /><BrowserProjects purpose="scoring" /></>}
+        {browser && page === 'records' && <div key={settingsRead}><BrowserRecordSettings /><BrowserProjects purpose="records" /></div>}
+        {browser && page === 'scoring' && <div key={settingsRead}><BrowserScoringStatus allowDownload={false} /><BrowserProjects purpose="scoring" /></div>}
         {view('search', browser ? <BrowserProjects purpose={isBrowserReviewRoute(pageRoute('search').params.get('tool')) ? 'review' : 'search'} />
           : <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}
         {view('help', <>

@@ -37,7 +37,7 @@ test('U108 wording: about twice, three times, N times; at least for a lower boun
   );
   assert.equal(
     concurrencyNote({ indexes: 5, concurrency: 4, atLeast: true, subject: 'set' }),
-    'This index set will hold at least 5 indexes; this machine searches 4 at a time, so searching it takes at least twice as long.',
+    'This project will hold at least 5 indexes; this machine searches 4 at a time, so searching it takes at least twice as long.',
   );
 });
 

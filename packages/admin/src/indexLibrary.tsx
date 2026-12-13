@@ -11,23 +11,48 @@
 import { type Item, type CatalogHeader } from './catalogRequests';
 import { type JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { TERMS } from '../../ui/src/terms';
 import { observeBrowserIndexStatus, type CallResult } from './api';
 import { currentSession } from './session';
 import { isCatalogId } from './operations';
 import { PageVisible } from './pageVisibility';
-import { useQueryConcurrency } from './concurrencyNote';
-import { Panel } from './render';
-import { text } from './catalogChange';
-import { useIndexStatuses, CatalogList } from './catalogList';
+import { indexName, text } from './catalogChange';
+import { IndexList, useCatalogPages, useIndexStatuses } from './catalogList';
 import { SetupIndex } from './addFolder';
-import { CreateSet, SetDetail } from './projectCatalog';
-import { IndexStatusTarget, IndexDetail } from './indexPage';
+import { IndexDetail, NoIndex, type IndexStatusTarget } from './indexPage';
+import { BackLink, LoadFailure, PageHead } from './pageParts';
+import { ProjectsPage, type WorkbenchEntry } from './projectsPage';
+
+const LIBRARY = 'Indexes and sources';
+const asksToAdd = (params: URLSearchParams) => params.has('root') || params.get('view') === 'add';
+
+/** `airk open --show-index <name>` gives a name. The page works with IDs. */
+function NamedIndex({ name, onFound, onBack }: { name: string; onFound(id: string): void; onBack(): void }): JSX.Element {
+  const [reload, setReload] = useState(0);
+  const indexes = useCatalogPages({ kind: 'indexes', all: true, reload, onRevision: () => undefined });
+  const matches = indexes.items.filter(item => item.kind === 'index' && indexName(item.value) === name);
+  const found = matches.find(item => item.value.tombstone !== true) ?? matches[0];
+  useEffect(() => { if (found) onFound(text(found.value.id)); }, [found]);
+  if (indexes.failed || indexes.problem !== null) return <><BackLink to={LIBRARY} onClick={onBack} />
+    <LoadFailure what="indexes" state={indexes.state} problem={indexes.problem} retry={() => setReload(value => value + 1)} /></>;
+  return indexes.settled && !found ? <NoIndex name={name} onBack={onBack} />
+    : <><BackLink to={LIBRARY} onClick={onBack} /><PageHead title={name} /><p role="status">Looking for this index…</p></>;
+}
 
 // ---------------------------------------------------------------------------
-// The page.
+// The page. One of its views is open at a time; each of the others keeps what
+// the user typed and the requests that are still running.
 
 export function IndexLibrary(props: { params: URLSearchParams; seq: number; onActivity: (job?: string) => void;
-  onOpenItem?(selection?: { index?: string; set?: string }): void; onUseScope?(id: string): void; onSetupGuide?(): void;
+  onOpenItem?(selection?: { index?: string }): void; onSetupGuide?(): void;
+  /** How this host opens a Workbench. A host without one offers no such button. */
+  workbench?: WorkbenchEntry;
+  /** A host with its own Projects page opens it there. The others show projects here. */
+  onProjects?(id?: string): void;
+  /** The project opened last in this browser. */
+  preferred?: string | null;
+  /** Counts catalog changes made on the host's Projects page. */
+  changes?: number;
   readIndexStatus?(id: string): Promise<CallResult> }): JSX.Element {
   const session = currentSession();
   const sessionScope = useRef({ session, generation: 0 });
@@ -35,21 +60,25 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
   const [observation, setObservation] = useState<{ session: unknown; revision: number; namespace: string | null } | null>(null);
   const accepted = observation?.session === session ? observation : null;
   const revision = accepted?.revision ?? null, namespace = accepted?.namespace ?? null;
-  const [reload, setReload] = useState(0);
+  const [ownReload, setReload] = useState(0);
+  const reload = ownReload + (props.changes ?? 0);
   const [indexRows, setIndexRows] = useState<{ session: unknown; reload: number; header: CatalogHeader; items: Item[]; complete: boolean } | null>(null);
   const currentRows = indexRows?.session === session && indexRows.reload === reload && indexRows.header.namespace === namespace ? indexRows : null;
   const indexItems = currentRows?.items ?? [];
   const [openIndex, setOpenIndex] = useState<string | null>(null);
   const [detailTarget, setDetailTarget] = useState<{ session: unknown; reload: number; target: IndexStatusTarget } | null>(null);
   useLayoutEffect(() => setDetailTarget(null), [openIndex, session, reload]);
-  const [progressIndex, setProgressIndex] = useState<string | null>(null);
-  const [openSet, setOpenSet] = useState<string | null>(null);
-  const [view, setView] = useState<'indexes' | 'create' | 'sets'>(() => props.params.has('root') ? 'create' : props.params.has('set') ? 'sets' : 'indexes');
-  const concurrency = useQueryConcurrency();
+  const [wanted, setWanted] = useState<string | null>(null);
+  const [project, setProject] = useState<{ id?: string; seq: number }>({ seq: 0 });
+  const [view, setView] = useState<'list' | 'add' | 'projects'>(() => asksToAdd(props.params) ? 'add' : 'list');
+  // A finished form starts empty the next time, without the folder a link filled in.
+  const [form, setForm] = useState({ key: 0, used: -1 });
+  const finished = useRef(false);
+  const [hasList, setHasList] = useState(true);
   const pageVisible = useContext(PageVisible);
   // Only a current catalog page or detail may supply a status target.
   const statusIds = useMemo(() => {
-    if (!pageVisible || view !== 'indexes') return [];
+    if (!pageVisible || view !== 'list') return [];
     const detail = detailTarget?.session === session && detailTarget.reload === reload &&
       detailTarget.target.id === openIndex && detailTarget.target.namespace === namespace ? detailTarget.target : null;
     const listed = new Set(indexItems
@@ -67,21 +96,34 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
 
   useEffect(() => {
     const index = props.params.get('index');
-    const set = props.params.get('set');
-    if (index !== null && isCatalogId('idx_', index)) setOpenIndex(index);
+    const known = index !== null && isCatalogId('idx_', index);
+    setWanted(known ? null : index);
+    if (known) setOpenIndex(index);
     else if (props.onOpenItem) setOpenIndex(null);
-    if (set !== null && isCatalogId('prj_', set)) setOpenSet(set);
-    else if (props.onOpenItem) setOpenSet(null);
-    if (props.params.has('root')) setView('create');
-    else if (set !== null) setView('sets');
-    else if (index !== null) setView('indexes');
+    if (asksToAdd(props.params)) {
+      if (finished.current) {
+        finished.current = false;
+        setForm(({ key }) => ({ key: key + 1, used: -1 }));
+      }
+      setView('add');
+    }
+    else if (index !== null) setView('list');
   }, [props.seq]);
 
-  const openItem = (kind: 'index' | 'set', id: string | null) => {
-    setProgressIndex(null);
-    if (kind === 'index') setOpenIndex(id);
-    else setOpenSet(id);
-    props.onOpenItem?.(id === null ? undefined : { [kind]: id });
+  const openItem = (id: string | null) => {
+    if (finished.current) {
+      finished.current = false;
+      setForm(({ key }) => ({ key: key + 1, used: props.seq }));
+    }
+    setWanted(null);
+    setOpenIndex(id);
+    setView('list');
+    props.onOpenItem?.(id === null ? undefined : { index: id });
+  };
+  const back = () => openItem(null);
+  const openProject = (id?: string) => {
+    if (props.onProjects) props.onProjects(id);
+    else { setProject(previous => ({ id, seq: previous.seq + 1 })); setView('projects'); }
   };
   const refresh = (): void => setReload((n) => n + 1);
   // The revision of the latest catalog read; drafts and previews are reviewed against it.
@@ -94,92 +136,34 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
     });
   };
 
-  return (
-    <>
-      <div class="actions" aria-label="Index library views">
-        {([['indexes', 'Indexes'], ['create', 'Add a folder'], ['sets', 'Index sets']] as const).map(([id, label]) =>
-          <button type="button" class={view === id ? 'wk-primary' : 'secondary'} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
-      </div>
-      <div hidden={view !== 'indexes'}>
-      <Panel title="Indexes">
-        <CatalogList
-          kind="indexes"
-          reload={reload}
-          onRevision={onRevision}
-          onItems={(items, complete, header) => {
-            if (header !== undefined) setIndexRows({ session, reload, header, items, complete });
-          }}
-          empty="Add your first folder"
-          statuses={statuses}
-          openIndex={id => openItem('index', id)}
-          onEmptyAction={() => setView('create')}
-          onSetupGuide={props.onSetupGuide}
-        />
-      </Panel>
-      {openIndex !== null ? (
-        <>
-          <div class="row">
-            <button type="button" class="small secondary" onClick={() => openItem('index', null)}>
-              Close index details
-            </button>
-          </div>
-          <IndexDetail key={`${sessionScope.current.generation}:${openIndex}`} id={openIndex} namespace={namespace}
-            startAtProgress={openIndex === progressIndex} onUseScope={props.onUseScope} onActivity={props.onActivity} reload={reload} onRevision={onRevision} onChanged={refresh}
-            onStatusTarget={(target, observedReload) => setDetailTarget({ session, reload: observedReload, target })}
-            statuses={statuses} />
-        </>
-      ) : null}
-      </div>
-      <div hidden={view !== 'create'}>
-      <Panel title="Add a folder">
-        <SetupIndex
-          revision={revision}
-          root={props.params.get('root')}
-          seq={props.seq}
-          onRefresh={refresh}
-          onActivity={props.onActivity}
-          onIndex={id => { openItem('index', id); setProgressIndex(id); setView('indexes'); refresh(); }}
-        />
-      </Panel>
-      </div>
-      <div hidden={view !== 'sets'}>
-      <Panel title="Index sets">
-        <CatalogList
-          kind="projects"
-          reload={reload}
-          onRevision={onRevision}
-          empty="No index sets yet."
-          actions={(item) => (
-            <button type="button" class="small" onClick={() => openItem('set', text(item.value.id))}>
-              Open
-            </button>
-          )}
-        />
-        <h3>Create an index set</h3>
-        <CreateSet revision={revision} onApplied={refresh} />
-      </Panel>
-      {openSet !== null ? (
-        <>
-          <div class="row">
-            <button type="button" class="small secondary" onClick={() => openItem('set', null)}>
-              Close index set details
-            </button>
-          </div>
-          <SetDetail
-            key={`${sessionScope.current.generation}:${openSet}`}
-            id={openSet}
-            namespace={namespace}
-            reload={reload}
-            revision={revision}
-            indexes={indexItems}
-            concurrency={concurrency}
-            onRevision={onRevision}
-            onChanged={refresh}
-            onOpenIndex={id => { setOpenIndex(id); setView('indexes'); }}
-          />
-        </>
-      ) : null}
-      </div>
-    </>
-  );
+  const listed = view === 'list' && openIndex === null && wanted === null;
+  const generation = sessionScope.current.generation;
+  return <>
+    <div hidden={!listed}>
+      <PageHead title={LIBRARY} hostNamed>
+        <button type="button" class="secondary" onClick={refresh}>Refresh</button>
+        {!props.onProjects && <button type="button" class="secondary" onClick={() => openProject()}>{TERMS.projects}</button>}
+        {hasList && <button type="button" onClick={() => setView('add')}>{TERMS.addFolder}</button>}
+      </PageHead>
+      <IndexList reload={reload} onRevision={onRevision} statuses={statuses} openIndex={openItem} onRetry={refresh}
+        onAddFolder={() => setView('add')} onSetupGuide={props.onSetupGuide} onListed={setHasList} onItems={(items, complete, header) => {
+          if (header !== undefined) setIndexRows({ session, reload, header, items, complete });
+        }} />
+    </div>
+    {view === 'list' && wanted !== null && <NamedIndex key={generation + wanted} name={wanted} onFound={openItem} onBack={back} />}
+    {openIndex !== null && <div hidden={view !== 'list'}>
+      <IndexDetail key={`${generation}:${openIndex}`} id={openIndex} namespace={namespace} reload={reload} onRevision={onRevision} onChanged={refresh}
+        onBack={back} onOpenProject={openProject} workbench={props.workbench} preferred={props.preferred} onActivity={props.onActivity} statuses={statuses}
+        onStatusTarget={(target, observedReload) => setDetailTarget({ session, reload: observedReload, target })} />
+    </div>}
+    <div hidden={view !== 'add'}>
+      <BackLink to={LIBRARY} onClick={back} />
+      <PageHead title={TERMS.addFolder} />
+      <SetupIndex key={form.key} revision={revision} root={form.used === props.seq ? null : props.params.get('root')} seq={props.seq} workbench={props.workbench} readIndexStatus={props.readIndexStatus}
+        onAdded={() => { finished.current = true; refresh(); }} onOpenIndex={openItem} onBack={back} />
+    </div>
+    {view === 'projects' && <><BackLink to={LIBRARY} onClick={back} />
+      <ProjectsPage key={generation} wanted={project.id} seq={project.seq} preferred={props.preferred} workbench={props.workbench}
+        onOpenIndex={openItem} onAddFolder={() => setView('add')} onChanged={refresh} readIndexStatus={props.readIndexStatus} /></>}
+  </>;
 }

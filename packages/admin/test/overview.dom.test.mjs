@@ -312,8 +312,8 @@ test('Overview keeps observed states and full public replies in the real Browser
           const rows = 'document.querySelector(\'.admin-usage table[aria-label="Configured matching rules"] tbody\')';
           await browser.observed(rows + '?.rows.length === 2');
           assert.deepEqual(await browser.evaluate('[...(' + rows + ').rows].map(row => [...row.cells].map(cell => cell.innerText))'), [
-            ['File ending: .generated', 'Exclude from semantic indexing'],
-            ['Path: reference.md', 'Include in semantic indexing'],
+            ['File ending: .generated', 'Exclude from meaning-based search'],
+            ['Path: reference.md', 'Include in meaning-based search'],
           ]);
           assert.equal(await browser.evaluate(index + '.value'), binding);
           assert.equal(await browser.evaluate(view + '.innerText.includes(' + JSON.stringify(binding) + ')'), false);

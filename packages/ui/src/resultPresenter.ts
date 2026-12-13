@@ -9,6 +9,7 @@ export type OutcomeSummary = {
   facts?: readonly OutcomeFact[];
   nextStep?: string;
   action?: OutcomeAction;
+  more?: readonly OutcomeAction[];
 };
 export type OutcomeView = OutcomeSummary & { phase: 'empty' | 'loading' | 'submitted' | 'accepted' | 'success' | 'error' };
 export type OutcomeInput<T> =
@@ -24,6 +25,8 @@ export type OutcomeDescription<T> = {
   accepted?(value: T): OutcomeSummary;
   errorTitle?(diagnostic: NativeDiagnostic): string | undefined;
   recover?(diagnostic: NativeDiagnostic, checkOriginalRequest: boolean): OutcomeAction | undefined;
+  /** Further ways on from a failure, shown after the main one. */
+  more?: readonly OutcomeAction[];
 };
 
 export function presentResult<T>(input: OutcomeInput<T>, description: OutcomeDescription<T>): OutcomeView {
@@ -52,6 +55,7 @@ export function presentResult<T>(input: OutcomeInput<T>, description: OutcomeDes
         status: error.message,
         nextStep: !wait ? error.nextStep : error.nextStep.startsWith('Wait ') ? wait : wait + ' ' + error.nextStep,
         action: description.recover?.(input.diagnostic, error.checkOriginalRequest === true),
+        ...(description.more ? { more: description.more } : {}),
       };
     }
   }
