@@ -277,23 +277,58 @@ pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
         }
         return matches!(id, "claude" | "codex").then(|| fixture.executable.clone());
     }
-    inventory::windows_executable(id, |folder, relative| {
-        use airk_process::user_folders::KnownFolder;
-        let folder = match folder {
-            inventory::ClientFolder::Profile => KnownFolder::Profile,
-            inventory::ClientFolder::Local => KnownFolder::LocalAppData,
-            inventory::ClientFolder::Roaming => KnownFolder::RoamingAppData,
+    let adapter = id.to_owned();
+    airk_process::user_folders::bounded_user_lookup(std::time::Duration::from_secs(2), move || {
+        use airk_process::user_folders::{self, KnownFolder};
+
+        let fallback = |folder, relative: &str| {
+            let folder = match folder {
+                inventory::ClientFolder::Profile => KnownFolder::Profile,
+                inventory::ClientFolder::Local => KnownFolder::LocalAppData,
+                inventory::ClientFolder::Roaming => KnownFolder::RoamingAppData,
+            };
+            client_folders::executable(folder, relative)
         };
-        client_folders::executable(folder, relative)
+        #[cfg(all(debug_assertions, feature = "test-support"))]
+        if client_folders::fixture_active() {
+            return inventory::windows_executable(&adapter, fallback);
+        }
+
+        let folders = inventory::search_folders(user_folders::windows_search_folders().folders);
+        inventory::windows_executable_with_path(&adapter, &folders, fallback, |folder, name| {
+            inventory::resolve_windows_candidate(
+                &adapter,
+                folder,
+                name,
+                user_folders::local_discovery_path,
+            )
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            })
+        })
     })
+    .flatten()
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
-    if !inventory::ADAPTERS.contains(&id) && id != "gemini" {
+    if !airk_core::workbench_owner::agent_catalog::definition(id)
+        .is_some_and(|agent| !agent.executable_candidates.is_empty())
+    {
         return None;
     }
-    airk_process::user_folders::path_executable(id)
+    let adapter = id.to_owned();
+    airk_process::user_folders::bounded_user_lookup(std::time::Duration::from_secs(2), move || {
+        use airk_process::user_folders;
+        let home = user_folders::home().ok();
+        let prefix = home.as_deref().and_then(user_folders::npm_prefix);
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let defaults = inventory::unix_search_folders(home.as_deref(), prefix);
+        let folders = inventory::search_folders(std::env::split_paths(&path).chain(defaults));
+        user_folders::path_executable_in(&adapter, &folders)
+    })
+    .flatten()
 }
 
 pub(super) fn configured_route(adapter: &str) -> Option<(&'static str, &'static str)> {

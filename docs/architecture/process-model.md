@@ -295,3 +295,13 @@ setting is not a cap on all threads in the service process. Resident Arbiter
 scoring reuses one protected maximum-peak memory charge; a different model being
 warmed concurrently requires its own charge. Native fit and resource observations
 must establish availability before either task executes.
+
+### Explicit installed-agent inventory
+
+On Linux and macOS, an admitted local Admin inventory click can run a single
+temporary login shell after a passive miss. Concurrent clicks share the probe.
+The airk-process command owner drains the shell's private process group.
+Startup commands that daemonize into a separate session, such as ssh-agent,
+can survive the group cleanup. Startup files can check AIRK_RESOLVING_PATH=1
+to skip them. Service startup and timers never probe the shell.
+[Agent discovery contract](../../crates/airk-core/src/workbench_owner/CONTRACT.md)

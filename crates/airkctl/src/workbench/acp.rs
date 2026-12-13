@@ -773,8 +773,7 @@ pub(super) fn children_available(id: &str) -> bool {
 
 pub(super) fn picker_clients(probe: Option<Probe>) -> Vec<WorkbenchClientCapability> {
     thread::scope(|scope| {
-        let probes: Vec<_> = airk_core::workbench_owner::inventory::ADAPTERS
-            .into_iter()
+        let probes: Vec<_> = airk_core::workbench_owner::agent_catalog::workbench_adapters()
             .map(|id| {
                 (
                     id,
@@ -838,9 +837,10 @@ fn picker_client(
     let available =
         executable.is_some() && status != Some(auth::Status::SignedOut) && !modes.is_empty();
     let status_label = match status {
-        Some(auth::Status::SignedOut) => {
-            Some(format!("Not signed in. Run `{}`.", auth::login_command(id)))
-        }
+        Some(auth::Status::SignedOut) => Some(auth::login_command(id).map_or_else(
+            || "Not signed in. Complete sign-in in the agent CLI.".to_owned(),
+            |command| format!("Not signed in. Run `{command}`."),
+        )),
         Some(auth::Status::SignedIn(route)) => Some(match reason {
             Some(reason) => format!("{route}. {reason}"),
             None => route.into(),
@@ -1169,13 +1169,19 @@ mod tests {
     #[test]
     fn workbench_picker_preserves_signed_out_and_unsupported_states() {
         let executable = Some("C:/fixture/client.exe".to_owned());
-        for id in ["claude", "copilot", "grok", "agy", "codex"] {
+        for (id, command) in [
+            ("claude", "claude auth login"),
+            ("copilot", "copilot login"),
+            ("grok", "grok login"),
+            ("agy", "agy acp --login"),
+            ("codex", "codex login"),
+        ] {
             let entry = picker_client(id, executable.clone(), Some(auth::Status::SignedOut));
             assert!(!entry.available);
             assert!(entry.edit_modes.is_empty());
             assert_eq!(
                 entry.status_label.unwrap(),
-                format!("Not signed in. Run `{}`.", auth::login_command(id))
+                format!("Not signed in. Run `{command}`.")
             );
         }
         let entry = picker_client(

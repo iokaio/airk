@@ -38,7 +38,19 @@ pub const MAX_FIELD_BYTES: usize = 4_096;
 
 /// The clients with an adapter. `Copilot` is GitHub Copilot's CLI and its VS Code agent, which share
 /// one hook runtime and one user hook configuration (decision A4, amended for Phase 6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum HookClient {
     ClaudeCode,

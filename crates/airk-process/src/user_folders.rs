@@ -40,6 +40,233 @@ pub fn known_folder(folder: KnownFolder) -> Result<PathBuf> {
     raw_known_folder(folder)
 }
 
+#[cfg(windows)]
+pub fn saved_user_path() -> Option<OsString> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::{ffi::c_void, os::windows::ffi::OsStringExt, ptr};
+    use windows_sys::Win32::{
+        Security::{TOKEN_DUPLICATE, TOKEN_QUERY},
+        System::{
+            Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
+            Threading::{GetCurrentProcess, OpenProcessToken},
+        },
+    };
+
+    let mut raw_token = ptr::null_mut();
+    // SAFETY: writable handle storage and the current process pseudo-handle.
+    if unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_QUERY | TOKEN_DUPLICATE,
+            &mut raw_token,
+        )
+    } == 0
+    {
+        return None;
+    }
+    // SAFETY: OpenProcessToken transferred one handle on success.
+    let token = unsafe { OwnedHandle::from_raw_handle(raw_token) };
+
+    struct Environment(*mut c_void);
+    impl Drop for Environment {
+        fn drop(&mut self) {
+            // SAFETY: CreateEnvironmentBlock allocated this block and it is still owned here.
+            unsafe { DestroyEnvironmentBlock(self.0) };
+        }
+    }
+
+    let mut block = ptr::null_mut();
+    // SAFETY: output storage and the same-user token live through the call. FALSE
+    // requests the saved user and system environment without inherited overrides.
+    if unsafe { CreateEnvironmentBlock(&mut block, token.as_raw_handle(), 0) } == 0 {
+        return None;
+    }
+    let block = Environment(block);
+    if block.0.is_null() {
+        return None;
+    }
+
+    let mut cursor = block.0.cast::<u16>();
+    // SAFETY: the API supplies a double-NUL-terminated UTF-16 block. The
+    // iterator stops at the first empty entry and does not retain any other key.
+    unsafe {
+        while *cursor != 0 {
+            let start = cursor;
+            while *cursor != 0 {
+                cursor = cursor.add(1);
+            }
+            let entry = std::slice::from_raw_parts(start, cursor.offset_from(start) as usize);
+            if entry.len() >= 5
+                && entry[..5].iter().zip(b"PATH=").all(|(&unit, &byte)| {
+                    unit == u16::from(byte) || unit == u16::from(byte.to_ascii_lowercase())
+                })
+            {
+                return Some(OsString::from_wide(&entry[5..]));
+            }
+            cursor = cursor.add(1);
+        }
+    }
+    None
+}
+
+/// Trust only local disk paths for a Windows discovery probe.
+#[cfg(windows)]
+pub fn local_discovery_path(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+
+    if !path.is_absolute() {
+        return false;
+    }
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return false;
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        return false;
+    };
+    if components.any(|part| part == Component::ParentDir) {
+        return false;
+    }
+    let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    // SAFETY: an absolute root with one trailing slash and a null terminator.
+    matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 3 | 6)
+}
+
+/// Read a configured npm prefix without invoking npm or copying its credentials.
+pub fn npm_prefix(home: &Path) -> Option<PathBuf> {
+    use std::io::Read;
+
+    fn absolute(value: OsString) -> Option<PathBuf> {
+        checked(PathBuf::from(value)).ok()
+    }
+
+    std::env::var_os("NPM_CONFIG_PREFIX")
+        .or_else(|| std::env::var_os("npm_config_prefix"))
+        .and_then(absolute)
+        .or_else(|| {
+            const LIMIT: u64 = 64 * 1024;
+            let metadata = home.join(".npmrc");
+            let file = std::fs::File::open(metadata).ok()?;
+            if !file.metadata().ok()?.is_file() {
+                return None;
+            }
+            let mut bytes = Vec::new();
+            file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+            if bytes.len() as u64 > LIMIT {
+                return None;
+            }
+            let text = std::str::from_utf8(&bytes).ok()?;
+            let value = text.lines().rev().find_map(|line| {
+                let (key, value) = line.split_once('=')?;
+                (key.trim() == "prefix").then(|| value.trim().trim_matches(['"', '\'']))
+            })?;
+            if let Some(relative) = value
+                .strip_prefix("~/")
+                .or_else(|| value.strip_prefix("${HOME}/"))
+                .or_else(|| value.strip_prefix("${USERPROFILE}\\"))
+            {
+                return checked(home.join(relative)).ok();
+            }
+            absolute(value.into())
+        })
+}
+
+/// Keep an unresponsive filesystem lookup from occupying a request thread.
+/// A stuck worker retains its slot until it settles, so retries are bounded.
+pub fn bounded_user_lookup<T: Send + 'static>(
+    timeout: std::time::Duration,
+    lookup: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+
+    const MAX_ACTIVE: usize = 8;
+    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+    struct Slot;
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            ACTIVE.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    ACTIVE
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            (count < MAX_ACTIVE).then_some(count + 1)
+        })
+        .ok()?;
+    let slot = Slot;
+    let (send, receive) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("airk-user-discovery".into())
+        .spawn(move || {
+            let _slot = slot;
+            let _ = send.send(lookup());
+        })
+        .ok()?;
+    receive.recv_timeout(timeout).ok()
+}
+
+#[cfg(windows)]
+pub struct WindowsSearchFolders {
+    pub folders: Vec<PathBuf>,
+    pub saved_path_read: bool,
+}
+
+#[cfg(windows)]
+fn discovery_path(
+    saved: Option<OsString>,
+    fallback: impl FnOnce() -> Option<OsString>,
+) -> (OsString, bool) {
+    match saved {
+        Some(saved) => (saved, true),
+        None => (fallback().unwrap_or_default(), false),
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_discovery_tests {
+    use super::*;
+
+    #[test]
+    fn saved_windows_path_uses_the_account_block_before_the_service_environment() {
+        let saved = OsString::from(r"C:\fixture\account-bin");
+        let (path, saved_read) =
+            discovery_path(Some(saved), || panic!("service PATH was consulted"));
+        assert_eq!(path, r"C:\fixture\account-bin");
+        assert!(saved_read);
+
+        let (path, saved_read) = discovery_path(None, || Some(r"C:\fixture\service-bin".into()));
+        assert_eq!(path, r"C:\fixture\service-bin");
+        assert!(!saved_read);
+    }
+}
+
+#[cfg(windows)]
+pub fn windows_search_folders() -> WindowsSearchFolders {
+    let (path, saved_path_read) = discovery_path(saved_user_path(), || std::env::var_os("PATH"));
+    let prefix = home().ok().and_then(|home| npm_prefix(&home));
+    let local = known_folder(KnownFolder::LocalAppData).ok();
+    let roaming = known_folder(KnownFolder::RoamingAppData).ok();
+    let folders = std::env::split_paths(&path)
+        .chain(prefix)
+        .chain(roaming.map(|parent| parent.join("npm")))
+        .chain(local.map(|parent| parent.join("Microsoft/WinGet/Links")))
+        .chain(
+            program_files()
+                .ok()
+                .map(|parent| parent.join("WinGet/Links")),
+        )
+        .take(256)
+        .collect();
+    WindowsSearchFolders {
+        folders,
+        saved_path_read,
+    }
+}
+
 /// Resolve a fixed executable candidate which may be an installer-managed link.
 #[cfg(windows)]
 pub fn resolve_executable(candidate: &Path) -> Option<PathBuf> {
@@ -50,9 +277,21 @@ pub fn resolve_executable(candidate: &Path) -> Option<PathBuf> {
 /// Look for a fixed program name on the absolute directories in the process PATH.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn path_executable(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    path_executable_in(name, std::env::split_paths(&path))
+}
+
+/// Look for an executable in an already selected Unix search path.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn path_executable_in(
+    name: &str,
+    folders: impl IntoIterator<Item = impl AsRef<Path>>,
+) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
-    std::env::split_paths(&std::env::var_os("PATH")?)
+    folders
+        .into_iter()
+        .map(|folder| folder.as_ref().to_path_buf())
         .filter(|directory| directory.is_absolute())
         .find_map(|directory| {
             let program = directory.join(name).canonicalize().ok()?;
@@ -146,7 +385,44 @@ pub fn home() -> Result<PathBuf> {
 
 #[cfg(unix)]
 pub fn home() -> Result<PathBuf> {
+    unix_account(|_, password| checked(PathBuf::from(passwd_value(password.pw_dir)?)))
+}
+
+#[cfg(unix)]
+pub(crate) struct LoginAccount {
+    pub uid: libc::uid_t,
+    pub home: PathBuf,
+    pub name: OsString,
+    pub shell: PathBuf,
+}
+
+#[cfg(unix)]
+pub(crate) fn login_account() -> Result<LoginAccount> {
+    unix_account(|uid, password| {
+        Ok(LoginAccount {
+            uid,
+            home: checked(PathBuf::from(passwd_value(password.pw_dir)?))?,
+            name: passwd_value(password.pw_name)?,
+            shell: checked(PathBuf::from(passwd_value(password.pw_shell)?))?,
+        })
+    })
+}
+
+#[cfg(unix)]
+fn passwd_value(pointer: *const libc::c_char) -> Result<OsString> {
     use std::{ffi::CStr, os::unix::ffi::OsStringExt};
+    ensure!(!pointer.is_null(), "native account field is unavailable");
+    // SAFETY: callers pass a field of a successful getpwuid_r while its buffer is live.
+    let bytes = unsafe { CStr::from_ptr(pointer) }.to_bytes();
+    ensure!(
+        bytes.len() <= 4096,
+        "native account field exceeds allowance"
+    );
+    Ok(OsString::from_vec(bytes.to_vec()))
+}
+
+#[cfg(unix)]
+fn unix_account<T>(read: impl FnOnce(libc::uid_t, &libc::passwd) -> Result<T>) -> Result<T> {
     // SAFETY: scalar identity and limit queries take no writable pointers.
     let uid = unsafe { libc::geteuid() };
     let suggested = unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) };
@@ -181,13 +457,7 @@ pub fn home() -> Result<PathBuf> {
                 && !password.pw_dir.is_null(),
             "native user home is unavailable"
         );
-        // SAFETY: successful getpwuid_r stores a terminated string in our live scratch buffer.
-        let bytes = unsafe { CStr::from_ptr(password.pw_dir) }.to_bytes();
-        ensure!(
-            bytes.len() <= 4096,
-            "native user home exceeds path allowance"
-        );
-        return checked(PathBuf::from(OsString::from_vec(bytes.to_vec())));
+        return read(uid, &password);
     }
 }
 

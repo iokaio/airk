@@ -71,3 +71,13 @@ double-fork and keep membership. Drain cannot cover a descendant that
 changes group or session or uses an external launcher. macOS has no
 unprivileged orphan adoption or supported fork-tracking event.
 [Apple process event definitions](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/event.h)
+
+## Explicit Admin login PATH observation
+
+On Linux and macOS, an explicit admitted inventory call may start the user's
+trusted login shell through the bounded command owner. The shell receives
+closed input and has no controlling terminal. Its budget is five seconds.
+The owner drains the private process group on success, failure and timeout.
+A startup daemon that calls setsid can leave the group. Startup files can
+check AIRK_RESOLVING_PATH=1 to avoid side effects.
+[Agent discovery contract](../../../airk-core/src/workbench_owner/CONTRACT.md)

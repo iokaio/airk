@@ -25,24 +25,12 @@ pub(super) enum Status {
     Unavailable,
 }
 
-pub(super) fn login_command(id: &str) -> &'static str {
-    match id {
-        "claude" => "claude auth login",
-        "codex" => "codex login",
-        "copilot" => "copilot login",
-        "grok" => "grok login",
-        "agy" => "agy acp --login",
-        _ => unreachable!("unknown picker adapter"),
-    }
+pub(super) fn login_command(id: &str) -> Option<&'static str> {
+    airk_core::workbench_owner::agent_catalog::definition(id)?.sign_in_command
 }
 
 fn status_arguments(id: &str) -> Option<&'static [&'static str]> {
-    match id {
-        "claude" => Some(&["--safe-mode", "auth", "status", "--json"]),
-        "codex" => Some(&["login", "status"]),
-        // The other vendors offer interactive login or session discovery.
-        _ => None,
-    }
+    airk_core::workbench_owner::agent_catalog::definition(id)?.sign_in_check_args
 }
 
 fn profile() -> Option<std::path::PathBuf> {

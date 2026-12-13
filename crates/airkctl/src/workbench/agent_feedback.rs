@@ -54,12 +54,14 @@ impl Diagnostic {
             Reason::Permission => format!(
                 "{terminal} Read the permission request and decide in the CLI. For a new Workbench turn, review the selected edit mode and working folder."
             ),
-            Reason::SignIn => {
-                let command = super::auth::login_command(adapter);
-                format!(
+            Reason::SignIn => super::auth::login_command(adapter).map_or_else(
+                || format!(
+                    "{terminal} Follow the agent's sign-in instructions, then return to Workbench."
+                ),
+                |command| format!(
                     "Run {command:?} in a terminal and complete the agent's sign-in, then return to Workbench."
-                )
-            }
+                ),
+            ),
             Reason::UsageLimit => {
                 let command = match adapter {
                     "codex" => "codex, then /status",

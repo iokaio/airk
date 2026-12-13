@@ -597,3 +597,12 @@ with `with_trust_inspect`, `TrustInspect` and `Served::TrustInspect`) and
 (`HttpOnly; SameSite=Strict; Path=/`, no `__Host-`, no `Secure`); see
 `admin_contract/CONTRACT.md`. The Admin shell's trust card and the CA steps of
 the agent snippets are gone and the sealed bundle is rebuilt.
+
+## Installed agent inventory
+
+Only an explicit admitted workbench.client_inventory call initiates discovery.
+The searched field is for the local Admin response. Leave it out of rendered,
+copied or downloaded diagnostics and all logs. Program discovery has no
+connection or sign-in side effects. The native catalog describes launch,
+MCP configuration and hook capabilities and their distinct availability.
+[Agent catalog and discovery](../../../airk-core/src/workbench_owner/CONTRACT.md)

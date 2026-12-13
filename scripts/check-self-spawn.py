@@ -106,6 +106,8 @@ STARTS = {
     ("crates/airkctl/src/feedback/gh.rs", "invocation"):
         "external: a foreground feedback client checks gh sign-in and submits exact "
         "reviewed issue bytes to the pinned tracker through the bounded runner",
+    ("crates/airk-process/src/bounded_command.rs", "run_login_path"):
+        "external: the user's trusted POSIX login shell for an explicit Admin agent inventory request",
     ("crates/airk-process/src/bounded_command.rs", "execute_native_observation"):
         "primitive: bounded native command with a caller-built invocation",
     ("crates/airk-process/src/bounded_command.rs", "execute_native_program"):
