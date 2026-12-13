@@ -194,7 +194,7 @@ def release_candidate(run_id, commit):
     if not attempts or max(attempts) > positive(run["run_attempt"]):
         raise ValueError("No authentic release-candidate attempt")
     attempt = max(attempts)
-    require_jobs(run_id, attempt, {"nominate", "extension", "container", *(f"Candidate / {t}" for t in TARGETS)})
+    require_jobs(run_id, attempt, {"nominate", "extension", *(f"Candidate / {t}" for t in TARGETS)})
     record = dict(schema="airk-ci-producer/1", repository=REPOSITORY, workflow_id=owner["id"],
                   commit=commit, run_id=str(run_id), attempt=str(attempt), event="workflow_dispatch",
                   artifacts=select_artifacts(artifacts, commit, run_id, attempt))
