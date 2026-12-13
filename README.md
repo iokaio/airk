@@ -6,9 +6,9 @@
 
 AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your code and documents on your own machine. You, your coding agents and the AIRK Workbench use it to find definitions, uses, passages and document facts. Each result keeps its source location and indexed revision. Indexing, search and scoring run locally with bundled models, so AIRK needs no cloud service or API key.
 
-**Current source version: 1.9.0.** See the release notes for publication status and installed qualification. [1.9.0 release notes](docs/releases/release-1.9.0.md) · [Release notes index](docs/releases/README.md)
+**Current source version: 1.9.0.** See the release notes for installed qualification. [1.9.0 release notes](docs/releases/release-1.9.0.md) · [Release notes index](docs/releases/README.md)
 
-AIRK 1.8.7 was published on 2 November 2026. [1.8.7 publication record](docs/releases/release-1.8.7.md#publication-2026-11-02)
+AIRK 1.9.0 was published on 13 December 2026. [1.9.0 publication record](docs/releases/release-1.9.0.md#publication-2026-12-13)
 
 ## What AIRK includes
 
