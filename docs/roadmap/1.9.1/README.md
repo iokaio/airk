@@ -10,3 +10,4 @@ Small defects found after the AIRK 1.9.0 release, collected for a 1.9.1 patch. E
 | [search-notices-collapse-fix.md](search-notices-collapse-fix.md) | Workbench search shows every partial-outline, truncation and coverage notice in full above the results; collapse them into one expandable section and remove the duplicate "passages scored" line |
 | [inspect-passage-fix.md](inspect-passage-fix.md) | Inspect passage seems to do nothing: the source panel is drawn below all results and errors at the top of the page, with no scroll, focus or busy state |
 | [evidence-desk-actions-fix.md](evidence-desk-actions-fix.md) | Evidence desk results are display-only cards with no way to inspect, open, add to context or check them |
+| [add-to-context-fix.md](add-to-context-fix.md) | Add to context silently fails: the source re-read is refused (most likely a scope mismatch) and the error is shown off-screen, where it also marks the search as failed |
