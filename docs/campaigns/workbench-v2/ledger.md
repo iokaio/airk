@@ -15192,3 +15192,14 @@ Screens still need the owner's approval before visible changes are built.
 - **Still open.** Progress and failure text beside the button belong to SCR-06, so `OWNER-01` stays Open.
 
 **For the owner.** The real-process test needs a debug `airk` built with test support, so no suite runs it. The pair recommends adding it to Windows local qualification. No qualification or CI change has been made.
+
+## 13 December 2026 — SCR-01 choices and WP-08 rulings
+
+**SCR-01 (decision 114).** The owner saw the second drawing set and chose a separate Projects page and all five optional changes. Lane A is adding them. The drawings still need the companion's recheck, the coordinator's comparison and the owner's final approval.
+
+**WP-08 rulings (coordinator).** No code from this list has landed.
+- The agent catalog's row and owner are accepted. It is also generated as a static TypeScript constant, and admitted modes take the platform as a value.
+- The login-shell `PATH` on Linux and macOS stays in 1.9.1. The coordinator first ruled it out, then corrected that because the approved plan requires it. The pair sends a safety design before writing it.
+- Searched folders stay out of the Agents page export, and the page says so.
+- `airk agents hooks remove-all` tries every catalog client and exits nonzero when a removal is refused. The existing command keeps its behavior.
+- On Windows the saved user `PATH` is read with `CreateEnvironmentBlock`.
