@@ -16,7 +16,7 @@ Above the table: "3 installed agents found." Codex, GitHub Copilot and Gemini CL
 
 ## Causes
 
-There are three separate defects.
+There are four separate defects.
 
 ### 1. Windows looks only in fixed install folders
 
@@ -50,6 +50,27 @@ The same inventory feeds the Workbench agent picker ("shared by the Workbench pi
 
 In `packages/admin/src/agents.tsx`, `Connections` gets its Connection and Sign-in values only from the VS Code editor bridge (`editor.connections` and `editor.checks`). In a browser there is no editor, so `connectionOf` and `checkLabel` always return "Not checked", whatever the button does. In the browser the button only runs `workbench.client_inventory`, which lists installed programs and checks no connection or sign-in. The heading and the button label promise more than the browser page can deliver.
 
+### 4. Agent dropdowns list different agents
+
+The owner noticed that some agent dropdowns list three agents and others list all six. AIRK keeps at least four separate agent lists, each written out by hand:
+
+| Where | Agents listed | Source |
+| --- | --- | --- |
+| Agents → Agent settings → Agent profiles, Agent menu | Claude Code, Codex, GitHub Copilot, Grok, Google Antigravity, Gemini CLI (6) | `agents` in `packages/admin/src/AgentProfiles.tsx` |
+| Agents tab in VS Code, Client menu for Connect, Repair and Disconnect | Claude Code, Codex, GitHub Copilot (3) | hard-coded `<option>` elements in `Connections`, `packages/admin/src/agents.tsx` |
+| Installed-agent check and the Workbench agent picker | Claude Code, GitHub Copilot, Grok, Google Antigravity, Codex (5) | `ADAPTERS` in `crates/airk-core/src/workbench_owner/inventory.rs` |
+| `airk agents` configuration recognizer | Codex, Claude Code, VS Code / GitHub Copilot Chat, Gemini CLI, Google Antigravity, Cursor, Roo Code, JetBrains Junie (8; no Grok) | `Agent` in `crates/airkctl/src/agents/config.rs` |
+
+The Client menu has only three entries because `airk agents connect` can write only three configuration formats: Claude Code's `.mcp.json`, Codex's `.codex/config.toml` and VS Code's `.vscode/mcp.json`. That is a real limit, but the page never explains it. A user who sees Grok in one menu and not the next assumes AIRK lost it.
+
+The fix is one shared agent catalog that lists every agent once with what AIRK can do for it:
+- whether AIRK can find it installed;
+- whether it can launch it from Workbench;
+- whether it can connect it to AIRK;
+- whether it can manage its permissions and skills.
+
+Each menu then filters that catalog. Where a menu leaves an agent out, it says why, for example "Grok and Google Antigravity connect through their own settings. See Manual setup." The catalog belongs in the Rust contract and reaches TypeScript through the generated types, not as another handwritten list.
+
 ## Proposed fix
 
 1. **Search the user's `PATH` as well as the fixed folders on Windows.** Read `PATH` from the user's environment (registry `HKCU\Environment` plus the system value), not just the service process's own. Accept `.exe` files and the npm `.cmd` shims, and resolve a shim to the program it launches. Keep the fixed folders as a fallback.
@@ -61,12 +82,13 @@ In `packages/admin/src/agents.tsx`, `Connections` gets its Connection and Sign-i
    - (b) add a service read that checks each found agent's AIRK connection and sign-in status, so the browser shows the same results as VS Code.
 
    Option (b) is the larger change. It needs a contract decision because it adds an operation.
-6. **Check the Workbench picker** on the same machine after the fix: every agent found on the Agents page must be offered under Send.
+6. **Use one agent catalog for every menu** (cause 4). Each menu filters it by capability and explains any agent it leaves out.
+7. **Check the Workbench picker** on the same machine after the fix: every agent found on the Agents page must be offered under Send.
 
 ## Tests
 
 - Inventory unit tests with injected folders and `PATH` values: an npm shim under a custom prefix, a WinGet link, an agent present only on the user's `PATH`, and an agent absent everywhere. The expected results are written out in the test, not taken from `ADAPTERS`.
-- A test that the Agents tab and the Agent settings menu list the same agent IDs.
+- A test that every agent menu takes its entries from the shared catalog, and that each agent a menu leaves out has a stated reason. The expected lists for each menu are written out in the test.
 - An Admin test that the browser page never shows "Not checked" for a column it cannot check.
 - An installed check on a machine where Codex and Copilot were installed outside the fixed folders: all agents are listed, and the Workbench picker offers them.
 
