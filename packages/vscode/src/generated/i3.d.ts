@@ -22,6 +22,23 @@ export type AdminCode = "admin_host_refused" | "admin_origin_refused" | "admin_b
  */
 export type AdminEventStreamRequest = EventStreamRequest | WorkbenchEventStreamRequest;
 
+export type AgentCatalogRow = {
+    aliases: Array<string>;
+    connect_client?: ConnectClient | null;
+    detect_installed: boolean;
+    display_name: string;
+    executable_candidates: Array<string>;
+    hook_client?: HookClient | null;
+    id: AgentId;
+    launch_workbench: boolean;
+    manage_permissions: boolean;
+    manage_skills: boolean;
+    sign_in_check: boolean;
+    sign_in_command?: string | null;
+    workbench_modes: Array<EditMode>;
+    workbench_unavailable_reason?: string | null;
+};
+
 export type AgentCli = "claude" | "codex" | "copilot" | "grok" | "agy" | "gemini";
 
 export type AgentCodeOperation = "find_code" | "related_code";
@@ -60,6 +77,8 @@ export type AgentEvidence = {
     operation: AgentCodeOperation;
     schema: string;
 };
+
+export type AgentId = "claude" | "copilot" | "grok" | "agy" | "codex" | "gemini" | "cursor" | "roo" | "junie";
 
 export type AgentLocation = {
     indexed_range: LineRange;
@@ -329,6 +348,8 @@ export type Confirmation = "catalog_target" | "plan_id" | "storage_target";
  */
 export type Conformance = "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "P7" | "P8" | "P9";
 
+export type ConnectClient = "claude" | "codex" | "vscode";
+
 export type Disposition = "request_owner_approval" | "offer_patch" | "hold_sign_off" | "accept_wording";
 
 export type DispositionAction = {
@@ -472,6 +493,12 @@ export type HistoryEntry = {
 
 export type HistoryRole = "user" | "assistant";
 
+/**
+ * The clients with an adapter. `Copilot` is GitHub Copilot's CLI and its VS Code agent, which share
+ * one hook runtime and one user hook configuration (decision A4, amended for Phase 6).
+ */
+export type HookClient = "claude-code" | "codex" | "copilot";
+
 export type Idempotency = "read" | "request_key" | "operation_digest" | "natural";
 
 export type Incarnation = string;
@@ -491,6 +518,16 @@ export type IndexStatusRequest = {
  * Content-free observation for an admitted Project's index.
  */
 export type IndexWatchState = "watching" | "paused" | "not_watching" | "unavailable";
+
+export type InventorySearch = {
+    folders: Array<string>;
+    skipped: Array<InventorySkip>;
+};
+
+export type InventorySkip = {
+    folder?: string | null;
+    reason: SearchSkipReason;
+};
 
 export type KeyMode = "generate" | "review";
 
@@ -1005,6 +1042,8 @@ export type ScreenEvidenceOrigin = {
 
 export type ScreenOperation = "review_changes" | "covering_tests" | "related_code" | "session_map";
 
+export type SearchSkipReason = "invalid_folder" | "current_directory" | "non_local_folder" | "folder_limit" | "lookup_timed_out" | "saved_user_path_unavailable" | "shell_unsupported" | "shell_not_trusted" | "shell_terminal_present" | "shell_timed_out" | "shell_failed" | "shell_output_not_usable";
+
 export type SecretRule = "sensitive_path" | "private_key_marker" | "credential_key" | "credential_prefix";
 
 /**
@@ -1336,7 +1375,9 @@ export type WorkbenchClientInstallation = {
 };
 
 export type WorkbenchClientInventory = {
+    catalog?: Array<AgentCatalogRow> | null;
     clients: Array<WorkbenchClientInstallation>;
+    searched?: InventorySearch | null;
 };
 
 export type WorkbenchContextScoring = {

@@ -116,5 +116,6 @@ pub fn document() -> serde_json::Value {
         "roots": roots,
         "$defs": definitions,
         "workbench_routes": super::local::WORKBENCH_ROUTES,
+        "agent_catalog": airk_core::workbench_owner::agent_catalog::static_catalog(),
     })
 }

@@ -88,6 +88,95 @@
       ],
       "description": "The legacy shape and its stream contract stay separate."
     },
+    "AgentCatalogRow": {
+      "additionalProperties": false,
+      "properties": {
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "connect_client": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectClient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detect_installed": {
+          "type": "boolean"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "executable_candidates": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hook_client": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HookClient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "launch_workbench": {
+          "type": "boolean"
+        },
+        "manage_permissions": {
+          "type": "boolean"
+        },
+        "manage_skills": {
+          "type": "boolean"
+        },
+        "sign_in_check": {
+          "type": "boolean"
+        },
+        "sign_in_command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workbench_modes": {
+          "items": {
+            "$ref": "#/$defs/EditMode"
+          },
+          "type": "array"
+        },
+        "workbench_unavailable_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "display_name",
+        "aliases",
+        "executable_candidates",
+        "detect_installed",
+        "launch_workbench",
+        "manage_permissions",
+        "manage_skills",
+        "sign_in_check",
+        "workbench_modes"
+      ],
+      "type": "object"
+    },
     "AgentCli": {
       "enum": [
         "claude",
@@ -245,6 +334,20 @@
         "continuation"
       ],
       "type": "object"
+    },
+    "AgentId": {
+      "enum": [
+        "claude",
+        "copilot",
+        "grok",
+        "agy",
+        "codex",
+        "gemini",
+        "cursor",
+        "roo",
+        "junie"
+      ],
+      "type": "string"
     },
     "AgentLocation": {
       "additionalProperties": false,
@@ -1399,6 +1502,14 @@
       ],
       "type": "string"
     },
+    "ConnectClient": {
+      "enum": [
+        "claude",
+        "codex",
+        "vscode"
+      ],
+      "type": "string"
+    },
     "Disposition": {
       "enum": [
         "request_owner_approval",
@@ -1989,6 +2100,15 @@
       ],
       "type": "string"
     },
+    "HookClient": {
+      "description": "The clients with an adapter. `Copilot` is GitHub Copilot's CLI and its VS Code agent, which share\none hook runtime and one user hook configuration (decision A4, amended for Phase 6).",
+      "enum": [
+        "claude-code",
+        "codex",
+        "copilot"
+      ],
+      "type": "string"
+    },
     "Idempotency": {
       "enum": [
         "read",
@@ -2029,6 +2149,46 @@
         "unavailable"
       ],
       "type": "string"
+    },
+    "InventorySearch": {
+      "additionalProperties": false,
+      "properties": {
+        "folders": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "items": {
+            "$ref": "#/$defs/InventorySkip"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "folders",
+        "skipped"
+      ],
+      "type": "object"
+    },
+    "InventorySkip": {
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/SearchSkipReason"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
     },
     "KeyMode": {
       "oneOf": [
@@ -4017,6 +4177,23 @@
       ],
       "type": "string"
     },
+    "SearchSkipReason": {
+      "enum": [
+        "invalid_folder",
+        "current_directory",
+        "non_local_folder",
+        "folder_limit",
+        "lookup_timed_out",
+        "saved_user_path_unavailable",
+        "shell_unsupported",
+        "shell_not_trusted",
+        "shell_terminal_present",
+        "shell_timed_out",
+        "shell_failed",
+        "shell_output_not_usable"
+      ],
+      "type": "string"
+    },
     "SecretRule": {
       "enum": [
         "sensitive_path",
@@ -5043,11 +5220,30 @@
     "WorkbenchClientInventory": {
       "additionalProperties": false,
       "properties": {
+        "catalog": {
+          "items": {
+            "$ref": "#/$defs/AgentCatalogRow"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "clients": {
           "items": {
             "$ref": "#/$defs/WorkbenchClientInstallation"
           },
           "type": "array"
+        },
+        "searched": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InventorySearch"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -6490,6 +6686,525 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "agent_catalog": {
+    "linux": [
+      {
+        "aliases": [
+          "claude-code",
+          "claude_code"
+        ],
+        "connect_client": "claude",
+        "detect_installed": true,
+        "display_name": "Claude Code",
+        "executable_candidates": [
+          "claude"
+        ],
+        "hook_client": "claude-code",
+        "id": "claude",
+        "launch_workbench": true,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": true,
+        "sign_in_command": "claude auth login",
+        "workbench_modes": [
+          "full_access",
+          "automatic",
+          "ask_before_editing",
+          "read_only"
+        ]
+      },
+      {
+        "aliases": [
+          "vscode"
+        ],
+        "connect_client": "vscode",
+        "detect_installed": true,
+        "display_name": "GitHub Copilot",
+        "executable_candidates": [
+          "copilot"
+        ],
+        "hook_client": "copilot",
+        "id": "copilot",
+        "launch_workbench": true,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": false,
+        "sign_in_command": "copilot login",
+        "workbench_modes": [
+          "full_access",
+          "ask_before_editing",
+          "read_only"
+        ]
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": true,
+        "display_name": "Grok",
+        "executable_candidates": [
+          "grok"
+        ],
+        "hook_client": null,
+        "id": "grok",
+        "launch_workbench": false,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": false,
+        "sign_in_command": "grok login",
+        "workbench_modes": []
+      },
+      {
+        "aliases": [
+          "antigravity"
+        ],
+        "connect_client": null,
+        "detect_installed": true,
+        "display_name": "Google Antigravity",
+        "executable_candidates": [
+          "agy"
+        ],
+        "hook_client": null,
+        "id": "agy",
+        "launch_workbench": false,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": false,
+        "sign_in_command": "agy acp --login",
+        "workbench_modes": []
+      },
+      {
+        "aliases": [],
+        "connect_client": "codex",
+        "detect_installed": true,
+        "display_name": "Codex",
+        "executable_candidates": [
+          "codex"
+        ],
+        "hook_client": "codex",
+        "id": "codex",
+        "launch_workbench": true,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": true,
+        "sign_in_command": "codex login",
+        "workbench_modes": [
+          "full_access",
+          "automatic",
+          "ask_before_editing",
+          "read_only"
+        ]
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": true,
+        "display_name": "Gemini CLI",
+        "executable_candidates": [
+          "gemini"
+        ],
+        "hook_client": null,
+        "id": "gemini",
+        "launch_workbench": false,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": false,
+        "sign_in_command": null,
+        "workbench_modes": [],
+        "workbench_unavailable_reason": "Gemini CLI is awaiting Workbench qualification."
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": false,
+        "display_name": "Cursor",
+        "executable_candidates": [],
+        "hook_client": null,
+        "id": "cursor",
+        "launch_workbench": false,
+        "manage_permissions": false,
+        "manage_skills": false,
+        "sign_in_check": false,
+        "sign_in_command": null,
+        "workbench_modes": []
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": false,
+        "display_name": "Roo Code",
+        "executable_candidates": [],
+        "hook_client": null,
+        "id": "roo",
+        "launch_workbench": false,
+        "manage_permissions": false,
+        "manage_skills": false,
+        "sign_in_check": false,
+        "sign_in_command": null,
+        "workbench_modes": []
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": false,
+        "display_name": "JetBrains Junie",
+        "executable_candidates": [],
+        "hook_client": null,
+        "id": "junie",
+        "launch_workbench": false,
+        "manage_permissions": false,
+        "manage_skills": false,
+        "sign_in_check": false,
+        "sign_in_command": null,
+        "workbench_modes": []
+      }
+    ],
+    "macos": [
+      {
+        "aliases": [
+          "claude-code",
+          "claude_code"
+        ],
+        "connect_client": "claude",
+        "detect_installed": true,
+        "display_name": "Claude Code",
+        "executable_candidates": [
+          "claude"
+        ],
+        "hook_client": "claude-code",
+        "id": "claude",
+        "launch_workbench": true,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": true,
+        "sign_in_command": "claude auth login",
+        "workbench_modes": [
+          "full_access",
+          "automatic",
+          "ask_before_editing",
+          "read_only"
+        ]
+      },
+      {
+        "aliases": [
+          "vscode"
+        ],
+        "connect_client": "vscode",
+        "detect_installed": true,
+        "display_name": "GitHub Copilot",
+        "executable_candidates": [
+          "copilot"
+        ],
+        "hook_client": "copilot",
+        "id": "copilot",
+        "launch_workbench": true,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": false,
+        "sign_in_command": "copilot login",
+        "workbench_modes": [
+          "full_access",
+          "ask_before_editing",
+          "read_only"
+        ]
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": true,
+        "display_name": "Grok",
+        "executable_candidates": [
+          "grok"
+        ],
+        "hook_client": null,
+        "id": "grok",
+        "launch_workbench": false,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": false,
+        "sign_in_command": "grok login",
+        "workbench_modes": []
+      },
+      {
+        "aliases": [
+          "antigravity"
+        ],
+        "connect_client": null,
+        "detect_installed": true,
+        "display_name": "Google Antigravity",
+        "executable_candidates": [
+          "agy"
+        ],
+        "hook_client": null,
+        "id": "agy",
+        "launch_workbench": false,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": false,
+        "sign_in_command": "agy acp --login",
+        "workbench_modes": []
+      },
+      {
+        "aliases": [],
+        "connect_client": "codex",
+        "detect_installed": true,
+        "display_name": "Codex",
+        "executable_candidates": [
+          "codex"
+        ],
+        "hook_client": "codex",
+        "id": "codex",
+        "launch_workbench": true,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": true,
+        "sign_in_command": "codex login",
+        "workbench_modes": [
+          "full_access",
+          "automatic",
+          "ask_before_editing",
+          "read_only"
+        ]
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": true,
+        "display_name": "Gemini CLI",
+        "executable_candidates": [
+          "gemini"
+        ],
+        "hook_client": null,
+        "id": "gemini",
+        "launch_workbench": false,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": false,
+        "sign_in_command": null,
+        "workbench_modes": [],
+        "workbench_unavailable_reason": "Gemini CLI is awaiting Workbench qualification."
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": false,
+        "display_name": "Cursor",
+        "executable_candidates": [],
+        "hook_client": null,
+        "id": "cursor",
+        "launch_workbench": false,
+        "manage_permissions": false,
+        "manage_skills": false,
+        "sign_in_check": false,
+        "sign_in_command": null,
+        "workbench_modes": []
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": false,
+        "display_name": "Roo Code",
+        "executable_candidates": [],
+        "hook_client": null,
+        "id": "roo",
+        "launch_workbench": false,
+        "manage_permissions": false,
+        "manage_skills": false,
+        "sign_in_check": false,
+        "sign_in_command": null,
+        "workbench_modes": []
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": false,
+        "display_name": "JetBrains Junie",
+        "executable_candidates": [],
+        "hook_client": null,
+        "id": "junie",
+        "launch_workbench": false,
+        "manage_permissions": false,
+        "manage_skills": false,
+        "sign_in_check": false,
+        "sign_in_command": null,
+        "workbench_modes": []
+      }
+    ],
+    "windows": [
+      {
+        "aliases": [
+          "claude-code",
+          "claude_code"
+        ],
+        "connect_client": "claude",
+        "detect_installed": true,
+        "display_name": "Claude Code",
+        "executable_candidates": [
+          "claude"
+        ],
+        "hook_client": "claude-code",
+        "id": "claude",
+        "launch_workbench": true,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": true,
+        "sign_in_command": "claude auth login",
+        "workbench_modes": [
+          "full_access",
+          "automatic",
+          "ask_before_editing",
+          "read_only"
+        ]
+      },
+      {
+        "aliases": [
+          "vscode"
+        ],
+        "connect_client": "vscode",
+        "detect_installed": true,
+        "display_name": "GitHub Copilot",
+        "executable_candidates": [
+          "copilot"
+        ],
+        "hook_client": "copilot",
+        "id": "copilot",
+        "launch_workbench": true,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": false,
+        "sign_in_command": "copilot login",
+        "workbench_modes": [
+          "full_access",
+          "ask_before_editing",
+          "read_only"
+        ]
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": true,
+        "display_name": "Grok",
+        "executable_candidates": [
+          "grok"
+        ],
+        "hook_client": null,
+        "id": "grok",
+        "launch_workbench": true,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": false,
+        "sign_in_command": "grok login",
+        "workbench_modes": [
+          "full_access"
+        ]
+      },
+      {
+        "aliases": [
+          "antigravity"
+        ],
+        "connect_client": null,
+        "detect_installed": true,
+        "display_name": "Google Antigravity",
+        "executable_candidates": [
+          "agy"
+        ],
+        "hook_client": null,
+        "id": "agy",
+        "launch_workbench": true,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": false,
+        "sign_in_command": "agy acp --login",
+        "workbench_modes": [
+          "full_access"
+        ]
+      },
+      {
+        "aliases": [],
+        "connect_client": "codex",
+        "detect_installed": true,
+        "display_name": "Codex",
+        "executable_candidates": [
+          "codex"
+        ],
+        "hook_client": "codex",
+        "id": "codex",
+        "launch_workbench": true,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": true,
+        "sign_in_command": "codex login",
+        "workbench_modes": [
+          "full_access",
+          "automatic",
+          "ask_before_editing",
+          "read_only"
+        ]
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": true,
+        "display_name": "Gemini CLI",
+        "executable_candidates": [
+          "gemini"
+        ],
+        "hook_client": null,
+        "id": "gemini",
+        "launch_workbench": false,
+        "manage_permissions": true,
+        "manage_skills": true,
+        "sign_in_check": false,
+        "sign_in_command": null,
+        "workbench_modes": [],
+        "workbench_unavailable_reason": "Gemini CLI is awaiting Workbench qualification."
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": false,
+        "display_name": "Cursor",
+        "executable_candidates": [],
+        "hook_client": null,
+        "id": "cursor",
+        "launch_workbench": false,
+        "manage_permissions": false,
+        "manage_skills": false,
+        "sign_in_check": false,
+        "sign_in_command": null,
+        "workbench_modes": []
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": false,
+        "display_name": "Roo Code",
+        "executable_candidates": [],
+        "hook_client": null,
+        "id": "roo",
+        "launch_workbench": false,
+        "manage_permissions": false,
+        "manage_skills": false,
+        "sign_in_check": false,
+        "sign_in_command": null,
+        "workbench_modes": []
+      },
+      {
+        "aliases": [],
+        "connect_client": null,
+        "detect_installed": false,
+        "display_name": "JetBrains Junie",
+        "executable_candidates": [],
+        "hook_client": null,
+        "id": "junie",
+        "launch_workbench": false,
+        "manage_permissions": false,
+        "manage_skills": false,
+        "sign_in_check": false,
+        "sign_in_command": null,
+        "workbench_modes": []
+      }
+    ]
+  },
   "i3_contract": 1,
   "roots": [
     "Envelope",

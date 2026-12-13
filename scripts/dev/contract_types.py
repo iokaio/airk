@@ -218,6 +218,23 @@ def declaration_target(contract):
     return ROOT / f"packages/vscode/src/generated/{contract}.d.ts" if contract == "i3" else None
 
 
+def agent_catalog_source(schema, document):
+    catalog = document.get("agent_catalog")
+    if not isinstance(catalog, dict) or not catalog or not all(
+        isinstance(name, str) and isinstance(rows, list) and rows
+        for name, rows in catalog.items()
+    ):
+        raise Unsupported("I3 requires nonempty agent catalog rows by platform")
+    header = HEADER.format(schema=schema.relative_to(ROOT).as_posix(), title=document["title"])
+    return (
+        header
+        + 'import type { AgentCatalogRow } from "./i3";\n\n'
+        + "export const AGENT_CATALOG = "
+        + json.dumps(catalog, indent=4, ensure_ascii=False)
+        + " as const satisfies Record<string, readonly AgentCatalogRow[]>;\n"
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("contract", choices=sorted(CONTRACTS))
@@ -250,6 +267,19 @@ def main(argv=None):
             print(f"{routes_target.relative_to(ROOT).as_posix()} differs from its schema; run --write after review",
                   file=sys.stderr)
             return 1
+        if "WorkbenchClientInventory" in document.get("roots", []):
+            try:
+                static_source = agent_catalog_source(schema, document)
+            except Unsupported as error:
+                print(str(error), file=sys.stderr)
+                return 1
+            for path in (schema.with_name("i3.agent-catalog.ts"), alias.with_name("i3.agent-catalog.ts")):
+                if args.write:
+                    path.write_text(static_source, encoding="utf-8", newline="\n")
+                elif not path.exists() or path.read_text(encoding="utf-8") != static_source:
+                    print(f"{path.relative_to(ROOT).as_posix()} differs from its schema; run --write after review",
+                          file=sys.stderr)
+                    return 1
     if args.write:
         target.write_text(rendered, encoding="utf-8", newline="\n")
         if alias is not None:
