@@ -15179,3 +15179,5 @@ Screens still need the owner's approval before visible changes are built.
 **Owner decision.** "yes, go ahead with all four": the After designs are the target; work is organized by screen, with browser projects and browser Search first; the ten missing changes are added; new drawings replace the gallery. [Decision 113](decisions.md) and the [Screens section](../../roadmap/1.9.1/impl-plan.md#screens) record it.
 
 **Next.** Lane A draws SCR-01 and SCR-02 as finished screens for the owner. Lane B continues `OWNER-01` and the native agent catalog. Lane C continues C-110.
+
+**Screen approval delegated (owner, 13 December 2026).** "As long as the first few are being done as designed in the initial planning and I approve them, you can approve them all as that will confirm the plan is aligned with the goal." The coordinator reads "the first few" as SCR-01, SCR-02 and SCR-03, both the drawings and the built screens. Until the owner has approved those, the coordinator approves no screen. The [plan](../../roadmap/1.9.1/impl-plan.md#owner-screenshot-approvals) lists what still goes to the owner.
