@@ -15232,3 +15232,5 @@ Screens still need the owner's approval before visible changes are built.
 - **Watched in a real build (pair, Windows).** On a private service, a 192-file vector build read through the public `airk session` transport showed 32, 64, 96, 128 and 160 of 192 files, with publications 1 to 5. The counts were absent after the job ended and after a restart. This closes the proof C-110 landed without, on Windows only.
 - **Review.** The Copilot companion reviewed read-only and has no open finding. The coordinator read the full diff and the live record, rebased onto documentation-only changes, and reran the 27 selected kernel tests: all passed.
 - **Not run.** Linux, macOS, an installed service, and upgrade or rollback.
+
+**Recovery copy message (coordinator ruling, WP-08).** A successful edit of an existing agent settings file returns an optional `recovery` object with the copy's path and a message. It is added to the local command result only, and no generated schema changes. The plain text output shows it too. SCR-06 must show it on the Agents pages in the browser and VS Code.
