@@ -51,7 +51,7 @@ const start = `<div class="alert" role="alert"><p><strong>Search failed.</strong
 const addFailed = `<div class="alert" role="alert"><p><strong>Could not add this passage.</strong> The indexed text for this citation is unavailable. Search again to find the current one.</p><div class="row-actions">${button('Try again')}${button('Search again')}</div></div>${details()}`;
 const pickProject = `<span class="open-pick">${select('Project', 'Payments')}<ul>${groups.map(({ name }, at) => `<li aria-selected="${!at}">${name}</li>`).join('')}<li class="act">Choose folders for this window…</li></ul></span>`;
 const firstStep = (title, text, ...actions) => form({ text: '', off: true }).replace('Index this project to search', 'Search this project') + `<section class="wk-card empty"><h2>${title}</h2><p>${text}</p><div class="row-actions">${actions.join('')}</div></section>`;
-const waiting = reason => pane(recipient('Codex · Ready', true, 'No folder yet') + viewTabs('Conversation').replace(' (1)', '') + message('') + options + send(reason, { preview: false }));
+const waiting = reason => pane(recipient('Codex · Ready', true, 'No folder yet', false) + viewTabs('Conversation').replace(' (1)', '') + message('') + options + send(reason, { preview: false }));
 
 const noProject = '<select aria-label="Project" disabled><option>No project</option></select>';
 /** One missing step stops search and the conversation, and both say which one. */

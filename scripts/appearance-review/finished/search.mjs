@@ -22,7 +22,7 @@ const ICONS = { Search: 'M14 14l4 4 M15 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0', Eviden
 const entries = current => (name, count) => `<a href="#"${name === current ? ' aria-current="page"' : ''}><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor"
   stroke-width="1.5" stroke-linejoin="round"><path d="${ICONS[name]}"/></svg><span class="wk-nav-label">${name}</span>${count ? `<span class="wk-count">${count}</span>` : ''}</a>`;
 const TREE = `<section class="wk-project-tree"><details class="wk-tree-node wk-named-root" open><summary><span></span><span title="">payments-api</span></summary>
-  ${['src/config/retry.ts', 'src/payments/retry_policy.ts', 'src/server.ts'].map(file => `<button type="button" class="wk-tree-file">${file}</button>`).join('')}</details>
+  ${['src/config/retry.ts', 'src/payments/retry_policy.ts', 'src/server.ts'].map(file => `<button type="button" class="wk-tree-file">${file.replaceAll('/', '/<wbr>')}</button>`).join('')}</details>
   ${['payments-web', 'payments-docs'].map(name => `<details class="wk-tree-node wk-named-root"><summary><span></span><span title="">${name}</span></summary></details>`).join('')}</section>`;
 
 /** The whole page: title bar, side menu, search and conversation. */
@@ -51,11 +51,12 @@ const list = (rows, options = {}) => `<ul class="wb-citations">${rows.map((item,
 const results = (summary, body, notice = '', more = details()) => form() + `<section class="wk-card wk-task"><div class="results-head"><h2>Results</h2><p role="status">${summary}</p></div>${notice}${more}${body}</section>`;
 const found = passages.length + ' matches · 3 of 3 indexes searched';
 /** Beside the count when the local model ordered the list. */
-const scored = `Locally scored ${button('Show ordinary order', 'wk-link')}`;
+const scored = `Locally scored · ${button('Show ordinary order', 'wk-link')}`;
 const inContext = { 0: { added: true } };
 
 const MESSAGE = 'Which setting controls the retry limit, and where is it used?';
-const recipient = (agent, off, folder = api.path) => `<div class="recipient"><label>Agent</label><span>${select('Agent', agent)}${button('Refresh agents')}</span>
+/** The agent menu goes with the other two, unless choosing another agent is the way out. */
+const recipient = (agent, off, folder = api.path, agentOff = off) => `<div class="recipient"><label>Agent</label><span>${select('Agent', agent, agentOff)}${button('Refresh agents')}</span>
   <label>Working folder</label><span>${select('Working folder', folder, off)}</span><label>Permission</label><span>${select('Permission', 'Ask before editing', off)}</span></div>`;
 const caution = '<p class="caution">This client can write elsewhere.</p>';
 const viewTabs = (current, events) => `<div class="wk-agent-tabs">${['Conversation', 'Context (1)', ...(events ? [`Tool activity (${events})`] : [])].map(name =>
@@ -66,7 +67,7 @@ const send = (reason, { preview = true, ready = false, busy, extra = '' } = {}) 
 const options = details('Instructions and saved permission');
 const pane = body => `<section class="wk-card wk-agent" aria-label="Agent conversation"><div class="wk-agent-heading"><h2>Agent conversation</h2>${button('› Collapse')}</div>${body}</section>`;
 const ready = pane(recipient('Codex · Ready') + caution + viewTabs('Conversation') + attached + message(MESSAGE) + options + send('Preview this turn before sending.'));
-const blocked = (agent, card, reason) => pane(recipient(agent, true) + viewTabs('Conversation') + card + attached + message(MESSAGE) + options + send(reason, { preview: false }));
+const blocked = (agent, card, reason, agentOff = true) => pane(recipient(agent, true, undefined, agentOff) + viewTabs('Conversation') + card + attached + message(MESSAGE) + options + send(reason, { preview: false }));
 
 const PASSAGE = `// How often a payment is tried before it is reported as failed.
 export const RETRY_LIMIT = 3;
@@ -77,7 +78,7 @@ export function retryDelay(attempt: number): number {
 }`;
 const opened = (file = '', text = PASSAGE) => `<div class="passage-head"><h3>Indexed passage</h3>${button('Close', 'wk-link')}</div>
   <pre>${text}</pre><div class="row-actions">${button('Pin to brief')}${file}<span class="muted">Read from the indexed version.</span></div>${details()}`;
-const failed = `<div class="alert" role="alert"><p><strong>Could not open this passage.</strong> The indexed text for this citation is unavailable. Search again to find the current one.</p><div class="row-actions">${button('Try again')}${button('Search again')}</div></div>${details()}`;
+const failed = `<div class="alert" role="alert"><p><strong>Could not open this passage.</strong> The indexed text for this result is unavailable. Search again to find the current one.</p><div class="row-actions">${button('Try again')}${button('Search again')}${button('Close', 'wk-link')}</div></div>${details()}`;
 const searched = (rows, options_, extra) => ({ work: results(found, list(rows, options_)), chat: ready, ...extra });
 const FOLDER = 'C:\\work\\payments\\reports';
 
@@ -93,13 +94,14 @@ export const groupsOfStates = [
     { name: 'searching', title: 'Searching', caption: 'The button shows the work. The conversation stays usable.', work: form({ busy: true }) + '<section class="wk-card wk-task"><div class="results-head"><h2>Results</h2><p role="status">Searching 3 indexes…</p></div></section>', chat: ready },
     { name: 'partial', today: 'partial', title: 'Partial coverage with a missing folder', caption: 'The normal list stays, with one line for what was not searched and a button that fixes it. Today a search from the top of the page replaces the list with this card.',
       work: results('4 matches · 2 of 3 indexes searched', list(passages.filter(item => item.kind === 'TS'), inContext),
-        `<div class="coverage"><span>Partial coverage · payments-docs is still indexing.</span>${button('View progress')}</div><div class="coverage"><span>1 folder is not indexed · ${code(FOLDER)}</span>${button('Index this folder')}</div>`), chat: ready },
+        `<div class="coverage"><span>Partial coverage · payments-docs is still indexing.</span>${button('View progress')}</div><div class="coverage"><span>1 folder is not indexed · ${code(FOLDER)}</span>${button('Index this folder')}</div>`,
+        details('Details · 2 indexes searched · 1 still indexing')), chat: ready },
     { name: 'no-results', title: 'No results', caption: 'The page says what was searched and what to try.', work: results('No matches · 3 of 3 indexes searched',
       `<div class="empty"><p>Nothing in Payments matches “${query}”.</p><p class="muted">Try fewer words, or change Type to Code to look for an exact name.</p></div>`), chat: ready },
     { name: 'search-failed', title: 'Search failed', caption: 'The reason is in view, with a retry. A failure is never shown as no results.', work: results('', `<div class="alert" role="alert"><p><strong>Search failed.</strong> AIRK could not reach its local service.</p><p>Run this in a terminal, then try again. In VS Code, use Start AIRK Service.</p><code class="command">airk service start</code><div class="row-actions">${primary('Try again')}${button('Copy command')}</div></div>${details()}`, '', ''), chat: ready },
     { name: 'unindexed', today: 'unindexed', title: 'A project with no searchable folder', caption: 'Search and the conversation stay in place, switched off, with the reason and the step that turns them on.', held: 0, folders: 'No indexed folders',
       work: form({ text: '', off: true }) + `<section class="wk-card empty"><h2>Add a folder to search</h2><p>Payments has no indexed folder yet. AIRK indexes a folder so you can search it, and your files stay in place.</p><div class="row-actions">${primary('Add a folder')}${button('Open this project in Management')}</div></section>`,
-      chat: pane(recipient('Codex · Ready', true, 'No folder yet') + viewTabs('Conversation').replace(' (1)', '') + message('') + options + send('Add a folder to this project first.', { preview: false })) },
+      chat: pane(recipient('Codex · Ready', true, 'No folder yet', false) + viewTabs('Conversation').replace(' (1)', '') + message('') + options + send('Add a folder to this project first.', { preview: false })) },
     { name: 'passage-open', title: 'A passage open in place', caption: 'The passage opens under its own row. Pin to brief is here, not on every row.', ...searched(passages, { 0: { added: true, body: opened() } }) },
     { name: 'passage-failed', title: 'A passage that could not be opened', caption: 'The message appears on the row you pressed, and the other results are not affected.', ...searched(passages, { 0: { added: true }, 1: { body: failed } }) },
     { name: 'added', title: 'Added to context', caption: 'The row changes, the Context count goes up, and the conversation shows what will be sent.', held: 2,
@@ -109,21 +111,21 @@ export const groupsOfStates = [
       work: results('5 matches shown · more available · 3 of 3 indexes searched', list(passages, inContext) + `<div class="more">${button('Load more results')}</div>`) },
     { name: 'cut-short', title: 'Results cut short', caption: 'When the rest cannot be loaded, the page says so and what to do. Details is open here to show what it holds.',
       work: results('5 matches shown · cut short · 3 of 3 indexes searched · ' + scored, list(passages, inContext), '<div class="coverage"><span>Results were cut short; narrow the search.</span></div>',
-        details('Details · 3 indexes · 2 partial source outlines', `<ul class="detail-list"><li>payments-api · 2 matches · searched</li><li>payments-web · 2 matches · searched</li><li>payments-docs · 1 match · searched</li><li>Partial source outlines (2): ${code('src/server.ts')}, ${code('src/legacy/ledger.ts')}</li><li>5 of 5 passages scored</li></ul><div class="row-actions">${button('Copy')}${button('Export…')}</div>`, true)), chat: ready },
+        details('Details · 3 indexes · 2 partial source outlines', `<ul class="detail-list"><li>payments-api · 2 matches · searched · revision 12</li><li>payments-web · 2 matches · searched · revision 9</li><li>payments-docs · 1 match · searched · revision 4</li><li>Partial source outlines (2): ${code('src/server.ts')}, ${code('src/legacy/ledger.ts')}</li><li>5 of 5 passages scored</li></ul>${details('Raw result')}<div class="row-actions">${button('Copy')}${button('Export…')}</div>`, true)), chat: ready },
     { name: 'browse-files', title: 'Browsing files', caption: 'Browse files opens the project tree in the side menu. Today the tree is always there, under nineteen entries.', tree: true, ...searched(passages, inContext) },
   ]],
   ['Agent conversation', [
     { name: 'no-agent', title: 'No agent installed', caption: 'The conversation says what is missing and where to set it up. Search works without an agent.', ...searched(passages, inContext),
-      chat: blocked('No agent found', `<div class="coverage"><span>No supported agents were found. Install Claude Code, Codex, GitHub Copilot, Grok or Google Antigravity.</span>${button('Open Agents in Management')}</div>`, 'Install an agent, then press Refresh agents.') },
+      chat: blocked('No agent found', `<div class="coverage"><span>No supported agents were found. Install Claude Code, Codex, GitHub Copilot, Grok, Google Antigravity or Gemini CLI.</span>${button('Open Agents in Management')}</div>`, 'Install an agent, then press Refresh agents.') },
     { name: 'not-signed-in', title: 'The agent is not signed in', caption: 'The chosen agent stays chosen, with its sign-in command beside it.', ...searched(passages, inContext),
-      chat: blocked('Codex · Not signed in', `<div class="coverage"><span>Codex is not signed in. Run this in a terminal, then press Refresh agents.</span></div><code class="command">codex login</code><div class="row-actions">${button('Copy command')}</div>`, 'Sign in to Codex to preview this turn.') },
+      chat: blocked('Codex · Not signed in', `<div class="coverage"><span>Codex is not signed in. Run this in a terminal, then press Refresh agents.</span></div><code class="command">codex login</code><div class="row-actions">${button('Copy command')}</div>`, 'Sign in to Codex to preview this turn.', false) },
     { name: 'helper-missing', title: 'The browser helper is not running', caption: 'The exact command takes the place of controls that cannot work without it. Today you find this only inside a closed section.', ...searched(passages, inContext),
       chat: pane(`<div class="wk-agent-tabs"></div><p>Agent chat in the browser needs the Workbench helper. Run this in a terminal and keep it open.</p><code class="command">airk workbench --web --project ${project.id}</code><div class="row-actions">${primary('Copy command')}${button('Check again')}</div><p class="why">Your message and selected evidence are kept.</p>`) },
     { name: 'preparing', title: 'Preparing the preview', caption: 'The button shows the work and cannot be pressed twice.', ...searched(passages, inContext),
       chat: pane(recipient('Codex · Ready', true) + caution + viewTabs('Conversation') + attached + message(MESSAGE, true) + options + send('', { busy: true })) },
     { name: 'preview', title: 'Previewing the turn', caption: 'Everything that will be sent is listed before Send becomes available.', ...searched(passages, inContext),
       chat: pane(recipient('Codex · Ready') + caution + viewTabs('Conversation') + attached + message(MESSAGE) + options
-        + details('Outgoing preview · Ready to send', `<dl><dt>Destination</dt><dd>Codex · OpenAI</dd><dt>Billing</dt><dd>Unknown</dd><dt>Can read</dt><dd>payments-api, payments-web, payments-docs</dd><dt>Working folder</dt><dd>${code(api.path)}</dd><dt>Editing</dt><dd>Ask before editing</dd><dt>Attachment</dt><dd>214 bytes of 8,192</dd><dt>Included</dt><dd>${code('src/config/retry.ts')} · lines 12–18</dd><dt>Omitted</dt><dd>Nothing</dd><dt>Sub-agents</dt><dd>Off. The terminal Workbench can allow them with ${code('/subagents on')}.</dd></dl><div class="row-actions">${button('Inspect packet in workspace')}</div>`, true) + send('', { ready: true })) },
+        + details('Outgoing preview · Ready to send', `<dl><dt>Destination</dt><dd>Codex · OpenAI</dd><dt>Billing</dt><dd>Unknown</dd><dt>Can read</dt><dd>payments-api, payments-web, payments-docs</dd><dt>Working folder</dt><dd>${code(api.path)}</dd><dt>Editing</dt><dd>Ask before editing</dd><dt>Attachment</dt><dd>214 bytes of 8,192</dd><dt>Included</dt><dd>${code('src/config/retry.ts')} · lines 12–18</dd><dt>Omitted</dt><dd>Nothing</dd><dt>Sub-agents</dt><dd>Off. The terminal Workbench can allow them with ${code('/subagents&nbsp;on')}</dd></dl><div class="row-actions">${button('Inspect packet in workspace')}</div>`, true) + send('', { ready: true })) },
     { name: 'running', title: 'A turn is running', caption: 'Stop is always in view. Tool activity appears once there is some, with a count.', ...searched(passages, inContext),
       chat: pane(recipient('Codex · Ready', true) + caution + viewTabs('Conversation', 3) + `<div class="turn"><strong>You</strong><p>${MESSAGE}</p></div><div class="turn"><strong>Codex</strong> <span class="muted">· Responding</span><p>The limit is RETRY_LIMIT in src/config/retry.ts, line 13. It is read in two places: shouldRetry in the API and submitPayment in the web checkout…</p></div>`
         + details('Activity · 3 events') + message('', true) + `<div class="row-actions send">${button('Stop', 'wk-primary')}${button('Check turn status')}</div><p class="why">You can write the next message when this turn ends.</p>`) },
@@ -136,7 +138,9 @@ export const groupsOfStates = [
 ];
 
 export const differences = [
-  ['Selected evidence shows how many bytes will be sent.', 'The count is in the product today, and it should follow the Attach switch.'],
+  ['Selected evidence shows how many bytes will be sent.', 'The count is in the product today, and it should follow the Attach switch. The revision moved from this line to the passage’s Details.'],
+  ['One line beside Type and Scope says what the chosen type finds.', 'The names alone do not tell a new user which type to choose.'],
+  ['The project menu shows how many indexed folders the project has.', 'You can see at once whether there is anything to search.'],
   ['Working folder and Permission are menus.', 'You choose both today. The After panel printed them as text.'],
   ['Refresh agents is beside the agent.', 'Today it is inside a closed section, so a new user cannot find it.'],
   ['One closed line holds outgoing instructions and the saved permission.', 'Those controls exist, and the After panel left them out.'],
@@ -150,6 +154,14 @@ export const question = {
   text: 'Is this the right amount in the conversation column?',
   recommendation: 'We drew the agent, folder and permission as three short menus that stay in view, because they decide where an agent can write.',
 };
+/** Choices the plan leaves to the owner, drawn the recommended way. */
+export const assumed = [
+  ['The browser has no Allow sub-agents checkbox.', 'Nothing in the browser can turn sub-agents on. The preview says how to do it in the terminal.'],
+  ['Search starts with the type Passages.', 'It finds code and text from a question or a name.'],
+  ['A file in the project tree opens in view, so you choose the lines before you add it to the context.', 'Today it can add only the first line of the file.'],
+  ['The preview shows the size limit for evidence. The browser has no control to change it.', 'The limit suits most turns, and a control would add a setting to a busy column.'],
+  ['The middle permission level is called “Edit automatically” in every place. It is not visible in these drawings.', 'Some places call it “Auto” today. The longer name says what the agent will do.'],
+];
 export const optional = ['Show one activity timeline. Today the same events are listed under Conversation and again under Tool activity; Conversation would keep only the latest state and a link.'];
 
 /** The parts that the VS Code screen shares, so both hosts show the same thing. */
