@@ -69,6 +69,8 @@ Fix the foundations first. They make every other screen honest about what is rea
 
 ## Related work
 
+- [impl-plan.md](impl-plan.md): the work packages, waves, checks and release gates for these fixes.
+- [findings-tracker.md](findings-tracker.md): the status and proof of every audit finding.
 - [simplification.md](simplification.md): a separate review of how busy each screen is and which controls and features to cut, with impact scores and [mockups](simplification-mockups/README.md). The owner's choices where it conflicted with this plan are recorded above.
 
 ## Owner choices between this plan and the simplification proposal (13 December 2026)

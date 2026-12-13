@@ -4,11 +4,13 @@ AIRK 1.9 will not be announced until 1.9.1 lets a new user get from a clean inst
 
 **Scope.** The work is remediation items 1 to 21 and 8a in the [fix order](README.md#fix-order). The owner's nine choices of 13 December 2026 and decision D-03 settle the conflicts with the [simplification proposal](simplification.md#owner-choices-on-the-conflicts-13-december-2026). Each package also carries the simplification recommendations that the [Effect on the 1.9.1 plan](simplification.md#effect-on-the-191-plan) table marks as replacing or changing it, and those it marks as supporting where the package already changes that control. Other simplification work enters only by owner direction and gates only the work it changes. [Decisions 109 to 111](../../campaigns/workbench-v2/decisions.md) fix the contract changes: one route per Workbench rail entry, vector-build file counts in `WorkProgress`, and Gemini CLI in Workbench permission settings.
 
-**Authority.** This document is a plan. It authorizes no product change, commit, push, pull request, merge or publication. The inventory states that the owner approves each fix before work starts, so each package begins only after the coordinator records that approval and any owner decision the package still depends on. [AGENTS.md](../../../AGENTS.md) and [CONTRIBUTING.md](../../../CONTRIBUTING.md) govern execution identity, validation and release.
+**Authority.** The owner authorized implementation on 13 December 2026: the pairs may start, agents may make local signed-off commits on package branches, and `fix/1.9.1-fixes` may be pushed to `origin` as a backup. No pull request, merge to `main` or publication is authorized. The inventory states that the owner approves each fix before work starts, so each package begins only after the coordinator records that approval and any owner decision the package still depends on. [AGENTS.md](../../../AGENTS.md) and [CONTRIBUTING.md](../../../CONTRIBUTING.md) govern execution identity, validation and release.
 
 **Gates before announcement.** 1.9.1 is ready to announce only after all of the following:
 
 - every package is integrated on `fix/1.9.1-fixes` with an independent review;
+- no finding is Open in the [findings tracker](findings-tracker.md), and every changed control has a complete [control record](#proof-for-every-changed-control);
+- every [end-of-wave check](#end-of-wave-checks) has passed;
 - the owner has approved before-and-after screenshot galleries for every changed screen;
 - every control has a tested failure state;
 - a cheap seven-agent UI audit of the candidate finds no remaining blocker;
@@ -16,7 +18,7 @@ AIRK 1.9 will not be announced until 1.9.1 lets a new user get from a clean inst
 - the candidate passes [Before a release PR](../../../CONTRIBUTING.md#before-a-release-pr) on Windows, in WSL and on Mac Neo, including the guarded installed suite and the owner's manual checklist;
 - hosted CI has run once as confirmation, and the owner has authorized each release step.
 
-**Critical path.** Land readiness and action feedback after the shared catalogs, then finish the Search → Inspect → Add to context journey and link it to the reviewed turn. In parallel, the Gemini probe, permission proof and discovery catalog must lead to a qualified adapter. The route contract and navigation catalog must land before the browser route and first-run entry points. All paths converge at one signed candidate, the clean-machine walks, local qualification, hosted confirmation and the authorized release. The work uses 25 packages, three implementation lanes and four waves. The owner added the third pair (lane C) on 13 December 2026.
+**Critical path.** Land readiness and action feedback after the shared catalogs, then finish the Search → Inspect → Add to context journey and link it to the reviewed turn. In parallel, the Gemini probe, permission proof and discovery catalog must lead to a qualified adapter. The route contract and navigation catalog must land before the browser route and first-run entry points. All paths converge at one signed candidate, the clean-machine walks, local qualification, hosted confirmation and the authorized release. The work uses 25 packages, three implementation lanes and four waves, with the journey and all three platforms checked after each implementation wave. The owner added the third pair (lane C) on 13 December 2026.
 
 ## Work package sources
 
@@ -62,7 +64,9 @@ Each row is one dispatchable package. Pair A is Claude Opus 5.5 with Antigravity
 - **Pair B, Codex GPT 6.2 Sol with Copilot on MAI Code 2,** takes the native contracts, agent discovery and adapters, progress, terminal and installers, plus VS Code entry points, VS Code Management, browser navigation and browser Management pages. Sol leads Rust and contracts; Copilot leads host TypeScript delivery, which it owned in 1.9.
 - **Pair C, a second Codex GPT 6.2 Sol with Copilot on MAI Code 2 pair in its own seats,** takes the work from lane B that touches no shared catalog or route files: the vector-build progress contract (C-110) and its presentation (WP-18), terminal input and recovery (WP-19), the installers (WP-03) and VS Code Management (WP-20). Lane B keeps the route and permission contracts, the agent catalog, Gemini, navigation, VS Code entry points and the browser Management pages.
 - **Skill.** `peer-implementation` (both peers alternate as writers) for packages that set a shared pattern or cross the Rust–TypeScript boundary, where two perspectives during design prevent rework. A producer with `peer-review` (one writes, the other reviews read-only before handoff) for contained packages. Each dispatch block names the choice and why.
-- **Independent review.** Each change has a reviewer who did not write it. The other peer reviews the changes from the producer. If both peers authored a change, use a non-author from the other pair. The coordinator independently reviews every integration, including contract and security changes. Perform separately required formal reviews through their existing owners.
+- **Fresh pair per package.** Each package gets a new host and a new companion, so no pair runs long enough to lose context. The host launches its companion in the same worktree and passes it the dispatch brief. The pairs in this plan are explicit assignments and override the recommended workers in the peer skills. The `plan-coordinator` workflow is not used: it needs quality profiles this repository does not have, and a four-reviewer, two-adjudicator round is too heavy for each package.
+- **Peer records.** Pairs keep turn records, assessments and scratch files under the ignored `.peer-skills-and-workflows/` folder of their worktree, never in tracked paths. The coordinator keeps the facts that matter in the ledger. An unresolved dispute after three rounds goes to the owner through the coordinator, with both positions unchanged.
+- **Independent review.** Each change has a reviewer who did not write it. The other peer reviews the changes from the producer. If both peers authored a change, use a non-author from another pair. Lane A packages of size L also get a Codex GPT 6.2 Sol review, because the coordinator and lane A's host are the same model. The reviewer repeats the real-service check for a sample of the package's control records, including every control behind a blocker finding. The coordinator independently reviews every integration, including contract and security changes. Perform separately required formal reviews through their existing owners.
 - **Cargo.** Each pair has one worktree with one Cargo target inside it, and only that pair's current driver runs Cargo there. The Mac Neo target (`192.168.68.60`) has one owner at a time: pair B by default. The coordinator hands it to pair C for a batch, and back, only after the current owner has cleaned it and its compiler processes have exited. "Cargo: none" means the package runs no Cargo.
 
 ## Command catalog
@@ -328,7 +332,7 @@ Each block lists the simplification recommendations the package carries from the
 
 Run one Opus–Antigravity lane (A) and two Sol–Copilot lanes (B and C). The coordinator can release independent work as soon as its prerequisites land. Each lane runs its row left to right. The dependency column is the graph for dispatch. A dependency means the named result is integrated, or the specific substep is integrated where the column names one. Wait only on prerequisites that apply to the next edit.
 
-Before either lane edits product files, freeze the governing SHA and review the owner approvals applicable to each package. Verify the configured model and subscription checks for all four seats, the local execution identities, spare disk and validated target paths. Start the Gemini probe and reproduce the laptop cases in parallel with approval preparation. A missing laptop reproduction leaves its diagnosis open and the associated contract or transport change unproven. Independent work can proceed. Record the branch scope, decisions and receipts in the [Workbench ledger](../../campaigns/workbench-v2/ledger.md). [Assignment and seat policy](../../campaigns/agent-current-work.md) · [Subscription dispatch checks](../../history/campaigns/bearing/subscription-dispatch.md)
+Before any lane edits product files, freeze the governing SHA and review the owner approvals applicable to each package. Verify the configured model and subscription checks for every seat, the local execution identities, spare disk and validated target paths. Start the Gemini probe and reproduce the laptop cases in parallel with approval preparation. A missing laptop reproduction leaves its diagnosis open and the associated contract or transport change unproven. Independent work can proceed. Record the branch scope, decisions and receipts in the [Workbench ledger](../../campaigns/workbench-v2/ledger.md). [Assignment and seat policy](../../campaigns/agent-current-work.md) · [Subscription dispatch checks](../../history/campaigns/bearing/subscription-dispatch.md)
 
 ### Wave 1 · Shared foundations
 
@@ -336,7 +340,7 @@ Before either lane edits product files, freeze the governing SHA and review the 
 | --- | --- | --- | --- |
 | WP-05 → WP-21 → WP-02 | C-109 → C-111 → WP-08 | C-110 | Review Rust contract owners, semantic fixtures and generated outputs before a consumer starts. Keep the vector and permission work behind their own compatibility and probe checks. |
 
-The vocabulary and catalog can advance while native contracts are reviewed. Serialize schema and generated declaration edits across both lanes. The navigation catalog can move existing labels and targets before route admission lands. Bind new Workbench targets after the native roster is integrated.
+The vocabulary and catalog can advance while native contracts are reviewed. Serialize schema and generated declaration edits across all lanes. The navigation catalog can move existing labels and targets before route admission lands. Bind new Workbench targets after the native roster is integrated.
 
 ### Wave 2 · First run, Search and native hosts
 
@@ -360,29 +364,70 @@ The setup packet uses an add-folder callback. The Search packet wires the root-p
 
 ## Worktrees, file ownership and integration
 
-Use three Orca worktrees, `airk-191-opus`, `airk-191-sol` and `airk-191-sol2`, each with its own warm target. The three must not share a target. The coordinator records the actual worktree, resolved target and named Cargo owner. Create each local package branch as `fix/1.9.1-<id>` with the package ID in lowercase, based on the latest reviewed `fix/1.9.1-fixes` SHA that contains its prerequisites. Both peers share the package worktree during an implementation turn. Change branches only after the lane's writes and Cargo descendants have settled. Reuse evidence on unchanged input identities.
+Use three Orca worktrees, `airk-191-opus`, `airk-191-sol` and `airk-191-sol2`, each with its own warm target. The three must not share a target. The coordinator records the actual worktree, resolved target and named Cargo owner. Create each local package branch as `fix/1.9.1-<id>` with the package ID in lowercase, based on the latest reviewed `fix/1.9.1-fixes` SHA that contains its prerequisites. Both peers share the package worktree during an implementation turn. Change branches only after the lane's writes and Cargo descendants have settled. The worktrees start from `fix/1.9.1-fixes`, not from `main`. Reuse evidence on unchanged input identities.
 
 Reserve the exact paths from the dispatch block before a writer begins. Apply these locks even when two packets touch different functions in one file:
 
 | Shared paths | Scheduling rule |
 | --- | --- |
 | Rust schema emitters, `scripts/dev/contract_types.py`, `packages/contracts-gen` and extension generated declarations | Serialize publication of the contract and generated outputs. Qualify the consumer against the landed snapshot. |
-| `browserRoutes.ts`, `main.tsx`, `app.tsx`, `overview.tsx`, `BrowserProjects.tsx`, `BrowserWorkbench.tsx` and `indexLibrary.tsx` | Hand the file from the catalog or route owner to the affected browser package after its prerequisite integrates. Check both pairs' file lists before dispatch. |
+| `browserRoutes.ts`, `main.tsx`, `app.tsx`, `overview.tsx`, `BrowserProjects.tsx`, `BrowserWorkbench.tsx` and `indexLibrary.tsx` | Hand the file from the catalog or route owner to the affected browser package after its prerequisite integrates. Check every pair's file list before dispatch. |
 | `roleSurface.ts`, `search.ts`, `WorkbenchSearchScreen.tsx`, `editorShell.tsx`, extension Workbench `panel.ts`, `webview.ts` and registrar | Keep result and composer writes in the ordered A lane. The owner of the B navigation change takes the relevant paths after any active conflicting write lands. |
 | VS Code Management `panel.ts`, `contracts.ts`, `editorWebview/management.tsx` and `serviceExtension.ts` | Finish the prerequisite readiness, error or catalog edit first. Rebase the later consumer on it before it writes. |
 | `airkctl` Admin and live terminal modules, installer hook maintenance and bundled Help | Reserve the individual files before edits. The catalog owns the hook command. The installer owns its invocation in Inno Setup. Land terminal changes before composer or context changes write to the same live module. |
 
-A lane keeps a handoff slot until the coordinator integrates the package, returns it for correction or records a blocker and releases its file locks. At most two completed handoffs can await review across all three lanes, so with three lanes the coordinator pauses the lane whose next package is least on the critical path when the queue is full. Stop new implementation dispatches when two are waiting, review one at a time and resume when a slot opens. Hold a conflicting dispatch until its file owner lands. Clear it earlier only by narrowing the two verified file lists to disjoint edits.
+A lane keeps a handoff slot until the coordinator integrates the package, returns it for correction or records a blocker and releases its file locks. At most two completed handoffs can await review across all three lanes, so with three lanes the coordinator pauses the lane whose next package is least on the critical path when the queue is full. Stop new implementation dispatches when two are waiting, review one at a time and resume when a slot opens. Hold a conflicting dispatch until its file owner lands. Clear it earlier only by narrowing the verified file lists to disjoint edits.
 
-The coordinator reviews the combined diff, asks the pair to correct gaps, validates the integrated result, and lands reviewed changes locally on `fix/1.9.1-fixes` within the authorized scope. Sign off with the verified human's `git commit -s` and check the DCO trailer. Record the exact source and artifact identities, commands and timings, owner decisions, unresolved issues and next executable action. The package branch lifecycle and integration are local. Push, PR, merge off the integration branch, publication and deployment follow their own owner authorizations.
+**Commits.** Agents commit locally on their package branch with `git commit -s` at each completed step, so long packages are never left uncommitted. Commits carry the human's sign-off and no agent trailers. Agents never push, rebase a shared branch or write to `fix/1.9.1-fixes`. Mechanical changes and behavior changes stay in separate commits.
+
+**Landing.** Packages land one at a time:
+
+1. The independent reviewer clears the package, and the owner has approved its changed screens.
+2. The coordinator reviews the combined diff and returns gaps to the pair.
+3. The coordinator has the package branch rebased on the current `fix/1.9.1-fixes`, and the affected tests rerun on the result. A changed conflict resolution goes back to the reviewer.
+4. The coordinator fast-forwards `fix/1.9.1-fixes` to it, updates the findings tracker and ledger, and pushes the branch to `origin`.
+5. If a landed package breaks something, revert it and return it to its pair. Do not patch over it on the integration branch.
+
+Check the DCO trailer on every commit. Record the exact source and artifact identities, commands and timings, owner decisions, unresolved issues and next executable action. The package branches stay local. A push of `fix/1.9.1-fixes` starts no CI: `ci.yml` runs on `main` and on pull requests. PR, merge off the integration branch, publication and deployment follow their own owner authorizations.
+
+## Proof for every changed control
+
+AIRK 1.9 passed its tests while controls did nothing, because tests and galleries checked what was drawn and not what happened. Every control a package adds or changes therefore needs a control record in the package report. A package with an incomplete record is not ready for review.
+
+| Field | Content |
+| --- | --- |
+| Control | Host, screen and label |
+| Path | Handler, message or request, native operation, and the state or storage it changes |
+| Works | The action run against a real private service built from this source, and the result read back by a different route than the control's own display. For example, after Add to context, the preview bytes contain the passage. |
+| Fails | The main unmet prerequisite or refusal, the message shown beside the control, and the recovery action |
+| Recovers | The same control working after the recovery, without a reload |
+| Guard | An automated test that fails when the connection behind the control is broken, and how that was shown: break the handler or message once, see the test fail, restore it |
+| Findings | The tracker IDs it closes |
+
+Rules:
+
+- A mocked renderer test or a screenshot alone does not complete a record.
+- When a state cannot be reached on a real service, the record says so, names the fixture used, and the coordinator decides whether that is enough.
+- A read-only or navigation control records its destination and the state kept on return. A removed control records the check that it is gone on every host.
+- Use a private service, private profiles and fixture folders. Never use the owner's installation, profiles or indexed source folders.
+
+## End-of-wave checks
+
+After the last package of waves 1, 2 and 3 lands, and before the next wave's packages land, the coordinator has these run on the integrated commit and records the receipts:
+
+1. **Journey.** On a matched debug pair with a private service and clean profiles, walk the part of the first-run path the wave has reached, in the browser, VS Code and the terminal: add and index a folder, search, inspect, add to context, choose an agent, preview, send. Steps that a later wave fixes are listed as expected failures before the walk. A step that worked after an earlier wave must still work.
+2. **Platforms.** Run the affected Rust crates' Nextest selections and the affected Admin and VS Code tests on Windows, in WSL limited to 2 CPUs and 7 GB, and on Mac Neo. When a failure appears on one platform, look for the same pattern on all three before fixing it.
+3. **Tracker.** Every finding of a landed package is Closed, Not valid, Removed or Deferred, or its remaining work is named.
+
+Work already started in the next wave may continue. A failure blocks landing until it is fixed or recorded as belonging to a later package.
 
 ## Owner screenshot approvals
 
 The owner approves every changed screen personally, from numbered galleries of full pages, in dark and in light, and approves a screen again whenever it changes after approval. These rules come from the [1.9 UI fix inventory](../../campaigns/workbench-v2/ui-fix-inventory.md#how-a-fix-counts-as-done), and the remediation inventory requires owner approval of each fix before work starts. The 1.9 galleries checked layout and wording only, so each 1.9.1 gallery also answers the product-fit questions from the 1.9 postmortem: what each changed control does, what it shows when its prerequisite is missing, and whether any content comes from a design sample.
 
-**Stages.** A package with a user-visible change passes three approvals:
+**Stages.** A package with a user-visible change passes three approvals. To limit interruptions, the coordinator batches them: scope galleries are put to the owner by wave, and change galleries in groups of two or three packages that finish close together. A package does not wait for a group if it blocks the critical path.
 
-1. **Scope, before implementation.** The implementing pair captures the affected screens from the latest reviewed `fix/1.9.1-fixes` source. The coordinator numbers them and puts each beside the applicable mockup's After panel from the [simplification mockups](simplification-mockups/README.md), or beside a proposed screen where no mockup applies. The owner approves what will change. A mockup element that belongs to no recommendation in the package's S-IDs is marked "not in 1.9.1 unless the owner adds it", following the scope rule above. The mockups README still calls Pin placement, the canned prompts and side-bar opening proposed choices; choices 3, 4 and 6 have since settled them as the After panels show.
+1. **Scope, before implementation.** It blocks the visible change only. Shared modules, native work and tests that change no screen may start earlier. The implementing pair captures the affected screens from the latest reviewed `fix/1.9.1-fixes` source. The coordinator numbers them and puts each beside the applicable mockup's After panel from the [simplification mockups](simplification-mockups/README.md), or beside a proposed screen where no mockup applies. The owner approves what will change. A mockup element that belongs to no recommendation in the package's S-IDs is marked "not in 1.9.1 unless the owner adds it", following the scope rule above. The mockups README still calls Pin placement, the canned prompts and side-bar opening proposed choices; choices 3, 4 and 6 have since settled them as the After panels show.
 2. **Change, before integration closes.** The pair captures every changed screen and every failure state in the package's acceptance, on each host the package changes, in dark and light. The coordinator integrates only after the owner approves; a rejected screen returns the package for correction, and the corrected screens are approved again.
 3. **Candidate, before the release candidate is cleared.** The coordinator captures the installed candidate's screens for every package, and the owner approves any screen that differs from its stage 2 approval. The clean-machine walk's screenshots are part of this stage.
 
@@ -424,9 +469,9 @@ The owner approves every changed screen personally, from numbered galleries of f
 
 ### Per-package and integration checks
 
-The non-author reviews each package. The coordinator reviews each integration and the combined candidate before expensive runs. For every changed control, trace its handler, observe what the user sees against a real private service when applicable, and run an automated test for the main unmet prerequisite. Assert the visible reason and recovery action beside that control. Check the same control after recovery. Use hand-written expectations for catalog coverage and refusal behavior. Keep affected reads and exports equivalent across their real transports, including scope, provenance, omitted fields, continuation and retry. [Validation matrix](../../../CONTRIBUTING.md#agent-validation-matrix) · [Read parity](../../product/interfaces/read-interface-parity.md)
+The non-author reviews each package. The coordinator reviews each integration and the combined candidate before expensive runs. Every changed control has a complete [control record](#proof-for-every-changed-control). Use hand-written expectations for catalog coverage and refusal behavior. Keep affected reads and exports equivalent across their real transports, including scope, provenance, omitted fields, continuation and retry. [Validation matrix](../../../CONTRIBUTING.md#agent-validation-matrix) · [Read parity](../../product/interfaces/read-interface-parity.md)
 
-Batch compatible selected suites at integration. Reuse receipts for unchanged inputs. Run the final workspace battery at the release gate, with scoped checks for individual fixes. Test harness changes independently against a known-bad case. Capture product observations, original payload and stderr before cleanup. A missed selector, an unreached step or a harness failure needs diagnosis before a product verdict. Record commands, feature selections, nonzero test counts, exact source and artifact identities, timings, and actual liveness and cleanup. These controls apply lessons 2.10–2.13 and section 6 of the 1.9 postmortem (`D:/postmortem.md`). [Command reference](../../../CONTRIBUTING.md#agent-command-reference)
+Batch compatible selected suites at integration and at the [end of each wave](#end-of-wave-checks). Reuse receipts for unchanged inputs. Run the final workspace battery at the release gate, with scoped checks for individual fixes. Test harness changes independently against a known-bad case. Capture product observations, original payload and stderr before cleanup. A missed selector, an unreached step or a harness failure needs diagnosis before a product verdict. Record commands, feature selections, nonzero test counts, exact source and artifact identities, timings, and actual liveness and cleanup. These controls apply lessons 2.10–2.13 and section 6 of the 1.9 postmortem (`D:/postmortem.md`). [Command reference](../../../CONTRIBUTING.md#agent-command-reference)
 
 ### Freeze the candidate
 
@@ -462,7 +507,7 @@ The coordinator stops at each checkpoint below and routes it to its owner, stati
 
 | ID | Stop point | Blocks | Decided by | Where the detail is |
 | --- | --- | --- | --- | --- |
-| OC-1 | Record the 1.9.1 assignment: branch `fix/1.9.1-fixes`, the two pairs, seat billing and quotas, and the ledger section for 1.9.1. The [current assignment](../../campaigns/agent-current-work.md) still describes Workbench v2 on `feat/workbench2`. | every dispatch | owner, recorded by the coordinator | [Waves](#waves) |
+| OC-1 | Record the 1.9.1 assignment: branch `fix/1.9.1-fixes`, the three pairs, seat billing and quotas, and the ledger section for 1.9.1. The [current assignment](../../campaigns/agent-current-work.md) still describes Workbench v2 on `feat/workbench2`. | every dispatch | owner, recorded by the coordinator | [Waves](#waves) |
 | OC-2 | Approve each package's fix, and answer its open owner decisions. Packages with open decisions: WP-01, WP-02, WP-03, WP-04, WP-06, WP-07, WP-08, WP-08a (conditional hook or connection contract), WP-09, WP-13, WP-15, WP-16, WP-17, WP-19, WP-20, WP-21. WP-09's sample-content decision is the one the inventory marks as blocking. | that package's dependent edits | owner | each package's "Owner decisions" line |
 | OC-3 | Record a contract decision before code for any new wire, persisted or route shape: the WP-08 agent catalog; a `setup.readiness` operation if chosen (WP-01); a browser agent-status read if chosen (WP-08); the dedicated Management picker route and any CLI page added for it (WP-06); per-folder log reads if chosen (WP-17); any persisted change beyond decision 110 (C-110). | the contract and its consumers | owner, with coordinator contract review | the named dispatch blocks |
 | OC-4 | Simplification work beyond the Effect-table rows, such as the Records list (P-4) or the three-tab index page (P-7). | only the work it adds | owner | [Scope](#airk-191-implementation-plan) and [P-1 to P-9](simplification.md#prioritized-plan) |
@@ -484,7 +529,7 @@ The coordinator stops at each checkpoint below and routes it to its owner, stati
 | A change is described by mechanism, not category | an approval request names files but not the category | restate it as product code, contract, CI, docs or configuration with its user-visible effect before asking |
 | Release-only steps fail late | signing, notarization, Apple agreements or Marketplace verification untested since the last workflow change | dry-run those steps on a throwaway candidate first |
 | Disk runs short | free space nears a floor during builds or WSL | D: keeps 214,748,364,800 bytes free. For C:, the written assignment sets 150 GiB (161,061,273,600 bytes, 6 December 2026) with a warning below 250 GiB, while later ledger receipts use 100 GiB; apply 150 GiB until the coordinator confirms the current floor with the owner. Record free space and reservations before each Cargo batch, and delete `target/debug/incremental` after each landing batch |
-| A seat runs out of quota or capacity | a seat refuses or stalls | spot-check quotas before Wave 1; the coordinator reassigns within the two pairs or asks the owner; never substitute a model silently |
+| A seat runs out of quota or capacity | a seat refuses or stalls | spot-check quotas before Wave 1; the coordinator reassigns within the three pairs or asks the owner; never substitute a model silently |
 | Laptop evidence is unavailable | G-EVIDENCE cannot be collected | follow the G-EVIDENCE rule; the diagnosis-dependent step stays open and its claim unproven |
 | Reviews back up | two completed handoffs await review | stop new dispatches and drain reviews, as the two-handoff limit requires |
 
@@ -493,7 +538,7 @@ The coordinator stops at each checkpoint below and routes it to its owner, stati
 The coordinator fills in this brief from the package's table row and dispatch block, once its gates and checkpoints are clear, and sends it to the pair's host seat. Nothing in angle brackets may be left unfilled; write "none" where a field does not apply.
 
 ```text
-Task: <ID> · <goal> — pair <A|B>, <host seat> with <companion seat>
+Task: <ID> · <goal> — pair <A|B|C>, <host seat> with <companion seat>
 Governing plan: docs/roadmap/1.9.1/impl-plan.md at <SHA>; remedy <file>; decisions <numbers>
 Owner approvals recorded: fix <ledger entry>; open decisions answered <ledger entries>; contract record <entry or none>
 Identity: before any filesystem access, verify the effective account, SID and token owner
@@ -511,16 +556,19 @@ Scope: S-IDs <list>; settled choices <choice numbers, D-03>; out of scope <list>
 Acceptance: <each item from the dispatch block>, including the failure state <state> shown next to <control>
 Commands: <K- IDs with the crate, test expression or package selected>
 Screenshots: stage 1 captures <screens> before implementation; stage 2 captures <screens and failure states>, dark and light
-Stop: no commit, push, PR, publication or change outside the owned paths; ask the coordinator through Orca
+Commits: local, on the package branch only, `git commit -s`, no agent trailers
+Findings: <tracker IDs>; one control record per changed control
+Stop: no push, PR, publication or change outside the owned paths; ask the coordinator through Orca
   for any missing input or scope question; send one report when done.
 ```
 
 ```text
-Report: <ID>, pair <A|B>, outcome <ready for review | blocked | failed>
+Report: <ID>, pair <A|B|C>, outcome <ready for review | blocked | failed>
 Identity evidence: <guard output or ledger reference>
 Branch: fix/1.9.1-<id>; base <SHA>; head <SHA>; working diff <hash when uncommitted>; files changed <list>
 Acceptance: <item> → <pass | fail | unverified> with <test name or capture number>
-Failure states tested: <control> → <visible message>
+Control records: <path>; <complete count> of <changed control count>; incomplete <list with reason>
+Findings: <ID> → <closed | not valid | removed | still open> with <control record or test>
 Commands: <command> → exit <code>, <selected test count>, <elapsed time>; Cargo target <path>, incremental <on|off>
 Screenshots: <gallery folder>, stage <1|2>, screens <numbers>
 Disk: free bytes before and after on <volume>; reclaimed <bytes>
@@ -532,4 +580,4 @@ The independent reviewer receives the report and the diff, not the pair's reason
 
 ## Verifying this plan
 
-From the repository root, `python scripts/dev/d6_archive_docs.py --check` must report 0 problems. That check reads only tracked files, so while this plan is untracked, also check every relative link in it: each target file must exist, and each `#anchor` must match a heading or explicit anchor in its target. After any edit, check that every package keeps one table row, one dispatch block, one wave placement and one gallery map row.
+From the repository root, `python scripts/dev/d6_archive_docs.py --check` must report 0 problems. That check reads only tracked files, so while this plan is untracked, also check every relative link in it: each target file must exist, and each `#anchor` must match a heading or explicit anchor in its target. After any edit, check that every package keeps one table row, one dispatch block, one wave placement and one gallery map row, and that the [findings tracker](findings-tracker.md) still has at least one row for each of the 379 findings.

@@ -1,0 +1,575 @@
+# AIRK 1.9.1 findings tracker
+
+This tracker closes the audit findings one by one. Each finding of the [1.9.1 inventory](README.md) has one row under the [work package](impl-plan.md#work-package-sources) that fixes it. A finding that several packages handle has a row under each, and closes only when all its rows are closed. The coordinator is the only writer.
+
+**Status values**
+
+| Status | Meaning |
+| --- | --- |
+| Open | Not yet proven fixed. This is the starting value. |
+| Closed | The original problem was tried again on the integrated source and no longer happens. Proof names the test and the [control record](impl-plan.md#proof-for-every-changed-control), or the capture for a wording-only finding. |
+| Not valid | Checked and found wrong, with the evidence. |
+| Removed | The control or feature no longer exists, by a recorded owner choice. Proof names the choice and the check that it is gone. |
+| Deferred | The owner deferred it. Proof names the ledger entry. |
+
+A landed commit alone does not close a row. The release PR waits until no row is Open.
+
+**Coverage.** 379 findings in 404 rows.
+
+## WP-01 · Setup readiness and first run
+
+Remedy: [setup-readiness-and-first-run.md](setup-readiness-and-first-run.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| OPUS-047 | blocker | No surface computes or shows overall readiness; each screen finds a missing prerequisite only when the user acts | Open | | |
+| grok-047 | blocker | No shared setup checklist; walkthrough, Overview, status bar and installer each mention a subset | Open | | |
+| AGY-VS-03 | blocker | VS Code Management computes the reason it cannot connect and never renders it | Open | | |
+| grok-011 | blocker | Unscoped MCP reads return `scope_required` until a folder default is saved; nothing prompts for it | Open | | |
+| fable-VMG-01 | major | Management pages show "…are unavailable" without naming trust, native execution or service | Open | | |
+| fable-VWB-11 | major | VS Code Workbench opens in every state and names no missing prerequisite | Open | | |
+| fable-BMG-06 | major | Browser Overview has no next step, project, agent or Workbench information | Open | | |
+| OPUS-037 | major | Overview says nothing about project spaces, agents, scoring or vectors and has no Workbench link | Open | | |
+| grok-031 | major | Overview should be the first-run hub with Add a folder or Open Workbench | Open | | |
+| fable-VSX-06 | major | Copilot sees no AIRK server until a hidden per-window choice is made; reinstall clears it | Open | | |
+| grok-041 | major | No in-UI explanation when Copilot cannot see AIRK | Open | | |
+| ASTRA-038 | major | The Copilot quick pick can succeed while the provider still returns nothing | Open | | |
+| SOL-024 | major | Per-window Copilot opt-in stays invisible when another gate blocks it | Open | | |
+| grok-013 | minor | VS Code Management empty state says "Check the local service" instead of the real gate | Open | | |
+| AGY-IN-06 | minor | The automatic installer refuses one prerequisite at a time with no combined checklist | Open | | |
+| fable-VMG-06 | minor | Workspaces empty state has no link to add a folder | Open | | |
+
+## WP-02 · Action feedback and errors
+
+Remedy: [action-feedback-and-errors-fix.md](action-feedback-and-errors-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| grok-029 | blocker | `WorkbenchPanel.error` puts every action failure in the shared `state.error` at the top | Open | | |
+| OPUS-016 | major | Every webview exception goes to `state.error` and blanks the search status | Open | | |
+| fable-SHR-03 | minor | `searchSummary` returns an empty string whenever any action failed | Open | | |
+| fable-VWB-02 | blocker | `workbenchErrorText` turns every uncoded failure into the generic search sentence | Open | | |
+| ASTRA-036 | major | Actionable host instructions discarded; wrong action named | Open | | |
+| SOL-036 | major | Error mapper receives shortened strings; retry and wait advice lost | Open | | |
+| OPUS-017 | major | Internal sentences reach the user unchanged | Open | | |
+| fable-VWB-19 | minor | Invalid input produces a generic error with no field marked | Open | | |
+| fable-SHR-02 | minor | Catalog fallback names no real next step; disposition codes shown raw | Open | | |
+| OPUS-031 | minor | Project picker and page show raw error codes | Open | | |
+| COP-M11 | major | Impact failures collapse to "Check the selected folder" | Open | | |
+| COP-M12 | major | `project_capacity_busy` shown as a bare code | Open | | |
+| grok-010 | major | Capacity message reaches MCP only; catalog next step incomplete | Open | | |
+| ASTRA-048 | minor | Usage report copy gives no success feedback | Open | | |
+| COP-N06 | minor | 401 page Copy gives no feedback | Open | | |
+| AGY-UI-06 | minor | Technical details copy failure offers no manual fallback | Open | | |
+| fable-VWB-26 | minor | Save with recording off gives no link to Record settings | Open | | |
+| AGY-VS-03 | blocker | VS Code Management never renders the readiness `state.error` | Open | | |
+| fable-VSX-09 | minor | `requireReady` and `safe()` notify the same failure twice | Open | | |
+
+## WP-03 · Installer first run
+
+Remedy: [installer-first-run-fix.md](installer-first-run-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| COP-B01 | blocker | Windows setup ends at "installed" with no first useful action | Open | | |
+| AGY-IN-01 | blocker | None of the three installers gives first-run guidance; Linux line lacks a full stop | Open | | |
+| grok-002 | blocker | Only an "AIRK Admin" Start-menu shortcut; no Workbench, extension or next-step guidance | Open | | |
+| ASTRA-045 | major | Each platform's install handoff differs and none leads to a first index | Open | | |
+| SOL-044 | major | Windows finish logic handles only the recovery label; no first-run launch | Open | | |
+| fable-INS-01 | major | No `[Run]` section; finish text changed only on failure; one shortcut, no Workbench | Open | | |
+| OPUS-046 | major | One "AIRK Admin" shortcut, no finish-page next steps, no launch after install | Open | | |
+| grok-023 | major | Wizard pages reviewed; finish needs next steps; uninstall file-in-use is a known issue | Open | | |
+| AGY-IN-02 | major | "Earlier AIRK installations" page shown on a fresh install | Open | | |
+| AGY-IN-03 | major | `~/.local/bin` link made only if the folder exists, yet PATH advice always names it | Open | | |
+| AGY-IN-04 | major | The new-terminal PATH caveat is only in the README, not on the finish page | Open | | |
+| ASTRA-015 | major | Package READMEs say indexes are removed, then that reinstall keeps them | Open | | |
+| grok-035 | major | Unix installers print no next steps; macOS consent message does not name the settings pane | Open | | |
+| SOL-045 | minor | Unix finish commands vary and give generic `~/.local/bin` advice even when no link was made | Open | | |
+| AGY-IN-05 | minor | Uninstaller hook list is hand-written (its claim that other agents' hooks are left behind is wrong) | Open | | |
+| fable-INS-02 | minor | "AIRK Admin" in the shortcut, a VS Code command, the walkthrough and CLI errors | Open | | |
+| AGY-IN-07 | cosmetic | Mojibake dash on line 1 of both `README.txt.in` templates | Open | | |
+
+## WP-04 · VS Code entry points
+
+Remedy: [vscode-entry-points-fix.md](vscode-entry-points-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| COP-B02 | blocker | Walkthrough steps complete on command invocation even when prerequisites are unmet | Open | | |
+| grok-001 | blocker | "Create an index" links the Workbench and completes when it opens | Open | | |
+| AGY-VS-02 | blocker | Activity Bar opens a blank Workbench in any state; recovery never runs and the side bar closes | Open | | |
+| AGY-VS-08 | major | Walkthrough says AIRK Admin, completes on commands, step 2 links the wrong page | Open | | |
+| ASTRA-001 | major | Walkthrough completion marks visits as accomplishments; cancelled connect counts | Open | | |
+| SOL-023 | major | Opening Workbench can mark indexing and searching done | Open | | |
+| fable-VSX-05 | major | Walkthrough wording, shared completion event and missing steps | Open | | |
+| OPUS-024 | major | Walkthrough steps tick on commands and skip trust, scope, sign-in and permissions | Open | | |
+| grok-022 | major | Connect step names three clients and never mentions the scope default | Open | | |
+| fable-VSX-01 | major | Status bar item always opens Workbench, whatever its text says | Open | | |
+| ASTRA-039 | major | Status click opens a Workbench that cannot work; launcher closes the side bar | Open | | |
+| grok-019 | major | Status bar click should run the action that matches the state | Open | | |
+| fable-VSX-04 | major | Activity Bar view is empty, behaves like a button and hides recovery messages | Open | | |
+| fable-VSX-02 | major | Untrusted or native-off windows get no notification; commands grey out unexplained | Open | | |
+| grok-032 | major | Gated commands disappear from the palette instead of showing a reason | Open | | |
+| fable-VSX-03 | major | "Not now" silences the install offer in every window forever | Open | | |
+| ASTRA-040 | major | "Review setup attempt" shows an empty success panel | Open | | |
+| OPUS-025 | minor | Status bar always opens Workbench and never reports index or agent readiness | Open | | |
+| OPUS-026 | minor | Gated state shows no notification and hides commands | Open | | |
+| OPUS-030 | minor | Only the Activity Bar path has recovery; Open Workbench has none | Open | | |
+| COP-N02 | minor | Activity Bar is an empty one-shot launcher | Open | | |
+| COP-N03 | minor | Status bar click always opens Workbench | Open | | |
+| COP-N04 | minor | Search selection with an empty selection opens a blank Workbench | Open | | |
+| SOL-022 | minor | Clicking AIRK opens an editor and closes the side bar | Open | | |
+| grok-008 | minor | Launcher tree is empty and closes the side bar without explanation | Open | | |
+| grok-048 | minor | Search selection in an unindexed folder opens an empty search instead of Add a folder | Open | | |
+| AGY-VS-13 | minor | Double "AIRK:" prefixes and unclear browser-versus-editor Management commands | Open | | |
+| AGY-VS-14 | minor | Startup error always says "could not be found" (its untrusted-workspace case is unlikely, see Causes) | Open | | |
+| fable-VSX-07 | minor | Mixed category/title prefixes; hidden runRecordRequest only opens Record settings | Open | | |
+| fable-VSX-08 | minor | Search selection has no context-menu entry or keybinding | Open | | |
+| fable-VSX-09 | minor | `requireReady()` and `safe()` show two notifications for one failure | Open | | |
+| fable-VSX-10 | minor | Connect quick pick has a hand-written client list and no next step after success | Open | | |
+| fable-VSX-11 | minor | Pending setup flag survives reload but the failure kind does not | Open | | |
+| OPUS-027 | cosmetic | "AIRK: AIRK:" title; Admin versus Management; three agent-command phrasings | Open | | |
+| OPUS-029 | cosmetic | Launcher view is empty; its welcome link is never seen | Open | | |
+| grok-026 | cosmetic | Hidden runRecordRequest still contributed; Open AIRK Admin needs a browser note | Open | | |
+| fable-VSX-12 | cosmetic | Appearance and native execution filed under "AIRK: Command Line" | Open | | |
+| grok-044 | cosmetic | Response-mode setting needs a reload hint near the Agents page | Open | | |
+| fable-VSX-13 | cosmetic | Install modal detail is one dense paragraph | Open | | |
+
+## WP-05 · Projects and terminology
+
+Remedy: [project-spaces-and-terminology-fix.md](project-spaces-and-terminology-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| COP-B03 | blocker | Folder added is reported but looks unsearchable until Make readable (the Make readable part is wrong; setup creates the set) | Open | | |
+| ASTRA-020 | blocker | A newly created project does not appear in the picker | Open | | |
+| ASTRA-013 | blocker | Empty terminal picker has no route to creating a project | Open | | |
+| SOL-038 | blocker | Terminal "No projects" suggests starting an already running service | Open | | |
+| AGY-BM-07 | major | Index sets versus project spaces; claims Make readable is required (wrong for new folders) | Open | | |
+| OPUS-033 | major | Folder-added result says nothing about searching it and has no Workbench link | Open | | |
+| OPUS-032 | major | Project space, index set, project and workspace all name one object | Open | | |
+| COP-M14 | major | Several names for one project and scope journey | Open | | |
+| grok-038 | major | Three different empty-state names for the same setup chain | Open | | |
+| AGY-CLI-04 | major | Empty terminal catalog shows an irrelevant start hint and no setup command | Open | | |
+| COP-M02 | major | Terminal has no setup action for an empty project or index scope | Open | | |
+| fable-TRM-01 | major | Terminal empty project list names no command | Open | | |
+| OPUS-043 | major | Terminal "No projects" and "no default read indexes" messages name no command or page | Open | | |
+| fable-BMG-07 | minor | Add folder result leads nowhere; browser index detail has no Open Workbench | Open | | |
+| fable-BMG-13 | minor | "Make readable" section and catalog jargon on every index | Open | | |
+| fable-BMG-08 | minor | Same object named project space, index set, project, workspace, search scope | Open | | |
+
+## WP-06 · Navigation between Management and Workbench
+
+Remedy: [management-workbench-navigation-fix.md](management-workbench-navigation-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| AGY-BM-03 | blocker | No Workbench link in browser Management; index detail Open Workbench suppressed; Add folder result leads nowhere | Open | | |
+| grok-known-03 | blocker | Open group has only Help and Project spaces; Search and Review open the same picker; empty picker dead-ends | Open | | |
+| grok-003 | major | Browser "Search and evidence" and "Review" render only the project picker | Open | | |
+| fable-BMG-02 | major | Search and evidence, Review and the scoring page are project pickers; scoring links in a loop | Open | | |
+| ASTRA-003 | major | VS Code "Open Workbench" on an index discards the index and opens the current scope | Open | | |
+| COP-M01 | major | VS Code index "Open Workbench" opens a generic Workbench | Open | | |
+| OPUS-053 | major | Workbench "Switch workspace" and "Project picker" land on Indexes and sources | Open | | |
+| OPUS-034 | minor | Browser index detail never shows "Open Workbench" because `onUseScope` is not passed | Open | | |
+| SOL-048 | minor | Search and evidence loses its guided task when routed through the picker | Open | | |
+
+## WP-07 · Agent conversation readiness
+
+Remedy: [agent-chat-readiness-fix.md](agent-chat-readiness-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| OPUS-001 | blocker | Browser agent menu disabled; helper requirement shown only after the hidden button, command unnamed | Open | | |
+| OPUS-002 | major | Neither host loads installed agents when the Workbench opens | Open | | |
+| fable-BWB-01 | blocker | Browser agent dropdown disabled until hidden "Choose or refresh clients"; command not named | Open | | |
+| fable-VWB-01 | blocker | VS Code agent dropdown holds only "Choose an agent" | Open | | |
+| AGY-BW-01 | blocker | Browser `helper` never checked on mount; refresh button inside collapsed details | Open | | |
+| AGY-VS-04 | blocker | VS Code never calls `composer.clients` on open; Preview enabled but fails | Open | | |
+| ASTRA-005 | blocker | Browser first-use picker unusable until a hidden capability check | Open | | |
+| SOL-013 | blocker | Fresh browser chat has no primary action to set up an agent | Open | | |
+| COP-B04 | blocker | Browser chat asks for a terminal helper without the exact command | Open | | |
+| grok-017 | major | Helper-missing text says "local AIRK command line", not `airk workbench --web` | Open | | |
+| COP-M05 | major | Agent profiles and Feedback offer actions before helper availability is known | Open | | |
+| OPUS-045 | major | `airk workbench --web` prints nothing about keeping the terminal open or the working folder | Open | | |
+| fable-VWB-14 | major | VS Code hides sign-in status and lets unavailable agents be selected | Open | | |
+| SOL-014 | major | Browser unavailable agent shows only its name; refresh switches agent silently | Open | | |
+| fable-VWB-03 | major | VS Code Preview needs folder, agents and a prior search, none stated | Open | | |
+| OPUS-003 | major | VS Code Preview refuses until a search has run, with internal wording | Open | | |
+| OPUS-012 | major | Browser Preview and Send disabled with no reason | Open | | |
+| fable-BWB-09 | minor | Browser Preview/Send give no reason; button names differ between hosts | Open | | |
+| SOL-026 | major | VS Code Preview has no busy state and can be superseded by repeated clicks | Open | | |
+| grok-039 | cosmetic | Composer's disable-with-reason messages are the pattern to reuse | Open | | |
+| ASTRA-024 | major | VS Code agent working folder fixed to the first local folder | Open | | |
+| SOL-025 | major | VS Code offers no working-folder choice; browser does | Open | | |
+| ASTRA-004 | major | Propose Options and Use in draft replace the message and invalidate the preview | Open | | |
+| SOL-046 | major | Propose Options means different things in the two hosts | Open | | |
+| fable-VWB-18 | minor | Propose Options disabled without reason in VS Code, always enabled in browser | Open | | |
+| OPUS-022 | minor | Propose Options and Use in draft disabled without reason; Stop hidden | Open | | |
+| ASTRA-006 | major | Byte count ignores the context toggle and Help chat | Open | | |
+| fable-VWB-16 | minor | "Send screen context" actually controls all selected evidence | Open | | |
+| AGY-BW-10 | major | Browser Allow sub-agents permanently disabled, tooltip only | Open | | |
+| AGY-VS-12 | major | VS Code Allow sub-agents permanently disabled, tooltip only | Open | | |
+| ASTRA-052 | minor | Allow sub-agents disabled in both hosts; console supports it | Open | | |
+| fable-VWB-17 | minor | Allow sub-agents checkbox has no handler, only a tooltip | Open | | |
+| grok-005 | minor | Always-disabled Allow sub-agents; console `/subagents` works | Open | | |
+| OPUS-011 | minor | Allow sub-agents disabled; VS Code hard-codes `allow_subagents: false` | Open | | |
+| SOL-032 | minor | Allow sub-agents looks configurable but is not | Open | | |
+| fable-VWB-25 | minor | Same editing level called "Auto" and "Edit automatically" | Open | | |
+| OPUS-013 | minor | Editing level names differ; billing shown differently | Open | | |
+| fable-BWB-08 | minor | Browser always prints "Billing: Unknown" | Open | | |
+| fable-VWB-24 | minor | `agentDisplayName` shows Antigravity as "agy" | Open | | |
+| grok-016 | minor | `agentDisplayName` omits agy and gemini | Open | | |
+| SOL-015 | major | Compose bookmark id does not reopen the saved transcript | Open | | |
+| AGY-CLI-05 | major | Terminal Workbench hard-codes the Claude adapter | Open | | |
+| SOL-040 | major | Terminal defaults to Claude and swallows the permission failure | Open | | |
+| OPUS-021 | cosmetic | VS Code Tool activity shows the raw phase string | Open | | |
+| OPUS-050 | cosmetic | Attachment budget control only in VS Code; browser sends null | Open | | |
+| grok-050 | cosmetic | Browser composer has no link to agent profiles | Open | | |
+
+## WP-08 · Agent catalog and discovery
+
+Remedy: [agent-discovery-fix.md](agent-discovery-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| grok-known-02 | blocker | Browser Connection and Sign-in always "Not checked"; fixed folders; no Gemini; four lists (recorded in this note) | Open | | |
+| OPUS-054 | major | Inventory and Connection columns (recorded in this note) | Open | | |
+| grok-049 | major | Browser button and table promise sign-in checks they cannot make | Open | | |
+| fable-SHR-01 | major | At least twelve hand-written agent lists, not four | Open | | |
+| AGY-UI-02 | major | Five divergent hand-written agent lists | Open | | |
+| OPUS-039 | minor | Activity recording has its own agent menu; browser omits connect actions without saying why | Open | | |
+| AGY-VS-07 | major | `airk agents connect` and its VS Code wrapper support only three clients | Open | | |
+| fable-VSX-10 | minor | Connect quick pick is hand-written; success message gives no next step | Open | | |
+| AGY-IN-05 | minor | Uninstaller hard-codes three hook clients (complete today, but a duplicate list) | Open | | |
+| grok-011 | blocker | Connected MCP agents get `scope_required` until a default scope is saved | Open | | |
+| ASTRA-038 | major | Copilot MCP choice can yield no definitions with no explanation | Open | | |
+| SOL-024 | major | Per-window Copilot opt-in invisible; provider gates silent | Open | | |
+| fable-VSX-06 | major | Registration setting defaults on, but a hidden per-window choice is also needed | Open | | |
+| grok-041 | major | No in-UI explanation when Copilot cannot see AIRK | Open | | |
+| fable-BMG-01 | major | Browser agent, settings, record and usage pages send the user to VS Code with no command | Open | | |
+| grok-004 | major | Browser Connect card and Agent settings point only to VS Code | Open | | |
+| AGY-BM-08 | major | Endpoint URL hidden; snippets behind a second disclosure; "Workspaces" name mismatch | Open | | |
+| fable-BMG-10 | minor | Local agent connection card shows no address and no next step | Open | | |
+| OPUS-040 | minor | Browser Agent settings read-only; only a collapsed VS Code instruction says why | Open | | |
+| AGY-BM-04 | major | Service-level Agent profiles menu does nothing; error text generic | Open | | |
+| fable-BMG-03 | major | Inert Agent menu and "Find a project helper"; "helper" never explained | Open | | |
+| SOL-004 | major | "Find a project helper" is a project chooser; helper launch never explained | Open | | |
+| ASTRA-012 | minor | "Find a project helper" lists projects without checking any helper | Open | | |
+| COP-M05 | major | Agent profiles offer actions before helper availability (fix shared with agent-chat-readiness-fix.md) | Open | | |
+
+## WP-08a · Gemini CLI as a Workbench agent
+
+Remedy: [gemini-workbench-agent.md](gemini-workbench-agent.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| grok-known-02 | blocker | Check installed agents omits Gemini (`ADAPTERS` has no `gemini`) | Open | | |
+| fable-VWB-24 | minor | Workbench shows unknown agent ids raw | Open | | |
+| grok-016 | minor | `agentDisplayName` knows four ids | Open | | |
+
+## WP-09 · Storyboard content and real review entry points
+
+Remedy: [design-sample-content-fix.md](design-sample-content-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| AGY-BW-04 | blocker | Browser role buttons search storyboard phrases; review launchers carry demo labels | Open | | |
+| AGY-UI-01 | blocker | Shared review modules embed storyboard copy (its call to remove `manuscript_docx` is wrong; see Causes) | Open | | |
+| AGY-VS-05 | blocker | VS Code Change reports and Run activity open fixed 'patch' and 'hold' forms; empty project gives bare text | Open | | |
+| ASTRA-050 | major | Role starters search for the sample project in every workspace | Open | | |
+| fable-VWB-07 | major | Role guides and Role menu put fixture queries into the user's project | Open | | |
+| fable-VWB-08 | major | Review flows have fixture titles, closed forms and raw-ID case inputs | Open | | |
+| OPUS-004 | major | Role guides fill sample queries; VS Code Role menu overwrites the typed query | Open | | |
+| OPUS-005 | major | Scenario launchers name the design mock's story | Open | | |
+| OPUS-019 | major | Run activity and Change reports open different screens per host | Open | | |
+| fable-BWB-05 | major | Same rail entry opens different screens in browser and VS Code | Open | | |
+| ASTRA-022 | major | Browser Change reports opens the activity trail | Open | | |
+| AGY-VS-09 | major | Query records opens Record settings; Assignments and Policy settings duplicate Agents | Open | | |
+| ASTRA-023 | major | VS Code Query records opens record settings, browser opens records | Open | | |
+| AGY-UI-03 | major | Case review requires typed run ID, decision ID and two SHA-256 values | Open | | |
+| ASTRA-032 | major | Witnessed-case flow needs an opaque run ID before any work | Open | | |
+| AGY-UI-04 | major | Editorial and run review start collapsed with a disabled main button | Open | | |
+| ASTRA-033 | major | Required review inputs and their reasons are hidden in Edit review | Open | | |
+| grok-042 | minor | Role-gated launchers and Compare remedies; case producer limits unexplained | Open | | |
+| SOL-033 | minor | Generic review introduced as "Review exporter patch" | Open | | |
+| ASTRA-034 | minor | "Use … search" fills the box in the browser but runs a search in VS Code | Open | | |
+
+## WP-10 · Inspect a passage where it was selected
+
+Remedy: [inspect-passage-fix.md](inspect-passage-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| OPUS-052 | major | VS Code Inspect passage seems to do nothing (recorded in this note) | Open | | |
+| grok-known-05 | major | No busy state; source panel below all results; failure at the top | Open | | |
+| AGY-VS-01 | blocker | Claims a workspace-route scope mismatch as the root cause; checked and not confirmed | Open | | |
+| AGY-BW-02 | blocker | Browser Inspect passage fills a card below the results and hides the text behind a second button | Open | | |
+| fable-BWB-02 | major | Browser source card after the result list; full text only after "Inspect source →" | Open | | |
+| OPUS-007 | major | Browser has the same layout fault for Inspect and Add to context | Open | | |
+| SOL-011 | major | Browser inspect needs a second disclosure; focus moves only then | Open | | |
+| grok-014 | major | Open file refuses for a folder outside the window, after the panel is drawn | Open | | |
+| fable-VWB-23 | minor | Open file refusals shown as the generic top notice; button always enabled | Open | | |
+
+## WP-11 · Add a passage to context with a visible outcome
+
+Remedy: [add-to-context-fix.md](add-to-context-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| OPUS-051 | blocker | VS Code Add to context fails silently (recorded in this note) | Open | | |
+| grok-known-07 | blocker | No busy state; failure at the top also marks the search failed | Open | | |
+| AGY-VS-01 | blocker | Claims a workspace-route scope mismatch as the root cause; checked and not confirmed | Open | | |
+| OPUS-007 | major | Browser Add to context failure goes to the off-screen "Current source" card | Open | | |
+| AGY-BW-03 | blocker | Browser Add to context does nothing when the fetched content is truncated | Open | | |
+| fable-BWB-03 | major | Browser failure and 128-item message shown below the results; all buttons disabled | Open | | |
+| SOL-012 | major | Browser read can succeed with no origin and add nothing, with no reason | Open | | |
+
+## WP-12 · Evidence desk actions
+
+Remedy: [evidence-desk-actions-fix.md](evidence-desk-actions-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| AGY-BW-05 | blocker | Browser Evidence desk reuses the same display-only cards | Open | | |
+| OPUS-008 | major | Browser Evidence desk has no Inspect, Open, Add to context or Check citation | Open | | |
+| grok-known-06 | major | Evidence cards display-only; Passage to check filled from Search; readiness repeated | Open | | |
+| ASTRA-047 | major | Disabled-tool message points browser users to read-only Agent settings | Open | | |
+| COP-M11 | major | Browser Impact failures collapse to "Check the selected folder" | Open | | |
+| COP-M10 | major | Browser changed-file review needs pasted paths or a diff | Open | | |
+| SOL-030 | major | VS Code Git review has no pasted-input fallback (unconfirmed installed) | Open | | |
+| fable-VWB-20 | minor | Evidence form disabled with no reason; file paths typed by hand | Open | | |
+| COP-N05 | minor | Single-folder file reads refuse only on submit | Open | | |
+| grok-030 | minor | "Open Management Impact" label differs from the Impact command and button | Open | | |
+
+## WP-13 · One search behavior across hosts
+
+Remedy: [search-consistency-fix.md](search-consistency-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| OPUS-006 | major | Search types and header search differ between hosts | Open | | |
+| AGY-BW-06 | major | Browser defaults to Code with the selector hidden | Open | | |
+| fable-VWB-15 | minor | Search type lists differ: Passages/Code vs Code/Documents/Passages | Open | | |
+| SOL-010 | minor | "Documents" searches document facts by name | Open | | |
+| fable-BWB-04 | major | Browser header search swaps in a definition card on partial or Developer results | Open | | |
+| fable-VWB-04 | major | VS Code header search always replaces the list with "Where does … come from?" | Open | | |
+| SOL-034 | minor | "Find the definition behind the code" labels any query | Open | | |
+| SOL-007 | major | Browser promises more results with no continuation | Open | | |
+| SOL-027 | major | VS Code capped result list has no continuation | Open | | |
+| SOL-009 | major | Code and Documents bury why no folder was searched | Open | | |
+| OPUS-018 | minor | "Result order and pin controls" holds an older copy of the results | Open | | |
+| fable-VWB-05 | major | Pin to brief exists only in the hidden duplicate list (Open file is on the source card) | Open | | |
+| fable-VWB-22 | minor | Hidden legacy search form, coverage and counts still rendered | Open | | |
+| grok-025 | minor | Graphical result cards lack the pin action the plain cards have | Open | | |
+| AGY-VS-06 | major | Hidden duplicate result list is the only place with Pin to brief | Open | | |
+| AGY-BW-08 | major | Tree Add to context attaches line 1; messages drawn at page bottom | Open | | |
+| ASTRA-009 | major | Tree Open and Add select only the first line | Open | | |
+| OPUS-010 | major | Tree file actions add or show only the first indexed line | Open | | |
+| fable-VWB-21 | minor | Tree file citation is fixed at lines 1–1 | Open | | |
+| SOL-018 | minor | Same tree label opens a first-line preview in the browser, the original in VS Code | Open | | |
+| COP-M08 | major | Tree open/add result drawn after all content with no focus or busy state | Open | | |
+| AGY-BW-07 | major | Save workflow guide name hidden; imported saved search discards result; rows display-only | Open | | |
+| ASTRA-017 | major | Save workflow guide depends on an input in another closed panel | Open | | |
+| SOL-020 | major | Save workflow guide needs a name from a different disclosure | Open | | |
+| ASTRA-018 | major | Saved-search results are unusable text rows | Open | | |
+| ASTRA-049 | major | Workflow guide outcome rows cannot be selected or attached | Open | | |
+| SOL-047 | major | Guide results have locations but no source actions | Open | | |
+| fable-VWB-13 | minor | Missing indexes lists every unindexed subfolder, never the workspace folder | Open | | |
+| ASTRA-002 | major | Index this folder loses the chosen folder | Open | | |
+| fable-VWB-12 | major | `openIndexing` never supplied, so Index this folder opens a generic list | Open | | |
+| OPUS-023 | minor | Local scoring settings button refuses without a search scope | Open | | |
+| SOL-017 | major | Header search stays live on an unindexed project | Open | | |
+| grok-012 | major | Unindexed project notice gives no way forward; search not gated | Open | | |
+| ASTRA-046 | cosmetic | Keyboard hint always says Ctrl+K | Open | | |
+
+## WP-14 · Search status and collapsed details
+
+Remedy: [search-notices-collapse-fix.md](search-notices-collapse-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| grok-known-04 | major | Every notice is a full paragraph; "passages scored" twice; results two screens down | Open | | |
+| OPUS-049 | major | `searchLimitNote`, `scoringWithheld` and Missing indexes also sit above the results | Open | | |
+| AGY-VS-06 | major | Confirms the duplicate scoring notice (its duplicate result list is in [search-consistency-fix.md](search-consistency-fix.md)) | Open | | |
+
+## WP-15 · Context, pins and source comparisons
+
+Remedy: [context-briefs-conflicts-fix.md](context-briefs-conflicts-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| AGY-VS-10 | major | VS Code Conflicts "+ Add to context" only switches tabs | Open | | |
+| COP-M09 | major | Conflicts add: browser re-adds, VS Code switches tabs | Open | | |
+| fable-VWB-09 | major | Conflicts and review-source add buttons add nothing | Open | | |
+| SOL-031 | major | Review add is a tab switch or a silent refusal | Open | | |
+| OPUS-020 | minor | Claim source add should read "Show in context" | Open | | |
+| ASTRA-026 | minor | Add acts on an item already in context | Open | | |
+| ASTRA-037 | minor | Review source cards ask to attach material already attached | Open | | |
+| AGY-VS-11 | major | Pinned brief items resolve only against the latest search | Open | | |
+| ASTRA-025 | major | Opening pinned evidence depends on the latest results | Open | | |
+| fable-VWB-06 | major | Pinned items fail after a new search and open the file, not the excerpt | Open | | |
+| SOL-029 | major | Concurrent adds can overwrite the latest intent | Open | | |
+| ASTRA-027 | major | Removing an item does not free the 128-item limit | Open | | |
+| SOL-019 | major | Removed excerpts permanently exhaust the draft | Open | | |
+| SOL-028 | minor | VS Code labels screen evidence as "added from search" | Open | | |
+| fable-VWB-27 | minor | Claim statements are never sent or saved | Open | | |
+| AGY-BW-12 | minor | Edit excerpt has no Cancel | Open | | |
+| ASTRA-035 | major | Scope change discards the draft without notice | Open | | |
+| SOL-041 | major | Terminal reports a successful add as a readiness failure | Open | | |
+| SOL-042 | minor | Terminal text trim refuses repeated text; numeric form undocumented | Open | | |
+
+## WP-16 · Browser Workbench routes and retained state
+
+Remedy: [browser-workbench-navigation-fix.md](browser-workbench-navigation-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| OPUS-009 | major | Seven rail entries reload the page and lose context | Open | | |
+| fable-BWB-06 | major | Rail entries that load a new page drop context, draft and results | Open | | |
+| ASTRA-021 | major | Back and copied rail links lose the selected activity | Open | | |
+| SOL-035 | major | Distinct rail links share addresses and lose intent in another tab | Open | | |
+| COP-M03 | major | Browser rail omits shared destinations (on manage and loading pages) | Open | | |
+| grok-006 | major | `projectPageDestinations` is a subset of `WORKBENCH_NAVIGATION` | Open | | |
+| fable-VWB-10 | major | Nineteen rail entries: duplicates, misnamed targets, entries that leave the Workbench | Open | | |
+| grok-020 | major | Destination lists are written by hand in several places | Open | | |
+| grok-036 | cosmetic | VS Code loading shell shows only three destinations | Open | | |
+| AGY-BW-09 | major | Search options Context is a separate local list | Open | | |
+| fable-BWB-07 | minor | Second "Workbench activities" row duplicates the rail | Open | | |
+| OPUS-015 | minor | Hidden second activity row with its own Context | Open | | |
+| ASTRA-007 | major | Record bookmarks resolve only from this browser's history | Open | | |
+| AGY-BW-11 | minor | Record bookmark depends on `localStorage` | Open | | |
+| SOL-015 | major | Compose ID does not reopen a saved conversation | Open | | |
+| ASTRA-008 | major | Saved sessions are names with no open action | Open | | |
+| ASTRA-010 | major | Tree Jobs and logs loses the index and the jobs view | Open | | |
+| SOL-008 | minor | Tree log action discards the selected root | Open | | |
+| OPUS-048 | minor | Open Local scoring settings leaves the Workbench | Open | | |
+| fable-BWB-10 | minor | Read scope and workspace folder chooser unclear; choosing clears results | Open | | |
+| OPUS-014 | minor | "Choose workspace folder" purpose unclear | Open | | |
+| ASTRA-019 | major | "Copy complete export" exports only the shown page | Open | | |
+| SOL-016 | minor | Impact toggle drops Evidence desk state | Open | | |
+
+## WP-17 · Browser Management pages
+
+Remedy: [browser-management-pages-fix.md](browser-management-pages-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| AGY-BM-01 | blocker | Local scoring checkboxes disabled; browser has no change handler | Open | | |
+| AGY-BM-02 | blocker | Verification plan can be prepared but never run | Open | | |
+| grok-043 | major | Scoring can be changed in VS Code and console, not the browser | Open | | |
+| COP-M04 | major | Action-shaped links reach disabled controls and "use VS Code" text | Open | | |
+| AGY-BM-09 | major | Read-only settings hide guidance in collapsed sections; usage Help link has no guide | Open | | |
+| AGY-BM-06 | major | "Review restart" only stops the service and breaks the tab | Open | | |
+| COP-M15 | major | Stop/restart recovery needs terminal commands with no copy control | Open | | |
+| AGY-BM-05 | major | Check folder logs disabled; points to an unrelated picker | Open | | |
+| ASTRA-029 | major | Following a job into a project loses the folder and job | Open | | |
+| SOL-001 | major | View index logs detours through the generic picker | Open | | |
+| ASTRA-011 | major | Load more indexes replaces the first page | Open | | |
+| OPUS-037 | major | Overview has no next-step guidance or Workbench link | Open | | |
+| fable-BMG-06 | major | Overview does not show what a new user must do next | Open | | |
+| grok-031 | major | Overview should be the first-run hub; progress mislabels vector builds | Open | | |
+| AGY-BM-10 | major | Add source folder has no Browse; exclusions need Check source policy first | Open | | |
+| COP-M07 | major | Later source operations use free-text paths | Open | | |
+| COP-M06 | major | Source pagination says "add it with airk" with no command | Open | | |
+| ASTRA-016 | major | "Open Workspace switching" opens Overview | Open | | |
+| SOL-021 | major | Same: workspace Help destination resolves to Overview | Open | | |
+| AGY-BM-12 | major | Feedback project handoff drops the report intent | Open | | |
+| ASTRA-051 | major | Choosing a feedback project loses the report form | Open | | |
+| grok-009 | major | Continue with this project goes to project Help, not feedback | Open | | |
+| fable-BMG-04 | major | Session gate has no button and no way to start the service | Open | | |
+| COP-M13 | major | Browser has no sign-out | Open | | |
+| AGY-BM-11 | major | Impact results display-only; disabled-tool text points to read-only settings | Open | | |
+| COP-M11 | major | Impact failures all say "Check the selected folder" | Open | | |
+| ASTRA-030 | minor | Read-only scoring sends browser users to VS Code; terminal has /scoring | Open | | |
+| SOL-037 | minor | Scoring checkboxes look like settings but are status only | Open | | |
+| fable-VMG-05 | minor | Scoring checkboxes always disabled in both hosts | Open | | |
+| SOL-005 | minor | Browser restart stops the service and asks for terminal steps | Open | | |
+| SOL-002 | minor | Older log entries have no recovery action | Open | | |
+| grok-040 | minor | Jobs and logs tab/route mapping; vector counts wrong from Jobs | Open | | |
+| AGY-BM-13 | minor | Pause/Resume and Watch/Stop watching all shown at once | Open | | |
+| OPUS-035 | minor | Review setup disabled with a hint for one case only | Open | | |
+| AGY-BM-15 | minor | ?index and ?set lost from the browser URL | Open | | |
+| grok-028 | minor | Empty catalog is the real create path the picker should lead to | Open | | |
+| AGY-BM-16 | minor | Help maps workspace to Overview and management to Indexes | Open | | |
+| COP-N07 | minor | Help trust/report actions reveal instructions instead of opening a page | Open | | |
+| ASTRA-031 | minor | "Getting started" marked current on unrelated guides | Open | | |
+| SOL-003 | minor | Direct-load guide links lose the guide | Open | | |
+| AGY-BM-14 | minor | Gate text for non-browser hosts (unreachable branch) and no sign-out | Open | | |
+| grok-018 | minor | Gate and 401 page do not mention the Start-menu shortcut | Open | | |
+| fable-BMG-05 | minor | "Workspace switching" holds only saved folder defaults | Open | | |
+| ASTRA-028 | minor | Invalid folder paths silently disable Review folder default | Open | | |
+| fable-BMG-11 | minor | Project pages show only the coverage card and an installation-wide link | Open | | |
+| OPUS-041 | minor | Coverage card on every project page; rail entries share pages | Open | | |
+| SOL-006 | minor | Moved-folder notice lost without a stored baseline | Open | | |
+| grok-045 | minor | Records and Scoring pages append a second untitled project picker | Open | | |
+| fable-BMG-09 | minor | Non-browser Admin shell code runs only in tests | Open | | |
+| OPUS-036 | cosmetic | Browser setup-guide link opens Help home | Open | | |
+| fable-BMG-12 | cosmetic | Help destination links open the wrong pages | Open | | |
+| OPUS-042 | cosmetic | Dead non-browser App branches and SearchScreen | Open | | |
+| grok-034 | cosmetic | Storage purge is not linked from disk-related problems | Open | | |
+
+## WP-18 · Vector-build progress presentation
+
+Remedy: [index-build-display-fix.md](index-build-display-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| grok-known-01 | major | Progress shows 0 of 0 captured files and "Preparing changes" during a vector build | Open | | |
+| OPUS-038 | major | The same progress panel on Overview shows the same 0 of 0 display | Open | | |
+| AGY-BM-17 | minor | Browser progress and the VS Code explorer show raw counters with no denominator during a vector build | Open | | |
+
+## WP-19 · Terminal input and recovery
+
+Remedy: [terminal-workbench-fix.md](terminal-workbench-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| AGY-CLI-01 | blocker | Enter previews typed slash commands; only F2 runs them | Open | | |
+| AGY-CLI-02 | blocker | Ctrl+C stops instead of exiting; meaning flips when disconnected | Open | | |
+| AGY-CLI-03 | blocker | --web swallows every error and prints nothing on success | Open | | |
+| ASTRA-041 | major | Unrelated --web failures all suggest choosing a project | Open | | |
+| SOL-043 | major | Browser or helper failure reported as one sentence | Open | | |
+| grok-024 | major | --web should open the only project or the picker | Open | | |
+| AGY-CLI-06 | major | Header tab strip is decorative | Open | | |
+| AGY-CLI-07 | major | No paste event or cursor editing on Windows; one-line input display | Open | | |
+| OPUS-044 | minor | Input model: F2 runs, Enter previews, F10 exits | Open | | |
+| grok-033 | minor | Command help is easy to miss; no getting-started text | Open | | |
+| fable-TRM-03 | minor | --web refusal does not list projects or IDs | Open | | |
+| AGY-CLI-08 | minor | airk open prints nothing and lands on index-library; PAGES lacks agent-settings | Open | | |
+| ASTRA-042 | minor | Desktop launch failure has no fallback | Open | | |
+| ASTRA-014 | minor | Invalid picker entries disappear without feedback | Open | | |
+| SOL-039 | minor | Invalid project input clears without guidance | Open | | |
+| ASTRA-043 | minor | Only the draft tail is shown; overflow silently dropped | Open | | |
+| ASTRA-044 | minor | Palette hides most draft options | Open | | |
+| fable-TRM-02 | minor | Console and graphical feature sets differ with no parity table | Open | | |
+| AGY-CLI-09 | minor | Public send subcommand always refuses | Open | | |
+| grok-015 | minor | send refusal does not say how to get a live owner | Open | | |
+
+## WP-20 · VS Code Management
+
+Remedy: [vscode-management-fix.md](vscode-management-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| fable-VMG-02 | minor | VS Code Management has no Overview | Open | | |
+| COP-N01 | minor | Open Management lands on Indexes, unlike the browser | Open | | |
+| grok-007 | minor | airk.management2.open maps to indexes | Open | | |
+| OPUS-028 | minor | Browser and VS Code Management sidebars differ | Open | | |
+| fable-VMG-03 | minor | Agent connection buttons disabled without a reason | Open | | |
+| fable-VMG-04 | minor | Eight-button "Copy or save observations" block; Copy selected silent | Open | | |
+| grok-037 | minor | Help opens a separate editor, not a Management screen | Open | | |
+| grok-021 | minor | Rail always appends Back to Workbench and Help outside the screen catalog | Open | | |
+| grok-030 | minor | Workbench "Open Management Impact" is a command, not a screen | Open | | |
+| grok-046 | minor | Tree Check index status shows no job or vector progress | Open | | |
+| grok-027 | cosmetic | Agent policy settings hidden in a collapsed section | Open | | |
+| grok-036 | cosmetic | Loading shell shows only three destinations | Open | | |
+
+## WP-21 · Navigation, terminology and Help catalog
+
+Remedy: [shared-catalogs-and-wording-fix.md](shared-catalogs-and-wording-fix.md).
+
+| Finding | Severity | Problem | Status | Commit | Proof |
+| --- | --- | --- | --- | --- | --- |
+| grok-020 | major | Seven hand-written destination lists with drifting labels | Open | | |
+| AGY-UI-05 | minor | Help links built as legacy hash links | Open | | |

@@ -15086,3 +15086,20 @@ The owner had every agent CLI updated before 1.9.1 work starts, so the plan's G-
 **Peer plugin.** After the updates, the `peer` plugin 0.2.0 is still enabled in Claude Code, Codex and Antigravity (16 skills in Antigravity), and the 16 linked peer skills still resolve for Copilot and Grok.
 
 **What changed since 1.9 qualification.** Codex, Claude Code and Antigravity changed versions, and Grok 1.0.112 is newer than the 1.0.100 used for 1.9. G-PROBE re-probes each of them before any 1.9.1 package relies on it.
+
+## 13 December 2026 — AIRK 1.9.1 implementation started
+
+**Owner instruction.** "Add those changes to the plan and push the fix branch. Then launch the pairs." It followed a review of the [implementation plan](../../roadmap/1.9.1/impl-plan.md), and it lifts the earlier hold on starting work.
+
+**Plan changes.** Documentation only:
+- a [findings tracker](../../roadmap/1.9.1/findings-tracker.md) that closes the 379 audit findings one by one;
+- a [control record](../../roadmap/1.9.1/impl-plan.md#proof-for-every-changed-control) for every changed control, with proof from a real private service;
+- [end-of-wave checks](../../roadmap/1.9.1/impl-plan.md#end-of-wave-checks) of the user journey and all three platforms;
+- local signed-off commits on package branches, and one-at-a-time landing;
+- a Codex Sol review of lane A's large packages;
+- batched screen approvals;
+- wording corrected from two pairs to three.
+
+**Approvals recorded (G-OWNER).** The instruction approves the fixes as written for the Wave 1 packages that have no open owner decision: WP-05, C-109, C-110 and C-111. WP-05's visible changes still wait for the owner's approval of its scope gallery. C-111 admits no Gemini mode before G-PROBE. WP-21, WP-02 and WP-08 wait for the owner's answers to their open decisions.
+
+**Peer workflow.** The owner's own peer skills (`iokaio/peer-skills-and-workflows-private`, commit `0d853ef`) replaced the earlier copy on all five agent CLIs. Every agent listed all 17 skills once in a fresh session. Peer records stay in the ignored `.peer-skills-and-workflows/` folder of each worktree.
