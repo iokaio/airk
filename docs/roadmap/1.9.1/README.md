@@ -69,7 +69,7 @@ Fix the foundations first. They make every other screen honest about what is rea
 
 ## Related work
 
-- `docs/roadmap/simplification.md`: a separate review of how busy each screen is and which controls and features to cut. It is in progress at the time of writing and is reviewed independently. Read it alongside items 9, 13 and 16 before implementing them.
+- [../simplification.md](../simplification.md): a separate review of how busy each screen is and which controls and features to cut, with impact scores and [mockups](../simplification-mockups/README.md). The owner's choices where it conflicted with this plan are recorded above.
 
 ## Owner choices between this plan and the simplification proposal (13 December 2026)
 
@@ -91,7 +91,7 @@ The simplification proposal (`docs/roadmap/simplification.md`) conflicted with t
 
 Several files end with "Owner decisions". The ones that block implementation are:
 - ~~**Project name.**~~ Decided 13 December 2026: "project" everywhere users see it (item 5).
-- **Workbench URLs.** Whether browser Workbench screens get their own URLs. That needs a native route change and a contract decision; URL fragments avoid it. Item 16.
+- ~~**Workbench URLs.**~~ Decided 13 December 2026: each of the seven rail entries gets its own route (decision 109, item 16).
 - ~~**Gemini CLI.**~~ Decided 13 December 2026: Gemini CLI becomes a full Workbench agent in 1.9.1 (item 8a).
-- **Progress fields.** Whether vector-build progress adds fields to the service's progress record. That is a wire-shape change needing a contract decision. Item 18.
+- ~~**Progress fields.**~~ Decided 13 December 2026: `WorkProgress` gains optional vector-build file counts (decision 110, item 18).
 - **Sample content.** Which design-sample features are removed outright and which wait for real data: item 9.

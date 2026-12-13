@@ -49,7 +49,7 @@ Follow the Antigravity and Grok adapters, which are the closest pattern: ACP cli
    - Add the permission agent variant and map Gemini's modes to AIRK levels.
    - Admit only the modes the probe proves safe; Antigravity and Grok ship in Full access only for this reason (decision 80).
    - Sub-agent support follows the probe.
-   - **Owner decision needed:** the new enum variant changes a persisted settings shape and the generated TypeScript type. It needs a recorded contract decision.
+   - **Owner approved on 13 December 2026 (decision 111):** the new enum variant changes a persisted settings shape and the generated TypeScript type.
 5. **Edit witness and recording.** Bind Gemini edits to the selected index, as decision 88 does for Antigravity. Add a `HookClient` for Gemini's `AfterTool` hook so activity recording works. Hooks record only; they add nothing to the prompt.
 6. **MCP connection.**
    - Teach `airk agents connect` to write Gemini's MCP configuration.

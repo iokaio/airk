@@ -39,7 +39,7 @@ The Admin page (`packages/admin/src/progress.tsx`, `Summary`) renders these fiel
 
 ## Proposed fix
 
-1. Carry the vector build's file progress in `WorkProgress`. For example, add optional `vector_selected_files` and `vector_completed_files` fields set from `selected_artifacts` and `completed_artifacts` in `Tracker::indexed`. This changes a wire shape that Admin, the VS Code extension and the CLI read, so it needs a recorded contract decision and a regenerated TypeScript type before the change.
+1. Carry the vector build's file progress in `WorkProgress`. For example, add optional `vector_selected_files` and `vector_completed_files` fields set from `selected_artifacts` and `completed_artifacts` in `Tracker::indexed`. This changes a wire shape that Admin, the VS Code extension and the CLI read, so it needs a recorded contract decision and a regenerated TypeScript type before the change. **Owner approved this wire change on 13 December 2026 (decision 110).**
 2. Send `enrichment_started` when a vector build begins and `enrichment_prepared` for each prepared batch, or map the vector build's existing events to Embedding, so the page says "Building vectors" while vectors are being built.
 3. Count each committed vector batch as a publication.
 4. On the progress page, when the current job is a vector build:

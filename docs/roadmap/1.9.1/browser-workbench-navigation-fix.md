@@ -92,7 +92,7 @@ The Evidence activity renders either `BrowserImpact` or `WorkbenchEvidenceScreen
 
 ## Owner decisions
 
-1. Whether new Workbench routes are added, or fragments are used (step 2). The service admits only the `search`, `compose` and `records` Workbench views (`crates/airk-endpoint/src/admin_contract/local.rs:120-122`), so new routes are a native route change needing a contract decision; fragments on `/workbench/search` are not.
+1. **Decided by the owner, 13 December 2026 (decision 109):** new Workbench routes, one per rail entry, not fragments. Whether new Workbench routes are added, or fragments are used (step 2). The service admits only the `search`, `compose` and `records` Workbench views (`crates/airk-endpoint/src/admin_contract/local.rs:120-122`), so new routes are a native route change needing a contract decision; fragments on `/workbench/search` are not.
 2. Whether a Compose link should reopen a saved conversation (step 5).
 3. Which duplicate rail entries are removed (step 3).
 

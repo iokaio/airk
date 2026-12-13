@@ -191,8 +191,8 @@ The "Workspace switching" page title and the **Review setup** hint are in [brows
 ## Owner decisions
 
 1. **The user term. Decided by the owner, 13 December 2026: "project".** Every user-facing surface says "project" for this object; "project space", "index set", "workspace" (for this object) and "search scope" go. Internal identifiers do not change. Earlier options were "project" or "project space". Fable and Opus recommend "project"; Copilot recommends "project space". The word "workspace" should stay with VS Code's meaning.
-2. **Terminal setup key.** Should the empty terminal picker offer a key that opens the browser on Add a folder, or only print the commands?
-3. **`--for-folder`.** Implement it in 1.9.1 or remove it?
+2. **Terminal setup key. Decided by the owner, 13 December 2026 (coordinator's recommendation):** the empty terminal picker offers a key that opens browser Management on **Add a folder**, prefilled with the current folder, and also prints the equivalent commands for users without a browser.
+3. **`--for-folder`. Decided with item 2:** implement it in 1.9.1, so `airk open --page index-library --for-folder <folder>` prefills Add a folder through the existing `root` route parameter. The terminal setup key uses it.
 
 ## Findings covered
 
