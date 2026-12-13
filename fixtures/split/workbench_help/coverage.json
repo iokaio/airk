@@ -395,6 +395,9 @@
   "activity_topics": ["workbench-architect","workbench-developer","workbench-qa","workbench-writer","workbench-code","workbench-documents","workbench-evidence","workbench-curate-history","workbench-child-control","workbench-briefs","workbench-decisions","workbench-notes","workbench-change-report","workbench-transfer-records","workbench-workspaces","workbench-manage-indexes","workbench-manage-agents","workbench-manage-service","workbench-jobs-logs-usage","workbench-conversation-settings","workbench-local-scoring","workbench-connect-editor"],
   "retired_topics": ["settings-hook-budgets","settings-hook-task-facts","settings-hook-code-facts","settings-hook-release-facts","settings-hook-review-facts","settings-hook-change-review-facts","settings-hook-evidence-facts","settings-hook-log-facts","settings-hook-test-facts","settings-hook-research-facts","settings-hook-acceptance-facts","settings-hook-plan-facts"],
   "pending": [
+    {"kind":"browser_screen","id":"evidence","owner":"WP-16","reason":"The admitted Evidence route awaits browser binding and Help coverage"},
+    {"kind":"browser_screen","id":"context","owner":"WP-16","reason":"The admitted Context route awaits browser binding and Help coverage"},
+    {"kind":"browser_screen","id":"activity","owner":"WP-16","reason":"The admitted Activity route awaits browser binding and Help coverage"},
     {"kind":"browser_trust","id":"Decision 25 HTTP token","owner":"local trust","reason":"Persistent token and launch proof are a separate release dependency"},
     {"kind":"legacy_help","id":"Hook administration","owner":"hooks","reason":"Remaining hook administration guidance belongs with its native owner"},
     {"kind":"help_chat","id":"enforced read-only and no children","owner":"agent host","reason":"The Claude Help chat path is implemented with read-only policy and children disabled. The 20 installed attempted-edit trials and real Claude journeys are pending. Other adapters refuse Help chat."},

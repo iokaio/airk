@@ -181,3 +181,107 @@ fn local_trust_cases() {
         );
     }
 }
+
+/// Decision 109 routes, including predecessors and refusals.
+#[test]
+fn workbench_route_cases() {
+    let project = format!("/admin/spaces/{PROJECT}");
+    let expected = json!({
+        "schema": "airk.admin.workbench-route-cases/1",
+        "admitted": [
+            [format!("{project}/workbench/search"), "workbench", "Search"],
+            [format!("{project}/workbench/evidence"), "workbench", "Evidence"],
+            [format!("{project}/workbench/context"), "workbench", "Context"],
+            [format!("{project}/workbench/activity"), "workbench", "Activity"],
+            [format!("{project}/workbench/records"), "workbench", "Records"],
+            [format!("{project}/manage/overview"), "manage", "Management"],
+            [format!("{project}/manage/help"), "manage", "Help"],
+            [format!("{project}/workbench/compose"), "workbench", null],
+            [format!("{project}/workbench/compose/{RECORD}"), "workbench", null],
+            [format!("{project}/workbench/records/{RECORD}"), "workbench", null]
+        ],
+        "refused": [
+            format!("{project}/workbench/evidence/{RECORD}"),
+            format!("{project}/workbench/context/{RECORD}"),
+            format!("{project}/workbench/activity/{RECORD}"),
+            "/admin/spaces/service/workbench/evidence",
+            "/admin/spaces/service/workbench/context",
+            "/admin/spaces/service/workbench/activity",
+            format!("{project}/workbench/Evidence"),
+            format!("{project}/workbench/Context"),
+            format!("{project}/workbench/Activity"),
+            format!("{project}/workbench/evidence/"),
+            format!("{project}/workbench/context/"),
+            format!("{project}/workbench/activity/"),
+            format!("{project}/workbench/evidence/{RECORD}/extra"),
+            format!("{project}/workbench/context/{RECORD}/extra"),
+            format!("{project}/workbench/activity/{RECORD}/extra"),
+            "/admin/spaces/prj_ABC/workbench/evidence",
+            "/admin/spaces/prj_ABC/workbench/context",
+            "/admin/spaces/prj_ABC/workbench/activity",
+            format!("{project}/workbench/unknown"),
+            format!("{project}/workbench/search/{RECORD}"),
+            format!("{project}/workbench/compose/00000000000000000000000000000000"),
+            format!("{project}/workbench/records/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+            format!("{project}/workbench/context?scope=idx_02020202020202020202020202020202"),
+            format!("{project}/workbench/context#draft=example")
+        ]
+    });
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/split/i3/workbench_route_cases.json");
+    if std::env::var("AIRK_WRITE_WORKBENCH_ROUTE_CASES").as_deref() == Ok("1") {
+        fs::write(
+            &file,
+            format!("{}\n", serde_json::to_string_pretty(&expected).unwrap()),
+        )
+        .unwrap();
+    }
+    let actual: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(actual, expected);
+
+    let host = ["localhost:1234".into()];
+    let request = |target| LocalRequest {
+        target,
+        origin_form: true,
+        loopback_connection: true,
+        listener_port: 1234,
+        method: "GET",
+        host: &host,
+        origin: &[],
+        fetch_site: &[],
+        request_header: &[],
+        content_type: &[],
+        content_length: None,
+        upgrade: false,
+        peer: PeerProof::SameUser,
+    };
+    let space = Space::Project(PROJECT.parse().unwrap());
+    let mut roster_rail = WORKBENCH_ROUTES.iter().filter(|entry| entry.rail.is_some());
+    for case in actual["admitted"].as_array().unwrap() {
+        let target = case[0].as_str().unwrap();
+        let screen = match case[1].as_str().unwrap() {
+            "workbench" => Screen::Workbench,
+            "manage" => Screen::Manage,
+            other => panic!("unexpected screen {other}"),
+        };
+        let shell = LocalRoute::Shell { space, screen };
+        assert_eq!(route(target), Some(shell.clone()), "{target}");
+        assert_eq!(admit(&request(target)), Ok(shell.clone()), "{target}");
+        assert_eq!(shell.requires_retained_peer(), screen == Screen::Workbench);
+        if let Some(label) = case[2].as_str() {
+            let entry = roster_rail.next().unwrap();
+            assert_eq!(entry.rail, Some(label));
+            assert_eq!(target, format!("{project}/{}/{}", entry.area, entry.view));
+        }
+    }
+    assert!(roster_rail.next().is_none());
+    for target in actual["refused"].as_array().unwrap() {
+        let target = target.as_str().unwrap();
+        assert_eq!(route(target), None, "{target}");
+        assert_eq!(
+            admit(&request(target)),
+            Err(AdminCode::AdminNotFound),
+            "{target}"
+        );
+    }
+}

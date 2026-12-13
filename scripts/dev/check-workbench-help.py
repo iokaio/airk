@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = "fixtures/split/workbench_help/coverage.json"
 MANIFEST = "packages/ui/generated/help-manifest.json"
 NATIVE = "crates/airk-mcp/src/help/content.json"
+I3_SCHEMA = "packages/contracts-gen/i3.schema.json"
 
 
 def read_json(root, relative):
@@ -33,6 +34,33 @@ def rust_variants(root, relative, name):
     if not variants:
         raise ValueError(f"No variants for {name} in {relative}")
     return [re.sub(r"(?<!^)(?=[A-Z])", "_", variant).lower() for variant in variants]
+
+
+def admitted_browser_views(root):
+    routes = read_json(root, I3_SCHEMA).get("workbench_routes")
+    if not isinstance(routes, list) or not routes:
+        raise ValueError(f"{I3_SCHEMA} requires a nonempty workbench_routes roster")
+    views = [route["view"] for route in routes if route["area"] == "workbench"]
+    if not views:
+        raise ValueError(f"{I3_SCHEMA} has no admitted Workbench views")
+    if len(set(views)) != len(views):
+        raise ValueError(f"{I3_SCHEMA} has duplicate admitted Workbench views")
+    return set(views)
+
+
+def browser_route_errors(admitted, bound, pending):
+    bound = set(bound)
+    pending_screens = [row for row in pending if row["kind"] == "browser_screen"]
+    pending = {row["id"] for row in pending_screens}
+    return [
+        *(f"Bound browser screen is not natively admitted: {view}" for view in sorted(bound - admitted)),
+        *(f"Admitted Workbench view needs a browser screen or pending row: {view}"
+          for view in sorted(admitted - bound - pending)),
+        *(f"Pending browser screen is already bound: {view}" for view in sorted(pending & bound)),
+        *(f"Pending browser screen is not natively admitted: {view}" for view in sorted(pending - admitted)),
+        *(f"Pending browser screen must be owned by WP-16: {row['id']}"
+          for row in pending_screens if row.get("owner") != "WP-16"),
+    ]
 
 
 def production_roster(root, native):
@@ -76,11 +104,8 @@ def production_roster(root, native):
     browser_contract = "crates/airk-endpoint/src/admin_contract/local.rs"
     browser_workbench = "crates/airk-endpoint/src/admin_contract/local/workbench.rs"
     browser_routes = "packages/admin/src/browserRoutes.ts"
-    native_views, = source_matches(root, browser_contract, r'let view = path\.strip_prefix\("workbench/"\)\?;\s+if matches!\(view, ([^\n]+)\)')
-    browser_screens = re.findall(r'"([^"]+)"', native_views)
     screen_types = source_matches(root, browser_routes, r"area: 'workbench'; view: ([^;}\n]+)")
-    if Counter(browser_screens) != Counter(re.findall(r"'([^']+)'", " ".join(screen_types))):
-        raise ValueError("Workbench browser screen types differ from native routes")
+    browser_screens = re.findall(r"'([^']+)'", " ".join(screen_types))
     manage_types, = source_matches(root, browser_routes, r"MANAGE_VIEWS = \[([\s\S]+?)\] as const;")
     browser_manage = re.findall(r"'([^']+)'", manage_types)
     project_events, = source_matches(root, browser_contract, r'if rest == "(events)" \{')
@@ -181,8 +206,11 @@ def run_check(root, require_complete=False):
     if manifest.get("native") != native:
         raise ValueError("Shipping Help differs from the complete native Help projection")
     anchors = renderer.Markdown(manifest["topics"]).anchors
-    errors = compare_coverage(fixture["expected"], fixture["pending"], production_roster(root, native),
-                              manifest, native, anchors)
+    production = production_roster(root, native)
+    errors = browser_route_errors(admitted_browser_views(root), production["browser_screen"],
+                                  fixture["pending"])
+    errors += compare_coverage(fixture["expected"], fixture["pending"], production,
+                               manifest, native, anchors)
     for topic, expected in fixture["instruction_sections"].items():
         # The first heading is the exact article title added by the shared projection.
         if Counter(anchors.get(topic, ())[1:]) != Counter(expected):

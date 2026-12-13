@@ -5,8 +5,9 @@
 //! sends. The checked-in copy, `packages/contracts-gen/i3.schema.json`, is
 //! pinned by the `admin_contract_schema` test; `scripts/dev/contract_types.py
 //! i3` renders the TypeScript types from it. Formats of identities and
-//! secrets, and constant fields, are written here by hand. Admission inputs
-//! and outcomes are server-side only and are not exported.
+//! secrets, and constant fields, are written here by hand. The Workbench
+//! route roster is exported for browser navigation. Transport admission
+//! inputs and outcomes stay server-side.
 use super::{
     AcknowledgedMutationCall, AdminCode, Envelope, EventStreamRequest, MutationPreparation,
     OperationRow, PreparedMutationCall, RecoverMutationCall, ReviewedCall, StreamLine,
@@ -113,5 +114,6 @@ pub fn document() -> serde_json::Value {
         "i3_contract": super::I3_CONTRACT,
         "roots": roots,
         "$defs": definitions,
+        "workbench_routes": super::local::WORKBENCH_ROUTES,
     })
 }

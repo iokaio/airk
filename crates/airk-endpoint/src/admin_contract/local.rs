@@ -91,6 +91,49 @@ impl LocalRoute<'_> {
     }
 }
 
+/// One address relative to a canonical project space.
+#[derive(Serialize)]
+pub(super) struct WorkbenchRoute {
+    rail: Option<&'static str>,
+    area: &'static str,
+    view: &'static str,
+    accepts_id: bool,
+}
+
+const fn workbench_view(
+    rail: Option<&'static str>,
+    view: &'static str,
+    accepts_id: bool,
+) -> WorkbenchRoute {
+    WorkbenchRoute {
+        rail,
+        area: "workbench",
+        view,
+        accepts_id,
+    }
+}
+
+pub(super) const WORKBENCH_ROUTES: &[WorkbenchRoute] = &[
+    workbench_view(Some("Search"), "search", false),
+    workbench_view(Some("Evidence"), "evidence", false),
+    workbench_view(Some("Context"), "context", false),
+    workbench_view(Some("Activity"), "activity", false),
+    workbench_view(Some("Records"), "records", true),
+    WorkbenchRoute {
+        rail: Some("Management"),
+        area: "manage",
+        view: "overview",
+        accepts_id: false,
+    },
+    WorkbenchRoute {
+        rail: Some("Help"),
+        area: "manage",
+        view: "help",
+        accepts_id: false,
+    },
+    workbench_view(None, "compose", true),
+];
+
 fn screen(space: Space, path: &str) -> Option<Screen> {
     if let Some(view) = path.strip_prefix("manage/") {
         if matches!(view, "records" | "scoring") {
@@ -116,16 +159,15 @@ fn screen(space: Space, path: &str) -> Option<Screen> {
     if space == Space::Service {
         return None;
     }
-    let view = path.strip_prefix("workbench/")?;
-    if matches!(view, "search" | "compose" | "records")
-        || view.split_once('/').is_some_and(|(kind, id)| {
-            matches!(kind, "compose" | "records") && id.parse::<WorkbenchId>().is_ok()
-        })
-    {
-        Some(Screen::Workbench)
-    } else {
-        None
-    }
+    let path = path.strip_prefix("workbench/")?;
+    let (view, id) = path
+        .split_once('/')
+        .map_or((path, None), |(view, id)| (view, Some(id)));
+    let entry = WORKBENCH_ROUTES
+        .iter()
+        .find(|entry| entry.area == "workbench" && entry.view == view)?;
+    id.is_none_or(|id| entry.accepts_id && id.parse::<WorkbenchId>().is_ok())
+        .then_some(Screen::Workbench)
 }
 
 /// Parse canonical origin-form targets. Project existence is not a routing decision.

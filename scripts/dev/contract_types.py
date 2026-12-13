@@ -3,7 +3,7 @@
 
 The Rust owner emits the schema (for I2: `cargo test -p airkctl --lib
 contract_schema` pins `packages/vscode/src/generated/i2.schema.json`; for I3:
-`cargo test -p airk-cli --lib admin_contract` pins
+`cargo test -p airk-endpoint --lib admin_contract_schema_matches_the_checked_in_copy` pins
 `packages/contracts-gen/i3.schema.json`). This renderer turns a schema into the
 `.ts` file beside it. It supports only the constructs the contracts use and
 fails on anything else, so it never guesses a type.
@@ -230,6 +230,26 @@ def main(argv=None):
     alias = declaration_target(args.contract)
     if alias is not None:
         declaration_only(rendered, args.contract)
+    if args.contract == "i3":
+        schema = CONTRACTS["i3"]
+        document = json.loads(schema.read_text(encoding="utf-8"))
+        routes = document.get("workbench_routes")
+        if not isinstance(routes, list) or not routes:
+            print(f"{schema.relative_to(ROOT).as_posix()} requires a nonempty workbench_routes roster",
+                  file=sys.stderr)
+            return 1
+        routes_target = schema.with_name("i3.routes.ts")
+        routes_source = HEADER.format(schema=schema.relative_to(ROOT).as_posix(),
+                                      title=document["title"])
+        routes_source += ("export const WORKBENCH_ROUTES = "
+                          + json.dumps(routes, indent=4)
+                          + " as const;\n")
+        if args.write:
+            routes_target.write_text(routes_source, encoding="utf-8", newline="\n")
+        elif not routes_target.exists() or routes_target.read_text(encoding="utf-8") != routes_source:
+            print(f"{routes_target.relative_to(ROOT).as_posix()} differs from its schema; run --write after review",
+                  file=sys.stderr)
+            return 1
     if args.write:
         target.write_text(rendered, encoding="utf-8", newline="\n")
         if alias is not None:

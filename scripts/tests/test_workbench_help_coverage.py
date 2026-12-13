@@ -53,6 +53,40 @@ class WorkbenchHelpCoverageTests(unittest.TestCase):
 
 
 
+class WorkbenchRouteCoverageTests(unittest.TestCase):
+    def test_admitted_view_requires_screen_or_pending_row(self):
+        self.assertEqual(GATE.browser_route_errors({"search", "evidence"}, ["search"], []), [
+            "Admitted Workbench view needs a browser screen or pending row: evidence",
+        ])
+
+    def test_bound_screen_requires_native_admission(self):
+        self.assertEqual(GATE.browser_route_errors({"search"}, ["search", "evidence"], []), [
+            "Bound browser screen is not natively admitted: evidence",
+        ])
+
+    def test_bound_screen_cannot_remain_pending(self):
+        pending = [{"kind": "browser_screen", "id": "evidence",
+                    "owner": "WP-16", "reason": "Awaiting browser binding"}]
+        self.assertEqual(GATE.browser_route_errors({"search", "evidence"}, ["search"], pending), [])
+        self.assertEqual(GATE.browser_route_errors({"search", "evidence"}, ["search", "evidence"],
+                                                  pending), [
+            "Pending browser screen is already bound: evidence",
+        ])
+
+    def test_pending_browser_screen_requires_wp_16_owner(self):
+        pending = [{"kind": "browser_screen", "id": "evidence",
+                    "owner": "wrong-owner", "reason": "Awaiting browser binding"}]
+        self.assertEqual(GATE.browser_route_errors({"search", "evidence"}, ["search"], pending), [
+            "Pending browser screen must be owned by WP-16: evidence",
+        ])
+
+    def test_missing_or_empty_native_roster_fails(self):
+        for schema in ({}, {"workbench_routes": []}):
+            with self.subTest(schema=schema), patch.object(GATE, "read_json", return_value=schema):
+                with self.assertRaisesRegex(ValueError, "requires a nonempty workbench_routes roster"):
+                    GATE.admitted_browser_views(ROOT)
+
+
 class WorkbenchHelpBuildGateTests(unittest.TestCase):
     def check_candidate(self, remove_from_production):
         read_json = GATE.read_json
@@ -67,7 +101,7 @@ class WorkbenchHelpBuildGateTests(unittest.TestCase):
         else:
             fixture["expected"].remove(row)
         with (patch.object(GATE, "read_json", side_effect=lambda _root, path:
-                           fixture if path == GATE.FIXTURE else native),
+                           fixture if path == GATE.FIXTURE else read_json(ROOT, path)),
               patch.object(GATE, "production_roster", return_value=production),
               redirect_stdout(StringIO()),
               redirect_stderr(StringIO()) as diagnostics):

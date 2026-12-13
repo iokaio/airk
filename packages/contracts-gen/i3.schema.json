@@ -6524,5 +6524,55 @@
     "AgentEvidence",
     "IndexWatchState"
   ],
-  "title": "airk admin I3 contract"
+  "title": "airk admin I3 contract",
+  "workbench_routes": [
+    {
+      "accepts_id": false,
+      "area": "workbench",
+      "rail": "Search",
+      "view": "search"
+    },
+    {
+      "accepts_id": false,
+      "area": "workbench",
+      "rail": "Evidence",
+      "view": "evidence"
+    },
+    {
+      "accepts_id": false,
+      "area": "workbench",
+      "rail": "Context",
+      "view": "context"
+    },
+    {
+      "accepts_id": false,
+      "area": "workbench",
+      "rail": "Activity",
+      "view": "activity"
+    },
+    {
+      "accepts_id": true,
+      "area": "workbench",
+      "rail": "Records",
+      "view": "records"
+    },
+    {
+      "accepts_id": false,
+      "area": "manage",
+      "rail": "Management",
+      "view": "overview"
+    },
+    {
+      "accepts_id": false,
+      "area": "manage",
+      "rail": "Help",
+      "view": "help"
+    },
+    {
+      "accepts_id": true,
+      "area": "workbench",
+      "rail": null,
+      "view": "compose"
+    }
+  ]
 }

@@ -104,17 +104,47 @@ class Render(unittest.TestCase):
             root = Path(temporary)
             schema = root / "fixture.schema.json"
             schema.write_text(json.dumps({"title": "fixture", contract + "_contract": 1,
-                "$defs": {"A": {"type": "array", "items": {"type": ["string", "null"]}}}}), encoding="utf-8")
+                "$defs": {"A": {"type": "array", "items": {"type": ["string", "null"]}}},
+                "workbench_routes": [
+                    {"rail": "Search", "area": "workbench", "view": "search", "accepts_id": False},
+                    {"rail": "Help", "area": "manage", "view": "help", "accepts_id": False},
+                ]}), encoding="utf-8")
             with mock.patch.dict(TYPES.CONTRACTS, {contract: schema}), mock.patch.object(TYPES, "ROOT", root):
                 self.assertEqual(TYPES.main([contract, "--write"]), 0)
                 canonical = root / "fixture.ts"
                 alias = root / f"packages/vscode/src/generated/{contract}.d.ts"
                 self.assertEqual(alias.read_bytes(), canonical.read_bytes())
                 self.assertEqual(TYPES.main([contract, "--check"]), 0)
+                runtime = root / "i3.routes.ts"
+                prefix = "export const WORKBENCH_ROUTES = "
+                source = runtime.read_text(encoding="utf-8")
+                self.assertIn("Do not edit.", source)
+                payload = source.split(prefix, 1)[1].removesuffix(" as const;\n")
+                self.assertEqual(json.loads(payload), [
+                    {"rail": "Search", "area": "workbench", "view": "search", "accepts_id": False},
+                    {"rail": "Help", "area": "manage", "view": "help", "accepts_id": False},
+                ])
+                self.assertNotIn(prefix, alias.read_text(encoding="utf-8"))
+                runtime.write_text(source.replace('"search"', '"unknown"'), encoding="utf-8")
+                self.assertEqual(TYPES.main([contract, "--check"]), 1)
+                self.assertEqual(TYPES.main([contract, "--write"]), 0)
+                self.assertEqual(TYPES.main([contract, "--check"]), 0)
                 alias.write_bytes(alias.read_bytes() + b"\n")
                 self.assertEqual(TYPES.main([contract, "--check"]), 1)
                 alias.unlink()
                 self.assertEqual(TYPES.main([contract, "--check"]), 1)
+
+    def test_i3_without_route_roster_refuses_generation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            schema = root / "i3.schema.json"
+            schema.write_text('{"title":"fixture","i3_contract":1,"$defs":{}}', encoding="utf-8")
+            with mock.patch.dict(TYPES.CONTRACTS, {"i3": schema}), mock.patch.object(TYPES, "ROOT", root):
+                with mock.patch("sys.stderr") as stderr:
+                    self.assertEqual(TYPES.main(["i3", "--write"]), 1)
+                self.assertIn("requires a nonempty workbench_routes roster",
+                              "".join(call.args[0] for call in stderr.write.call_args_list))
+                self.assertFalse((root / "i3.routes.ts").exists())
 
     def test_declaration_guard_refuses_runtime_even_inside_documentation_escape(self):
         valid = '/* doc */ export const I3_CONTRACT = 1; export type A = { x?: Array<string | null>; };'
