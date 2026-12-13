@@ -353,6 +353,7 @@ Native work with no screen of its own: C-109 and C-111 (landed), C-110, the WP-0
 - A shared module lands with the first screen that uses it, and keeps the other hosts working until their own screen lands.
 - The pair of SCR-01 drops wording or layout steps that the finished screen makes unnecessary. It records each one in its report with the finding it closes.
 - Each screen is one package branch, `fix/1.9.1-scr-<nn>`. SCR-01 continues on `fix/1.9.1-wp-05`, which already holds the project wording module and `--for-folder`.
+- Each screen updates the selectors for the labels it changes in `scripts/integrated-suite` and `scripts/ui-review`, in a separate commit that lands with the screen. A check is never removed or loosened without a listed reason. Scripts that need an installed build stay unverified until the installer run.
 - A screen handoff names every package acceptance item it meets and every one it leaves to a later screen, by screen number. An item left to nobody blocks the handoff.
 - SCR-02, SCR-03, SCR-06 and SCR-08 use `peer-implementation`. The others use a producer with `peer-review`. Lane A's SCR-02 and SCR-03 also get a Codex GPT 6.2 Sol review.
 
