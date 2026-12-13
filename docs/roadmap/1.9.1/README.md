@@ -90,7 +90,7 @@ The simplification proposal (`docs/roadmap/simplification.md`) conflicted with t
 ## Decisions the owner must make
 
 Several files end with "Owner decisions". The ones that block implementation are:
-- **Project name.** Which single name users see for a project: item 5.
+- ~~**Project name.**~~ Decided 13 December 2026: "project" everywhere users see it (item 5).
 - **Workbench URLs.** Whether browser Workbench screens get their own URLs. That needs a native route change and a contract decision; URL fragments avoid it. Item 16.
 - ~~**Gemini CLI.**~~ Decided 13 December 2026: Gemini CLI becomes a full Workbench agent in 1.9.1 (item 8a).
 - **Progress fields.** Whether vector-build progress adds fields to the service's progress record. That is a wire-shape change needing a contract decision. Item 18.

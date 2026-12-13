@@ -190,7 +190,7 @@ The "Workspace switching" page title and the **Review setup** hint are in [brows
 
 ## Owner decisions
 
-1. **The user term.** Approve "project", or choose "project space". Fable and Opus recommend "project"; Copilot recommends "project space". The word "workspace" should stay with VS Code's meaning.
+1. **The user term. Decided by the owner, 13 December 2026: "project".** Every user-facing surface says "project" for this object; "project space", "index set", "workspace" (for this object) and "search scope" go. Internal identifiers do not change. Earlier options were "project" or "project space". Fable and Opus recommend "project"; Copilot recommends "project space". The word "workspace" should stay with VS Code's meaning.
 2. **Terminal setup key.** Should the empty terminal picker offer a key that opens the browser on Add a folder, or only print the commands?
 3. **`--for-folder`.** Implement it in 1.9.1 or remove it?
 
