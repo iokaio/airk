@@ -15158,3 +15158,14 @@ Screens still need the owner's approval before visible changes are built.
 **OWNER-01 (blocker, WP-08).** VS Code **Check installed agents and sign-in** is always refused with `workbench_owner_unverified`, and the page hides the refusal. Cause and fix: [agent note](../../roadmap/1.9.1/agent-discovery-fix.md), cause 3a.
 
 **Lane C.** C-110 holds the contract-generation lock from `0c780fb17`. Its reserved files now include `crates/airk-frontend/src/project_client/status_observation.rs`, so cached status replies never repeat old counts. Quick index status may carry the counts only from a sample the supervisor already holds.
+
+## 13 December 2026 — C-111 landed; WP-08 starts
+
+**C-111 landed** at `5a6b52b76`. It adds tests only: the Gemini permission setting already existed. A hand-written 1.9.0 settings file loads unchanged, the Gemini key saves and reloads, and every Gemini editing level is refused while no mode is qualified.
+- Review: the Copilot companion reviewed read-only with no findings. The coordinator read the full diff and reviewed the contract.
+- The pair ran the tests on Windows on the commit that landed: 4 focused `airk-core` tests, the I2 and I3 schema tests, the native permission cases and both drift checks. The coordinator did not rerun them, because the landed commit is the tested commit. Linux and macOS were not run.
+- Still open: which Gemini modes are safe waits for G-PROBE; refusal through the real CLI belongs to WP-08a.
+
+**WP-05 scope gallery** (22 items) is with the owner. No visible change is built until the owner answers.
+
+**WP-08** goes to lane B. `OWNER-01` comes first, as its own commit, so it can land before the rest of the package. The pair sends the catalog shape to the coordinator before writing contract code.
