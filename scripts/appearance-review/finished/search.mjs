@@ -19,20 +19,21 @@ const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
 const ICONS = { Search: 'M14 14l4 4 M15 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0', Evidence: 'M6 2h11v13H6z M3 6v12h10', Context: 'M4 2h9l3 4v12H4z M7 9h6m-6 4h6',
   Activity: 'M1 10h4l3-7 4 14 3-9 3 2', Records: 'M4 2h12v16H4z M7 6h6m-6 4h6m-6 4h6', Management: 'M3 5h14M3 10h14M3 15h14M7 3v4m6 1v4m-6 1v4',
   Help: 'M10 1a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M7 7q0-4 4-3 5 2 0 6l-1 2m0 2v1' };
-const entry = (name, count) => `<a href="#"${name === 'Search' ? ' aria-current="page"' : ''}><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+const entries = current => (name, count) => `<a href="#"${name === current ? ' aria-current="page"' : ''}><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor"
   stroke-width="1.5" stroke-linejoin="round"><path d="${ICONS[name]}"/></svg><span class="wk-nav-label">${name}</span>${count ? `<span class="wk-count">${count}</span>` : ''}</a>`;
 const TREE = `<section class="wk-project-tree"><details class="wk-tree-node wk-named-root" open><summary><span></span><span title="">payments-api</span></summary>
   ${['src/config/retry.ts', 'src/payments/retry_policy.ts', 'src/server.ts'].map(file => `<button type="button" class="wk-tree-file">${file}</button>`).join('')}</details>
   ${['payments-web', 'payments-docs'].map(name => `<details class="wk-tree-node wk-named-root"><summary><span></span><span title="">${name}</span></summary></details>`).join('')}</section>`;
 
 /** The whole page: title bar, side menu, search and conversation. */
-export function page(mode, { work, chat, held = 1, folders = '3 indexed folders', tree, closed }) {
+export function page(mode, { work, chat, held = 1, folders = '3 indexed folders', tree, closed, heading: title = 'Search', current = 'Search', picker = select('Project', project.name) }) {
+  const entry = entries(current);
   return `<div class="wk-shell"><header class="wk-title-bar"><div class="wk-brand"><i aria-hidden="true"></i><span>AIRK Workbench</span></div>
     <button class="airk-appearance-toggle" type="button" role="switch" aria-checked="${mode === 'dark'}"><span class="airk-appearance-track"></span>Dark</button></header>
-  <aside class="wk-rail"><div class="project-pick"><span class="wk-eyebrow">Project</span>${select('Project', project.name)}<small>${folders}</small></div>
+  <aside class="wk-rail"><div class="project-pick"><span class="wk-eyebrow">Project</span>${picker}<small>${folders}</small></div>
     <nav><section>${['Search', 'Evidence'].map(name => entry(name)).join('')}${entry('Context', held)}${entry('Activity')}${entry('Records')}</section>
     <section>${entry('Management')}${entry('Help')}</section></nav><div class="browse">${button(tree ? 'Hide files' : 'Browse files')}${tree ? TREE : ''}</div></aside>
-  <main class="wk-main"><header class="wk-header plain"><h1>Search</h1>${closed ?? ''}</header>
+  <main class="wk-main"><header class="wk-header plain"><h1>${title}</h1>${closed ?? ''}</header>
     <div class="${closed ? 'wk-single' : 'wk-columns'}"><div class="wk-work">${work}</div>${chat}</div></main></div>`;
 }
 
@@ -49,6 +50,8 @@ function result(item, { added, busy, body } = {}) {
 const list = (rows, options = {}) => `<ul class="wb-citations">${rows.map((item, at) => result(item, options[at])).join('')}</ul>`;
 const results = (summary, body, notice = '', more = details()) => form() + `<section class="wk-card wk-task"><div class="results-head"><h2>Results</h2><p role="status">${summary}</p></div>${notice}${more}${body}</section>`;
 const found = passages.length + ' matches · 3 of 3 indexes searched';
+/** Beside the count when the local model ordered the list. */
+const scored = `Locally scored ${button('Show ordinary order', 'wk-link')}`;
 const inContext = { 0: { added: true } };
 
 const MESSAGE = 'Which setting controls the retry limit, and where is it used?';
@@ -65,14 +68,15 @@ const pane = body => `<section class="wk-card wk-agent" aria-label="Agent conver
 const ready = pane(recipient('Codex · Ready') + caution + viewTabs('Conversation') + attached + message(MESSAGE) + options + send('Preview this turn before sending.'));
 const blocked = (agent, card, reason) => pane(recipient(agent, true) + viewTabs('Conversation') + card + attached + message(MESSAGE) + options + send(reason, { preview: false }));
 
-const opened = item => `<div class="passage-head"><h3>Indexed passage</h3>${button('Close', 'wk-link')}</div>
-  <pre>// How often a payment is tried before it is reported as failed.
+const PASSAGE = `// How often a payment is tried before it is reported as failed.
 export const RETRY_LIMIT = 3;
 
 export function retryDelay(attempt: number): number {
   // Wait longer after each failed attempt.
   return Math.min(250 * 2 ** attempt, 2_000);
-}</pre><div class="row-actions">${button('Pin to brief')}<span class="muted">Read from the indexed version.</span></div>${details()}`;
+}`;
+const opened = (file = '', text = PASSAGE) => `<div class="passage-head"><h3>Indexed passage</h3>${button('Close', 'wk-link')}</div>
+  <pre>${text}</pre><div class="row-actions">${button('Pin to brief')}${file}<span class="muted">Read from the indexed version.</span></div>${details()}`;
 const failed = `<div class="alert" role="alert"><p><strong>Could not open this passage.</strong> The indexed text for this citation is unavailable. Search again to find the current one.</p><div class="row-actions">${button('Try again')}${button('Search again')}</div></div>${details()}`;
 const searched = (rows, options_, extra) => ({ work: results(found, list(rows, options_)), chat: ready, ...extra });
 const FOLDER = 'C:\\work\\payments\\reports';
@@ -96,7 +100,7 @@ export const groupsOfStates = [
     { name: 'unindexed', today: 'unindexed', title: 'A project with no searchable folder', caption: 'Search and the conversation stay in place, switched off, with the reason and the step that turns them on.', held: 0, folders: 'No indexed folders',
       work: form({ text: '', off: true }) + `<section class="wk-card empty"><h2>Add a folder to search</h2><p>Payments has no indexed folder yet. AIRK indexes a folder so you can search it, and your files stay in place.</p><div class="row-actions">${primary('Add a folder')}${button('Open this project in Management')}</div></section>`,
       chat: pane(recipient('Codex · Ready', true, 'No folder yet') + viewTabs('Conversation').replace(' (1)', '') + message('') + options + send('Add a folder to this project first.', { preview: false })) },
-    { name: 'passage-open', title: 'A passage open in place', caption: 'The passage opens under its own row. Pin to brief is here, not on every row.', ...searched(passages, { 0: { added: true, body: opened(passages[0]) } }) },
+    { name: 'passage-open', title: 'A passage open in place', caption: 'The passage opens under its own row. Pin to brief is here, not on every row.', ...searched(passages, { 0: { added: true, body: opened() } }) },
     { name: 'passage-failed', title: 'A passage that could not be opened', caption: 'The message appears on the row you pressed, and the other results are not affected.', ...searched(passages, { 0: { added: true }, 1: { body: failed } }) },
     { name: 'added', title: 'Added to context', caption: 'The row changes, the Context count goes up, and the conversation shows what will be sent.', held: 2,
       work: results(found, list(passages, { 0: { added: true }, 3: { added: true } })),
@@ -104,8 +108,8 @@ export const groupsOfStates = [
     { name: 'more-results', title: 'More results than one page', caption: 'Load more adds to the list. It appears only when there is more to read.', ...searched(passages, inContext),
       work: results('5 matches shown · more available · 3 of 3 indexes searched', list(passages, inContext) + `<div class="more">${button('Load more results')}</div>`) },
     { name: 'cut-short', title: 'Results cut short', caption: 'When the rest cannot be loaded, the page says so and what to do. Details is open here to show what it holds.',
-      work: results('5 matches shown · cut short · 3 of 3 indexes searched', list(passages, inContext), '<div class="coverage"><span>Results were cut short; narrow the search.</span></div>',
-        details('Details · 3 indexes · 2 partial source outlines', `<ul class="detail-list"><li>payments-api · 2 matches · searched</li><li>payments-web · 2 matches · searched</li><li>payments-docs · 1 match · searched</li><li>Partial source outlines (2): ${code('src/server.ts')}, ${code('src/legacy/ledger.ts')}</li><li>5 of 5 passages scored · ${button('Show ordinary order', 'wk-link')}</li></ul><div class="row-actions">${button('Copy')}${button('Export…')}</div>`, true)), chat: ready },
+      work: results('5 matches shown · cut short · 3 of 3 indexes searched · ' + scored, list(passages, inContext), '<div class="coverage"><span>Results were cut short; narrow the search.</span></div>',
+        details('Details · 3 indexes · 2 partial source outlines', `<ul class="detail-list"><li>payments-api · 2 matches · searched</li><li>payments-web · 2 matches · searched</li><li>payments-docs · 1 match · searched</li><li>Partial source outlines (2): ${code('src/server.ts')}, ${code('src/legacy/ledger.ts')}</li><li>5 of 5 passages scored</li></ul><div class="row-actions">${button('Copy')}${button('Export…')}</div>`, true)), chat: ready },
     { name: 'browse-files', title: 'Browsing files', caption: 'Browse files opens the project tree in the side menu. Today the tree is always there, under nineteen entries.', tree: true, ...searched(passages, inContext) },
   ]],
   ['Agent conversation', [
@@ -147,3 +151,6 @@ export const question = {
   recommendation: 'We drew the agent, folder and permission as three short menus that stay in view, because they decide where an agent can write.',
 };
 export const optional = ['Show one activity timeline. Today the same events are listed under Conversation and again under Tool activity; Conversation would keep only the latest state and a link.'];
+
+/** The parts that the VS Code screen shares, so both hosts show the same thing. */
+export const parts = { button, primary, select, code, details, form, list, results, found, inContext, scored, recipient, caution, viewTabs, attached, message, send, options, pane, ready, blocked, opened, searched, MESSAGE, FOLDER, PASSAGE };

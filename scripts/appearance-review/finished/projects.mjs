@@ -216,7 +216,7 @@ export const groupsOfStates = [
       body: addHead + outcome('error', 'Change could not be confirmed', '<p>This change may already have taken effect.</p><p>Check the original request before making another change.</p>', actions(primary('Check original request'), button('Back to Indexes and sources')), details) },
   ]],
   ['Settings', [
-    { name: 'folder-defaults', current: 'Settings', today: 'defaults', title: 'Folder defaults', caption: 'This replaces the page called Workspace switching. One sentence says what a default is, and the line above the buttons says what is missing.',
+    { name: 'folder-defaults', current: 'Settings', today: 'defaults', title: 'Folder defaults', caption: 'This replaces the page called Workspace switching. One sentence says what a default is, and the line above the button says what is missing.',
       body: folderDefaults('', { need: 'enter a folder path and choose at least one project or index' }) },
     { name: 'folder-defaults-edit', current: 'Settings', title: 'Changing a saved default', caption: 'Edit fills in the form with what is saved. Review removal appears only here.',
       body: folderDefaults('C:\\work\\payments', { chosen: 'Payments', saved: true }) },

@@ -15,8 +15,8 @@ const root = new URL('../../', import.meta.url);
 const { build } = createRequire(new URL('packages/admin/package.json', root))('esbuild');
 const { assertPublicText, captureText } = createRequire(import.meta.url)('../release-screenshots/visibleText.cjs');
 const [name, destination, mockups, ...extra] = process.argv.slice(2);
-if (!['projects', 'search'].includes(name) || !mockups || extra.length) {
-  throw Error('Usage: node draw-finished.mjs projects|search <existing-empty-folder> <simplification-mockups folder>');
+if (!['projects', 'search', 'editor'].includes(name) || !mockups || extra.length) {
+  throw Error('Usage: node draw-finished.mjs projects|search|editor <existing-empty-folder> <simplification-mockups folder>');
 }
 const output = resolve(destination);
 assert.deepEqual(await readdir(output), [], 'Drawings never replace an earlier set');
@@ -28,15 +28,18 @@ const file = item => `${String(states.indexOf(item) + 1).padStart(2, '0')}-${ite
 
 const bundle = await build({ absWorkingDir: fileURLToPath(root), bundle: true, write: false,
   entryPoints: [screen.styles] });
-const css = bundle.outputFiles[0].text + await readFile(new URL(`finished/${name}.css`, import.meta.url), 'utf8');
+const sheets = await Promise.all((screen.sheets ?? [name]).map(sheet => readFile(new URL(`finished/${sheet}.css`, import.meta.url), 'utf8')));
+const css = bundle.outputFiles[0].text + sheets.join('\n');
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
 
 const server = createServer((request, reply) => {
   const [, mode, wanted] = new URL(request.url, 'http://127.0.0.1').pathname.split('/');
+  const html = body => reply.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(body);
+  if (mode === 'today') return html(screen.todayPage(wanted));
   const item = states.find(entry => entry.name === wanted);
   if (!item) return reply.writeHead(404).end();
-  reply.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${item.name}</title><style>${css}</style></head>
-    <body class="airk-surface" data-airk-appearance="${mode}"><div id="app">${screen.page(mode, item)}</div></body></html>`);
+  html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${item.name}</title><style>${css}</style></head>
+    <body class="airk-surface" data-airk-appearance="${mode}"><div id="app">${screen.page(mode, item, new URL(request.url, 'http://127.0.0.1').searchParams.has('today'))}</div></body></html>`);
 });
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
@@ -50,7 +53,8 @@ const pictures = {};
 
 async function save(picture) {
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
-  const height = await browser.evaluate(`Math.ceil(Math.max(900, ...[...document.querySelectorAll('main, aside, nav')].map(node => node.getBoundingClientRect().top + node.scrollHeight)))`);
+  const height = await browser.evaluate(`Math.ceil(Math.max(900, ...[...document.querySelectorAll('main, aside, nav')].map(node => node.getBoundingClientRect().top + node.scrollHeight + (document.querySelector('.vscode > footer')?.offsetHeight ?? 0)),
+    ...[...document.querySelectorAll('iframe')].map(frame => frame.getBoundingClientRect().top + 23 + Math.max(...[...frame.contentDocument.querySelectorAll('main, aside')].map(node => node.getBoundingClientRect().top + node.scrollHeight)))))`);
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height, deviceScaleFactor: 2, mobile: false });
   await browser.evaluate('document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))');
   // The fictional folders are the only paths a picture may show.
@@ -89,6 +93,17 @@ try {
     await save(`${file(item)}-finished-${mode}`);
   }
   for (const item of states.filter(entry => entry.today)) {
+    if (screen.todayPage) {
+      for (const mode of modes) {
+        await browser.call('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/${mode}/${item.name}?today` });
+        await browser.observed(`document.querySelector('iframe')?.contentDocument?.body?.innerText.includes(${JSON.stringify(screen.today[item.today].ready)})`).catch(async () =>
+          assert.fail(`${item.today} did not settle: ${await browser.evaluate("document.querySelector('iframe')?.contentDocument?.body?.innerText")}`));
+        await browser.evaluate(`(${screen.showMode})(document.querySelector('iframe').contentWindow, '${mode}')`);
+        await browser.observed(`document.querySelector('iframe').contentDocument.body.dataset.airkAppearance === '${mode}'`);
+        await save(`${file(item)}-today-${mode}`);
+      }
+      continue;
+    }
     const { path, press = [], ready, situation } = screen.today[item.today];
     screen.prepare?.(situation);
     await browser.call('Page.navigate', { url: 'about:blank' });

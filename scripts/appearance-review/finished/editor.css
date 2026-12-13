@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* A plain editor window around the Workbench, and the page that reviews a turn. */
+.vscode { --chrome: #181818; --chrome-edge: #2b2b2b; --chrome-ink: #cccccc; --status: #22344a; display: grid; grid-template: 30px 35px minmax(0, 1fr) 23px / 48px minmax(0, 1fr); min-height: 100vh; background: var(--chrome); color: var(--chrome-ink); font: 13px "Segoe UI", system-ui, sans-serif; }
+.vscode.light { --chrome: #f8f8f8; --chrome-edge: #e0e0e0; --chrome-ink: #3b3b3b; --status: #dfe5ee; }
+.vscode > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 0 12px; border-bottom: 1px solid var(--chrome-edge); background: var(--chrome); color: var(--chrome-ink); }
+.vscode > header b { flex: 1; font-weight: 400; text-align: center; padding-right: 160px; }
+.vscode > .activity { grid-row: 2 / 4; display: flex; flex-direction: column; border-right: 1px solid var(--chrome-edge); }
+.vscode > .activity span { display: grid; place-items: center; height: 48px; opacity: .7; }
+.vscode > .activity .here { opacity: 1; border-left: 2px solid #a99bf0; }
+.vscode > .activity i { width: 24px; height: 20px; background: #8d7ee0; clip-path: polygon(30% 0, 70% 0, 70% 45%, 100% 45%, 100% 100%, 0 100%, 0 45%, 30% 45%); }
+.vscode > .tabs { display: flex; border-bottom: 1px solid var(--chrome-edge); }
+.vscode > .tabs span { padding: 8px 14px; border-top: 2px solid #8d7ee0; border-right: 1px solid var(--chrome-edge); background: color-mix(in srgb, var(--chrome) 80%, #8884); }
+.vscode > .view { min-width: 0; display: grid; }
+.vscode > footer { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; padding: 0 12px; background: var(--status); font-size: 12px; }
+.vscode iframe { display: block; width: 100%; height: 100%; border: 0; }
+.vscode .wk-rail { position: static !important; height: auto !important; min-height: 100%; }
+.vscode .wk-rail:has(.open-pick) { overflow: visible; }
+.vscode .wk-shell { min-height: 0 !important; height: auto !important; }
+.wk-shell .review h2 { margin: 10px 0 3px; font-size: var(--airk-body-size); }
+.wk-shell .review > h2:first-of-type { margin-top: 0; }
+.wk-shell .review p { margin: 0 0 4px; }
+.wk-shell .review pre { margin: 5px 0; padding: 7px 10px; border: 1px solid var(--wk-edge); background: var(--wk-canvas); font-size: 13px; }
+.wk-shell .review .removed { margin: 0 6px; padding: 1px 7px; border-radius: 4px; color: var(--wk-warn); box-shadow: inset 0 0 0 1px var(--wk-warn); font-size: 12px; }
+.wk-shell .open-pick { position: relative; display: block; }
+.wk-shell .open-pick ul { position: absolute; z-index: 3; inset: calc(100% + 1px) auto auto 0; min-width: 100%; margin: 0; padding: 3px 0; list-style: none; border: 1px solid var(--wk-focus); background: var(--wk-navy); box-shadow: 0 4px 14px #0007; white-space: nowrap; }
+.wk-shell .open-pick li { padding: 4px 9px; color: var(--wk-rail-ink); }
+.wk-shell .open-pick li[aria-selected=true] { background: #35445c; }
+.wk-shell .open-pick .act { margin-top: 3px; border-top: 1px solid #39485c; color: #d6d2ff; }
+.wk-shell .passage .why { color: var(--wk-muted); }
+.wk-shell .kept { margin: 2px 0 0; }

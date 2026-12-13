@@ -67,7 +67,7 @@ Extract or check out `docs/roadmap/1.9.1/simplification-mockups`, make an
 empty output folder, then run from the repository root:
 
 ```text
-node scripts/appearance-review/draw-finished.mjs projects|search <empty-folder> <simplification-mockups-folder>
+node scripts/appearance-review/draw-finished.mjs projects|search|editor <empty-folder> <simplification-mockups-folder>
 ```
 
 The command writes a PNG of every drawing at 1440 by 900 or taller, dark and

@@ -22,7 +22,7 @@ const publications = project.members.map((row, at) => {
 });
 const published = at => ({ index_id: project.members[at].id, publication: publications[at] });
 
-function codeSearch(failed) {
+export function codeSearch(failed) {
   const rows = project.members.map(row => failed === row ? [] : passages.filter(item => item.folder === row && item.kind === 'TS'));
   return { schema: 'airk.combined-read/1', partial: !!failed, truncated: false, ranking: [],
     selection: { selection, index_ids: project.members.map(row => row.id), project_ids: [project.id] },
