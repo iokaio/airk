@@ -168,6 +168,7 @@ Before creating a release PR, qualify the exact source on Windows, in WSL and on
    - Build the signed candidate installer, the portable zip and the VSIX ([Local product builds](#local-product-builds-split-windows)). Verify their signatures, contents and the model smoke test, and record their SHA-256 values.
    - On this workstation, uninstall the previous AIRK with its own uninstaller. The uninstall must succeed; a failure is a release blocker.
    - Run the guarded integrated suite (`scripts/integrated-suite`) from a disposable install of the candidate. It refuses the default installation by design.
+   - Run the install-lifecycle and abrupt-kill recovery checks against the candidate runtime on Windows, in WSL and on Mac Neo: `scripts/check-service-install.py --runtime <runtime> --preserve-pair-metadata` and `scripts/check-publication-faults.py --binary <airksvc> --airkctl <airk> --preserve-pair-metadata --attempts 1`. Hosted release CI runs only the real-model indexing canary.
    - Tear the disposable install down, and confirm that the install slot, startup task and PATH are clean.
    - Reinstall the candidate for the maintainer, and reindex the evaluation project.
    - Record the search scoring timings on the installed service, compared with the previous candidate.

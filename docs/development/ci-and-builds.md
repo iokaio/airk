@@ -33,9 +33,11 @@ DCO check. [CI workflow](../../.github/workflows/ci.yml) · [Planner](../../scri
 | Apple Silicon | `macos-15` | Contracts and the child-process group fixture | Native arm64 service and CLI, Developer ID signing and notarization |
 | Intel Mac | `macos-15-intel` | Contracts | Native x64 service and CLI, Developer ID signing and notarization |
 
-Each release row performs the install lifecycle, real transformer indexing and
-retrieval, and one abrupt-kill publication/recovery attempt. It tests the final
-runtime before packaging. All four rows can finish independently so one failure
+Each release row builds the final runtime, which runs its model self-test, then
+runs one canary: real transformer indexing and retrieval against that runtime.
+Install lifecycle and abrupt-kill recovery are not repeated on hosted runners;
+they run in local qualification before the release PR (owner decision,
+13 December 2026). All four rows can finish independently so one failure
 leaves the other platforms' evidence visible. The Linux container separately
 builds the Dockerfile's `smoke` target and exercises the resulting image with
 `scripts/check-container.py`. The container is built from source and has its
@@ -73,7 +75,7 @@ against its tested source. [Release workflow](../../.github/workflows/github-rel
 ## Downloadable candidates
 
 During rehearsal each native job uploads `airk-native-<target>-<commit>-<run>-<attempt>`
-after its three checks. The extension uploads
+after its canary. The extension uploads
 `airk-vsix-universal-<commit>-<run>-<attempt>`. Protected preflight checks the
 workflow, exact commit, all four successful target jobs, container and extension
 jobs, and each artifact's GitHub ID and digest. Signing jobs restore the verified

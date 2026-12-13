@@ -77,13 +77,16 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(re.findall(r"- os: ([\w.-]+)\n            target: ([\w-]+)", native), [
             ("ubuntu-24.04", "x86_64-unknown-linux-gnu"), ("windows-2025", "x86_64-pc-windows-msvc"),
             ("macos-15", "aarch64-apple-darwin"), ("macos-15-intel", "x86_64-apple-darwin")])
-        commands = ("build-service-runtime.py --profile release", "check-service-install.py --runtime",
-                    "check-transformer-model.py --binary", "check-publication-faults.py --binary",
+        # The hosted release canary is the build (with its model self-test) and the
+        # real-model indexing and retrieval check. Install lifecycle and fault recovery
+        # run in local qualification only (owner decision, 13 December 2026).
+        commands = ("build-service-runtime.py --profile release", "check-transformer-model.py --binary",
                     "package-native.py --target", "name: airk-native-", "windows-staging-diagnostics.py")
         self.assertEqual([native.count(command) for command in commands], [1] * len(commands))
         positions = [native.index(command) for command in commands]
         self.assertEqual(positions, sorted(positions))
-        self.assertIn("--preserve-pair-metadata --attempts 1", native)
+        for local_only in ("check-service-install.py", "check-publication-faults.py"):
+            self.assertNotIn(local_only, native)
         self.assertIn("fail-fast: false", native)
         self.assertIn("!inputs.publish", native)
         self.assertNotIn("secrets.", native)
