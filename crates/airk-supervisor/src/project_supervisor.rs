@@ -132,6 +132,7 @@ struct ChildWorker {
     child: WorkerHost,
     /// The in-process owner's slots, used to ask it to drain.
     scope: Option<crate::worker_scope::WorkerScope>,
+    live_vector_progress: Option<Arc<LiveVectorProgress>>,
     input: Option<Box<dyn FrameSink<WorkerCommand>>>,
     output: Receiver<Reply>,
     reader: Option<std::thread::JoinHandle<()>>,
@@ -398,6 +399,7 @@ fn run_in_process(
     scope: crate::worker_scope::WorkerScope,
     derived: bool,
     hooks: crate::project_worker::Hooks,
+    live_vector_progress: Option<Arc<LiveVectorProgress>>,
 ) -> Result<()> {
     /// Releases the owner's project lease last: after its runtime, and so
     /// every blocking task still holding owner state, has returned. This
@@ -423,7 +425,12 @@ fn run_in_process(
         .enable_all()
         .build()?;
     let result = runtime.block_on(crate::project_worker::serve(
-        init, commands, replies, residency, hooks,
+        init,
+        commands,
+        replies,
+        residency,
+        hooks,
+        live_vector_progress,
     ));
     drop(runtime);
     result
@@ -522,6 +529,8 @@ impl ChildWorker {
             worker,
         };
         let owner_scope = scope.clone();
+        let live_vector_progress = (!derived).then(|| Arc::new(LiveVectorProgress::default()));
+        let owner_progress = live_vector_progress.clone();
         let (failures, startup_failure) = mpsc::sync_channel(1);
         // Keep the reply stream open until a startup error has been published.
         // A disconnected Ready channel can then recover the original cause.
@@ -537,6 +546,7 @@ impl ChildWorker {
                     owner_scope,
                     derived,
                     hooks,
+                    owner_progress,
                 )
                 .map_err(|error| match failures.try_send(error) {
                     Ok(()) => anyhow::anyhow!("project owner failed during startup"),
@@ -561,6 +571,7 @@ impl ChildWorker {
             child: WorkerHost::Thread(OwnerThread::new(handle)),
             _containment: None,
             scope: Some(scope),
+            live_vector_progress,
             input: Some(Box::new(commands)),
             output: receiver,
             reader: None,
@@ -645,6 +656,7 @@ impl ChildWorker {
             child: WorkerHost::Child(child),
             _containment: Some(containment),
             scope: None,
+            live_vector_progress: None,
             input: None,
             output: receiver,
             reader: None,
@@ -975,6 +987,8 @@ struct LiveVectorSlot {
     counts: Option<airk_core::service_progress::VectorFileCounts>,
 }
 
+/// One owner-local slot shared by the supervisor and that owner's quick reads.
+/// Only registry-accepted reports for the active grant can populate it.
 #[derive(Default)]
 pub(crate) struct LiveVectorProgress {
     slot: Mutex<Option<LiveVectorSlot>>,
@@ -993,10 +1007,10 @@ impl LiveVectorProgress {
         });
     }
 
-    pub(crate) fn record(
+    fn record(
         &self,
         grant: &airk_core::service_resources::WorkAllowance,
-        job: &airk_core::service::JobRecord,
+        job: Option<&airk_core::service::JobRecord>,
         counts: Option<airk_core::service_progress::VectorFileCounts>,
     ) {
         let mut current = self
@@ -1009,16 +1023,19 @@ impl LiveVectorProgress {
         if slot.grant != grant.id
             || slot.job != grant.job
             || slot.worker != grant.identity
-            || job.id != grant.job
-            || job.project != grant.identity.project
-            || job.kind != airk_core::service::JobKind::Vectors
-            || job.state != airk_core::service::JobState::Running
-            || job.fencing_generation != grant.identity.fencing_generation
+            || job.is_some_and(|job| {
+                job.id != slot.job
+                    || job.project != slot.worker.project
+                    || job.kind != airk_core::service::JobKind::Vectors
+                    || job.state != airk_core::service::JobState::Running
+                    || job.fencing_generation != slot.worker.fencing_generation
+            })
         {
             return;
         }
-        slot.counts =
-            counts.filter(|counts| counts.vector_completed_files <= counts.vector_selected_files);
+        slot.counts = counts.filter(|counts| {
+            job.is_some() && counts.vector_completed_files <= counts.vector_selected_files
+        });
     }
 
     pub(crate) fn finish(&self, grant: Incarnation) {
@@ -1031,7 +1048,7 @@ impl LiveVectorProgress {
         }
     }
 
-    pub(crate) fn clear(&self) {
+    fn clear(&self) {
         self.slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1421,6 +1438,9 @@ fn begin_worker_exit(
         return Ok(());
     };
     worker.exiting = true;
+    if let Some(progress) = &worker.live_vector_progress {
+        progress.clear();
+    }
     let identity = drains.reserve(worker)?;
     // On any refusal the original ChildWorker, charges and reserved history
     // remain owned; the existing Supervisor turn retries this same exit.
@@ -2090,8 +2110,6 @@ impl Supervisor {
             .name("airk-project-supervisor".into())
             .spawn(move || {
                 let mut workers = BTreeMap::<ProjectBinding, ChildWorker>::new();
-                let mut live_vector_progress =
-                    BTreeMap::<ProjectBinding, Arc<LiveVectorProgress>>::new();
                 let mut catalog_gate: Option<airk_catalog_control::catalog_admission::NativeCatalogAdmission> = None;
                 let mut pool: Option<Pool> = None;
                 let mut pool_recovery = PoolRecovery::new_owned(Instant::now(),ownership.clone(),instance);
@@ -2159,16 +2177,10 @@ impl Supervisor {
                     // poll below quarantines it. Nothing here waits for it.
                     let stuck: Vec<_> = workers.iter().filter(|(_, worker)| worker.quarantine_reason().is_some()).map(|(project, _)| *project).collect();
                     for project in stuck {
-                        if let Some(progress) = live_vector_progress.remove(&project) {
-                            progress.clear();
-                        }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
                     let exiting: Vec<_> = workers.iter().filter(|(_, worker)| worker.exiting).map(|(project, _)| *project).collect();
                     for project in exiting {
-                        if let Some(progress) = live_vector_progress.remove(&project) {
-                            progress.clear();
-                        }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
                     let stop_events = poll_stopping_owners(&mut resource_drains, Instant::now());
@@ -2266,9 +2278,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         .map(|(project, _)| *project)
                         .collect::<Vec<_>>();
                     for project in unregistered {
-                        if let Some(progress) = live_vector_progress.remove(&project) {
-                            progress.clear();
-                        }
                         if begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains).is_ok() {
                             log.record(
                                 airk_core::service_logs::LogKind::WorkerStopped,
@@ -2285,9 +2294,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         if let Some(worker) = workers.get(project)
                             && worker.identity == *expected
                         {
-                            if let Some(progress) = live_vector_progress.remove(project) {
-                                progress.clear();
-                            }
                             if begin_worker_exit(&mut workers, *project, &mut pool, &mut resource_drains).is_err() {
                                 continue;
                             }
@@ -2393,24 +2399,12 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         cache.configuration_error = configuration_error;
                         cache.idle_safe = idle_safe;
                         cache.waiting = sampled_waits;
-                        live_vector_progress.retain(|project, progress| {
-                            if workers
-                                .get(project)
-                                .is_some_and(|worker| {
-                                    worker.child.in_process()
-                                        && !worker.exiting
-                                        && worker.read_settlement.is_none()
-                                })
-                            {
-                                true
-                            } else {
-                                progress.clear();
-                                false
-                            }
-                        });
-                        cache.live_vector_progress = live_vector_progress
+                        cache.live_vector_progress = workers
                             .iter()
-                            .map(|(project, progress)| (*project, progress.clone()))
+                            .filter(|(_, worker)| !worker.exiting && worker.read_settlement.is_none())
+                            .filter_map(|(project, worker)| {
+                                worker.live_vector_progress.clone().map(|progress| (*project, progress))
+                            })
                             .collect();
                     }
                     #[cfg(not(feature = "local-inference"))]
@@ -2579,9 +2573,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         } else {
                             worker_failed(&root, &mut backoff, project, Instant::now(), &log);
                         }
-                        if let Some(progress) = live_vector_progress.remove(&project) {
-                            progress.clear();
-                        }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
                     let mut failed_renewals = Vec::new();
@@ -2599,9 +2590,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                     for project in settled_reads {
                         // The exact native census sealed this worker only after
                         // its accepted work and read charges reached zero.
-                        if let Some(progress) = live_vector_progress.remove(&project) {
-                            progress.clear();
-                        }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
                     let mut clean_renewals = std::collections::BTreeSet::new();
@@ -2715,6 +2703,9 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                                 && worker.read_settlement.is_none()
                             {
                                 worker.read_settlement = Some(ReadSettlement::new(operation_id));
+                                if let Some(progress) = &worker.live_vector_progress {
+                                    progress.clear();
+                                }
                                 resources.forget_pending(identity.project);
                             }
                         },
@@ -3290,16 +3281,11 @@ WorkerAdmission {
                                         if registry
                                             .observe_progress(grant.identity, progress, now_ms)
                                             .is_ok()
-                                            && let Ok(job) = registry.job(grant.job)
+                                            && let Some(live) = &worker.live_vector_progress
                                         {
-                                            if let Some(progress) = live_vector_progress.get(project)
-                                            {
-                                                progress.record(
-                                                    grant,
-                                                    &job,
-                                                    observation.vector_counts,
-                                                );
-                                            }
+                                            let job = observation.vector_counts
+                                                .and_then(|_| registry.job(grant.job).ok());
+                                            live.record(grant, job.as_ref(), observation.vector_counts);
                                         }
                                     }
                                 }
@@ -3332,7 +3318,7 @@ WorkerAdmission {
                                         }
                                     }
                                     let configuration_finished = resources.running(*project).is_some_and(|grant| registry.as_ref().is_some_and(|registry| registry.configuration_work(grant.job).ok().flatten().is_some()));
-                                    if let Some(progress) = live_vector_progress.get(project) {
+                                    if let Some(progress) = &worker.live_vector_progress {
                                         progress.finish(finished);
                                     }
                                     let _ = resources.finished(identity, finished);
@@ -3357,19 +3343,12 @@ WorkerAdmission {
                         };
                         let project = grant.identity.project;
                         if let Some(worker) = workers.get_mut(&project) {
-                            let in_process = worker.child.in_process();
-                            let admitted = if in_process { Some(grant.clone()) } else { None };
                             if let Err(error) = worker.run_job(grant) {
                                 trace_worker_control_failure(project, "run job", &error);
                                 if clean_disconnected_exit(&mut worker.child, &error) {
                                     clean_exits.insert(project);
                                 }
                                 failed.push(project);
-                            } else if let Some(grant) = admitted {
-                                live_vector_progress
-                                    .entry(project)
-                                    .or_insert_with(|| Arc::new(LiveVectorProgress::default()))
-                                    .begin(&grant);
                             }
                         } else {
                             failed.push(project);
@@ -3391,9 +3370,6 @@ WorkerAdmission {
                             Some(project),
                             None,
                         );
-                        if let Some(progress) = live_vector_progress.remove(&project) {
-                            progress.clear();
-                        }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
                 }
@@ -3405,9 +3381,6 @@ WorkerAdmission {
                 // releases them, as an explicit service restart requires.
                 loop {
                     for project in workers.keys().copied().collect::<Vec<_>>() {
-                        if let Some(progress) = live_vector_progress.remove(&project) {
-                            progress.clear();
-                        }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
                     let stop_events = poll_stopping_owners(&mut resource_drains, Instant::now());
@@ -3805,37 +3778,37 @@ mod tests {
             vector_selected_files: 7,
             vector_completed_files: 3,
         };
-        cache.record(&first, &job, Some(counts));
+        cache.record(&first, Some(&job), Some(counts));
         assert_eq!(cache.counts(worker, None), Some(counts));
         let mut other_worker = worker;
         other_worker.fencing_generation += 1;
         assert_eq!(cache.counts(other_worker, None), None);
 
         cache.finish(first.id);
-        cache.record(&first, &job, Some(counts));
+        cache.record(&first, Some(&job), Some(counts));
         assert_eq!(cache.counts(worker, None), None);
         let mut second = first.clone();
         second.id = Incarnation::from_bytes([58; 16]);
         cache.begin(&second);
-        cache.record(&first, &job, Some(counts));
+        cache.record(&first, Some(&job), Some(counts));
         assert_eq!(cache.counts(worker, None), None);
 
         let zero = VectorFileCounts {
             vector_selected_files: 0,
             vector_completed_files: 0,
         };
-        cache.record(&second, &job, Some(zero));
+        cache.record(&second, Some(&job), Some(zero));
         assert_eq!(cache.counts(worker, None), Some(zero));
         let incoherent = VectorFileCounts {
             vector_selected_files: 3,
             vector_completed_files: 7,
         };
-        cache.record(&first, &job, Some(incoherent));
+        cache.record(&first, Some(&job), Some(incoherent));
         assert_eq!(cache.counts(worker, None), Some(zero));
-        cache.record(&second, &job, Some(incoherent));
+        cache.record(&second, Some(&job), Some(incoherent));
         assert_eq!(cache.counts(worker, None), None);
-        cache.record(&second, &job, Some(zero));
-        cache.record(&second, &job, None);
+        cache.record(&second, Some(&job), Some(zero));
+        cache.record(&second, None, None);
         assert_eq!(cache.counts(worker, None), None);
         assert_eq!(LiveVectorProgress::default().counts(worker, None), None);
     }
@@ -3980,6 +3953,7 @@ mod tests {
             _containment: None,
             child: WorkerHost::Thread(OwnerThread::new(handle)),
             scope: Some(scope),
+            live_vector_progress: None,
             input: None,
             output,
             reader: None,

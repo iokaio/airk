@@ -142,6 +142,7 @@ struct State {
     scopes: Arc<Mutex<scopes::Scopes>>,
     /// An in-process owner's execution slots; `None` for a child process.
     execution: Option<airk_kernel::service_execution::ExecutionScope>,
+    live_vector_progress: Option<Arc<crate::project_supervisor::LiveVectorProgress>>,
 }
 impl State {
     /// A quarantined in-process owner accepts no further work of any kind.
@@ -196,6 +197,37 @@ fn work_status_reply(
                 .and_then(|_| airk_kernel::service_execution::waiting_for()),
         },
     }
+}
+
+fn project_live_vector_counts(
+    mut result: serde_json::Value,
+    counts: Option<airk_core::service_progress::VectorFileCounts>,
+) -> serde_json::Value {
+    let Some(counts) = counts.filter(|_| result["isError"] != true) else {
+        return result;
+    };
+    let Some(text) = result.pointer_mut("/content/0/text") else {
+        return result;
+    };
+    let Some(mut body) = text
+        .as_str()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+    else {
+        return result;
+    };
+    let Some(fields) = body.as_object_mut() else {
+        return result;
+    };
+    let counts = serde_json::json!(counts);
+    fields.insert("vector_counts".into(), counts.clone());
+    *text = body.to_string().into();
+    if let Some(structured) = result
+        .get_mut("structuredContent")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        structured.insert("vector_counts".into(), counts);
+    }
+    result
 }
 
 fn integrity_observation_code(error: &anyhow::Error) -> &'static str {
@@ -372,6 +404,7 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
     );
     let (session, purpose, authority) = admin::redeem(&state, &grant)?;
     let member_channel = airk_host::read_attempt::member::RedeemedChannel::from_token(grant.token);
+    let whole_index = !matches!(&authority, Some(scopes::WorkerAuthority::Selection(_)));
     let session_tools = match authority {
         Some(scopes::WorkerAuthority::Selection(authority)) => {
             state
@@ -551,6 +584,7 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
             } else {
                 airk_core::service::query_reply_frame(&request.tool)
             };
+            let quick_status = whole_index && request.tool == "airk_status";
             let response = match tokio::time::timeout_at(query_deadline, async {
                 match request.native {
                     Some(native) => match &read_context {
@@ -575,7 +609,16 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                             None => tools.call(request.tool, request.arguments).await?,
                         };
                         mark("worker_status_handler_finished");
-                        Ok(serde_json::to_value(result)?)
+                        let value = serde_json::to_value(result)?;
+                        let counts = if quick_status
+                            && tokio::time::Instant::now() < query_deadline
+                            && read_context.as_ref().is_none_or(|context| Instant::now() < context.deadline())
+                        {
+                            state.live_vector_progress.as_ref().and_then(|progress| progress.counts(state.identity, None))
+                        } else {
+                            None
+                        };
+                        Ok(project_live_vector_counts(value, counts))
                     },
                 }
             }).await {
@@ -923,6 +966,7 @@ pub async fn run(hooks: Hooks) -> Result<()> {
         Box::new(StdoutFrames),
         Residency::Process,
         hooks,
+        None,
     )
     .await
 }
@@ -935,6 +979,7 @@ pub(crate) async fn serve(
     mut replies: Box<dyn FrameSink<Reply>>,
     residency: Residency,
     hooks: Hooks,
+    live_vector_progress: Option<Arc<crate::project_supervisor::LiveVectorProgress>>,
 ) -> Result<()> {
     local_ipc::prepare_root(&init.runtime)?;
     let mut lease = ProjectLease::acquire(&init.runtime, init.project)?;
@@ -1170,6 +1215,7 @@ pub(crate) async fn serve(
         admission: Default::default(),
         scopes: Arc::new(Mutex::new(scopes::Scopes::new(identity, scopes_required))),
         execution: residency.scope().map(|scope| scope.execution.clone()),
+        live_vector_progress,
     });
     replies.send(Reply::Activated)?;
     let mut control = commands;
@@ -1206,6 +1252,7 @@ pub(crate) async fn serve(
         ..Default::default()
     }));
     let job_status = work_status.clone();
+    let job_vector_progress = state.live_vector_progress.clone();
     let freshness_kernel = kernel.clone();
     let jobs = tokio::task::spawn_blocking(move || -> Result<ServiceRegistry> {
         let mut last_integrity_failure = initial_integrity_failure;
@@ -1606,6 +1653,9 @@ pub(crate) async fn serve(
                     && draining(error)
                 {
                     anyhow::bail!(airk_kernel::service_execution::Draining);
+                }
+                if let Some(progress) = &job_vector_progress {
+                    progress.finish(allowance.id);
                 }
                 let mut outcome = attempted.unwrap_or_else(|error| {
                     audit_drain =
@@ -2090,6 +2140,9 @@ pub(crate) async fn serve(
                         let accepted=if accepted {
                             airk_kernel::service_execution::activate(&allowance)?;
                             {let mut status=work_status.lock().map_err(|_|anyhow::anyhow!("work status unavailable"))?;status.active=Some(allowance.id);status.finished=None;status.failure=None;}
+                            if let Some(progress) = &state.live_vector_progress {
+                                progress.begin(&allowance);
+                            }
                             work_sender.try_send(allowance).is_ok()
                         }else{false};
                         replies.send(if accepted{Reply::WorkAccepted}else{Reply::Failed})?;
@@ -2189,6 +2242,44 @@ mod response_tests;
 #[cfg(test)]
 mod vector_progress_tests {
     use super::*;
+
+    #[test]
+    fn quick_status_projects_vector_counts_in_both_result_views() -> anyhow::Result<()> {
+        let body = serde_json::json!({
+            "index_state": "available",
+            "publication": {"token": "original-query"},
+            "files": 17
+        });
+        let result = serde_json::json!({
+            "content": [{"type": "text", "text": body.to_string()}],
+            "structuredContent": body,
+            "isError": false
+        });
+        let legacy = serde_json::to_string(&result)?;
+        assert_eq!(
+            serde_json::to_string(&project_live_vector_counts(result.clone(), None))?,
+            legacy
+        );
+        let counts = airk_core::service_progress::VectorFileCounts {
+            vector_selected_files: 7,
+            vector_completed_files: 3,
+        };
+        let projected = project_live_vector_counts(result, Some(counts));
+        let text: serde_json::Value =
+            serde_json::from_str(projected["content"][0]["text"].as_str().unwrap())?;
+        assert_eq!(
+            text["vector_counts"],
+            serde_json::json!({
+                "vector_selected_files": 7,
+                "vector_completed_files": 3
+            })
+        );
+        assert_eq!(projected["structuredContent"], text);
+        assert_eq!(text["index_state"], "available");
+        assert_eq!(text["publication"]["token"], "original-query");
+        assert_eq!(text["files"], 17);
+        Ok(())
+    }
 
     #[test]
     fn private_work_status_projects_matching_counts_for_service_residency() {

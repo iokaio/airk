@@ -46,6 +46,7 @@ fn exit_capacity_refusal_retains_child_and_closes_all_fresh_admission() -> Resul
         derived: false,
         _containment: Some(containment),
         scope: None,
+        live_vector_progress: None,
         input: child
             .stdin
             .take()

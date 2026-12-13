@@ -50,6 +50,12 @@ struct Snapshot {
     reused: bool,
     receipt: airk_mcp::response::StatusReceipt,
 }
+fn cached_status_without_live_counts(mut cached: CachedStatus) -> CachedStatus {
+    if let Some(object) = cached.body.as_object_mut() {
+        object.remove("vector_counts");
+    }
+    cached
+}
 struct Attempt {
     key: Key,
     result: tokio::sync::watch::Receiver<Option<Shared>>,
@@ -605,6 +611,9 @@ impl StatusOwner {
                     .as_str()
                     .context("status observation body missing")?,
             )?;
+            if let Some(object) = body.as_object_mut() {
+                object.remove("vector_counts");
+            }
             body["status_observation"] = serde_json::json!({
                 "superseded": true,
                 "reason": "scalar_invalidation",
@@ -1016,11 +1025,13 @@ impl StatusOwner {
                 scope,
                 epoch,
                 result: serde_json::Value::Null,
-                cached: snapshot.cached.as_ref().map(|value| CachedStatus {
-                    scope: value.scope,
-                    captured: value.captured,
-                    observed_unix_ms: value.observed_unix_ms,
-                    body: value.body.clone(),
+                cached: snapshot.cached.as_ref().map(|value| {
+                    cached_status_without_live_counts(CachedStatus {
+                        scope: value.scope,
+                        captured: value.captured,
+                        observed_unix_ms: value.observed_unix_ms,
+                        body: value.body.clone(),
+                    })
                 }),
                 submitted: snapshot.submitted,
                 reused: false,
@@ -1032,6 +1043,7 @@ impl StatusOwner {
     }
     #[cfg(test)]
     pub(super) fn seed(&self, cached: CachedStatus) {
+        let cached = cached_status_without_live_counts(cached);
         self.set_scope(cached.scope);
         let epoch = self.epoch.load(Ordering::Acquire);
         *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(Snapshot {
@@ -1164,9 +1176,11 @@ mod ownership_tests {
             } else {
                 pinned
             };
-            let result = airk_mcp::unified::success(
-                serde_json::json!({"index_state":"available","publication":{"token":"cached-original"}}),
-            );
+            let result = airk_mcp::unified::success(serde_json::json!({
+                "index_state": "available",
+                "publication": {"token": "cached-original"},
+                "vector_counts": {"vector_selected_files": 7, "vector_completed_files": 3}
+            }));
             let mut cached =
                 CachedStatus::new(scope, &result).context("cache construction failed")?;
             cached.captured = Instant::now() - Duration::from_secs(1);
@@ -1194,6 +1208,12 @@ mod ownership_tests {
             assert_eq!(body["observed_unix_ms"], 123);
             assert!(body["cache_age_ms"].as_u64().context("cache age missing")? >= 1000);
             assert_eq!(body["publication"]["token"], "cached-original");
+            assert_eq!(body["index_state"], "available");
+            assert_eq!(reply["structuredContent"], body);
+            assert!(
+                body.get("vector_counts").is_none(),
+                "reused status retained live-only vector progress"
+            );
             assert_eq!(
                 owner
                     .cache
@@ -1559,7 +1579,11 @@ mod ownership_tests {
         };
         owner.source_scope(fence);
         let result = airk_mcp::unified::success(serde_json::json!({
-            "index_state": "available", "publication": {"token": "original-query"}
+            "index_state": "available", "publication": {"token": "original-query"},
+            "vector_counts": {
+                "vector_selected_files": 7,
+                "vector_completed_files": 3
+            }
         }));
         let mut cached = CachedStatus::new(CacheScope::Source(fence), &result).unwrap();
         cached.observed_unix_ms = 123;
@@ -1588,6 +1612,10 @@ mod ownership_tests {
             "scalar_invalidation"
         );
         assert_eq!(detail["publication"]["token"], "original-query");
+        assert!(
+            detail.get("vector_counts").is_none(),
+            "superseded status retained live-only vector progress"
+        );
         assert_eq!(detail["observed_unix_ms"], 123);
         assert_eq!(detail["cached"], false);
         assert_eq!(owner.receipt(), Default::default());
