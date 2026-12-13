@@ -15147,3 +15147,14 @@ Screens still need the owner's approval before visible changes are built.
 **Owner decision.** Gemini CLI may be installed on this PC for WP-08 and C-111. It is not installed yet.
 
 **Coordinator decision (C-110).** The native Progress request gains an optional `include_vector_counts` flag, default false and omitted when false. Without it, a reply keeps the 1.9.0 shape even during a vector build. No external client sets it. The native file list is reserved for lane C; the generated contract files stay with lane B until it releases them.
+
+## 13 December 2026 — C-109 landed; VS Code agent check found broken
+
+**C-109 landed** at `0c780fb17`. The seven Workbench rail addresses are admitted natively and generated for the browser. Users see no change until WP-16.
+- Review: the Copilot companion reviewed read-only and found two defects, both fixed. It had seen the host's short assessment first, which limits its independence. The coordinator read the full diff and reviewed the contract.
+- Rerun after rebase on Windows: `airk-endpoint` `admin_contract` 28 passed; generator tests 12; Help coverage tests 11; container input tests 14; i2 and i3 drift checks and the Help check clean.
+- Not run: Linux, macOS, a container build and the installed service.
+
+**OWNER-01 (blocker, WP-08).** VS Code **Check installed agents and sign-in** is always refused with `workbench_owner_unverified`, and the page hides the refusal. Cause and fix: [agent note](../../roadmap/1.9.1/agent-discovery-fix.md), cause 3a.
+
+**Lane C.** C-110 holds the contract-generation lock from `0c780fb17`. Its reserved files now include `crates/airk-frontend/src/project_client/status_observation.rs`, so cached status replies never repeat old counts. Quick index status may carry the counts only from a sample the supervisor already holds.

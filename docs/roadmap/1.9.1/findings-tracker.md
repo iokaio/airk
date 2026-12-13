@@ -14,7 +14,7 @@ This tracker closes the audit findings one by one. Each finding of the [1.9.1 in
 
 A landed commit alone does not close a row. The release PR waits until no row is Open.
 
-**Coverage.** 379 findings in 404 rows.
+**Coverage.** 379 audit findings in 404 rows, plus 1 finding the owner reported later (`OWNER-01`).
 
 ## WP-01 · Setup readiness and first run
 
@@ -233,6 +233,7 @@ Remedy: [agent-discovery-fix.md](agent-discovery-fix.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
+| OWNER-01 | blocker | VS Code "Check installed agents and sign-in" is always refused, and the page shows nothing | Open | | |
 | grok-known-02 | blocker | Browser Connection and Sign-in always "Not checked"; fixed folders; no Gemini; four lists (recorded in this note) | Open | | |
 | OPUS-054 | major | Inventory and Connection columns (recorded in this note) | Open | | |
 | grok-049 | major | Browser button and table promise sign-in checks they cannot make | Open | | |

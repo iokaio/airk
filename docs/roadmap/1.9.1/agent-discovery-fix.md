@@ -58,6 +58,24 @@ In `packages/admin/src/agents.tsx`, `Connections` gets its Connection and Sign-i
 
 The two hosts also label the button differently: "Check installed agents" in the browser, "Check installed agents and sign-in" in VS Code (`agents.tsx:494-496`). The VS Code page's own gaps (no login command in the Sign-in cell, and buttons disabled without a reason) are in [vscode-management-fix.md](vscode-management-fix.md).
 
+### 3a. The VS Code button is always refused, and the page hides it
+
+**Owner report, 13 December 2026:** in VS Code 1.9.0 on the laptop, clicking **Check installed agents and sign-in** appears to do nothing.
+
+Every click fails:
+- The button runs `airk workbench clients` through the long-lived session (`runAgentCommand`, `packages/vscode/src/airkctl/agents/management.ts`). `Command::needs_native_owner` includes `Clients`, so the session refuses it with `workbench_owner_unverified` ("Workbench requires its private native owner channel.").
+- `agentView` (`packages/vscode/src/editorWebview/management.tsx`) uses only successful `workbench.clients` results. It shows a failure only for `agents.list`. The refusal reaches only **Technical details**.
+
+Reproduced on 13 December 2026 on the development workstation with AIRK 1.8.234: the same request over `airk session` was refused in about 15 ms, while `airk workbench clients --output json` run directly returned all five agents. The 1.9.0 source has the same routing.
+
+The existing page test (`packages/vscode/scripts/management-dom.test.mjs`) supplies a ready-made successful result, so it never ran the command.
+
+**Fix (WP-08).**
+1. Run the check through the verified one-shot route that the skill and permission commands already use.
+2. Show progress while it runs, and show a failure beside the button with a next step.
+3. Test the button's request against a real `airk` process, not a supplied result, and show that the test fails on the 1.9.0 routing.
+4. Check every other VS Code command sent through the session against the commands that need the owner channel, and add a test that fails when one is routed wrongly.
+
 ### 4. Agent dropdowns list different agents
 
 The owner noticed that some agent dropdowns list three agents and others list all six. AIRK keeps at least four separate agent lists, each written out by hand:
