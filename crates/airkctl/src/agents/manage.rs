@@ -401,6 +401,87 @@ fn hooks_for(
     hooks_at(inputs, action, development, flavor, &file)
 }
 
+pub(crate) fn remove_all_hooks() -> (Value, Option<ErrorLine>) {
+    let copilot_home = std::env::var("COPILOT_HOME")
+        .ok()
+        .filter(|value| !value.is_empty());
+    remove_hooks_in(&user_env(), copilot_home.as_deref())
+}
+
+fn remove_hooks_in(env: &UserEnv, copilot_home: Option<&str>) -> (Value, Option<ErrorLine>) {
+    report_hook_removals(|flavor| {
+        let file = hook_file(flavor, env.clone(), copilot_home.map(str::to_owned))?;
+        remove_hooks_at(flavor, &file).map_err(|mut error| {
+            error.native.get_or_insert_with(|| json!({}))["file"] = json!(file);
+            error
+        })
+    })
+}
+
+/// Continue across all clients and preserve the full native failure of each edit.
+pub(crate) fn report_hook_removals(
+    mut remove: impl FnMut(config::hooks::HookFlavor) -> Result<Value, ErrorLine>,
+) -> (Value, Option<ErrorLine>) {
+    use airk_core::{agent_assist::hook::HookClient, workbench_owner::agent_catalog::AGENTS};
+    use config::hooks::HookFlavor;
+
+    let mut roster: Vec<_> = AGENTS
+        .iter()
+        .filter_map(|agent| agent.hook_client)
+        .collect();
+    roster.sort_unstable();
+    let mut failure: Option<ErrorLine> = None;
+    let clients: Vec<_> = roster
+        .into_iter()
+        .map(|client| {
+            let flavor = match client {
+                HookClient::ClaudeCode => HookFlavor::Claude,
+                HookClient::Codex => HookFlavor::Codex,
+                HookClient::Copilot => HookFlavor::Copilot,
+            };
+            match remove(flavor) {
+                Ok(value) => value,
+                Err(error) => {
+                    if failure.as_ref().is_none_or(|prior| {
+                        prior.class != ExitClass::OutcomeUnknown
+                            && error.class == ExitClass::OutcomeUnknown
+                    }) {
+                        failure = Some(error.clone());
+                    }
+                    let file = error.native.as_ref().and_then(|detail| detail.get("file"));
+                    json!({"schema": 1, "client": flavor_name(flavor), "action": "remove",
+                           "file": file, "skipped": error.message, "error": error})
+                }
+            }
+        })
+        .collect();
+    (
+        json!({"schema": 1, "action": "remove-all", "clients": clients}),
+        failure,
+    )
+}
+
+fn remove_hooks_at(flavor: config::hooks::HookFlavor, file: &Path) -> Result<Value, ErrorLine> {
+    let name = flavor_name(flavor);
+    let observed = config::read_config(file).map_err(refused)?;
+    let text = observed.as_deref().unwrap_or_default();
+    // An entry may name an airk installation that has already been removed.
+    let installed = config::hooks::status(flavor, text, "", &config::hooks::Wanted::compiled())
+        .map_err(refused)?
+        .iter()
+        .any(|row| row.installed);
+    let changed = if installed {
+        config::edit_file_for(config::EditOperation::Remove, file, None, false, |source| {
+            let source = checked_hook_source(observed.as_deref(), source)?;
+            config::hooks::remove(flavor, source)
+        })
+        .map_err(|error| edit_failed_at(error, file, None))?
+    } else {
+        false
+    };
+    Ok(json!({"schema": 1, "client": name, "file": file, "action": "remove", "changed": changed}))
+}
+
 pub(crate) fn hooks_at(
     inputs: &Inputs<'_>,
     action: &str,
@@ -408,30 +489,12 @@ pub(crate) fn hooks_at(
     flavor: config::hooks::HookFlavor,
     file: &Path,
 ) -> Result<Value, ErrorLine> {
+    if action == "remove" {
+        return remove_hooks_at(flavor, file);
+    }
     let name = flavor_name(flavor);
     let observed = config::read_config(file).map_err(refused)?;
     let text = observed.as_deref().unwrap_or_default();
-    if action == "remove" {
-        // Removal never needs an installation: an entry may name a deleted airk.
-        if !config::hooks::status(flavor, text, "", &config::hooks::Wanted::compiled())
-            .map_err(refused)?
-            .iter()
-            .any(|row| row.installed)
-        {
-            return Ok(
-                json!({"schema": 1, "client": name, "file": file, "action": action, "changed": false}),
-            );
-        }
-        let changed =
-            config::edit_file_for(config::EditOperation::Remove, file, None, false, |source| {
-                let source = checked_hook_source(observed.as_deref(), source)?;
-                config::hooks::remove(flavor, source)
-            })
-            .map_err(|error| edit_failed_at(error, file, None))?;
-        return Ok(
-            json!({"schema": 1, "client": name, "file": file, "action": action, "changed": changed}),
-        );
-    }
     let airkctl = hook_airkctl(inputs, development)?
         .to_string_lossy()
         .into_owned();
@@ -673,6 +736,77 @@ mod hook_transaction_tests {
             };
             assert!(hook_file(flavor, env, relative.clone()).is_err());
         }
+    }
+
+    #[test]
+    fn remove_all_hooks_continues_after_a_client_refuses() {
+        if !airk_ipc::test_support::enter_isolated_git_test() {
+            return;
+        }
+        use super::{config::hooks, remove_hooks_in};
+        use std::fs;
+        let home = super::config::EditableFixture::new();
+        let env = UserEnv {
+            home: Some(home.path().to_str().unwrap().to_owned()),
+            ..Default::default()
+        };
+        for (flavor, relative) in [
+            (HookFlavor::Claude, ".claude/settings.json"),
+            (HookFlavor::Copilot, ".copilot/settings.json"),
+        ] {
+            let file = home.path().join(relative);
+            fs::create_dir(file.parent().unwrap()).unwrap();
+            let source = hooks::install_with(
+                flavor,
+                r#"{"keep":true}"#,
+                "/fictional/deleted-airk/airk",
+                &hooks::Wanted::compiled(),
+            )
+            .unwrap();
+            fs::write(file, source).unwrap();
+        }
+        let codex_file = home.path().join(".codex/hooks.json");
+        fs::create_dir(codex_file.parent().unwrap()).unwrap();
+        fs::write(&codex_file, r#"{"hooks": invalid}"#).unwrap();
+
+        let (report, failure) = remove_hooks_in(&env, None);
+        assert_eq!(failure.unwrap().class, crate::contract::ExitClass::Refused);
+        assert_eq!(report["action"], "remove-all");
+        let rows = report["clients"].as_array().unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row["client"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["claude", "codex", "copilot"]
+        );
+        assert_eq!(rows[0]["changed"], true, "{}", rows[0]);
+        assert_eq!(rows[2]["changed"], true, "{}", rows[2]);
+        assert_eq!(rows[1]["file"].as_str(), codex_file.to_str());
+        assert!(
+            rows[1]["skipped"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("invalid JSON configuration"))
+        );
+        assert_eq!(
+            fs::read_to_string(&codex_file).unwrap(),
+            r#"{"hooks": invalid}"#
+        );
+        for relative in [".claude/settings.json", ".copilot/settings.json"] {
+            let contents = fs::read_to_string(home.path().join(relative)).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&contents).unwrap();
+            assert_eq!(value["keep"], true);
+            assert!(!contents.contains("deleted-airk"));
+        }
+        fs::remove_file(codex_file).unwrap();
+        let (report, failure) = remove_hooks_in(&env, None);
+        assert!(failure.is_none());
+        assert!(
+            report["clients"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["changed"] == false)
+        );
     }
 
     #[test]

@@ -406,12 +406,15 @@ enum AgentsCommand {
     },
     /// AIRK's hooks in a client's user-level configuration: install (also done by connect), repair
     /// (rewrite existing entries to the installed airk and current limits; the installer runs
-    /// it), remove or status. Without --client, install is Claude Code's and the others run for
+    /// it), remove, remove-all or status. Remove-all removes AIRK entries from every supported
+    /// client, reports each result and needs no installation or service. Removal is refused
+    /// when the settings folder is outside a Git worktree or when .airk/agent-edits is not ignored.
+    /// Without --client, install is Claude Code's and the other actions run for
     /// Claude Code, Codex and Copilot.
     Hooks {
         #[arg(long)]
         runtime_dir: Option<PathBuf>,
-        #[arg(value_parser = ["install", "repair", "remove", "status"])]
+        #[arg(value_parser = ["install", "repair", "remove", "remove-all", "status"])]
         action: String,
         /// The client: claude (settings.json), codex (hooks.json) or copilot (Copilot's
         /// settings.json, read by its CLI and VS Code).
@@ -1960,6 +1963,27 @@ fn record_disclosure(control: &Path, full_text: Option<bool>) -> Result<Value, E
 
 fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand) -> u8 {
     use crate::agents::manage;
+    if let AgentsCommand::Hooks {
+        action,
+        client,
+        development,
+        ..
+    } = &action
+        && action == "remove-all"
+    {
+        if client.is_some() || *development {
+            return fail(
+                cx,
+                &ErrorLine::new(
+                    ExitClass::Usage,
+                    "usage",
+                    false,
+                    "agents hooks remove-all takes neither --client nor --development",
+                ),
+            );
+        }
+        return finish_hook_removal(cx, manage::remove_all_hooks());
+    }
     let control = match action.runtime_dir().or(selection.control.clone()) {
         Some(control) => control,
         None => match installed(cx) {
@@ -2148,6 +2172,76 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
     match result {
         Ok(value) => json_line(cx, &value),
         Err(line) => fail(cx, &line),
+    }
+}
+
+fn finish_hook_removal(cx: &mut Context, (report, failure): (Value, Option<ErrorLine>)) -> u8 {
+    let code = json_line(cx, &report);
+    if let Some(error) = failure {
+        return fail(cx, &error);
+    }
+    code
+}
+
+#[cfg(test)]
+mod hook_removal_tests {
+    use super::*;
+    use crate::agents::config::hooks::HookFlavor;
+    use serde_json::json;
+
+    #[test]
+    fn remove_all_hooks_cli_retains_outcome_unknown_and_reports_every_client() {
+        let result = crate::agents::manage::report_hook_removals(|client| match client {
+            HookFlavor::Claude => Err(ErrorLine::new(
+                ExitClass::Refused,
+                "agent_config_edit_refused",
+                false,
+                "Fixture refusal",
+            )),
+            HookFlavor::Codex => {
+                let mut line = ErrorLine::new(
+                    ExitClass::OutcomeUnknown,
+                    "agent_config_edit_outcome_unknown",
+                    false,
+                    "Fixture post-write result was not confirmed",
+                );
+                line.native = Some(
+                    json!({"file":"C:/fixture/codex/hooks.json","retained":"fixture-original"}),
+                );
+                Err(line)
+            }
+            HookFlavor::Copilot => Ok(json!({"client":"copilot","changed":true})),
+        });
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut io = Io {
+            read_attempt: None,
+            stdin: &mut std::io::empty(),
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output: Output::Json,
+            io: &mut io,
+        };
+        assert_eq!(finish_hook_removal(&mut cx, result), 6);
+        let report: Value = serde_json::from_slice(&stdout).unwrap();
+        let error: Value = serde_json::from_slice(&stderr).unwrap();
+        assert_eq!(report["action"], "remove-all");
+        assert_eq!(report["clients"][0]["client"], "claude");
+        assert_eq!(report["clients"][0]["error"]["class"], "refused");
+        assert_eq!(report["clients"][1]["client"], "codex");
+        assert_eq!(report["clients"][1]["error"], error);
+        assert_eq!(report["clients"][1]["file"], "C:/fixture/codex/hooks.json");
+        assert_eq!(error["class"], "outcome_unknown");
+        assert_eq!(error["native"]["file"], "C:/fixture/codex/hooks.json");
+        assert_eq!(error["native"]["retained"], "fixture-original");
+        assert_eq!(
+            report["clients"][2],
+            json!({"client":"copilot","changed":true})
+        );
     }
 }
 

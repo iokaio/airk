@@ -1163,3 +1163,18 @@ private Unix socket. The host verifies that both streams identify its
 live native launcher before reading owner frames.
 
 **CPU scoring in I2.** Scored Search reports `eligible_count` and optional `scored_query_tokens`. A shortened position carries `scored_passage_tokens`. Scored Screen context reports `eligible_count`, optional `truncated` items and optional `scored_query_tokens`. Both `eligible_count` fields can report up to 10. An ordinary-order result carries the native read refusal. The scoring status is available through I3 and the owner channel. [Decision 86](../../../../docs/campaigns/workbench-v2/decisions.md)
+
+## Installer hook removal
+
+airk agents hooks remove-all uses the invoking user's normal configuration
+locations, the catalog's hook clients and the existing ownership-checked
+removal. It works without a running service or a surviving installation.
+It attempts every client and reports each result as JSON. An absent
+configuration or AIRK hook is a successful no-op. A failed edit retains
+its file and full ErrorLine in that client's result. After every client has been
+attempted, the native command emits the corresponding stderr ErrorLine and
+exit class. An unknown mutation outcome takes precedence over a refusal.
+Existing settings must be eligible for the retained recovery copy. AIRK
+refuses edits outside a Git worktree or when .airk/agent-edits is not
+ignored. It leaves the refused file untouched. Edited and foreign hooks follow the existing preservation
+rules.
