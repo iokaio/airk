@@ -1588,23 +1588,39 @@ Items with no entries are independent of the simplification and proceed as plann
 | 20 | [vscode-management-fix.md](1.9.1/vscode-management-fix.md) | — | S-115 | S-124 | S-120, S-121, S-122, S-142 |
 | 21 | [shared-catalogs-and-wording-fix.md](1.9.1/shared-catalogs-and-wording-fix.md) | — | S-003, S-065, S-067 | — | S-001, S-157 |
 
-### Conflicts the owner must decide
+### Conflicts the owner decided
 
 | ID | 1.9.1 item | Conflict |
 | --- | --- | --- |
-| S-067 | 16 | #16 keeps the entries and gives each an address; decide the rail first. |
-| S-072 | 13 | #13 adds Pin to brief to every result row. |
-| S-078 | 9 | #9 keeps neutral role guides and launchers on Search with disabled reasons; D-04. |
-| S-098 | 9 | #9 keeps a renamed launcher; D-04. This depends on #9's Find saved decisions. |
-| S-099 | 7 | #7 step 8 repairs Propose Options and asks about Use in draft; D-09. |
-| S-117 | 9 | #9 keeps renamed launchers visible with disabled reasons; D-04. |
-| S-124 | 20 | #20 keeps the sections on Agents with a pointer line. |
-| S-132 | 4 | #4 decision 1 recommends keeping auto-open once set up; D-11. |
-| S-134 | 4 | #4 lists gated commands greyed out instead of hiding them. |
-| S-148 | 9 | #9 keeps launchers on Search; D-04. |
-| S-151 | 9 | #9 keeps launchers on Search; D-04. |
-| S-160 | 19 | #19 recommends making the strip navigable; D-08. |
-| S-165 | 1 | #1 keeps gated controls visible and disabled with a reason, never hidden. |
+| S-067 | 16 | #16 keeps the entries and gives each an address; decide the rail first. **Decided: simplification (choice 2).** |
+| S-072 | 13 | #13 adds Pin to brief to every result row. **Decided: simplification (choice 3).** |
+| S-078 | 9 | #9 keeps neutral role guides and launchers on Search with disabled reasons; D-04. **Decided: simplification (choice 1).** |
+| S-098 | 9 | #9 keeps a renamed launcher; D-04. This depends on #9's Find saved decisions. **Decided: simplification (choice 1).** |
+| S-099 | 7 | #7 step 8 repairs Propose Options and asks about Use in draft; D-09. **Decided: simplification (choice 4).** |
+| S-117 | 9 | #9 keeps renamed launchers visible with disabled reasons; D-04. **Decided: simplification (choice 1).** |
+| S-124 | 20 | #20 keeps the sections on Agents with a pointer line. **Decided: simplification (choice 5).** |
+| S-132 | 4 | #4 decision 1 recommends keeping auto-open once set up; D-11. **Decided: simplification (choice 6).** |
+| S-134 | 4 | #4 lists gated commands greyed out instead of hiding them. **Decided: keep the 1.9.1 plan (choice 7).** |
+| S-148 | 9 | #9 keeps launchers on Search; D-04. **Decided: simplification (choice 1).** |
+| S-151 | 9 | #9 keeps launchers on Search; D-04. **Decided: simplification (choice 1).** |
+| S-160 | 19 | #19 recommends making the strip navigable; D-08. **Decided: simplification (choice 9).** |
+| S-165 | 1 | #1 keeps gated controls visible and disabled with a reason, never hidden. **Decided: keep the 1.9.1 plan (choice 8).** |
+
+### Owner choices on the conflicts (13 December 2026)
+
+The owner decided all 13 conflicts, as nine choices, on 13 December 2026. Seven follow the simplification and two keep the 1.9.1 plan's rule that a control waiting on setup stays visible with a reason. Earlier, D-03 kept the agent conversation open by default (S-070).
+
+| # | Decision | Recommendations | 1.9.1 item | Chosen | Result |
+| ---: | --- | --- | ---: | --- | --- |
+| 1 | D-04 | S-078, S-098, S-117, S-148, S-151 | 9 | Simplification | Role guides and review launchers leave Search. Role guides become Help articles; reviews start from "New review", a comparison or a saved record. #9 drops its neutral-launcher work. |
+| 2 | — | S-067 | 16 | Simplification | The Workbench rail has 7 entries: Search, Evidence, Context, Activity, Records, one Management link and Help. #16 gives addresses and kept state to those 7 only. |
+| 3 | — | S-072 | 13 | Simplification | "Pin to brief" lives in the opened passage; a result title opens the passage and each row keeps only "+ Add to context". #13 does not add Pin to every row. |
+| 4 | D-09 | S-099 | 7 | Simplification | "Propose Options" and "Use in draft" are removed. The send row holds Preview and Send. #7 drops their repair. |
+| 5 | — | S-124 | 20 | Simplification | VS Code Management Agents shows connections and their actions; each agent's skills, recording and policy move to a per-agent settings page opened from its row. |
+| 6 | D-11 | S-132 | 4 | Simplification | The AIRK side bar always shows a small panel (setup state, Open Workbench, Open Management, recent projects) and never auto-opens the Workbench or closes itself. |
+| 7 | — | S-134 | 4 | 1.9.1 plan | VS Code recovery commands stay listed in the Command Palette; running one that does not apply explains why. S-134 is rejected. |
+| 8 | — | S-165 | 1 | 1.9.1 plan | Terminal Actions entries that cannot act yet stay listed with a reason (item #1's rule). S-165 is rejected; S-164's grouping still applies. |
+| 9 | D-08 | S-160 | 19 | Simplification | The terminal header strip becomes a plain "[project] / [view]" label; F1 and typed commands switch views. #19 does not make it navigable. |
 
 ### Where the simplification removes planned work
 
@@ -1675,14 +1691,14 @@ Each row gives this proposal's recommendation. Where a 1.9.1 item asks the same 
 | D-01 | What does a new installation open on, and what does a returning user open on? | Management Overview with the first fix for an installation without a searchable project; Search for a returning user. Explicit links still win. | #17 (whether `airk open` lands on Overview), #20 | S-007, S-121 |
 | D-02 | Which word names the thing the selector chooses? | "Project". Keep "working folder" for where the agent writes and "window scope" for what VS Code reads. | #5 decision 1 | S-029, S-055, S-139 |
 | D-03 | Is Chat open by default? | **Decided by the owner, 13 December 2026: yes.** Chat stays open beside Search and is collapsible; the collapse is remembered per user. When collapsed, a visible Chat control shows a pending draft or permission request. | None | S-070 |
-| D-04 | Where are reviews found, and do role guides stay in the Workbench? | "New review" in Records plus an action wherever a review's inputs exist; role guidance in Help. Cost: reviews are not advertised on Search. | #9 decision 4 recommends launchers always shown on Search with disabled reasons, and keeps neutral role guides | S-078, S-117, S-148, S-151 |
+| D-04 | Where are reviews found, and do role guides stay in the Workbench? | **Decided by the owner, 13 December 2026: simplification.** Role guides move to Help; reviews start from New review, a comparison or a saved record. "New review" in Records plus an action wherever a review's inputs exist; role guidance in Help. Cost: reviews are not advertised on Search. | #9 decision 4 recommends launchers always shown on Search with disabled reasons, and keeps neutral role guides | S-078, S-117, S-148, S-151 |
 | D-05 | What does "Change reports" open? | Saved change reviews, with a "Review changes" action. "Run activity" lists recorded runs. | #9 decisions 2 and 3 | S-091, S-092, S-094 |
 | D-06 | Is a brief a saved record, a set of draft pins, or both? | Pins in Context; "Saved brief" for the record. Whether 1.9.0 can save one from a graphical host is unconfirmed. | None | S-083, S-084 |
 | D-07 | Which settings may the browser change in 1.9.1, and do graphical hosts get a sub-agent setting? | Follow 1.9.1: until a host can change a setting, show its value as text and name the host that can. Defer the graphical sub-agent setting. | #17 decision 1, #7 decision 1 | S-058, S-060, S-100 |
-| D-08 | Does the terminal's header strip become navigation? | No: a plain view label and a footer that fits the focus. Less to build and to learn; views are still reached with F1 and commands. | #19 decision 2 recommends a navigable strip and a fixed footer | S-160, S-161 |
-| D-09 | Remove or repair "Propose Options" and "Use in draft"? | Remove both. They insert one sentence the user can type. | #7 decision 3 and its repair of "Propose Options" | S-099 |
+| D-08 | Does the terminal's header strip become navigation? | **Decided by the owner, 13 December 2026: plain "[project] / [view]" label.** No: a plain view label and a footer that fits the focus. Less to build and to learn; views are still reached with F1 and commands. | #19 decision 2 recommends a navigable strip and a fixed footer | S-160, S-161 |
+| D-09 | Remove or repair "Propose Options" and "Use in draft"? | **Decided by the owner, 13 December 2026: remove both buttons.** Remove both. They insert one sentence the user can type. | #7 decision 3 and its repair of "Propose Options" | S-099 |
 | D-10 | Does the Evidence desk stay a rail entry? | Yes in 1.9.1, which gives five working entries. The alternative is four entries and per-result read menus (F-08), which is new design. | #12 repairs the desk | S-067, S-079 |
-| D-11 | Does showing the AIRK side bar still open the Workbench by itself? | No, once the view lists setup steps and "Open Workbench". Cost: one click each time. | #4 decision 1 recommends keeping the auto-open and leaving the side bar open | S-132 |
+| D-11 | Does showing the AIRK side bar still open the Workbench by itself? | **Decided by the owner, 13 December 2026: always show the side-bar panel; no auto-open.** No, once the view lists setup steps and "Open Workbench". Cost: one click each time. | #4 decision 1 recommends keeping the auto-open and leaving the side bar open | S-132 |
 | D-12 | Which words name attached material, the details disclosure and the export action? | One each, in every host: for example "Context", "Details", "Export…". Today the three hosts and the 1.9.1 items use several. | #2, #7, #14, #20, #21 | S-120, S-142, S-143, S-168 |
 
 <a id="review-notes"></a>

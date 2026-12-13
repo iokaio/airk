@@ -2,6 +2,8 @@
 
 Status: remediation plan written on 13 December 2026 for 1.9.1, from the seven-agent UI audit. No code has changed. The owner approves the fix before work starts.
 
+**Owner decision, 13 December 2026, from the simplification review ([README](README.md#owner-choices-between-this-plan-and-the-simplification-proposal-13-december-2026)):** Choice 8: Terminal Actions entries that cannot act yet stay listed with a reason (item #1's rule). S-165 is rejected; S-164's grouping still applies. Where this overrides the plan below, the decision wins.
+
 ## What the user sees
 
 AIRK has no single record of what is set up. Each screen finds a missing prerequisite only when the user acts, and usually reports it somewhere else, in other words, or not at all:

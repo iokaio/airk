@@ -2,6 +2,8 @@
 
 Status: remediation plan written on 13 December 2026 for 1.9.1, from the seven-agent UI audit. No code has changed. The owner approves the fix before work starts.
 
+**Owner decision, 13 December 2026, from the simplification review ([README](README.md#owner-choices-between-this-plan-and-the-simplification-proposal-13-december-2026)):** Choice 1: Role guides and review launchers leave Search. Role guides become Help articles; reviews start from "New review", a comparison or a saved record. #9 drops its neutral-launcher work. Where this overrides the plan below, the decision wins.
+
 ## What the user sees
 
 The Workbench ships text written for the design storyboard in `docs/campaigns/workbench-v2/design-recommendations-v2.md`: a manuscript exporter, a "v2 payout export", a "Cut scene" and a compatibility guide. A user who opens the Workbench on their own project meets that story in four places.

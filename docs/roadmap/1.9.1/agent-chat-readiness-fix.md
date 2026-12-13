@@ -2,6 +2,8 @@
 
 Status: remediation plan written on 13 December 2026 for 1.9.1, from the seven-agent UI audit. No code has changed. The owner approves the fix before work starts.
 
+**Owner decision, 13 December 2026, from the simplification review ([README](README.md#owner-choices-between-this-plan-and-the-simplification-proposal-13-december-2026)):** Choice 4: "Propose Options" and "Use in draft" are removed. The send row holds Preview and Send. #7 drops their repair. Where this overrides the plan below, the decision wins.
+
 ## What the user sees
 
 A new user opens the Workbench, in VS Code or in the browser, and wants to talk to an agent. The agent conversation panel is there, but nothing in it works yet, and nothing says why:

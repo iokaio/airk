@@ -2,6 +2,8 @@
 
 Status: remediation plan written on 13 December 2026 for 1.9.1, from the seven-agent UI audit. No code has changed. The owner approves the fix before work starts.
 
+**Owner decision, 13 December 2026, from the simplification review ([README](README.md#owner-choices-between-this-plan-and-the-simplification-proposal-13-december-2026)):** Choice 6: The AIRK side bar always shows a small panel (setup state, Open Workbench, Open Management, recent projects) and never auto-opens the Workbench or closes itself. Choice 7: VS Code recovery commands stay listed in the Command Palette; running one that does not apply explains why. S-134 is rejected. Where this overrides the plan below, the decision wins.
+
 ## What the user sees
 
 The ways into AIRK from VS Code are the walkthrough, the status bar item, the Activity Bar icon, notifications and the Command Palette. Each one can claim success, open a page that cannot work, or say nothing.

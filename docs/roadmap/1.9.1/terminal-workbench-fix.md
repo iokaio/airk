@@ -2,6 +2,8 @@
 
 Status: remediation plan written on 13 December 2026 for 1.9.1, from the seven-agent UI audit. No code has changed. The owner approves the fix before work starts.
 
+**Owner decision, 13 December 2026, from the simplification review ([README](README.md#owner-choices-between-this-plan-and-the-simplification-proposal-13-december-2026)):** Choice 8: Terminal Actions entries that cannot act yet stay listed with a reason (item #1's rule). S-165 is rejected; S-164's grouping still applies. Choice 9: The terminal header strip becomes a plain "[project] / [view]" label; F1 and typed commands switch views. #19 does not make it navigable. Where this overrides the plan below, the decision wins.
+
 This note covers the console opened by `airk workbench`, the browser helper started by `airk workbench --web`, `airk open`, and the `airk workbench send` subcommand. Code is in `crates/airkctl/src/cli/workbench/` and `crates/airkctl/src/workbench/`.
 
 ## What the user sees

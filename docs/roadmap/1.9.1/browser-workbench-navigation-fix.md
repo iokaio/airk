@@ -2,6 +2,8 @@
 
 Status: remediation plan written on 13 December 2026 for 1.9.1, from the seven-agent UI audit. No code has changed. The owner approves the fix before work starts.
 
+**Owner decision, 13 December 2026, from the simplification review ([README](README.md#owner-choices-between-this-plan-and-the-simplification-proposal-13-december-2026)):** Choice 2: The Workbench rail has 7 entries: Search, Evidence, Context, Activity, Records, one Management link and Help. #16 gives addresses and kept state to those 7 only. Where this overrides the plan below, the decision wins.
+
 ## What the user sees
 
 Moving around the browser Workbench loses work and lands on the wrong page.

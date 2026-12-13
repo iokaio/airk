@@ -2,6 +2,8 @@
 
 Status: remediation plan written on 13 December 2026 for 1.9.1, from the seven-agent UI audit. No code has changed. The owner approves the fix before work starts.
 
+**Owner decision, 13 December 2026, from the simplification review ([README](README.md#owner-choices-between-this-plan-and-the-simplification-proposal-13-december-2026)):** Choice 5: VS Code Management Agents shows connections and their actions; each agent's skills, recording and policy move to a per-agent settings page opened from its row. Where this overrides the plan below, the decision wins.
+
 VS Code Management is the webview opened by **AIRK: Open Management** and its sibling commands (`packages/vscode/src/management/`, rendered by `packages/vscode/src/editorWebview/management.tsx`). It reuses most browser Management pages, so fixes in [browser-management-pages-fix.md](browser-management-pages-fix.md) apply here too. This note covers what is specific to VS Code.
 
 Related problems covered elsewhere:

@@ -70,6 +70,22 @@ Fix the foundations first. They make every other screen honest about what is rea
 
 - `docs/roadmap/simplification.md`: a separate review of how busy each screen is and which controls and features to cut. It is in progress at the time of writing and is reviewed independently. Read it alongside items 9, 13 and 16 before implementing them.
 
+## Owner choices between this plan and the simplification proposal (13 December 2026)
+
+The simplification proposal (`docs/roadmap/simplification.md`) conflicted with this plan in 13 places. The owner decided them as nine choices; where the simplification won, the affected item's fix shrinks or changes as described. The owner also decided D-03: the Workbench agent conversation stays open by default and is collapsible.
+
+| # | Decision | Recommendations | 1.9.1 item | Chosen | Result |
+| ---: | --- | --- | ---: | --- | --- |
+| 1 | D-04 | S-078, S-098, S-117, S-148, S-151 | 9 | Simplification | Role guides and review launchers leave Search. Role guides become Help articles; reviews start from "New review", a comparison or a saved record. #9 drops its neutral-launcher work. |
+| 2 | — | S-067 | 16 | Simplification | The Workbench rail has 7 entries: Search, Evidence, Context, Activity, Records, one Management link and Help. #16 gives addresses and kept state to those 7 only. |
+| 3 | — | S-072 | 13 | Simplification | "Pin to brief" lives in the opened passage; a result title opens the passage and each row keeps only "+ Add to context". #13 does not add Pin to every row. |
+| 4 | D-09 | S-099 | 7 | Simplification | "Propose Options" and "Use in draft" are removed. The send row holds Preview and Send. #7 drops their repair. |
+| 5 | — | S-124 | 20 | Simplification | VS Code Management Agents shows connections and their actions; each agent's skills, recording and policy move to a per-agent settings page opened from its row. |
+| 6 | D-11 | S-132 | 4 | Simplification | The AIRK side bar always shows a small panel (setup state, Open Workbench, Open Management, recent projects) and never auto-opens the Workbench or closes itself. |
+| 7 | — | S-134 | 4 | 1.9.1 plan | VS Code recovery commands stay listed in the Command Palette; running one that does not apply explains why. S-134 is rejected. |
+| 8 | — | S-165 | 1 | 1.9.1 plan | Terminal Actions entries that cannot act yet stay listed with a reason (item #1's rule). S-165 is rejected; S-164's grouping still applies. |
+| 9 | D-08 | S-160 | 19 | Simplification | The terminal header strip becomes a plain "[project] / [view]" label; F1 and typed commands switch views. #19 does not make it navigable. |
+
 ## Decisions the owner must make
 
 Several files end with "Owner decisions". The ones that block implementation are:
