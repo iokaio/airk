@@ -1,6 +1,8 @@
 # Build and review the Windows app and VS Code extension
 
-The current local manual-test working version is **1.8.14**. Its [working-build record](../releases/release-1.8.14.md) records notice dismissal, automatic extension replacement, current validation and local Windows package evidence as it is collected. Manual installed-editor acceptance and later 1.9.0 promotion remain separate.
+For 1.9, build a matched `airksvc` service and `airk` CLI, then package the universal UI-only VSIX separately. Install the service before trying the editor client. [Contributor build instructions](../../CONTRIBUTING.md) · [Windows installer](../../installers/windows/README.md) · [1.9.0 release packages](../releases/release-1.9.0.md#platforms-and-packages)
+
+The [1.8.14 manual-test record](../releases/release-1.8.14.md) describes the earlier bundled-extension build and its installed-editor evidence.
 
 The [1.8.7 predecessor record](../releases/release-1.8.7.md) consolidates the earlier unpublished 1.8.0-1.8.6 work and retains its dated preparation and publication evidence. At that preparation checkpoint, the stable version was [1.7.6](../releases/release-1.7.6.md). These and the prior 1.4.x build records retain their original scope.
 
@@ -29,7 +31,7 @@ does not edit configuration itself and never touches user-level configuration or
 The earlier single-helper, connection-enrollment and launcher-cleanup forms
 were removed with the credential (local trust plan, phase B).
 
-Historical October 25 manual-test checkpoint: cleanup, help and live-status changes used 1.4.0. The later 1.4.1 installer candidate is also historical; follow [versioning](versioning.md) and [current candidate notes](../releases/release-1.8.14.md). Those earlier Windows checks do not replace installed-editor acceptance or native macOS/Linux qualification. The unified source catalog now advertises 29 tools; see [the MCP catalog](../product/interfaces/unified-mcp.md).
+Historical October 25 manual-test checkpoint: cleanup, help and live-status changes used 1.4.0. The later 1.4.1 installer candidate is also historical; follow [versioning](versioning.md) and [1.8.14 candidate notes](../releases/release-1.8.14.md). Those earlier Windows checks do not replace installed-editor acceptance or native macOS/Linux qualification. The historical catalog advertised 29 tools. The 1.9 agent interface offers six reads; see [the MCP catalog](../product/interfaces/unified-mcp.md).
 
 Historical October 25 onboarding follow-up: automatic trusted-workspace setup was covered by extension regressions and package closure checks. The current working build uses [explicit index setup and search selection](../product/setup/service-project-setup.md); opening a trusted folder does not register or index it. Earlier installed-editor receipts and the manual-dialog harness below retain their original VSIX scope.
 
@@ -69,7 +71,7 @@ pwsh -NoProfile -File scripts/tests/test-windows-version-resource.ps1 -RuntimeDi
 - Initial network access for locked Cargo/npm dependencies and missing Rust components.
 - VS Code 1.140+ with its `code` launcher on PATH, only for editor testing/review.
 
-The extension runtime needs none of the developer tools. Its VSIX bundles AIRK, and the editor supplies its JavaScript runtime. The executable is unsigned and the extension defaults to the stable channel; oldest-OS and installed upgrade/rollback qualification remain separate work.
+The universal 1.9 VSIX uses VS Code’s JavaScript runtime and connects to the separately installed AIRK service. End users do not need the developer toolchain. The packaged Windows service installer is signed. [Publication checks](../releases/release-1.9.0.md#publication-2026-12-13)
 
 ## Results and repeat builds
 

@@ -4,6 +4,8 @@ Run the gate against the coordinator's candidate and predecessor in a disposable
 
 **Execution status on 10 December 2026.** The test branch is based on merged revision `c799f42fc`. The candidate 1.8.230 installed run, four release PNGs and visual acceptance decision remain pending.
 
+**Publication update, 13 December 2026.** The later 1.8.233 Windows suite recorded 66 passes, 22 failures or unresolved cases, 33 unreached cases and one retired selector. The 1.8.234 check covered retained data, a scored CLI search and VSIX installation. The published gallery has five approved images, including VS Code Management in addition to the original four capture surfaces. [Installed evidence](../../releases/release-1.9.0.md#validation) · [Published gallery](../../releases/release-1.9.0.md#screenshots)
+
 <a id="11-release-gate-for-190"></a>
 
 ## Gate coverage
@@ -176,7 +178,7 @@ The Windows execution identity and default owner matched the logged-in human. Br
 | Browser, editor, release captures, profile ownership and shared mailbox | Fixture unit runs exercise Playwright waits, note saving, exit receipts, private profiles and native cleanup. The immutable shared mailbox passed 20 consecutive invocations of its six tests. |
 | Agent, fidelity, read parity and screenshot privacy controls | Python unit runs cover raw permission selection through saved-trail validation, mode completeness, typed refusals, the 14 role references, read envelopes and visible text. |
 | Installation and CPU controls | PowerShell tests exercise explicit seed binding, all three CPU receipts, rejection of a failed model smoke check or nonfinite scorer logit, and 35 keep-data checks. |
-| Installed dry run, UI review and release images | Await the named, isolated candidate and its capture receipts. |
+| Installed dry run, UI review and release images | Pending at this harness checkpoint. See the publication update above for the subsequent installed checks and selected gallery. |
 
 ## Independent review corrections
 
@@ -201,4 +203,4 @@ The Windows execution identity and default owner matched the logged-in human. Br
 
 The worker used local repository tools because no AIRK MCP binding was available.
 
-The Windows unit run passed 87 Node tests, 33 integrated Python tests, 14 read-comparison tests, one screenshot text-policy test, 35 keep-data checks and the binding controls. The repository and whitespace checks passed. Installed execution, paid adapters, candidate PNGs and owner visual approval remain pending. To run the build’s optional editor checks against the verified seed, use `scripts/build-windows.ps1 -RunEditorTests -Airk $seedCli -DisposableInstallId $seedInstallId`.
+The Windows unit run passed 87 Node tests, 33 integrated Python tests, 14 read-comparison tests, one screenshot text-policy test, 35 keep-data checks and the binding controls. The repository and whitespace checks passed. Installed execution, paid adapters, candidate PNGs and owner visual approval were pending at this unit-test checkpoint. To run the build’s optional editor checks against the verified seed, use `scripts/build-windows.ps1 -RunEditorTests -Airk $seedCli -DisposableInstallId $seedInstallId`.

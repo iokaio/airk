@@ -1,11 +1,11 @@
 # Release records
 
-The Workbench installer release notes cover multi-index record transfer and the one-way private archive upgrade. [Workbench installer release notes](workbench-v2-installer.md)
+Workbench uses portable v3 record bundles and creates v4 private archives with sender provenance. Earlier archives are preserved and refused. [Imported Records](release-1.9.0.md#imported-records) · [Store transfer contract](../../crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md)
 
-**Current source version: 1.9.0,** published on 13 December 2026. See its release notes for the publication record and the installed gate.
+**Published 13 December 2026.** AIRK 1.9.0 is available on GitHub, the downloads site and the VS Code Marketplace. [Publication record](release-1.9.0.md#publication-2026-12-13) · [Known issues](release-1.9.0.md#known-issues)
 
 - [1.9.0 release notes](release-1.9.0.md): Workbench and its four role flows, per-turn AIRK tools, five agent CLIs, appearance switching, multi-index Records, offline CPU scoring with the embedded gte model and the registry upgrade to WAL. The notes preserve the earlier candidate record under Development history.
-- [1.8.219 Workbench source candidate](release-1.8.219.md) fixes implicit CLI scope and Windows reinstall after uninstall.
+- [1.8.219 Workbench source candidate](release-1.8.219.md) fixed implicit CLI scope and reinstall with leftover predecessor state. The [signed Windows uninstaller file lock](../campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use) is a separate issue in 1.9.0.
 - [1.8.218 Workbench source candidate](release-1.8.218.md) covers Windows predecessor reset, in-place upgrades and catalog JSON output.
 - [1.8.217 Workbench source candidate](release-1.8.217.md) improves setup notices, Help and catalog scope, index setup refusals, and installed build health.
 - [1.8.216 Workbench source candidate](release-1.8.216.md) updates source change recovery, portable removal custody and CLI output.
@@ -36,7 +36,7 @@ Repair and qualification stopped at the user's direction on 10 November 2026.
 - [1.8.26 split candidate](release-1.8.26.md): 1.8.25 plus setup's refusal while a pre-split AIRK extension runs and a Windows process scan that no longer refuses upgrades. Manifests synchronized at 1.8.26; installed and platform qualification pending.
 - [1.8.25 split candidate](release-1.8.25.md): 1.8.24 plus the pre-split retirement fix and the installer's report of anything setup leaves behind. Manifests synchronized at 1.8.25; installed and platform qualification pending.
 - [1.8.24 first split candidate](release-1.8.24.md): `airk` service only, `airkctl` client, UI-only universal VSIX, admin pages, locally signed Windows AIRK Service installer. Manifests synchronized at 1.8.24; installed and platform qualification pending.
-- [1.8.23 Windows debug manual-test candidate](release-1.8.23.md): full owned uninstall through 1.9.0 inclusive, including the same build; empty successor without automatic indexing; ordinary reopen reconnects; Reconnect uses existing reviewed single/combined scopes. Source manifests and lockfiles are synchronized at 1.8.23; the Windows debug native package and VSIX are built and package-verified. Installed-editor and platform qualification remain pending.
+- [1.8.23 Windows debug manual-test candidate](release-1.8.23.md): then-required full uninstall, including the same build (superseded by the [1.9 upgrade rules](release-1.9.0.md#upgrade-and-compatibility)); empty successor without automatic indexing; ordinary reopen reconnects; Reconnect uses existing reviewed single/combined scopes. Source manifests and lockfiles are synchronized at 1.8.23; the Windows debug native package and VSIX are built and package-verified. Installed-editor and platform qualification remain pending.
 - [1.8.22 local VSIX candidate](release-1.8.22.md) (failed manual-test artifact; corrected source prepared for 1.8.23): one resident `airk.exe` (the service), with workers inside it; one session per VS Code window; direct HTTPS agents and credential helper. Reconnect created an index before failing its scope check. Original artifact identity and evidence are retained.
 - [1.8.20 local VSIX candidate](release-1.8.20.md) (dated history, corrected by 1.8.22): a fresh install registers login startup, so the service keeps running and starts again after a reboot; Explorer restarts an idle-exited service and flags agent configurations that name a removed launcher.
 - [1.8.19 local VSIX candidate](release-1.8.19.md) (dated history; its "agent configurations outside VS Code are not edited" is reversed in 1.8.22): until 1.9.0, installing over an earlier version stops and removes it and installs fresh; no index is created until you add one.
@@ -46,7 +46,6 @@ Repair and qualification stopped at the user's direction on 10 November 2026.
 - [1.8.12 manual-test working build](release-1.8.12.md): persistent Explorer notice dismissal, automatic AIRK extension replacement and current local qualification.
 - [1.8.11 manual-test working build](release-1.8.11.md): simplified Indexing, index deletion and its original Windows package evidence.
 - [1.8.8 manual-test checkpoint](release-1.8.8.md): retained phase identities and validation before later manual acceptance and promotion.
-- [1.9.0](release-1.9.0.md): the release notes, followed by the original development checkpoints and performance/relevance controls; historical tested identities remain unchanged.
 - [1.8.7](release-1.8.7.md): all unpublished 1.8.0-1.8.6 changes, complete CLI/MCP/Workbench read results, configured concurrency and dated validation.
 
 Versioned release notes and dated release evidence live here. Each record retains its original version, date and qualification limits; a record alone does not establish publication. Current release procedures remain in the [release workflow](../development/release-workflow.md).

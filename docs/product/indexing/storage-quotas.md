@@ -8,7 +8,9 @@ Optional physical projection progress uses a separately quota-admitted `integrit
 
 The 1.8.0 candidate's exceptional native owner recovery uses its own quota-admitted `integrity-recovery.json` receipt, with the existing 16-KiB per-receipt ceiling and atomic owned scratch writes. It does not enlarge the ordinary integrity receipt or discard sticky damage to fit another cursor. Healthy owner reopen does not read this exceptional receipt. Existing-only publication observation validates the saved WAL allowance and bounded sidecars without recreating missing quota ownership files.
 
-AIRK enforces reservations for application-written logical bytes in one canonical data root. The default policy allows 500 GiB for the root and 256 GiB for each collection. Temporary publication files, content-addressed source/extraction objects, models, current databases and recovery journals all consume capacity. Current and pending ownership remains protected; a quota never authorizes deleting referenced evidence.
+AIRK uses reservations for quota-managed writes in one canonical data root. The default policy allows 500 GiB for the root and 256 GiB for each collection. Temporary publication files, content-addressed source/extraction objects, models, current databases and recovery journals all consume capacity. Current and pending ownership remains protected; a quota never authorizes deleting referenced evidence.
+
+**1.9 exception.** New plain indexes can exceed both the configured root quota and collection quota. Disk-full checks and the hard maximum index size still apply. Monitor index size in Management and free space on the volume. [Reproduction and follow-up](../../campaigns/workbench-v2/known-issues.md#storage-quotas-for-new-plain-indexes)
 
 ## Inspect and configure
 
@@ -55,6 +57,7 @@ Managed current-version writers participate in this protocol; raw filesystem cha
 See [collection retention](collections.md#retention-and-removal) and [transactional relocation](storage-relocation.md).
 
 Read the configured collection and shared limits with `airk settings project quota_policy`. Use `airk settings project quota_status` to inspect capacity. Lowering a quota may first clean the selected collection. Saving refuses limits below live allocations. No disk space is preallocated.
+For new plain indexes in 1.9, these configured limits do not cap growth. Monitor the volume as well as the reported quota status.
 
 Failed capacity admission retains the published index. After resolving the capacity issue, open **AIRK: Manage Indexes and Sources** and select the affected registration. Use **Resume indexing** if it is paused, or **Queue reindex** to request an index pass. Physical disk-space checks still apply.
 

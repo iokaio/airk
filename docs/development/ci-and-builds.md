@@ -28,7 +28,7 @@ DCO check. [CI workflow](../../.github/workflows/ci.yml) · [Planner](../../scri
 
 | Host | Standard label | PR code feedback | Release rehearsal |
 | --- | --- | --- | --- |
-| Linux x64 | `ubuntu-24.04` | Quick, contracts, UI/extension and feature-light `airk --version` | Service and CLI, image smoke, Linux packaging, VSIX and assembly |
+| Linux x64 | `ubuntu-24.04` | Quick, contracts, UI/extension and feature-light `airk --version` | Service and CLI, real-model indexing and search, Linux packaging, VSIX and assembly |
 | Windows x64 | `windows-2025` | Contracts and the token-user/default-owner fixture | Service and CLI, signing copy, Authenticode and installer |
 | Apple Silicon | `macos-15` | Contracts and the child-process group fixture | Native arm64 service and CLI, Developer ID signing and notarization |
 | Intel Mac | `macos-15-intel` | Contracts | Native x64 service and CLI, Developer ID signing and notarization |
@@ -42,7 +42,11 @@ leaves the other platforms' evidence visible. The release builds no container
 image. The Dockerfile and `scripts/check-container.py` remain for self-hosters
 and are not run in CI (owner decision, 13 December 2026).
 
-## Split products: admin bundle, service pair and universal VSIX (unreleased)
+`--verify-model-smoke` checks that the scorer produces a valid result. Its 110-second guard catches a hung test inside the caller’s 120-second process timeout. The service’s 10-second cold-load budget still applies in normal use. [Decision 108](../campaigns/workbench-v2/decisions.md)
+
+<a id="split-products-admin-bundle-service-pair-and-universal-vsix-unreleased"></a>
+
+## Split products: admin bundle, service pair and universal VSIX
 
 The checked Admin inventory and pinned model inputs precede native compilation.
 Each architecture builds `airksvc` with local inference and the lightweight
@@ -237,4 +241,4 @@ These measurements use an owned explicitly selected service, not the installed l
 
 ### Authenticated trained-model build inputs
 
-Native candidates carry both publisher licenses, their model catalogs and gte attribution. The release build, Docker and signing jobs fetch the original FP32 files over HTTPS from the pinned Hugging Face revisions. Each file must match its expected length and SHA-256. CPython 3.13.7 and NumPy 2.3.2 convert the weights to FP16. The provisioner checks the output digests before exposing the cache through `AIRK_BUNDLED_MODEL_DIR`. The downloads are public and require no token.
+Native candidates carry both publisher licenses, their model catalogs and gte attribution. The release build and optional local Docker build fetch the original FP32 files over HTTPS from the pinned Hugging Face revisions. Each file must match its expected length and SHA-256. CPython 3.13.7 and NumPy 2.3.2 convert the weights to FP16. The provisioner checks the output digests before exposing the cache through `AIRK_BUNDLED_MODEL_DIR`. The downloads are public and require no token.

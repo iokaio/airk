@@ -30,13 +30,13 @@ The proposed plan has two halves. First, add overlap and repository awareness to
 
 ### Triggers
 
-- Trusted activation (`onStartupFinished`), `onDidChangeWorkspaceFolders` and `onDidGrantWorkspaceTrust` all call `automaticInstall()` followed by `refresh()` ([serviceExtension.ts:1100-1101](../../packages/vscode/src/serviceExtension.ts#L1100-L1101)).
+- Trusted activation (`onStartupFinished`), `onDidChangeWorkspaceFolders` and `onDidGrantWorkspaceTrust` all call `automaticInstall()` followed by `refresh()` ([serviceExtension.ts:1100-1101](https://github.com/iokaio/airk/blob/v1.8.7/packages/vscode/src/serviceExtension.ts#L1100-L1101)).
 - Before the first installation, a one-time review lists the folders that will be registered. **Customize…** can deselect them ([serviceExtension.ts:574-614](../../packages/vscode/src/serviceExtension.ts#L574-L614)). Deselected folders go to `airk.setupDeclinedFolders.1`, and explicitly chosen broad roots to `airk.setupApprovedRoots.1`.
-- After the first installation, there is **no review for newly added folders**. Each new folder is registered with `confirm: async()=>true` ([serviceExtension.ts:847-886](../../packages/vscode/src/serviceExtension.ts#L847-L886), line 871).
+- After the first installation, there is **no review for newly added folders**. Each new folder is registered with `confirm: async()=>true` ([serviceExtension.ts:847-886](https://github.com/iokaio/airk/blob/v1.8.7/packages/vscode/src/serviceExtension.ts#L847-L886), line 871).
 
 ### Per-folder registration
 
-For each open folder, in order ([serviceExtension.ts:851-882](../../packages/vscode/src/serviceExtension.ts#L851-L882)):
+For each open folder, in order ([serviceExtension.ts:851-882](https://github.com/iokaio/airk/blob/v1.8.7/packages/vscode/src/serviceExtension.ts#L851-L882)):
 
 1. A missing folder is logged and skipped.
 2. `ServiceWorkspace.reconcileStartup` looks for an active native project whose root equals the folder's `realpath`. If exactly one matches, or the saved choice selects one, the folder is bound to it ([serviceWorkspace.ts:93-121](https://github.com/iokaio/airk/blob/a6caa821/packages/vscode/src/serviceWorkspace.ts#L93-L121)). An inactive (removed) match yields `removed`, which is respected.
@@ -65,8 +65,8 @@ There is no notion of a repository boundary. A child repository is just a subdir
 
 ### What agents receive
 
-- **VS Code's MCP provider** publishes one `AIRK` definition per window. Its first registered folder is the primary `--root`; every further folder is a `--additional-root`, plus `--no-default-project` ([serviceExtension.ts:996-999](../../packages/vscode/src/serviceExtension.ts#L996-L999), [model.ts:64-78](../../packages/vscode/src/model.ts#L64-L78)). Agents in a multi-root window must call `projects` and pass `project` ([unified-mcp.md](../product/interfaces/unified-mcp.md)).
-- **If any registered folder contains a recognized manual AIRK entry in `.vscode/mcp.json`**, the provider returns no definitions at all ([serviceExtension.ts:888-903](../../packages/vscode/src/serviceExtension.ts#L888-L903)).
+- **VS Code's MCP provider** publishes one `AIRK` definition per window. Its first registered folder is the primary `--root`; every further folder is a `--additional-root`, plus `--no-default-project` ([serviceExtension.ts:996-999](https://github.com/iokaio/airk/blob/v1.8.7/packages/vscode/src/serviceExtension.ts#L996-L999), [model.ts:64-78](../../packages/vscode/src/model.ts#L64-L78)). Agents in a multi-root window must call `projects` and pass `project` ([unified-mcp.md](../product/interfaces/unified-mcp.md)).
+- **If any registered folder contains a recognized manual AIRK entry in `.vscode/mcp.json`**, the provider returns no definitions at all ([serviceExtension.ts:888-903](https://github.com/iokaio/airk/blob/v1.8.7/packages/vscode/src/serviceExtension.ts#L888-L903)).
 - **Project-local agent files** (`.mcp.json`, `.codex/config.toml` and similar) are written or migrated inside each project root as single-root entries ([agentMigration.ts:68](https://github.com/iokaio/airk/blob/da5c1817b0d6152387bbb809db8b78d06259a42f/packages/vscode/src/agentMigration.ts#L68)).
 - **Explorer Assistance** attaches only when the agent's working directory lies inside exactly one window's folders ([vscode-extension.md](../product/setup/vscode-extension.md), Explorer Assistance section).
 

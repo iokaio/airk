@@ -9,11 +9,12 @@ started the guarded bridge and listed tools. With the 45-second startup
 budget, the landed-base Windows follow-up received the session/new reply
 in 16.438 s. Workbench acknowledged tool progress, recorded a cited AIRK
 read and received end_turn. The copied locator failed at transport after
-turn teardown and returned no data. The setup below serves the client's
-own MCP configuration.
+turn teardown and returned no data.
 [Windows modes and limits](../../campaigns/workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
 
-Current 1.4.0 source exposes sixteen read-only tools, including airk_help; see the [current MCP catalog](../interfaces/mcp.md). The fifteen-tool 1.3 statements below describe that historical source.
+For a separate client connection, run `airk agents endpoint` to obtain the loopback HTTP endpoint and follow the [manual setup guide](agent-integration.md). The 1.9 catalog offers `find_code`, `related_code`, `read_document`, `trail_query`, `read_work` and `airk_help`. The vendor configuration below was reviewed in October and has no recorded 1.9 standalone Antigravity check.
+
+## Historical standalone configuration (October 2026)
 
 Reviewed on **16 October 2026**. Google's [MCP documentation](https://antigravity.google/docs/mcp) describes local stdio servers with a `mcpServers` object containing `command` and `args`. AIRK already provides that transport and configuration shape. The documented connection needs no new AIRK binary, HTTP bridge or retrieval adapter. This is configuration compatibility, not an installed-Antigravity qualification result.
 
@@ -51,7 +52,7 @@ Setup names the entry `airk`; the example renames it `airk-project-a` to disting
 
 ## Register and connect
 
-Google currently documents these [configuration locations and IDE controls](https://antigravity.google/docs/mcp#antigravity-ide):
+The October review used these [configuration locations and IDE controls](https://antigravity.google/docs/mcp#antigravity-ide):
 
 - Workspace: `.agents/mcp_config.json` in the intended project.
 - Global: `~/.gemini/config/mcp_config.json`, where `~` is your user home.
@@ -65,7 +66,7 @@ If using global configuration, assign unique names per collection and enable onl
 
 ## Verify and maintain
 
-1. Confirm a helper built from the unreleased 1.3.0 source connects and exposes AIRK's fifteen [read-only MCP tools](../interfaces/mcp.md).
+1. The October check expected a helper built from the 1.3.0 source to connect and expose AIRK's fifteen [read-only MCP tools](../interfaces/mcp.md).
 2. Ask the agent to call `airk_status` and `airk_capabilities` through the configured server. Check the collection and reported capabilities.
 3. Request a lexical `airk_search` for a known indexed phrase. Check its source path and original location against the intended workspace.
 4. After source edits, update the same collection from a terminal:

@@ -122,6 +122,8 @@ above. Retain timings and clean the Neo test target using the procedure
 above after the batch. The [validation ledger](../campaigns/workbench-v2/ledger.md#6-december-2026--mac-neo-pre-19-readiness)
 records the original frozen inputs and failures.
 
+Both 1.9.0 DMGs shipped signed and notarized. The hosted Intel release canary exercised real-model search. Install lifecycle is qualified locally on Apple silicon, with a dated hosted Intel check and no physical Intel qualification. [Publication](../releases/release-1.9.0.md#publication-2026-12-13) · [Intel Mac limits](../campaigns/workbench-v2/known-issues.md#intel-mac-qualification)
+
 ## Historical 1.8.14 build
 
 **1.8.14 source implementation; unpublished and not yet Mac-qualified.** Build
@@ -256,7 +258,7 @@ Stop/uninstall ownership and exact-owned fixture cleanup remain installed tests.
 Mac login consent/registration, signed upgrade/rollback, offline extracted-ticket
 behavior, source preservation, semantic inference and Intel execution require
 their own receipts. See [installation](../product/setup/service-installation.md),
-[extension behavior](../product/setup/vscode-extension.md) and [current release gates](../releases/release-1.8.14.md).
+[extension behavior](../product/setup/vscode-extension.md) and [1.8.14 gate record](../releases/release-1.8.14.md).
 
 ## Native direct-manager acceptance
 

@@ -5,7 +5,7 @@ These notices led the root README during the 1.8.x candidate series and the Work
 
 These dated notices describe their original inputs and may name retired commands, layouts or setup behavior. They do not override the current split contract above.
 
-**README opening before the Workbench v2 rewrite (moved 6 December 2026).** These paragraphs led this README until the rewrite above. They are kept verbatim and describe their original sources; the Arbiter research credits moved to [Development and records](#development-and-records).
+**README opening before the Workbench v2 rewrite (moved 6 December 2026).** These paragraphs led this README until the rewrite above. They are kept verbatim and describe their original sources; the Arbiter research credits moved to [Development and records](../../README.md#development-and-records).
 
 **Current source version: 1.8.219.** This Workbench candidate bundles the gte scorer for offline Search and Screen context ranking. Both settings default on. This candidate uses CPU on every platform. [Source candidate](../../docs/releases/release-1.8.219.md)
 

@@ -243,6 +243,10 @@ Qualify the process which will connect. A host cannot reach a container's privat
 
 ### Standalone onboarding without VS Code
 
+Install [AIRK Service](service-installation.md), or unpack the portable archive and follow its instructions for `airk service setup --portable`. Use `airk agents connect --client` with a supported client name, or `airk agents manual --client` to obtain the entry to install manually. Verify a scoped read from the client. [Agent commands](../../cli-reference.md#airk-agents-connect) · [Published packages](../../releases/release-1.9.0.md#platforms-and-packages)
+
+### Historical pre-split onboarding (November 2026)
+
 > **Split Phase 4 (non-shippable interim).** `airksvc` is now the service only and
 > `airk` is the CLI. Guided `setup` and `uninstall` below are reachable only
 > as `airksvc __airk_role setup-interim setup …` and `… setup-interim uninstall …`
@@ -261,7 +265,7 @@ actions, or require VS Code. The extension remains a separate optional
 distribution. The intended path is native installation, then guided `setup`
 and reviewed client enrollment. Installer signing, native installed journeys and
 GitHub release-asset verification remain pending; no published installer is
-claimed here. See [native signing](../../development/native-signing.md) and the
+claimed in that pre-split record. See [native signing](../../development/native-signing.md) and the
 [release workflow](../../development/release-workflow.md).
 
 The pending standalone release assets use these names (`<version>` is the

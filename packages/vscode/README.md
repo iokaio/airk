@@ -22,9 +22,9 @@ AIRK 1.9 introduces **AIRK Workbench**: check an agent's work against cited evid
 - **A redesigned interface** for Workbench, Management and Help, with an IDE-style layout and a single Dark/Light switch.
 - **Better ranking, offline.** The bundled gte scorer re-ranks the top results on your CPU. Nothing to download or configure.
 - **Six agent tools over MCP** for Claude Code, Codex, GitHub Copilot and other MCP clients, including `read_document` for whole documents.
-- **Safer setup and upgrades.** Upgrades keep your indexes, an uninstall can keep your data, and a reinstall picks it up again.
+- **Safer setup and upgrades.** Upgrades keep your indexes, an uninstall can keep your data, and setup can reuse it once program cleanup succeeds.
 
-[Full 1.9.0 release notes](https://github.com/iokaio/airk/blob/v1.9.0/docs/releases/release-1.9.0.md)
+[Full 1.9.0 release notes](https://github.com/iokaio/airk/blob/d824a9d85de4d655ced6bc795d5156cd89d34cdf/docs/releases/release-1.9.0.md#publication-2026-12-13)
 
 ## Install the VS Code extension from a VSIX
 
@@ -110,7 +110,8 @@ Results identify the indexed revision and source hash. Unsaved edits, pending in
 
 - An MCP agent needs a saved scope or folder default (`airk scope default`); otherwise its reads return `scope_required`.
 - Grok and Antigravity run only in Full access. Workbench-managed sub-agent limits are unavailable for both.
-- Scoring on a physical Intel Mac remains unqualified. The retained Intel-target check ran under Rosetta.
+- The release canary tested model search on hosted Intel macOS. Physical Intel hardware and a per-release Intel install lifecycle remain outside that coverage.
+- The signed Windows uninstaller can leave program files locked. Indexes and settings survive. If setup reports `kept_program_cleanup_incomplete`, follow the [Windows uninstall recovery instructions](https://github.com/iokaio/airk/blob/main/docs/campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use).
 
 The complete list is in the [known issues](https://github.com/iokaio/airk/blob/v1.9.0/docs/campaigns/workbench-v2/known-issues.md).
 
@@ -120,4 +121,4 @@ AIRK does not use a remote inference service. When you send evidence to a coding
 
 AIRK stands for **Artifact Indexing and Retrieval Kernel**. It is an independent local indexing and retrieval engine, licensed under Apache-2.0.
 
-[Source and issues](https://github.com/iokaio/airk) · [Documentation](https://github.com/iokaio/airk/blob/v1.9.0/docs/README.md) · [Release notes](https://github.com/iokaio/airk/blob/v1.9.0/docs/releases/release-1.9.0.md) · [Installation and troubleshooting](https://github.com/iokaio/airk/blob/v1.9.0/docs/product/setup/service-installation.md)
+[Source and issues](https://github.com/iokaio/airk) · [Documentation](https://github.com/iokaio/airk/blob/v1.9.0/docs/README.md) · [Release notes](https://github.com/iokaio/airk/blob/d824a9d85de4d655ced6bc795d5156cd89d34cdf/docs/releases/release-1.9.0.md#publication-2026-12-13) · [Installation and troubleshooting](https://github.com/iokaio/airk/blob/v1.9.0/docs/product/setup/service-installation.md)

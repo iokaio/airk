@@ -7420,7 +7420,7 @@ were left to the running gate. No provider calls ran.
 | 6.5 | The original host-wide snapshot went from 18 to 19 named processes. PID 162036 had no retained ancestry. The probe now anchors both snapshots to the native service instance and PID, and checks descendant creation times. Both I4 snapshots found one `conhost.exe` and zero agents. A separate read-only sample of installed 1.8.221 also found only `conhost.exe` below its service. These samples cover their observed process trees. |
 | 5.8 | The Admin tab correctly showed “Service restarted. Sign in again.” The runner now checks that state, redeems a fresh entry and compares the recovered Admin health instance with native CLI health. |
 | 6.4 | The Recipe index label's raw text concatenated with its first option. The text regex therefore timed out. The picker and disposition index controls now use accessible combobox names. Edge exercised the picker on the private I4 service. |
-| N4 | The agent `airk_search` path returns ordinary ranking. Human UI Search adds a scoring annotation over the same body. The comparator checks the annotation's scope and ranks, then compares complete ordinary result envelopes with only the documented owner bindings and timing normalized. It matched the four retained 1.8.221 receipt pairs for 5.4, 6.2, 6.6 and 6.8. The harness retains both wire replies. [Search scoring contract](scoring-contract.md#earlier-native-reads-settings-and-lifetime) |
+| N4 | The agent `airk_search` path returns ordinary ranking. Human UI Search adds a scoring annotation over the same body. The comparator checks the annotation's scope and ranks, then compares complete ordinary result envelopes with only the documented owner bindings and timing normalized. It matched the four retained 1.8.221 receipt pairs for 5.4, 6.2, 6.6 and 6.8. The harness retains both wire replies. [Search scoring contract](scoring-contract.md#native-reads-settings-and-lifetime) |
 
 Node 24.21.0 passed 297 Admin checks with 2 skips and 253 shared UI checks
 with 1 skip, using `node --test --test-concurrency=1` on each package's
@@ -8083,7 +8083,7 @@ and exact-key reconciliation for keyed mutations. The earlier Combined Reads
 investigation measured management ticks of 5.16–5.17 seconds under storage
 contention. That is enough to exceed the reply wait before a queued mutation
 can answer. A replacement deadline would require separate latency evidence.
-[Native job status contract](../../../crates/airk-service/src/service_runtime/CONTRACT.md#native-job-status)
+[Native job status contract](../../../crates/airk-service/src/service_runtime/CONTRACT.md#registry-observations-and-maintenance)
 and [measured management ticks](#load-sensitive-combined-reads-investigation-7-december-2026).
 
 The findings are both product and test defects. The CLI reports refused (exit

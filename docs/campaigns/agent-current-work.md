@@ -4,6 +4,8 @@ These instructions are mandatory for the active assignment. Standing rules remai
 
 All unlinked filesystem paths below are repository-relative unless absolute or prefixed with `~/`.
 
+**Release milestone, 13 December 2026.** Workbench v2 shipped in AIRK 1.9.0. [Merged PR #85](https://github.com/iokaio/airk/pull/85) · [Publication record](../releases/release-1.9.0.md#publication-2026-12-13) · [Open issues](workbench-v2/known-issues.md)
+
 **1 December 2026 — Workbench v2 (current assignment).** Bearing closed as a failure ([closure record](../history/campaigns/bearing/FAILURE.md)). The user assigned Workbench v2 on `feat/workbench2` under the [implementation plan](workbench-v2/implementation-plan.md) and set its execution terms. Progress is recorded in the [Workbench ledger](workbench-v2/ledger.md).
 
 - **Coordinator.** Claude Code Opus 5.5 coordinates in Orca, records decisions, writes dispatch briefs, reviews contract and security changes and integrates. It continues coordinating on purchased credits if its included usage runs out.

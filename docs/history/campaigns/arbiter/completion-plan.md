@@ -153,7 +153,7 @@ scenarios. Judges assess the agent's work brief. On 25 November 2026 the
 user chose separate, unjudged diagnostics for debugging and patch review:
 give Sol a known failure and a specific patch and record the evidence Answer
 surfaced or missed. Report those examples outside the gate totals.
-[Scenario inventory](answer-evaluation/scenarios.md) · [Agent task reviews](#what-an-agent-must-be-able-to-do-with-the-reply)
+[Scenario inventory](answer-evaluation/scenarios.md) · [Agent task reviews](https://github.com/iokaio/airk/blob/23ebc9575935ef00e1aeae26cd1b1a5e50c414d5/docs/history/campaigns/arbiter/completion-plan.md#what-an-agent-must-be-able-to-do-with-the-reply)
 
 ### The index goal and its cost envelope
 
@@ -216,7 +216,7 @@ Dated entries record the user's choices. The remaining proposals are open.
     connection's scope is configured (`agents connect --scope`). The CLI
     stays full featured. `find_references` is renamed
     `find_identifier_occurrences`.
-    [What MCP offers](../../../product/interfaces/unified-mcp.md#what-mcp-offers-user-decision-27-november-2026)
+    [What MCP offers](../../../product/interfaces/unified-mcp.md#what-mcp-offers)
 12. **Public tool names (decided 26 November 2026).** Adopt the nine
     proposed names now, without first testing them in the free-choice arm.
     The rename is clean at 1.9: an old public name is not callable.

@@ -7,7 +7,7 @@ Part of the [agent entry set](README.md). Labels: **[current]**, **[plan]**, **[
 - **[current]** A local, per-user service (`airksvc`) that indexes code and documents and serves scoped, cited reads. One service stays resident per user and installation; indexing, cleanup and source watching run inside it. Source: [process model](../architecture/process-model.md), [Workbench decision 19](../campaigns/workbench-v2/decisions.md).
 - **[current]** A command-line client (`airk`, shortcut `rk`) that carries the full command interface, including the interactive `airk workbench` console. Source: decisions 19, 31 and 32; [CLI reference](../cli-reference.md).
 - **[current]** Six MCP tools for coding agents: `find_code`, `related_code`, `airk_help`, `read_document`, `trail_query` and `read_work`. Source: [agent tool contract](../../crates/airk-core/src/agent_assist/CONTRACT.md), decisions 8 and 64.
-- **[current]** Browser Admin and Workbench run on loopback. The optional universal VSIX installs manually through **Extensions → … → Install from VSIX…**. In VS Code, **Themed** switches Workbench, Management and Help between AIRK style and the editor theme. [Extension guide](../../packages/vscode/README.md)
+- **[current]** Browser Admin and Workbench run on loopback. Install the extension from the VS Code Marketplace or download the universal VSIX. The **Dark** switch selects Dark (default) or Light in Workbench, Management and Help. [Extension guide](../../packages/vscode/README.md)
 - **[current]** Workbench can start Claude Code, Codex, GitHub Copilot, Grok or Antigravity for a user-approved turn. [Agent CLI details](../releases/release-1.9.0.md#agent-clis-and-permission-levels)
 - **[current]** The service uses SQLite WAL for the local registry. A supported 1.8.x registry converts once when it first opens after upgrade. Older versions cannot open the converted registry. [Upgrade compatibility](../releases/release-1.9.0.md#upgrade-and-compatibility)
 - **[current]** Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. MiniLM encodes indexed text. By default gte reranks Search results and selects Screen context offline. [Embedded CPU models](../product/indexing/embedded-models.md) · [Workbench scoring](../campaigns/workbench-v2/scoring-contract.md)
@@ -32,10 +32,10 @@ Read these before proposing that AIRK push information into an agent's context o
 - **[historical] Bearing** (29 November to 1 December 2026) tried to deliver one relevant repository fact to an agent through agent hooks. It was closed as a failure: an actor study delivered no facts in 36 treatment sessions, and two independent evaluations put the chance of a measurable benefit at about 1 percent. Source: [closure record](../history/campaigns/bearing/FAILURE.md).
 - **[current]** As a result, hooks record activity and add no context (decision 9). The agent asks AIRK through tools; AIRK does not interrupt the agent.
 
-## What it is now becoming
+## Workbench in 1.9.0
 
-- **[current, in progress] Workbench.** One Workbench, in the browser, the editor and the terminal, where a person starts from a dispute, selected code, a previous test or a draft sentence, gathers indexed evidence, asks a chosen agent CLI for help, and saves a decision another person can verify. Source: [implementation plan](../campaigns/workbench-v2/implementation-plan.md).
-- **[plan]** Before publication, the release workflow signs and notarizes the macOS installers for Apple silicon and Intel. Read the release notes for the gate and publication status. [1.9.0 release notes](../releases/release-1.9.0.md)
+- **[current] Workbench.** One Workbench, in the browser, the editor and the terminal, where a person starts from a dispute, selected code, a previous test or a draft sentence, gathers indexed evidence, asks a chosen agent CLI for help, and saves a decision another person can verify. Source: [implementation plan](../campaigns/workbench-v2/implementation-plan.md).
+- **[current]** Both macOS installers, for Apple silicon and Intel, shipped signed and notarized. [1.9.0 publication](../releases/release-1.9.0.md#publication-2026-12-13)
 
 ## What to check before you rely on a claim
 

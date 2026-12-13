@@ -105,7 +105,7 @@ These are deliberate anti-aliasing guards, so the fix belongs in how the
 launcher is produced, not in the guards.
 
 **The failure is reported as an ordinary exit.** The setup toast is built from
-`error.message` at [serviceExtension.ts:811](../../../packages/vscode/src/serviceExtension.ts#L811)
+`error.message` at [serviceExtension.ts:811](https://github.com/iokaio/airk/blob/b72fbc827dff9bd58c77066fe265ac0a8fede2d1/packages/vscode/src/serviceExtension.ts#L811)
 and disappears; the status bar stays on "AIRK: setup". `bootstrap.json`
 records `exited_before_health` with `exit_code: null`, and the signal is only
 visible to someone who runs `runtime activate` by hand.
@@ -182,7 +182,7 @@ This is how the two workflows are built today, and the repository says so:
   downloads the tested native package from ordinary CI
   (`ci-candidates.py download`), repackages it with `package-extension.py`
   and publishes the result to the Marketplace
-  ([lines 201-256](../../../.github/workflows/extension-release.yml#L201-L256)).
+  ([lines 201-256](https://github.com/iokaio/airk/blob/b72fbc827dff9bd58c77066fe265ac0a8fede2d1/.github/workflows/extension-release.yml#L201-L256)).
   Ordinary CI signs macOS candidates ad hoc with runtime options cleared
   ([build-service-runtime.py:205-217](../../../scripts/build-service-runtime.py#L205-L217))
   and does not sign Windows binaries at all.
@@ -614,7 +614,7 @@ the "input closed" signal on any read error. rmcp 3.2.0 reports a transport
 read error as `QuitReason::Closed`, the same as end of input, so
 [`serve_io_with_input_lifecycle`](../../../crates/airk-mcp/src/remote.rs#L436-L456)
 returns `Ok(())`, `unified_mcp::serve` runs its cleanup successfully, and
-[`main`](../../../crates/airk-cli/src/main.rs#L1009-L1021) exits with success.
+[`main`](https://github.com/iokaio/airk/blob/b72fbc827dff9bd58c77066fe265ac0a8fede2d1/crates/airk-cli/src/main.rs#L1009-L1021) exits with success.
 No stderr line is written anywhere on this path. The 64 KiB bound is
 documented only for `airk tools call --args-file`
 ([docs/product/interfaces/mcp.md](../../product/interfaces/mcp.md) line 169), not for MCP stdio sessions or in the
@@ -762,7 +762,7 @@ window in [serviceConsole.ts](https://github.com/iokaio/airk/blob/a6caa821/packa
 and [serviceBootstrap.ts:199](https://github.com/iokaio/airk/blob/a6caa821/packages/vscode/src/serviceBootstrap.ts#L199),
 and it is also the code for "controller disposed" and "generation changed",
 so one code covers three unrelated conditions. The command wrapper `safe`
-([serviceExtension.ts:1049-1050](../../../packages/vscode/src/serviceExtension.ts#L1049-L1050))
+([serviceExtension.ts:1049-1050](https://github.com/iokaio/airk/blob/b72fbc827dff9bd58c77066fe265ac0a8fede2d1/packages/vscode/src/serviceExtension.ts#L1049-L1050))
 shows `AIRK: ${error.message}` (the `ServiceError` message is
 `AIRK service: <code>`, [serviceClient.ts:22-24](https://github.com/iokaio/airk/blob/da5c1817b0d6152387bbb809db8b78d06259a42f/packages/vscode/src/serviceClient.ts#L22-L24))
 and rethrows, which is what produces the modal. `package.json` declares
@@ -773,7 +773,7 @@ clause; the only four `when` rules are `false` for tree commands. The
 Explorer views already render the right sentence
 ([overview.tsx:46](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/overview.tsx#L46),
 [manage.tsx:44](https://github.com/iokaio/airk/blob/9e1bf9c0c9500570808a9f0d4ac9cbf41843170f/packages/vscode/src/explorerWebview/manage.tsx#L44)), and
-[`onDidGrantWorkspaceTrust`](../../../packages/vscode/src/serviceExtension.ts#L1101)
+[`onDidGrantWorkspaceTrust`](https://github.com/iokaio/airk/blob/b72fbc827dff9bd58c77066fe265ac0a8fede2d1/packages/vscode/src/serviceExtension.ts#L1101)
 already resumes installation when trust is granted.
 
 ### Recommendations
@@ -816,7 +816,7 @@ work. The help for `serve` says it creates a missing control directory.
 ### Root cause analysis
 
 The two commands validate differently. `service register`
-([main.rs:1672-1683](../../../crates/airk-cli/src/main.rs#L1672-L1683)) calls
+([main.rs:1672-1683](https://github.com/iokaio/airk/blob/b72fbc827dff9bd58c77066fe265ac0a8fede2d1/crates/airk-cli/src/main.rs#L1672-L1683)) calls
 [`service_projects::registration`](../../../crates/airk-kernel/src/service_projects.rs#L194-L213),
 which canonicalizes the data path and therefore requires it to exist.
 `service prepare-registration` calls

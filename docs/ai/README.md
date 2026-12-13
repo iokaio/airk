@@ -2,7 +2,7 @@
 
 You are an AI agent that has been pointed at this repository. Read this page first. It orients you in five short documents, then sends you to the authoritative sources. These pages summarize and link; they do not replace the contracts, plans and code they cite. Where a page here disagrees with a linked owner, the owner is right.
 
-**Snapshot.** Updated for the unpublished 1.9.0 release source on 9 December 2026. Check [the release index](../releases/README.md) and [the current assignment](../campaigns/agent-current-work.md) for anything newer.
+**Snapshot.** AIRK 1.9.0 shipped on 13 December 2026 from tag `v1.9.0`. See the [publication and artifact checks](../releases/release-1.9.0.md#publication-2026-12-13) and the [current assignment](../campaigns/agent-current-work.md).
 
 ## What AIRK is, in one paragraph
 
@@ -22,7 +22,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes a 
 
 Every claim in these pages carries one of three labels:
 
-- **[current]**: implemented in the source on the snapshot branch, according to the cited contract, decision or code. Implemented in source does not mean released, installed or qualified on every platform. Evidence of qualification lives in the ledgers and release records.
+- **[current]** describes behavior implemented in the published source, according to the cited contract, decision or code. Release records and ledgers identify which builds and platforms were tested.
 - **[plan]**: decided or planned and not established as implemented by the cited source.
 - **[historical]**: true of an earlier version or a closed campaign, and not current behavior.
 

@@ -4246,7 +4246,7 @@ The CLI is unchanged apart from `agents connect --scope`. Tests that compared
 a removed tool across CLI and MCP now assert the MCP refusal and compare the
 CLI with the open pipe; `agent_reads_use_the_configured_scope_or_a_workspace_default`
 replaces the per-call scope test.
-[What MCP offers](../../../product/interfaces/unified-mcp.md#what-mcp-offers-user-decision-27-november-2026) ·
+[What MCP offers](../../../product/interfaces/unified-mcp.md#what-mcp-offers) ·
 [Agent setup](../../../product/setup/agent-integration.md)
 
 ### 83. One allowed assurance on Gather Context passages

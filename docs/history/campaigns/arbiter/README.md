@@ -106,7 +106,7 @@ judged baseline paused (`89a98609`, `68ccc194`, `3c646489`).
 
 ### 7. Caller-stated needs and one Arbiter stage · 26 November
 
-The [native CLI contract](../../../../crates/airkctl/src/contract/CONTRACT.md#d08-additive-native-device-management-transport)
+The [native CLI contract](../../../../crates/airkctl/src/contract/CONTRACT.md#native-device-management)
 and generated schema (`git show 609d3ae1e:packages/contracts-gen/arbiter.schema.json`) track
 the management interface.
 

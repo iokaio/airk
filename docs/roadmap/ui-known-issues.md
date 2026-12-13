@@ -1,12 +1,12 @@
 # Known risks after 1.9: test failures that predate the UI redesign
 
-**Update, 11 December 2026:** at `73854c47a`, after the hosted CI fixes, all ten pre-existing failures below pass in the full Windows Nextest run (6,198 of 6,199 passed). They are kept here as a record until hosted Linux and macOS CI confirm the same.
+**Update, 11 December 2026:** at `73854c47a`, after the hosted CI fixes, all ten pre-existing failures below pass in the full Windows Nextest run (6,198 of 6,199 passed). These results cover Windows. Use the relevant local WSL and Mac Neo suites for Linux and macOS confirmation.
 
 On 11 December 2026, the owner decided that these failures ship as known risks in 1.9 and are addressed after the release. None was caused by the 1.9 UI redesign. Each one fails the same way at `5aba71367`, the integration base before any UI branch merged.
 
 Evidence: the full local Windows validation of the integrated candidate (`60cfe5db3`), and a rerun of each failing test by name at `5aba71367` and from a short (39-character) checkout of `a1ac311d0`. The receipts are kept outside the repository with the validation run. The classification is summarised in `docs/campaigns/workbench-v2/ui-fix-inventory.md` under "Full local validation".
 
-These failures were observed on the owner's Windows workstation. Whether hosted CI reproduces them is recorded below once the 1.9 CI run completes.
+The release rehearsal ran real-model indexing and retrieval on four hosted pairs. The dated failures and passes below identify the suites that actually ran. [Release evidence](../releases/release-1.9.0.md#publication-2026-12-13)
 
 ## Pre-existing failures
 
@@ -39,11 +39,11 @@ These passed once the test environment was provisioned correctly: Python with py
   to a local-only timing group and retain their product deadlines and
   thresholds. [Decision 102](../campaigns/workbench-v2/decisions.md)
 
-Diagnose each pre-existing failure to its root cause on Windows and on hosted CI, fix it with a regression test, and remove its row from this file in the same commit. No test is quarantined or loosened to hide these failures. If a test has to be quarantined, it needs an owner, a reason and an expiry, as `AGENTS.md` requires.
+Diagnose each pre-existing failure to its root cause on the affected local Windows, WSL or Mac Neo configuration, fix it with a regression test, and remove its row from this file in the same commit. No test is quarantined or loosened to hide these failures. If a test has to be quarantined, it needs an owner, a reason and an expiry, as `AGENTS.md` requires.
 
 ## Hosted CI state
 
-Hosted CI had not passed since 3 November 2026 (1.8.7). On 11 December, run `48817691968` on `6e4fc9567` reached the full test steps for the first time in weeks. Results: Linux, 131 failed and 1 timed out of 5,875, mostly fixture registry deadlines; Windows, 47 agent-configuration tests refused a temp parent that other accounts can write to; macOS, 4 failures; the container, one service rpc failure. These are being fixed before 1.9 (branches `fix/ci-linux` and `fix/ci-final2`), not deferred.
+Hosted CI had not passed since 3 November 2026 (1.8.7). On 11 December, run `48817691968` on `6e4fc9567` reached the full test steps for the first time in weeks. Results: Linux, 131 failed and 1 timed out of 5,875, mostly fixture registry deadlines; Windows, 47 agent-configuration tests refused a temp parent that other accounts can write to; macOS, 4 failures; the container, one service rpc failure. The pre-release fixes were tracked on `fix/ci-linux` and `fix/ci-final2`.
 
 ## Follow-ups from the 1.9 CI fixes
 
@@ -55,8 +55,8 @@ Hosted CI had not passed since 3 November 2026 (1.8.7). On 11 December, run `488
 - Kept-data location matching (`same_retained_locations`, `crates/airk-service/src/setup_role/history.rs`) folds case with `to_lowercase` instead of the canonical comparison in `plan::related`, and has no Windows-specific case-variant test. Copilot follow-up on `f054f79e1`, 12 December 2026; not blocking.
 - Windows process audit (`fec6e1a64`): the unit tests cover only the `windows_image_query_incomplete` predicate, not the handle and token glue in `crates/airk-installer/src/legacy_processes.rs`, so hosted CI is the only proof that an elevated Administrator can read SYSTEM process tokens. Add a seam test for a failed token query on an unreadable image. Copilot follow-up, 12 December 2026.
 - Setup elevated as a different account than the install owner audits against the elevating account's SID. This predates 1.9; add a CONTRACT note. Copilot follow-up on `fec6e1a64`.
-- Hosted Windows CI run 48983094425: `scripts/build-service-runtime.py:364` `os.rename(staging, destination)` failed with WinError 5 (access denied) right after writing the release runtime, probably a transient scanner lock on new files. It passed on the previous run. Canary runs no longer build the release runtime (decision 104). Full and release builds still use it: add a bounded, logged retry for this one directory rename on Windows if it recurs.
-- Enforce configured storage quotas in the plain index writer: reserve and check the logical quota in `plain_writer.rs` `check_space`, as capture does, add a regression test, and restore `check-storage-lifecycle.py` to the CI canary. Known issue, owner decision 12 December 2026.
+- Hosted Windows CI run 48983094425: `scripts/build-service-runtime.py:364` `os.rename(staging, destination)` failed with WinError 5 (access denied) right after writing the release runtime, probably a transient scanner lock on new files. It passed on the previous run. PR feedback omits the release runtime. The four-target release rehearsal still builds it: add a bounded, logged retry for this one directory rename on Windows if it recurs.
+- Enforce configured storage quotas in the plain index writer: reserve and check the logical quota in `plain_writer.rs` `check_space`, as capture does, add a regression test, and run the storage lifecycle regression locally on the affected writer. A hosted quota job needs a new decision. Known issue, owner decision 12 December 2026.
 ## Linux file cache and memory admission
 
 During the 1.9 Linux release qualification in a container limited to 2 CPUs and 7 GB, more than 5 GB of reclaimable file cache built up. Admin readiness then timed out and the scorer failed to start, until the container's memory accounting was reset. After the reset, the same tests passed 5 of 5. The owner shipped 1.9 with this as a known risk (see [known issues](../campaigns/workbench-v2/known-issues.md)) and judges it a very rare occurrence. It is **not planned for a fix unless users report it**. If it is ever needed:

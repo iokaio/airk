@@ -1,12 +1,14 @@
 # Native VS Code extension
 
-In 1.9, use **AIRK: Open Workbench** for the main editor panel and **AIRK: Open Management** for service, index and agent settings. Help provides release guides. The extension verifies the installed CLI and uses its window session for native operations. Install the service separately. The following sections describe the pre-split extension.
+Install [AIRK Service](service-installation.md), then install the extension from the Marketplace or the [universal VSIX](../../../packages/vscode/README.md#install-the-vs-code-extension-from-a-vsix). Choose **AIRK: Open Management** for indexes, jobs and agent connections, or **AIRK: Open Workbench** for evidence and agent turns. Help includes the release guides. The **Dark** switch selects Dark (default) or Light. For setup or reinstall issues, see the [1.9 upgrade guide](../../releases/release-1.9.0.md#upgrade-and-compatibility) and [Windows Keep recovery](../../campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use).
+
+## Historical pre-split extension (1.8.16–1.8.22)
 
 **1.8.16 source implementation; unpublished, with final native/installed-platform
 qualification pending.** The extension presents the native Artifact Indexing and
 Retrieval Kernel. Index contents, grants, jobs, process ownership and upgrades
 remain native; an editor panel or saved preference does not become authority.
-Current correction evidence belongs in the [1.8.16 record](../../releases/release-1.8.16.md);
+Correction evidence for that build belongs in the [1.8.16 record](../../releases/release-1.8.16.md);
 the [1.8.14 working record](../../releases/release-1.8.14.md) retains the broader open gates.
 Earlier results are preserved in the [dated pre-HTTP guide](../../history/reviews/vscode-extension-before-http-2026-11-07.md).
 
@@ -19,11 +21,11 @@ do not survive as authority; clients reconnect through fresh review. Original
 sources stay untouched. Native process/ownership checks govern old-artifact
 cleanup, and failures must remain visible. Supported 1.8.16+ upgrades require the
 persisted state contract in addition to the version. The target public release
-is 1.9.0 after qualification; the current local candidate is 1.8.22 (see the
+at that checkpoint was 1.9.0 and the local candidate was 1.8.22 (see the
 [1.8.22 record](../../releases/release-1.8.22.md)), and 1.8.16 remains the state
 baseline.
 
-The [current reset contract](upgrade-rebuild-fallback.md) supersedes older
+The [historical reset contract](upgrade-rebuild-fallback.md) supersedes older
 optional migration/rebuild instructions. Implementation and installed acceptance
 of the revised policy are in progress.
 
@@ -206,7 +208,7 @@ current `http://` URL and strips old `headersHelper` and bearer fields. See
 
 ## CLI installation and PATH
 
-### Current first-use review
+### Pre-split first-use review
 
 Optional shell integration is separate from native/index setup. Its small
 per-user terminal wrapper forwards to the approved sealed main, not to a copied
@@ -314,7 +316,7 @@ and accepted-work identities; legacy old-process recovery discloses its weaker
 committed-store boundary rather than claiming a graceful protocol it lacked.
 See [service lifecycle](service-installation.md).
 
-## Remaining acceptance
+## Remaining acceptance for 1.8.14
 
 Current source/TS contracts and dated predecessor results do not establish a
 qualified 1.8.14 release. Final gates include fresh native images/import/model

@@ -54,6 +54,8 @@ Native uninstall
 preserves index data by default. Packaged native executable hashes are checked
 before setup and uninstall; modified executables are not launched.
 
+In the signed 1.9 installer, Inno can hold `unins000.dat` open during final cleanup. Keep preserves indexes and settings. If setup reports `kept_program_cleanup_incomplete`, follow the [Windows cleanup instructions](../../docs/campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use).
+
 `scripts/package-standalone-windows.py` verifies the explicit **Inno Setup 6.7.1**
 compiler from the [data-only provisioner](../../scripts/inno-setup/README.md)
 at prepare, build and record. The installer receipt binds the authenticated
@@ -75,9 +77,5 @@ The [Abort contract](https://jrsoftware.org/ishelp/topic_isxfunc_abort.htm) and
 pinned [6.7.1 uninstall event ordering](https://github.com/jrsoftware/issrc/blob/is-6_7_1/Projects/Src/Setup.Uninstall.pas)
 define the failure-preserving post-confirmation boundary.
 
-The current source has static lifecycle/PATH and mocked packaging/signing
-contract tests. These do not execute the Pascal script or change a registry.
-Actual Inno compilation, registry/type/Unicode round-trips, signed setup/uninstall and hosted signing/publication remain
-separate qualification gates. Standalone installers initially use the stable
-channel; preview native archives remain separate downloads.
+The repository includes static lifecycle/PATH and mocked packaging/signing tests. Rehearsal `49071014250` built and signed the Windows runtime, uninstaller and installer. The download check verified the published installer’s Authenticode signature and matched the portable archive to the candidate. For installed lifecycle cases and their limits, see the [installed evidence](../../docs/releases/release-1.9.0.md#validation) and [publication record](../../docs/releases/release-1.9.0.md#publication-2026-12-13).
 Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. The Windows installer includes the signed service executable. [Embedded CPU models](../../docs/product/indexing/embedded-models.md)

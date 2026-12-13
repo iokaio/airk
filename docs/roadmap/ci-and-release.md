@@ -1,5 +1,13 @@
 # CI and release builds after 1.9
 
+## Workflow used for the 1.9.0 release
+
+Ordinary PRs use standard hosted feedback. For an approved protected-main commit, the release rehearsal builds the four native pairs and runs a real-model indexing and retrieval canary on each. Windows, WSL and Mac Neo run applicable install lifecycle and abrupt-kill cases locally. Hosted jobs omit the container build. The scorer self-test checks correctness with a hang guard. Signed rehearsal `49071014250` supplied the published assembly on 13 December. [Decisions 104 and 106–108](../campaigns/workbench-v2/decisions.md) · [Publication record](../releases/release-1.9.0.md#publication-2026-12-13)
+
+## Historical proposal and cost baseline, 12 December 2026
+
+The alternatives, rates and estimates below describe `4957fa401` before those decisions.
+
 **Proposal for the owner, 12 December 2026.** Use free hosted runners for PR
 feedback. Keep release qualification on Windows, WSL and the Mac Neo. Once
 the owner selects a protected `main` commit, build each of the four shipping
@@ -13,11 +21,9 @@ and $0 at standard public-repository rates for a release after local
 qualification. The first rehearsal must establish that AIRK and its models
 fit the standard machines. The cost table includes a bounded Intel fallback.
 
-PR #85 is already in CI. The owner can publish 1.9 under the existing
-decisions and consider this proposal afterwards. It adds no gate to #85.
-The figures and workflow paths below describe source at `4957fa401`.
+PR #85 was in CI when these estimates were made.
 
-## What the current pipeline pays for
+## What the 12 December pipeline cost
 
 | Event | What runs at this revision |
 | --- | --- |
@@ -42,7 +48,7 @@ the second job that uploads `airk-native-*`. Promotion requires successful
 therefore cannot supply the current promotion path. For a release merged
 from an ordinary #85-style canary, plan for three PR builds, four main
 builds and image compilation on each run. The release signer can then use
-the main producer. The complete 1.9 release path still awaits execution.
+the main producer. That path was the planning assumption on 12 December.
 [CI jobs](../../.github/workflows/ci.yml) · [Planner](../../scripts/ci-plan.py) ·
 [Producer selection](../../scripts/ci-candidates.py) · [Planner tests](../../scripts/tests/test_ci_plan.py)
 
@@ -203,12 +209,12 @@ organization SKU to settle that difference before approving a paid run.
 
 | Design | One broad code PR revision | One release, additional to the PR | One release with one such PR |
 | --- | --- | --- | --- |
-| Current path with four-target main fallback | About $4.14, 34 min in the successful example. Allow roughly 35–55 min for planning. | $14.74–28.81, about 85–180 min hosted. Modelled full main, one signing pass, assembly and distribution. | About $18.87–32.95. Each extra comparable PR push adds about $4.14. |
+| 12 December baseline with four-target main fallback | About $4.14, 34 min in the successful example. Allow roughly 35–55 min for planning. | $14.74–28.81, about 85–180 min hosted. Modelled full main, one signing pass, assembly and distribution. | About $18.87–32.95. Each extra comparable PR push adds about $4.14. |
 | A · Recommended | $0, 8–20 min. No hosted release compile. | $0, 65–140 min on standard machines. | $0 on standard machines. |
 | B · Native PRs | $0, 40–95 min for three parallel release builds and smokes on standard machines. | $0, 65–140 min. Intel dominates even when the other three packages are promotable. Four builds may be needed if promotion fails. | $0 on standard machines, with another 40–95 min of feedback per native PR revision. |
 | C · Local producers | $0, 8–20 min. | $0, about 70–155 min if local builds and hosted Intel overlap. Includes a 5–15 min allowance for authenticated transfer. | $0 in hosted compute, with extra local disk, build time and producer custody. |
 
-The current release range assumes 60–95 billed Linux native minutes across
+The 12 December release range assumes 60–95 billed Linux native minutes across
 the two jobs plus 20–35 for the container, 45–80 Windows native, 45–80
 Apple Silicon native and 70–130 Intel native. Add 5–20 minutes on each of
 the three signers. Multiply these ranges by their SKUs and sum. For elapsed
@@ -293,7 +299,7 @@ remains useful even when the owner triggers publication from main.
 | Three release runtime checks | On the matching local release pair when their scripts or product contract change, then on all four release producers. Preserve the accepted job ID and exact fault observation. | The owner sees a native product failure before publication. Routine PRs no longer prove all three runtime journeys on three clean hosts. |
 | Source, UI and installed acceptance | Local five-step release gate. Record source, platform, feature set, counts, skips and manual outcome. | Covers real Windows install and retained state. Hosted ephemeral VMs cannot recreate the owner's upgrade history. Neo covers arm64 only. |
 | Broader clients, document tables, ranking, quota, imports, calibration and cold-start campaigns | Map each full-mode assertion to a named local qualification command with its fixture and frequency. Run it on affected changes and every candidate where required. Keep timing measurements in the local timing group. | Losing the second native job removes an independent four-OS repetition. A required assertion with no equivalent owner stays in the release job until the replacement passes. |
-| Container | Run the offline image build and two-collection/restart smoke in local Linux when its Dockerfile, public input manifest, smoke or runtime inputs change. Repeat on standard hosted Linux at release. Run cheap manifest and cache-ownership checks on PRs. | Ordinary unrelated PRs lose image smoke. The source-built container still has a real consumer even though 1.9 ships no registry image. Its smoke cannot qualify a desktop installer. |
+| Container | Run the offline image build and two-collection/restart smoke in local Linux when its Dockerfile, public input manifest, smoke or runtime inputs change. The original proposal also called for a hosted repeat, superseded by decision 107. Run cheap manifest and cache-ownership checks on PRs. | Ordinary unrelated PRs lose image smoke. The source-built container still has a real consumer even though 1.9 ships no registry image. Its smoke cannot qualify a desktop installer. |
 | Auxiliary Mac signing, extended qualification | Use the canonical release inputs for a targeted signing investigation or an explicitly selected scale/corpus/fault campaign. Retire a duplicate build entry point once its last live caller and unique evidence are accounted for. | Losing an auxiliary workflow must not silently discard a unique public-corpus, fault or signing check. DCO, dependency audit and published-asset verification keep their current purposes. |
 
 Give the shared harness owner one physical-temp fixture and one
@@ -331,34 +337,13 @@ failed inputs.
 
 ## Migration
 
-| When | Small change for the owner to consider | Evidence for proceeding |
-| --- | --- | --- |
-| Before 1.9 publication | Keep #85, decisions 101–104, the required checks and the current release procedure in force. Collect already available job minutes, artifact lifetimes and stage results. | A baseline from real jobs. No dispatch, paid experiment or branch-protection change is needed to decide on this proposal. |
-| During the authorized 1.9 release | If already part of the owner's release sequence, record the existing non-publishing rehearsal and distinguish its signed digest from any later assembly. | Actual 1.9 signing, notary, packaging and handoff times when they become available. Making a new rehearsal mandatory for #85 is an owner decision. |
-| After 1.9, first change | Give shared fixtures and retained black-box commands a named maintainer. Add the small real-OS checks. Make a disposition table for every assertion in the second native job. | Reproduce one prior temp failure and one premature lifecycle operation cheaply. Each removed check has a passing successor or an explicit owner decision. |
-| Next, rehearse A once | On a nominated protected commit exercise all four standard producers, one container, signers and assembly with publication disabled. Measure cold time, disk/RAM peaks, storage and cost. | A fresh runner executes each architecture. The signed catalog is complete. Any paid exception has a measured reason and fits the release cap. |
-| Then switch the PR gate | Replace canary, full, promotion and Intel-only flags with ordinary PR feedback and one explicit release-candidate dispatch. Keep a small complete-diff prose exemption and a fail-closed required gate. Expand tests for missing, failed, cancelled and unexpected results. | A code PR and a docs PR select the expected rows. A deliberately failed required row stays red. DCO and the existing protected check names continue to work. |
-| After the first accepted assembly | Switch ordinary publication to the exact rehearsed artifact. Retire the old planner branches, duplicate native job and proven duplicate auxiliary steps together with their obsolete tests. | Rehearse resuming a partial publish using fixtures. Reject a wrong SHA, digest, version, missing target and expired artifact. Run one separately authorized real release through the resulting path. |
-
-If a standard machine cannot fit the job, keep the last verified producer
-for that architecture during migration. If a test, signer or package
-verification fails, fix it on the frozen inputs before publishing. The
-rollback point is the existing protected-main release workflow and its
-required checks. An older artifact may be reused only for its own source.
+| Milestone | Recorded outcome |
+| --- | --- |
+| PR feedback | Standard hosted feedback replaced paid PR release builds. |
+| Four-target signed rehearsal | Run `49071014250` passed on the nominated protected-main commit. Each target ran the real-model canary. |
+| Container | Decision 107 retained the Dockerfile for self-hosters and removed the hosted container build. |
+| Publication | Run `49080250904` published the rehearsed assembly. Run `49081054841` published its universal VSIX. |
 
 ## Questions for the owner
 
-1. Is local Windows/WSL/Neo qualification plus four native release smokes
-   sufficient, or does the owner want B's clean Windows and Mac release
-   checks on every native PR?
-2. Should hosted provenance remain a requirement for every distributed
-   binary, or would the owner trust a documented local producer as in C?
-3. Is Intel still a supported native release target at the same level as
-   Apple Silicon? The estimates retain it. Changing that commitment needs
-   a support decision and communication to Intel users.
-4. Is $0 for ordinary PR compute and a $10 total exception per release
-   acceptable, including a single targeted retry? Who can authorize that
-   exception once the failed standard-runner measurement is available?
-5. Will the owner accept the container cadence above and name the harness
-   maintainer? Does any customer-facing check need clean hosted execution
-   more often than a release and an affected change?
+The owner can still nominate a maintainer for the shared qualification fixtures and decide how to handle an exceptional runner cost if a future release no longer fits standard machines. See the [release follow-ups](todo.md) for work identified after publication.

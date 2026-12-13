@@ -320,7 +320,7 @@ adapter fences uncertain control replies, and the inference owner fences
 connection cleanup to the exact capability owner. Core adds a content-free
 recovery log category; existing native and editor readers preserve its complete
 records. No query-triggered startup, health probe or additional scheduler is
-introduced. See [helper recovery](../architecture/service/service-embedding.md#helper-recovery).
+introduced. See [helper recovery](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/docs/architecture/service/service-embedding.md#helper-recovery).
 
 P6c places the typed helper-availability marker at Retrieval's embedding boundary
 and the search execution/failure receipt in Core. Kernel applies the saved search

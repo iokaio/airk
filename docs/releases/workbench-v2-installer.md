@@ -12,11 +12,15 @@ keeps them by default. To delete owned local data, pass both `/PURGE=1` and
 can start with the kept catalog and indexes after verifying their format and
 ownership. [Windows installation guide](../product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
 
+In the signed Windows installer, Keep can stop with “file in use” (`os error 32`) after service removal. Indexes and settings survive. If the next setup reports `kept_program_cleanup_incomplete`, remove the documented program leftovers before reinstalling. [Windows recovery steps](../campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use)
+
+## Record transfer and archive compatibility
+
+Portable v3 transfers individual records or selected classes that cite several indexes. Each admitted citation keeps its source index and saved revision. If any citation falls outside the export scope, the bundle reports a typed omission and withholds the affected record body. AIRK accepts `airk.workbench.transfer/3`. A v1 file returns `unsupported_bundle_version`.
+
+New private archives use `airk.workbench.import-store/4` and retain the sender envelope for each item. AIRK refuses earlier archives with `unsupported_archive_version` and preserves their bytes. [Core transfer contract](../../crates/airk-core/src/workbench_records/transfer/CONTRACT.md) · [Store transfer contract](../../crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md)
+
 ## Known issue
-
-Portable v3 transfers individual records or selected classes that cite several indexes. Each admitted citation keeps its source index and saved revision. If any citation falls outside the export scope, the bundle reports a typed omission and withholds the affected record body. Earlier bundle files stay importable.
-
-The first successful import of a multi-index item upgrades the private import archive to `airk.workbench.import-store/3`. This is a one-way upgrade. An older AIRK build refuses the upgraded archive and v3 bundle files. There is no installed Workbench archive to migrate for this release. [Recorded transfer contract](../campaigns/workbench-v2/record-transfer-v3-proposal.md) · [Workbench known issues](../campaigns/workbench-v2/known-issues.md)
 
 Workbench case acceptance covers one witnessed build, indexed fixture and
 format. Version 1 supports only a direct native executable that reads the
