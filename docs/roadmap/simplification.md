@@ -4,7 +4,7 @@ AIRK 1.9.0 puts too much in front of someone who wants to choose a project, sear
 
 ## Executive summary
 
-**Impact scores and the 1.9.1 plan.** Every recommendation is scored for user impact in [User impact scores](#user-impact-scores): 12 High, 30 Medium, 74 Low and 11 None or negative, plus 54 Keep. Its interactions with the 1.9.1 remediation plan, including 13 conflicts the owner must decide, are in [Effect on the 1.9.1 plan](#effect-on-the-191-plan). Before-and-after mockups of the ten screens these changes affect most are in [simplification-mockups](simplification-mockups/README.md).
+**Impact scores and the 1.9.1 plan.** Every recommendation is scored for user impact in [User impact scores](#user-impact-scores): 12 High, 29 Medium, 74 Low and 11 None or negative, plus 55 Keep. Its interactions with the 1.9.1 remediation plan, including 13 conflicts the owner must decide, are in [Effect on the 1.9.1 plan](#effect-on-the-191-plan). Before-and-after mockups of the ten screens these changes affect most are in [simplification-mockups](simplification-mockups/README.md).
 
 ### The five busiest screens
 
@@ -25,7 +25,7 @@ AIRK 1.9.0 puts too much in front of someone who wants to choose a project, sear
 | 3 | Cut the rail from 19 entries to 7 | "Search", "Evidence", "Context", "Activity", "Records", then "Management" and "Help"; old addresses still work | S-065, S-067 | No. #16 keeps the entries and gives each an address |
 | 4 | One Project selector | The project name, its covered folders, and the agent's working folder shown separately when it differs | S-064, S-068, S-114, S-139 | Partly: #5 chooses the word |
 | 5 | Make "Saved records" a list | Type, title, filters and paging; decisions, run history and transfer as explicit actions | S-096, S-097, S-145 | No |
-| 6 | Open Chat on request and simplify the composer | The draft, a visible Chat control, Preview and explicit Send, the write warning | S-070, S-099, S-101, S-106 | Partly: #7 makes the composer say why it is disabled |
+| 6 | Keep Chat open (collapsible) and simplify the composer | The draft, a visible Chat control, Preview and explicit Send, the write warning | S-070, S-099, S-101, S-106 | Partly: #7 makes the composer say why it is disabled |
 | 7 | Remove sample content and role launchers from Search | Every review, opened from "New review" or from its evidence | S-078, S-088, S-117, S-150 | Partly: #9 removes the sample text and keeps the launchers |
 | 8 | Replace the export banks with one "Export…" | The same bytes, formats and row selection, with an honest subset label | S-120, S-142 | Partly: #20 for VS Code Management |
 | 9 | One status line and one Details per result | Partial, stale and failed states stay visible; everything else is one click away | S-075, S-143 | Partly: #14 for Search |
@@ -39,7 +39,7 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 - **D-10 and the rail.** Seven rail entries, with the Evidence desk kept (S-067).
 - **D-04.** Reviews open from Records and from their evidence, not from launchers on Search. 1.9.1 #9 recommends the opposite.
-- **D-03.** Chat closed until asked for.
+- **D-03.** Decided by the owner on 13 December 2026: Chat stays open by default beside Search, and the user can collapse it.
 - **D-02.** "Project" as the one word, which 1.9.1 #5 also asks.
 - **D-09, D-08, D-11.** Three places where this proposal removes something a 1.9.1 item would repair or keep: the canned-prompt buttons, the terminal's tab strip, and the side bar that opens the Workbench by itself.
 
@@ -539,7 +539,7 @@ Where each of the 19 entries goes:
 | S-067 | W1 | The 19-entry rail | **Merge.** Seven entries: "Search", "Evidence", "Context", "Activity", "Records", then "Management" and "Help". Old addresses and bookmarks map to the new home. Opening Management must not discard the draft. | The rail names the five things a user does. The first draft proposed four working entries and left the Evidence desk's reads without a home. 1.9.1 #16 gives each existing destination its own address and stops six reloads; decide the rail first, or #16 builds addresses for entries this removes. | [shell.ts:4](../../packages/ui/src/workbench/shell.ts#L4) · [BrowserWorkbench.tsx:146](../../packages/admin/src/BrowserWorkbench.tsx#L146) |
 | S-068 | W1 | Always-open project tree; "Switch workspace"; "Active project" label | **Merge.** The Project selector (S-139) names and changes the project. The tree opens from "Browse files". | The rail is short enough to read; the tree is one click away. | [shell.ts:84](../../packages/ui/src/workbench/shell.ts#L84) · [BrowserWorkbench.tsx:400](../../packages/admin/src/BrowserWorkbench.tsx#L400) |
 | S-069 | W1 | Per-index "Manage" and "Jobs"; per-file "Open cited file", "Add to context", "Search" | **Move.** Index actions into one menu on the index; file actions appear on the selected file. Keep each node's status, and keep missing, partial and intended-versus-enforced access visible. | Fewer buttons per expanded node. 1.9.1 #13 makes the file actions honest and #16 carries the index into "Jobs and logs". | [projectTree.ts:26](../../packages/ui/src/workbench/projectTree.ts#L26) · [BrowserWorkbench.tsx:308](../../packages/admin/src/BrowserWorkbench.tsx#L308) |
-| S-070 | W1 | Conversation column | **Show only when relevant.** Open it on request or when a turn needs attention. Keep the draft, and keep a visible "Chat" control that shows a draft or a pending permission. | Search gets the full width. Cost: one click to start a message. Owner decision D-03. | [BrowserWorkbench.tsx:404](../../packages/admin/src/BrowserWorkbench.tsx#L404) · [shell.ts:92](../../packages/ui/src/workbench/shell.ts#L92) |
+| S-070 | W1 | Conversation column | **Keep, collapsible.** Owner decision D-03 (13 December 2026): the conversation stays open by default beside Search, because sending cited evidence to an agent is half of AIRK's value. Add a collapse control that is remembered per user. When collapsed, a visible "Chat" control shows a pending draft or permission request, and opens automatically when a turn needs attention. Keep the draft. | Chat stays visible as a core task; users who want full-width search can collapse it. The first draft closed it by default; the owner rejected that. [BrowserWorkbench.tsx:404](../../packages/admin/src/BrowserWorkbench.tsx#L404) · [shell.ts:92](../../packages/ui/src/workbench/shell.ts#L92) |
 
 **Proposed first view.** Project selector, "Search", "Evidence", "Context", "Activity", "Records" → query → results, "Browse files", "Chat".
 
@@ -1297,7 +1297,7 @@ Benefit and effort are estimates for sequencing, not measurements. "Rides with" 
 | P-2 | One Search: one field, one list, the passage opened in place, one status line and Details. | Very high / medium | S-071–S-075, S-077, S-112, S-113, S-143 | #10, #11, #13, #14 | Header, editor-selection and tree-scoped searches share type and scope. From the one list a result can be opened, added, pinned, continued and exported. A partial search says so with Details closed. |
 | P-3 | One "Export…" and one Details on every page. | High / small to medium | S-006, S-042, S-120, S-142 | #2, #16, #20 | Select a subset, copy JSON, save Markdown; the bytes match today's, omitted rows and paging included. A failure and its retry are visible with Details closed. |
 | P-4 | Records is a list, Activity is a run list, and reviews open from an explicit action. | High / medium | S-091–S-093, S-096–S-098, S-123, S-126, S-145–S-148, S-151, S-154, S-174, S-175 | #9, #16 | Open a bookmark, continue a partial list, reopen a citation and a receipt, preview a transfer, return to the same list. A new review never opens an unrelated case. |
-| P-5 | Seven-entry rail, one Project selector, "Browse files" and Chat on request. | Very high / medium to large | S-064–S-070, S-083, S-085, S-114, S-139 | #5, #6, #16, #21 | With two projects: click, bookmark, Back, the editor selection command and a focused-index link all keep the right scope, and the draft survives or the user is asked. |
+| P-5 | Seven-entry rail, one Project selector, "Browse files" and Chat open by default (collapsible). | Very high / medium to large | S-064–S-070, S-083, S-085, S-114, S-139 | #5, #6, #16, #21 | With two projects: click, bookmark, Back, the editor selection command and a focused-index link all keep the right scope, and the draft survives or the user is asked. |
 | P-6 | Agents answers "can I use this agent here?"; the composer has one recipient summary, Preview and Send. | High / medium | S-049–S-051, S-101, S-103, S-106–S-108, S-116, S-122–S-124 | #7, #8, #20 | An unavailable agent shows its fix. A preview keeps its exact destination, real write boundary, evidence, omissions and admission. |
 | P-7 | Management: three index tabs, a "Settings" entry, a health-first Service page. | Medium / small to medium | S-003, S-016, S-022, S-023, S-026, S-028, S-033, S-040, S-043–S-045, S-055, S-059, S-127 | #17, #18 | Manage an index, fix a missing folder and recover the service without passing a control that cannot act. Every destructive action keeps its review. |
 | P-8 | Terminal: a view label, a footer that fits the focus, a grouped palette. | Medium / small to medium | S-160–S-162, S-164, S-165, S-168, S-172, S-176 | #19 | A pasted slash command never runs. Typed commands, preview, explicit send, paging, stop and exit each have a visible route in a narrow and an ordinary terminal. |
@@ -1358,7 +1358,7 @@ Keep recommendations change nothing, so their impact is 0 by definition. They ar
 
 ### Summary
 
-Of the 127 changes, excluding Keep: **12 High**, **30 Medium**, **74 Low** and **11 None or negative**. All 54 Keep rows score 0 by definition. The changes scoring 0 or less add little for users and should be reconsidered; most move a rarely used control one click further away.
+Of the 126 changes, excluding Keep: **12 High**, **29 Medium**, **74 Low** and **11 None or negative**. All 55 Keep rows score 0 by definition. S-070 moved from the changes to Keep after the owner decided D-03. The changes scoring 0 or less add little for users and should be reconsidered; most move a rarely used control one click further away.
 
 ### Scores for each change, highest impact first
 
@@ -1388,7 +1388,6 @@ Of the 127 changes, excluding Keep: **12 High**, **30 Medium**, **74 Low** and *
 | S-088 | W7 | Remove sample queries from role guides | Remove | 2 | 3 | 1 | 0 | 3 | 8 | Medium | 9 supports | Unrelated pre-filled searches go; only a demonstration query is lost. |
 | S-122 | E4 | Per-agent single applicable action replacing five buttons | Merge | 2 | 2 | 2 | 0 | 3 | 8 | Medium | 20 supports, 8 supports | Connecting one agent becomes one clear action on the way to a first turn. |
 | S-068 | W1 | Project selector replaces tree, Switch workspace and Active project | Merge | 3 | 2 | 1 | 1 | 3 | 7 | Medium | 5 changes | Shorter rail and one project control; the tree is one click away. |
-| S-070 | W1 | Open Chat column on request or when a turn needs attention | Show only when relevant | 3 | 2 | 1 | 1 | 3 | 7 | Medium | 7 changes | Search gets full width; starting a message costs one click. |
 | S-072 | W2 | Result title opens passage; pin from the opened passage | Merge | 3 | 2 | 1 | 1 | 3 | 7 | Medium | 10 supports, 13 **conflicts** | Two row actions instead of three; pinning costs one extra click. |
 | S-015 | M4 | One View indexing progress next step after adding a folder | Merge | 2 | 2 | 2 | 1 | 1 | 6 | Medium | 5 changes | One clear next step on the first-run path; uncertain-outcome recovery shown only when needed. |
 | S-017 | M5 | Show Make readable only when membership blocks searching | Show only when relevant | 2 | 2 | 1 | 0 | 1 | 6 | Medium | 5 supports | Removes a step that looks required; the reviewed operation stays when needed. |
@@ -1521,6 +1520,7 @@ These keep a control the draft or the audit would have changed. The "Why" column
 | S-062 | M26 | Keep starting tasks, topics, common problems and all guides | 1 | 0 | — | Keeping avoids merging learn and problem entries into one list. |
 | S-063 | M26 | Keep edition, version, Read next section, Report a problem | 1 | 0 | — | Keeping avoids losing offline use and truncation honesty. |
 | S-066 | M27 | Keep coverage, missing roots and partial membership on project | 2 | 0 | 17 supports | Keeping avoids hiding what a search can reach. |
+| S-070 | W1 | Conversation column open by default, collapsible (D-03) | 3 | 3 | — | Hiding Chat would hide half of AIRK's value from new users; collapsing stays possible. |
 | S-075 | W2 | Keep one status line, the rest in Details | 3 | 0 | 14 supports, 2 supports | Keeping avoids hiding partial, stale or failed results. |
 | S-077 | W3 | Keep search type and scope, shown beside the query | 3 | 0 | 13 supports, 16 supports | Keeping avoids hiding what will be searched. |
 | S-079 | W4 | Keep Evidence desk structured reads and citation check | 2 | 0 | 12 supports | Keeping avoids losing reads that need no selected result. |
@@ -1572,7 +1572,7 @@ Items with no entries are independent of the simplification and proceed as plann
 | 4 | [vscode-entry-points-fix.md](1.9.1/vscode-entry-points-fix.md) | — | — | S-132, S-134 | S-129, S-130, S-131, S-133, S-136 |
 | 5 | [project-spaces-and-terminology-fix.md](1.9.1/project-spaces-and-terminology-fix.md) | S-022 | S-009, S-015, S-068, S-114 | — | S-017, S-029, S-055, S-064, S-139 |
 | 6 | [management-workbench-navigation-fix.md](1.9.1/management-workbench-navigation-fix.md) | S-002 | S-009, S-029, S-064 | — | S-001, S-018, S-059, S-119 |
-| 7 | [agent-chat-readiness-fix.md](1.9.1/agent-chat-readiness-fix.md) | — | S-070, S-101, S-103, S-116, S-168 | S-099 | S-100, S-102, S-118 |
+| 7 | [agent-chat-readiness-fix.md](1.9.1/agent-chat-readiness-fix.md) | — | S-101, S-103, S-116, S-168 | S-099 | S-100, S-102, S-118 |
 | 8 | [agent-discovery-fix.md](1.9.1/agent-discovery-fix.md) | — | S-050, S-051, S-052, S-124 | — | S-049, S-122 |
 | 9 | [design-sample-content-fix.md](1.9.1/design-sample-content-fix.md) | — | S-067, S-146, S-149 | S-078, S-098, S-117, S-148, S-151 | S-086, S-088, S-091, S-092, S-094, S-150, S-154, S-156 |
 | 10 | [inspect-passage-fix.md](1.9.1/inspect-passage-fix.md) | — | — | — | S-072 |
@@ -1645,7 +1645,6 @@ Items with no entries are independent of the simplification and proceed as plann
 | S-067 | 21 | The catalog holds seven Workbench destinations. |
 | S-068 | 5 | #5's Switch project label becomes the selector. |
 | S-069 | 13 | #13 step 6's honest file actions move to the selected file. |
-| S-070 | 7 | #7 loads agents when the composer first shows; that becomes when Chat opens. |
 | S-071 | 13 | #13 keeps two fields with one rule; its header-search rule becomes unnecessary, steps 11-12 apply to one field. |
 | S-080 | 12 | #12's Passage to check is filled from Search results only; fewer desk passage rows to wire. |
 | S-082 | 12 | #12 step 10's Impact button naming applies in Activity instead. |
@@ -1675,7 +1674,7 @@ Each row gives this proposal's recommendation. Where a 1.9.1 item asks the same 
 | --- | --- | --- | --- | --- |
 | D-01 | What does a new installation open on, and what does a returning user open on? | Management Overview with the first fix for an installation without a searchable project; Search for a returning user. Explicit links still win. | #17 (whether `airk open` lands on Overview), #20 | S-007, S-121 |
 | D-02 | Which word names the thing the selector chooses? | "Project". Keep "working folder" for where the agent writes and "window scope" for what VS Code reads. | #5 decision 1 | S-029, S-055, S-139 |
-| D-03 | Is Chat open by default? | No. It opens on request or when a turn needs attention, with a visible Chat control showing a draft or pending permission. Decide whether to remember the pane per user or per project. | None | S-070 |
+| D-03 | Is Chat open by default? | **Decided by the owner, 13 December 2026: yes.** Chat stays open beside Search and is collapsible; the collapse is remembered per user. When collapsed, a visible Chat control shows a pending draft or permission request. | None | S-070 |
 | D-04 | Where are reviews found, and do role guides stay in the Workbench? | "New review" in Records plus an action wherever a review's inputs exist; role guidance in Help. Cost: reviews are not advertised on Search. | #9 decision 4 recommends launchers always shown on Search with disabled reasons, and keeps neutral role guides | S-078, S-117, S-148, S-151 |
 | D-05 | What does "Change reports" open? | Saved change reviews, with a "Review changes" action. "Run activity" lists recorded runs. | #9 decisions 2 and 3 | S-091, S-092, S-094 |
 | D-06 | Is a brief a saved record, a set of draft pins, or both? | Pins in Context; "Saved brief" for the record. Whether 1.9.0 can save one from a graphical host is unconfirmed. | None | S-083, S-084 |
