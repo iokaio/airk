@@ -361,6 +361,8 @@ Native work with no screen of its own: C-109, C-110 and C-111 (landed), the WP-0
 
 **Choices made for SCR-02** (decision 116). The browser has no Allow sub-agents control, and the preview names the terminal command. Search starts with Passages. A file in the project tree opens before it can be added. The preview shows the evidence limit, with no browser control to change it. The middle permission level is called "Edit automatically" in every host. S-107, one activity timeline, is added to SCR-02 and SCR-03.
 
+**Choices made for SCR-03** (decision 117). In both hosts, the review of an outgoing message takes the place of the search results while the user reads it. VS Code keeps its control for the evidence size limit, on the Context page that SCR-04 builds. The browser only shows the limit.
+
 **Changes not in 1.9.1 unless the owner adds them.** These 20 simplification recommendations are in neither a package nor an After design. The coordinator lists the ones that touch a screen when that screen's drawing goes to the owner.
 
 | Screen | Recommendations |
@@ -477,7 +479,7 @@ Every changed screen is approved, by the owner or under the [delegation below](#
 **Who approves (owner, 13 December 2026).** "As long as the first few are being done as designed in the initial planning and I approve them, you can approve them all as that will confirm the plan is aligned with the goal."
 
 - The owner approved the SCR-01 drawings with the decision 114 choices on 13 December 2026: "new screens look good -- i think the pairs are on the right track -- i would like to review two more sets before having you take over approval". The coordinator reads the two sets as the SCR-02 and SCR-03 drawings. The coordinator checks that the revised SCR-01 set adds only those choices and review corrections.
-- After the owner has approved those two sets, the coordinator approves every remaining drawing and built capture, including the built captures of SCR-01, SCR-02 and SCR-03. A built screen that is ready before then goes to the owner. The coordinator first looks at every screen, in dark and light, beside its After panel and, for built captures, its approved drawing.
+- The owner approved the SCR-02 drawings (decision 116) and the SCR-03 drawings (decision 117) on the same day. The coordinator now approves every remaining drawing and built capture, including the built captures of SCR-01, SCR-02 and SCR-03. The coordinator first looks at every screen, in dark and light, beside its After panel and, for built captures, its approved drawing.
 - The coordinator still brings these to the owner: a screen that departs from its After panel in a way the owner's recorded choices do not cover; an open product decision; and adding or dropping scope. The terminal and installers have no After panel, so the coordinator judges them against their remedy and the owner's choices, and shows the owner the result.
 - Each coordinator approval is recorded as the coordinator's, never as the owner's. The owner can reopen any screen. The candidate stage and the owner's own clean-machine walk do not change.
 

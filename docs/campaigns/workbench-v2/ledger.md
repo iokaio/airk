@@ -15219,3 +15219,7 @@ Screens still need the owner's approval before visible changes are built.
 - **Not verified.** Nobody has watched the counts rise in a real build. Other installed extension versions, upgrade and rollback, Linux and macOS were not run. WP-18 acceptance must include a real build whose counts rise on a public transport.
 
 **Next.** Lane B rebases and takes the contract-generation lock for the agent catalog. Lane C starts the WP-18 kernel events.
+
+**SCR-03 drawings approved (owner, 13 December 2026).** "approve the SCR-03 drawings, yes to all three" (decision 117). Set: lane A's `gallery/scr-03`, 37 finished drawings in dark and light. Before the owner saw them, the coordinator looked at all 37 in dark and 18 in light beside After panels 02 and 10. The companion found five defects in the first set and two small ones in its recheck. All are fixed, but the companion has not seen the last two corrections. The coordinator also confirmed the SCR-02 revision with one activity list, from drawings 19, 20 and 22 in dark and 23 in light.
+
+**Hook removal is refused in an ordinary home (WP-08 finding, present in 1.9.0).** AIRK edits an existing agent settings file only when its folder is in a Git worktree that ignores `.airk/agent-edits`. `~/.claude`, `~/.codex` and `~/.copilot` normally are not. From the code, Connect and hook add use the same check; lane B is reproducing each case in private homes. The check stays as it is until the owner decides.
