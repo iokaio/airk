@@ -4,7 +4,7 @@ AIRK 1.9.0 puts too much in front of someone who wants to choose a project, sear
 
 ## Executive summary
 
-**Impact scores and the 1.9.1 plan.** Every recommendation is scored for user impact in [User impact scores](#user-impact-scores): 12 High, 30 Medium, 74 Low and 11 None or negative, plus 54 Keep. Its interactions with the 1.9.1 remediation plan, including 13 conflicts the owner must decide, are in [Effect on the 1.9.1 plan](#effect-on-the-191-plan).
+**Impact scores and the 1.9.1 plan.** Every recommendation is scored for user impact in [User impact scores](#user-impact-scores): 12 High, 30 Medium, 74 Low and 11 None or negative, plus 54 Keep. Its interactions with the 1.9.1 remediation plan, including 13 conflicts the owner must decide, are in [Effect on the 1.9.1 plan](#effect-on-the-191-plan). Before-and-after mockups of the ten screens these changes affect most are in [simplification-mockups](simplification-mockups/README.md).
 
 ### The five busiest screens
 
