@@ -236,8 +236,9 @@ class WindowsInstallerContracts(unittest.TestCase):
         record = workflow.index("Verify the standalone Windows installer and uninstaller", installer)
         logout = workflow.index("Clear Azure login", record)
         self.assertTrue(prepare < uninstaller < build < installer < record < logout)
-        self.assertIn("files: artifacts/standalone/${{ matrix.target }}/uninstaller.exe", workflow)
-        self.assertIn("files: artifacts/standalone/${{ matrix.target }}/airk-${{ needs.preflight.outputs.version }}-${{ matrix.target }}-installer.exe", workflow)
+        self.assertIn("files: ${{ github.workspace }}/artifacts/standalone/${{ matrix.target }}/uninstaller.exe", workflow)
+        # artifact-signing-action requires rooted paths (rehearsal 49062902005).
+        self.assertIn("files: ${{ github.workspace }}/artifacts/standalone/${{ matrix.target }}/airk-${{ needs.preflight.outputs.version }}-${{ matrix.target }}-installer.exe", workflow)
         profile = "certificate-profile-name: WritingForgePro"
         self.assertEqual(workflow[uninstaller:build].count(profile), 1)
         self.assertEqual(workflow[installer:record].count(profile), 1)
