@@ -337,8 +337,8 @@ A screen delivery meets every acceptance item and closes every finding its packa
 | Screen | Target | Requirements it finishes | Changes added by decision 113 | Lane | Starts after |
 | --- | --- | --- | --- | --- | --- |
 | SCR-01 Browser projects and indexes | 08 | WP-05 for browser Management, `terms.ts` and `--for-folder`; WP-06 except its VS Code part; WP-21 `destinations.ts` and the browser Management sidebar; from WP-17, the index list, index page, Add a folder and Folder defaults | S-004, S-010, S-013, S-024, S-028, S-030, S-056 | A | nothing |
-| SCR-02 Browser Search with the conversation | 01, 05 | Shared modules and browser parts of WP-01 (readiness), WP-02 (action feedback), WP-07, WP-10, WP-11, WP-13 and WP-14; WP-05 project selector; WP-09 removal of role guides and launchers from Search; WP-16 routes and kept state; WP-21 Workbench rail | S-074, S-106 | A | SCR-01 |
-| SCR-03 VS Code Search and agent turn | 02, 10 | VS Code Workbench parts of WP-01, WP-02, WP-05, WP-07, WP-09, WP-10, WP-11, WP-13, WP-14 and WP-21 | S-106, S-108 | A | SCR-02 |
+| SCR-02 Browser Search with the conversation | 01, 05 | Shared modules and browser parts of WP-01 (readiness), WP-02 (action feedback), WP-07, WP-10, WP-11, WP-13 and WP-14; WP-05 project selector; WP-09 removal of role guides and launchers from Search; WP-16 routes and kept state; WP-21 Workbench rail | S-074, S-106, S-107 | A | SCR-01 |
+| SCR-03 VS Code Search and agent turn | 02, 10 | VS Code Workbench parts of WP-01, WP-02, WP-05, WP-07, WP-09, WP-10, WP-11, WP-13, WP-14 and WP-21 | S-106, S-107, S-108 | A | SCR-02 |
 | SCR-04 Evidence and Context, both hosts | 09 | WP-12; WP-15 except its terminal part | S-105 | A | SCR-03 |
 | SCR-05 Records and Activity, both hosts | 03 | The rest of WP-09, including the review forms and Help articles; WP-16 record lookup and export labels; WP-21 Help article wording | S-097, S-145 | C | SCR-03, SCR-08 |
 | SCR-06 Agents, both hosts, and VS Code Management | 04 | WP-08 consumers and visible parts; WP-20; WP-05, WP-06 and WP-21 for VS Code Management | S-123 | B | SCR-01, native agent catalog; its Overview checklist waits for the SCR-02 readiness module |
@@ -358,11 +358,12 @@ Native work with no screen of its own: C-109 and C-111 (landed), C-110, the WP-0
 
 **Choices made for SCR-01** (decision 114). Projects is its own browser Management page with its own side-menu entry. S-010, S-013, S-024, S-028 and S-056 are added to 1.9.1 and built with SCR-01: one link per index row, extra folder fields behind Advanced, raw settings in Details, retirement under Advanced in Settings, and Review removal only when a saved default is selected.
 
-**Changes not in 1.9.1 unless the owner adds them.** These 21 simplification recommendations are in neither a package nor an After design. The coordinator lists the ones that touch a screen when that screen's drawing goes to the owner.
+**Choices made for SCR-02** (decision 116). The browser has no Allow sub-agents control, and the preview names the terminal command. Search starts with Passages. A file in the project tree opens before it can be added. The preview shows the evidence limit, with no browser control to change it. The middle permission level is called "Edit automatically" in every host. S-107, one activity timeline, is added to SCR-02 and SCR-03.
+
+**Changes not in 1.9.1 unless the owner adds them.** These 20 simplification recommendations are in neither a package nor an After design. The coordinator lists the ones that touch a screen when that screen's drawing goes to the owner.
 
 | Screen | Recommendations |
 | --- | --- |
-| SCR-02 and SCR-03 | S-107 one activity timeline |
 | SCR-04 | S-085 Compare sources as an action in Context |
 | SCR-05 | S-093 impact tasks in a Review changes view; S-126 saved activity and guides leave Record settings |
 | SCR-06 | S-053 policy details behind Advanced; S-137 impact and export pickers on the selected item; S-138 one navigation in result panels |
