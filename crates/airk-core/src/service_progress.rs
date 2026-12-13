@@ -80,3 +80,11 @@ pub struct ProgressObservation {
     pub observed_unix_ms: u64,
     pub job: JobRecord,
 }
+
+/// Counts reported together by one live vector-build sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VectorFileCounts {
+    pub vector_selected_files: u64,
+    pub vector_completed_files: u64,
+}

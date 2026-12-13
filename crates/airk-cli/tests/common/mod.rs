@@ -1085,6 +1085,7 @@ impl Service {
             let progress = self.metadata(
                 Method::Progress {
                     project: self.project.binding,
+                    include_vector_counts: false,
                 },
                 until,
             );

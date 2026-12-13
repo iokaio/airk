@@ -269,6 +269,8 @@ pub enum ControlMethod {
     },
     Progress {
         project: ProjectBinding,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_vector_counts: bool,
     },
     Inspection {
         project: ProjectBinding,
@@ -1228,6 +1230,8 @@ pub enum ControlResponse {
         pending_paused: Option<bool>,
         #[serde(default)]
         observed_unix_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vector_counts: Option<crate::service_progress::VectorFileCounts>,
     },
     Inspection {
         project: ProjectBinding,
@@ -1690,5 +1694,44 @@ impl WindowConnectionClass {
             Self::OwnerChannelDisconnected => "owner_channel_disconnected",
             Self::ServiceChannelDisconnected => "service_channel_disconnected",
         }
+    }
+}
+
+#[cfg(test)]
+mod vector_progress_request_tests {
+    use super::{ControlRequest, ControlResponse};
+
+    const LEGACY: &str = r#"{"protocol":1,"method":{"progress":{"project":"1111111111111111111111111111111111111111111111111111111111111111"}}}"#;
+
+    #[test]
+    fn progress_request_defaults_to_the_1_9_0_bytes() -> anyhow::Result<()> {
+        let request: ControlRequest = serde_json::from_str(LEGACY)?;
+        assert_eq!(serde_json::to_string(&request)?, LEGACY);
+        Ok(())
+    }
+
+    #[test]
+    fn progress_request_round_trips_an_explicit_vector_counts_opt_in() -> anyhow::Result<()> {
+        let opted_in = r#"{"protocol":1,"method":{"progress":{"project":"1111111111111111111111111111111111111111111111111111111111111111","include_vector_counts":true}}}"#;
+        let request: ControlRequest = serde_json::from_str(opted_in)?;
+        assert_eq!(serde_json::to_string(&request)?, opted_in);
+        Ok(())
+    }
+
+    const LEGACY_REPLY: &str = r#"{"status":"progress","project":"1111111111111111111111111111111111111111111111111111111111111111","observation":null,"pending_job":null,"queued_jobs":[],"queue_truncated":null,"project_paused":null,"pending_paused":null,"observed_unix_ms":null}"#;
+
+    #[test]
+    fn progress_reply_defaults_to_the_1_9_0_bytes() -> anyhow::Result<()> {
+        let reply: ControlResponse = serde_json::from_str(LEGACY_REPLY)?;
+        assert_eq!(serde_json::to_string(&reply)?, LEGACY_REPLY);
+        Ok(())
+    }
+
+    #[test]
+    fn progress_reply_round_trips_transient_vector_counts() -> anyhow::Result<()> {
+        let with_counts = r#"{"status":"progress","project":"1111111111111111111111111111111111111111111111111111111111111111","observation":null,"pending_job":null,"queued_jobs":[],"queue_truncated":null,"project_paused":null,"pending_paused":null,"observed_unix_ms":null,"vector_counts":{"vector_selected_files":7,"vector_completed_files":3}}"#;
+        let reply: ControlResponse = serde_json::from_str(with_counts)?;
+        assert_eq!(serde_json::to_string(&reply)?, with_counts);
+        Ok(())
     }
 }

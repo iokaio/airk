@@ -4762,6 +4762,27 @@
       ],
       "type": "string"
     },
+    "VectorFileCounts": {
+      "additionalProperties": false,
+      "description": "Counts reported together by one live vector-build sample.",
+      "properties": {
+        "vector_completed_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "vector_selected_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "vector_selected_files",
+        "vector_completed_files"
+      ],
+      "type": "object"
+    },
     "VerificationMode": {
       "enum": [
         "off",
@@ -6522,7 +6543,8 @@
     "WorkspaceScopeDefaultRequest",
     "WorkspaceScopeDefaultsResult",
     "AgentEvidence",
-    "IndexWatchState"
+    "IndexWatchState",
+    "VectorFileCounts"
   ],
   "title": "airk admin I3 contract",
   "workbench_routes": [

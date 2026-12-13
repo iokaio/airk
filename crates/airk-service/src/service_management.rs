@@ -1047,7 +1047,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
             project,
             observation: registry.watch(project)?.observation,
         },
-        ControlMethod::Progress { project } => {
+        ControlMethod::Progress { project, .. } => {
             let paused = registry.get(project)?.paused;
             let pending_job = registry.pending_job_observation(project)?;
             let mut queued_jobs = registry.queued_jobs_observation(project, 17)?;
@@ -1068,6 +1068,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
                 project_paused: Some(paused),
                 pending_paused: Some(pending_paused),
                 observed_unix_ms: Some(now_ms),
+                vector_counts: None,
             }
         }
         ControlMethod::Inspection { project } => ControlResponse::Inspection {

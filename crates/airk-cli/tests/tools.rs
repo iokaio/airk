@@ -438,6 +438,7 @@ fn tool_calls_preserve_evidence_scope_errors_and_argument_budgets() {
         .request_until(
             ControlMethod::Progress {
                 project: worker.project,
+                include_vector_counts: false,
             },
             deadline,
         )
@@ -705,6 +706,7 @@ fn current_quiescent(
         let progress = service.metadata(
             ControlMethod::Progress {
                 project: service.project.binding,
+                include_vector_counts: false,
             },
             until,
         );

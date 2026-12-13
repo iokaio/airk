@@ -194,3 +194,42 @@ test('a service_starting status reads as starting, from the shared fixture', () 
     // Another unobserved status keeps its not-readable warning.
     assert.equal(headline('ready', statusSummary({ index_state: 'unknown', index_error: { code: 'status_timeout' } }), 1).severity, 'warn');
 });
+
+test('the v1.9.0 Explorer status reader accepts live vector count metadata', () => {
+    // This exercises the released v1.9.0 reader in explorerStatus.ts.
+    const quick = statusSummary({
+        index_state: 'available',
+        files: 12,
+        publication: { token: 'existing-publication' },
+        vector_counts: { vector_selected_files: 7, vector_completed_files: 3 },
+    }, 25);
+    assert.deepEqual(quick, {
+        indexState: 'available',
+        semantic: 'unknown',
+        freshness: 'unknown',
+        observedAt: 25,
+        publication: 'existing-publication',
+        files: 12,
+    });
+
+    const diagnostics = statusSummary({
+        index_state: 'available',
+        work: {
+            progress: {
+                job: { kind: 'vectors', state: 'running' },
+                progress: { phase: 'embedding', completed_semantic_units: 19 },
+            },
+            vector_counts: { vector_selected_files: 7, vector_completed_files: 3 },
+        },
+    }, 26);
+    assert.equal(diagnostics.indexState, 'available');
+    assert.equal(diagnostics.workPhase, 'embedding');
+    assert.equal(diagnostics.workJobState, 'running');
+    assert.deepEqual(diagnostics.work, {
+        progress: {
+            job: { kind: 'vectors', state: 'running' },
+            progress: { phase: 'embedding', completed_semantic_units: 19 },
+        },
+        vector_counts: { vector_selected_files: 7, vector_completed_files: 3 },
+    });
+});

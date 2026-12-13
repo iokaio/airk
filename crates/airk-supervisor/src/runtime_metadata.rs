@@ -315,7 +315,8 @@ pub(crate) async fn work(
     };
     let (progress, watch, worker) = tokio::join!(
         request(ControlMethod::Progress {
-            project: identity.project
+            project: identity.project,
+            include_vector_counts: false,
         }),
         request(ControlMethod::Watch {
             project: identity.project
@@ -357,6 +358,7 @@ fn work_observation(
                 project_paused,
                 pending_paused,
                 observed_unix_ms,
+                ..
             }) if project == project_scope
                 && observation.as_ref().is_none_or(|value| {
                     value.worker.project == project_scope
@@ -481,7 +483,13 @@ pub async fn status_work(
     // Bounded so a stalled service still lets status answer its refusal.
     let reads = async {
         tokio::join!(
-            airk_installer::control_client::request(control, ControlMethod::Progress { project }),
+            airk_installer::control_client::request(
+                control,
+                ControlMethod::Progress {
+                    project,
+                    include_vector_counts: false
+                }
+            ),
             airk_installer::control_client::request(control, ControlMethod::Watch { project }),
         )
     };
@@ -512,7 +520,10 @@ pub async fn unavailable(
             )
         };
         let (progress, watch, worker) = tokio::join!(
-            request(ControlMethod::Progress { project }),
+            request(ControlMethod::Progress {
+                project,
+                include_vector_counts: false
+            }),
             request(ControlMethod::Watch { project }),
             request(ControlMethod::Worker { project })
         );
@@ -568,6 +579,7 @@ mod tests {
                 project_paused: Some(false),
                 pending_paused: Some(false),
                 observed_unix_ms: Some(1),
+                vector_counts: None,
             })
         };
         let worker = |sampled, job| {
@@ -636,6 +648,7 @@ mod tests {
                 project_paused: None,
                 pending_paused: None,
                 observed_unix_ms: None,
+                vector_counts: None,
             }),
             None,
             None,

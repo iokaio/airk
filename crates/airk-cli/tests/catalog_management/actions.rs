@@ -88,7 +88,13 @@ pub(super) fn wait_for_jobs(service: &common::Service) -> Result<()> {
             queue_truncated,
             observation,
             ..
-        } = service.request_until(ControlMethod::Progress { project }, until)?
+        } = service.request_until(
+            ControlMethod::Progress {
+                project,
+                include_vector_counts: false,
+            },
+            until,
+        )?
         else {
             anyhow::bail!("project progress unavailable")
         };

@@ -571,9 +571,14 @@ pub(super) async fn pause_quiescent_original(f: &Fixture, index: usize) -> Resul
         // These are explicit desired-state changes with observed acknowledgments,
         // never replay of a job mutation or cancellation of ordinary native work.
         fixture_pause(f, index, false).await?;
-        let starting =
-            crate::common::registry::request(&f.control, ControlMethod::Progress { project })
-                .await?;
+        let starting = crate::common::registry::request(
+            &f.control,
+            ControlMethod::Progress {
+                project,
+                include_vector_counts: false,
+            },
+        )
+        .await?;
         eprintln!(
             "quiescence attempt {} unpaused: {}",
             attempt + 1,
@@ -600,13 +605,23 @@ pub(super) async fn pause_quiescent_original(f: &Fixture, index: usize) -> Resul
             );
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        let before =
-            crate::common::registry::request(&f.control, ControlMethod::Progress { project })
-                .await?;
+        let before = crate::common::registry::request(
+            &f.control,
+            ControlMethod::Progress {
+                project,
+                include_vector_counts: false,
+            },
+        )
+        .await?;
         fixture_pause(f, index, true).await?;
-        let after =
-            crate::common::registry::request(&f.control, ControlMethod::Progress { project })
-                .await?;
+        let after = crate::common::registry::request(
+            &f.control,
+            ControlMethod::Progress {
+                project,
+                include_vector_counts: false,
+            },
+        )
+        .await?;
         let actual = counts()?;
         eprintln!(
             "quiescence attempt {} pause+recheck atomic={:?};before:{};after:{}",

@@ -1257,6 +1257,14 @@ export type TurnDraft = {
 
 export type TurnKind = "work" | "read_only";
 
+/**
+ * Counts reported together by one live vector-build sample.
+ */
+export type VectorFileCounts = {
+    vector_completed_files: number;
+    vector_selected_files: number;
+};
+
 export type VerificationMode = "off" | "report" | "require";
 
 export type VerificationScope = "response" | "steps";

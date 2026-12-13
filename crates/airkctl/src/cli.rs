@@ -3711,9 +3711,10 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
         } => job(cx, selection, airk_core::service::JobKind::Index),
         Command::SetupModel => job(cx, selection, airk_core::service::JobKind::ModelSetup),
         Command::Inspect => job(cx, selection, airk_core::service::JobKind::Inspect),
-        Command::Progress => {
-            project_control(cx, selection, |project| ControlMethod::Progress { project })
-        }
+        Command::Progress => project_control(cx, selection, |project| ControlMethod::Progress {
+            project,
+            include_vector_counts: false,
+        }),
         Command::Jobs { action } => jobs_command(cx, selection, action),
         Command::Projects { runtime_dir } => projects(cx, selection, runtime_dir),
         Command::Folders {

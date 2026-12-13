@@ -1547,7 +1547,13 @@ fn cold_project_idle(
     until: Instant,
 ) -> Result<bool> {
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response, JobState};
-    let progress = service.request_until(Method::Progress { project }, until)?;
+    let progress = service.request_until(
+        Method::Progress {
+            project,
+            include_vector_counts: false,
+        },
+        until,
+    )?;
     let Response::Progress {
         project: seen,
         pending_job,
@@ -2616,6 +2622,7 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
                 ..
             } = request(Method::Progress {
                 project: project.binding,
+                include_vector_counts: false,
             })
             .await?
                 && observation.progress.job == job.id
