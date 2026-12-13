@@ -407,8 +407,7 @@ enum AgentsCommand {
     /// AIRK's hooks in a client's user-level configuration: install (also done by connect), repair
     /// (rewrite existing entries to the installed airk and current limits; the installer runs
     /// it), remove, remove-all or status. Remove-all removes AIRK entries from every supported
-    /// client, reports each result and needs no installation or service. Removal is refused
-    /// when the settings folder is outside a Git worktree or when .airk/agent-edits is not ignored.
+    /// client, reports each result and needs no installation or service.
     /// Without --client, install is Claude Code's and the other actions run for
     /// Claude Code, Codex and Copilot.
     Hooks {
@@ -1982,7 +1981,7 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
                 ),
             );
         }
-        return finish_hook_removal(cx, manage::remove_all_hooks());
+        return finish_agent_result(cx, manage::remove_all_hooks());
     }
     let control = match action.runtime_dir().or(selection.control.clone()) {
         Some(control) => control,
@@ -2170,13 +2169,26 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
         }
     };
     match result {
-        Ok(value) => json_line(cx, &value),
+        Ok(value) => finish_agent_result(cx, (value, None)),
         Err(line) => fail(cx, &line),
     }
 }
 
-fn finish_hook_removal(cx: &mut Context, (report, failure): (Value, Option<ErrorLine>)) -> u8 {
+fn finish_agent_result(cx: &mut Context, (report, failure): (Value, Option<ErrorLine>)) -> u8 {
     let code = json_line(cx, &report);
+    if cx.output == Output::Text {
+        let rows = ["actions", "clients"]
+            .into_iter()
+            .filter_map(|key| report.get(key).and_then(Value::as_array))
+            .flatten();
+        let messages = std::iter::once(&report)
+            .chain(report.get("hooks"))
+            .chain(rows)
+            .filter_map(|row| row.pointer("/recovery/message").and_then(Value::as_str));
+        for message in messages {
+            let _ = writeln!(cx.io.stderr, "{message}");
+        }
+    }
     if let Some(error) = failure {
         return fail(cx, &error);
     }
@@ -2188,6 +2200,50 @@ mod hook_removal_tests {
     use super::*;
     use crate::agents::config::hooks::HookFlavor;
     use serde_json::json;
+
+    #[test]
+    fn remove_all_hooks_cli_keeps_recovery_in_both_output_modes() {
+        let path = "C:/private/agent-edits/v1/sample/before";
+        let notice = "The recovery copy at C:/private/agent-edits/v1/sample/before holds your earlier settings. You can delete it.";
+        let report = json!({"action": "remove-all", "clients": [
+            {"client": "claude", "changed": true, "recovery": {"path": path, "message": notice}},
+            {"client": "codex", "skipped": "Fixture refusal"},
+            {"client": "copilot", "changed": false},
+        ]});
+        let failure = ErrorLine::new(
+            ExitClass::Refused,
+            "agent_config_edit_refused",
+            false,
+            "Fixture refusal",
+        );
+        let mut expected_json = serde_json::to_string(&failure).unwrap();
+        expected_json.push('\n');
+        let expected_text = format!("{notice}\nairk: Fixture refusal\n");
+        for (output, expected_stderr) in
+            [(Output::Text, expected_text), (Output::Json, expected_json)]
+        {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let mut io = Io {
+                read_attempt: None,
+                stdin: &mut std::io::empty(),
+                stdout: &mut stdout,
+                stderr: &mut stderr,
+                full_responses: false,
+                window: None,
+            };
+            let mut cx = Context {
+                output,
+                io: &mut io,
+            };
+            assert_eq!(
+                finish_agent_result(&mut cx, (report.clone(), Some(failure.clone()))),
+                1
+            );
+            assert_eq!(serde_json::from_slice::<Value>(&stdout).unwrap(), report);
+            assert_eq!(String::from_utf8(stderr).unwrap(), expected_stderr);
+        }
+    }
 
     #[test]
     fn remove_all_hooks_cli_retains_outcome_unknown_and_reports_every_client() {
@@ -2226,7 +2282,7 @@ mod hook_removal_tests {
             output: Output::Json,
             io: &mut io,
         };
-        assert_eq!(finish_hook_removal(&mut cx, result), 6);
+        assert_eq!(finish_agent_result(&mut cx, result), 6);
         let report: Value = serde_json::from_slice(&stdout).unwrap();
         let error: Value = serde_json::from_slice(&stderr).unwrap();
         assert_eq!(report["action"], "remove-all");

@@ -217,6 +217,18 @@ fn target_file(agent: Agent, scope: Scope, project: &Path) -> Result<PathBuf, Er
 /// with the `X-AIRK-Response-Mode` header and, with `--scope`, the
 /// `X-AIRK-Scope` header naming the index set or index the agent reads
 /// (user decision, 27 November 2026). Nothing is enrolled.
+fn include_recovery(result: &mut Value, recovery: Option<&Path>) {
+    if let Some(path) = recovery {
+        result["recovery"] = json!({
+            "path": path,
+            "message": format!(
+                "The recovery copy at {} holds your earlier settings. You can delete it.",
+                path.display()
+            ),
+        });
+    }
+}
+
 pub fn connect(
     inputs: &Inputs<'_>,
     client: super::Client,
@@ -231,7 +243,7 @@ pub fn connect(
         .cloned()
         .ok_or_else(|| refused("connect needs a project folder"))?;
     let file = target_file(agent, scope, &project)?;
-    let admission = config::preflight_edit(&file);
+    let admission = config::preflight_edit(&file, scope == Scope::User);
     let endpoint = crate::agents::endpoint(inputs.control, inputs.version);
     // A refused write remains refused even if the service is unavailable. Public
     // endpoint metadata supplies manual recovery; it grants no write authority.
@@ -246,7 +258,7 @@ pub fn connect(
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| refused("the AIRK service's HTTPS endpoint names no URL"))?;
-    let changed = config::edit_file_for(
+    let edit = config::edit_file_for(
         config::EditOperation::Connect,
         &file,
         (scope == Scope::Project).then_some(project.as_path()),
@@ -259,7 +271,7 @@ pub fn connect(
     // installation, a shared folder) does not undo the MCP entry; it is reported.
     let hooks = hooks(inputs, "install", false, Some(hook_flavor(client)))
         .unwrap_or_else(|line| json!({"skipped": line.message}));
-    Ok(json!({
+    let mut result = json!({
         "schema": 1,
         "client": agent.name(),
         "scope": scope,
@@ -267,10 +279,12 @@ pub fn connect(
         "serverKey": server_key,
         "url": url,
         "configuredScope": configured_scope,
-        "changed": changed,
+        "changed": edit.changed,
         "manual": manual,
         "hooks": hooks,
-    }))
+    });
+    include_recovery(&mut result, edit.recovery.as_deref());
+    Ok(result)
 }
 
 /// The client `agents connect --client <client>` installs hooks for.
@@ -470,16 +484,19 @@ fn remove_hooks_at(flavor: config::hooks::HookFlavor, file: &Path) -> Result<Val
         .map_err(refused)?
         .iter()
         .any(|row| row.installed);
-    let changed = if installed {
+    let edit = if installed {
         config::edit_file_for(config::EditOperation::Remove, file, None, false, |source| {
             let source = checked_hook_source(observed.as_deref(), source)?;
             config::hooks::remove(flavor, source)
         })
         .map_err(|error| edit_failed_at(error, file, None))?
     } else {
-        false
+        Default::default()
     };
-    Ok(json!({"schema": 1, "client": name, "file": file, "action": "remove", "changed": changed}))
+    let mut result = json!({"schema": 1, "client": name, "file": file, "action": "remove",
+                            "changed": edit.changed});
+    include_recovery(&mut result, edit.recovery.as_deref());
+    Ok(result)
 }
 
 pub(crate) fn hooks_at(
@@ -526,7 +543,7 @@ pub(crate) fn hooks_at(
         }
         _ => {}
     }
-    let changed = config::edit_file_for(
+    let edit = config::edit_file_for(
         if action == "repair" {
             config::EditOperation::Repair
         } else {
@@ -542,8 +559,9 @@ pub(crate) fn hooks_at(
     )
     .map_err(|error| edit_failed_at(error, file, None))?;
     let mut result = json!({"schema": 1, "client": name, "file": file, "command": command,
-                            "action": action, "changed": changed});
-    if changed && flavor == config::hooks::HookFlavor::Codex {
+                            "action": action, "changed": edit.changed});
+    include_recovery(&mut result, edit.recovery.as_deref());
+    if edit.changed && flavor == config::hooks::HookFlavor::Codex {
         // Codex trusts a hook by its hash and skips a new or changed one until the user trusts it.
         result["trust"] = json!(
             "Codex runs these hooks only after you review and trust them: run /hooks in Codex."
@@ -552,16 +570,21 @@ pub(crate) fn hooks_at(
     Ok(result)
 }
 
-fn project_root_of(entry: &config::Entry, inputs: &Inputs<'_>) -> Option<PathBuf> {
-    (entry.scope == Scope::Project)
-        .then(|| {
-            inputs
-                .projects
-                .iter()
-                .find(|root| Path::new(&entry.file).starts_with(root))
-                .cloned()
+fn project_root_of<'a>(
+    entry: &config::Entry,
+    inputs: &'a Inputs<'_>,
+) -> Result<Option<&'a Path>, config::EditFailure> {
+    if entry.scope == Scope::User {
+        return Ok(None);
+    }
+    inputs
+        .projects
+        .iter()
+        .find(|root| Path::new(&entry.file).starts_with(root))
+        .map(|root| Some(root.as_path()))
+        .ok_or_else(|| {
+            "Project configuration no longer belongs to a reviewed project folder.".into()
         })
-        .flatten()
 }
 
 /// `agents repair` (U110): rewrite every recognized connectable HTTPS entry
@@ -597,31 +620,37 @@ pub fn repair(inputs: &Inputs<'_>, _replacement: Option<Incarnation>) -> Result<
         if !(stale || short_timeout) || !entry.agent.connectable() {
             continue;
         }
-        let root = project_root_of(entry, inputs);
-        let outcome = config::edit_file_for(
-            config::EditOperation::Repair,
-            Path::new(&entry.file),
-            root.as_deref(),
-            false,
-            |source| {
-                config::repair(
-                    entry.agent,
-                    entry.scope,
-                    source.ok_or("configuration file disappeared")?,
-                    &target,
-                    &url,
-                )
-            },
-        );
-        actions.push(json!({
+        let outcome = project_root_of(entry, inputs).and_then(|root| {
+            config::edit_file_for(
+                config::EditOperation::Repair,
+                Path::new(&entry.file),
+                root,
+                false,
+                |source| {
+                    config::repair(
+                        entry.agent,
+                        entry.scope,
+                        source.ok_or("configuration file disappeared")?,
+                        &target,
+                        &url,
+                    )
+                },
+            )
+        });
+        let mut action = json!({
             "file": entry.file,
             "serverKey": entry.server_key,
             "problem": status,
             "connectionId": entry.connection_id,
             "url": url,
-            "changed": outcome.as_ref().ok(),
-            "error": outcome.err().map(|error| error.to_string()),
-        }));
+            "changed": outcome.as_ref().ok().map(|edit| edit.changed),
+            "error": outcome.as_ref().err().map(|error| error.to_string()),
+        });
+        include_recovery(
+            &mut action,
+            outcome.ok().and_then(|edit| edit.recovery).as_deref(),
+        );
+        actions.push(action);
         if short_timeout && let Some(action) = actions.last_mut() {
             action["toolTimeoutSec"] = json!(config::CODEX_TOOL_TIMEOUT_SEC);
         }
@@ -645,29 +674,35 @@ pub fn remove(
             container_path: entry.container_path.clone(),
             server_key: entry.server_key.clone(),
         };
-        let root = project_root_of(entry, inputs);
-        let outcome = config::edit_file_for(
-            config::EditOperation::Remove,
-            Path::new(&entry.file),
-            root.as_deref(),
-            false,
-            |source| {
-                let source = source.ok_or("configuration file disappeared")?;
-                if !selected.is_empty() {
-                    observe(inputs, |observations| {
-                        config::revalidate_entry(source, entry, observations)
-                    })?;
-                }
-                config::remove(entry.agent, entry.scope, source, &target)
-            },
-        );
-        actions.push(json!({
+        let outcome = project_root_of(entry, inputs).and_then(|root| {
+            config::edit_file_for(
+                config::EditOperation::Remove,
+                Path::new(&entry.file),
+                root,
+                false,
+                |source| {
+                    let source = source.ok_or("configuration file disappeared")?;
+                    if !selected.is_empty() {
+                        observe(inputs, |observations| {
+                            config::revalidate_entry(source, entry, observations)
+                        })?;
+                    }
+                    config::remove(entry.agent, entry.scope, source, &target)
+                },
+            )
+        });
+        let mut action = json!({
             "file": entry.file,
             "serverKey": entry.server_key,
             "connectionId": entry.connection_id,
-            "changed": outcome.as_ref().ok(),
-            "error": outcome.err().map(|error| error.to_string()),
-        }));
+            "changed": outcome.as_ref().ok().map(|edit| edit.changed),
+            "error": outcome.as_ref().err().map(|error| error.to_string()),
+        });
+        include_recovery(
+            &mut action,
+            outcome.ok().and_then(|edit| edit.recovery).as_deref(),
+        );
+        actions.push(action);
     }
     Ok(json!({"schema": 1, "actions": actions, "blockers": report.blockers}))
 }
@@ -781,6 +816,13 @@ mod hook_transaction_tests {
         );
         assert_eq!(rows[0]["changed"], true, "{}", rows[0]);
         assert_eq!(rows[2]["changed"], true, "{}", rows[2]);
+        for row in [&rows[0], &rows[2]] {
+            let copy = row["recovery"]["path"].as_str().unwrap();
+            assert!(std::path::Path::new(copy).is_absolute());
+            assert!(row["recovery"]["message"].as_str().unwrap().contains(copy));
+            assert!(fs::read_to_string(copy).unwrap().contains("deleted-airk"));
+        }
+        assert!(rows[1].get("recovery").is_none());
         assert_eq!(rows[1]["file"].as_str(), codex_file.to_str());
         assert!(
             rows[1]["skipped"]
@@ -805,7 +847,7 @@ mod hook_transaction_tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .all(|row| row["changed"] == false)
+                .all(|row| row["changed"] == false && row.get("recovery").is_none())
         );
     }
 

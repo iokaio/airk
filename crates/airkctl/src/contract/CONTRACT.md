@@ -1174,7 +1174,19 @@ configuration or AIRK hook is a successful no-op. A failed edit retains
 its file and full ErrorLine in that client's result. After every client has been
 attempted, the native command emits the corresponding stderr ErrorLine and
 exit class. An unknown mutation outcome takes precedence over a refusal.
-Existing settings must be eligible for the retained recovery copy. AIRK
-refuses edits outside a Git worktree or when .airk/agent-edits is not
-ignored. It leaves the refused file untouched. Edited and foreign hooks follow the existing preservation
-rules.
+Existing settings must qualify for a retained copy under the
+[agent configuration contract](../agents/config/CONTRACT.md). AIRK leaves the
+refused file untouched. Edited and foreign hooks follow the existing
+preservation rules.
+
+Agent connect, repair, remove and hook edits add a `recovery` object when a
+successful edit retains earlier settings. It contains the absolute `path` of
+that copy and a `message` explaining that it holds the earlier settings and can
+be deleted. Repair and remove report it on the affected action. Connect can
+also report it in the hook result, and hook remove-all reports it for every
+successful affected client even if another client fails. The field is absent
+for new files, no-ops, refused edits and uncertain outcomes. In text mode,
+stderr also shows one notice per copy. JSON mode keeps the existing error
+output and exit semantics. The path belongs to the local command result and
+user-requested exports of that result. Support diagnostics, logs and installed
+agent inventory do not include it.

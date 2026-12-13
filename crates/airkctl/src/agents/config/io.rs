@@ -208,15 +208,24 @@ fn project_folders(root: &Path, parent: &Path, create: bool) -> Result<(), Strin
 
 /// A caller may establish eligibility before enrolling a new connection. The
 /// actual edit revalidates every boundary and never treats this as authority.
-pub(crate) fn preflight_edit(path: &Path) -> Result<(), super::retention::EditFailure> {
+pub(crate) fn preflight_edit(
+    path: &Path,
+    user_level: bool,
+) -> Result<(), super::retention::EditFailure> {
     match fs::symlink_metadata(path) {
         Ok(_) => {
-            super::retention::review(path)?;
+            super::retention::review(path, user_level)?;
             Ok(())
         }
         Err(error) if absent(&error) => Ok(()),
         Err(error) => Err(error.to_string().into()),
     }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct EditOutcome {
+    pub changed: bool,
+    pub recovery: Option<PathBuf>,
 }
 
 /// Edit as the invoking user. Existing-file publication retains the actual
@@ -227,7 +236,7 @@ pub(crate) fn edit_file_for(
     project_root: Option<&Path>,
     create: bool,
     edit: impl FnOnce(Option<&str>) -> Result<String, String>,
-) -> Result<bool, super::retention::EditFailure> {
+) -> Result<EditOutcome, super::retention::EditFailure> {
     let parent = path
         .parent()
         .ok_or_else(|| format!("{} has no parent folder.", path.display()))?;
@@ -244,24 +253,28 @@ pub(crate) fn edit_file_for(
         }
     }
     let context = match fs::symlink_metadata(path) {
-        Ok(_) => Some(super::retention::review(path)?),
+        Ok(_) => Some(super::retention::review(path, project_root.is_none())?),
         Err(error) if absent(&error) => None,
         Err(error) => return Err(error.to_string().into()),
     };
     let before = context.as_ref().map(|context| context.before());
     let after = edit(before)?;
     if before == Some(after.as_str()) {
-        return Ok(false);
+        return Ok(EditOutcome::default());
     }
     if after.len() > MAX_BYTES {
         return Err("Updated configuration would exceed 1 MiB.".into());
     }
-    if let Some(context) = context {
-        super::retention::replace(context, &after, operation)?;
+    let recovery = if let Some(context) = context {
+        Some(super::retention::replace(context, &after, operation)?)
     } else {
         create_file(path, parent, &after)?;
-    }
-    Ok(true)
+        None
+    };
+    Ok(EditOutcome {
+        changed: true,
+        recovery,
+    })
 }
 
 // Preserve the observation API for the original test identities. Production
@@ -280,6 +293,7 @@ pub(crate) fn edit_file(
         create,
         edit,
     )
+    .map(|outcome| outcome.changed)
     .map_err(|error| error.to_string())
 }
 

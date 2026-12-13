@@ -78,6 +78,7 @@ fn config_retained_writer_publishes_exact_bytes_and_retains_the_actual_original_
             |_| Ok("prepared\n".into())
         )
         .unwrap()
+        .changed
     );
     assert_eq!(fs::read(&path).unwrap(), b"prepared\n");
     let (directory, receipt) = one_receipt(fixture.path());
@@ -171,7 +172,7 @@ fn config_retained_writer_review_releases_source_for_editor_atomic_save() {
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, b"reviewed original\n").unwrap();
-    let review = super::review(&path).unwrap();
+    let review = super::review(&path, false).unwrap();
     let original_identity = review.original.identity.clone();
     let mut editor = tempfile::NamedTempFile::new_in(fixture.path()).unwrap();
     editor.write_all(b"editor atomic save\n").unwrap();
@@ -242,7 +243,7 @@ fn config_retained_writer_noop_observer_preserves_exact_proposal_and_receipt() {
             )
         },
     );
-    assert!(result.unwrap());
+    assert!(result.unwrap().changed);
     assert_eq!(count.get(), 1);
     assert_eq!(fs::read(&path).unwrap(), b"prepared\n");
     assert_eq!(
@@ -252,13 +253,16 @@ fn config_retained_writer_noop_observer_preserves_exact_proposal_and_receipt() {
 }
 
 #[test]
-fn config_retained_writer_unknown_context_refuses_before_original_bytes_or_callback() {
-    let temp = tempfile::tempdir().unwrap();
-    let parent = temp.path().join("private");
-    airk_ipc::endpoint::prepare_root(&parent).unwrap();
+fn config_retained_writer_unsupported_package_refuses_before_original_bytes_or_callback() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let fixture = Editable::new();
+    let parent = fixture.path();
+    fs::write(parent.join("Cargo.toml"), "[package]\n").unwrap();
     let path = parent.join("mcp.json");
     fs::write(&path, b"original\n").unwrap();
-    let result = io::edit_file_for(Operation::Connect, &path, Some(&parent), false, |_| {
+    let result = io::edit_file_for(Operation::Connect, &path, Some(parent), false, |_| {
         panic!("unqualified context must not reach the source-edit callback")
     });
     assert_eq!(result.unwrap_err().kind, EditFailureKind::Refused);
@@ -335,6 +339,7 @@ fn config_retained_writer_preserves_open_writer_growth_and_refuses_new_admission
             |_| Ok("prepared\n".into())
         )
         .unwrap()
+        .changed
     );
     let (directory, receipt) = one_receipt(fixture.path());
     let retained = retained_path(&directory, &receipt);
@@ -380,6 +385,7 @@ fn config_retained_writer_capacity_refuses_seventeenth_transaction_without_evict
                 |_| Ok(format!("version {version}\n"))
             )
             .unwrap()
+            .changed
         );
     }
     let result = io::edit_file_for(
@@ -442,6 +448,7 @@ fn config_retained_writer_nested_project_file_uses_its_actual_parent_binding() {
             |_| Ok("prepared\n".into())
         )
         .unwrap()
+        .changed
     );
     let (directory, receipt) = one_receipt(&parent);
     assert_eq!(receipt.state, State::PublishedRetained);
@@ -495,4 +502,176 @@ fn config_retained_writer_never_adopts_or_rewrites_unknown_root_markers() {
         fs::read(marker).unwrap(),
         br#"{"schema":"airk.agent-config-edit-root/99"}"#
     );
+}
+
+#[test]
+fn config_retained_writer_unmarked_git_keeps_recovery_out_of_real_index() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let fixture = Editable::new();
+    let root = fixture.path();
+    fs::remove_file(root.join("package.json")).unwrap();
+    fs::write(
+        root.join(".gitignore"),
+        ".airk/*\n!.airk/agent-edits/\n!.airk/agent-edits/**\n",
+    )
+    .unwrap();
+    let path = root.join("mcp.json");
+    let original = br#"{"fixture":"synthetic-secret-before-connect"}"#;
+    fs::write(&path, original).unwrap();
+    let edit = io::edit_file_for(Operation::Connect, &path, Some(root), false, |_| {
+        Ok("{}".into())
+    })
+    .unwrap();
+    assert!(edit.changed);
+    let recovery = edit.recovery.unwrap();
+    assert!(recovery.is_absolute());
+    assert_eq!(fs::read(&recovery).unwrap(), original);
+    assert_eq!(
+        fs::read(root.join(".airk/agent-edits/.gitignore")).unwrap(),
+        b"*\n"
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"{}");
+
+    fixture.git(&["add", "-A"]);
+    let index = std::process::Command::new(super::super::eligibility::git_program(root).unwrap())
+        .args(["ls-files", "-z", "--cached"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(index.status.success());
+    assert_eq!(
+        index.stdout,
+        b".gitignore\0empty-excludes\0mcp.json\0payload/main.js\0"
+    );
+}
+
+#[test]
+fn config_retained_writer_adopts_ignore_only_in_valid_legacy_archive() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let fixture = Editable::new();
+    let root = fixture.path();
+    let path = root.join("mcp.json");
+    fs::write(&path, "original").unwrap();
+    let first = io::edit_file_for(Operation::Connect, &path, Some(root), false, |_| {
+        Ok("next".into())
+    })
+    .unwrap();
+    let (transaction, _) = one_receipt(root);
+    let receipt = transaction.join("receipt.json");
+    let marker = root.join(".airk/agent-edits/v1/owner.json");
+    let ignore = root.join(".airk/agent-edits/.gitignore");
+    let receipt_before = fs::read(&receipt).unwrap();
+    let marker_before = fs::read(&marker).unwrap();
+    fs::remove_file(&ignore).unwrap();
+    let second = io::edit_file_for(Operation::Repair, &path, Some(root), false, |_| {
+        Ok("after".into())
+    })
+    .unwrap();
+    assert_eq!(fs::read(ignore).unwrap(), b"*\n");
+    assert_eq!(fs::read(marker).unwrap(), marker_before);
+    assert_eq!(fs::read(receipt).unwrap(), receipt_before);
+    assert_eq!(fs::read(first.recovery.unwrap()).unwrap(), b"original");
+    assert_eq!(fs::read(second.recovery.unwrap()).unwrap(), b"next");
+}
+
+#[test]
+fn config_retained_writer_refuses_pretracked_and_changed_ignore_without_touching_settings() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let fixture = Editable::new();
+    let root = fixture.path();
+    let path = root.join("mcp.json");
+    fs::write(&path, "original").unwrap();
+    let edit = || {
+        io::edit_file_for(Operation::Remove, &path, Some(root), false, |_| {
+            Ok("edited".into())
+        })
+    };
+    edit().unwrap();
+    let ignore = root.join(".airk/agent-edits/.gitignore");
+    let tracked = ".airk/agent-edits/v1/owner.json";
+    fixture.git(&["add", "--force", "--", tracked]);
+    fs::remove_file(&ignore).unwrap();
+    let failure = edit().unwrap_err();
+    assert!(failure.to_string().contains("already tracks"));
+    assert!(!ignore.exists());
+    assert_eq!(fs::read(&path).unwrap(), b"edited");
+    fixture.git(&["rm", "--cached", "--", tracked]);
+    assert!(!edit().unwrap().changed);
+    fs::write(&ignore, "!*\n").unwrap();
+    let failure = edit().unwrap_err();
+    assert!(failure.to_string().contains("expected wildcard"));
+    assert_eq!(fs::read(&ignore).unwrap(), b"!*\n");
+    assert_eq!(fs::read(&path).unwrap(), b"edited");
+}
+
+#[test]
+fn config_retained_writer_rechecks_archive_at_staging_and_publication() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    for before_publish in [false, true] {
+        let fixture = Editable::new();
+        let root = fixture.path();
+        let path = root.join("mcp.json");
+        fs::write(&path, "original").unwrap();
+        let ignore = root.join(".airk/agent-edits/.gitignore");
+        let edit = || {
+            io::edit_file_for(Operation::Repair, &path, Some(root), false, |_| {
+                if !before_publish {
+                    fs::write(&ignore, "!*\n").unwrap();
+                }
+                Ok("edited".into())
+            })
+        };
+        let outcome = if before_publish {
+            let ignore_at_publish = ignore.clone();
+            io::with_before_publish(move |_| fs::write(ignore_at_publish, "!*\n").unwrap(), edit)
+        } else {
+            edit()
+        };
+        let failure = outcome.unwrap_err();
+        assert_eq!(failure.kind, EditFailureKind::Refused);
+        assert!(
+            failure.to_string().contains("expected wildcard"),
+            "{failure}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        if before_publish {
+            assert_eq!(one_receipt(root).1.state, State::Prepared);
+        } else {
+            assert_eq!(
+                fs::read_dir(root.join(".airk/agent-edits/v1"))
+                    .unwrap()
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn config_retained_writer_new_and_unchanged_edits_have_no_recovery() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let fixture = Editable::new();
+    let root = fixture.path();
+    let path = root.join("mcp.json");
+    let edit = || {
+        io::edit_file_for(Operation::Connect, &path, Some(root), true, |_| {
+            Ok("content".into())
+        })
+    };
+    let created = edit().unwrap();
+    assert!(created.changed);
+    assert!(created.recovery.is_none());
+    let unchanged = edit().unwrap();
+    assert!(!unchanged.changed);
+    assert!(unchanged.recovery.is_none());
 }

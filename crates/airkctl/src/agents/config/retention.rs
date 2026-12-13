@@ -268,10 +268,64 @@ fn admit(
     super::edit_record::admit(count, bytes, 0, available).map_err(refused)
 }
 
+const ARCHIVE_IGNORE: &str = ".gitignore";
+const IGNORE_BYTES: &[u8] = b"*\n";
+
+fn ignore_identity(edits: &OpenedDirectory, path: &Path) -> Result<NativeIdentity> {
+    let mut file = platform::open_file(edits, OsStr::new(ARCHIVE_IGNORE), path, false, false)
+        .map_err(|error| {
+            refused(format!(
+                "Cannot read the private archive ignore file: {error}"
+            ))
+        })?;
+    airk_ipc::endpoint::require_private_metadata_handle(&file)
+        .map_err(|error| refused(format!("Unsafe archive ignore file: {error}")))?;
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut file)
+        .take(IGNORE_BYTES.len() as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(refused)?;
+    if bytes != IGNORE_BYTES {
+        return Err(refused(
+            "The AIRK archive ignore file differs from the expected wildcard",
+        ));
+    }
+    platform::identity(&file).map_err(refused)
+}
+
+fn install_archive_ignore(edits: &OpenedDirectory, edits_path: &Path) -> Result<NativeIdentity> {
+    let path = edits_path.join(ARCHIVE_IGNORE);
+    match fs::symlink_metadata(&path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut file =
+                platform::open_file(edits, OsStr::new(ARCHIVE_IGNORE), &path, true, true).map_err(
+                    |error| {
+                        refused(format!(
+                            "Cannot create the archive ignore file without clobbering: {error}"
+                        ))
+                    },
+                )?;
+            write_metadata(&mut file, IGNORE_BYTES)?;
+            drop(file);
+            platform::flush_directory(edits, edits_path).map_err(refused)?;
+        }
+        Err(error) => {
+            return Err(refused(format!(
+                "Cannot inspect the archive ignore file: {error}"
+            )));
+        }
+    }
+    ignore_identity(edits, &path)
+}
+
 struct ArchiveRoot {
     root: OpenedDirectory,
     root_path: PathBuf,
     marker: RootMarker,
+    edits: OpenedDirectory,
+    edits_path: PathBuf,
+    ignore: NativeIdentity,
     _lock: File,
 }
 
@@ -279,6 +333,7 @@ fn open_archive(
     parent: &OpenedDirectory,
     parent_path: &Path,
     available: u64,
+    eligibility: &Eligibility,
 ) -> Result<ArchiveRoot> {
     let (airk, airk_path, _) = directory(parent, parent_path, ".airk")?;
     let (edits, edits_path, new_edits) = directory(&airk, &airk_path, "agent-edits")?;
@@ -325,12 +380,36 @@ fn open_archive(
         .map_err(|_| refused("another configuration edit is active"))?;
     let _lock = marker_file;
     admit(&root, &root_path, &marker, available)?;
+    eligibility.require_untracked().map_err(refused)?;
+    for entry in fs::read_dir(&edits_path).map_err(refused)? {
+        let name = entry.map_err(refused)?.file_name();
+        if name != "v1" && name != ARCHIVE_IGNORE {
+            return Err(refused(
+                "The AIRK archive contains an unexpected top-level entry",
+            ));
+        }
+    }
+    let ignore = install_archive_ignore(&edits, &edits_path)?;
     Ok(ArchiveRoot {
+        edits,
+        edits_path,
+        ignore,
         root,
         root_path,
         marker,
         _lock,
     })
+}
+
+impl ArchiveRoot {
+    fn revalidate(&self, eligibility: &Eligibility) -> Result<()> {
+        same_parent(&self.edits, &self.edits_path).map_err(refused)?;
+        same_parent(&self.root, &self.root_path).map_err(refused)?;
+        if ignore_identity(&self.edits, &self.edits_path.join(ARCHIVE_IGNORE))? != self.ignore {
+            return Err(refused("The AIRK archive ignore file was replaced"));
+        }
+        eligibility.revalidate().map_err(refused)
+    }
 }
 
 pub(super) struct ExistingEdit {
@@ -353,7 +432,7 @@ impl ExistingEdit {
 
 /// No original configuration bytes are read before namespace, privacy, native
 /// volume/durability and Git/package admission have succeeded.
-pub(super) fn review(path: &Path) -> Result<ExistingEdit> {
+pub(super) fn review(path: &Path, user_level: bool) -> Result<ExistingEdit> {
     let raw_parent = path
         .parent()
         .ok_or_else(|| refused("missing target parent"))?;
@@ -395,8 +474,9 @@ pub(super) fn review(path: &Path) -> Result<ExistingEdit> {
     let available = platform::available_bytes(&parent, &parent_path).map_err(refused)?;
     super::edit_record::admit(0, 0, 0, available).map_err(refused)?;
     platform::flush_directory(&parent, &parent_path).map_err(refused)?;
-    let eligibility = Eligibility::review(&parent_path).map_err(refused)?;
-    let archive = open_archive(&parent, &parent_path, available)?;
+    let eligibility = Eligibility::review(&parent_path, user_level).map_err(refused)?;
+    let archive = open_archive(&parent, &parent_path, available, &eligibility)?;
+    archive.revalidate(&eligibility)?;
     let permissions = source.metadata().map_err(refused)?.permissions();
     let (original, bytes) = capture(&mut source).map_err(refused)?;
     let before = String::from_utf8(bytes).map_err(|_| refused("configuration is not UTF-8"))?;
@@ -419,7 +499,7 @@ pub(super) fn review(path: &Path) -> Result<ExistingEdit> {
     })
 }
 
-pub(super) fn replace(context: ExistingEdit, after: &str, operation: Operation) -> Result<()> {
+pub(super) fn replace(context: ExistingEdit, after: &str, operation: Operation) -> Result<PathBuf> {
     let ExistingEdit {
         parent,
         parent_path,
@@ -432,7 +512,7 @@ pub(super) fn replace(context: ExistingEdit, after: &str, operation: Operation) 
         permissions,
         archive,
     } = context;
-    eligibility.revalidate().map_err(refused)?;
+    archive.revalidate(&eligibility)?;
     if OpenedDirectory::open(&parent_path)
         .map_err(refused)?
         .identity()
@@ -454,12 +534,12 @@ pub(super) fn replace(context: ExistingEdit, after: &str, operation: Operation) 
         root,
         root_path,
         marker,
-        _lock,
-    } = archive;
-    admit(&root, &root_path, &marker, available)?;
-    eligibility.revalidate().map_err(refused)?;
+        ..
+    } = &archive;
+    admit(root, root_path, marker, available)?;
+    archive.revalidate(&eligibility)?;
     let transaction_name = eligibility.transaction.to_string();
-    let (transaction, transaction_path, created) = directory(&root, &root_path, &transaction_name)?;
+    let (transaction, transaction_path, created) = directory(root, root_path, &transaction_name)?;
     if !created {
         return Err(refused(
             "transaction identity already exists; no replay is permitted",
@@ -524,9 +604,10 @@ pub(super) fn replace(context: ExistingEdit, after: &str, operation: Operation) 
     .map_err(refused)?;
     write_metadata(&mut receipt_file, &receipt.encode().map_err(refused)?)?;
     platform::flush_directory(&transaction, &transaction_path).map_err(refused)?;
-    platform::flush_directory(&root, &root_path).map_err(refused)?;
+    platform::flush_directory(root, root_path).map_err(refused)?;
     #[cfg(test)]
     super::io::observe_before_publish(&target_path);
+    archive.revalidate(&eligibility)?;
     let mut started = receipt.clone();
     started.state = State::PublicationStarted;
     started.sequence = 1;
@@ -630,7 +711,11 @@ pub(super) fn replace(context: ExistingEdit, after: &str, operation: Operation) 
         return Err(unknown_receipt(&receipt_path));
     }
     match state {
-        State::PublishedRetained => Ok(()),
+        State::PublishedRetained => Ok(if receipt.primitive == Primitive::ReplaceFile {
+            backup_path
+        } else {
+            prepared_path
+        }),
         State::ConflictRetained => Err(EditFailure {
             kind: EditFailureKind::ConflictRetained,
             message: format!(

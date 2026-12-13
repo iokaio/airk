@@ -9,13 +9,18 @@ fn config_retained_eligibility_actual_git_and_literal_package_controls() {
         return;
     }
     let fixture = Editable::new();
-    Eligibility::review(fixture.path()).unwrap();
+    Eligibility::review(fixture.path(), false).unwrap();
     assert!(
         !fixture.path().join(".airk").exists(),
         "admission creates no archive or receipt"
     );
     fs::write(fixture.path().join(".gitignore"), b"").unwrap();
-    assert!(Eligibility::review(fixture.path()).is_err());
+    assert!(
+        Eligibility::review(fixture.path(), false)
+            .unwrap()
+            .revalidate()
+            .is_err()
+    );
 }
 
 #[test]
@@ -29,7 +34,7 @@ fn config_retained_eligibility_tracked_but_ignored_archive_is_refused() {
     fs::write(&retained, b"synthetic tracked fixture").unwrap();
     fixture.git(&["add", "--force", "--", ".airk/agent-edits/placeholder"]);
     assert!(
-        Eligibility::review(fixture.path()).is_err(),
+        Eligibility::review(fixture.path(), false).is_err(),
         "ignore does not protect already tracked files"
     );
 }
@@ -40,7 +45,7 @@ fn config_retained_eligibility_rechecks_changed_ignore_and_package_controls() {
         return;
     }
     let fixture = Editable::new();
-    let admitted = Eligibility::review(fixture.path()).unwrap();
+    let admitted = Eligibility::review(fixture.path(), false).unwrap();
     fs::write(fixture.path().join(".gitignore"), b"").unwrap();
     assert!(admitted.revalidate().is_err());
     fs::write(fixture.path().join(".gitignore"), b".airk/\n").unwrap();
@@ -109,7 +114,7 @@ fn config_retained_eligibility_unknown_packaging_context_refuses_without_source_
         b"[package]\nname='fixture'\nversion='0.0.0'\n",
     )
     .unwrap();
-    assert!(Eligibility::review(fixture.path()).is_err());
+    assert!(Eligibility::review(fixture.path(), false).is_err());
     assert!(!fixture.path().join(".airk").exists());
 }
 
@@ -131,6 +136,165 @@ fn config_retained_eligibility_never_executes_git_from_the_source_worktree() {
         fixture.path(),
         vec![shadow, actual.parent().unwrap().into()].into_iter(),
     )
+    .unwrap()
     .unwrap();
     assert_eq!(resolved, actual);
+}
+
+#[test]
+fn config_retained_eligibility_outside_git_checks_ancestors_without_executing_absent_git() {
+    let scratch = airk_ipc::test_support::PrivateTempDir::new().unwrap();
+    let root = scratch.path().canonicalize().unwrap();
+    let location = root.join("profile/moved");
+    fs::create_dir_all(&location).unwrap();
+    let no_git = |_: &Path| Ok(None);
+    let ancestors = || location.ancestors().take(3);
+    for user_level in [false, true] {
+        assert!(matches!(
+            source_with_git(&location, ancestors(), user_level, no_git).unwrap(),
+            Source::OutsideGit { git: None }
+        ));
+    }
+
+    for name in [
+        "Cargo.toml",
+        "pyproject.toml",
+        "pom.xml",
+        "build.gradle",
+        "package.json",
+    ] {
+        fs::write(root.join(name), "{}").unwrap();
+        let error = source_with_git(&location, ancestors(), false, no_git)
+            .err()
+            .unwrap();
+        assert!(error.contains("Package marker"));
+        assert!(error.contains(name));
+        assert!(matches!(
+            source_with_git(&location, ancestors(), true, no_git).unwrap(),
+            Source::OutsideGit { git: None }
+        ));
+        fs::remove_file(root.join(name)).unwrap();
+    }
+
+    fs::write(root.join(".git"), "gitdir: /unavailable-fixture").unwrap();
+    assert!(
+        source_with_git(&location, ancestors(), false, no_git)
+            .err()
+            .unwrap()
+            .contains("A Git marker was found")
+    );
+    fs::remove_file(root.join(".git")).unwrap();
+
+    fs::write(root.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::create_dir(root.join("objects")).unwrap();
+    assert!(
+        source_with_git(&location, ancestors(), true, |_| panic!(
+            "ambiguous bare repository must refuse before Git discovery"
+        ))
+        .err()
+        .unwrap()
+        .contains("bare or ambiguous Git repository")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn config_retained_eligibility_does_not_follow_redirected_markers() {
+    use std::os::unix::fs::symlink;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().canonicalize().unwrap();
+    symlink(root.join("unavailable"), root.join(".git")).unwrap();
+    assert!(
+        source_with_git(&root, root.ancestors(), true, |_| panic!(
+            "redirected marker must refuse before Git discovery"
+        ))
+        .err()
+        .unwrap()
+        .contains("redirected or ambiguous")
+    );
+}
+
+#[test]
+fn config_retained_eligibility_git_without_package_checks_container_files() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let fixture = Editable::new();
+    fs::remove_file(fixture.path().join("package.json")).unwrap();
+    let parent = fixture.path().join("nested");
+    fs::create_dir(&parent).unwrap();
+    assert!(Eligibility::review(&parent, false).is_ok());
+    for name in [
+        "Cargo.toml",
+        "pyproject.toml",
+        "pom.xml",
+        "build.gradle",
+        "pnpm-lock.yaml",
+    ] {
+        let package = parent.join(name);
+        fs::write(&package, "# synthetic fixture").unwrap();
+        let error = Eligibility::review(&parent, false).err().unwrap();
+        assert!(error.contains("Package marker"), "{error}");
+        assert!(error.contains(name), "{error}");
+        fs::remove_file(package).unwrap();
+    }
+    for name in [
+        "Dockerfile",
+        "Dockerfile.dev",
+        "production.Dockerfile",
+        "Containerfile",
+        "Containerfile.dev",
+        "compose.yml",
+        "compose.yaml",
+        "docker-compose.yml",
+        "docker-compose.yaml",
+        "compose.override.yml",
+        "compose.override.yaml",
+        "docker-compose.override.yml",
+        "docker-compose.override.yaml",
+        "DoCkErFiLe.TEST",
+    ] {
+        for directory in [fixture.path(), &parent] {
+            let marker = directory.join(name);
+            fs::write(&marker, "# synthetic fixture").unwrap();
+            let error = Eligibility::review(&parent, false).err().unwrap();
+            assert!(error.contains("Container build file"), "{error}");
+            assert!(error.contains(name), "{error}");
+            fs::remove_file(marker).unwrap();
+        }
+    }
+    assert!(!fixture.path().join(".airk").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn config_retained_eligibility_outside_git_requires_installed_git_agreement() {
+    use std::os::unix::fs::PermissionsExt;
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let scratch = airk_ipc::test_support::PrivateTempDir::new().unwrap();
+    let root = scratch.path().canonicalize().unwrap();
+    let git = root.join("test-git");
+    let observe = |script: &str| {
+        fs::write(&git, script).unwrap();
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+        source_with_git(&root, std::iter::once(root.as_path()), true, |_| {
+            Ok(Some(git.clone()))
+        })
+    };
+    let confirms_absence = "#!/bin/sh\nprintf '%s\\n' 'fatal: not a git repository (or any of the parent directories): .git' >&2\nexit 128\n";
+    assert!(matches!(
+        observe(confirms_absence).unwrap(),
+        Source::OutsideGit { git: Some(_) }
+    ));
+    for script in [
+        "#!/bin/sh\nprintf '/private/another-worktree\\n'\n",
+        "#!/bin/sh\nprintf 'fatal: fixture error\\n' >&2\nexit 1\n",
+    ] {
+        let error = observe(script).err().unwrap();
+        assert!(error.contains("did not confirm"), "{error}");
+    }
+    let error = observe("#!/bin/sh\nexec /bin/sleep 60\n").err().unwrap();
+    assert!(error.contains("did not complete"), "{error}");
 }

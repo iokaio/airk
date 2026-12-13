@@ -56,18 +56,41 @@ the live target and compares its full original identity, bytes and metadata
 before staging; pinned parent/archive ownership and displaced-object proof are
 unchanged.
 
-Initial automatic eligibility requires an existing Git worktree with no tracked
-archive entries, effective ignore of the marker and prospective transaction's
-fixed artifact names, and explicit disjoint literal npm payload allowlists.
-The configured package manager must be the independently probed npm 11.12.1
-profile; pack/publish lifecycle hooks, bundled dependencies, workspaces,
-unmodeled backends/options, wildcard/overlapping allowlists and source redirect
-ambiguity refuse. Account for automatic main, browser and bin entries. Git
-commands are bounded local observations without a shell; fsmonitor is disabled
-and nonstandard Git environment overrides refuse. Revalidate the current Git
-result and exact manifest bytes before retaining source-derived artifacts.
-This proves the exercised ordinary configured backend at admission, not later
-user overrides, forced staging or copying state into another payload.
+Automatic eligibility follows the settings file's directory. A bounded
+inspection without redirects checks every ancestor to the filesystem root.
+A bare repository or an unreadable or ambiguous Git marker requires manual
+editing. Installed Git must agree with the inspection. A conclusive
+outside-worktree inspection suffices when Git is absent. A failed or timed-out
+Git check refuses the edit. Outside every worktree, package markers do not
+block user-level locations resolved by AIRK, including `CLAUDE_CONFIG_DIR`,
+`CODEX_HOME` and `COPILOT_HOME`. Package markers in any ancestor of a
+project-level settings file outside Git still require manual editing.
+
+AIRK creates `.airk/agent-edits/.gitignore` with `*` for a new private archive
+or a validated AIRK archive, inside or outside a worktree. A valid 1.9.0 archive
+may gain the file. The file and directory are synced before AIRK writes
+source-derived bytes. Foreign, redirected or changed ignore files require
+manual editing. In a worktree, AIRK checks the index before archive creation
+and proves that Git ignores the archive and tracks none of its files before
+writing source-derived bytes. AIRK repeats the proof before staging and
+publication. Git commands use bounded local observations, disable fsmonitor,
+and refuse inherited Git controls that can change the answer.
+
+An npm package must use the independently probed npm 11.12.1 profile and
+explicit disjoint literal payload allowlists. Automatic main, browser and bin
+entries are included in the proof. Package hooks, bundled dependencies,
+workspaces, unmodeled options and wildcard or overlapping allowlists refuse.
+Cargo, Python, Maven and Gradle package markers require manual editing. A
+worktree without a recognized package qualifies for ordinary Git staging
+protection. Case-insensitive Dockerfile, Containerfile and Compose markers from
+the target directory through the worktree root require manual editing in that
+case. This proof does not cover forced staging or scripts that archive the
+whole working folder. AIRK does not interpret `.dockerignore`.
+
+A successful edit that retains the previous settings reports the full copy
+path and says what the copy contains and that the user may delete it. A refused
+or uncertain edit keeps its existing recovery instructions. No settings
+contents, hashes or receipt data are added to the result notice.
 
 Tests exercise this admission in an exact child test with a private Git
 home and no inherited Git controls. The fixture redirects HOME and XDG

@@ -996,6 +996,47 @@ primitives, durability and privacy guarantees satisfy every failure case is
 preservation. No platform campaign or protocol implementation accompanies this
 proposal.
 
+#### 13 December 2026 — Decision 120 eligibility amendment
+
+An existing settings file can qualify outside a Git worktree when AIRK can
+inspect every ancestor to the filesystem root without redirects, finds no Git
+or recognized package markers and installed Git agrees. If Git is absent, the
+conclusive inspection suffices. Bare, unreadable, ambiguous and timed-out
+observations require manual editing. The settings location controls eligibility.
+
+Inside a worktree, AIRK checks the index before creating
+`.airk/agent-edits/.gitignore` with `*`. AIRK creates it without clobbering in a
+new private archive or an existing validated AIRK archive, including one from
+1.9.0. AIRK syncs it and confirms that Git ignores the archive and tracks none
+of its files before writing any source-derived bytes. It repeats the proof
+before staging and publication. A foreign or changed ignore file requires
+manual editing. The rest of the D8 retention and publication contract applies.
+
+Worktrees with no recognized package file qualify with those same Git checks.
+AIRK refuses that case if it finds, without regard to case, a Dockerfile,
+Containerfile or Compose file in the settings folder or an ancestor through
+the Git root. This includes Dockerfile and Containerfile variants and Compose
+override files. The accepted proof covers ordinary Git staging. It offers no
+protection from scripts that archive the whole working folder. AIRK does not
+interpret `.dockerignore` in 1.9.1. npm 11.12.1 keeps its earlier payload proof.
+Cargo, Python, Maven and Gradle markers still require manual editing.
+
+Successful edits of existing settings report the full recovery copy path and
+explain that it contains the earlier settings and can be deleted. New files
+and no-op edits carry no recovery notice. Conflicts and uncertain outcomes
+keep their prior recovery instructions.
+
+#### 13 December 2026 — Decision 122 user settings amendment
+
+Outside every Git repository, package markers do not block an edit to a
+user-level settings file resolved by AIRK, including files resolved through
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `COPILOT_HOME`. AIRK still validates
+Git ancestry, privacy and native publication. For a project-level settings file
+outside Git, a package marker in its directory or any ancestor still requires
+manual editing. AIRK creates and syncs the private archive's `.gitignore`
+with `*` outside Git too, under the same no-clobber and identity rules and before
+writing any source-derived bytes.
+
 ## 4. I3 — Admin HTTP contract
 
 **This section is the written input to the independent security review
