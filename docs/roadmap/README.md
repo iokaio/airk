@@ -6,6 +6,7 @@ This folder records decisions made for 1.9.0, remaining risks and proposals for 
 | --- | --- |
 | [todo.md](todo.md) | Open follow-ups from the 1.9.0 publication: Marketplace check window, Linux and macOS asset re-verification, the Windows uninstall fix and the owner's open decisions. |
 | [architecture.md](architecture.md) | Proposal: a staged reorganization of the code (generated lists, test seams, narrower crate boundaries) that keeps every behaviour and makes change safer |
+| [vscode-agents-window.md](vscode-agents-window.md) | Proposal: run the AIRK extension in the VS Code Agents window through its existing editor panels, follow the active session's workspace, and declare support once tested |
 | [orca.md](orca.md) | Proposal: a read-mostly Orca plugin that shows AIRK index status, search, tasks, reviews, galleries and agent activity beside the worktrees and agents Orca manages |
 | [tasks.md](tasks.md) | Proposal: a permanent, searchable task index that people and AI agents read and update, so planned and partly finished work is never held only in agent memory |
 | [pairing.md](pairing.md) | Proposal: AI agent pair programming as a first-class way of working, with roles, protocols, cost limits and the XP practices that fit agents |

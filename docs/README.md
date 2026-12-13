@@ -42,6 +42,7 @@ A *campaign* is a named body of work with its own plan, decisions and ledger. A 
 | [cli.md](cli.md), [headless-cli.md](headless-cli.md) | The command-line guide, and running AIRK without VS Code |
 | [cli-reference.md](cli-reference.md) | Every command and its help text, generated from the parser |
 | [operations.md](operations.md) | Operating and recovering an installation |
+| [agents-window.md](agents-window.md) | Trying AIRK in the VS Code Agents window today |
 | [inspiration.md](inspiration.md) | The projects that informed the design, and how AIRK stays an independent implementation |
 | [performance-improvements-1.8.2.md](performance-improvements-1.8.2.md) | A dated performance analysis that published listings link to |
 
