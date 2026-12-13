@@ -380,6 +380,13 @@ fn worker_drain_and_reopen(positive: bool) -> Result<()> {
                 anyhow::bail!("work status missing");
             };
             ensure!(
+                observation.vector_counts.is_none()
+                    && serde_json::to_value(&observation)?
+                        .get("vector_counts")
+                        .is_none(),
+                "standalone worker sent service-only vector counts"
+            );
+            ensure!(
                 observation.finished != Some(grant_id),
                 "held Verify completed before physical quota admission"
             );
@@ -548,10 +555,6 @@ fn run_accepted_verify(
             anyhow::bail!("accepted Verify work observation missing");
         };
         let wire = serde_json::to_value(&observation)?;
-        ensure!(
-            observation.vector_counts.is_none() && wire.get("vector_counts").is_none(),
-            "standalone worker sent service-only vector counts"
-        );
         ensure!(
             wire.get("failure").is_none(),
             "production Verify reported failure: {wire}"

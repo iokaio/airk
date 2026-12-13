@@ -592,12 +592,18 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
                 && detail["result"]["detail"]["item"]["value"]["tombstone"] == false,
             "Management detail after setup: {detail}"
         );
-        let (status, progress) =
-            editor.call("indexes.progress", &json!({"progress":{"project":binding}}))?;
-        ensure!(
-            status == 200 && progress["result"]["project"] == *binding,
-            "Management progress: {progress}"
-        );
+        let progress_request = json!({"progress":{"project":binding}});
+        for (status, progress) in [
+            browser("indexes.progress", progress_request.clone())?,
+            editor.call("indexes.progress", &progress_request)?,
+        ] {
+            ensure!(
+                status == 200
+                    && progress["result"]["project"] == *binding
+                    && progress["result"].get("vector_counts").is_none(),
+                "Management progress for non-vector work: {progress}"
+            );
+        }
 
         let (code, cli) = cli(
             &service.control,
@@ -613,8 +619,8 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
             "whole-index scope differs"
         );
         assert!(
-            cli["index_state"].is_string(),
-            "CLI did not observe readiness: {cli}"
+            cli["index_state"].is_string() && cli.get("vector_counts").is_none(),
+            "CLI did not return legacy readiness for non-vector work: {cli}"
         );
 
         // Status is retained on management and CLI. MCP advertises evidence tools.
