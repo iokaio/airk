@@ -159,7 +159,7 @@ export const assumed = [
   ['The browser has no Allow sub-agents checkbox.', 'Nothing in the browser can turn sub-agents on. The preview says how to do it in the terminal.'],
   ['Search starts with the type Passages.', 'It finds code and text from a question or a name.'],
   ['A file in the project tree opens in view, so you choose the lines before you add it to the context.', 'Today it can add only the first line of the file.'],
-  ['The preview shows the size limit for evidence. The browser has no control to change it.', 'The limit suits most turns, and a control would add a setting to a busy column.'],
+  ['The preview shows the size limit for evidence. The browser has no control to change it.', 'The browser uses this fixed limit today, and a control would add a setting to a busy column.'],
   ['The middle permission level is called “Edit automatically” in every place. It is not visible in these drawings.', 'Some places call it “Auto” today. The longer name says what the agent will do.'],
 ];
 export const optional = ['Show one activity timeline. Today the same events are listed under Conversation and again under Tool activity; Conversation would keep only the latest state and a link.'];
