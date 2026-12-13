@@ -246,6 +246,7 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/concurrencyNote.tsx
 !packages/admin/src/envelope.ts
 !packages/admin/src/folderPicker.tsx
+!packages/admin/src/folderPrefill.ts
 !packages/admin/src/generatedActions.ts
 !packages/admin/src/help.tsx
 !packages/admin/src/index.html

@@ -73,6 +73,7 @@ COPY packages/admin/src/SearchScreen.tsx ./packages/admin/src/SearchScreen.tsx
 COPY packages/admin/src/browserReview.ts ./packages/admin/src/browserReview.ts
 COPY packages/admin/src/browserEvidenceRoutes.ts ./packages/admin/src/browserEvidenceRoutes.ts
 COPY packages/admin/src/evidenceExports.ts ./packages/admin/src/evidenceExports.ts
+COPY packages/admin/src/folderPrefill.ts ./packages/admin/src/folderPrefill.ts
 COPY packages/admin/src/guidedEvidence.ts ./packages/admin/src/guidedEvidence.ts
 COPY packages/admin/src/reviewRead.ts ./packages/admin/src/reviewRead.ts
 COPY packages/admin/src/workflowLifetime.ts ./packages/admin/src/workflowLifetime.ts
