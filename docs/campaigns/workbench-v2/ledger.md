@@ -15103,3 +15103,25 @@ The owner had every agent CLI updated before 1.9.1 work starts, so the plan's G-
 **Approvals recorded (G-OWNER).** The instruction approves the fixes as written for the Wave 1 packages that have no open owner decision: WP-05, C-109, C-110 and C-111. WP-05's visible changes still wait for the owner's approval of its scope gallery. C-111 admits no Gemini mode before G-PROBE. WP-21, WP-02 and WP-08 wait for the owner's answers to their open decisions.
 
 **Peer workflow.** The owner's own peer skills (`iokaio/peer-skills-and-workflows-private`, commit `0d853ef`) replaced the earlier copy on all five agent CLIs. Every agent listed all 17 skills once in a fresh session. Peer records stay in the ignored `.peer-skills-and-workflows/` folder of each worktree.
+
+## 13 December 2026 — Wave 1 launched, and owner decisions for WP-21, WP-02 and WP-08
+
+**Launched** from `1d8622c89` in Orca Run `run_c640aec0d783`, each with its own worktree and Cargo target:
+
+| Lane | Package | Host | Dispatch |
+| --- | --- | --- | --- |
+| A | WP-05 | Claude Opus 5.5 (high) | `ctx_059bb55e4f16` |
+| B | C-109 | Codex GPT 6.2 Sol (high) | `ctx_3b2c16486fad` |
+| C | C-110 | Codex GPT 6.2 Sol (high) | `ctx_de55bd1ab17e` |
+
+**Owner decisions.** "all recommended, and fix --show-index in WP-06". This approves the fixes for WP-21, WP-02 and WP-08 with these answers:
+- WP-21: a TypeScript destination catalog with a Rust agreement test; one label per destination, and one term each for attached material, the details disclosure and export.
+- WP-02: clearer `project_capacity_busy` text now, with the full Core message deferred; action errors only beside the control.
+- WP-08: the browser drops the Connection and Sign-in columns; browser agent settings stay read-only and show the terminal command.
+- WP-06: `airk open --show-index` is fixed. It is parsed, documented and ignored today. WP-06's other decisions are still open.
+
+Screens still need the owner's approval before visible changes are built.
+
+**Coordinator decisions.**
+- C-109 routes: `search`, `evidence`, `context`, `activity` and `records` are Workbench views. Management and Help stay the existing `manage/overview` and `manage/help` project addresses. Only `compose` and `records` accept an ID. Lane B holds the contract-generation lock first.
+- WP-05 may also change `AdminPage.for_folder` in `crates/airkctl/src/cli.rs`, one condition in `packages/admin/src/main.tsx`, the generated Admin, CLI and Help outputs, and a new `scripts/appearance-review/capture-projects.mjs`. The folder travels in the page fragment, so it is never sent to the service, and it is removed from the address after the form reads it.

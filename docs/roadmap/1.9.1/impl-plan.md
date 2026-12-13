@@ -123,7 +123,7 @@ Each block lists the simplification recommendations the package carries from the
 - **Pair and skill.** A, `peer-implementation`: eight later packages consume the shared action state. **Cargo:** pair A target for the 401 page and CSP test in `airk-https`.
 - **Acceptance.** A failed result action sets only its own `actions` entry and leaves `state.error`, `busy` and the search summary unchanged; a failed search reads "Search failed. <reason>". Every refusal reaching the webview carries a catalogued code; an uncoded host sentence is shown instead of the generic fallback; a failed copy selects the text and says how to copy it; a command run while the service is stopped gives one notification.
 - **Commands.** K-UI, K-VSC, K-RUST (`airk-https`, Admin access/CSP), K-DOCS.
-- **Owner decisions.** `project_capacity_busy`: improved catalog text now, with the full Core message left as the deferred 1.9.x item (recommend). Action errors only inline, with the page notice kept for page-level failures (recommend).
+- **Owner decisions.** Decided 13 December 2026: `project_capacity_busy` gets improved catalog text now, and the full Core message stays a deferred 1.9.x item. Action errors appear only inline, and the page notice is kept for page-level failures.
 
 ### WP-03 · Installer first run
 
@@ -155,11 +155,11 @@ Each block lists the simplification recommendations the package carries from the
 ### WP-06 · Navigation between Management and Workbench
 
 - **S-IDs.** Replaces S-002 (one Workbench entry instead of repairing the Investigate group); changes S-009, S-029, S-064 (the picker page becomes the project list and selector); supports S-001, S-018, S-059, S-119.
-- **Owns.** `packages/admin/src/app.tsx` (sidebar Workbench entry, title bar link), `BrowserProjects.tsx` (picker page), `packages/admin/src/browserRoutes.ts` (picker route), `onUseScope` from `packages/admin/src/indexLibrary.tsx`; the native Management route allowlist in `crates/airk-endpoint/src/admin_contract/local.rs`; the `airkctl` page catalog if the CLI entry is approved; opening the Workbench from an index in `packages/vscode/src/editorWebview/management.tsx` and `packages/vscode/src/management/panel.ts`.
-- **Pair and skill.** B, producer with `peer-review`. **Cargo:** pair B target for `airk-endpoint`; add `airkctl` if the CLI page is approved.
-- **Acceptance.** For zero, one and two projects the sidebar Workbench entry reaches the picker or the right `/workbench/search`; every Management page shows it; an index in no project shows "Not in a project" with Make this folder searchable; VS Code never opens a Workbench on the old scope for an index outside the window's folders.
-- **Commands.** K-UI, K-VSC, K-RUST (`airk-endpoint` and `airkctl` if the CLI page is approved), K-DOCS.
-- **Owner decisions.** The `manage/projects` picker route, and whether `airk open --page projects` works (recommend the browser route only). The browser route itself needs native admission and its own recorded route decision. Decision 109 covers the seven Workbench routes.
+- **Owns.** `packages/admin/src/app.tsx` (sidebar Workbench entry, title bar link), `BrowserProjects.tsx` (picker page), `packages/admin/src/browserRoutes.ts` (picker route), `onUseScope` from `packages/admin/src/indexLibrary.tsx`; the native Management route allowlist in `crates/airk-endpoint/src/admin_contract/local.rs`; the `airkctl` page catalog if the CLI entry is approved; `--show-index` (`AdminPage` in `crates/airkctl/src/cli.rs` and `crates/airkctl/src/admin.rs`); opening the Workbench from an index in `packages/vscode/src/editorWebview/management.tsx` and `packages/vscode/src/management/panel.ts`.
+- **Pair and skill.** B, producer with `peer-review`. **Cargo:** pair B target for `airk-endpoint` and `airkctl`.
+- **Acceptance.** For zero, one and two projects the sidebar Workbench entry reaches the picker or the right `/workbench/search`; every Management page shows it; an index in no project shows "Not in a project" with Make this folder searchable; VS Code never opens a Workbench on the old scope for an index outside the window's folders; `airk open --page index-library --show-index <index>` opens that index's details, an unknown index says so on the page, and the flag with any other page is refused with a message instead of being ignored.
+- **Commands.** K-UI, K-VSC, K-RUST (`airk-endpoint`, `airkctl`), K-DOCS.
+- **Owner decisions.** The `manage/projects` picker route, and whether `airk open --page projects` works (recommend the browser route only). The browser route itself needs native admission and its own recorded route decision. Decision 109 covers the seven Workbench routes. Decided 13 December 2026: `--show-index` is fixed here. The command accepts and documents it today but ignores it; WP-05 found this while implementing `--for-folder`.
 
 ### WP-07 · Agent conversation readiness
 
@@ -177,7 +177,7 @@ Each block lists the simplification recommendations the package carries from the
 - **Pair and skill.** B, `peer-implementation`: a new shared native contract with many consumers. The contract and generated types land first, then the consumers. **Cargo:** pair B target.
 - **Acceptance.** Inventory tests with injected folders and `PATH` find an npm shim under a custom prefix, a WinGet link and an agent present only on the user's `PATH`, and report an absent agent as "Not found" with the folders searched; expected lists are written in the test, not taken from the catalog; a source scan fails on a new literal agent list; the browser never shows "Not checked" for a column it cannot check; the VS Code Agents page names each Copilot gate in turn.
 - **Commands.** K-RUST (`airk-core`, `airkctl`), K-GEN, K-UI, K-VSC, K-SCRIPTS (installer hook list), K-NATIVE, K-DOCS.
-- **Owner decisions.** The catalog contract is recorded as [decision 112](../../campaigns/workbench-v2/decisions.md) (13 December 2026). Browser Connection and Sign-in columns: drop them and relabel the check (recommend for 1.9.1) or add a status read (a contract change). Browser agent settings stay read-only with the terminal route (recommend).
+- **Owner decisions.** The catalog contract is recorded as [decision 112](../../campaigns/workbench-v2/decisions.md) (13 December 2026). Decided 13 December 2026: the browser Connection and Sign-in columns are dropped and the check is relabelled, with no new status read; browser agent settings stay read-only and show the terminal command.
 
 ### WP-08a · Gemini CLI as a Workbench agent
 
@@ -303,7 +303,7 @@ Each block lists the simplification recommendations the package carries from the
 - **Pair and skill.** A, `peer-implementation`: every navigation consumer depends on it. A mechanical refactor with the same labels and targets lands first, then label changes in a separate commit. **Cargo:** pair A target, for the `airkctl` agreement test.
 - **Acceptance.** Each host's navigation derived from the catalog matches a hand-written expected table; the Rust and TypeScript page lists agree with a documented exclusion list; a destination unavailable on a host shows its reason rather than vanishing or being renamed; the mechanical commit changes no rendered label or target.
 - **Commands.** K-UI, K-VSC, K-RUST (`airkctl`), K-DOCS.
-- **Owner decisions.** A TypeScript catalog with a Rust agreement test (recommend) or a Rust-generated contract. One label per destination, and the D-12 words for attached material, the details disclosure and export.
+- **Owner decisions.** Decided 13 December 2026: the catalog is TypeScript with a Rust agreement test, and each destination has one label everywhere, with one term each for attached material, the details disclosure and export (D-12). The exact words are shown in the scope gallery.
 
 ### C-109 · Native admission for seven Workbench routes
 
