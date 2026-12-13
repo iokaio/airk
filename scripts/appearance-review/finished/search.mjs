@@ -57,10 +57,11 @@ const inContext = { 0: { added: true } };
 /** The turn's events have one list, under Tool activity. Conversation names the latest and leads to it. */
 const latest = (text, count, note = '') => `<p class="latest"><span class="muted">Latest</span> <span>${text}</span>${note ? `<span class="refused">${note}</span>` : ''}${button(`Show all ${count} events`, 'wk-link')}</p>`;
 const READ = `AIRK · airk_read_file · ${code('src/config/retry.ts')}`;
-/** One row for each event, oldest first. Who saw it and the indexed version are in the one Details below the list. */
-const EVENTS = [['AIRK · airk_search', 'Refused'], ['AIRK · airk_search', '', 'Indexed version 12'], [READ, '', 'Indexed version 12'], [`AIRK · airk_read_file · ${code('src/checkout/submit.ts')}`, '', 'Indexed version 9']];
+/** One row for each event, oldest first. Who saw it and the indexed version are in the one Details below the list.
+ * Every AIRK read in one turn records the version that the turn started with. */
+const EVENTS = [['AIRK · airk_search', 'Refused'], ['AIRK · airk_search'], [READ], [`AIRK · airk_read_file · ${code('src/checkout/submit.ts')}`]];
 const activity = `<section class="wk-inline-activity" aria-label="Recorded tool activity"><ol aria-label="Recorded events">${EVENTS.map(([text, refused]) => `<li><span>${text}</span>${refused ? `<span class="refused">${refused}</span>` : ''}</li>`).join('')}</ol></section>`
-  + details('Details', `<ol class="detail-list">${EVENTS.map(([, refused, version = 'No indexed version']) => `<li>Seen by Workbench · ${version}</li>`).join('')}</ol><p class="why">Some revisions are unavailable.</p><div class="row-actions">${button('Refresh', 'wk-link')}</div>`, true);
+  + details('Details', `<ol class="detail-list">${EVENTS.map(() => '<li>Seen by Workbench · Indexed version 12</li>').join('')}</ol><div class="row-actions">${button('Refresh', 'wk-link')}</div>`, true);
 
 const MESSAGE = 'Which setting controls the retry limit, and where is it used?';
 /** The agent menu goes with the other two, unless choosing another agent is the way out. */
