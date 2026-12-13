@@ -34,7 +34,7 @@ export function report(places) {
 /** Runs in the page: text and labels a user can meet, including closed sections
  * but not JSON, technical details, code or IDs. Serialized with toString(). */
 export function renderedText() {
-  const outside = node => node.closest('details.airk-technical-details, details.technical, pre, code, script, style, template');
+  const outside = node => node.closest('pre, code, script, style, template');
   const found = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) {
     const node = walk.currentNode, value = node.nodeValue.replace(/\s+/g, ' ').trim();
