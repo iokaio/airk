@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import Module from 'node:module';
+import test from 'node:test';
+import type { Airkctl } from '../airkctl';
+import { runAgentCommand } from '../airkctl/agents/management';
+import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
+
+function commandRecorder() {
+    const calls: { route: 'owner' | 'session'; argv: readonly string[]; input?: string }[] = [];
+    const record = async (route: 'owner' | 'session', argv: readonly string[], input?: string) => {
+        calls.push({ route, argv: [...argv], ...(input === undefined ? {} : { input }) });
+        return {};
+    };
+    const airkctl = {
+        oneShotJson: (argv: readonly string[], options?: { input?: string }) => record('owner', argv, options?.input),
+        session: { json: (argv: readonly string[]) => record('session', argv) },
+    };
+    return { calls, airkctl };
+}
+
+test('Agent Management uses handwritten owner and session routes', async () => {
+    const routes = [
+        { argv: ['settings', 'apply'], input: '{"expected_revision":"absent","changes":[]}', route: 'owner' },
+        { argv: ['settings', 'permission', 'claude', 'show'], route: 'owner' },
+        { argv: ['settings', 'permission', 'claude', 'automatic', '--expected-revision', 'absent'], route: 'owner' },
+        { argv: ['agents', 'skills', 'list', '--agent', 'claude'], route: 'owner' },
+        { argv: ['agents', 'skills', 'install', '--agent', 'claude', '--skill', 'airk-workbench-search',
+            '--expected-revision', '1'.repeat(64)], route: 'owner' },
+        { argv: ['agents', 'sessions', '--index', 'idx_' + '1'.repeat(32)], route: 'owner' },
+        { argv: ['workbench', 'clients'], route: 'owner' },
+        { argv: ['agents', 'list'], route: 'session' },
+        { argv: ['agents', 'connect', '--client', 'codex', '--project-folder', 'C:\\fixture'], route: 'session' },
+        { argv: ['agents', 'manual', '--client', 'vscode', '--project-folder', 'C:\\fixture'], route: 'session' },
+        { argv: ['agents', 'repair', '--no-user'], route: 'session' },
+        { argv: ['agents', 'remove', '--no-user'], route: 'session' },
+        { argv: ['agents', 'hooks', 'status', '--client', 'claude'], route: 'session' },
+        { argv: ['agents', 'silence'], route: 'session' },
+    ];
+    for (const expected of routes) {
+        const { calls, airkctl } = commandRecorder();
+        await runAgentCommand(airkctl as unknown as Airkctl, expected.argv, expected.input);
+        assert.deepEqual(calls, [expected], expected.argv.join(' '));
+    }
+});
+
+test('Management sends scoring and record policy commands through the native owner', async () => {
+    const moduleLoader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
+    const original = moduleLoader._load;
+    moduleLoader._load = function (name, ...args) {
+        return name === 'vscode' ? { workspace: {} } : original.call(this, name, ...args);
+    };
+    let Native: typeof import('../management/native').ManagementNative;
+    try { ({ ManagementNative: Native } = require('../management/native')); }
+    finally { moduleLoader._load = original; }
+
+    const { calls, airkctl } = commandRecorder();
+    const windowScope = { async loadChoices() {}, searchScopeChoices: () => undefined, managementSelection: () => undefined };
+    const native = new Native({
+        airkctl: airkctl as unknown as Airkctl,
+        host: { windowScope } as unknown as AirkctlExplorerHost,
+    });
+    try {
+        assert.ok((await native.scoringStatus()).ok);
+        assert.ok((await native.changeScoring({ type: 'scoring-setting', expectedRevision: 'absent', setting: 'search', enabled: true })).ok);
+        assert.ok((await native.read('records')).observations.every(observation => observation.ok));
+        assert.ok((await native.applyRecordSettings('conversation', 'absent', 'outline')).ok);
+        assert.ok((await native.recordDisclosure(true)).ok);
+        assert.deepEqual(calls, [
+            { route: 'owner', argv: ['scoring', 'status'] },
+            { route: 'owner', argv: ['settings', 'apply'],
+                input: '{"expected_revision":"absent","changes":[{"key":"workbench.scoring.search","value":true}]}' },
+            { route: 'session', argv: ['settings', 'show'] },
+            { route: 'owner', argv: ['records', 'settings', 'disclosure'] },
+            { route: 'owner', argv: ['records', 'settings', 'set', 'conversation', '--expected-revision', 'absent', '--capture', 'outline'] },
+            { route: 'owner', argv: ['records', 'settings', 'disclosure', '--full-text', 'true'] },
+        ]);
+    } finally {
+        native.dispose();
+    }
+});

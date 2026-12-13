@@ -15,7 +15,6 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { AirkctlCommandError, AirkctlSession } = require('../out/airkctl/session.js');
 const { airkctlEnvironment, exitClass, spawnBounded, splitErrorLine } = require('../out/airkctl/runner.js');
-const { runAgentCommand } = require('../out/airkctl/agents/management.js');
 const { parseManagementMessage } = require('../out/management/contracts.js');
 
 function loadManagementHost() {
@@ -30,45 +29,6 @@ function loadManagementHost() {
         Module._load = original;
     }
 }
-
-test('Agent Management uses handwritten owner and session routes', async () => {
-    const routes = [
-        { argv: ['settings', 'apply'], stdin: '{}', owner: true },
-        { argv: ['settings', 'permission', 'claude', 'show'], owner: true },
-        { argv: ['agents', 'skills', 'list', '--agent', 'claude'], owner: true },
-        { argv: ['agents', 'sessions', '--index', 'idx_' + '1'.repeat(32)], owner: true },
-        { argv: ['workbench', 'clients'], owner: true },
-        { argv: ['agents', 'list'], owner: false },
-        { argv: ['agents', 'connect', '--client', 'codex', '--project-folder', 'C:\\fixture'], owner: false },
-        { argv: ['agents', 'manual', '--client', 'vscode', '--project-folder', 'C:\\fixture'], owner: false },
-        { argv: ['agents', 'repair', '--no-user'], owner: false },
-        { argv: ['agents', 'remove', '--no-user'], owner: false },
-        { argv: ['agents', 'hooks', 'status', '--client', 'claude'], owner: false },
-        { argv: ['agents', 'silence'], owner: false },
-    ];
-    for (const expected of routes) {
-        const calls = [];
-        const airkctl = {
-            async oneShotJson(argv, options) {
-                calls.push({ route: 'owner', argv: [...argv], stdin: options?.input });
-                return { route: 'owner' };
-            },
-            session: {
-                async json(argv) {
-                    calls.push({ route: 'session', argv: [...argv] });
-                    return { route: 'session' };
-                },
-            },
-        };
-        const result = await runAgentCommand(airkctl, expected.argv, expected.stdin);
-        assert.equal(result.route, expected.owner ? 'owner' : 'session', expected.argv.join(' '));
-        assert.deepEqual(calls, [{
-            route: expected.owner ? 'owner' : 'session',
-            argv: expected.argv,
-            ...(expected.owner ? { stdin: expected.stdin } : {}),
-        }], expected.argv.join(' '));
-    }
-});
 
 test('the Agents check request returns client observations from a real airk process', { timeout: 30_000 }, async () => {
     assert.equal(process.platform, 'win32', 'This case uses the Windows known-folder fixture');
