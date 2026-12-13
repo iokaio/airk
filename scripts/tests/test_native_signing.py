@@ -432,8 +432,8 @@ class SigningIdentityFile(unittest.TestCase):
             self.assertEqual(inputs["timestamp-digest"], azure["timestamp_digest"])
         self.assertCountEqual(targets, [
             "${{ steps.signing_components.outputs.files }}",
-            "artifacts/standalone/${{ matrix.target }}/uninstaller.exe",
-            "artifacts/standalone/${{ matrix.target }}/airk-${{ needs.preflight.outputs.version }}-${{ matrix.target }}-installer.exe",
+            "${{ github.workspace }}/artifacts/standalone/${{ matrix.target }}/uninstaller.exe",
+            "${{ github.workspace }}/artifacts/standalone/${{ matrix.target }}/airk-${{ needs.preflight.outputs.version }}-${{ matrix.target }}-installer.exe",
         ])
 
     def test_macos_constants_match_the_identity_file(self):

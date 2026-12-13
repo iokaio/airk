@@ -344,7 +344,7 @@ jobs:
           endpoint: https://wus2.codesigning.azure.net
           signing-account-name: ioka-llc-signing
           certificate-profile-name: WritingForgePro
-          files: artifacts/standalone/${{ matrix.target }}/uninstaller.exe
+          files: ${{ github.workspace }}/artifacts/standalone/${{ matrix.target }}/uninstaller.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -369,7 +369,7 @@ jobs:
           endpoint: https://wus2.codesigning.azure.net
           signing-account-name: ioka-llc-signing
           certificate-profile-name: WritingForgePro
-          files: artifacts/standalone/${{ matrix.target }}/airk-${{ needs.preflight.outputs.version }}-${{ matrix.target }}-installer.exe
+          files: ${{ github.workspace }}/artifacts/standalone/${{ matrix.target }}/airk-${{ needs.preflight.outputs.version }}-${{ matrix.target }}-installer.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
