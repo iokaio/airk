@@ -1,5 +1,17 @@
 # AIRK: Local Search for Coding Agents
 
+## What's new in AIRK 1.9
+
+AIRK 1.9 introduces **AIRK Workbench**: check an agent's work against cited evidence from your own indexes, in VS Code, in the browser and in the terminal.
+
+- **Workbench in VS Code, the browser and the console.** Search your indexes, inspect cited passages and choose which evidence goes with an agent turn.
+- **A redesigned interface** for Workbench, Management and Help, with an IDE-style layout and a single Dark/Light switch.
+- **Better ranking, offline.** The bundled gte scorer re-ranks the top results on your CPU. Nothing to download or configure.
+- **Six agent tools over MCP** for Claude Code, Codex, GitHub Copilot and other MCP clients, including `read_document` for whole documents.
+- **Safer setup and upgrades.** Upgrades keep your indexes, an uninstall can keep your data, and a reinstall picks it up again.
+
+[Full 1.9.0 release notes](https://github.com/iokaio/airk/blob/v1.9.0/docs/releases/release-1.9.0.md)
+
 ## Requires AIRK Service
 
 This extension is the VS Code front end of **AIRK Service**, a separately installed local program that indexes your code and documents and answers searches on this computer. The extension contains no service and no native code. **Installing or updating this extension never installs, updates, repairs or removes AIRK Service.** The service has its own installer and uninstaller.
