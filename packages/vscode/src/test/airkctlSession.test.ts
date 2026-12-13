@@ -13,7 +13,6 @@ import {
     AirkctlSession, decodeFrame, encodeRequest, FrameReader, MAX_IN_FLIGHT, MAX_INVOKE_ARG_BYTES, MAX_INVOKE_ARGS, MAX_INVOKE_DEADLINE_MS,
     MAX_INVOKE_STDIN_BYTES, MAX_REQUEST_FRAME_BYTES, MAX_RESPONSE_FRAME_BYTES, requestFrameValid, SESSION_PROTOCOL, SessionError, type ClientEvent, type SessionChild,
 } from '../airkctl/session';
-import { sessionRefuses } from '../airkctl';
 import { exitClass, parseErrorLine, splitErrorLine } from '../airkctl/runner';
 import { AirkctlToolSession, selectionArguments } from '../airkctl/tools';
 
@@ -86,13 +85,6 @@ test('session replies and events: reviewed frames decode; invalid events are ref
     for (const item of cases('events')) { assert.equal(decodeFrame(item.json).kind, 'event', item.name); }
     for (const item of cases('invalid_events')) { assert.throws(() => decodeFrame(item.json), SessionError, item.name); }
     assert.throws(() => decodeFrame({ id: '01'.repeat(16), outcome: { status: 'mystery' } }), SessionError);
-});
-test('token-returning and pipe-only commands are one-shots, never session requests (§3.8)', () => {
-    for (const argv of [['agents', 'credential', '--connection-id', 'x'], ['admin', 'url'], ['open'], ['service', 'uninstall'], ['tools', 'shell'], ['service', 'rpc']]) {
-        assert.equal(sessionRefuses(argv), true, argv.join(' '));
-    }
-    assert.equal(sessionRefuses(['tools', 'call', 'airk_search']), false);
-    assert.equal(sessionRefuses(['agents', 'list']), false);
 });
 test('exit classes and error lines follow the reviewed I2 fixtures', () => {
     const codes = JSON.parse(fs.readFileSync(path.join(repo, 'fixtures/split/i2/exit_codes.json'), 'utf8')) as { codes: { code: number; class: string }[]; unassigned: number[] };

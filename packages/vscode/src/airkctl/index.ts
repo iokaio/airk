@@ -21,16 +21,6 @@ export type { AirkctlState } from './states';
 export const DOWNLOAD_URL = 'https://airk.ioka.io/index.html';
 export const RELEASES_URL = 'https://github.com/iokaio/airk/releases';
 
-/** Commands the session refuses (contracts §3.8): one-shots only. */
-const ONE_SHOT_ONLY = [['agents', 'credential'], ['admin', 'url'], ['service', 'uninstall'], ['tools', 'shell'], ['service', 'rpc']];
-export function sessionRefuses(argv: readonly string[]): boolean {
-    if (argv[0] === 'open' || argv[0] === 'scoring') { return true; }
-    if (argv[0] === 'records' && ['owner', 'settings'].includes(argv[1])) { return true; }
-    if (argv[0] === 'settings' && ['apply', 'child-limit', 'tool'].includes(argv[1])) { return true; }
-    if (argv[0] === 'workbench' && (argv.length < 2 || ['owner-stdio', 'child-mcp', 'agent', 'send', '--web', '--console'].includes(argv[1]))) { return true; }
-    return ONE_SHOT_ONLY.some(([first, second]) => argv[0] === first && argv.slice(1).includes(second));
-}
-
 export interface AirkctlOptions {
     readonly clientVersion: string;
     readonly verifyHost: VerifyHost;
