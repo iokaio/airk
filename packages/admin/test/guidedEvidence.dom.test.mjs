@@ -35,7 +35,7 @@ for(const [route,tool,label,value]of routes)test(`guided browser workflow ${rout
 
 test('clipboard denial is an explicit recoverable error and retains complete evidence', {skip:browserAvailable?false:'Chromium unavailable.'},async()=>{
  await browser.evaluate(`Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('denied_by_browser');}}});[...document.querySelectorAll('button')].find(el=>el.textContent==='Copy JSON').click()`);
- await browser.observed(`document.querySelector('.airk-technical-status')?.textContent.includes('Could not copy technical details')`);
+ await browser.observed(`document.querySelector('.airk-technical-status')?.textContent.includes('Could not copy the details')`);
  await browser.evaluate(`[...document.querySelectorAll('button')].find(el=>el.textContent==='Copy complete guided run Markdown').click()`);
  await browser.observed(`[...document.querySelectorAll('[role="alert"]')].some(node=>node.textContent==='Couldn’t copy the evidence. Export it to save a copy.')`);
  assert.equal(await browser.evaluate(`document.body.innerText.includes('denied_by_browser')`),false);

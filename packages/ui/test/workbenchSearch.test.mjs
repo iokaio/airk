@@ -218,7 +218,7 @@ test('document passage names use headings and native locators before file names'
   assert.equal(owner.passageTitle({...hit,outlineName:'Payments'},[]),'Payments');
 });
 
-test('the packet shows the indexed version and retains exact attachment and digest in closed Technical details', () => {
+test('the packet shows the indexed version and retains exact attachment and digest in closed Details', () => {
   const revision = 'airk-r1:'+'ab'.repeat(16)+':2:22c7'+'cd'.repeat(30);
   const raw = JSON.stringify({schema:'airk.workbench.attachment/1',items:[{
     origin:{index_id:'index',source_root_id:'root',source_relative_path:'writer.rs',publication:{token:revision}},
@@ -232,7 +232,7 @@ test('the packet shows the indexed version and retains exact attachment and dige
   assert.equal(source.children.at(-1).children[0], 'A retained excerpt.');
   const details = card.children.find(row => row?.tag === 'details');
   assert.equal(details.props.open, undefined);
-  assert.equal(details.children[0].children[0], 'Technical details');
+  assert.equal(details.children[0].children[0], 'Details');
   assert.deepEqual(JSON.parse(details.children.at(-1).children[0]), { attachment: raw, sha256: digest });
   assert.ok(!JSON.stringify(card.children.filter(row => row !== details)).includes(revision));
 });

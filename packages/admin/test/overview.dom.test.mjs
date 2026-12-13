@@ -217,11 +217,11 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(await browser.evaluate(button('Check again') + '.disabled'), false);
         await capture('overview-service-unavailable');
       });
-      await t.test('Technical details start closed and preserve the whole public response', async () => {
+      await t.test('Details start closed and preserve the whole public response', async () => {
         const disclosure = 'document.querySelector(".admin-overview .airk-technical-details")';
         await browser.observed(disclosure);
         assert.equal(await browser.evaluate(disclosure + '.open'), false);
-        assert.equal(await browser.evaluate(disclosure + '.querySelector("summary").textContent'), 'Technical details');
+        assert.equal(await browser.evaluate(disclosure + '.querySelector("summary").textContent'), 'Details');
         await browser.evaluate(disclosure + '.querySelector("summary").click()');
         const record = await browser.evaluate('JSON.parse(' + disclosure + '.querySelector("pre").textContent)');
         assert.equal(record.input, 'health');

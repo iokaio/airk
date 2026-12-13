@@ -2,7 +2,7 @@
 
 AIRK Management uses the same Preact pages in Browser Admin and VS Code. The editor builds these pages from source and calls the verified private Admin session. The browser uses authenticated HTTP for the same service operations. Workspace selection, folder opening, agent setup and owner-only settings use the host that can perform them.
 
-Choose a named folder, index, job or agent. Reviews describe the selected target and the change before applying it. For an unconfirmed change, check the original request where the service provides a receipt. Open **Technical details** to inspect, copy or save the complete public observations. **Help** opens the standalone guide.
+Choose a named folder, index, job or agent. Reviews describe the selected target and the change before applying it. For an unconfirmed change, check the original request where the service provides a receipt. Open **Details** to inspect, copy or save the complete public observations. **Help** opens the standalone guide.
 
 ## Source and checks
 

@@ -663,7 +663,7 @@ function AdditionalMeasurements({ supplemental }: { supplemental: unknown }): JS
 
 function ReportView({ view, days, tab }: { view: Obj; days: number; tab: UsageTab }): JSX.Element {
   const report = obj(view.report);
-  if (!report) return <p role="alert">AIRK couldn’t read the report summary. The original reply is in Technical details.</p>;
+  if (!report) return <p role="alert">AIRK couldn’t read the report summary. The original reply is in Details.</p>;
   const history = obj(view.health);
   const coverage = history?.complete_history === true ? 'Complete for the selected period'
     : history?.complete_history === false ? 'Some days or calls are missing' : 'Coverage unavailable';

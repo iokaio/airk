@@ -119,7 +119,7 @@ export function renderTrailPage<N>(h: Parameters<typeof presentationComponents<N
       : 'No recorded events in this view.') : null,
     page.write_folder_outside_project ? h('p', null, 'The agent worked outside the indexed project.') : null,
     unavailable ? h('p', null, (unavailable === 1 ? 'One activity is' : unavailable + ' activities are') + ' unavailable in the selected folders.') : null,
-    page.gaps.length ? h('p', null, 'Some activity could not be recorded. See Technical details for the affected events.') : null,
+    page.gaps.length ? h('p', null, 'Some activity could not be recorded. See Details for the affected events.') : null,
     events.length ? ui.CompactTable({
       label: 'Activity events', rows: events, key: ({ row }) => row.id,
       columns: [

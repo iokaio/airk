@@ -275,7 +275,7 @@ function LoginStartup(): JSX.Element {
   </Panel>;
 }
 
-/** Present observed measurements. The full report and reservation policy stay in Technical details. */
+/** Present observed measurements. The full report and reservation policy stay in Details. */
 export function resourceSummaryOf(value: unknown): readonly [string, string][] {
   if (field(value, 'status') !== 'resources') return [];
   const snapshot = field(value, 'observation');

@@ -32,7 +32,7 @@ export function report(places) {
 }
 
 /** Runs in the page: text and labels a user can meet, including closed sections
- * but not JSON, technical details, code or IDs. Serialized with toString(). */
+ * but not JSON, code or IDs. Serialized with toString(). */
 export function renderedText() {
   const outside = node => node.closest('pre, code, script, style, template');
   const found = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);

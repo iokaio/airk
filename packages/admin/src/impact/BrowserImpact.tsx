@@ -313,7 +313,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
                 {view.facts?.error ? <p role="alert">AIRK couldn’t read this part of the selection. Check the selected folder and try again.</p>
                     : view.facts ? <>
                     <p><Text value={screen === 'map' ? focusLabels[focus] : view.facts.headline} /></p>
-                    {view.facts.cuts.length > 0 && <p role="status">Some evidence was omitted or could not be checked. See Technical details for the limits of this result.</p>}
+                    {view.facts.cuts.length > 0 && <p role="status">Some evidence was omitted or could not be checked. See Details for the limits of this result.</p>}
                     {view.facts.sections.map(section => <section key={section.title}>
                         <h4>{section.title}</h4>
                         {section.rows.length ? ui.CompactTable({

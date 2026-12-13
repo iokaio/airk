@@ -8,7 +8,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const built=await build({absWorkingDir:root,stdin:{contents:"export {resourceSummaryOf} from './src/pages';",resolveDir:root,sourcefile:'resources-summary-test.ts'},bundle:true,write:false,format:'esm',platform:'node',jsx:'automatic',jsxImportSource:'preact'});
 const {resourceSummaryOf}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const gib=1024**3;
-test('resource summary shows observed memory and request capacity with policy reserved for Technical details',()=>{
+test('resource summary shows observed memory and request capacity with policy reserved for Details',()=>{
  const rows=Object.fromEntries(resourceSummaryOf({status:'resources',observation:{configuration:{query_concurrency:16},logical_cpus:8,resident_workers:1,resident_limit:4,observed_rss_bytes:2*gib,available_memory_bytes:8*gib,detected_memory_bytes:16*gib,memory_reserved_bytes:3*gib,memory_limit_bytes:6*gib,query_headroom_bytes:gib,running_jobs:2,waiting_projects:3,telemetry_complete:true,pressure:false,provider_drain_error:false}}));
  assert.deepEqual(rows, {
    'Concurrent evidence requests': '16', 'Logical CPUs': '8', 'Resident workers': '1 of 4 slots',

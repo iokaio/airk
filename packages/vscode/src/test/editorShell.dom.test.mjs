@@ -307,7 +307,7 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
         /From this screen · Covering tests[\s\S]*Covering tests for api\/settlement.ts[\s\S]*checks the settlement date/);
       assert.equal(await browser.evaluate('document.querySelector(".wk-packet h3").textContent'), 'Evidence to send');
       assert.match(await browser.evaluate('document.querySelector(".wk-packet").innerText'),
-        /Open Technical details to inspect the exact outgoing attachment/);
+        /Open Details to inspect the exact outgoing attachment/);
       assert.ok(!(await browser.evaluate(visible)).includes('fixture-engineering-token'));
       const disclosure = 'document.querySelector(".wk-packet details")';
       assert.equal(await browser.evaluate(disclosure + '.open'), false);

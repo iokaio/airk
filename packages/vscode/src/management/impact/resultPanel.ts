@@ -177,7 +177,7 @@ export class HostResultPanel {
         const technical = this.technical();
         if (!technical) return;
         try {
-            const target = await vscode.window.showSaveDialog({ title: 'Save technical details', filters: { JSON: ['json'] } });
+            const target = await vscode.window.showSaveDialog({ title: 'Save details', filters: { JSON: ['json'] } });
             if (!target || technical !== this.technical()) return;
             await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(JSON.stringify(technical.value, null, 2) + '\n'));
         } catch {

@@ -2,7 +2,7 @@
 
 Open a project from the Admin picker. Its Workbench URL identifies the project and screen. Search reads the project's admitted indexes. To check for missing indexes, choose a workspace folder before searching. **Index this folder** opens Index Library with that folder filled in. Return to the project and run the retained query after indexing completes.
 
-**Run activity** lists recorded sessions in a selected folder. The date comes from the first event still available in that session. Select a session to read events, recording gaps and test results. Use **Show more activity** to continue and **Technical details** to inspect the complete public receipt.
+**Run activity** lists recorded sessions in a selected folder. The date comes from the first event still available in that session. Select a session to read events, recording gaps and test results. Use **Show more activity** to continue and **Details** to inspect the complete public receipt.
 
 **Open citation** reads the indexed revision in the browser viewer. Context and Brief keep selected citations in the page. Add or pin an opened excerpt to bring it into Agent chat. The composer lets you inspect and edit the excerpt, remove it, restore it, or turn off the attachment. The base instruction and selected activity skill are visible and can be omitted independently. Preview shows what the registered helper prepared. Send submits the reviewed turn. If the agent requests permission, review the action and target, then choose one of the options the helper offers. Closing or reloading the tab disconnects the live view. Use Stop to stop the original turn.
 

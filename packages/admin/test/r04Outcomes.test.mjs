@@ -158,7 +158,7 @@ function withoutReview(body) {
 function technical(tree) {
   const disclosure = nodes(tree).find(node => node?.type === 'details');
   assert.equal(disclosure.props.open, undefined);
-  assert.equal(nodes(disclosure).find(node => node?.type === 'summary').props.children, 'Technical details');
+  assert.equal(nodes(disclosure).find(node => node?.type === 'summary').props.children, 'Details');
   return JSON.parse(nodes(disclosure).find(node => node?.type === 'pre').props.children);
 }
 function button(tree, label) {
@@ -281,7 +281,7 @@ test('Outcome treats an unrecognised receipt state as unconfirmed before calling
   assert.deepEqual(technical(tree).response, { kind: 'ok', status: reply.status, envelope: reply.body });
 });
 
-test('Outcome retains the bounded transport diagnostic only in Technical details', () => {
+test('Outcome retains the bounded transport diagnostic only in Details', () => {
   const result = { kind: 'transport', status: 502, message: 'HTTP 502 without an admin envelope.' };
   const tree = actual.Outcome({ state: done('logs.recent', result) });
   assert.doesNotMatch(resultText(tree), /502|admin envelope/);

@@ -13,7 +13,7 @@ and the operations available in that view.
 - `nameResolver.ts` takes display data from the caller’s current scope. Keep the
   underlying identifiers in request state and use the resolved label in the UI.
 - `presentation.ts` renders notices, lists and controls through the caller’s
-  element factory. Pass complete public data to Technical details only on views
+  element factory. Pass complete public data to Details only on views
   that permit it. Supply host callbacks for any actions the view offers.
 
 Run the [foundation tests](../../admin/test/README.md) to check outcomes,

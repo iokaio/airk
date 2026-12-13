@@ -230,7 +230,7 @@ export function createSettingsWorkspace(deps: SettingsDeps) {
     readState = { phase: 'done', operation: OPS.agentsSettings, result, at: Date.now() };
     const next = settingsDocumentOf(result);
     if (next !== null) { document = next; readProblem = null; }
-    else readProblem = problemOf(result, 'read') ?? 'AIRK could not read the settings in this reply. Check Technical details for the service response.';
+    else readProblem = problemOf(result, 'read') ?? 'AIRK could not read the settings in this reply. Check Details for the service response.';
     changed();
   }
 

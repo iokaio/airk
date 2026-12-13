@@ -203,7 +203,7 @@ test('management HTML is an accessible, self-contained IDE view', () => {
     assert.match(html, /open-guides/);
     const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
     assert.doesNotMatch(markup, /Help topic|Native Help|Run an exact native management operation|Complete native results/);
-    assert.match(html, /Technical details/);
+    assert.match(html, /["']Details["']/);
     assert.match(html, /renderManagement/);
 });
 

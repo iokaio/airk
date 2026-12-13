@@ -34,7 +34,7 @@ const changes: Readonly<Record<string, string>> = {
 };
 
 export function readableScreenContext(operation: ScreenOperation, exact: string): string {
-  const unavailable = 'The named observations could not be displayed. Open Technical details to inspect the retained attachment.';
+  const unavailable = 'The named observations could not be displayed. Open Details to inspect the retained attachment.';
   try {
     const envelope = fields(JSON.parse(exact));
     const args = fields(envelope.arguments), result = fields(envelope.result);
@@ -182,8 +182,8 @@ export function roleReviewComponents<N>(h: View<N>) {
         h('dt',null,'Recipient'),h('dd',null,destination.destination),
         h('dt',null,'Working folder'),h('dd',null,destination.folder || 'Folder unavailable')) : null,
       h('div',{class:'wk-packet-meta'},h('h3',null,evidenceTitle),h('span',{class:'wk-badge'},bytes.toLocaleString()+' of '+budget.toLocaleString()+' bytes · UTF-8')),
-      ...readable, !attachment ? h('p',null,'No evidence will be attached.') : !readable.length ? h('p',null,'The attachment is available in Technical details.') : null,
-      hasScreenEvidence ? h('p', null, 'Open Technical details to inspect the exact outgoing attachment.') : null,
+      ...readable, !attachment ? h('p',null,'No evidence will be attached.') : !readable.length ? h('p',null,'The attachment is available in Details.') : null,
+      hasScreenEvidence ? h('p', null, 'Open Details to inspect the exact outgoing attachment.') : null,
       TechnicalDetails({ value: { attachment, sha256: digest }, filename: 'airk-outgoing-evidence.json' }),
       h('div',{class:'wk-source-actions'},
         h('button',{type:'button',class:'wk-primary',onClick:edit},'Edit selection'),h('span',{class:'wk-badge'},included === 1 ? '1 item kept' : included+' items kept')));

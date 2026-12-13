@@ -59,13 +59,13 @@ export function presentationComponents<N>(h: View<N>) {
         const text = content();
         if (options.copy) await options.copy(text);
         else await navigator.clipboard.writeText(text);
-        if (status) status.textContent = 'Technical details copied.';
+        if (status) status.textContent = 'Details copied.';
       } catch {
-        if (status) status.textContent = 'Could not copy technical details.';
+        if (status) status.textContent = 'Could not copy the details.';
       }
     }
     return h('details', { class: 'airk-technical-details', key: options.filename },
-      h('summary', null, options.label ?? 'Technical details'),
+      h('summary', null, options.label ?? 'Details'),
       options.description ? h('p', null, options.description) : null,
       h('div', { class: 'airk-technical-actions' },
         h('button', { type: 'button', onClick: copy }, 'Copy JSON'),

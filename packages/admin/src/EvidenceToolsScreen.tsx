@@ -72,7 +72,7 @@ export function EvidenceToolsScreen(props:{route:GuidedEvidenceRoute;scopeIdenti
   finally{setBusy(false);}
  };
  const copy=async(text:string)=>{try{await navigator.clipboard.writeText(text);}catch{setError('Couldn’t copy the evidence. Export it to save a copy.');}};
- const save=(name:string,text:string,type?:string)=>{try{download(name,text,type);}catch{setError('Couldn’t export the evidence. You can still copy it from Technical details.');}};
+ const save=(name:string,text:string,type?:string)=>{try{download(name,text,type);}catch{setError('Couldn’t export the evidence. You can still copy it from Details.');}};
  const more=async(shown:FactListView,position:number)=>{
   if(!report||!shown.more||busy||props.disabled||stale||!lifetime.current.active)return;const epoch=lifetime.current.epoch;const current=()=>{if(!lifetime.current.active||lifetime.current.epoch!==epoch)throw Error('The original guided view was hidden or replaced.');};setBusy(true);setError('');
   const reads=[...report.reads];try{const capture=props.capture(),port={call:async(tool:NativeTool,args:Rec)=>{current();capture.checkCurrent();const result=await capture.read(tool,args);current();capture.checkCurrent();reads.push(result);return {payload:result.logical,rawPayload:result.raw,publication:publicationOf(result.logical)};}};
@@ -174,7 +174,7 @@ export function EvidenceToolsScreen(props:{route:GuidedEvidenceRoute;scopeIdenti
         { label: 'Observation', cell: row => <Text value={row.message} /> },
       ],
     }) : null}
-    {report.error && <p role="status">Some requested evidence was unavailable. See the sources above and Technical details.</p>}
+    {report.error && <p role="status">Some requested evidence was unavailable. See the sources above and Details.</p>}
     {(() => {
       const markdown = () => completeEvidenceMarkdown(report, report.reads.map(read => read.request));
       const details = {

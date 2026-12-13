@@ -98,7 +98,7 @@ test('operation names are reviewed Admin rows, a read and a natural mutation',()
  assert.deepEqual(body.agentSettingsApply({expected_revision:'r',section:'',restore_all:true}),{agent_settings_apply:{request:{expected_revision:'r',section:'',restore_all:true}}});
 });
 
-test('opening names the settings file and keeps exact diagnostics within Technical details',async()=>{
+test('opening names the settings file and keeps exact diagnostics within Details',async()=>{
  const w=workspace();w.service.state.problems=[{section:'[profile:small]',key:'hooks.deadlineMs.start',code:'invalid_value',detail:'must be from 50 to 60000'},
  {section:'[repository:C:/Reports]',key:'hooks.events.sessionStart',code:'invalid_value',detail:'expected true or false'}];
  await w.owner.read('');
@@ -356,7 +356,7 @@ test('the complete native results stay available in collapsed JSON blocks',async
  const w=workspace();await w.owner.read('');w.owner.edit('model.order','blend');await w.owner.apply();
  const tree=page(w);
  const blocks=all(tree,node=>node.tag==='details'&&node.props.class==='airk-technical-details');
- assert.deepEqual(blocks.map(node=>text(node.children[0])),['Technical details','Technical details']);
+ assert.deepEqual(blocks.map(node=>text(node.children[0])),['Details','Details']);
  assert.ok(blocks.every(node=>node.props.open===undefined),'collapsed');
  assert.ok(all(blocks,node=>node.tag==='pre'&&text(node).includes('"document"')).length>=1);
 });

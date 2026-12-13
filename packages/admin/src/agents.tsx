@@ -179,7 +179,7 @@ function EndpointCard(props: { endpoint: CallState; onReload: () => void }): JSX
         </button>
       </div>
       <details class="au-complete">
-        <summary>Technical details</summary>
+        <summary>Details</summary>
         <Facts
           rows={[
             ['Transport', 'Streamable HTTP over plain HTTP (IPv4 loopback only, no certificate)'],

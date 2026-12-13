@@ -7,7 +7,7 @@ Search uses one combined `airk_find_code` request. A chosen window scope can inc
 The Evidence desk uses the same typed task form in the browser and editor.
 Choose a folder for a file lookup, select an indexed passage or paste report
 text to check citations. Each request retains its full reply under
-**Technical details**. **Load more evidence** uses the original inputs and
+**Details**. **Load more evidence** uses the original inputs and
 the continuation issued for that scope. Search, Evidence and source original
 exports use the existing native retained-result projector.
 Complete source-open exports preserve the exact native request, hash,
