@@ -11,10 +11,6 @@ These items came out of the AIRK 1.9.0 publication on 13 December 2026. None has
 
 - **Fix the Windows uninstall "file in use" failure.** The signed uninstaller can fail with "file in use" because Inno Setup holds `unins000.dat` while `airksvc --finish-inno-removal` opens it to verify the wrapper pair (`crates/airk-service/src/setup_role/inno.rs`, `verify_wrapper_pair` and `hold_wrapper_file`). It is a known issue in 1.9.0.
 
-## Gemini CLI as a Workbench agent
-
-Owner decision, 13 December 2026: in 1.9.1 Gemini CLI is supported only as an MCP client connected through Manual setup ([agent-discovery-fix.md](1.9.1/agent-discovery-fix.md)). Making it a Workbench agent needs a launch adapter, a sign-in check, permission mapping, approval relay and qualification like the other five agents. Not started; waits for the owner.
-
 ## Owner decisions from the 1.9 documentation survey
 
 - Whether to close the Workbench v2 campaign and archive its folder under `docs/history`.
