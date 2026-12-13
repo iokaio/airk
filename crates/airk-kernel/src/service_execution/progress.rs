@@ -10,6 +10,7 @@ mod tests;
 
 pub(super) struct Tracker {
     snapshot: WorkProgress,
+    vector_file_counts: Option<(u64, u64)>,
     started: Instant,
     phase_started: Instant,
     advanced: Instant,
@@ -49,6 +50,7 @@ impl Tracker {
                 completed_semantic_units: None,
                 publication: None,
             },
+            vector_file_counts: None,
             started: now,
             phase_started: now,
             advanced: now,
@@ -170,6 +172,12 @@ impl Tracker {
         if event.phase.starts_with("base_") {
             self.snapshot.indexed_files = Some(event.committed_artifacts);
             self.snapshot.total_files = event.total_artifacts;
+        }
+        if event.phase == "enrichment_committed"
+            && let (Some(selected), Some(completed)) =
+                (event.selected_artifacts, event.completed_artifacts)
+        {
+            self.vector_file_counts = (completed <= selected).then_some((selected, completed));
         }
         if let Some(units) = event.completed_units {
             self.snapshot.completed_semantic_units = Some(units);

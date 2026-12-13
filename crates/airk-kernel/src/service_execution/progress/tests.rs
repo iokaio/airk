@@ -161,3 +161,37 @@ fn pause_excludes_idle_time_and_only_actual_boundaries_advance_counts() -> anyho
     );
     Ok(())
 }
+
+#[test]
+fn vector_commit_records_transient_file_counts() -> anyhow::Result<()> {
+    let start = Instant::now();
+    let mut tracker = tracker(start)?;
+    tracker.indexed(
+        &IndexProgress {
+            phase: "enrichment_committed",
+            selected_artifacts: Some(7),
+            completed_artifacts: Some(3),
+            ..Default::default()
+        },
+        start + Duration::from_secs(1),
+    );
+    assert_eq!(tracker.vector_file_counts, Some((7, 3)));
+    Ok(())
+}
+
+#[test]
+fn vector_commit_drops_incoherent_file_counts() -> anyhow::Result<()> {
+    let start = Instant::now();
+    let mut tracker = tracker(start)?;
+    tracker.indexed(
+        &IndexProgress {
+            phase: "enrichment_committed",
+            selected_artifacts: Some(3),
+            completed_artifacts: Some(7),
+            ..Default::default()
+        },
+        start + Duration::from_secs(1),
+    );
+    assert_eq!(tracker.vector_file_counts, None);
+    Ok(())
+}
