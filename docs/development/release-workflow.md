@@ -18,7 +18,7 @@ commit needs its own qualification and rehearsal. [Before a release PR](../../CO
    This is the signing rehearsal. It enters the existing restricted signing
    environments and produces a downloadable assembly. GitHub publication,
    Marketplace publication and site deployment require later steps.
-3. Inspect all four native results, the container smoke and the assembled
+3. Inspect all four native results and the assembled
    installer, portable, native and VSIX manifests. Keep the successful
    rehearsal run ID, assembly attempt, tag, channel and digests. The
    preflight refuses a stale SHA or a tag already in use for a new candidate.
@@ -49,9 +49,9 @@ Windows x64, Apple Silicon and Intel macOS. Each builds the split pair once,
 including the build's model self-test, runs the real-model indexing and
 retrieval canary, then packages and uploads the tested payload. Install
 lifecycle and abrupt-kill recovery run in local qualification only
-([Before a release PR](../../CONTRIBUTING.md#before-a-release-pr)). A separate Linux
-job builds and smokes the container, and the extension job builds the one
-universal VSIX. Signing starts after all six jobs succeed. [Workflow source](../../.github/workflows/github-release.yml)
+([Before a release PR](../../CONTRIBUTING.md#before-a-release-pr)). The extension
+job builds the one universal VSIX. Signing starts after all five jobs succeed.
+The release builds no container image (owner decision, 13 December 2026). [Workflow source](../../.github/workflows/github-release.yml)
 
 ## Standalone installers and artifact provenance (in progress)
 

@@ -71,7 +71,7 @@ class PlanTests(unittest.TestCase):
         self.assertIn('test "$GITHUB_REF_PROTECTED" = true', jobs)
         self.assertIn('test "$NOMINATED_SHA" = "$GITHUB_SHA"', jobs)
         self.assertEqual(set(re.findall(r"^  ([\w-]+):$", jobs, re.M)), {
-            "nominate", "native", "extension", "container", "preflight", "sign",
+            "nominate", "native", "extension", "preflight", "sign",
             "package-linux", "assemble", "publish_qualified", "downloads"})
         native = jobs.split("\n  native:\n")[1].split("\n  extension:\n")[0]
         self.assertEqual(re.findall(r"- os: ([\w.-]+)\n            target: ([\w-]+)", native), [
@@ -91,8 +91,9 @@ class PlanTests(unittest.TestCase):
         self.assertIn("!inputs.publish", native)
         self.assertNotIn("secrets.", native)
         self.assertEqual(workflow.count("build-service-runtime.py --profile release"), 1)
-        self.assertEqual(workflow.count("uses: docker/build-push-action"), 1)
-        self.assertIn("scripts/check-container.py --image airk:candidate", workflow)
+        # No container build in the release (owner decision, 13 December 2026).
+        self.assertNotIn("docker/build-push-action", workflow)
+        self.assertNotIn("check-container.py", workflow)
         signing = jobs.split("\n  sign:\n")[1].split("\n  package-linux:\n")[0]
         self.assertIn("environment: native-signing", signing)
         self.assertIn("environment: macos-signing", signing)

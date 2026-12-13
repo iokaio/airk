@@ -38,10 +38,9 @@ runs one canary: real transformer indexing and retrieval against that runtime.
 Install lifecycle and abrupt-kill recovery are not repeated on hosted runners;
 they run in local qualification before the release PR (owner decision,
 13 December 2026). All four rows can finish independently so one failure
-leaves the other platforms' evidence visible. The Linux container separately
-builds the Dockerfile's `smoke` target and exercises the resulting image with
-`scripts/check-container.py`. The container is built from source and has its
-own installation boundary.
+leaves the other platforms' evidence visible. The release builds no container
+image. The Dockerfile and `scripts/check-container.py` remain for self-hosters
+and are not run in CI (owner decision, 13 December 2026).
 
 ## Split products: admin bundle, service pair and universal VSIX (unreleased)
 
@@ -77,7 +76,7 @@ against its tested source. [Release workflow](../../.github/workflows/github-rel
 During rehearsal each native job uploads `airk-native-<target>-<commit>-<run>-<attempt>`
 after its canary. The extension uploads
 `airk-vsix-universal-<commit>-<run>-<attempt>`. Protected preflight checks the
-workflow, exact commit, all four successful target jobs, container and extension
+workflow, exact commit, all four successful target jobs, the extension
 jobs, and each artifact's GitHub ID and digest. Signing jobs restore the verified
 inputs from this record. The final assembly is
 `airk-release-<commit>-<run>-<attempt>`. Candidate artifacts have seven-day
