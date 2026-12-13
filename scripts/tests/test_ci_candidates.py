@@ -415,7 +415,7 @@ def split_ci_api(artifacts):
 
 
 class ReleaseCandidateTests(unittest.TestCase):
-    jobs = ("nominate", "container", "extension", "Candidate / x86_64-unknown-linux-gnu",
+    jobs = ("nominate", "extension", "Candidate / x86_64-unknown-linux-gnu",
             "Candidate / x86_64-pc-windows-msvc", "Candidate / aarch64-apple-darwin",
             "Candidate / x86_64-apple-darwin")
 

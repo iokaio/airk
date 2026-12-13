@@ -71,25 +71,29 @@ class PlanTests(unittest.TestCase):
         self.assertIn('test "$GITHUB_REF_PROTECTED" = true', jobs)
         self.assertIn('test "$NOMINATED_SHA" = "$GITHUB_SHA"', jobs)
         self.assertEqual(set(re.findall(r"^  ([\w-]+):$", jobs, re.M)), {
-            "nominate", "native", "extension", "container", "preflight", "sign",
+            "nominate", "native", "extension", "preflight", "sign",
             "package-linux", "assemble", "publish_qualified", "downloads"})
         native = jobs.split("\n  native:\n")[1].split("\n  extension:\n")[0]
         self.assertEqual(re.findall(r"- os: ([\w.-]+)\n            target: ([\w-]+)", native), [
             ("ubuntu-24.04", "x86_64-unknown-linux-gnu"), ("windows-2025", "x86_64-pc-windows-msvc"),
             ("macos-15", "aarch64-apple-darwin"), ("macos-15-intel", "x86_64-apple-darwin")])
-        commands = ("build-service-runtime.py --profile release", "check-service-install.py --runtime",
-                    "check-transformer-model.py --binary", "check-publication-faults.py --binary",
+        # The hosted release canary is the build (with its model self-test) and the
+        # real-model indexing and retrieval check. Install lifecycle and fault recovery
+        # run in local qualification only (owner decision, 13 December 2026).
+        commands = ("build-service-runtime.py --profile release", "check-transformer-model.py --binary",
                     "package-native.py --target", "name: airk-native-", "windows-staging-diagnostics.py")
         self.assertEqual([native.count(command) for command in commands], [1] * len(commands))
         positions = [native.index(command) for command in commands]
         self.assertEqual(positions, sorted(positions))
-        self.assertIn("--preserve-pair-metadata --attempts 1", native)
+        for local_only in ("check-service-install.py", "check-publication-faults.py"):
+            self.assertNotIn(local_only, native)
         self.assertIn("fail-fast: false", native)
         self.assertIn("!inputs.publish", native)
         self.assertNotIn("secrets.", native)
         self.assertEqual(workflow.count("build-service-runtime.py --profile release"), 1)
-        self.assertEqual(workflow.count("uses: docker/build-push-action"), 1)
-        self.assertIn("scripts/check-container.py --image airk:candidate", workflow)
+        # No container build in the release (owner decision, 13 December 2026).
+        self.assertNotIn("docker/build-push-action", workflow)
+        self.assertNotIn("check-container.py", workflow)
         signing = jobs.split("\n  sign:\n")[1].split("\n  package-linux:\n")[0]
         self.assertIn("environment: native-signing", signing)
         self.assertIn("environment: macos-signing", signing)

@@ -6,15 +6,20 @@ use super::{
     model::{Bundle, Resident, preferred_lanes},
     presentation,
 };
-use airk_core::workbench_scoring::{
-    GTE_COLD_MS, GTE_MODEL, GTE_REVISION, GteCatalog, GteRoute, raw_digest,
-};
+use airk_core::workbench_scoring::{GTE_MODEL, GTE_REVISION, GteCatalog, GteRoute, raw_digest};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
+/// How long the self-test may take to load the scorer and score its frozen
+/// pair, on every platform. The self-test checks that the scorer loads and
+/// scores correctly, not how fast, so a slow machine does not fail it
+/// (decision 108, 13 December 2026). The service's own `GTE_COLD_MS` budget for
+/// real loads is unchanged. This limit only ends a hung self-test before the
+/// 120-second process timeout its callers apply.
+const SELF_TEST_LIMIT: Duration = Duration::from_secs(110);
 const LOGIT_TOLERANCE: f64 = 0.02;
 const SCORE_TOLERANCE: f64 = 0.005;
 const IDS: [i64; 28] = [
@@ -72,7 +77,7 @@ pub(crate) fn run(timing: bool) -> Result<Value> {
     let inputs = groups()?;
     let fp32 = oracle()?;
     let start = Instant::now();
-    let deadline = start + Duration::from_millis(GTE_COLD_MS);
+    let deadline = start + SELF_TEST_LIMIT;
     let lanes = preferred_lanes(
         std::thread::available_parallelism().map_or(1, usize::from),
         airk_core::service_resources::ResourcePreset::Balanced,
@@ -267,7 +272,10 @@ mod tests {
     fn measure_peak(lanes: usize) -> anyhow::Result<()> {
         use super::*;
         let before = peak_rss_bytes().context("missing initial process memory")?;
-        let resident = open(lanes, Instant::now() + Duration::from_millis(GTE_COLD_MS))?;
+        let resident = open(
+            lanes,
+            Instant::now() + Duration::from_millis(airk_core::workbench_scoring::GTE_COLD_MS),
+        )?;
         let inputs = vec![" z".repeat(508); lanes];
         let run = || {
             let deadline = Instant::now() + Duration::from_secs(60);
@@ -308,7 +316,10 @@ mod tests {
             std::thread::available_parallelism().map_or(1, usize::from),
             airk_core::service_resources::ResourcePreset::Balanced,
         );
-        let resident = open(lanes, Instant::now() + Duration::from_millis(GTE_COLD_MS))?;
+        let resident = open(
+            lanes,
+            Instant::now() + Duration::from_millis(airk_core::workbench_scoring::GTE_COLD_MS),
+        )?;
         for (label, passages, expected_budget) in [
             (
                 "short",
@@ -387,5 +398,21 @@ mod tests {
         eprintln!("{}", report);
         assert_eq!(report["panel"]["rows"].as_array().unwrap().len(), 30);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod self_test_limit {
+    use super::SELF_TEST_LIMIT;
+    use airk_core::workbench_scoring::GTE_COLD_MS;
+    use std::time::Duration;
+
+    #[test]
+    fn the_self_test_limit_exceeds_the_product_budget_and_fits_the_process_timeout() {
+        // A slow machine gets well beyond the service's cold budget before the
+        // self-test gives up, and the self-test still ends before callers kill
+        // the process at 120 seconds.
+        assert!(SELF_TEST_LIMIT >= Duration::from_millis(GTE_COLD_MS) * 10);
+        assert!(SELF_TEST_LIMIT < Duration::from_secs(120));
     }
 }

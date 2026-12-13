@@ -52,7 +52,9 @@ folders separate from AIRK's data directories.
 ## One-container deployment
 
 **Build from source for advanced or self-hosted use.** AIRK 1.9 has no
-published container image. [Deployment roadmap](roadmap/deployment.md)
+published container image, and the container is not built or tested in CI. Run
+`python scripts/check-container.py --image <your image>` yourself after building.
+[Deployment roadmap](roadmap/deployment.md)
 
 From the 1.9 source checkout, use Docker Compose to build and start the
 service. The example uses `examples/workspaces/project-a`. Set

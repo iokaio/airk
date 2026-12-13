@@ -2,7 +2,7 @@
 
 The Workbench installer release notes cover multi-index record transfer and the one-way private archive upgrade. [Workbench installer release notes](workbench-v2-installer.md)
 
-**Current source version: 1.9.0.** See its release notes for publication status and the installed gate.
+**Current source version: 1.9.0,** published on 13 December 2026. See its release notes for the publication record and the installed gate.
 
 - [1.9.0 release notes](release-1.9.0.md): Workbench and its four role flows, per-turn AIRK tools, five agent CLIs, appearance switching, multi-index Records, offline CPU scoring with the embedded gte model and the registry upgrade to WAL. The notes preserve the earlier candidate record under Development history.
 - [1.8.219 Workbench source candidate](release-1.8.219.md) fixes implicit CLI scope and Windows reinstall after uninstall.

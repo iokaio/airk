@@ -1,15 +1,26 @@
 # AIRK 1.9.0
 
-**Status: Unpublished.** The 1.9.0 release source is prepared. The release workflow builds and publishes it after the coordinator accepts the installed 1.8.229 gate. [Release gate](../development/testing/integrated-suite.md#11-release-gate-for-190)
+**Status: Published on 13 December 2026.** [Publication record](#publication-2026-12-13) · [Release gate](../development/testing/integrated-suite.md#11-release-gate-for-190)
 
 | Item | Value |
 | --- | --- |
 | Version | 1.9.0 |
-| Published source commit | **Pending publication.** Fill from `release.json`. |
+| Published source commit | main `fbc68cdb38cbf6c0036a3b43690211f4460dffe3`, tag [`v1.9.0`](https://github.com/iokaio/airk/releases/tag/v1.9.0) |
 | Installed gate candidate | 1.8.229 on Windows x64 |
 | Installed 1.8.229 gate result | **Pending.** Coordinator records the verdict and receipt. |
 
 AIRK 1.9 introduces AIRK Workbench. Workbench is where you check an agent's work against indexed evidence, in the browser, in VS Code and in the terminal. AIRK still indexes and searches on your own machine. The bundled scorer now ranks results offline as well.
+
+## Publication (2026-12-13)
+
+| Step | Result |
+| --- | --- |
+| Source | Main `fbc68cdb38cbf6c0036a3b43690211f4460dffe3`, after [#85](https://github.com/iokaio/airk/pull/85) (1.9.0), [#86](https://github.com/iokaio/airk/pull/86) (listing), [#87](https://github.com/iokaio/airk/pull/87) (release canary, decision 106), [#88](https://github.com/iokaio/airk/pull/88) (no container build, decision 107), [#89](https://github.com/iokaio/airk/pull/89) (no speed limit in the scorer self-test, decision 108) and [#90](https://github.com/iokaio/airk/pull/90) (rooted Windows standalone signing paths) |
+| Signed rehearsal | Run `49071014250`, publication off, succeeded: all four native candidates on free standard runners, Windows signing (Azure Artifact Signing, runtime, uninstaller and installer), Apple silicon and Intel macOS signing and notarization, Linux packaging and assembly |
+| GitHub release | Run `49080250904` published [`v1.9.0`](https://github.com/iokaio/airk/releases/tag/v1.9.0) from that rehearsal at 2026-12-13T07:13:14Z with 33 assets and redeployed the downloads site |
+| Published-asset check | `scripts/verify-published-release.py --platform win32-x64 --authenticode --commit fbc68cdb3…` on the downloaded Windows assets: no failures, including the installer's Authenticode signature and the portable archive's match with the published candidate |
+| Marketplace | Run `49081054841` published the universal 1.9.0 VSIX. Its download check gave up before Marketplace listed the version, and its re-run could not fetch the first attempt's artifact. 1.9.0 was listed by 07:30Z. The Marketplace download, gzip-decoded, has SHA-256 `a101c23c6064105f2d44de39e386904a959cf411741b0945dc91efff2d25b616`, identical to `airk-1.9.0.vsix` in the release's `SHA256SUMS`. The listing shows "What's new in AIRK 1.9" and all five screenshots load |
+| Earlier attempts | Rehearsal `49055021394` failed on the Intel scorer self-test's 10-second limit (fixed by decision 108). Rehearsal `49062902005` failed Windows signing on unrooted paths (fixed by #90) and macOS notarization credentials until the owner accepted a pending Apple agreement |
 
 ## Screenshots
 

@@ -15036,3 +15036,32 @@ runner, signer, push or publication ran for this task. The owner handles
 PR #85 and dispatches the first protected-main rehearsal with publication
 off. Only that rehearsal can prove the actual hosted Windows observer,
 standard-runner capacity, Azure signing and Apple notarization.
+
+## 1.9.0 published (13 December 2026)
+
+**Outcome.** AIRK 1.9.0 is published from main
+`fbc68cdb38cbf6c0036a3b43690211f4460dffe3`: GitHub release `v1.9.0`
+(run `49080250904`, 33 assets, 07:13:14Z), the downloads site, and the
+universal VSIX on Marketplace (run `49081054841`). It used signed rehearsal
+`49071014250`. The publication record is in
+[release-1.9.0.md](../../releases/release-1.9.0.md#publication-2026-12-13).
+
+**Changes on the way.** Decision 107 removed the container build from the
+release (#88). Decision 108 replaced the scorer self-test's 10-second limit
+with a 110-second hang guard after the free Intel runner failed rehearsal
+`49055021394` on speed alone (#89). #90 gave the Windows standalone signing
+steps rooted paths. Rehearsal `49062902005` also failed macOS notarization at
+`notarytool store-credentials` until the owner accepted a pending Apple
+agreement; the stored secrets were unchanged.
+
+**Validation.** The published Windows assets passed
+`verify-published-release.py --authenticode` with no failures. The
+Marketplace VSIX, gzip-decoded, matches the release's signed
+`airk-1.9.0.vsix` (SHA-256 `a101c23c…b616`). The listing shows the 1.9
+section and all five screenshots load.
+
+**Follow-ups (deferred, not release blockers).** The Marketplace download
+check in `release-version.py verify-published` allows 180 seconds, shorter
+than Marketplace's listing delay; re-running that job alone cannot fetch the
+first attempt's artifact. Linux and macOS published assets were not
+downloaded and re-verified locally.
