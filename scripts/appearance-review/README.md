@@ -54,3 +54,23 @@ The run also checks `--for-folder` from the command to the form with folder
 names that contain a space, `#`, `&`, `%`, `+` and non-ASCII letters. Every
 capture is refused if it shows a local path. Keep the output outside the
 repository or in an ignored folder.
+
+## Finished screens
+
+`draw-finished.mjs` draws a screen as it will ship, for the owner's approval
+before it is built. `finished/` holds one module for each screen: its
+drawings, the differences from the After panel and the fictional data. The
+drawings use the product's stylesheet and class names. Today's pages come from
+the committed browser assets, opened with the same fictional data.
+
+Extract or check out `docs/roadmap/1.9.1/simplification-mockups`, make an
+empty output folder, then run from the repository root:
+
+```text
+node scripts/appearance-review/draw-finished.mjs projects|search <empty-folder> <simplification-mockups-folder>
+```
+
+The command writes a PNG of every drawing at 1440 by 900 or taller, dark and
+light, and one self-contained `index.html`. It refuses a page that shows a
+local path outside the fictional folders or that is wider than the window.
+Delete a screen's module once the built screen replaces its drawings.
