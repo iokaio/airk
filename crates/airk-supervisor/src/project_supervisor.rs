@@ -967,6 +967,105 @@ impl ChildWorker {
     }
 }
 
+#[derive(Clone, Copy)]
+struct LiveVectorSlot {
+    worker: WorkerIdentity,
+    grant: Incarnation,
+    job: airk_core::identity::Sha256Digest,
+    counts: Option<airk_core::service_progress::VectorFileCounts>,
+}
+
+#[derive(Default)]
+pub(crate) struct LiveVectorProgress {
+    slot: Mutex<Option<LiveVectorSlot>>,
+}
+
+impl LiveVectorProgress {
+    pub(crate) fn begin(&self, grant: &airk_core::service_resources::WorkAllowance) {
+        *self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(LiveVectorSlot {
+            worker: grant.identity,
+            grant: grant.id,
+            job: grant.job,
+            counts: None,
+        });
+    }
+
+    pub(crate) fn record(
+        &self,
+        grant: &airk_core::service_resources::WorkAllowance,
+        job: &airk_core::service::JobRecord,
+        counts: Option<airk_core::service_progress::VectorFileCounts>,
+    ) {
+        let mut current = self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(slot) = current.as_mut() else {
+            return;
+        };
+        if slot.grant != grant.id
+            || slot.job != grant.job
+            || slot.worker != grant.identity
+            || job.id != grant.job
+            || job.project != grant.identity.project
+            || job.kind != airk_core::service::JobKind::Vectors
+            || job.state != airk_core::service::JobState::Running
+            || job.fencing_generation != grant.identity.fencing_generation
+        {
+            return;
+        }
+        slot.counts =
+            counts.filter(|counts| counts.vector_completed_files <= counts.vector_selected_files);
+    }
+
+    pub(crate) fn finish(&self, grant: Incarnation) {
+        let mut current = self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if current.is_some_and(|slot| slot.grant == grant) {
+            *current = None;
+        }
+    }
+
+    pub(crate) fn clear(&self) {
+        self.slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+    }
+
+    pub(crate) fn counts(
+        &self,
+        worker: WorkerIdentity,
+        observation: Option<&airk_core::service_progress::ProgressObservation>,
+    ) -> Option<airk_core::service_progress::VectorFileCounts> {
+        let current = self.slot.try_lock().ok()?;
+        let slot = current.as_ref()?;
+        if slot.worker != worker {
+            return None;
+        }
+        if let Some(observation) = observation
+            && !(observation.worker == worker
+                && observation.current_fencing_generation == worker.fencing_generation
+                && observation.progress.grant == slot.grant
+                && observation.progress.job == slot.job
+                && observation.progress.validate().is_ok()
+                && observation.job.id == slot.job
+                && observation.job.project == worker.project
+                && observation.job.kind == airk_core::service::JobKind::Vectors
+                && observation.job.state == airk_core::service::JobState::Running
+                && observation.job.fencing_generation == worker.fencing_generation)
+        {
+            return None;
+        }
+        slot.counts
+    }
+}
+
 struct ResourceCache {
     snapshot: airk_core::service_resources::ResourceSnapshot,
     observed: Instant,
@@ -976,6 +1075,7 @@ struct ResourceCache {
     restarting: std::collections::BTreeSet<ProjectBinding>,
     blocked: std::collections::BTreeSet<ProjectBinding>,
     waiting: BTreeMap<ProjectBinding, WaitSample>,
+    live_vector_progress: BTreeMap<ProjectBinding, Arc<LiveVectorProgress>>,
 }
 
 #[derive(Clone)]
@@ -1980,6 +2080,7 @@ impl Supervisor {
             restarting: Default::default(),
             blocked: Default::default(),
             waiting: BTreeMap::new(),
+            live_vector_progress: BTreeMap::new(),
         }));
         let resource_cache = resources.clone();
         #[cfg(feature = "local-inference")]
@@ -1989,6 +2090,8 @@ impl Supervisor {
             .name("airk-project-supervisor".into())
             .spawn(move || {
                 let mut workers = BTreeMap::<ProjectBinding, ChildWorker>::new();
+                let mut live_vector_progress =
+                    BTreeMap::<ProjectBinding, Arc<LiveVectorProgress>>::new();
                 let mut catalog_gate: Option<airk_catalog_control::catalog_admission::NativeCatalogAdmission> = None;
                 let mut pool: Option<Pool> = None;
                 let mut pool_recovery = PoolRecovery::new_owned(Instant::now(),ownership.clone(),instance);
@@ -2056,10 +2159,16 @@ impl Supervisor {
                     // poll below quarantines it. Nothing here waits for it.
                     let stuck: Vec<_> = workers.iter().filter(|(_, worker)| worker.quarantine_reason().is_some()).map(|(project, _)| *project).collect();
                     for project in stuck {
+                        if let Some(progress) = live_vector_progress.remove(&project) {
+                            progress.clear();
+                        }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
                     let exiting: Vec<_> = workers.iter().filter(|(_, worker)| worker.exiting).map(|(project, _)| *project).collect();
                     for project in exiting {
+                        if let Some(progress) = live_vector_progress.remove(&project) {
+                            progress.clear();
+                        }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
                     let stop_events = poll_stopping_owners(&mut resource_drains, Instant::now());
@@ -2157,6 +2266,9 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         .map(|(project, _)| *project)
                         .collect::<Vec<_>>();
                     for project in unregistered {
+                        if let Some(progress) = live_vector_progress.remove(&project) {
+                            progress.clear();
+                        }
                         if begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains).is_ok() {
                             log.record(
                                 airk_core::service_logs::LogKind::WorkerStopped,
@@ -2172,9 +2284,13 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                     for (project, expected) in &mut restarting {
                         if let Some(worker) = workers.get(project)
                             && worker.identity == *expected
-                            && begin_worker_exit(&mut workers, *project, &mut pool, &mut resource_drains).is_err()
                         {
-                            continue;
+                            if let Some(progress) = live_vector_progress.remove(project) {
+                                progress.clear();
+                            }
+                            if begin_worker_exit(&mut workers, *project, &mut pool, &mut resource_drains).is_err() {
+                                continue;
+                            }
                         }
                         *expected = None;
                     }
@@ -2277,6 +2393,25 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         cache.configuration_error = configuration_error;
                         cache.idle_safe = idle_safe;
                         cache.waiting = sampled_waits;
+                        live_vector_progress.retain(|project, progress| {
+                            if workers
+                                .get(project)
+                                .is_some_and(|worker| {
+                                    worker.child.in_process()
+                                        && !worker.exiting
+                                        && worker.read_settlement.is_none()
+                                })
+                            {
+                                true
+                            } else {
+                                progress.clear();
+                                false
+                            }
+                        });
+                        cache.live_vector_progress = live_vector_progress
+                            .iter()
+                            .map(|(project, progress)| (*project, progress.clone()))
+                            .collect();
                     }
                     #[cfg(not(feature = "local-inference"))]
                     {                    match pool.as_mut().map(Pool::exit_status) {
@@ -2444,6 +2579,9 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         } else {
                             worker_failed(&root, &mut backoff, project, Instant::now(), &log);
                         }
+                        if let Some(progress) = live_vector_progress.remove(&project) {
+                            progress.clear();
+                        }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
                     let mut failed_renewals = Vec::new();
@@ -2461,6 +2599,9 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                     for project in settled_reads {
                         // The exact native census sealed this worker only after
                         // its accepted work and read charges reached zero.
+                        if let Some(progress) = live_vector_progress.remove(&project) {
+                            progress.clear();
+                        }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
                     let mut clean_renewals = std::collections::BTreeSet::new();
@@ -3146,11 +3287,20 @@ WorkerAdmission {
                                             .ok()
                                             .and_then(|time| u64::try_from(time.as_millis()).ok())
                                     {
-                                        let _ = registry.observe_progress(
-                                            grant.identity,
-                                            progress,
-                                            now_ms,
-                                        );
+                                        if registry
+                                            .observe_progress(grant.identity, progress, now_ms)
+                                            .is_ok()
+                                            && let Ok(job) = registry.job(grant.job)
+                                        {
+                                            if let Some(progress) = live_vector_progress.get(project)
+                                            {
+                                                progress.record(
+                                                    grant,
+                                                    &job,
+                                                    observation.vector_counts,
+                                                );
+                                            }
+                                        }
                                     }
                                 }
                                 if let Some(finished) = observation.finished
@@ -3182,6 +3332,9 @@ WorkerAdmission {
                                         }
                                     }
                                     let configuration_finished = resources.running(*project).is_some_and(|grant| registry.as_ref().is_some_and(|registry| registry.configuration_work(grant.job).ok().flatten().is_some()));
+                                    if let Some(progress) = live_vector_progress.get(project) {
+                                        progress.finish(finished);
+                                    }
                                     let _ = resources.finished(identity, finished);
                                     if configuration_finished && let (Some(gate),Some(registry)) = (catalog_gate.as_ref(),registry.as_ref()) {
                                         let _ = airk_catalog_control::catalog_coordinator::refresh_catalog_clock(gate,registry);
@@ -3204,12 +3357,19 @@ WorkerAdmission {
                         };
                         let project = grant.identity.project;
                         if let Some(worker) = workers.get_mut(&project) {
+                            let in_process = worker.child.in_process();
+                            let admitted = if in_process { Some(grant.clone()) } else { None };
                             if let Err(error) = worker.run_job(grant) {
                                 trace_worker_control_failure(project, "run job", &error);
                                 if clean_disconnected_exit(&mut worker.child, &error) {
                                     clean_exits.insert(project);
                                 }
                                 failed.push(project);
+                            } else if let Some(grant) = admitted {
+                                live_vector_progress
+                                    .entry(project)
+                                    .or_insert_with(|| Arc::new(LiveVectorProgress::default()))
+                                    .begin(&grant);
                             }
                         } else {
                             failed.push(project);
@@ -3231,6 +3391,9 @@ WorkerAdmission {
                             Some(project),
                             None,
                         );
+                        if let Some(progress) = live_vector_progress.remove(&project) {
+                            progress.clear();
+                        }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
                 }
@@ -3242,6 +3405,9 @@ WorkerAdmission {
                 // releases them, as an explicit service restart requires.
                 loop {
                     for project in workers.keys().copied().collect::<Vec<_>>() {
+                        if let Some(progress) = live_vector_progress.remove(&project) {
+                            progress.clear();
+                        }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
                     let stop_events = poll_stopping_owners(&mut resource_drains, Instant::now());
@@ -3516,6 +3682,18 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
             },
         }
     }
+    pub fn live_vector_counts(
+        &self,
+        project: ProjectBinding,
+        worker: WorkerIdentity,
+        observation: Option<&airk_core::service_progress::ProgressObservation>,
+    ) -> Option<airk_core::service_progress::VectorFileCounts> {
+        let cache = self.resources.try_lock().ok()?;
+        cache
+            .live_vector_progress
+            .get(&project)?
+            .counts(worker, observation)
+    }
     pub async fn restart_project(
         &self,
         project: ProjectBinding,
@@ -3587,6 +3765,80 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_vector_counts_follow_only_the_current_grant() {
+        use airk_core::{
+            identity::Sha256Digest,
+            service::{JobKind, JobRecord, JobState},
+            service_progress::VectorFileCounts,
+            service_resources::WorkAllowance,
+        };
+
+        let worker = owner_identity(86);
+        let job_id = Sha256Digest::from_bytes([49; 32]);
+        let first = WorkAllowance {
+            id: Incarnation::from_bytes([57; 16]),
+            identity: worker,
+            job: job_id,
+            extraction_threads: 1,
+            inference_threads: 1,
+            working_memory_bytes: 256 << 20,
+            background_io_bytes_per_second: 8 << 20,
+            ttl_ms: 120_000,
+        };
+        let job = JobRecord {
+            id: job_id,
+            project: worker.project,
+            kind: JobKind::Vectors,
+            state: JobState::Running,
+            fencing_generation: worker.fencing_generation,
+            attempts: 1,
+            outcome: None,
+        };
+        let cache = LiveVectorProgress::default();
+        assert_eq!(cache.counts(worker, None), None);
+        cache.begin(&first);
+        assert_eq!(cache.counts(worker, None), None);
+
+        let counts = VectorFileCounts {
+            vector_selected_files: 7,
+            vector_completed_files: 3,
+        };
+        cache.record(&first, &job, Some(counts));
+        assert_eq!(cache.counts(worker, None), Some(counts));
+        let mut other_worker = worker;
+        other_worker.fencing_generation += 1;
+        assert_eq!(cache.counts(other_worker, None), None);
+
+        cache.finish(first.id);
+        cache.record(&first, &job, Some(counts));
+        assert_eq!(cache.counts(worker, None), None);
+        let mut second = first.clone();
+        second.id = Incarnation::from_bytes([58; 16]);
+        cache.begin(&second);
+        cache.record(&first, &job, Some(counts));
+        assert_eq!(cache.counts(worker, None), None);
+
+        let zero = VectorFileCounts {
+            vector_selected_files: 0,
+            vector_completed_files: 0,
+        };
+        cache.record(&second, &job, Some(zero));
+        assert_eq!(cache.counts(worker, None), Some(zero));
+        let incoherent = VectorFileCounts {
+            vector_selected_files: 3,
+            vector_completed_files: 7,
+        };
+        cache.record(&first, &job, Some(incoherent));
+        assert_eq!(cache.counts(worker, None), Some(zero));
+        cache.record(&second, &job, Some(incoherent));
+        assert_eq!(cache.counts(worker, None), None);
+        cache.record(&second, &job, Some(zero));
+        cache.record(&second, &job, None);
+        assert_eq!(cache.counts(worker, None), None);
+        assert_eq!(LiveVectorProgress::default().counts(worker, None), None);
+    }
 
     #[test]
     fn failed_accounting_does_not_charge_or_cross_project_circuits() -> Result<()> {

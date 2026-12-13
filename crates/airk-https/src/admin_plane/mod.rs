@@ -1136,6 +1136,15 @@ impl AdminPlane {
                 _ => return Err(AdminCode::AdminMalformedRequest),
             }
         }
+        let method = match (operation, method) {
+            ("indexes.progress", ControlMethod::Progress { project, .. }) => {
+                ControlMethod::Progress {
+                    project,
+                    include_vector_counts: true,
+                }
+            }
+            (_, method) => method,
+        };
         let response = match (&self.usage_document, &self.read_parent) {
             (Some(dispatch), Some(parent)) if matches!(method, ControlMethod::UsageDocument { .. }) => {
                 let context = parent.clone().for_call(operation);

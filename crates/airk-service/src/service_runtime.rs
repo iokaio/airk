@@ -135,6 +135,17 @@ fn unix_ms() -> u64 {
         .unwrap_or_default()
 }
 
+fn overlay_live_vector_counts(
+    mut response: ControlResponse,
+    include_vector_counts: bool,
+    counts: Option<airk_core::service_progress::VectorFileCounts>,
+) -> ControlResponse {
+    if let ControlResponse::Progress { vector_counts, .. } = &mut response {
+        *vector_counts = counts.filter(|_| include_vector_counts);
+    }
+    response
+}
+
 /// The agent lease plane with the system clock, OS-random nonces and, with
 /// a catalog gate, live registration of each lease's nonce (nested inside
 /// the plane's lock, as for windows). Without a gate every lease refuses.
@@ -1415,6 +1426,33 @@ fn canonical_control(
             | ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
                 code: "settings_owner_required".into(),
             },
+            ControlMethod::Progress {
+                project,
+                include_vector_counts,
+            } => {
+                let response = state
+                    .management
+                    .request_guarded(
+                        ControlMethod::Progress {
+                            project,
+                            include_vector_counts,
+                        },
+                        effect_check,
+                    )
+                    .await;
+                let counts = match &response {
+                    ControlResponse::Progress {
+                        observation: Some(observation),
+                        ..
+                    } if include_vector_counts => state.supervisor.live_vector_counts(
+                        project,
+                        observation.worker,
+                        Some(observation),
+                    ),
+                    _ => None,
+                };
+                overlay_live_vector_counts(response, include_vector_counts, counts)
+            }
             method => state.management.request_guarded(method, effect_check).await,
         };
         if shutdown {
@@ -2047,6 +2085,44 @@ mod registry_retry_tests;
 mod response_delivery_tests;
 #[cfg(test)]
 mod single_instance_tests;
+
+#[cfg(test)]
+mod vector_progress_overlay_tests {
+    use super::*;
+
+    #[test]
+    fn native_opt_in_overlays_live_vector_counts_without_changing_legacy_bytes()
+    -> anyhow::Result<()> {
+        let legacy = r#"{"status":"progress","project":"1111111111111111111111111111111111111111111111111111111111111111","observation":null,"pending_job":null,"queued_jobs":[],"queue_truncated":null,"project_paused":null,"pending_paused":null,"observed_unix_ms":null}"#;
+        let counts = airk_core::service_progress::VectorFileCounts {
+            vector_selected_files: 7,
+            vector_completed_files: 3,
+        };
+        let reply: ControlResponse = serde_json::from_str(legacy)?;
+        let unchanged = overlay_live_vector_counts(reply, false, Some(counts));
+        assert_eq!(serde_json::to_string(&unchanged)?, legacy);
+
+        let reply: ControlResponse = serde_json::from_str(legacy)?;
+        let opted_in = overlay_live_vector_counts(reply, true, Some(counts));
+        let expected = serde_json::json!({
+            "status": "progress",
+            "project": "1111111111111111111111111111111111111111111111111111111111111111",
+            "observation": null,
+            "pending_job": null,
+            "queued_jobs": [],
+            "queue_truncated": null,
+            "project_paused": null,
+            "pending_paused": null,
+            "observed_unix_ms": null,
+            "vector_counts": {
+                "vector_selected_files": 7,
+                "vector_completed_files": 3
+            }
+        });
+        assert_eq!(serde_json::to_value(opted_in)?, expected);
+        Ok(())
+    }
+}
 
 #[cfg(test)]
 mod connection_failure_tests {
