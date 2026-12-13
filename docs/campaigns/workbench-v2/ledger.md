@@ -15169,3 +15169,13 @@ Screens still need the owner's approval before visible changes are built.
 **WP-05 scope gallery** (22 items) is with the owner. No visible change is built until the owner answers.
 
 **WP-08** goes to lane B. `OWNER-01` comes first, as its own commit, so it can land before the rest of the package. The pair sends the catalog shape to the coordinator before writing contract code.
+
+## 13 December 2026 — Work reorganized by finished screen (decision 113)
+
+**Owner feedback.** "The proposed look nearly identical with no changes." and "Some of the after look good." The WP-05 gallery showed only that package's naming and next-step changes, so the owner could not see or approve a finished screen. The gallery is withdrawn. No visible change from it was built.
+
+**What the check found.** The simplification proposal makes 126 recommendations that change something. The plan carried 90. Of the other 36, ten appear in the After designs.
+
+**Owner decision.** "yes, go ahead with all four": the After designs are the target; work is organized by screen, with browser projects and browser Search first; the ten missing changes are added; new drawings replace the gallery. [Decision 113](decisions.md) and the [Screens section](../../roadmap/1.9.1/impl-plan.md#screens) record it.
+
+**Next.** Lane A draws SCR-01 and SCR-02 as finished screens for the owner. Lane B continues `OWNER-01` and the native agent catalog. Lane C continues C-110.

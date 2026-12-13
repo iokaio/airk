@@ -2,7 +2,7 @@
 
 AIRK 1.9 will not be announced until 1.9.1 lets a new user get from a clean installation to a reviewed agent turn without help: install, add and index a folder, search it, inspect a passage, add it to context, choose an agent, preview and send. Every step must either work or say, next to the control, why not and how to fix it. This plan turns the [1.9.1 fix inventory](README.md) into work packages that the Claude Opus 5.5 coordinator can dispatch to Orca workers, and orders them so that shared foundations land before the screens that use them.
 
-**Scope.** The work is remediation items 1 to 21 and 8a in the [fix order](README.md#fix-order). The owner's nine choices of 13 December 2026 and decision D-03 settle the conflicts with the [simplification proposal](simplification.md#owner-choices-on-the-conflicts-13-december-2026). Each package also carries the simplification recommendations that the [Effect on the 1.9.1 plan](simplification.md#effect-on-the-191-plan) table marks as replacing or changing it, and those it marks as supporting where the package already changes that control. Other simplification work enters only by owner direction and gates only the work it changes. [Decisions 109 to 111](../../campaigns/workbench-v2/decisions.md) fix the contract changes: one route per Workbench rail entry, live vector-build file counts beside `WorkProgress`, and Gemini CLI in Workbench permission settings.
+**Scope.** The work is remediation items 1 to 21 and 8a in the [fix order](README.md#fix-order). The owner's nine choices of 13 December 2026 and decision D-03 settle the conflicts with the [simplification proposal](simplification.md#owner-choices-on-the-conflicts-13-december-2026). Each package also carries the simplification recommendations that the [Effect on the 1.9.1 plan](simplification.md#effect-on-the-191-plan) table marks as replacing or changing it, and those it marks as supporting where the package already changes that control. On 13 December 2026 the owner also made the ten After designs the target for 1.9.1 and added the ten changes they show that no package carried ([decision 113](../../campaigns/workbench-v2/decisions.md)); see [Screens](#screens). Other simplification work enters only by owner direction and gates only the work it changes. [Decisions 109 to 111](../../campaigns/workbench-v2/decisions.md) fix the contract changes: one route per Workbench rail entry, live vector-build file counts beside `WorkProgress`, and Gemini CLI in Workbench permission settings.
 
 **Authority.** The owner authorized implementation on 13 December 2026: the pairs may start, agents may make local signed-off commits on package branches, and `fix/1.9.1-fixes` may be pushed to `origin` as a backup. No pull request, merge to `main` or publication is authorized. The inventory states that the owner approves each fix before work starts, so each package begins only after the coordinator records that approval and any owner decision the package still depends on. [AGENTS.md](../../../AGENTS.md) and [CONTRIBUTING.md](../../../CONTRIBUTING.md) govern execution identity, validation and release.
 
@@ -18,11 +18,11 @@ AIRK 1.9 will not be announced until 1.9.1 lets a new user get from a clean inst
 - the candidate passes [Before a release PR](../../../CONTRIBUTING.md#before-a-release-pr) on Windows, in WSL and on Mac Neo, including the guarded installed suite and the owner's manual checklist;
 - hosted CI has run once as confirmation, and the owner has authorized each release step.
 
-**Critical path.** Land readiness and action feedback after the shared catalogs, then finish the Search → Inspect → Add to context journey and link it to the reviewed turn. In parallel, the Gemini probe, permission proof and discovery catalog must lead to a qualified adapter. The route contract and navigation catalog must land before the browser route and first-run entry points. All paths converge at one signed candidate, the clean-machine walks, local qualification, hosted confirmation and the authorized release. The work uses 25 packages, three implementation lanes and four waves, with the journey and all three platforms checked after each implementation wave. The owner added the third pair (lane C) on 13 December 2026.
+**Critical path.** Land readiness and action feedback after the shared catalogs, then finish the Search → Inspect → Add to context journey and link it to the reviewed turn. In parallel, the Gemini probe, permission proof and discovery catalog must lead to a qualified adapter. The route contract and navigation catalog must land before the browser route and first-run entry points. All paths converge at one signed candidate, the clean-machine walks, local qualification, hosted confirmation and the authorized release. The 25 packages hold the requirements. They are built and approved as ten finished screens and the native work under them, in three implementation lanes and four waves, with the journey and all three platforms checked after each implementation wave. The owner added the third pair (lane C) on 13 December 2026.
 
 ## Work package sources
 
-Each row is one dispatchable package. Pair A is Claude Opus 5.5 with Antigravity; pairs B and C are each Codex GPT 6.2 Sol with Copilot on MAI Code 2, in separate seats. Sizes are S (one focused change), M (several files on one or two hosts) and L (cross-host, or native plus UI). Each package's dispatch block under [Package details](#package-details) gives the rest.
+Each row is one set of requirements: its remedy, findings, acceptance and owned files. [Screens](#screens) decides what is dispatched together, in which lane and in what order. Where a row or a package block below names a different pair or dependency, the Screens section governs. Pair A is Claude Opus 5.5 with Antigravity; pairs B and C are each Codex GPT 6.2 Sol with Copilot on MAI Code 2, in separate seats. Sizes are S (one focused change), M (several files on one or two hosts) and L (cross-host, or native plus UI). Each package's dispatch block under [Package details](#package-details) gives the rest.
 
 | Package | Goal | Governing source | Pair | Category | Size | Depends on |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -328,33 +328,73 @@ Each block lists the simplification recommendations the package carries from the
 - **Acceptance.** `python scripts/dev/contract_types.py i2 --check` and `i3 --check` report no drift; a settings file written by 1.9.0 loads unchanged; a mode outside the probe's admitted set is refused in an independent permission-policy fixture. WP-08a proves the refusal through the real adapter.
 - **Commands.** K-RUST (`airk-core`), K-GEN, K-DOCS.
 
+## Screens
+
+**Decision 113 (owner, 13 December 2026).** The first scope gallery showed one package's small changes to each screen, and the result looked almost the same as 1.9.0. The owner approves and the pairs build **finished screens** instead. The target for each is the After panel of its [mockup](simplification-mockups/README.md), as corrected by the [owner's nine choices](simplification.md#owner-choices-on-the-conflicts-13-december-2026) and D-03. Where no mockup exists, the target is the finished drawing the owner approves.
+
+A screen delivery meets every acceptance item and closes every finding its package parts bring to that screen. A package is complete when its last screen lands.
+
+| Screen | Target | Requirements it finishes | Changes added by decision 113 | Lane | Starts after |
+| --- | --- | --- | --- | --- | --- |
+| SCR-01 Browser projects and indexes | 08 | WP-05 for browser Management, `terms.ts` and `--for-folder`; WP-06 except its VS Code part; WP-21 `destinations.ts` and the browser Management sidebar; from WP-17, the index list, index page, Add a folder and Folder defaults | S-004, S-030 | A | nothing |
+| SCR-02 Browser Search with the conversation | 01, 05 | Shared modules and browser parts of WP-01 (readiness), WP-02 (action feedback), WP-07, WP-10, WP-11, WP-13 and WP-14; WP-05 project selector; WP-09 removal of role guides and launchers from Search; WP-16 routes and kept state; WP-21 Workbench rail | S-074, S-106 | A | SCR-01 |
+| SCR-03 VS Code Search and agent turn | 02, 10 | VS Code Workbench parts of WP-01, WP-02, WP-05, WP-07, WP-09, WP-10, WP-11, WP-13, WP-14 and WP-21 | S-106, S-108 | A | SCR-02 |
+| SCR-04 Evidence and Context, both hosts | 09 | WP-12; WP-15 except its terminal part | S-105 | A | SCR-03 |
+| SCR-05 Records and Activity, both hosts | 03 | The rest of WP-09, including the review forms and Help articles; WP-16 record lookup and export labels; WP-21 Help article wording | S-097, S-145 | C | SCR-03, SCR-08 |
+| SCR-06 Agents, both hosts, and VS Code Management | 04 | WP-08 consumers and visible parts; WP-20; WP-05, WP-06 and WP-21 for VS Code Management | S-123 | B | SCR-01, native agent catalog; its Overview checklist waits for the SCR-02 readiness module |
+| SCR-07 VS Code status bar and setup | 06 | WP-04; WP-01 for VS Code Management, the side bar and the installer bootstrap | S-106 as built by SCR-03 | B | SCR-06, SCR-02 readiness module |
+| SCR-08 Browser Overview and other Management pages | 07 | The rest of WP-17; WP-01 browser Overview; WP-02 Management banners, exports and the 401 page; WP-18 display in every host | S-008; S-004 as built by SCR-01 | C | SCR-02, C-110 |
+| SCR-09 Terminal | drawing | WP-19; the terminal parts of WP-05, WP-07, WP-15 and WP-18 (`airk index status`) | none | C | C-110 |
+| SCR-10 Installers | drawing | WP-03 | none | C | SCR-09, WP-08 hook command |
+
+Native work with no screen of its own: C-109 and C-111 (landed), C-110, the WP-08 discovery, catalog contract and hook command, the WP-18 kernel progress events, and WP-08a (Gemini CLI).
+
+**Rules.**
+- A shared module lands with the first screen that uses it, and keeps the other hosts working until their own screen lands.
+- The pair of SCR-01 drops wording or layout steps that the finished screen makes unnecessary. It records each one in its report with the finding it closes.
+- Each screen is one package branch, `fix/1.9.1-scr-<nn>`. SCR-01 continues on `fix/1.9.1-wp-05`, which already holds the project wording module and `--for-folder`.
+- A screen handoff names every package acceptance item it meets and every one it leaves to a later screen, by screen number. An item left to nobody blocks the handoff.
+- SCR-02, SCR-03, SCR-06 and SCR-08 use `peer-implementation`. The others use a producer with `peer-review`. Lane A's SCR-02 and SCR-03 also get a Codex GPT 6.2 Sol review.
+
+**Changes not in 1.9.1 unless the owner adds them.** These 26 simplification recommendations are in neither a package nor an After design. The coordinator lists the ones that touch a screen when that screen's drawing goes to the owner.
+
+| Screen | Recommendations |
+| --- | --- |
+| SCR-01 | S-010 one link per index row; S-013 extra folder fields behind Advanced; S-024 raw settings in Details; S-028 retirement under Advanced; S-056 Review removal only when a default is selected |
+| SCR-02 and SCR-03 | S-107 one activity timeline |
+| SCR-04 | S-085 Compare sources as an action in Context |
+| SCR-05 | S-093 impact tasks in a Review changes view; S-126 saved activity and guides leave Record settings |
+| SCR-06 | S-053 policy details behind Advanced; S-137 impact and export pickers on the selected item; S-138 one navigation in result panels |
+| SCR-08 | S-040 index settings leave Usage; S-042 one Export; S-044 Resources collapsed; S-045 one recovery route |
+| SCR-09 | S-159, S-163, S-167, S-170, S-171, S-172, S-174, S-175, S-176, S-179: shorter lists and commands offered where they apply |
+
 ## Waves
 
-Run one Opus–Antigravity lane (A) and two Sol–Copilot lanes (B and C). The coordinator can release independent work as soon as its prerequisites land. Each lane runs its row left to right. The dependency column is the graph for dispatch. A dependency means the named result is integrated, or the specific substep is integrated where the column names one. Wait only on prerequisites that apply to the next edit.
+Run one Opus–Antigravity lane (A) and two Sol–Copilot lanes (B and C). Each lane runs its row left to right. A dependency means the named result is integrated, or the specific part where the [Screens](#screens) table names one. Wait only on prerequisites that apply to the next edit, and release independent work as soon as its prerequisites land.
 
 Before any lane edits product files, freeze the governing SHA and review the owner approvals applicable to each package. Verify the configured model and subscription checks for every seat, the local execution identities, spare disk and validated target paths. Start the Gemini probe and reproduce the laptop cases in parallel with approval preparation. A missing laptop reproduction leaves its diagnosis open and the associated contract or transport change unproven. Independent work can proceed. Record the branch scope, decisions and receipts in the [Workbench ledger](../../campaigns/workbench-v2/ledger.md). [Assignment and seat policy](../../campaigns/agent-current-work.md) · [Subscription dispatch checks](../../history/campaigns/bearing/subscription-dispatch.md)
 
-### Wave 1 · Shared foundations
+### Wave 1 · The browser journey and native contracts
 
-| Pair A in order | Pair B in order | Pair C in order | Checkpoint |
+| Lane A in order | Lane B in order | Lane C in order | Checkpoint |
 | --- | --- | --- | --- |
-| WP-05 → WP-21 → WP-02 | C-109 → C-111 → WP-08 | C-110 | Review Rust contract owners, semantic fixtures and generated outputs before a consumer starts. Keep the vector and permission work behind their own compatibility and probe checks. |
+| SCR-01 → SCR-02 | C-109 → C-111 (both landed) → WP-08 native work, with `OWNER-01` first | C-110 → WP-18 kernel events | In the browser, a new user adds a folder, searches, opens a passage, adds it to context and reaches a reviewed turn. |
 
-The vocabulary and catalog can advance while native contracts are reviewed. Serialize schema and generated declaration edits across all lanes. The navigation catalog can move existing labels and targets before route admission lands. Bind new Workbench targets after the native roster is integrated.
+Serialize schema and generated declaration edits across all lanes. Review Rust contract owners, semantic fixtures and generated outputs before a consumer starts.
 
-### Wave 2 · First run, Search and native hosts
+### Wave 2 · VS Code, agents, terminal and installers
 
-| Pair A in order | Pair B in order | Pair C in order | Checkpoint |
+| Lane A in order | Lane B in order | Lane C in order | Checkpoint |
 | --- | --- | --- | --- |
-| WP-01 → WP-14 → WP-10 → WP-11 → WP-12 → WP-13 | WP-08a → WP-06 → WP-16 | WP-18 → WP-19 → WP-03 | The setup and Search journey now uses shared readiness, one inspector and visible attachment results. The native and browser hosts expose the tested agent, route, installer and progress behavior. |
+| SCR-03 | SCR-06 → SCR-07 | SCR-09 → SCR-10 | The same journey works in VS Code and the terminal, starting from an installer. |
 
-The setup packet uses an add-folder callback. The Search packet wires the root-preserving editor action into that callback when it lands. Run the quickest integrated journey on a matched debug pair before freezing an installable candidate.
+### Wave 3 · Evidence, records, Management and Gemini
 
-### Wave 3 · Reviewed turn, reviews and Management
-
-| Pair A in order | Pair B in order | Pair C in order | Checkpoint |
+| Lane A in order | Lane B in order | Lane C in order | Checkpoint |
 | --- | --- | --- | --- |
-| WP-07 → WP-09 → WP-15 | WP-04 → WP-17 | WP-20 | Approve and check the user journey across the final browser, editor and terminal surfaces. The coordinator resolves the sample-content decision before issuing its dependent edit. |
+| SCR-04 | WP-08a | SCR-08 → SCR-05 | Every changed screen matches its approved drawing. The coordinator resolves the sample-content decision before SCR-05 edits that depend on it. |
+
+A lane may start its next screen early when the prerequisites have landed and no other lane holds the files.
 
 ### Wave 4 · Candidate and release
 
@@ -382,7 +422,7 @@ A lane keeps a handoff slot until the coordinator integrates the package, return
 
 **Landing.** Packages land one at a time:
 
-1. The independent reviewer clears the package, and the owner has approved its changed screens.
+1. The independent reviewer clears the work, and the owner has approved its changed screens.
 2. The coordinator reviews the combined diff and returns gaps to the pair.
 3. The coordinator has the package branch rebased on the current `fix/1.9.1-fixes`, and the affected tests rerun on the result. A changed conflict resolution goes back to the reviewer.
 4. The coordinator fast-forwards `fix/1.9.1-fixes` to it, updates the findings tracker and ledger, and pushes the branch to `origin`.
@@ -425,17 +465,17 @@ Work already started in the next wave may continue. A failure blocks landing unt
 
 The owner approves every changed screen personally, from numbered galleries of full pages, in dark and in light, and approves a screen again whenever it changes after approval. These rules come from the [1.9 UI fix inventory](../../campaigns/workbench-v2/ui-fix-inventory.md#how-a-fix-counts-as-done), and the remediation inventory requires owner approval of each fix before work starts. The 1.9 galleries checked layout and wording only, so each 1.9.1 gallery also answers the product-fit questions from the 1.9 postmortem: what each changed control does, what it shows when its prerequisite is missing, and whether any content comes from a design sample.
 
-**Stages.** A package with a user-visible change passes three approvals. To limit interruptions, the coordinator batches them: scope galleries are put to the owner by wave, and change galleries in groups of two or three packages that finish close together. A package does not wait for a group if it blocks the critical path.
+**Stages.** A screen passes three approvals. To limit interruptions, the coordinator batches them: drawings are put to the owner one or two screens at a time, and change galleries in groups that finish close together. A package does not wait for a group if it blocks the critical path.
 
-1. **Scope, before implementation.** It blocks the visible change only. Shared modules, native work and tests that change no screen may start earlier. The implementing pair captures the affected screens from the latest reviewed `fix/1.9.1-fixes` source. The coordinator numbers them and puts each beside the applicable mockup's After panel from the [simplification mockups](simplification-mockups/README.md), or beside a proposed screen where no mockup applies. The owner approves what will change. A mockup element that belongs to no recommendation in the package's S-IDs is marked "not in 1.9.1 unless the owner adds it", following the scope rule above. The mockups README still calls Pin placement, the canned prompts and side-bar opening proposed choices; choices 3, 4 and 6 have since settled them as the After panels show.
-2. **Change, before integration closes.** The pair captures every changed screen and every failure state in the package's acceptance, on each host the package changes, in dark and light. The coordinator integrates only after the owner approves; a rejected screen returns the package for correction, and the corrected screens are approved again.
+1. **Finished drawing, before implementation.** It blocks the visible change only. Shared modules, native work and tests that change no screen may start earlier. The pair draws the finished screen at full size, with the product's own styles, shell, spacing and real control labels. Each drawing shows the whole screen as 1.9.1 will ship it, including parts that other screens' shared modules supply. It never shows one package's step. Beside it are today's screen and the After panel, and a short list of every difference from the After panel with the reason. The drawing covers the normal state and the empty, loading and failed states. The owner approves the whole screen.
+2. **Change, before integration closes.** The pair captures every changed screen and every failure state in the package's acceptance, on each host the package changes, in dark and light. The gallery puts each capture beside the approved drawing and lists every difference. The coordinator integrates only after the owner approves; a rejected screen returns the work for correction, and the corrected screens are approved again.
 3. **Candidate, before the release candidate is cleared.** The coordinator captures the installed candidate's screens for every package, and the owner approves any screen that differs from its stage 2 approval. The clean-machine walk's screenshots are part of this stage.
 
 **Captures.** Use the existing harnesses: `scripts/appearance-review/capture.mjs` for before-and-after webview pairs in both themes, `scripts/release-screenshots/capture-project-pages.mjs` for browser pages against fictional data, `scripts/release-screenshots/capture-vscode.cjs` for an installed VSIX, and `scripts/release-screenshots/capture-console.py` for the terminal at 120 columns ([capture rules](../../../scripts/release-screenshots/README.md)). Capture full pages from private browser and editor profiles with fictional fixture projects; no screen may show local paths or another real folder. Failure states are captured from a real private service where the harness can reach that state, and from the package's DOM test fixture otherwise, with the gallery saying which. Galleries and receipts stay in a private run folder outside the repository.
 
 **Receipts.** The coordinator records each approval in the [Workbench ledger](../../campaigns/workbench-v2/ledger.md): package, stage, gallery folder, source commit or candidate identity, harness and fixture, screen numbers in dark and light, the owner's words and date, and any rejected screens with their reasons. Approving a gallery approves those screens; it does not dispatch other work.
 
-**Package-to-gallery map.** Mockups are those whose "1.9.1 items" column in the [mockup table](simplification-mockups/README.md) names the package; "none" means every screen needs a new capture or a proposed screen.
+**Package-to-gallery map.** This lists the states each package brings to the screens that finish it. Mockups are those whose "1.9.1 items" column in the [mockup table](simplification-mockups/README.md) names the package; "none" means every screen needs a new capture or a proposed screen.
 
 | Package | Gallery surfaces | Mockups | New captures beyond the mockups |
 | --- | --- | --- | --- |
@@ -555,7 +595,7 @@ Cargo: <none | target path>, driven only by the current driver; disk reservation
 Scope: S-IDs <list>; settled choices <choice numbers, D-03>; out of scope <list>
 Acceptance: <each item from the dispatch block>, including the failure state <state> shown next to <control>
 Commands: <K- IDs with the crate, test expression or package selected>
-Screenshots: stage 1 captures <screens> before implementation; stage 2 captures <screens and failure states>, dark and light
+Screenshots: stage 1 draws the finished <screens> before implementation; stage 2 captures <screens and failure states>, dark and light
 Commits: local, on the package branch only, `git commit -s`, no agent trailers
 Findings: <tracker IDs>; one control record per changed control
 Stop: no push, PR, publication or change outside the owned paths; ask the coordinator through Orca
@@ -580,4 +620,4 @@ The independent reviewer receives the report and the diff, not the pair's reason
 
 ## Verifying this plan
 
-From the repository root, `python scripts/dev/d6_archive_docs.py --check` must report 0 problems. That check reads only tracked files, so while this plan is untracked, also check every relative link in it: each target file must exist, and each `#anchor` must match a heading or explicit anchor in its target. After any edit, check that every package keeps one table row, one dispatch block, one wave placement and one gallery map row, and that the [findings tracker](findings-tracker.md) still has at least one row for each of the 379 findings.
+From the repository root, `python scripts/dev/d6_archive_docs.py --check` must report 0 problems. That check reads only tracked files, so while this plan is untracked, also check every relative link in it: each target file must exist, and each `#anchor` must match a heading or explicit anchor in its target. After any edit, check that every package keeps one table row, one dispatch block and one gallery map row, and that each part of it appears in the [Screens](#screens) table or its native work list, and that the [findings tracker](findings-tracker.md) still has at least one row for each of the 379 findings.
