@@ -31,7 +31,7 @@ Each row is one dispatchable package. Pair A is Claude Opus 5.5 with Antigravity
 | WP-05 | Projects and terminology | [Remediation 05](project-spaces-and-terminology-fix.md) | A | product code, docs, tests | M | G-OWNER |
 | WP-06 | Navigation between Management and Workbench | [Remediation 06](management-workbench-navigation-fix.md) | B | product code, tests | M | WP-21, WP-05, C-109, G-EVIDENCE |
 | WP-07 | Agent conversation readiness | [Remediation 07](agent-chat-readiness-fix.md) | A | product code, tests | L | WP-01, WP-02, WP-08, WP-16 bookmark, WP-19 helper text |
-| WP-08 | Agent catalog and discovery | [Remediation 08](agent-discovery-fix.md) | B | contract, product code, tests | L | G-OWNER, G-EVIDENCE, a recorded contract decision for the catalog |
+| WP-08 | Agent catalog and discovery | [Remediation 08](agent-discovery-fix.md) | B | contract, product code, tests | L | G-OWNER, G-EVIDENCE, decision 112 (recorded) |
 | WP-08a | Gemini CLI as a Workbench agent | [Remediation 08a](gemini-workbench-agent.md) | B | product code, tests | L | G-PROBE, C-111, WP-08 |
 | WP-09 | Storyboard content and real review entry points | [Remediation 09](design-sample-content-fix.md) | A | product code, docs (Help), tests | M | G-OWNER (sample content), WP-21 |
 | WP-10 | Inspect a passage where it was selected | [Remediation 10](inspect-passage-fix.md) | A | product code, tests | S | WP-02, WP-14, G-EVIDENCE |
@@ -172,7 +172,7 @@ Each block lists the simplification recommendations the package carries from the
 - **Pair and skill.** B, `peer-implementation`: a new shared native contract with many consumers. The contract and generated types land first, then the consumers. **Cargo:** pair B target.
 - **Acceptance.** Inventory tests with injected folders and `PATH` find an npm shim under a custom prefix, a WinGet link and an agent present only on the user's `PATH`, and report an absent agent as "Not found" with the folders searched; expected lists are written in the test, not taken from the catalog; a source scan fails on a new literal agent list; the browser never shows "Not checked" for a column it cannot check; the VS Code Agents page names each Copilot gate in turn.
 - **Commands.** K-RUST (`airk-core`, `airkctl`), K-GEN, K-UI, K-VSC, K-SCRIPTS (installer hook list), K-NATIVE, K-DOCS.
-- **Owner decisions.** A contract decision recorded for the catalog before code. Browser Connection and Sign-in columns: drop them and relabel the check (recommend for 1.9.1) or add a status read (a contract change). Browser agent settings stay read-only with the terminal route (recommend).
+- **Owner decisions.** The catalog contract is recorded as [decision 112](../../campaigns/workbench-v2/decisions.md) (13 December 2026). Browser Connection and Sign-in columns: drop them and relabel the check (recommend for 1.9.1) or add a status read (a contract change). Browser agent settings stay read-only with the terminal route (recommend).
 
 ### WP-08a · Gemini CLI as a Workbench agent
 

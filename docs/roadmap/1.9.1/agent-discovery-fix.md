@@ -2,6 +2,8 @@
 
 Status: remediation plan written on 13 December 2026 for 1.9.1, from the seven-agent UI audit. No code has changed. The owner approves the fix before work starts.
 
+**Decision 112 (owner, 13 December 2026):** the single agent catalog is built in Rust and served to every host, with generated TypeScript types; see [decisions](../../campaigns/workbench-v2/decisions.md).
+
 The defect was first recorded on 13 December 2026 from the owner's own test, as causes 1 to 4 below. The audit extended cause 4 and added causes 5 to 8.
 
 ## What the user sees
