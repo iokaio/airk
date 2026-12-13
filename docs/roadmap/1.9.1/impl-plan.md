@@ -343,7 +343,7 @@ A screen delivery meets every acceptance item and closes every finding its packa
 | SCR-05 Records and Activity, both hosts | 03 | The rest of WP-09, including the review forms and Help articles; WP-16 record lookup and export labels; WP-21 Help article wording | S-097, S-145 | C | SCR-03, SCR-08 |
 | SCR-06 Agents, both hosts, and VS Code Management | 04 | WP-08 consumers and visible parts; WP-20; WP-05, WP-06 and WP-21 for VS Code Management | S-123 | B | SCR-01, native agent catalog; its Overview checklist waits for the SCR-02 readiness module |
 | SCR-07 VS Code status bar and setup | 06 | WP-04; WP-01 for VS Code Management, the side bar and the installer bootstrap | S-106 as built by SCR-03 | B | SCR-06, SCR-02 readiness module |
-| SCR-08 Browser Overview and other Management pages | 07 | The rest of WP-17; WP-01 browser Overview; WP-02 Management banners, exports and the 401 page; WP-18 display in every host | S-008; S-004 as built by SCR-01 | C | SCR-02, C-110 |
+| SCR-08 Browser Overview and other Management pages | 07 | The rest of WP-17; WP-01 browser Overview; WP-02 Management banners, exports and the 401 page; WP-18 display in every host; the local model check that SCR-01 removes from Add a folder, placed on Local scoring status (S-014, required before the candidate) | S-008; S-004 as built by SCR-01 | C | SCR-02, C-110 |
 | SCR-09 Terminal | drawing | WP-19; the terminal parts of WP-05, WP-07, WP-15 and WP-18 (`airk index status`) | none | C | C-110 |
 | SCR-10 Installers | drawing | WP-03 | none | C | SCR-09, WP-08 hook command |
 
