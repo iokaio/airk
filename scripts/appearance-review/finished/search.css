@@ -70,3 +70,5 @@
 .wk-rail .browse .wk-project-tree summary { grid-template-columns: minmax(0, 1fr); padding-left: 4px; }
 .wk-rail .browse .wk-project-tree summary > span:first-child { display: none; }
 .wk-shell .wk-rail .browse summary { color: var(--wk-rail-ink); }
+.wk-shell .wk-main button:disabled, .wk-shell button.wk-primary:disabled { opacity: .7; border: 1px dashed var(--wk-edge); background: transparent; color: var(--wk-muted); }
+.wk-shell .alert .command { display: block; margin: 6px 0; padding: 7px 9px; border: 1px solid var(--wk-edge); background: var(--wk-canvas); font-size: 12px; }

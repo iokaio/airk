@@ -33,7 +33,7 @@ const facts = (...items) => `<div class="page-facts">${items.join('')}</div>`;
 const progress = (what, done, all) => `<span>${what} · ${done} of ${all} files</span><progress max="${all}" value="${done}"></progress>`;
 const count = number => number.toLocaleString('en-US');
 const unreachable = what => outcome('error', `Could not load your ${what}`, '<p>AIRK could not reach its local service.</p>',
-  '<p>Open Service and recovery, check the service, and start it if stopped.</p>', actions(primary('Try again'), button('Service and recovery')), details);
+  '<p>Run this in a terminal, then try again. In VS Code, use Start AIRK Service.</p>', `<p><code class="command">airk service start</code></p>`, actions(primary('Try again'), button('Copy command')), details);
 
 const ICONS = {
   Overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
@@ -72,12 +72,12 @@ const openPicker = `<span class="open-menu">${picker('Payments')}<ul role="listb
   `<li aria-selected="${at === 0}">${name} <span>${members.length} index${members.length === 1 ? '' : 'es'}</span></li>`).join('')}</ul></span>`;
 
 function projects(name, summary, rows, { waiting, extra = '', choose = picker(name) } = {}) {
-  const status = readyOf(rows, waiting);
+  const status = readyOf(rows, waiting), open = rows.length ? primary('Open Workbench') : primary('Open Workbench', true) + why('Add an index first.');
   return head('Projects', button('Refresh'))
-    + panel('Project', `<div class="actions project-pick">${choose}${button('Create project')}${primary('Open Workbench')}</div><p>${summary}</p>`) + extra
-    + panel('Member indexes', table(['Index', 'Source folder', 'Status', 'Files', ''], rows.map(item =>
-      [link(item.name), path(item.path), status(item), count(item.files), link('Remove…')]))
-      + actions(button('Add index'), button('Project settings')) + details);
+    + panel('Project', `<div class="actions project-pick">${choose}${button('Create project')}${open}</div><p>${summary}</p>`) + extra
+    + panel('Member indexes', (rows.length ? table(['Index', 'Source folder', 'Status', 'Files', 'Action'], rows.map(item =>
+      [link(item.name), path(item.path), status(item), count(item.files), link('Remove…')])) : '<p>This project has no indexes, so there is nothing to search yet.</p>')
+      + actions(button('Add index', rows.length ? 'secondary' : ''), button('Project settings')) + details);
 }
 
 const indexes = head('Indexes and sources', button('Refresh'), primary('Add a folder'))
@@ -93,7 +93,7 @@ const vectors = files => `<span>Vectors: ${files} of ${files} files</span>`;
 const watching = '<span class="muted">Watching for file changes</span>';
 const apiReady = [state('Ready'), '<span>412 files</span>', vectors(412), watching];
 const idle = panel('Indexing', facts('<span>Idle. No indexing work is waiting.</span>', link('View jobs')));
-const sources = extra => panel('Sources', table(['Folder or path', 'In this index', ''], [
+const sources = extra => panel('Sources', table(['Folder or path', 'In this index', 'Action'], [
   [path(api.path), 'Included', ''],
   [path(api.path + '\\vendor'), 'Excluded · folder and its contents', link('Remove exclusion…')]]) + extra);
 const setting = (name, now, change) => `<div class="setting"><strong>${name}</strong>${now}${button(change)}</div>`;
@@ -106,9 +106,20 @@ const addForm = (folder, name, need) => addHead + panel('', form(
   row(field('Index storage folder', STORAGE + name, 'wide'), button('Browse…')),
   '<p class="muted">AIRK creates a storage folder for the index. You can use the default or choose an empty folder.</p>',
   row(button('Add another source folder')),
-  row('<label class="check"><input type="checkbox" checked> Keep the index current after edits (watch sources)</label>'),
+  row('<label class="check"><input type="checkbox" checked> Watch for file changes and keep the index current</label>'),
   need ? `<p class="need">To continue, ${need}.</p>` : '', actions(primary('Review setup', !!need), button('Cancel'))));
 const settingsHead = back('Payments') + head('Project settings · Payments') + rename;
+
+function folderDefaults(folder, { chosen, saved = false, need, hint } = {}) {
+  return head('Settings', button('Refresh')) + tabs(['Folder defaults', 'Record settings', 'Local scoring status'], 'Folder defaults')
+    + panel('Folder defaults', '<p>A folder default is what AIRK searches when it opens a folder and nothing else is chosen. A change applies the next time the folder is opened.</p>'
+      + table(['Folder', 'Searches', 'Action'], [[path('C:\\work\\payments'), 'Payments', link('Edit')]]))
+    + panel(saved ? 'Change a default' : 'Set a default', form(row(field('Folder path', folder, 'wide'), button('Browse…')), hint ? `<p class="need">${hint}</p>` : '')
+      + `<ul class="airk-compact-list choices">${groups.map(({ name, members }) => `<li><label><input type="checkbox"${name === chosen ? ' checked' : ''}> ${name}</label><span class="muted">Project · ${members.length} index${members.length === 1 ? '' : 'es'}</span></li>`).join('')}`
+      + folders.map(item => `<li><label><input type="checkbox"> ${item.name}</label>${path(item.path)}</li>`).join('') + '</ul>'
+      + (need ? `<p class="need">To continue, ${need}.</p>` : '')
+      + actions(primary('Review folder default', !!need), button('Review removal', 'secondary', !saved), saved ? '' : why('Removal needs a folder that has a saved default.')) + details);
+}
 
 /** The state the owner sees first, beside today's page. */
 export const normal = { name: 'projects', current: 'Projects', today: 'projects', title: 'Projects',
@@ -131,6 +142,8 @@ export const groupsOfStates = [
       body: projects('Payments', '2 of 3 indexes are ready to search. payments-docs is still indexing.', payments, { waiting: { 'payments-docs': state('Indexing', 'busy') } }) },
     { name: 'create-project', current: 'Projects', title: 'Creating a project', caption: 'Create project opens one field. The change is reviewed first, as today.',
       body: head('Projects', button('Refresh')) + panel('Create a project', form(row(field('Project name', 'Month-end close')), '<p class="muted">You choose its indexes next.</p>', actions(primary('Review new project'), button('Cancel')))) },
+    { name: 'empty-project', current: 'Projects', title: 'A project with no indexes', caption: 'A new project starts like this. The page gives the one step that makes it useful.',
+      body: projects('Month-end close', 'No indexes yet.', []) },
     { name: 'add-index', current: 'Projects', title: 'Adding an index', caption: 'Choosing an index shows its folders at once. Today that needs a separate button.',
       body: projects('Payments', '3 of 3 indexes are ready to search.', payments, { extra: panel('Add an index to Payments', form(row(choice('Index to add', ledger.name)), `<p>Payments will be able to search this folder and its contents: ${path(ledger.path)}</p>`, actions(primary('Review adding this index'), button('Cancel')))) }) },
     { name: 'remove-index', current: 'Projects', title: 'Removing an index from a project', caption: 'Remove… opens this review. The index itself stays.',
@@ -148,7 +161,7 @@ export const groupsOfStates = [
     { name: 'indexes-unreadable', current: 'Indexes and sources', title: 'The index list could not be read', caption: 'The message replaces the list and has its own retry.',
       body: head('Indexes and sources', button('Refresh')) + unreachable('indexes') },
     { name: 'index-not-found', current: 'Indexes and sources', title: 'A command named an index that does not exist', caption: 'Opening an index from a terminal goes straight to its page. A wrong name is reported here, where today it is ignored.',
-      body: back('Indexes and sources') + head('Index not found') + outcome('error', 'No index is named ledger-old', '<p>It may have been renamed or retired.</p>', actions(primary('Back to indexes'))) },
+      body: back('Indexes and sources') + head('Index not found') + outcome('error', 'No index is named ledger-old', '<p>It may have been renamed or retired.</p>', actions(primary('Back to Indexes and sources'))) },
   ]],
   ['One index', [
     { name: 'index', current: 'Indexes and sources', today: 'index', title: 'One index', caption: 'An index has its own page, with one Refresh and a way back. Access and Progress no longer need tabs.',
@@ -157,40 +170,39 @@ export const groupsOfStates = [
       body: index(api, 'Overview', [state('Indexing', 'busy'), '<span>412 files</span>', watching], panel('Projects using this index', `<p>Searchable in: ${link('Payments')}. Text search works now. Meaning-based search improves as vectors finish.</p>`)
         + panel('Indexing', facts(progress('Building vectors', 120, 412), link('View job'))) + details) },
     { name: 'index-no-project', current: 'Indexes and sources', today: 'orphan', title: 'An index in no project', caption: 'The page says why this folder cannot be searched, with the fix beside it. An index that has a project never shows this.',
-      body: index(ledger, 'Overview', [state('Ready'), '<span>38 files</span>', vectors(38), watching], outcome('accepted', 'Not in a project', '<p>The Workbench and your agents can’t search this folder until it belongs to a project.</p>', actions(primary('Make this folder searchable'))) + idle + details, primary('Open Workbench', true)) },
+      body: index(ledger, 'Overview', [state('Ready'), '<span>38 files</span>', vectors(38), watching], outcome('accepted', 'Not in a project', '<p>The Workbench and your agents can’t search this folder until it belongs to a project.</p>', actions(primary('Make this folder searchable'))) + idle + details, why('Not in a project yet') + primary('Open Workbench', true)) },
     { name: 'index-sources', current: 'Indexes and sources', title: 'Sources', caption: 'Folders and exclusions are one list. The change form opens only from Edit sources.',
       body: index(api, 'Sources', apiReady, sources(actions(button('Edit sources')) + details)) },
     { name: 'index-edit-sources', current: 'Indexes and sources', title: 'Adding a source folder later', caption: 'The folder can be chosen with Browse. Today its path must be typed.',
       body: index(api, 'Sources', apiReady, sources(details) + panel('Edit sources', form(row(choice('Change', 'Add a source folder'), field('Folder name in this index', 'shared')), row(field('Folder path', 'C:\\work\\payments\\shared', 'wide'), button('Browse…')), actions(primary('Review source change'), button('Cancel'))))) },
     { name: 'index-settings', current: 'Indexes and sources', title: 'Index settings', caption: 'Each setting shows its current state and only the action that applies to it.',
-      body: index(api, 'Settings', apiReady, panel('Index settings', setting('Indexing', state('Running'), 'Pause indexing…') + setting('Watch for file changes', state('On'), 'Stop watching…')
-        + setting('Semantic indexing', state('On'), 'Turn off…') + setting('Saved source changes', '<span class="muted">Up to date</span>', 'Update the index…')) + rename
+      body: index(api, 'Settings', apiReady, panel('Index settings', setting('Indexing', state('On'), 'Pause indexing…') + setting('Watch for file changes', state('On'), 'Stop watching…')
+        + setting('Meaning-based search', state('On'), 'Turn off…') + setting('Saved source changes', '<span class="muted">Up to date</span>', 'Update the index…')) + rename
         + panel('Other settings', form(row(choice('Setting to check', 'Source folders'), button('Check settings'))))) },
     { name: 'index-maintenance', current: 'Indexes and sources', title: 'Maintenance', caption: 'This tab still holds one task, retiring an index.',
       body: index(api, 'Maintenance', apiReady, panel('Retire', '<p>Retiring this index removes it from every project and keeps its history. Your original files stay in place.</p>' + actions(button('Check what will change'), button('Review retirement', 'secondary', true), why('Check what will change first.')))) },
   ]],
   ['Add a folder', [
     { name: 'add-folder', current: 'Indexes and sources', today: 'add', title: 'Add a folder', caption: 'The line above the button says what is still missing. The check for local models has left this form.',
-      body: addForm('', '', 'choose a folder to index') },
+      body: addForm('', '', 'choose a folder to index and enter a name') },
     { name: 'add-folder-filled', current: 'Indexes and sources', title: 'Ready to review', caption: 'A folder sent from a terminal fills in the form in the same way. Nothing starts until you review it.',
       body: addForm(ledger.path, ledger.name, '') },
     { name: 'add-folder-review', current: 'Indexes and sources', title: 'Review', caption: 'The exact folders, and the project that will hold them, are shown before anything is created.',
-      body: addHead + panel('Review ledger-export', `<dl class="summary"><dt>Folder</dt><dd>${path(ledger.path)}</dd><dt>Index storage</dt><dd>${path(STORAGE + ledger.name)}</dd><dt>Update after file changes</dt><dd>On</dd><dt>Project</dt><dd>A new project named ledger-export</dd></dl><p>Your original files stay in place.</p>${actions(primary('Add folder'), button('Cancel'))}${details}`) },
+      body: addHead + panel('Review ledger-export', `<dl class="summary"><dt>Folder</dt><dd>${path(ledger.path)}</dd><dt>Index storage</dt><dd>${path(STORAGE + ledger.name)}</dd><dt>Watch for file changes</dt><dd>On</dd><dt>Project</dt><dd>A new project named ledger-export</dd></dl><p>Your original files stay in place.</p>${actions(primary('Add folder'), button('Cancel'))}${details}`) },
     { name: 'folder-added', current: 'Indexes and sources', today: 'added', title: 'Folder just added and still indexing', caption: 'The result replaces the review. It names the project and leads to the Workbench.',
-      body: addHead + outcome('success', 'Folder added', '<p>ledger-export was added to the project “ledger-export”. You can search it in the Workbench once text indexing finishes; meaning-based search improves when vectors finish.</p>', facts(progress('Reading files', 12, 38)), actions(primary('Open in Workbench'), button('Follow progress'), button('Back to indexes')), details) },
+      body: addHead + outcome('success', 'Folder added', '<p>ledger-export was added to the project “ledger-export”. You can search it in the Workbench once text indexing finishes; meaning-based search improves when vectors finish.</p>', facts(progress('Reading files', 12, 38)), actions(primary('Open in Workbench'), button('Follow progress'), button('Back to Indexes and sources')), details) },
     { name: 'folder-refused', current: 'Indexes and sources', title: 'The folder could not be read', caption: 'The message gives the cause, and the button beside it fixes it.',
-      body: addHead + outcome('error', 'Folder could not be read', '<p>Your account cannot read this location.</p><p>Check access or select a readable folder.</p>', actions(primary('Choose another folder'), button('Back to indexes')), details) },
+      body: addHead + outcome('error', 'Folder could not be read', '<p>Your account cannot read this location.</p><p>Check access or select a readable folder.</p>', actions(primary('Choose another folder'), button('Back to Indexes and sources')), details) },
     { name: 'folder-unknown', current: 'Indexes and sources', title: 'The result is not known', caption: 'Check original request appears only here, where the outcome is uncertain. Today it appears after every success.',
-      body: addHead + outcome('error', 'Change could not be confirmed', '<p>This change may already have taken effect.</p><p>Check the original request before making another change.</p>', actions(primary('Check original request'), button('Back to indexes')), details) },
+      body: addHead + outcome('error', 'Change could not be confirmed', '<p>This change may already have taken effect.</p><p>Check the original request before making another change.</p>', actions(primary('Check original request'), button('Back to Indexes and sources')), details) },
   ]],
   ['Settings', [
-    { name: 'folder-defaults', current: 'Settings', today: 'defaults', title: 'Folder defaults', caption: 'This replaces the page called Workspace switching. Settings holds it together with Record settings and Local scoring status.',
-      body: head('Settings', button('Refresh')) + tabs(['Folder defaults', 'Record settings', 'Local scoring status'], 'Folder defaults')
-        + panel('Folder defaults', '<p>A folder default is what AIRK searches when it opens a folder and nothing else is chosen. A change applies the next time the folder is opened.</p>' + table(['Folder', 'Searches', ''], [[path('C:\\work\\payments'), 'Payments', link('Edit')]]))
-        + panel('Set a default', form(row(field('Folder path', storefront.path, 'wide'), button('Browse…')))
-          + `<ul class="airk-compact-list choices">${groups.map(({ name, members }) => `<li><label><input type="checkbox"${name === 'Storefront' ? ' checked' : ''}> ${name}</label><span class="muted">Project · ${members.length} index${members.length === 1 ? '' : 'es'}</span></li>`).join('')}`
-          + folders.map(item => `<li><label><input type="checkbox"> ${item.name}</label>${path(item.path)}</li>`).join('') + '</ul>'
-          + actions(primary('Review folder default'), button('Review removal', 'secondary', true), why('This folder has no saved default to remove.')) + details) },
+    { name: 'folder-defaults', current: 'Settings', today: 'defaults', title: 'Folder defaults', caption: 'This replaces the page called Workspace switching. One sentence says what a default is, and the line above the buttons says what is missing.',
+      body: folderDefaults('', { need: 'enter a folder path' }) },
+    { name: 'folder-defaults-edit', current: 'Settings', title: 'Changing a saved default', caption: 'Edit fills in the form with what is saved.',
+      body: folderDefaults('C:\\work\\payments', { chosen: 'Payments', saved: true }) },
+    { name: 'folder-defaults-path', current: 'Settings', title: 'A folder path that is not complete', caption: 'The page says what is wrong with the path. Today the button is disabled with no reason.',
+      body: folderDefaults('payments', { need: 'enter a full folder path', hint: 'Enter a full folder path, for example C:\\work\\payments.' }) },
   ]],
 ];
 
@@ -198,6 +210,7 @@ export const groupsOfStates = [
 export const differences = [
   ['Projects has its own page and side-menu entry.', 'The After panel shows Projects under Indexes and sources. A project is what the Workbench opens, so it needs a page that Open Workbench and Switch project can go to.'],
   ['An index is Ready, not Published, and the project line says how many are ready to search.', 'Ready is the word that the index list already uses. A published index is not always ready.'],
+  ['The Readiness column is called Status, and an index’s name opens its page.', 'Status is the heading that the index list uses. The name is the shortest way to that index.'],
   ['The project’s name is not repeated above its indexes.', 'The selector just above shows it.'],
   ['Each index row also has a file count and a Remove link.', 'Removing an index decides what the project can search, so it stays on this page. The After panel left it out.'],
   ['The page has a Refresh button.', 'A folder added from a terminal or VS Code would otherwise not appear.'],

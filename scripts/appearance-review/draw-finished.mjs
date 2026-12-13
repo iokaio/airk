@@ -124,13 +124,13 @@ const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
   h2{margin:34px 0 4px;font-size:21px} h3{margin:26px 0 2px;font-size:17px} p,li{max-width:100ch} .item p{margin:0 0 8px}
   .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start} figure{margin:0} figcaption{margin-bottom:4px;font-weight:650}
   .item>figure{max-width:1440px} .shot{display:block;width:100%;padding:0;border:1px solid #9aa5b6;background:none;cursor:zoom-in} .shot img{display:block;width:100%}
-  body:not(.light) .shot .light,body.light .shot .dark{display:none} .after{overflow:hidden;border:1px solid #9aa5b6;max-width:100%}
+  body:not(.light) .shot .light,body.light .shot .dark{display:none} .after{display:block;border:1px solid #9aa5b6;max-width:100%;height:auto}
   table{border-collapse:collapse;background:#fff} td,th{padding:6px 10px;border:1px solid #c9d0da;text-align:start;vertical-align:top}
   dialog{width:100vw;max-width:none;height:100vh;max-height:none;padding:0;border:0;background:#0c121b;overflow:auto} dialog img{display:block;width:1440px;max-width:none;margin:0 auto;cursor:zoom-out}
   </style></head><body><div class="bar"><h1>${escape(screen.heading)}</h1><span>Show</span><button data-mode="dark" aria-pressed="true">Dark</button><button data-mode="light" aria-pressed="false">Light</button></div><main>
   <p>${escape(screen.normal.caption)} Select any picture to see it at full size.</p>${pair(screen.normal)}
   <h2>The question this drawing asks</h2><p><strong>${escape(screen.question.text)}</strong> ${escape(screen.question.recommendation)}</p>
-  <h2>The After design you approved</h2>${afters.map(({ box: [x, y, width, height], data }) => `<div class="after" style="width:${width}px;height:${height}px"><img alt="After design" style="margin:${-y}px 0 0 ${-x}px" src="data:image/png;base64,${data}"></div>`).join('<br>')}
+  <h2>The After design you approved</h2>${afters.map(({ box: [x, y, width, height], data }) => `<svg class="after" viewBox="${x} ${y} ${width} ${height}" width="${width}" role="img" aria-label="After design"><image href="data:image/png;base64,${data}"/></svg>`).join('<br>')}
   <h3>What differs from it, and why</h3><table><tr><th>Difference</th><th>Reason</th></tr>${screen.differences.map(cells => `<tr>${cells.map(cell => `<td>${escape(cell)}</td>`).join('')}</tr>`).join('')}</table>
   ${screen.groupsOfStates.map(([group, items]) => `<h2>${escape(group)}</h2>${items.map(section).join('')}`).join('')}
   <h2>Changes you can still add</h2><p>These are not in the drawings. Each one is your choice.</p><ul>${screen.optional.map(text => `<li>${escape(text)}</li>`).join('')}</ul>

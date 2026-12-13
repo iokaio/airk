@@ -42,3 +42,5 @@
 .admin-console p:not(.back-link) > button.link { min-height: 0; padding: 0 !important; }
 .admin-console .why { align-self: center; color: var(--wk-muted); }
 .admin-console .form .row > .why { align-self: end; padding-bottom: 5px; }
+.admin-console button:disabled:is(:not([class]), [class=""], .secondary, .danger) { opacity: .7; border: 1px dashed var(--wk-edge); background: transparent; color: var(--wk-muted); }
+.admin-console code.command { padding: 3px 8px; border: 1px solid var(--wk-edge); font: 12px/1.6 var(--wk-code); }
