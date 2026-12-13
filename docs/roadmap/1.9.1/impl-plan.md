@@ -16,17 +16,17 @@ AIRK 1.9 will not be announced until 1.9.1 lets a new user get from a clean inst
 - the candidate passes [Before a release PR](../../../CONTRIBUTING.md#before-a-release-pr) on Windows, in WSL and on Mac Neo, including the guarded installed suite and the owner's manual checklist;
 - hosted CI has run once as confirmation, and the owner has authorized each release step.
 
-**Critical path.** Land readiness and action feedback after the shared catalogs, then finish the Search → Inspect → Add to context journey and link it to the reviewed turn. In parallel, the Gemini probe, permission proof and discovery catalog must lead to a qualified adapter. The route contract and navigation catalog must land before the browser route and first-run entry points. All paths converge at one signed candidate, the clean-machine walks, local qualification, hosted confirmation and the authorized release. The work uses 25 packages, two implementation lanes and four waves.
+**Critical path.** Land readiness and action feedback after the shared catalogs, then finish the Search → Inspect → Add to context journey and link it to the reviewed turn. In parallel, the Gemini probe, permission proof and discovery catalog must lead to a qualified adapter. The route contract and navigation catalog must land before the browser route and first-run entry points. All paths converge at one signed candidate, the clean-machine walks, local qualification, hosted confirmation and the authorized release. The work uses 25 packages, three implementation lanes and four waves. The owner added the third pair (lane C) on 13 December 2026.
 
 ## Work package sources
 
-Each row is one dispatchable package. Pair A is Claude Opus 5.5 with Antigravity; pair B is Codex GPT 6.2 Sol with Copilot on MAI Code 2. Sizes are S (one focused change), M (several files on one or two hosts) and L (cross-host, or native plus UI). Each package's dispatch block under [Package details](#package-details) gives the rest.
+Each row is one dispatchable package. Pair A is Claude Opus 5.5 with Antigravity; pairs B and C are each Codex GPT 6.2 Sol with Copilot on MAI Code 2, in separate seats. Sizes are S (one focused change), M (several files on one or two hosts) and L (cross-host, or native plus UI). Each package's dispatch block under [Package details](#package-details) gives the rest.
 
 | Package | Goal | Governing source | Pair | Category | Size | Depends on |
 | --- | --- | --- | --- | --- | --- | --- |
 | WP-01 | Setup readiness and first run | [Remediation 01](setup-readiness-and-first-run.md) | A | product code, tests | L | G-OWNER, WP-02, WP-21, WP-08 catalog |
 | WP-02 | Action feedback and errors | [Remediation 02](action-feedback-and-errors-fix.md) | A | product code, tests | M | G-OWNER |
-| WP-03 | Installer first run | [Remediation 03](installer-first-run-fix.md) | B | product code (installers), docs, tests | M | G-OWNER, WP-05, WP-08 hook command |
+| WP-03 | Installer first run | [Remediation 03](installer-first-run-fix.md) | C | product code (installers), docs, tests | M | G-OWNER, WP-05, WP-08 hook command |
 | WP-04 | VS Code entry points | [Remediation 04](vscode-entry-points-fix.md) | B | product code, tests | L | WP-01, WP-02, WP-08 |
 | WP-05 | Projects and terminology | [Remediation 05](project-spaces-and-terminology-fix.md) | A | product code, docs, tests | M | G-OWNER |
 | WP-06 | Navigation between Management and Workbench | [Remediation 06](management-workbench-navigation-fix.md) | B | product code, tests | M | WP-21, WP-05, C-109, G-EVIDENCE |
@@ -42,12 +42,12 @@ Each row is one dispatchable package. Pair A is Claude Opus 5.5 with Antigravity
 | WP-15 | Context, pins and source comparisons | [Remediation 15](context-briefs-conflicts-fix.md) | A | product code, tests | M | WP-13, WP-09, WP-19, G-OWNER |
 | WP-16 | Browser Workbench routes and retained state | [Remediation 16](browser-workbench-navigation-fix.md) | B | product code, tests | M | C-109, WP-21 |
 | WP-17 | Browser Management pages | [Remediation 17](browser-management-pages-fix.md) | B | product code, tests | L | WP-01, WP-02, WP-18, WP-21, G-OWNER |
-| WP-18 | Vector-build progress presentation | [Remediation 18](index-build-display-fix.md) | B | product code, tests | M | C-110 |
-| WP-19 | Terminal input and recovery | [Remediation 19](terminal-workbench-fix.md) | B | product code, docs (Help), tests | M | G-OWNER, WP-05 |
-| WP-20 | VS Code Management | [Remediation 20](vscode-management-fix.md) | B | product code, tests | M | WP-01, WP-18, WP-21, WP-08 |
+| WP-18 | Vector-build progress presentation | [Remediation 18](index-build-display-fix.md) | C | product code, tests | M | C-110 |
+| WP-19 | Terminal input and recovery | [Remediation 19](terminal-workbench-fix.md) | C | product code, docs (Help), tests | M | G-OWNER, WP-05 |
+| WP-20 | VS Code Management | [Remediation 20](vscode-management-fix.md) | C | product code, tests | M | WP-01, WP-18, WP-21, WP-08 |
 | WP-21 | Navigation, terminology and Help catalog | [Remediation 21](shared-catalogs-and-wording-fix.md) | A | product code, docs, tests | M | G-OWNER, WP-05 |
 | C-109 | Native admission for seven Workbench routes | [Decision 109](../../campaigns/workbench-v2/decisions.md) and [remediation note](browser-workbench-navigation-fix.md) | B | contract, tests | S | G-OWNER |
-| C-110 | Native vector-build progress contract | [Decision 110](../../campaigns/workbench-v2/decisions.md) and [remediation note](index-build-display-fix.md) | B | contract, product code, tests | M | G-OWNER |
+| C-110 | Native vector-build progress contract | [Decision 110](../../campaigns/workbench-v2/decisions.md) and [remediation note](index-build-display-fix.md) | C | contract, product code, tests | M | G-OWNER |
 | C-111 | Gemini Workbench permission contract | [Decision 111](../../campaigns/workbench-v2/decisions.md) and [remediation note](gemini-workbench-agent.md) | B | contract, tests | S | G-PROBE (mode admission only) |
 
 ## Gates that packages wait on
@@ -60,9 +60,10 @@ Each row is one dispatchable package. Pair A is Claude Opus 5.5 with Antigravity
 
 - **Pair A, Claude Opus 5.5 with Antigravity,** takes the shared UI foundations and the Workbench search, result, context and conversation packages, which share `packages/ui/src/workbench/roleSurface.ts` and the VS Code Workbench panel. Opus leads cross-host TypeScript; Antigravity brings its 1.9 cross-host review and Help ownership.
 - **Pair B, Codex GPT 6.2 Sol with Copilot on MAI Code 2,** takes the native contracts, agent discovery and adapters, progress, terminal and installers, plus VS Code entry points, VS Code Management, browser navigation and browser Management pages. Sol leads Rust and contracts; Copilot leads host TypeScript delivery, which it owned in 1.9.
+- **Pair C, a second Codex GPT 6.2 Sol with Copilot on MAI Code 2 pair in its own seats,** takes the work from lane B that touches no shared catalog or route files: the vector-build progress contract (C-110) and its presentation (WP-18), terminal input and recovery (WP-19), the installers (WP-03) and VS Code Management (WP-20). Lane B keeps the route and permission contracts, the agent catalog, Gemini, navigation, VS Code entry points and the browser Management pages.
 - **Skill.** `peer-implementation` (both peers alternate as writers) for packages that set a shared pattern or cross the Rust–TypeScript boundary, where two perspectives during design prevent rework. A producer with `peer-review` (one writes, the other reviews read-only before handoff) for contained packages. Each dispatch block names the choice and why.
 - **Independent review.** Each change has a reviewer who did not write it. The other peer reviews the changes from the producer. If both peers authored a change, use a non-author from the other pair. The coordinator independently reviews every integration, including contract and security changes. Perform separately required formal reviews through their existing owners.
-- **Cargo.** Each pair has one worktree with one Cargo target inside it, and only that pair's current driver runs Cargo there. Pair B owns the Mac Neo target (`192.168.68.60`) and cleans it after every batch. "Cargo: none" means the package runs no Cargo.
+- **Cargo.** Each pair has one worktree with one Cargo target inside it, and only that pair's current driver runs Cargo there. The Mac Neo target (`192.168.68.60`) has one owner at a time: pair B by default. The coordinator hands it to pair C for a batch, and back, only after the current owner has cleaned it and its compiler processes have exited. "Cargo: none" means the package runs no Cargo.
 
 ## Command catalog
 
@@ -124,7 +125,7 @@ Each block lists the simplification recommendations the package carries from the
 
 - **S-IDs.** None.
 - **Owns.** `installers/windows/airk-service.iss` (finish `[Run]` entry, `SetupSucceeded`, finish text, plan page wording, shortcut name); the Linux `install.sh.in` and macOS install scripts (one shared finish template); `installers/linux/README.txt.in` and `installers/macos/README.txt.in`; the "AIRK Admin" sweep; tests in `scripts/tests`.
-- **Pair and skill.** B, producer with `peer-review`: a contained installer change. **Cargo:** none for installer source and packaging checks.
+- **Pair and skill.** C, producer with `peer-review`: a contained installer change. **Cargo:** none for installer source and packaging checks.
 - **Acceptance.** A packaging test finds the `[Run]` entry with `postinstall`, `skipifsilent` and the failure check; a failed finalization offers no launch; a silent install opens nothing; a fresh install shows "Review the installation plan" without the checkbox, and a predecessor fixture shows it; Unix PATH advice names the folder that holds `airk`, with and without `~/.local/bin`; both README first lines are valid single-encoded text; no user-visible "AIRK Admin" remains. The installed checks run in the release stage.
 - **Commands.** K-SCRIPTS, K-DOCS.
 - **Owner decisions.** Workbench Start-menu shortcut: Management shortcut only for 1.9.1 (recommend) or a new `airk open --page workbench` route. Offer to create `~/.local/bin` (recommend no). The uninstall file-in-use issue stays a known issue unless the owner adds it.
@@ -268,7 +269,7 @@ Each block lists the simplification recommendations the package carries from the
 
 - **S-IDs.** Changes S-026 (the vector wording goes on the surviving header line); supports S-007, S-027.
 - **Owns.** Vector-build events and publication counting in `crates/airk-kernel/src/service_execution/progress.rs`; the shared progress formatter in `packages/ui`, moving the job-kind logic out of `workProgressDisplay` in `packages/vscode/src/explorerStatus.ts`; `packages/admin/src/progress.tsx`; matching wording in `airk index status`.
-- **Pair and skill.** B, producer with `peer-review`. **Cargo:** pair B target.
+- **Pair and skill.** C, producer with `peer-review`. **Cargo:** pair C target.
 - **Acceptance.** A tracker test turns a vector-build event sequence into the Embedding phase, the file counts and one publication per committed batch; the progress page shows "Vectors: N of M files" and never "0 of 0 captured files"; before the first batch it shows "Building vectors" with its start and last-activity times; Overview, the index progress view and the VS Code explorer render the same rows for one observation.
 - **Commands.** K-RUST (`airk-kernel`, `airkctl`), K-UI, K-VSC, K-PARITY, K-DOCS.
 - **Owner decisions.** None beyond decision 110.
@@ -277,7 +278,7 @@ Each block lists the simplification recommendations the package carries from the
 
 - **S-IDs.** Changes S-161, S-164 (the palette is grouped under All commands); S-160 decided by choice 9 (a plain "[project] / [view]" label; F1 and typed commands switch views); supports S-158, S-162, S-180, S-181.
 - **Owns.** `crates/airkctl/src/cli/workbench/chat/live.rs`, `live/terminal/keys.rs` and `live/terminal/windows.rs` (Enter, Ctrl+C, Ctrl+Q, footer, Windows paste burst, header label); picker feedback in `live/project.rs`; `--web` messages and banner in `crates/airkctl/src/cli/workbench.rs` and `crates/airkctl/src/workbench/host/browser.rs`; `airk open` feedback in `crates/airkctl/src/admin.rs`; `send` hidden from help; the console parity table in bundled Help.
-- **Pair and skill.** B, producer with `peer-review`. **Cargo:** pair B target.
+- **Pair and skill.** C, producer with `peer-review`. **Cargo:** pair C target.
 - **Acceptance.** Enter on a typed `/search x` runs it and a pasted `/send` line does not; idle Ctrl+C twice exits, and once during a turn stops it; an invalid picker entry prints its reason; each `--web` failure code prints its own message, and a failed desktop launch prints the URL; `airk workbench send` is hidden and still refuses; the Windows paste behavior is checked by hand in Windows Terminal and conhost and recorded.
 - **Commands.** K-RUST (`airkctl`), K-DOCS.
 - **Owner decisions.** Enter runs slash commands (recommend yes). Cursor movement in the input line (recommend defer).
@@ -286,7 +287,7 @@ Each block lists the simplification recommendations the package carries from the
 
 - **S-IDs.** Changes S-115 (the Impact button moves to Activity); S-124 decided by choice 5 (Agents shows connections and their actions; each agent's skills, recording and policy move to its own settings page); supports S-120, S-121, S-122, S-142.
 - **Owns.** The `overview` screen and catalog rail in `packages/vscode/src/management/contracts.ts` and `webview.ts`; in `packages/vscode/src/editorWebview/management.tsx`, the Agents page and per-agent settings page, disabled-button reasons, one Export control and the focused index view; the loading shell timeout.
-- **Pair and skill.** B, `peer-implementation`: the per-agent settings page is new layout. **Cargo:** none.
+- **Pair and skill.** C, `peer-implementation`: the per-agent settings page is new layout. **Cargo:** none.
 - **Acceptance.** AIRK: Open Management opens Overview with the setup checklist; the rail matches the browser's entries; each disabled agent action shows its reason; "selected" export is disabled until a row is ticked and exports keep every field; a loading shell that times out shows the readiness reason with Try again.
 - **Commands.** K-VSC, K-DOCS.
 - **Owner decisions.** Help as a rail screen or a separate editor (recommend keeping the editor, with the browser's rail label and position).
@@ -310,7 +311,7 @@ Each block lists the simplification recommendations the package carries from the
 ### C-110 · Native vector-build progress contract
 
 - **Owns.** Optional vector selected and completed file counts on `WorkProgress` in `crates/airk-core/src/service_progress.rs`, set from `selected_artifacts` and `completed_artifacts` in `Tracker::indexed` (`crates/airk-kernel/src/service_execution/progress.rs`); the TypeScript type generated from the Rust owner; `docs/architecture/service/service-progress.md`.
-- **Pair and skill.** B, `peer-implementation`, plus coordinator contract review. **Cargo:** pair B target.
+- **Pair and skill.** C, `peer-implementation`, plus coordinator contract review. **Cargo:** pair C target.
 - **Compatibility.** `WorkProgress` uses `deny_unknown_fields`, sits inside `ProgressObservation`, and its bytes are persisted by `crates/airk-store/src/service/registry/progress.rs`, so added optional fields alone do not prove compatibility. The package checks the retained state's schema identity, reads an observation stored without the new fields through the actual store path, and records what an older strict reader does with the new payload. Decision 110 authorizes the wire fields. Bring any required persisted-shape change to the owner before writing that change. Today's TypeScript readers of progress are hand-written (`packages/vscode/src/explorerContracts.ts`, `packages/admin/src/progress.tsx`); the new fields come from a Rust-emitted schema through `scripts/dev/contract_types.py`, not a hand edit.
 - **Acceptance.** An observation stored without the new fields still loads through the store; the retained format round-trips within the 4 KiB bound; the wire projection exposes the new counts, and compatible legacy readers get a valid observation; the generated type check passes; the fields are absent outside vector builds.
 - **Commands.** K-RUST (`airk-core`, `airk-kernel`, `airk-store`), K-GEN, K-DOCS.
@@ -325,31 +326,31 @@ Each block lists the simplification recommendations the package carries from the
 
 ## Waves
 
-Run one Opus–Antigravity lane (A) and one Sol–Copilot lane (B). The coordinator can release independent work as soon as its prerequisites land. Each lane runs its row left to right. The dependency column is the graph for dispatch. A dependency means the named result is integrated, or the specific substep is integrated where the column names one. Wait only on prerequisites that apply to the next edit.
+Run one Opus–Antigravity lane (A) and two Sol–Copilot lanes (B and C). The coordinator can release independent work as soon as its prerequisites land. Each lane runs its row left to right. The dependency column is the graph for dispatch. A dependency means the named result is integrated, or the specific substep is integrated where the column names one. Wait only on prerequisites that apply to the next edit.
 
 Before either lane edits product files, freeze the governing SHA and review the owner approvals applicable to each package. Verify the configured model and subscription checks for all four seats, the local execution identities, spare disk and validated target paths. Start the Gemini probe and reproduce the laptop cases in parallel with approval preparation. A missing laptop reproduction leaves its diagnosis open and the associated contract or transport change unproven. Independent work can proceed. Record the branch scope, decisions and receipts in the [Workbench ledger](../../campaigns/workbench-v2/ledger.md). [Assignment and seat policy](../../campaigns/agent-current-work.md) · [Subscription dispatch checks](../../history/campaigns/bearing/subscription-dispatch.md)
 
 ### Wave 1 · Shared foundations
 
-| Pair A in order | Pair B in order | Checkpoint |
-| --- | --- | --- |
-| WP-05 → WP-21 → WP-02 | C-109 → C-110 → C-111 → WP-08 | Review Rust contract owners, semantic fixtures and generated outputs before a consumer starts. Keep the vector and permission work behind their own compatibility and probe checks. |
+| Pair A in order | Pair B in order | Pair C in order | Checkpoint |
+| --- | --- | --- | --- |
+| WP-05 → WP-21 → WP-02 | C-109 → C-111 → WP-08 | C-110 | Review Rust contract owners, semantic fixtures and generated outputs before a consumer starts. Keep the vector and permission work behind their own compatibility and probe checks. |
 
 The vocabulary and catalog can advance while native contracts are reviewed. Serialize schema and generated declaration edits across both lanes. The navigation catalog can move existing labels and targets before route admission lands. Bind new Workbench targets after the native roster is integrated.
 
 ### Wave 2 · First run, Search and native hosts
 
-| Pair A in order | Pair B in order | Checkpoint |
-| --- | --- | --- |
-| WP-01 → WP-14 → WP-10 → WP-11 → WP-12 → WP-13 | WP-18 → WP-19 → WP-08a → WP-03 → WP-06 → WP-16 | The setup and Search journey now uses shared readiness, one inspector and visible attachment results. The native and browser hosts expose the tested agent, route, installer and progress behavior. |
+| Pair A in order | Pair B in order | Pair C in order | Checkpoint |
+| --- | --- | --- | --- |
+| WP-01 → WP-14 → WP-10 → WP-11 → WP-12 → WP-13 | WP-08a → WP-06 → WP-16 | WP-18 → WP-19 → WP-03 | The setup and Search journey now uses shared readiness, one inspector and visible attachment results. The native and browser hosts expose the tested agent, route, installer and progress behavior. |
 
 The setup packet uses an add-folder callback. The Search packet wires the root-preserving editor action into that callback when it lands. Run the quickest integrated journey on a matched debug pair before freezing an installable candidate.
 
 ### Wave 3 · Reviewed turn, reviews and Management
 
-| Pair A in order | Pair B in order | Checkpoint |
-| --- | --- | --- |
-| WP-07 → WP-09 → WP-15 | WP-04 → WP-17 → WP-20 | Approve and check the user journey across the final browser, editor and terminal surfaces. The coordinator resolves the sample-content decision before issuing its dependent edit. |
+| Pair A in order | Pair B in order | Pair C in order | Checkpoint |
+| --- | --- | --- | --- |
+| WP-07 → WP-09 → WP-15 | WP-04 → WP-17 | WP-20 | Approve and check the user journey across the final browser, editor and terminal surfaces. The coordinator resolves the sample-content decision before issuing its dependent edit. |
 
 ### Wave 4 · Candidate and release
 
@@ -359,7 +360,7 @@ The setup packet uses an add-folder callback. The Search packet wires the root-p
 
 ## Worktrees, file ownership and integration
 
-Reuse two verified Orca worktrees named `airk-191-opus` and `airk-191-sol` with warm, separate targets. The coordinator records the actual worktree, resolved target and named Cargo owner. Create each local package branch as `fix/1.9.1-<id>` with the package ID in lowercase, based on the latest reviewed `fix/1.9.1-fixes` SHA that contains its prerequisites. Both peers share the package worktree during an implementation turn. Change branches only after the lane's writes and Cargo descendants have settled. Reuse evidence on unchanged input identities.
+Use three Orca worktrees, `airk-191-opus`, `airk-191-sol` and `airk-191-sol2`, each with its own warm target. The three must not share a target. The coordinator records the actual worktree, resolved target and named Cargo owner. Create each local package branch as `fix/1.9.1-<id>` with the package ID in lowercase, based on the latest reviewed `fix/1.9.1-fixes` SHA that contains its prerequisites. Both peers share the package worktree during an implementation turn. Change branches only after the lane's writes and Cargo descendants have settled. Reuse evidence on unchanged input identities.
 
 Reserve the exact paths from the dispatch block before a writer begins. Apply these locks even when two packets touch different functions in one file:
 
@@ -371,7 +372,7 @@ Reserve the exact paths from the dispatch block before a writer begins. Apply th
 | VS Code Management `panel.ts`, `contracts.ts`, `editorWebview/management.tsx` and `serviceExtension.ts` | Finish the prerequisite readiness, error or catalog edit first. Rebase the later consumer on it before it writes. |
 | `airkctl` Admin and live terminal modules, installer hook maintenance and bundled Help | Reserve the individual files before edits. The catalog owns the hook command. The installer owns its invocation in Inno Setup. Land terminal changes before composer or context changes write to the same live module. |
 
-A lane keeps a handoff slot until the coordinator integrates the package, returns it for correction or records a blocker and releases its file locks. At most two completed handoffs can await review. Stop new implementation dispatches when two are waiting, review one at a time and resume when a slot opens. Hold a conflicting dispatch until its file owner lands. Clear it earlier only by narrowing the two verified file lists to disjoint edits.
+A lane keeps a handoff slot until the coordinator integrates the package, returns it for correction or records a blocker and releases its file locks. At most two completed handoffs can await review across all three lanes, so with three lanes the coordinator pauses the lane whose next package is least on the critical path when the queue is full. Stop new implementation dispatches when two are waiting, review one at a time and resume when a slot opens. Hold a conflicting dispatch until its file owner lands. Clear it earlier only by narrowing the two verified file lists to disjoint edits.
 
 The coordinator reviews the combined diff, asks the pair to correct gaps, validates the integrated result, and lands reviewed changes locally on `fix/1.9.1-fixes` within the authorized scope. Sign off with the verified human's `git commit -s` and check the DCO trailer. Record the exact source and artifact identities, commands and timings, owner decisions, unresolved issues and next executable action. The package branch lifecycle and integration are local. Push, PR, merge off the integration branch, publication and deployment follow their own owner authorizations.
 
