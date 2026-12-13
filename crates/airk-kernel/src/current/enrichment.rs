@@ -1323,7 +1323,7 @@ impl Kernel {
                 working_memory_bytes: admission.execution.plan.working_memory_bytes,
             };
             crate::service_execution::progress_phase(
-                airk_core::service_progress::WorkPhase::Preparing,
+                airk_core::service_progress::WorkPhase::Embedding,
             );
             let PreparedPlainVectors { mut files, vectors } = prepare_plain_vectors(
                 &read,

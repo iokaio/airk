@@ -173,11 +173,14 @@ impl Tracker {
             self.snapshot.indexed_files = Some(event.committed_artifacts);
             self.snapshot.total_files = event.total_artifacts;
         }
-        if event.phase == "enrichment_committed"
-            && let (Some(selected), Some(completed)) =
+        if event.phase == "enrichment_committed" {
+            self.snapshot.publications = self.snapshot.publications.saturating_add(1);
+            self.advance(now);
+            if let (Some(selected), Some(completed)) =
                 (event.selected_artifacts, event.completed_artifacts)
-        {
-            self.vector_file_counts = (completed <= selected).then_some((selected, completed));
+            {
+                self.vector_file_counts = (completed <= selected).then_some((selected, completed));
+            }
         }
         if let Some(units) = event.completed_units {
             self.snapshot.completed_semantic_units = Some(units);

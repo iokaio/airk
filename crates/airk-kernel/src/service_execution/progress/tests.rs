@@ -163,19 +163,114 @@ fn pause_excludes_idle_time_and_only_actual_boundaries_advance_counts() -> anyho
 }
 
 #[test]
-fn vector_commit_records_transient_file_counts() -> anyhow::Result<()> {
+fn vector_build_reports_embedding_and_counts_committed_batches() -> anyhow::Result<()> {
     let start = Instant::now();
     let mut tracker = tracker(start)?;
+    tracker.phase(WorkPhase::Embedding, start);
+    let initial = tracker.snapshot(start);
+    assert_eq!(initial.phase, WorkPhase::Embedding);
+    assert_eq!(initial.publications, 0);
+    assert_eq!(tracker.vector_counts(), None);
+
+    let first_commit = start + Duration::from_secs(1);
     tracker.indexed(
         &IndexProgress {
             phase: "enrichment_committed",
             selected_artifacts: Some(7),
             completed_artifacts: Some(3),
+            completed_units: Some(21),
             ..Default::default()
         },
-        start + Duration::from_secs(1),
+        first_commit,
     );
-    assert_eq!(tracker.vector_file_counts, Some((7, 3)));
+    let first = tracker.snapshot(first_commit);
+    assert_eq!(first.phase, WorkPhase::Publishing);
+    assert_eq!(first.publications, 1);
+    assert_eq!(first.completed_semantic_units, Some(21));
+    let counts = tracker.vector_counts().expect("first batch counts");
+    assert_eq!(
+        (counts.vector_selected_files, counts.vector_completed_files),
+        (7, 3)
+    );
+
+    let next_batch = start + Duration::from_secs(2);
+    tracker.phase(WorkPhase::Embedding, next_batch);
+    tracker.semantic_prepared(next_batch);
+    let between = tracker.snapshot(next_batch);
+    assert_eq!(between.phase, WorkPhase::Embedding);
+    assert_eq!(between.publications, 1);
+    assert_eq!(tracker.vector_counts(), Some(counts));
+
+    let second_commit = start + Duration::from_secs(3);
+    tracker.indexed(
+        &IndexProgress {
+            phase: "enrichment_committed",
+            selected_artifacts: Some(7),
+            completed_artifacts: Some(7),
+            completed_units: Some(45),
+            ..Default::default()
+        },
+        second_commit,
+    );
+    let second = tracker.snapshot(second_commit);
+    assert_eq!(second.phase, WorkPhase::Publishing);
+    assert_eq!(second.publications, 2);
+    assert_eq!(second.completed_semantic_units, Some(45));
+    assert_eq!(second.committed_changes, 0);
+    let counts = tracker.vector_counts().expect("second batch counts");
+    assert_eq!(
+        (counts.vector_selected_files, counts.vector_completed_files),
+        (7, 7)
+    );
+    Ok(())
+}
+
+#[test]
+fn file_reading_keeps_its_phases_and_publication_count() -> anyhow::Result<()> {
+    let now = Instant::now();
+    let mut tracker = tracker(now)?;
+    tracker.indexed(
+        &IndexProgress {
+            phase: "scan_started",
+            ..Default::default()
+        },
+        now,
+    );
+    assert_eq!(tracker.snapshot(now).phase, WorkPhase::Discovering);
+
+    tracker.capture(now);
+    tracker.extracted(now);
+    tracker.phase(WorkPhase::Preparing, now);
+    tracker.prepared(1, now);
+    assert_eq!(tracker.snapshot(now).phase, WorkPhase::Preparing);
+
+    tracker.phase(WorkPhase::Publishing, now);
+    tracker.committed(1, now);
+    let published = tracker.snapshot(now);
+    assert_eq!(published.phase, WorkPhase::Publishing);
+    assert_eq!(published.publications, 1);
+
+    tracker.indexed(
+        &IndexProgress {
+            phase: "base_coverage_complete",
+            committed_artifacts: 1,
+            total_artifacts: Some(1),
+            selected_artifacts: Some(1),
+            completed_artifacts: Some(0),
+            ..Default::default()
+        },
+        now,
+    );
+    let coverage = tracker.snapshot(now);
+    assert_eq!(coverage.phase, WorkPhase::Preparing);
+    assert_eq!(coverage.captured_files, 1);
+    assert_eq!(coverage.extracted_files, 1);
+    assert_eq!(coverage.prepared_changes, 1);
+    assert_eq!(coverage.committed_changes, 1);
+    assert_eq!(coverage.publications, 1);
+    assert_eq!(coverage.indexed_files, Some(1));
+    assert_eq!(coverage.total_files, Some(1));
+    assert_eq!(tracker.vector_counts(), None);
     Ok(())
 }
 
