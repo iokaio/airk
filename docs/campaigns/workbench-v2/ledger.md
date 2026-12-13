@@ -15234,3 +15234,4 @@ Screens still need the owner's approval before visible changes are built.
 - **Not run.** Linux, macOS, an installed service, and upgrade or rollback.
 
 **Recovery copy message (coordinator ruling, WP-08).** A successful edit of an existing agent settings file returns an optional `recovery` object with the copy's path and a message. It is added to the local command result only, and no generated schema changes. The plain text output shows it too. SCR-06 must show it on the Agents pages in the browser and VS Code.
+- **Exports (coordinator ruling).** When a user copies or downloads the result of their own Connect, repair or removal, it keeps the recovery copy's path. That result already names the settings file. The path stays out of support diagnostics, logs and the installed-agent export. SCR-06 must say that the downloaded result includes local paths.
