@@ -304,6 +304,16 @@ const CLIENT_NAMES: Readonly<Record<string, string>> = {
 };
 export const agentName = (id: string): string => Object.hasOwn(CLIENT_NAMES, id) ? CLIENT_NAMES[id] : 'Installed agent';
 
+function publicInstalledAgentReport(value: unknown): unknown {
+  const result = obj(value);
+  const envelope = result?.kind === 'ok' ? obj(result.envelope) : undefined;
+  const native = obj(envelope?.result);
+  if (!result || !envelope || !native || !Object.hasOwn(native, 'searched')) return value;
+  const publicNative = { ...native };
+  delete publicNative.searched;
+  return { ...result, envelope: { ...envelope, result: publicNative } };
+}
+
 function installationsOf(state: CallState<string>): WorkbenchClientInstallation[] | undefined {
   if (state.phase !== 'done' || state.result.kind !== 'ok'
       || state.result.envelope.operation !== CLIENT_INVENTORY_OPERATION) return undefined;
@@ -499,7 +509,9 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
     {state.phase === 'pending' && ui.LoadingState({ message: 'Checking installed agents…' })}
     {editor?.results?.length ? ui.TechnicalDetails({ filename: 'airk-agent-connections.json', value: editor.results,
       description: 'Connection and sign-in checks.' })
-      : state.phase === 'done' && ui.TechnicalDetails({ filename: 'airk-installed-agents.json', value: state.result })}
+      : state.phase === 'done' && ui.TechnicalDetails({ filename: 'airk-installed-agents.json',
+        value: publicInstalledAgentReport(state.result),
+        description: 'Searched folders are left out because they can include directories from your PATH.' })}
     {editor && (editor.folders.length ? <>
       <div class="row">
         <label class="field">Client <select value={client} onChange={event => setClient(event.currentTarget.value as typeof client)}>

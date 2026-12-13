@@ -4,6 +4,10 @@ import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { mkdtemp, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { download } from './catalogExports.mjs';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
@@ -223,8 +227,10 @@ test('browser Admin Agents shows every installed CLI in native roster order', ed
     { adapter_id: 'codex', executable: 'C:\\fixture\\Codex\\codex.exe' },
   ];
   const names = ['Claude Code', 'GitHub Copilot', 'Grok', 'Google Antigravity', 'Codex'];
+  const searched = [{ id: 'codex', folders: ['C:/fixture/fictional-owner-path-folder'] }];
+  const future_result = { nested: ['must', 'be', 'preserved'] };
   await withPage(t, 'agents', operation => {
-    if (operation === 'workbench.client_inventory') return { clients };
+    if (operation === 'workbench.client_inventory') return { clients, future_result, searched };
     if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
     return {};
   }, async (browser, calls) => {
@@ -236,7 +242,30 @@ test('browser Admin Agents shows every installed CLI in native roster order', ed
     await browser.observed(details);
     assert.equal(await browser.evaluate('(' + details + ').open'), false);
     await browser.evaluate('(' + details + ').querySelector("summary").click()');
-    assert.deepEqual(await browser.evaluate('JSON.parse((' + details + ').querySelector("pre").textContent).envelope.result.clients'), clients);
+
+    await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { writeText: async text => { window.copiedAgentReport = text; } },
+    })`);
+    const button = label => '[...(' + details + ').querySelectorAll("button")].find(button => button.textContent === ' + JSON.stringify(label) + ')';
+    await browser.evaluate(button('Copy JSON') + '.click()');
+    await browser.observed('typeof window.copiedAgentReport === "string"');
+    const directory = await mkdtemp(join(tmpdir(), 'airk-agent-inventory-export-'));
+    try {
+      await browser.call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
+      const downloaded = await download(browser, button('Download JSON'), 'airk-installed-agents.json', directory);
+      const projections = [
+        await browser.evaluate('(' + details + ').querySelector("pre").textContent'),
+        await browser.evaluate('window.copiedAgentReport'),
+        downloaded.toString(),
+      ];
+      for (const projection of projections) {
+        assert.ok(!projection.includes('fictional-owner-path-folder'));
+        assert.deepEqual(JSON.parse(projection).envelope.result, { clients, future_result });
+      }
+      assert.match(await browser.evaluate('(' + details + ').textContent'), /searched folders are left out/i);
+    } finally {
+      await rmdir(directory);
+    }
     assert.deepEqual(calls.filter(call => call.operation.startsWith('workbench.')), [
       { operation: 'workbench.client_inventory', body: {}, method: 'POST', intent: '1' },
     ]);
