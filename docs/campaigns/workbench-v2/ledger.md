@@ -15203,3 +15203,5 @@ Screens still need the owner's approval before visible changes are built.
 - Searched folders stay out of the Agents page export, and the page says so.
 - `airk agents hooks remove-all` tries every catalog client and exits nonzero when a removal is refused. The existing command keeps its behavior.
 - On Windows the saved user `PATH` is read with `CreateEnvironmentBlock`.
+
+**SCR-01 drawings approved (owner, 13 December 2026).** "new screens look good -- i think the pairs are on the right track -- i would like to review two more sets before having you take over approval". Set: lane A's `review/scr-01-r2`, 33 drawings in dark and light, source `c0a87d747`, with the decision 114 choices to be added. The browser build starts after the coordinator confirms that the revised set adds only those choices and review corrections. The two further sets are read as the SCR-02 and SCR-03 drawings. This replaces the earlier reading that the owner also approves the built captures of all three screens.
