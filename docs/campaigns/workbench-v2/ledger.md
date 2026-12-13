@@ -15181,3 +15181,14 @@ Screens still need the owner's approval before visible changes are built.
 **Next.** Lane A draws SCR-01 and SCR-02 as finished screens for the owner. Lane B continues `OWNER-01` and the native agent catalog. Lane C continues C-110.
 
 **Screen approval delegated (owner, 13 December 2026).** "As long as the first few are being done as designed in the initial planning and I approve them, you can approve them all as that will confirm the plan is aligned with the goal." The coordinator reads "the first few" as SCR-01, SCR-02 and SCR-03, both the drawings and the built screens. Until the owner has approved those, the coordinator approves no screen. The [plan](../../roadmap/1.9.1/impl-plan.md#owner-screenshot-approvals) lists what still goes to the owner.
+
+## 13 December 2026 — OWNER-01 command fix landed
+
+**Landed** at `2862b5bee` and `aa7186993`. VS Code **Check installed agents and sign-in** now runs through the verified one-shot command, so AIRK no longer refuses it.
+- **Proof (pair, Windows).** The button's request against a real `airk` process was refused before the fix and returned agent results after it. The result matched a direct `airk workbench clients` read.
+- **Guard.** The route test runs in the extension's normal `npm test` and fails when the old route is restored. The coordinator first returned the change because its guard was outside that suite. The coordinator read both commits and reran the two route tests: 2 passed.
+- **Sweep.** The pair compared every command the extension sends with the native commands that need the owner channel. It found no other wrong route.
+- **Not run.** The full extension suite, an installed VSIX, Linux and macOS.
+- **Still open.** Progress and failure text beside the button belong to SCR-06, so `OWNER-01` stays Open.
+
+**For the owner.** The real-process test needs a debug `airk` built with test support, so no suite runs it. The pair recommends adding it to Windows local qualification. No qualification or CI change has been made.

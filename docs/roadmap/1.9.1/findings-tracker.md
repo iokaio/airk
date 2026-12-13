@@ -233,7 +233,7 @@ Remedy: [agent-discovery-fix.md](agent-discovery-fix.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| OWNER-01 | blocker | VS Code "Check installed agents and sign-in" is always refused, and the page shows nothing | Open | | |
+| OWNER-01 | blocker | VS Code "Check installed agents and sign-in" is always refused, and the page shows nothing | Open | `2862b5bee`, `aa7186993` (the check runs) | Progress and failure beside the button remain for SCR-06 |
 | grok-known-02 | blocker | Browser Connection and Sign-in always "Not checked"; fixed folders; no Gemini; four lists (recorded in this note) | Open | | |
 | OPUS-054 | major | Inventory and Connection columns (recorded in this note) | Open | | |
 | grok-049 | major | Browser button and table promise sign-in checks they cannot make | Open | | |
