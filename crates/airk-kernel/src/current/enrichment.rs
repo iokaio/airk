@@ -1322,9 +1322,18 @@ impl Kernel {
                 max_workers: admission.execution.plan.inference_workers,
                 working_memory_bytes: admission.execution.plan.working_memory_bytes,
             };
-            crate::service_execution::progress_phase(
-                airk_core::service_progress::WorkPhase::Embedding,
-            );
+            if admission.expected_publication.is_some() {
+                // An inline rebuild keeps its source job's progress accounting.
+                crate::service_execution::progress_phase(
+                    airk_core::service_progress::WorkPhase::Preparing,
+                );
+            } else {
+                crate::service_execution::progress_waiting(None);
+                crate::service_execution::progress_indexed(&airk_core::readiness::IndexProgress {
+                    phase: "enrichment_started",
+                    ..Default::default()
+                });
+            }
             let PreparedPlainVectors { mut files, vectors } = prepare_plain_vectors(
                 &read,
                 &writer,

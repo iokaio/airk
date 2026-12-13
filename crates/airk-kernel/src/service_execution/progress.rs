@@ -10,6 +10,7 @@ mod tests;
 
 pub(super) struct Tracker {
     snapshot: WorkProgress,
+    vector_build: bool,
     vector_file_counts: Option<(u64, u64)>,
     started: Instant,
     phase_started: Instant,
@@ -50,6 +51,7 @@ impl Tracker {
                 completed_semantic_units: None,
                 publication: None,
             },
+            vector_build: false,
             vector_file_counts: None,
             started: now,
             phase_started: now,
@@ -164,7 +166,11 @@ impl Tracker {
     pub(super) fn indexed(&mut self, event: &IndexProgress, now: Instant) {
         let phase = match event.phase {
             "scan_started" => WorkPhase::Discovering,
-            "enrichment_started" | "enrichment_prepared" => WorkPhase::Embedding,
+            "enrichment_started" => {
+                self.vector_build = true;
+                WorkPhase::Embedding
+            }
+            "enrichment_prepared" => WorkPhase::Embedding,
             "enrichment_committed" => WorkPhase::Publishing,
             _ => WorkPhase::Preparing,
         };
@@ -174,8 +180,10 @@ impl Tracker {
             self.snapshot.total_files = event.total_artifacts;
         }
         if event.phase == "enrichment_committed" {
-            self.snapshot.publications = self.snapshot.publications.saturating_add(1);
-            self.advance(now);
+            if self.vector_build {
+                self.snapshot.publications = self.snapshot.publications.saturating_add(1);
+                self.advance(now);
+            }
             if let (Some(selected), Some(completed)) =
                 (event.selected_artifacts, event.completed_artifacts)
             {

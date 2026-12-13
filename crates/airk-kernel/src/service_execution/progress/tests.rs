@@ -166,7 +166,11 @@ fn pause_excludes_idle_time_and_only_actual_boundaries_advance_counts() -> anyho
 fn vector_build_reports_embedding_and_counts_committed_batches() -> anyhow::Result<()> {
     let start = Instant::now();
     let mut tracker = tracker(start)?;
-    tracker.phase(WorkPhase::Embedding, start);
+    let embedding_started = IndexProgress {
+        phase: "enrichment_started",
+        ..Default::default()
+    };
+    tracker.indexed(&embedding_started, start);
     let initial = tracker.snapshot(start);
     assert_eq!(initial.phase, WorkPhase::Embedding);
     assert_eq!(initial.publications, 0);
@@ -194,7 +198,7 @@ fn vector_build_reports_embedding_and_counts_committed_batches() -> anyhow::Resu
     );
 
     let next_batch = start + Duration::from_secs(2);
-    tracker.phase(WorkPhase::Embedding, next_batch);
+    tracker.indexed(&embedding_started, next_batch);
     tracker.semantic_prepared(next_batch);
     let between = tracker.snapshot(next_batch);
     assert_eq!(between.phase, WorkPhase::Embedding);
@@ -271,6 +275,27 @@ fn file_reading_keeps_its_phases_and_publication_count() -> anyhow::Result<()> {
     assert_eq!(coverage.indexed_files, Some(1));
     assert_eq!(coverage.total_files, Some(1));
     assert_eq!(tracker.vector_counts(), None);
+
+    // A rebuild can embed inline after reading sources.
+    tracker.phase(WorkPhase::Preparing, now);
+    tracker.semantic_prepared(now);
+    assert_eq!(tracker.snapshot(now).phase, WorkPhase::Preparing);
+    tracker.phase(WorkPhase::Publishing, now);
+    tracker.indexed(
+        &IndexProgress {
+            phase: "enrichment_committed",
+            selected_artifacts: Some(1),
+            completed_artifacts: Some(1),
+            completed_units: Some(3),
+            ..Default::default()
+        },
+        now,
+    );
+    let inline = tracker.snapshot(now);
+    assert_eq!(inline.phase, WorkPhase::Publishing);
+    assert_eq!(inline.publications, 1);
+    assert_eq!(inline.committed_changes, 1);
+    assert_eq!(inline.completed_semantic_units, Some(3));
     Ok(())
 }
 
