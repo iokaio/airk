@@ -347,7 +347,7 @@ A screen delivery meets every acceptance item and closes every finding its packa
 | SCR-09 Terminal | drawing | WP-19; the terminal parts of WP-05, WP-07, WP-15 and WP-18 (`airk index status`) | none | C | C-110 |
 | SCR-10 Installers | drawing | WP-03 | none | C | SCR-09, WP-08 hook command |
 
-Native work with no screen of its own: C-109, C-110 and C-111 (landed), the WP-08 discovery, catalog contract and hook command, the WP-18 kernel progress events, and WP-08a (Gemini CLI).
+Native work with no screen of its own: C-109, C-110 and C-111 (landed), the WP-18 kernel progress events (landed), the WP-08 discovery, catalog contract and hook command, and WP-08a (Gemini CLI).
 
 **Rules.**
 - A shared module lands with the first screen that uses it, and keeps the other hosts working until their own screen lands.
