@@ -93,6 +93,8 @@ These changes affect:
 
 On the laptop, open **Project spaces** and note whether munarium appears with an **Open Workbench** button, or whether the page says "No project spaces yet". The answer shows whether the user also hit the empty-picker dead end. Setup creates a project for each new folder, but the picker does not refresh after Add folder ([project-spaces-and-terminology-fix.md](project-spaces-and-terminology-fix.md)). Note whether a page reload changes the answer.
 
+**Recorded 13 December 2026 (owner).** The page said that there were no project spaces, so the owner did reach the empty-picker dead end. Whether a reload changes it has not been reported.
+
 ## Findings covered
 
 | Finding ID | Auditor | Severity | One-line summary |

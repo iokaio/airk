@@ -15136,3 +15136,14 @@ Screens still need the owner's approval before visible changes are built.
 - C-109 may edit `scripts/tests/test_contract_types.py`, `scripts/dev/check-workbench-help.py` and its test. An admitted Workbench view with no screen must be a pending row owned by WP-16.
 - WP-05 may add `scripts/appearance-review/project_console.py` if no existing console driver fits. After scope approval it may admit `packages/ui/src/terms.ts` to the VS Code bundles that use it.
 - WP-21 owns the old project names in Help article text, which no package owned before.
+
+## 13 December 2026 — Laptop evidence and the C-110 request flag
+
+**Laptop evidence (owner, G-EVIDENCE).**
+- Agents were installed in their default locations. The Agents page listed three and showed none as connected. The browser page cannot show a connection in 1.9.0 (cause 3 of the [agent note](../../roadmap/1.9.1/agent-discovery-fix.md)).
+- Project spaces said there were none, so the owner reached the empty-picker dead end.
+- Still missing: the exact Codex, Copilot and Gemini paths; whether the Workbench picker offers Codex and Copilot; whether a reload changes Project spaces; and the Inspect passage and Add to context results. WP-08, WP-10 and WP-11 keep those diagnoses open.
+
+**Owner decision.** Gemini CLI may be installed on this PC for WP-08 and C-111. It is not installed yet.
+
+**Coordinator decision (C-110).** The native Progress request gains an optional `include_vector_counts` flag, default false and omitted when false. Without it, a reply keeps the 1.9.0 shape even during a vector build. No external client sets it. The native file list is reserved for lane C; the generated contract files stay with lane B until it releases them.

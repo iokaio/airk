@@ -42,6 +42,8 @@ An agent installed any other way is not found. Examples:
 
 On the owner's development workstation all five are found, because they were installed in exactly these folders. On the laptop, Codex and Copilot must have been installed somewhere else. The exact locations still need confirming there (see [Evidence still needed](#evidence-still-needed)).
 
+**Owner report, 13 December 2026:** the agents on the laptop were installed in their default locations, three were listed and none showed as connected. So "installed somewhere else" does not mean an unusual choice by the user: the fixed list probably misses a default location of a supported installer. The exact paths are still unknown. WP-08 must therefore cover the default location of each official install method, not only custom folders.
+
 On Linux and macOS, `path_executable` searches `PATH`, but it uses the service's own `PATH`. A background service started by launchd or systemd usually has a much shorter `PATH` than the user's shell. It often lacks `~/.local/bin`, the npm global folder and `/opt/homebrew/bin`, so those platforms can miss agents in the same way.
 
 The same inventory feeds the Workbench agent picker ("shared by the Workbench picker and Admin" in `inventory.rs`). An agent missing here may therefore also be missing from the Workbench Send menu on that machine. That needs confirming on the laptop.
