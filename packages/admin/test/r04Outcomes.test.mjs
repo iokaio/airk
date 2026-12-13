@@ -28,7 +28,8 @@ globalThis.window = { sessionStorage: { getItem: key => preparationStorage.get(k
 
 const bundled = await build({
   stdin: { contents: `export * from './api'; export * from './envelope'; export { Outcome } from './render';
-    export { ApplyCatalog, ApplySetup, MakeReadable, PolicyPanel, ReviewHint } from './indexLibrary';`,
+    export { ApplyCatalog, ReviewHint } from './catalogChange'; export { ApplySetup } from './addFolder';
+    export { MakeReadable, PolicyPanel } from './indexPage';`,
     resolveDir: sourceDir, sourcefile: 'r04-observation.ts' },
   bundle: true, write: false, format: 'esm', platform: 'node', target: 'node24',
   jsx: 'automatic', jsxImportSource: 'preact',
@@ -49,16 +50,16 @@ const bundled = await build({
       // Root callback observations are visible; real provider transitions have DOM coverage.
       export function useContext(){host().cursor++;return true;}
     ` }));
-    plugin.onResolve({ filter: /^\.\/session$/ }, args => (args.importer.endsWith('api.ts') || args.importer.endsWith('indexLibrary.tsx'))
+    plugin.onResolve({ filter: /^\.\/session$/ }, args => /(?:api\.ts|catalogChange\.tsx|addFolder\.tsx|indexPage\.tsx)$/.test(args.importer)
       ? { path: 'session', namespace: 'r04-session' } : undefined);
     plugin.onLoad({ filter: /.*/, namespace: 'r04-session' }, () => ({ contents: `
       export function currentSession(){return globalThis.__airkR04Session;}
       export function dropSession(){globalThis.__airkR04Session=null;}
     ` }));
-    plugin.onLoad({ filter: /indexLibrary\.tsx$/ }, async args => ({
-      contents: `${await readFile(args.path, 'utf8')}\nexport { ApplyCatalog, ApplySetup, MakeReadable, PolicyPanel, ReviewHint };`,
-      loader: 'tsx', resolveDir: dirname(args.path),
-    }));
+    for (const [file, names] of [['catalogChange', 'ApplyCatalog'], ['addFolder', 'ApplySetup'], ['indexPage', 'MakeReadable, PolicyPanel']])
+      plugin.onLoad({ filter: new RegExp(`${file}\\.tsx$`) }, async args => ({
+        contents: `${await readFile(args.path, 'utf8')}\nexport { ${names} };`, loader: 'tsx', resolveDir: dirname(args.path),
+      }));
   } }],
 });
 const actual = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);

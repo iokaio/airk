@@ -70,11 +70,16 @@ COPY fixtures/inference-reference/minilm-inputs.json ./fixtures/inference-refere
 COPY packages/admin/src/ReviewScreen.tsx ./packages/admin/src/ReviewScreen.tsx
 COPY packages/admin/src/EvidenceToolsScreen.tsx ./packages/admin/src/EvidenceToolsScreen.tsx
 COPY packages/admin/src/SearchScreen.tsx ./packages/admin/src/SearchScreen.tsx
+COPY packages/admin/src/addFolder.tsx ./packages/admin/src/addFolder.tsx
 COPY packages/admin/src/browserReview.ts ./packages/admin/src/browserReview.ts
 COPY packages/admin/src/browserEvidenceRoutes.ts ./packages/admin/src/browserEvidenceRoutes.ts
+COPY packages/admin/src/catalogChange.tsx ./packages/admin/src/catalogChange.tsx
+COPY packages/admin/src/catalogList.tsx ./packages/admin/src/catalogList.tsx
 COPY packages/admin/src/evidenceExports.ts ./packages/admin/src/evidenceExports.ts
 COPY packages/admin/src/folderPrefill.ts ./packages/admin/src/folderPrefill.ts
 COPY packages/admin/src/guidedEvidence.ts ./packages/admin/src/guidedEvidence.ts
+COPY packages/admin/src/indexPage.tsx ./packages/admin/src/indexPage.tsx
+COPY packages/admin/src/projectCatalog.tsx ./packages/admin/src/projectCatalog.tsx
 COPY packages/admin/src/reviewRead.ts ./packages/admin/src/reviewRead.ts
 COPY packages/admin/src/workflowLifetime.ts ./packages/admin/src/workflowLifetime.ts
 COPY packages/ui/src/evidenceCore.ts ./packages/ui/src/evidenceCore.ts
