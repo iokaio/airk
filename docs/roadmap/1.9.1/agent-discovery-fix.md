@@ -151,7 +151,7 @@ In browser Management, the agent pages are mostly read-only, and they send the u
 1. **Search the user's `PATH` as well as the fixed folders on Windows.** Read `PATH` from the user's environment (registry `HKCU\Environment` plus the system value), not just the service process's own. Accept `.exe` files and the npm `.cmd` shims, and resolve a shim to the program it launches. Keep the fixed folders as a fallback.
 2. **On Linux and macOS, also search the user's login-shell `PATH`** and the usual user folders (`~/.local/bin`, the npm global `bin`, `/opt/homebrew/bin`, `/usr/local/bin`), not only the service's `PATH`.
 3. **Show what was searched.** When an agent is not found, its row should say "Not found" and the technical details should list the folders checked. Then a user can see why, and can name the location in a setting if needed.
-4. **Settle Gemini CLI** as described above, so the Agents and Agent settings tabs list the same agents.
+4. **Gemini CLI: MCP client only (owner decision, 13 December 2026).** In 1.9.1 Gemini CLI is supported only as an MCP client that the user connects through Manual setup; it is not a Workbench agent. Remove `gemini` from the Agent profiles menu (`AgentProfiles.tsx:18`) and every other Workbench-only agent list, and remove the unused Gemini detection path in `windows_executable` (it points at a JavaScript file). Keep Gemini in the `airk agents` configuration recognizer and in Manual setup. Full Workbench support for Gemini (launch adapter, permission mapping, approval relay and qualification) is post-1.9 work, recorded in `docs/roadmap/todo.md`.
 5. **Make the browser page honest, or make it complete.** Either:
    - (a) drop the Connection and Sign-in columns in the browser and label the button "Find installed agents"; or
    - (b) add a service read that checks each found agent's AIRK connection and sign-in status, so the browser shows the same results as VS Code.
@@ -210,7 +210,7 @@ Also save the **Technical details** JSON from the Agents tab after clicking **Ch
 
 ## Owner decisions
 
-1. **Gemini CLI** (cause 2): a supported Workbench agent in 1.9.1, or removed from Agent settings?
+1. **Gemini CLI** (cause 2). **Decided by the owner, 13 December 2026:** MCP client only in 1.9.1, removed from Workbench agent lists; Workbench support is post-1.9 (see fix step 4).
 2. **Browser Connection and Sign-in columns** (cause 3): option (a) or (b)?
 3. **Browser changes to agent settings.** Keep the browser read-only for agent policy and connections, and add only the terminal route (this plan)? Or add Admin operations for these changes, which needs a contract decision?
 

@@ -36,7 +36,7 @@ Fix the foundations first. They make every other screen honest about what is rea
 | 5 | [project-spaces-and-terminology-fix.md](project-spaces-and-terminology-fix.md) | One user-facing name for a project, which today is called an index set, project space, project, workspace or window scope. Removes dead ends before the first project, refreshes the picker, and shows "Make readable" only when it is needed | 4 | 9 | 3 | 0 |
 | 6 | [management-workbench-navigation-fix.md](management-workbench-navigation-fix.md) † | A Workbench link in browser Management. "Search and evidence" and "Review" are no longer bare pickers, and "Open Workbench" works from an index on both hosts | 2 | 5 | 2 | 0 |
 | 7 | [agent-chat-readiness-fix.md](agent-chat-readiness-fix.md) | Agents load when the Workbench opens, without a hidden "Choose or refresh clients". The browser helper command is named. Preview and Send say why they are disabled. Also fixes the fixed working folder, the dead "Allow sub-agents" checkbox, level, billing and agent names, and the terminal defaulting to Claude | 8 | 20 | 14 | 4 |
-| 8 | [agent-discovery-fix.md](agent-discovery-fix.md) † | Finds agents outside fixed Windows folders and includes Gemini CLI. Browser Agents can show connection and sign-in. Replaces 16 hand-written agent lists with one catalog, and fixes MCP `scope_required` after connecting and the hidden Copilot registration gate | 2 | 16 | 6 | 0 |
+| 8 | [agent-discovery-fix.md](agent-discovery-fix.md) † | Finds agents outside fixed Windows folders; Gemini CLI is an MCP client only, removed from Workbench agent lists. Browser Agents can show connection and sign-in. Replaces 16 hand-written agent lists with one catalog, and fixes MCP `scope_required` after connecting and the hidden Copilot registration gate | 2 | 16 | 6 | 0 |
 
 ### 3. Workbench: search, results and context
 
@@ -91,6 +91,6 @@ The simplification proposal (`docs/roadmap/simplification.md`) conflicted with t
 Several files end with "Owner decisions". The ones that block implementation are:
 - **Project name.** Which single name users see for a project: item 5.
 - **Workbench URLs.** Whether browser Workbench screens get their own URLs. That needs a native route change and a contract decision; URL fragments avoid it. Item 16.
-- **Gemini CLI.** Whether Gemini CLI is a supported Workbench agent: item 8.
+- ~~**Gemini CLI.**~~ Decided 13 December 2026: an MCP client only in 1.9.1, not a Workbench agent (item 8).
 - **Progress fields.** Whether vector-build progress adds fields to the service's progress record. That is a wire-shape change needing a contract decision. Item 18.
 - **Sample content.** Which design-sample features are removed outright and which wait for real data: item 9.
