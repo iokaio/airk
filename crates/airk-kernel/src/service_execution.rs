@@ -168,13 +168,21 @@ fn observe(action: impl FnOnce(&mut progress::Tracker, Instant)) {
     });
 }
 pub fn progress() -> Option<airk_core::service_progress::WorkProgress> {
+    progress_with_vector_counts().map(|(progress, _)| progress)
+}
+
+/// Sample the retained progress view and the transient counts together.
+pub fn progress_with_vector_counts() -> Option<(
+    airk_core::service_progress::WorkProgress,
+    Option<airk_core::service_progress::VectorFileCounts>,
+)> {
     with_owner(|owner| {
         owner
             .progress
             .lock()
             .ok()?
             .as_ref()
-            .map(|progress| progress.snapshot(Instant::now()))
+            .map(|tracker| (tracker.snapshot(Instant::now()), tracker.vector_counts()))
     })
     .flatten()
 }

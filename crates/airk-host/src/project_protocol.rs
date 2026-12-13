@@ -422,9 +422,65 @@ pub struct WorkObservation {
     pub maintenance: Option<airk_core::service::MaintenanceObservation>,
     pub progress: Option<Box<airk_core::service_progress::WorkProgress>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector_counts: Option<airk_core::service_progress::VectorFileCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_for: Option<airk_core::service_resources::WaitReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<crate::service_logs::JobFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrity_observation_failure: Option<String>,
+}
+
+#[cfg(test)]
+mod vector_work_status_tests {
+    use super::Reply;
+    use serde_json::json;
+
+    #[test]
+    fn work_status_without_vector_counts_preserves_legacy_bytes() -> anyhow::Result<()> {
+        let legacy = r#"{"status":"work_status","active":null,"finished":null,"maintenance":null,"progress":null}"#;
+        let reply: Reply = serde_json::from_str(legacy)?;
+        assert_eq!(serde_json::to_string(&reply)?, legacy);
+        Ok(())
+    }
+
+    #[test]
+    fn work_status_carries_vector_counts_beside_current_progress() -> anyhow::Result<()> {
+        let frame = json!({
+            "status": "work_status",
+            "active": "33333333333333333333333333333333",
+            "finished": null,
+            "maintenance": null,
+            "progress": {
+                "job": "4444444444444444444444444444444444444444444444444444444444444444",
+                "grant": "33333333333333333333333333333333",
+                "sequence": 1,
+                "phase": "publishing",
+                "paused": false,
+                "stalled": false,
+                "elapsed_ms": 10,
+                "phase_elapsed_ms": 5,
+                "phase_totals_ms": {},
+                "last_advance_age_ms": 0,
+                "unpaused_idle_ms": 0,
+                "captured_files": 0,
+                "extracted_files": 0,
+                "prepared_changes": 0,
+                "committed_changes": 0,
+                "publications": 0,
+                "verified_objects": 0,
+                "indexed_files": null,
+                "total_files": null,
+                "completed_semantic_units": 19,
+                "publication": null
+            },
+            "vector_counts": {
+                "vector_selected_files": 7,
+                "vector_completed_files": 3
+            }
+        });
+        let reply: Reply = serde_json::from_value(frame.clone())?;
+        assert_eq!(serde_json::to_value(reply)?, frame);
+        Ok(())
+    }
 }

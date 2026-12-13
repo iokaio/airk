@@ -192,6 +192,15 @@ impl Tracker {
             self.changed();
         }
     }
+    pub(super) fn vector_counts(&self) -> Option<airk_core::service_progress::VectorFileCounts> {
+        self.vector_file_counts.map(|(selected, completed)| {
+            airk_core::service_progress::VectorFileCounts {
+                vector_selected_files: selected,
+                vector_completed_files: completed,
+            }
+        })
+    }
+
     pub(super) fn snapshot(&self, now: Instant) -> WorkProgress {
         let now = self.finished.unwrap_or(now);
         let mut value = self.snapshot.clone();

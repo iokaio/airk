@@ -416,6 +416,7 @@ mod tests {
                 finished: Some(Incarnation::from_bytes([1; 16])),
                 maintenance: None,
                 progress: None,
+                vector_counts: None,
                 waiting_for: None,
                 integrity_observation_failure: None,
                 failure: Some(JobFailure {

@@ -169,6 +169,35 @@ struct WorkState {
     integrity_observation_failure: Option<String>,
 }
 
+fn work_status_reply(
+    residency: &Residency,
+    status: &mut WorkState,
+    progress: Option<Box<airk_core::service_progress::WorkProgress>>,
+    vector_counts: Option<airk_core::service_progress::VectorFileCounts>,
+) -> Reply {
+    Reply::WorkStatus {
+        observation: protocol::WorkObservation {
+            active: status.active,
+            finished: status.finished,
+            maintenance: status.maintenance.clone(),
+            failure: status.failure.clone(),
+            integrity_observation_failure: status.integrity_observation_failure.take(),
+            vector_counts: vector_counts.filter(|counts| {
+                residency.scope().is_some()
+                    && status
+                        .active
+                        .zip(progress.as_ref())
+                        .is_some_and(|(active, progress)| active == progress.grant)
+                    && counts.vector_completed_files <= counts.vector_selected_files
+            }),
+            progress,
+            waiting_for: status
+                .active
+                .and_then(|_| airk_kernel::service_execution::waiting_for()),
+        },
+    }
+}
+
 fn integrity_observation_code(error: &anyhow::Error) -> &'static str {
     if error.is::<airk_store::service::collection::integrity::native_owner::NativeOwnerRecoveryRequired>() {
         "native_owner_recovery_required"
@@ -2064,7 +2093,13 @@ pub(crate) async fn serve(
                         if expected==identity {maintenance_waiting.store(keep_for_maintenance,Ordering::Release);}
                         if expected==identity && let Some(control)=control {airk_kernel::service_execution::control(identity,control.grant,control.paused,control.canceled,control.yield_to_source)?;}
                         let mut status=work_status.lock().map_err(|_|anyhow::anyhow!("work status unavailable"))?;
-                        let reply=if expected==identity{Reply::WorkStatus{observation:protocol::WorkObservation{active:status.active,finished:status.finished,maintenance:status.maintenance.clone(),failure:status.failure.clone(),integrity_observation_failure:status.integrity_observation_failure.take(),progress:airk_kernel::service_execution::progress().map(Box::new),waiting_for:status.active.and_then(|_|airk_kernel::service_execution::waiting_for())}}}else{Reply::Failed};
+                        let reply = if expected == identity {
+                            let (progress, vector_counts) = airk_kernel::service_execution::progress_with_vector_counts()
+                                .map_or((None, None), |(progress, counts)| (Some(Box::new(progress)), counts));
+                            work_status_reply(&residency, &mut status, progress, vector_counts)
+                        } else {
+                            Reply::Failed
+                        };
                         replies.send(reply)?;
                     },
                     Some(Command::Grant{caller})=>{
@@ -2143,6 +2178,107 @@ pub(crate) async fn serve(
 
 #[cfg(test)]
 mod response_tests;
+
+#[cfg(test)]
+mod vector_progress_tests {
+    use super::*;
+
+    #[test]
+    fn private_work_status_projects_matching_counts_for_service_residency() {
+        let grant = airk_core::identity::Incarnation::from_bytes([9; 16]);
+        let progress = airk_core::service_progress::WorkProgress {
+            job: airk_core::identity::Sha256Digest::from_bytes([8; 32]),
+            grant,
+            sequence: 1,
+            phase: airk_core::service_progress::WorkPhase::Publishing,
+            paused: false,
+            stalled: false,
+            elapsed_ms: 10,
+            phase_elapsed_ms: 5,
+            phase_totals_ms: Default::default(),
+            last_advance_age_ms: Some(0),
+            unpaused_idle_ms: 0,
+            captured_files: 0,
+            extracted_files: 0,
+            prepared_changes: 0,
+            committed_changes: 0,
+            publications: 1,
+            verified_objects: 0,
+            indexed_files: None,
+            total_files: None,
+            completed_semantic_units: Some(19),
+            publication: None,
+        };
+        let counts = airk_core::service_progress::VectorFileCounts {
+            vector_selected_files: 7,
+            vector_completed_files: 3,
+        };
+        let mut state = WorkState {
+            active: Some(grant),
+            ..Default::default()
+        };
+        let reply = work_status_reply(
+            &Residency::Service(crate::worker_scope::WorkerScope::new()),
+            &mut state,
+            Some(Box::new(progress)),
+            Some(counts),
+        );
+        let Reply::WorkStatus { observation } = reply else {
+            panic!("unexpected service worker reply");
+        };
+        assert_eq!(
+            observation.progress.as_ref().map(|value| value.grant),
+            Some(grant)
+        );
+        assert_eq!(observation.vector_counts, Some(counts));
+    }
+
+    #[test]
+    fn private_work_status_omits_counts_for_process_residency() {
+        let grant = airk_core::identity::Incarnation::from_bytes([9; 16]);
+        let progress = airk_core::service_progress::WorkProgress {
+            job: airk_core::identity::Sha256Digest::from_bytes([8; 32]),
+            grant,
+            sequence: 1,
+            phase: airk_core::service_progress::WorkPhase::Publishing,
+            paused: false,
+            stalled: false,
+            elapsed_ms: 10,
+            phase_elapsed_ms: 5,
+            phase_totals_ms: Default::default(),
+            last_advance_age_ms: Some(0),
+            unpaused_idle_ms: 0,
+            captured_files: 0,
+            extracted_files: 0,
+            prepared_changes: 0,
+            committed_changes: 0,
+            publications: 1,
+            verified_objects: 0,
+            indexed_files: None,
+            total_files: None,
+            completed_semantic_units: Some(19),
+            publication: None,
+        };
+        let counts = airk_core::service_progress::VectorFileCounts {
+            vector_selected_files: 7,
+            vector_completed_files: 3,
+        };
+        let mut state = WorkState {
+            active: Some(grant),
+            ..Default::default()
+        };
+        let reply = work_status_reply(
+            &Residency::Process,
+            &mut state,
+            Some(Box::new(progress)),
+            Some(counts),
+        );
+        let Reply::WorkStatus { observation } = reply else {
+            panic!("unexpected process worker reply");
+        };
+        assert_eq!(observation.vector_counts, None);
+    }
+}
 
 #[cfg(test)]
 mod diagnostic_tests;

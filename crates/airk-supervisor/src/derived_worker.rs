@@ -147,6 +147,7 @@ pub(crate) fn serve(
         finished: None,
         maintenance: None,
         progress: None,
+        vector_counts: None,
     }));
     let closing = Arc::new(AtomicBool::new(false));
     let mut job = CleanupJob {
