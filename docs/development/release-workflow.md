@@ -46,8 +46,10 @@ gh workflow run github-release.yml --ref main -f candidate_sha="$SHA" -f channel
 
 The rehearsal runs four independent build/test jobs on standard Linux x64,
 Windows x64, Apple Silicon and Intel macOS. Each builds the split pair once,
-runs install lifecycle, real-model indexing/retrieval and one abrupt-kill
-recovery, then packages and uploads the tested payload. A separate Linux
+including the build's model self-test, runs the real-model indexing and
+retrieval canary, then packages and uploads the tested payload. Install
+lifecycle and abrupt-kill recovery run in local qualification only
+([Before a release PR](../../CONTRIBUTING.md#before-a-release-pr)). A separate Linux
 job builds and smokes the container, and the extension job builds the one
 universal VSIX. Signing starts after all six jobs succeed. [Workflow source](../../.github/workflows/github-release.yml)
 

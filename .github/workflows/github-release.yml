@@ -139,12 +139,8 @@ jobs:
           python -c "import os, pathlib; print('AIRK_BUNDLED_MODEL_DIR=' + str(pathlib.Path('target/local-vector-model').resolve()), file=open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8'))"
       - name: Build the shipping service and CLI once
         run: python scripts/build-service-runtime.py --profile release --destination artifacts/runtime/${{ matrix.target }} --diagnose-publish
-      - name: Installed process roles and client lifetime
-        run: python scripts/check-service-install.py --runtime artifacts/runtime/${{ matrix.target }} --preserve-pair-metadata
       - name: Real model indexing and retrieval
         run: python scripts/check-transformer-model.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.service }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.cli }} --preserve-pair-metadata
-      - name: Abrupt termination and coherent recovery
-        run: python scripts/check-publication-faults.py --binary artifacts/runtime/${{ matrix.target }}/${{ matrix.service }} --airkctl artifacts/runtime/${{ matrix.target }}/${{ matrix.cli }} --preserve-pair-metadata --attempts 1 --output artifacts/ci/publication-faults.json
       - name: Package and verify the tested pair
         run: python scripts/package-native.py --target ${{ matrix.target }} --runtime-dir artifacts/runtime/${{ matrix.target }}
       # Upload only the completed archive and manifest. The tested images remain in place.
