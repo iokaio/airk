@@ -1103,7 +1103,10 @@ mod tests {
                 assert_eq!(error.code, "catalog_revision_changed");
             } else {
                 assert_eq!(error.code, "scoped_read_unavailable");
-                assert!(error.message.contains("repeated page cursor"));
+                assert_eq!(
+                    error.message,
+                    "AIRK could not load the next page of projects and indexes. Open Projects in AIRK Management and choose again."
+                );
             }
         }
     }
