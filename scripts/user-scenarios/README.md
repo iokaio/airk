@@ -1,0 +1,41 @@
+# Protect a user-scenario test project
+
+Use this tool before and after an edit scenario in a local Git worktree. Read [Protect the test project](../../docs/development/testing/user-scenario-testing.md#protect-the-test-project) before running a scenario. Use Python 3.13 or newer and Git on PATH. Run the commands from the AIRK checkout and set `$project` to the separate test checkout's root.
+
+```powershell
+python scripts/user-scenarios/project_guard.py record --project "$project" --run setup-01 start.json
+python scripts/user-scenarios/project_guard.py save --project "$project" --run setup-01 start.json saved.json --file 'docs/Example café.md' --file 'docs/New example.md'
+# Run the edit scenario and stop its writers.
+python scripts/user-scenarios/project_guard.py record --project "$project" --run setup-01 --baseline start.json end.json
+python scripts/user-scenarios/project_guard.py compare --run setup-01 start.json end.json --allow 'docs/Example café.md' --allow 'docs/New example.md'
+python scripts/user-scenarios/project_guard.py restore --project "$project" --run setup-01 start.json end.json saved.json
+python scripts/user-scenarios/project_guard.py record --project "$project" --run setup-01 --baseline start.json restored.json
+python scripts/user-scenarios/project_guard.py compare --run setup-01 start.json restored.json
+```
+
+Use a fresh run name for each scenario and a new record name for each observation. Names passed to `--file` and `--allow` are exact project-relative files with `/` separators. Name the files a scenario may create before it runs. `--allow` permits only worktree changes. Staging a named file still fails the comparison. With no `--allow`, any recorded difference fails it. Exit status `0` means the command completed and there were no unexpected differences. Status `1` means a comparison found unexpected differences and `2` means the tool could not establish or safely act on the evidence.
+
+Stop all agent scenarios if `record`, `compare` or `restore` fails. Keep the evidence and tell the owner. Run `restore` only after comparing the result and confirming that the changes were within the scenario. It preflights every named file, checks the project against the result, then restores changed regular files and removes named files created by the scenario. Save the backup until the final comparison passes.
+
+## Files and privacy
+
+Evidence stays under `artifacts/user-scenarios/<run>/` in the AIRK checkout. It contains file names and Git metadata fingerprints. A backup contains the exact bytes of named files that existed when saved. Keep the directory private. The terminal reports changed categories and counts, with paths for tracked and explicitly allowed files. Ignored items show only counts and the location of the private records.
+
+`record` reads local HEAD, branch, tag and remote-tracking refs, stash, Git configuration, hooks, worktree membership, reflogs, the raw index and its staged entries. It records raw content hashes for tracked and untracked files and compares tracked bytes with the index to identify unstaged paths. It uses no worktree diff, filters, index refresh or Git write command. Every Git invocation specifies `--no-optional-locks`, disables fsmonitor and disables on-demand object fetching. Ignored files are recorded using only their relative names, sizes and modification times. A result taken with `--baseline` continues to protect names that were ignored in the starting record, even if the ignore rules change.
+
+The tool walks folders without following links, junctions or other reparse points. It records a visible symbolic link by hashing its link text. Save and restore require regular, single-linked files and existing real parent directories. Git reads tracked `.gitignore` files in visible folders as policy. The tool refuses an untracked `.gitignore` in a visible folder because reading it could disclose an ignored file. It also refuses submodules, nested visible Git worktrees, repository configuration includes, an excludes file configured inside the project and a worktree directory used as the Git hooks directory. Use a separate test checkout if those limits apply.
+
+## Limits and checks
+
+- Use a quiet worktree. The tool rechecks Git state, path identities and file metadata during a record. It cannot detect changes that leave no evidence at either observation. A commit followed by a reset is detected through Git history metadata when Git retains it. Remote-tracking refs are local snapshots and the tool never queries remotes.
+- Ignored bytes, link targets and access times are never collected. An ignored edit with the same name, size and modification time is undetectable. The operating system may update access times during ordinary reads.
+- Git's clean filters and line-ending conversions can make the raw-byte unstaged list differ from `git status`. Comparisons use independent live file hashes, so unchanged checkout bytes compare equal. Empty folders and filesystem ACLs are outside the comparison.
+- Restoration works across volumes. It checks each named path again before changing it. It is not an atomic multi-file operation. Keep writers stopped and retain backups if an I/O failure interrupts it.
+
+Run the disposable repository tests with:
+
+```powershell
+python -B -m unittest discover -s scripts/tests -p test_user_scenario_project_guard.py -v
+```
+
+Set `AIRK_SCENARIO_BENCHMARK=1` to include the synthetic timing test. It generates and removes its own repository with 20,000 tracked corpus files and 5,000 ignored corpus files.

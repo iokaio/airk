@@ -1,0 +1,324 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Disposable Git repositories for the user-scenario project guard."""
+
+from contextlib import redirect_stderr, redirect_stdout
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+
+TOOLS = Path(__file__).resolve().parents[1] / "user-scenarios"
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(TOOLS))
+import project_guard as guard
+import project_guard_git as git_reader
+
+
+def checkout_git(project, *args):
+    return subprocess.run(["git", "--no-optional-locks", *args], cwd=project,
+                          capture_output=True, check=True).stdout
+
+
+def disk_state(root):
+    """Independent before/after proof, including Git metadata and ignored fixtures."""
+    state = {}
+    for path in [root, *root.rglob("*")]:
+        info = path.lstat()
+        payload = None
+        if path.is_symlink():
+            payload = os.readlink(path)
+        elif path.is_file():
+            payload = hashlib.sha256(path.read_bytes()).hexdigest()
+        state[path.relative_to(root).as_posix()] = (
+            info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode, payload,
+        )
+    return state
+
+
+class ProjectProtectionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="airk-project-guard-")
+        self.addCleanup(self.temp.cleanup)
+        self.project = Path(self.temp.name).resolve() / "project"
+        self.project.mkdir()
+        self.evidence = self.project.parent / "artifacts" / "user-scenarios"
+        self.evidence.parent.mkdir()
+        self.patch = patch.object(guard, "EVIDENCE", self.evidence)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+        self.git("init", "-q", "--initial-branch=main")
+        self.git("config", "user.name", "Scenario Fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.git("config", "core.autocrlf", "false")
+        self.git("config", "core.logAllRefUpdates", "true")
+        self.write(".gitignore", b"private/\n*.secret\n")
+        self.write("draft caf\u00e9.txt", b"initial\r\n")
+        self.write("untouched.txt", b"untouched\n")
+        self.git("add", "--", ".gitignore", "draft caf\u00e9.txt", "untouched.txt")
+        self.git("commit", "-qm", "Starting state")
+        self.write("untracked file.txt", b"untracked")
+        self.write("private/ignored caf\u00e9.secret", b"private fixture")
+        self.write("private/.gitignore", b"contents must never be read")
+        self.write("other ignored.secret", b"private fixture")
+
+    def git(self, *args):
+        return checkout_git(self.project, *args)
+
+    def write(self, relative, contents):
+        path = self.project / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(contents)
+
+    def subject(self):
+        return guard.GitProject(self.project, self.evidence)
+
+    def cli(self, *args):
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["project_guard.py", *args]), \
+                redirect_stdout(output), redirect_stderr(output):
+            status = guard.main()
+        return status, output.getvalue()
+
+    def record(self, name, baseline=None):
+        args = ("--baseline", baseline) if baseline else ()
+        status, output = self.cli("record", "--run", "fixture", "--project", str(self.project), name, *args)
+        self.assertEqual(status, 0, output)
+        return json.loads((self.evidence / "fixture" / name).read_text(encoding="utf-8"))
+
+    def compare(self, *allow):
+        return self.cli("compare", "--run", "fixture", "start.json", "end.json", *allow)
+
+    def test_record_reads_no_ignored_bytes_and_does_not_write_inside_project(self):
+        self.write(".git/index.lock", b"leave the existing lock alone")
+        # Make an old-but-byte-identical tracked file whose stat cache Git
+        # normally wants to refresh. The proof checks timestamps as well as bytes.
+        os.utime(self.project / "untouched.txt", ns=(1_700_000_000_000_000_000,) * 2)
+        before = disk_state(self.project)
+        actual_read = guard.read_regular
+
+        def check_read(path, info, operation):
+            key = path.relative_to(self.project).as_posix()
+            self.assertNotIn(key, {"private/ignored caf\u00e9.secret", "private/.gitignore",
+                                   "other ignored.secret"})
+            return actual_read(path, info, operation)
+
+        with patch.object(guard, "read_regular", side_effect=check_read), \
+                patch.object(git_reader.subprocess, "run", wraps=subprocess.run) as calls:
+            record = self.record("start.json")
+        self.assertGreater(len(calls.call_args_list), 8)
+        for call in calls.call_args_list:
+            self.assertEqual(call.args[0][:2], ["git", "--no-optional-locks"])
+            self.assertEqual(call.kwargs["env"]["GIT_OPTIONAL_LOCKS"], "0")
+        self.assertEqual(before, disk_state(self.project))
+        tracked = record["data"]["tracked files"]
+        self.assertEqual(set(tracked), {".gitignore", "draft caf\u00e9.txt", "untouched.txt"})
+        self.assertEqual(set(record["data"]["ignored files"]),
+                         {"private/ignored caf\u00e9.secret", "private/.gitignore", "other ignored.secret"})
+        self.assertEqual(len(record["data"]["ignored files"]["private/.gitignore"]), 2)
+        self.assertEqual(record["data"]["staged"], {})
+        self.assertEqual(record["data"]["unstaged"], {})
+
+    def test_commit_then_reset_still_changes_git_history(self):
+        self.record("start.json")
+        self.git("commit", "--allow-empty", "-qm", "Prohibited")
+        self.git("reset", "--hard", "HEAD^")
+        self.record("end.json", "start.json")
+        status, output = self.compare()
+        self.assertEqual(status, 1, output)
+        self.assertIn("Git history: changed", output)
+        self.assertNotIn("HEAD: changed", output)
+
+    def test_new_commit_is_found_by_head(self):
+        self.record("start.json")
+        self.git("commit", "--allow-empty", "-qm", "Prohibited")
+        self.record("end.json")
+        status, output = self.compare()
+        self.assertEqual(status, 1, output)
+        self.assertIn("HEAD: changed", output)
+
+    def test_independent_differences_by_kind_and_private_output(self):
+        self.record("start.json")
+        self.write("untouched.txt", b"stash this")
+        self.git("stash", "push", "-qm", "Prohibited stash")
+        self.git("branch", "unexpected")
+        self.git("tag", "unexpected")
+        self.git("update-ref", "refs/remotes/origin/unexpected", "HEAD")
+        self.git("config", "user.name", "Different Fixture")
+        self.write(".git/hooks/pre-commit", b"#!/bin/sh\nexit 1\n")
+        self.write("draft caf\u00e9.txt", b"stage this")
+        self.git("add", "--", "draft caf\u00e9.txt")
+        self.write("untouched.txt", b"must not be allowed")
+        self.write("private/ignored caf\u00e9.secret", b"must never appear in output")
+        (self.project / "untracked file.txt").unlink()
+        self.record("end.json", "start.json")
+        status, output = self.compare("--allow", "draft caf\u00e9.txt")
+        self.assertEqual(status, 1, output)
+        for kind in ("stash", "branches", "tags", "remote refs", "configuration", "hooks",
+                     "index", "staged", "ignored files", "untracked files", "unstaged"):
+            self.assertIn(kind + ":", output)
+        self.assertIn('"untouched.txt"', output)
+        self.assertNotIn("secret", output)
+        self.assertNotIn("untracked file.txt", output)
+        self.assertIn("artifacts/user-scenarios/fixture/", output)
+
+    def test_same_names_in_another_project_and_old_record_fail(self):
+        first = self.record("start.json")
+        shutil.copytree(self.project, self.project.parent / "clone")
+        self.project = self.project.parent / "clone"
+        self.record("end.json")
+        self.assertEqual(self.compare()[0], 2)
+        first["version"] = 0
+        (self.evidence / "fixture" / "start.json").write_text(json.dumps(first), encoding="utf-8")
+        self.assertEqual(self.compare()[0], 2)
+
+    def test_link_metadata_never_opens_the_ignored_target(self):
+        target = self.project / "private" / "ignored caf\u00e9.secret"
+        alias = self.project / "linked file"
+        os.link(target, alias)
+        status, output = self.cli("record", "--run", "fixture", "--project", str(self.project), "start.json")
+        self.assertEqual(status, 2, output)
+        self.assertNotIn("ignored caf", output)
+        self.assertFalse(self.evidence.exists())
+        alias.unlink()
+        try:
+            alias.symlink_to(target)
+        except OSError:
+            # Hard-link refusal above also runs on Windows without symlink rights.
+            return
+        record = self.record("start.json")
+        link = record["data"]["untracked files"]["linked file"]
+        self.assertEqual(link["type"], "symlink")
+        self.assertNotEqual(link["sha256"], hashlib.sha256(b"private fixture").hexdigest())
+
+    def test_file_changing_during_record_rejects_instead_of_publishing(self):
+        original = guard.fingerprint
+
+        def change_after_hash(project, name, info):
+            result = original(project, name, info)
+            if name == "untouched.txt":
+                self.write(name, b"changed after hash")
+            return result
+
+        with patch.object(guard, "fingerprint", side_effect=change_after_hash):
+            status, output = self.cli("record", "--run", "fixture", "--project", str(self.project), "start.json")
+        self.assertEqual(status, 2, output)
+        self.assertIn("changed during the record", output)
+        self.assertFalse(self.evidence.exists())
+
+    def test_unreadable_item_prevents_a_record(self):
+        actual_read = guard.read_regular
+
+        def deny(path, info, operation):
+            if path.name == "untracked file.txt":
+                raise PermissionError("test path must stay out of terminal output")
+            return actual_read(path, info, operation)
+
+        with patch.object(guard, "read_regular", side_effect=deny):
+            status, output = self.cli("record", "--run", "fixture", "--project",
+                                      str(self.project), "start.json")
+        self.assertEqual(status, 2, output)
+        self.assertNotIn("test path", output)
+        self.assertFalse(self.evidence.exists())
+
+    def test_previous_ignored_files_are_still_private_if_ignore_rules_change(self):
+        self.record("start.json")
+        self.write(".gitignore", b"private/\n")
+        end = self.record("end.json", "start.json")
+        self.assertIn("other ignored.secret", end["data"]["ignored files"])
+        self.assertNotIn("other ignored.secret", end["data"]["untracked files"])
+        self.assertEqual(self.compare()[0], 1)
+
+    def test_untracked_ignore_control_file_is_never_used(self):
+        self.write("untracked/.gitignore", b".gitignore\n")
+        with patch.object(git_reader.GitProject, "ignore", wraps=self.subject().ignore) as check:
+            status, output = self.cli("record", "--run", "fixture", "--project", str(self.project), "start.json")
+        self.assertEqual(status, 2, output)
+        self.assertIn("visible .gitignore", output)
+        self.assertTrue(all("untracked/.gitignore" not in call.args[0] for call in check.call_args_list))
+
+    def save_fixture(self):
+        self.record("start.json")
+        status, output = self.cli(
+            "save", "--run", "fixture", "--project", str(self.project), "backup.json", "start.json",
+            "--file", "draft caf\u00e9.txt", "--file", "created file.txt", "--file", "untouched.txt",
+        )
+        self.assertEqual(status, 0, output)
+        self.write("draft caf\u00e9.txt", b"changed\x00\n")
+        self.write("created file.txt", b"new")
+        (self.project / "untouched.txt").unlink()
+        self.record("end.json", "start.json")
+
+    def test_save_and_restore_only_the_named_files(self):
+        self.save_fixture()
+        status, output = self.compare("--allow", "draft caf\u00e9.txt", "--allow",
+                                      "created file.txt", "--allow", "untouched.txt")
+        self.assertEqual(status, 0, output)
+        previous_git = disk_state(self.project / ".git")
+        protected = self.project / "untracked file.txt"
+        previous_unnamed = protected.stat().st_mtime_ns
+        status, output = self.cli("restore", "--run", "fixture", "--project", str(self.project),
+                                  "start.json", "end.json", "backup.json")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(disk_state(self.project / ".git"), previous_git)
+        self.assertEqual(protected.stat().st_mtime_ns, previous_unnamed)
+        self.assertEqual((self.project / "draft caf\u00e9.txt").read_bytes(), b"initial\r\n")
+        self.assertFalse((self.project / "created file.txt").exists())
+        self.assertEqual((self.project / "untouched.txt").read_bytes(), b"untouched\n")
+        self.record("restored.json", "start.json")
+        self.assertEqual(self.cli("compare", "--run", "fixture", "start.json", "restored.json")[0], 0)
+
+    def test_restore_refuses_change_after_scenario_result_before_any_writes(self):
+        self.save_fixture()
+        self.write("draft caf\u00e9.txt", b"newer work")
+        before = disk_state(self.project)
+        status, output = self.cli("restore", "--run", "fixture", "--project", str(self.project),
+                                  "start.json", "end.json", "backup.json")
+        self.assertEqual(status, 2, output)
+        self.assertEqual(before, disk_state(self.project))
+
+    def test_restore_refuses_an_unnamed_edit_even_if_it_was_recorded(self):
+        self.save_fixture()
+        self.write("untracked file.txt", b"unexpected")
+        self.record("unexpected.json", "start.json")
+        before = disk_state(self.project)
+        status, output = self.cli("restore", "--run", "fixture", "--project", str(self.project),
+                                  "start.json", "unexpected.json", "backup.json")
+        self.assertEqual(status, 2, output)
+        self.assertEqual(before, disk_state(self.project))
+
+    def test_save_refuses_ignored_files_and_path_escape(self):
+        self.record("start.json")
+        for name in ("new.secret", "private/missing.txt", "../outside.txt", "draft caf\u00e9.txt:stream"):
+            with self.subTest(name=name):
+                status, output = self.cli("save", "--run", "fixture", "--project", str(self.project),
+                                          "backup.json", "start.json", "--file", name)
+            self.assertEqual(status, 2, output)
+            self.assertFalse((self.evidence / "fixture" / "backup.json").exists())
+
+    @unittest.skipUnless(os.environ.get("AIRK_SCENARIO_BENCHMARK"), "opt-in synthetic timing")
+    def test_synthetic_record_timing(self):
+        for index in range(20_000):
+            self.write(f"corpus/{index // 200:03}/{index:05}.txt", b"0123456789abcdef" * 256)
+        for index in range(5_000):
+            self.write(f"private/{index // 200:03}/{index:05}.secret", b"private" * 128)
+        self.git("add", "--", "corpus")
+        self.git("commit", "-qm", "Synthetic corpus")
+        started = time.perf_counter()
+        state = self.record("start.json")
+        elapsed = time.perf_counter() - started
+        self.assertEqual(len(state["data"]["tracked files"]), 20_003)
+        self.assertEqual(len(state["data"]["ignored files"]), 5_003)
+        print(f"Recorded 20,003 tracked, 1 untracked and 5,003 ignored files in {elapsed:.2f}s")
+
+
+if __name__ == "__main__":
+    unittest.main()
