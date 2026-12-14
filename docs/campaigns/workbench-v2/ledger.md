@@ -15262,3 +15262,9 @@ On the Mac, 31 of 31 selected tests passed at that commit (macOS 26.5.1, Apple s
 - **Mac.** Selected tests only: 22 at `cb90dda09` and 34 at `6522eed74`. All passed. The two later commits change Windows paths and file reading.
 - **Not run.** Full Linux and macOS suites, real agents installed on Linux or macOS, the published 1.9.0 extension against this build, the installers, and CI.
 - **Left for later screens.** SCR-06: the Agents pages, progress and errors beside the check button (`OWNER-01`), and the recovery message. SCR-10: calling `remove-all` from the installers. WP-08a: starting Gemini from Workbench.
+
+**SCR-01 live journey rulings (coordinator, 13 December 2026).** The index page now really switches meaning-based search off and on, so the live test compares the settings before and after.
+- **May differ on the switched index:** the version, which must rise and agree everywhere it appears, the new epoch, and later ready times.
+- **May differ on any index:** used bytes, within the unchanged limit, and free-disk figures. Any other difference fails the test and names the field.
+- **Read dropped during a change.** The service drops a settings read without a reply when the catalog changes while it answers. The page repeats such a read up to two times before it says "Not reported". It never repeats a change.
+- **Deferred.** The service describes that dropped read as "outcome unknown" and not retryable, which is misleading for a read. Changing the reply stays out of 1.9.1.
