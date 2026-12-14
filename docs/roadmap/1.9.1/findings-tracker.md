@@ -36,7 +36,7 @@ Remedy: [setup-readiness-and-first-run.md](setup-readiness-and-first-run.md).
 | ASTRA-038 | major | The Copilot quick pick can succeed while the provider still returns nothing | Open | | |
 | SOL-024 | major | Per-window Copilot opt-in stays invisible when another gate blocks it | Open | | |
 | grok-013 | minor | VS Code Management empty state says "Check the local service" instead of the real gate | Open | | |
-| AGY-IN-06 | minor | The automatic installer refuses one prerequisite at a time with no combined checklist | Open | | |
+| AGY-IN-06 | minor | The automatic installer refuses one prerequisite at a time with no combined checklist | Closed | `79d4d79bd` | `packages/vscode/src/test/setupSidebar.test.ts`, "automatic setup shows every blocked prerequisite and its action before discovery" |
 | fable-VMG-06 | minor | Workspaces empty state has no link to add a folder | Open | | |
 
 ## WP-02 · Action feedback and errors
@@ -63,7 +63,7 @@ Remedy: [action-feedback-and-errors-fix.md](action-feedback-and-errors-fix.md).
 | AGY-UI-06 | minor | Technical details copy failure offers no manual fallback | Open | | |
 | fable-VWB-26 | minor | Save with recording off gives no link to Record settings | Open | | |
 | AGY-VS-03 | blocker | VS Code Management never renders the readiness `state.error` | Open | | |
-| fable-VSX-09 | minor | `requireReady` and `safe()` notify the same failure twice | Open | | |
+| fable-VSX-09 | minor | `requireReady` and `safe()` notify the same failure twice | Closed | `79d4d79bd` | `packages/vscode/src/test/setupSidebar.test.ts`, "a fresh check that finds the service stopped produces one actionable notification" |
 
 ## WP-03 · Installer first run
 
@@ -97,43 +97,43 @@ Remedy: [vscode-entry-points-fix.md](vscode-entry-points-fix.md).
 | --- | --- | --- | --- | --- | --- |
 | COP-B02 | blocker | Walkthrough steps complete on command invocation even when prerequisites are unmet | Open | | |
 | grok-001 | blocker | "Create an index" links the Workbench and completes when it opens | Open | | |
-| AGY-VS-02 | blocker | Activity Bar opens a blank Workbench in any state; recovery never runs and the side bar closes | Open | | |
+| AGY-VS-02 | blocker | Activity Bar opens a blank Workbench in any state; recovery never runs and the side bar closes | Open | `79d4d79bd` | The side bar sections landed; index, project and recent-project rows wait for SCR-02 and SCR-03 |
 | AGY-VS-08 | major | Walkthrough says AIRK Admin, completes on commands, step 2 links the wrong page | Open | | |
 | ASTRA-001 | major | Walkthrough completion marks visits as accomplishments; cancelled connect counts | Open | | |
 | SOL-023 | major | Opening Workbench can mark indexing and searching done | Open | | |
-| fable-VSX-05 | major | Walkthrough wording, shared completion event and missing steps | Open | | |
+| fable-VSX-05 | major | Walkthrough wording, shared completion event and missing steps | Open | `79d4d79bd` | Text and steps landed; the last three steps complete only after SCR-02 and SCR-06 |
 | OPUS-024 | major | Walkthrough steps tick on commands and skip trust, scope, sign-in and permissions | Open | | |
 | grok-022 | major | Connect step names three clients and never mentions the scope default | Open | | |
-| fable-VSX-01 | major | Status bar item always opens Workbench, whatever its text says | Open | | |
-| ASTRA-039 | major | Status click opens a Workbench that cannot work; launcher closes the side bar | Open | | |
-| grok-019 | major | Status bar click should run the action that matches the state | Open | | |
-| fable-VSX-04 | major | Activity Bar view is empty, behaves like a button and hides recovery messages | Open | | |
-| fable-VSX-02 | major | Untrusted or native-off windows get no notification; commands grey out unexplained | Open | | |
-| grok-032 | major | Gated commands disappear from the palette instead of showing a reason | Open | | |
-| fable-VSX-03 | major | "Not now" silences the install offer in every window forever | Open | | |
-| ASTRA-040 | major | "Review setup attempt" shows an empty success panel | Open | | |
+| fable-VSX-01 | major | Status bar item always opens Workbench, whatever its text says | Closed | `79d4d79bd` | `packages/vscode/src/test/serviceDialogs.test.ts`, "status bar command and tooltip match every base service state" |
+| ASTRA-039 | major | Status click opens a Workbench that cannot work; launcher closes the side bar | Closed | `79d4d79bd` | `packages/vscode/src/test/serviceDialogs.test.ts`, "status bar command and tooltip match every base service state" |
+| grok-019 | major | Status bar click should run the action that matches the state | Closed | `79d4d79bd` | `packages/vscode/src/test/serviceDialogs.test.ts`, "status bar command and tooltip match every base service state" |
+| fable-VSX-04 | major | Activity Bar view is empty, behaves like a button and hides recovery messages | Open | `79d4d79bd` | The side bar sections landed; index, project and recent-project rows wait for SCR-02 and SCR-03 |
+| fable-VSX-02 | major | Untrusted or native-off windows get no notification; commands grey out unexplained | Closed | `79d4d79bd` | `packages/vscode/src/test/setupSidebar.test.ts`, "a gated window gives one notification for each observed prerequisite" and "palette commands explain workspace trust or disabled native execution without starting discovery" |
+| grok-032 | major | Gated commands disappear from the palette instead of showing a reason | Closed | `79d4d79bd` | `packages/vscode/src/test/workbenchEntry.test.ts`, "the untrusted Command Palette has all 28 reviewed AIRK commands"; `setupSidebar.test.ts`, "palette commands explain workspace trust or disabled native execution without starting discovery" |
+| fable-VSX-03 | major | "Not now" silences the install offer in every window forever | Closed | `79d4d79bd` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Not now suppresses the install offer only in the current window" |
+| ASTRA-040 | major | "Review setup attempt" shows an empty success panel | Closed | `79d4d79bd` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Review Setup Attempt with no pending marker explains how to show setup" and "a recorded setup failure offers direct plain review in Service and recovery" |
 | OPUS-025 | minor | Status bar always opens Workbench and never reports index or agent readiness | Open | | |
-| OPUS-026 | minor | Gated state shows no notification and hides commands | Open | | |
+| OPUS-026 | minor | Gated state shows no notification and hides commands | Closed | `79d4d79bd` | `packages/vscode/src/test/workbenchEntry.test.ts`, "the untrusted Command Palette has all 28 reviewed AIRK commands"; `setupSidebar.test.ts`, "palette commands explain workspace trust or disabled native execution without starting discovery" |
 | OPUS-030 | minor | Only the Activity Bar path has recovery; Open Workbench has none | Open | | |
-| COP-N02 | minor | Activity Bar is an empty one-shot launcher | Open | | |
-| COP-N03 | minor | Status bar click always opens Workbench | Open | | |
+| COP-N02 | minor | Activity Bar is an empty one-shot launcher | Open | `79d4d79bd` | The side bar sections landed; index, project and recent-project rows wait for SCR-02 and SCR-03 |
+| COP-N03 | minor | Status bar click always opens Workbench | Closed | `79d4d79bd` | `packages/vscode/src/test/serviceDialogs.test.ts`, "status bar command and tooltip match every base service state" |
 | COP-N04 | minor | Search selection with an empty selection opens a blank Workbench | Open | | |
-| SOL-022 | minor | Clicking AIRK opens an editor and closes the side bar | Open | | |
-| grok-008 | minor | Launcher tree is empty and closes the side bar without explanation | Open | | |
+| SOL-022 | minor | Clicking AIRK opens an editor and closes the side bar | Open | `79d4d79bd` | The side bar sections landed; index, project and recent-project rows wait for SCR-02 and SCR-03 |
+| grok-008 | minor | Launcher tree is empty and closes the side bar without explanation | Open | `79d4d79bd` | The side bar sections landed; index, project and recent-project rows wait for SCR-02 and SCR-03 |
 | grok-048 | minor | Search selection in an unindexed folder opens an empty search instead of Add a folder | Open | | |
-| AGY-VS-13 | minor | Double "AIRK:" prefixes and unclear browser-versus-editor Management commands | Open | | |
-| AGY-VS-14 | minor | Startup error always says "could not be found" (its untrusted-workspace case is unlikely, see Causes) | Open | | |
-| fable-VSX-07 | minor | Mixed category/title prefixes; hidden runRecordRequest only opens Record settings | Open | | |
-| fable-VSX-08 | minor | Search selection has no context-menu entry or keybinding | Open | | |
-| fable-VSX-09 | minor | `requireReady()` and `safe()` show two notifications for one failure | Open | | |
+| AGY-VS-13 | minor | Double "AIRK:" prefixes and unclear browser-versus-editor Management commands | Open | `79d4d79bd` | Command names landed; Open Management still opens Indexes until SCR-06 |
+| AGY-VS-14 | minor | Startup error always says "could not be found" (its untrusted-workspace case is unlikely, see Causes) | Closed | `79d4d79bd` | `packages/vscode/src/test/setupSidebar.test.ts`, "an unexpected startup check failure explains the actual cause and offers Check again and Show Output" |
+| fable-VSX-07 | minor | Mixed category/title prefixes; hidden runRecordRequest only opens Record settings | Open | `79d4d79bd` | Names landed; the hidden records command is removed after SCR-02 |
+| fable-VSX-08 | minor | Search selection has no context-menu entry or keybinding | Open | `79d4d79bd` | Editor menu entry and search prompt landed; the result page waits for SCR-02 |
+| fable-VSX-09 | minor | `requireReady()` and `safe()` show two notifications for one failure | Closed | `79d4d79bd` | `packages/vscode/src/test/setupSidebar.test.ts`, "a fresh check that finds the service stopped produces one actionable notification" |
 | fable-VSX-10 | minor | Connect quick pick has a hand-written client list and no next step after success | Open | | |
-| fable-VSX-11 | minor | Pending setup flag survives reload but the failure kind does not | Open | | |
-| OPUS-027 | cosmetic | "AIRK: AIRK:" title; Admin versus Management; three agent-command phrasings | Open | | |
-| OPUS-029 | cosmetic | Launcher view is empty; its welcome link is never seen | Open | | |
+| fable-VSX-11 | minor | Pending setup flag survives reload but the failure kind does not | Closed | `79d4d79bd` | `packages/vscode/src/test/serviceDialogs.test.ts`, "a failed setup attempt retains exact exit evidence across reload" |
+| OPUS-027 | cosmetic | "AIRK: AIRK:" title; Admin versus Management; three agent-command phrasings | Open | `79d4d79bd` | Command names landed; Open Management still opens Indexes until SCR-06 |
+| OPUS-029 | cosmetic | Launcher view is empty; its welcome link is never seen | Open | `79d4d79bd` | The view has content; the old welcome link is removed after SCR-02 |
 | grok-026 | cosmetic | Hidden runRecordRequest still contributed; Open AIRK Admin needs a browser note | Open | | |
-| fable-VSX-12 | cosmetic | Appearance and native execution filed under "AIRK: Command Line" | Open | | |
+| fable-VSX-12 | cosmetic | Appearance and native execution filed under "AIRK: Command Line" | Open | `79d4d79bd` | Settings groups landed; the proving test is still to be named |
 | grok-044 | cosmetic | Response-mode setting needs a reload hint near the Agents page | Open | | |
-| fable-VSX-13 | cosmetic | Install modal detail is one dense paragraph | Open | | |
+| fable-VSX-13 | cosmetic | Install modal detail is one dense paragraph | Closed | `79d4d79bd` | `packages/vscode/src/test/setupSidebar.test.ts`, "the automatic installer review uses the approved three-line decision" |
 
 ## WP-05 · Projects and terminology
 
