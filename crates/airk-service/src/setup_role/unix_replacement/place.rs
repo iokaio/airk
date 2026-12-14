@@ -397,7 +397,12 @@ pub(in crate::setup_role) fn preflight_swap(setup: &Setup) -> Result<()> {
     if setup.host != plan::Host::Macos {
         return Ok(());
     }
-    check_swap_volume(&setup.program(), &stage_name(&setup.operation))
+    let install = setup
+        .existing
+        .as_ref()
+        .context("original installation missing")?;
+    let probe = format!(".airk-swap-{}", install.record.install_id);
+    check_swap_volume(&setup.program(), &probe)
         .context("AIRK needs a volume that supports swapping the installed app. The service and the installation were left in place")
 }
 

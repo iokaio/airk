@@ -18,7 +18,7 @@ const APP: &str = "AIRK.app";
 const PARTIAL: &str = "partial";
 
 pub(super) fn stage_name(operation: &SetupOperation) -> String {
-    format!(".airk-replacement-{}", operation.operation_id)
+    format!("{STAGE_PREFIX}{}", operation.operation_id)
 }
 
 pub(super) struct Pending {
@@ -76,6 +76,19 @@ fn source_inventory(
         }
         for (relative, listed) in &inventory.files {
             let file = source.join(relative);
+            let metadata = std::fs::symlink_metadata(&file)?;
+            ensure!(
+                metadata.is_file(),
+                "installer payload entry {relative} is not a regular file"
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                ensure!(
+                    metadata.nlink() == 1,
+                    "installer payload entry {relative} has multiple links"
+                );
+            }
             ensure!(
                 files::digest_file(&file)? == (listed.sha256, listed.bytes),
                 "installer payload file {relative} changed"
@@ -98,34 +111,145 @@ fn source_inventory(
     bail!("the verified installer payload is unavailable or its file roster changed")
 }
 
-fn remove_partial(
+const STAGE_PREFIX: &str = ".airk-replacement-";
+
+/// Both setup locks are held. An admitted operation or a prior settlement
+/// keeps its stage, even if it was moved aside or contains a displaced app.
+pub(super) fn clean_unadmitted_stages(
+    setup: &mut Setup,
+    pointer: &Path,
     program: &OpenedDirectory,
-    path: &Path,
-    operation: &SetupOperation,
 ) -> Result<()> {
-    let name = path.file_name().context("partial stage name missing")?;
-    let partial = match program.open_child(name) {
-        Ok(partial) => partial,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    airk_ipc::endpoint::require_private_directory_handle(partial.as_file())?;
-    let request = airk_ipc::private_record::read_private_at(
-        &partial,
+    let root = setup.program();
+    for entry in std::fs::read_dir(&root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(suffix) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(STAGE_PREFIX))
+        else {
+            continue;
+        };
+        let checked = || -> Result<()> {
+            let id: Incarnation = suffix
+                .strip_suffix(".partial")
+                .unwrap_or(suffix)
+                .parse()
+                .context("the folder name does not identify a setup operation")?;
+            let stage = program.open_child(&name)?;
+            airk_ipc::endpoint::require_private_directory_handle(stage.as_file())?;
+            let operation = read_stage_request(&stage)?;
+            ensure!(
+                operation.operation_id == id
+                    && operation.locations == setup.operation.locations
+                    && in_place::is_unix_installer_request(setup.host, &operation)
+                    && in_place::is_replacement_request(&operation),
+                "its request does not identify this stage and installation"
+            );
+            if transaction::has_stage_owner(pointer, &operation)? {
+                return Ok(());
+            }
+            let path = entry.path();
+            verify_unadmitted_contents(&path, &stage, &operation)?;
+            drop(stage);
+            std::fs::remove_dir_all(&path)?;
+            program.sync_all()?;
+            Ok(())
+        };
+        if let Err(error) = checked() {
+            let reason = format!(
+                "AIRK kept this staging entry because it could not verify ownership. {error:#}"
+            );
+            eprintln!("{}: {reason}", entry.path().display());
+            setup.leave(entry.path().display().to_string(), reason, false);
+        }
+    }
+    Ok(())
+}
+
+fn read_stage_request(stage: &OpenedDirectory) -> Result<SetupOperation> {
+    let bytes = airk_ipc::private_record::read_private_at(
+        stage,
         REQUEST,
         airk_core::install_record::MAX_SETUP_OPERATION_BYTES,
-    )?;
+    )?
+    .context("the staging folder has no original setup request")?;
+    let preview: SetupOperation = serde_json::from_slice(&bytes)?;
+    let operation = SetupOperation::decode(&bytes, preview.created_unix_ms)
+        .map_err(|error| anyhow::anyhow!("{}", error.code()))?;
     ensure!(
-        match request {
-            Some(request) => request == canonical(operation),
-            None => std::fs::read_dir(path)?.next().is_none(),
-        },
-        "the incomplete staging folder does not belong to this replacement"
+        bytes == canonical(&operation),
+        "the staging request is not canonical"
     );
-    drop(partial);
-    std::fs::remove_dir_all(path)
-        .context("could not remove the exact incomplete replacement stage")?;
-    program.sync_all()?;
+    Ok(operation)
+}
+
+fn verify_unadmitted_contents(
+    path: &Path,
+    stage: &OpenedDirectory,
+    operation: &SetupOperation,
+) -> Result<()> {
+    let (files, directories) = files::list_program(path)?;
+    let inventory = airk_ipc::private_record::read_private_at(
+        stage,
+        INVENTORY_FILE,
+        airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES,
+    )?
+    .map(|bytes| PayloadInventory::decode(&bytes, operation.payload_inventory_sha256))
+    .transpose()?;
+    #[cfg(unix)]
+    let device = {
+        use std::os::unix::fs::MetadataExt;
+        stage.as_file().metadata()?.dev()
+    };
+    for relative in directories {
+        let directory = path.join(&relative);
+        files::owned_folder(&directory)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            ensure!(
+                std::fs::metadata(&directory)?.dev() == device,
+                "a stage directory is on another volume"
+            );
+        }
+        ensure!(
+            inventory.as_ref().is_some_and(|inventory| {
+                if relative == PAYLOAD {
+                    return true;
+                }
+                let Some(name) = relative.strip_prefix("payload/") else {
+                    return false;
+                };
+                let prefix = format!("{name}/");
+                inventory
+                    .files
+                    .range(prefix.clone()..)
+                    .next()
+                    .is_some_and(|(name, _)| name.starts_with(&prefix))
+            }),
+            "a stage directory is not part of the retained payload: {relative}"
+        );
+    }
+    for relative in files {
+        let file = path.join(&relative);
+        in_place::require_replacement_payload(&file)?;
+        if relative == REQUEST || relative == INVENTORY_FILE {
+            continue;
+        }
+        let expected = relative
+            .strip_prefix("payload/")
+            .and_then(|name| inventory.as_ref()?.files.get(name))
+            .with_context(|| format!("the folder contains an unlisted file: {relative}"))?;
+        let bytes = std::fs::metadata(&file)?.len();
+        ensure!(
+            bytes <= expected.bytes,
+            "an unadmitted payload file has grown: {relative}"
+        );
+        if bytes == expected.bytes {
+            verify_file(&file, expected)?;
+        }
+    }
     Ok(())
 }
 
@@ -170,19 +294,11 @@ fn staging_space_accounts_for_the_payload_copy_and_margin() -> Result<()> {
     Ok(())
 }
 
-pub(super) fn prepare(setup: &Setup) -> Result<()> {
+/// Copy only into the private stage. No ActiveSetup is required or created.
+pub(super) fn stage_package(setup: &Setup, program_pin: &OpenedDirectory) -> Result<()> {
     let operation = &setup.operation;
     let program = Path::new(&operation.locations.program);
     let stage_name = stage_name(operation);
-    let final_path = program.join(&stage_name);
-    let owner = setup.owner.as_ref().context("placement owner missing")?;
-    if std::fs::symlink_metadata(&final_path).is_ok() {
-        load_stage(owner, setup.host)?;
-        return Ok(());
-    }
-    let program_pin = owner
-        .pinned_root("program")?
-        .context("program root not pinned")?;
     let (image, _) = own_image()?;
     let (source, raw_inventory) = source_inventory(
         &setup.inventory,
@@ -192,8 +308,7 @@ pub(super) fn prepare(setup: &Setup) -> Result<()> {
     )?;
     let partial_name = format!("{stage_name}.{PARTIAL}");
     let partial_path = program.join(&partial_name);
-    remove_partial(&program_pin, &partial_path, operation)?;
-    let partial = private_directory(&program_pin, OsStr::new(&partial_name))?;
+    let partial = private_directory(program_pin, OsStr::new(&partial_name))?;
     program_pin.sync_all()?;
     airk_ipc::private_record::write_private_at(
         &partial,
@@ -223,14 +338,14 @@ pub(super) fn prepare(setup: &Setup) -> Result<()> {
         std::fs::create_dir_all(to.parent().context("staged payload parent missing")?)?;
         std::fs::copy(&from, &to).with_context(|| format!("could not stage {relative}"))?;
     }
-    verify_stage(setup.host, &payload, program, &setup.inventory)?;
+    verify_stage(setup.host, &payload, &payload, &setup.inventory)?;
     sync_payload(&payload)?;
     partial.sync_all()?;
     drop(partial);
     program_pin
         .publish_new_to(
             OsStr::new(&partial_name),
-            &program_pin,
+            program_pin,
             OsStr::new(&stage_name),
         )
         .context("could not publish the exact replacement stage")?;
@@ -411,6 +526,116 @@ pub(super) fn pending(
     }))
 }
 
+pub(super) fn recovery_command(stage: &Pending) -> String {
+    let image = Setup::posix_quote(&stage.setup_image.display().to_string());
+    let operation = Setup::posix_quote(&stage.operation.display().to_string());
+    format!("{image} __airk_role setup --operation {operation}")
+}
+
+pub(super) fn is_direct_request(path: &Path) -> bool {
+    if !cfg!(any(target_os = "linux", target_os = "macos"))
+        || !matches!(wrapper_lease::inherited(), Ok(false))
+    {
+        return false;
+    }
+    files::read_operation(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<SetupOperation>(&bytes).ok())
+        .is_some_and(|operation| {
+            in_place::is_replacement_request(&operation)
+                && in_place::is_unix_installer_request(Host::current(), &operation)
+        })
+}
+
+pub(super) fn show_completion(setup: &Setup) {
+    let client = setup.program().join(&setup.inventory.executables.airkctl);
+    let from_path = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|directory| directory.join("airk"))
+            .find(|path| is_executable(path))
+    });
+    print!(
+        "{}",
+        completion_text(&setup.inventory.version, &client, from_path.as_deref())
+    );
+}
+
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+fn completion_text(version: &str, client: &Path, from_path: Option<&Path>) -> String {
+    let command =
+        if from_path.is_some_and(|found| canonical_or_same(found) == canonical_or_same(client)) {
+            "airk".to_owned()
+        } else {
+            Setup::posix_quote(&client.display().to_string())
+        };
+    format!(
+        "AIRK Service {version} is installed.\nYour indexes and settings were kept.\nNext: run {command} open to open AIRK Management.\n"
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn direct_completion_matches_the_unix_installer_copy() {
+    let client = Path::new("/tmp/My AIRK/bin/airk");
+    assert_eq!(
+        completion_text("1.9.1", client, None),
+        "AIRK Service 1.9.1 is installed.\nYour indexes and settings were kept.\nNext: run '/tmp/My AIRK/bin/airk' open to open AIRK Management.\n"
+    );
+    assert_eq!(
+        completion_text("1.9.1", client, Some(client)),
+        "AIRK Service 1.9.1 is installed.\nYour indexes and settings were kept.\nNext: run airk open to open AIRK Management.\n"
+    );
+}
+
+pub(super) fn preadmission_stage(
+    setup: &Setup,
+    program_pin: &OpenedDirectory,
+    candidate: &InstallRecord,
+) -> Result<Pending> {
+    verified_retained_stage(program_pin, &setup.operation, candidate, setup.host, false)
+}
+
+pub(super) fn resume_stage(setup: &Setup) -> Result<Pending> {
+    let owner = setup.owner.as_ref().context("placement owner missing")?;
+    let program_pin = owner
+        .pinned_root("program")?
+        .context("program root not pinned")?;
+    let stage = setup.program().join(stage_name(&setup.operation));
+    if std::fs::symlink_metadata(&stage)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        // Complete may come from the verified matching package after the
+        // retained stage was lost. A ready but invalid stage stays untouched.
+        let partial = stage.with_extension(PARTIAL);
+        if partial.symlink_metadata().is_ok() {
+            let pin = program_pin.open_child(partial.file_name().context("stage name missing")?)?;
+            airk_ipc::endpoint::require_private_directory_handle(pin.as_file())?;
+            ensure!(
+                read_stage_request(&pin)? == setup.operation,
+                "the partial stage belongs to a different request"
+            );
+            verify_unadmitted_contents(&partial, &pin, &setup.operation)?;
+            drop(pin);
+            std::fs::remove_dir_all(partial)?;
+            program_pin.sync_all()?;
+        }
+        stage_package(setup, &program_pin)?;
+    }
+    load_stage(owner, setup.host)
+}
+
 pub(super) fn require_direct_image(
     owner: &transaction::Owner,
     host: plan::Host,
@@ -435,15 +660,30 @@ pub(super) fn require_direct_image(
 }
 
 fn load_stage(owner: &transaction::Owner, host: plan::Host) -> Result<Pending> {
-    let operation = &owner.active.operation;
-    let candidate = &owner.candidate()?.record;
-    let program = Path::new(&operation.locations.program);
-    let stage_name = stage_name(operation);
-    let stage = program.join(&stage_name);
-    let pin = owner
+    let program = owner
         .pinned_root("program")?
-        .context("the retained program folder is missing")?
-        .open_child(OsStr::new(&stage_name))
+        .context("the retained program folder is missing")?;
+    verified_retained_stage(
+        &program,
+        &owner.active.operation,
+        &owner.candidate()?.record,
+        host,
+        true,
+    )
+}
+
+fn verified_retained_stage(
+    root: &OpenedDirectory,
+    operation: &SetupOperation,
+    candidate: &InstallRecord,
+    host: plan::Host,
+    allow_live_app: bool,
+) -> Result<Pending> {
+    let program = Path::new(&operation.locations.program);
+    let name = stage_name(operation);
+    let stage = program.join(&name);
+    let pin = root
+        .open_child(OsStr::new(&name))
         .context("the staging folder is missing or unavailable")?;
     airk_ipc::endpoint::require_private_directory_handle(pin.as_file())?;
     let raw_operation = airk_ipc::private_record::read_private_at(
@@ -453,8 +693,7 @@ fn load_stage(owner: &transaction::Owner, host: plan::Host) -> Result<Pending> {
     )?
     .context("the retained operation request is missing")?;
     ensure!(
-        raw_operation == canonical(operation)
-            && files::digest_bytes(&raw_operation) == owner.active.operation_sha256,
+        raw_operation == canonical(operation),
         "the retained operation request changed"
     );
     let operation_path = stage.join(REQUEST);
@@ -471,7 +710,8 @@ fn load_stage(owner: &transaction::Owner, host: plan::Host) -> Result<Pending> {
     );
     pin.open_child(OsStr::new(PAYLOAD))?;
     let payload = stage.join(PAYLOAD);
-    let setup_image = verify_stage(host, &payload, program, &inventory)?;
+    let live = if allow_live_app { program } else { &payload };
+    let setup_image = verify_stage(host, &payload, live, &inventory)?;
     Ok(Pending {
         version: candidate.version.clone(),
         setup_image,
@@ -493,8 +733,10 @@ fn verify_stage(
         .signing
         .as_ref()
         .context("the staged package has no signing information")?;
-    let app_is_live =
-        host == plan::Host::Macos && verify_app(&program.join(APP), inventory, signing).is_ok();
+    let app_is_live = host == plan::Host::Macos
+        && payload != program
+        && verify_app(&payload.join(APP), inventory, signing).is_err()
+        && verify_app(&program.join(APP), inventory, signing).is_ok();
     let (staged_files, _) = files::list_program(payload).context("cannot read staged payload")?;
     for relative in staged_files {
         if app_is_live && inside_app(&relative) {

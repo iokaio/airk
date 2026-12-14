@@ -618,6 +618,28 @@ fn read_active(pointer: &Path) -> Result<Option<(ActiveSetup, Vec<u8>)>> {
     Ok(Some((active, bytes)))
 }
 
+pub(super) fn has_stage_owner(pointer: &Path, operation: &SetupOperation) -> Result<bool> {
+    if read_active(pointer)?
+        .is_some_and(|(active, _)| active.operation.operation_id == operation.operation_id)
+        || files::read_receipt(
+            Path::new(&operation.locations.state),
+            &operation.operation_id,
+        )?
+        .is_some()
+    {
+        return Ok(true);
+    }
+    let history = pointer
+        .parent()
+        .context("authority parent missing")?
+        .join("setup-history");
+    Ok(optional(
+        &history.join(format!("{}.json", operation.operation_id)),
+        MAX_RECOVERY_BYTES,
+    )?
+    .is_some())
+}
+
 pub(super) struct Owner {
     pub active: ActiveSetup,
     authority: OpenedDirectory,
@@ -740,13 +762,31 @@ impl Owner {
     }
 
     pub fn load(pointer: &Path, operation: &SetupOperation) -> Result<Option<Self>> {
+        Self::load_for_operation(pointer, operation, true)
+    }
+
+    /// A Unix replacement leaves any settled owner intact until staging is ready.
+    pub(super) fn observe_replacement(
+        pointer: &Path,
+        operation: &SetupOperation,
+    ) -> Result<Option<Self>> {
+        Self::load_for_operation(pointer, operation, false)
+    }
+
+    fn load_for_operation(
+        pointer: &Path,
+        operation: &SetupOperation,
+        archive: bool,
+    ) -> Result<Option<Self>> {
         let Some(owner) = Self::observe(pointer)? else {
             return Ok(None);
         };
         if owner.active.stage == Stage::Settled {
             let bytes = canonical(&owner.active);
             owner.settled_receipt(pointer)?;
-            archive_settled(&owner.authority, &owner.active, &bytes)?;
+            if archive {
+                archive_settled(&owner.authority, &owner.active, &bytes)?;
+            }
             return Ok(None);
         }
         owner.active.admit_same_operation(operation).map_err(|_| {

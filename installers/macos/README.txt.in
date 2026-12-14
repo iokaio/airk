@@ -17,9 +17,9 @@ for an unattended install. --yes remains an alias.
 
 A current AIRK installation made from a disk image can upgrade in place.
 Open "Install AIRK.command" from the newer disk image.
-Setup keeps the indexes and settings. If setup was interrupted, rerun the
-same package and follow any recovery command it prints to finish the
-original operation.
+Setup keeps the indexes and settings. If AIRK does not start after an
+interrupted upgrade, run the same installer again and follow the recovery
+command it prints.
 
   Program folder  ~/Library/Application Support/AIRK/program
                   (AIRK.app, notices/, the install record)

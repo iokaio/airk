@@ -262,9 +262,18 @@ write_operation() { # kind acknowledged login start
     recovery_request="$folder/operation-request.json"
 }
 run_setup() { # image [mode]
+    setup_diagnostic_streamed=false
+    case $setup_kind:${2:-} in
+        repair:--prepare|upgrade:--prepare|repair:|upgrade:)
+            # Native prints the retained recovery command before stopping AIRK.
+            setup_diagnostic_streamed=true
+            "$1" __airk_role setup --operation "$operation" ${2:+"$2"} >"$work/setup.out"
+            return "$?" ;;
+    esac
     "$1" __airk_role setup --operation "$operation" ${2:+"$2"} >"$work/setup.out" 2>"$work/setup.err"
 }
 setup_failure() {
+    [ "${setup_diagnostic_streamed:-false}" = false ] || return 0
     if [[ -s $folder/error.txt ]]; then /bin/cat "$folder/error.txt" >&2; else /bin/cat "$work/setup.err" >&2; fi
 }
 

@@ -164,10 +164,17 @@ fn canonical_or_same(path: &Path) -> PathBuf {
 /// the role's standard error shows it.
 pub async fn run(request: SetupRequest) -> Result<()> {
     let folder = request.operation.parent().map(Path::to_path_buf);
+    let operation_path = request.operation.clone();
+    let complete = request.mode == SetupMode::Complete;
     let result = run_with(request, system_clock).await;
     if let (Err(error), Some(folder)) = (&result, folder) {
         let message = format!("{error:#}\n");
         let _ = files::write_owner_file(&folder, "error.txt", message.as_bytes());
+        if complete && unix_replacement::is_direct_request(&operation_path) {
+            eprintln!(
+                "Fix the issue shown by setup, then run the same installer again and follow its recovery command."
+            );
+        }
     }
     result
 }
@@ -368,7 +375,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     // blocks every later installer. Under the lock it is archived and this
     // verified operation is admitted (setup_role CONTRACT "Abandoned setup
     // takeover"); Plan only reports it.
-    let takeover = if predecessor.is_some() || plan::removes(operation.kind) {
+    let takeover = if unix_outer || predecessor.is_some() || plan::removes(operation.kind) {
         None
     } else if read_only {
         transaction::abandoned_owner(&pointer_path, &operation, clock())?.map(|(found, _)| found)
@@ -442,6 +449,8 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     }
     let owner = if read_only || has_retired_removal || adopting_active || detached.is_some() {
         None
+    } else if unix_outer {
+        transaction::Owner::observe_replacement(&pointer_path, &operation)?
     } else {
         transaction::Owner::load(&pointer_path, &operation)?
     };
@@ -629,10 +638,8 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     if !plan::removes(setup.operation.kind) && setup.receipt.reached(SetupPhase::Placed) {
         setup.verify_payload()?;
     }
-    if setup.owner.is_none() && setup.unix_replacement() {
-        unix_replacement::check_staging_space(&setup)?;
-        unix_replacement::preflight_swap(&setup)?;
-    }
+    let mut admitted_at = admitted_at;
+    let mut recovery = None;
     if setup.owner.is_none() {
         let (problems, set_aside) =
             setup.review_locations(None, reusable_program, kept.is_some())?;
@@ -654,7 +661,10 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
                 transaction::Owner::load(&pointer_path, &setup.operation)?;
             }
         }
-        if request.mode == SetupMode::Prepare && !plan::removes(setup.operation.kind) {
+        if !setup.unix_replacement()
+            && request.mode == SetupMode::Prepare
+            && !plan::removes(setup.operation.kind)
+        {
             // Unowned AIRK folders disclosed on the review page are renamed
             // aside before the admission snapshot; nothing is deleted.
             for (role, path) in set_aside {
@@ -706,6 +716,41 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             kept: kept.as_ref(),
             detached: detached.as_ref(),
         };
+        if setup.unix_replacement() {
+            let program = airk_process::directory::OpenedDirectory::open(&setup.program())?;
+            unix_replacement::clean_unadmitted_stages(&mut setup, &pointer_path, &program)?;
+            unix_replacement::check_staging_space(&setup)?;
+            unix_replacement::preflight_swap(&setup)?;
+            unix_replacement::stage_package(&setup, &program)?;
+
+            let installed = files::read_installation_for_placement()?
+                .context("the original installation disappeared during staging")?;
+            let before = setup
+                .existing
+                .as_ref()
+                .context("original installation missing")?;
+            ensure!(
+                installed.pointer == before.pointer && installed.record == before.record,
+                "the installed AIRK record changed during staging"
+            );
+            in_place::verify_installation(&setup, &installed)?;
+            let candidate = &candidate
+                .as_ref()
+                .context("replacement candidate missing")?
+                .record;
+            recovery = Some(unix_replacement::preadmission_stage(
+                &setup, &program, candidate,
+            )?);
+            admitted_at = clock();
+            SetupOperation::decode(&bytes, admitted_at)
+                .map_err(|error| anyhow::anyhow!("setup_operation_refused: {}", error.code()))?;
+            // Archive the previous settled owner only at the drain fence, after
+            // verifying both pairs. Before this the stock service stays startable.
+            ensure!(
+                transaction::Owner::load(&pointer_path, &setup.operation)?.is_none(),
+                "another setup owns this installation"
+            );
+        }
         setup.owner = Some(transaction::Owner::admit(
             &pointer_path,
             &setup.operation,
@@ -718,6 +763,16 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     }
     drop(detached);
     drop(kept);
+    if setup.unix_replacement() {
+        let command = match recovery {
+            Some(prepared) => prepared,
+            None => unix_replacement::resume_stage(&setup)?,
+        };
+        eprintln!(
+            "If setup is interrupted, run the same installer again or finish the original operation with:\n{}",
+            unix_replacement::recovery_command(&command)
+        );
+    }
     setup
         .owner
         .as_mut()
@@ -794,6 +849,16 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
                 );
             }
         }
+    }
+    if unix_outer
+        && !inherited
+        && request.mode == SetupMode::Complete
+        && setup.receipt.closed
+        && setup.receipt.failure.is_none()
+        && setup.readiness.is_none()
+    {
+        unix_replacement::show_completion(&setup);
+        return Ok(());
     }
     let status = if setup.receipt.closed {
         "complete"
@@ -1668,9 +1733,6 @@ impl Setup {
 
     async fn drain(&mut self) -> Result<()> {
         let unix = self.unix_replacement();
-        if unix {
-            unix_replacement::prepare(self)?;
-        }
         let mut controls = vec![self.state()];
         let mut images = vec![self.inventory.files[&self.inventory.executables.airk].sha256];
         let mut paths = vec![
@@ -3215,6 +3277,10 @@ pub(crate) fn login_target(control: &Path) -> Result<Option<LoginTarget>> {
 
 /// Whether the installation's own login registration exists (read-only).
 pub(crate) fn login_registered(target: &LoginTarget) -> Result<bool> {
+    #[cfg(all(test, windows))]
+    if let Some(registered) = in_place_journey::registered_fixture(target) {
+        return Ok(registered);
+    }
     if cfg!(target_os = "macos") {
         return Ok(mac_login::direct(target.install_id, "status")?
             == airk_installer::service_manager::MacLoginState::Enabled);

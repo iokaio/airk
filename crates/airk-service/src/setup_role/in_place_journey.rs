@@ -32,6 +32,7 @@ struct FixturePlatform {
     signing: Signing,
     starts: Cell<usize>,
     refuse_start: Cell<bool>,
+    login_registration: RefCell<Option<(String, bool)>>,
     reinstall_time: Cell<u64>,
 }
 
@@ -64,6 +65,7 @@ pub(super) fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope
             signing: fixture.original.record.signing.clone(),
             starts: Cell::new(0),
             refuse_start: Cell::new(false),
+            login_registration: RefCell::new(None),
             reinstall_time: Cell::new(clock()),
         });
     });
@@ -164,6 +166,15 @@ pub(super) fn start(airkctl: &Path) -> Option<Result<String>> {
             );
             Ok("fixture startup admitted".into())
         })
+    })
+}
+
+pub(super) fn registered_fixture(target: &LoginTarget) -> Option<bool> {
+    PLATFORM.with_borrow(|platform| {
+        let platform = platform.as_ref()?;
+        let registration = platform.login_registration.borrow();
+        let (command, registered) = registration.as_ref()?;
+        Some(*registered && command == &target.command())
     })
 }
 
@@ -2017,10 +2028,61 @@ async fn unix_prepare_retains_exact_verified_stage_before_drain() -> Result<()> 
     PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().host.set(Host::Linux));
     let stage = Path::new(&original.record.locations.program)
         .join(format!(".airk-replacement-{}", operation.operation_id));
-    let partial = stage.with_extension("partial");
-    airk_ipc::endpoint::prepare_root(&partial)?;
-    run_unix_request(request, SetupMode::Prepare).await?;
+    // Simulate an interrupted attempt with a different operation ID and an
+    // incomplete copy of a documented private payload file.
+    let mut interrupted = operation.clone();
+    interrupted.operation_id = Incarnation::from_bytes([0x72; 16]);
+    let partial = stage.with_file_name(format!(
+        ".airk-replacement-{}.partial",
+        interrupted.operation_id
+    ));
+    airk_ipc::endpoint::prepare_root(&partial.join("payload/service"))?;
+    write(
+        &partial.join("operation-request.json"),
+        &canonical(&interrupted),
+    )?;
+    write(
+        &partial.join(INVENTORY_FILE),
+        &fs::read(package_dir.join(INVENTORY_FILE))?,
+    )?;
+    write(&partial.join("payload/service/airksvc.exe"), b"replac")?;
+    let unverified = stage.with_file_name(".airk-replacement-foreign.partial");
+    airk_ipc::endpoint::prepare_root(&unverified)?;
+    write(&unverified.join("keep.txt"), b"keep this file")?;
+
+    let active = fixture.pointer.with_file_name("active-setup.json");
+    let original_active = fs::read(&active)?;
+    let original_pointer = fs::read(&fixture.pointer)?;
+    let program = Path::new(&original.record.locations.program);
+    let original_record = fs::read(program.join(RECORD_FILE))?;
+    let extra = package_dir.join("unlisted-package-file");
+    write(&extra, b"invalid source roster")?;
+    let error = run_unix_request(request.clone(), SetupMode::Prepare)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("verified installer payload is unavailable")
+    );
     assert!(!partial.exists());
+    assert!(!stage.exists());
+    assert_eq!(fs::read(unverified.join("keep.txt"))?, b"keep this file");
+    assert_eq!(fs::read(&active)?, original_active);
+    assert_eq!(fs::read(&fixture.pointer)?, original_pointer);
+    assert_eq!(fs::read(program.join(RECORD_FILE))?, original_record);
+    assert_eq!(
+        fs::read(program.join("service/airksvc.exe"))?,
+        b"original service"
+    );
+    // The published 1.9.0 gate's settled-owner branch checks this same record,
+    // receipt and pair and permits normal startup once the installer lock exits.
+    let old: serde_json::Value = serde_json::from_slice(&original_active)?;
+    assert_eq!(old["stage"], "settled");
+    assert!(start_gate(Path::new(&original.record.locations.state))?.is_some());
+
+    fs::remove_file(extra)?;
+    run_unix_request(request, SetupMode::Prepare).await?;
 
     let retained = files::read_bounded(
         &stage.join("operation-request.json"),
@@ -2095,6 +2157,67 @@ async fn run_unix_request(operation: PathBuf, mode: SetupMode) -> Result<()> {
         clock,
     )
     .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unix_replacement_preserves_enabled_and_disabled_login_registrations() -> Result<()> {
+    for registered in [false, true] {
+        let mut fixture = fixture(false)?;
+        fixture.operation.requested_by = "install-sh".into();
+        let original = seed_installed(&fixture, "1.9.0", &[])?;
+        let package_dir = fixture.pointer.with_file_name("candidate-login");
+        let (operation, request) = stage_candidate(
+            &fixture,
+            &original.record,
+            &package_dir,
+            "1.9.0",
+            fixture.operation.operation_id,
+            OperationKind::Repair,
+            &[],
+        )?;
+        assert!(!operation.options.login_startup);
+        let executable = &original.record.executables.airk.path;
+        let _scope = scoped_platform(&fixture, package_dir.join(executable));
+        PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().host.set(Host::Linux));
+        let control = Path::new(&original.record.locations.state);
+        let before = login_target(control)?.context("original login target missing")?;
+        PLATFORM.with_borrow(|platform| {
+            platform
+                .as_ref()
+                .unwrap()
+                .login_registration
+                .replace(Some((before.command(), registered)));
+        });
+        assert_eq!(login_registered(&before)?, registered);
+
+        run_unix_request(request, SetupMode::Prepare).await?;
+        let stage = Path::new(&original.record.locations.program)
+            .join(unix_replacement::stage_name(&operation));
+        PLATFORM.with_borrow(|platform| {
+            platform
+                .as_ref()
+                .unwrap()
+                .image
+                .replace(stage.join("payload").join(executable))
+        });
+        run_unix_request(stage.join("operation-request.json"), SetupMode::Complete).await?;
+
+        let after = login_target(control)?.context("replacement login target missing")?;
+        assert_eq!(after.install_id, original.record.install_id);
+        assert_eq!(after.airk, before.airk);
+        assert_eq!(after.state, before.state);
+        assert_eq!(after.command(), before.command());
+        assert_eq!(login_registered(&after)?, registered);
+        let receipt = files::read_receipt(control, &operation.operation_id)?
+            .context("replacement receipt missing")?;
+        assert!(
+            receipt
+                .steps
+                .iter()
+                .all(|step| step.phase != SetupPhase::LoginRegistered)
+        );
+    }
+    Ok(())
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -234,15 +234,28 @@ for verified placement, publication, service startup and recovery.
 
 ### Standalone Linux and macOS replacement (decision 131)
 
-An admitted shell installer or disk image repair or upgrade keeps the exact
-original operation even if it expires or setup records a failure. Under the
-existing outer wrapper lease and native installation lock, setup retains the
-canonical original request, raw approved inventory and verified payload in an
-owner-private `program/.airk-replacement-<operation-id>` folder. The temporary
-`.partial` sibling belongs to the same operation. Setup may rebuild an empty
-private partial folder or one with the exact original request. Setup syncs the
-verified copy and publishes the ready name before draining the service. A
-later run reuses an authenticated ready folder.
+Under the existing outer wrapper lease and native installation lock, the
+Linux shell installer and macOS disk image retain the canonical request,
+approved inventory and verified payload in an owner-private
+`program/.airk-replacement-<operation-id>` folder. The temporary `.partial`
+sibling carries the same request. Before checking free space, setup removes
+only private stages whose exact names and canonical requests match this
+installation and where no active, recorded or archived owner exists. It
+preserves and reports entries it cannot verify.
+
+Setup syncs the payload and publishes the ready directory. It then rechecks
+the installed pair and the staged payload under both locks. Until it
+publishes the active setup record to begin the drain, the installed program,
+record, pointer, state and login registration remain unchanged. The previous
+service can start normally after an interrupted staging attempt releases
+the lock.
+
+The active owner keeps the original operation even if it expires or setup
+records a failure. The installer prints the exact recovery command before
+stopping the service and when a later run finds an unfinished replacement.
+A retained, verified executable can finish that operation under the same two
+locks. A missing stage can be restored from the exact original package.
+Native recovery prints the same success message as the installer.
 
 Linux checks every candidate destination before publication. It admits an
 absent file or bytes from the exact old or new inventory. For a changed

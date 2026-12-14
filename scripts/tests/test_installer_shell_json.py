@@ -58,6 +58,34 @@ class ShellCanonicalOperation(unittest.TestCase):
 
 
 class ShellOriginalRecovery(unittest.TestCase):
+    def test_replacement_prepare_streams_recovery_and_keeps_machine_output(self):
+        for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
+            with self.subTest(wrapper=wrapper), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = (ROOT / wrapper).read_text(encoding='utf-8')
+                script = (
+                    'set -eu\n'
+                    'work="$CASE_ROOT"\n'
+                    'operation="$CASE_ROOT/request.json"\n'
+                    'setup_kind=upgrade\n'
+                    'native() {\n'
+                    '  printf "candidate report\\n"\n'
+                    '  printf "To finish it, run:\\nverified-setup-command\\n" >&2\n'
+                    '  return 73\n'
+                    '}\n'
+                    + function(source, 'run_setup')
+                    + '\nrun_setup native --prepare\n'
+                )
+                result = subprocess.run(
+                    [installer_shell(self, wrapper)], input=script.encode('utf-8'),
+                    env={**os.environ, 'CASE_ROOT': root.as_posix()}, capture_output=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 73)
+                self.assertEqual(result.stdout, b'')
+                self.assertEqual(result.stderr, b'To finish it, run:\nverified-setup-command\n')
+                self.assertEqual((root / 'setup.out').read_bytes(), b'candidate report\n')
+                self.assertFalse((root / 'setup.err').exists())
+
     def test_native_location_scalar_preserves_trailing_lf_empty_and_failure(self):
         for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
             for value in ['', '/original/root\n', '/original/root.\n\n', '/original/root.', '/original/\u00e9-\u65e5\U0001f642']:
@@ -207,7 +235,11 @@ class ShellFinish(unittest.TestCase):
                 self.assertIn("airk service uninstall --yes --purge-indexes", readme)
                 self.assertIn("upgrade in place", readme)
                 self.assertIn("keeps the indexes and settings", readme)
-                self.assertIn("follow any recovery command it prints", " ".join(readme.split()))
+                self.assertIn(
+                    "If AIRK does not start after an interrupted upgrade, run the same installer "
+                    "again and follow the recovery command it prints.",
+                    " ".join(readme.split()),
+                )
 
     def test_real_finish_states_against_private_commands(self):
         finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
