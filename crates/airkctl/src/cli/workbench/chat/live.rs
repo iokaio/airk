@@ -473,34 +473,42 @@ impl Chat {
         editor: &mut terminal::Editor,
         reconnected: Option<bool>,
     ) -> Result<(), ErrorLine> {
-        let mut view = "Projects and scope";
-        let mut detail = self.introduction(false);
-        let initial_binding =
-            self.scope_with_notice(terminal, view, "Checking project scope…", editor.visible())??;
-        let mut panels = Panels {
-            label: "Project and client",
-            body: self.introduction(terminal::color_mode()),
-            side: Some(("Index coverage", initial_binding.coverage())),
-            ..Panels::default()
-        };
-        if let Some(unknown_outcome) = reconnected {
-            view = "Reconnected";
-            detail =
-                "Connection restored. Preview again before Send. Press F5 to review the draft."
-                    .into();
-            if unknown_outcome {
-                detail.push_str(
-                    "\nThe interrupted turn outcome is unknown. Check it before sending again.",
-                );
-            }
-            panels = Panels {
-                label: "Draft kept",
-                body: detail.clone(),
-                footer: Some("F5 Preview draft  F1 Actions  F10 Exit"),
-                ..Panels::default()
+        let (mut view, mut detail, mut panels, mut observed_binding) =
+            if let Some(unknown_outcome) = reconnected {
+                // Reopen already admitted the replacement grant and checked its
+                // destination. Show the retained draft immediately. Commands
+                // and lease refreshes still observe publication state.
+                let mut detail =
+                    "Connection restored. Preview again before Send. Press F5 to review the draft."
+                        .to_owned();
+                if unknown_outcome {
+                    detail.push_str(
+                        "\nThe interrupted turn outcome is unknown. Check it before sending again.",
+                    );
+                }
+                let panels = Panels {
+                    label: "Draft kept",
+                    body: detail.clone(),
+                    footer: Some("F5 Preview draft  F1 Actions  F10 Exit"),
+                    ..Panels::default()
+                };
+                ("Reconnected", detail, panels, None)
+            } else {
+                let view = "Projects and scope";
+                let binding = self.scope_with_notice(
+                    terminal,
+                    view,
+                    "Checking project scope…",
+                    editor.visible(),
+                )??;
+                let panels = Panels {
+                    label: "Project and client",
+                    body: self.introduction(terminal::color_mode()),
+                    side: Some(("Index coverage", binding.coverage())),
+                    ..Panels::default()
+                };
+                (view, self.introduction(false), panels, Some(binding))
             };
-        }
-        let mut observed_binding = Some(initial_binding);
         let mut reported_grant_refusal = None;
         let mut selected = 0usize;
         let mut raw = false;

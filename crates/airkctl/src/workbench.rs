@@ -34,6 +34,8 @@ mod evidence_mcp;
 mod i4_observation;
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
 pub use claude::{bind_i4_console_fixture_vendor, capture_i4_console_live_acp};
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub(crate) use i4_observation::reconnect_gate;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod codex;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

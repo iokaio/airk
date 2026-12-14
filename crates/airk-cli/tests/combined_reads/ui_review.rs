@@ -485,6 +485,10 @@ async fn exercise_console_revision(delay_post_claim_read: bool) -> Result<()> {
         .arg(&installed.control)
         .arg(source)
         .arg(&exchange);
+    command.env(
+        "AIRK_TEST_I4_RECONNECT_SERVICE",
+        service.process_id().to_string(),
+    );
     command.env_remove("AIRK_TEST_UI_DELAY_POST_CLAIM_READ");
     if delay_post_claim_read {
         command.env(
@@ -507,6 +511,11 @@ async fn exercise_console_revision(delay_post_claim_read: bool) -> Result<()> {
         Ok(())
     }
     ready(&mut terminal, &exchange, "reconnected").await?;
+    let held_frame = fs::read_to_string(exchange.join("reconnected-with-service-held.txt"))?;
+    ensure!(
+        held_frame.contains("Press F5 to review the draft.") && held_frame.contains("> exc"),
+        "the restored draft and retained filter did not paint while the disposable service was held"
+    );
     let ControlResponse::Logs { page } =
         request(&fixture.control, ControlMethod::Logs { limit: 32 }).await?
     else {

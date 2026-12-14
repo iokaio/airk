@@ -13,12 +13,11 @@ import psutil
 import win32con
 import win32console
 
-from console import cells, fixture_client_image, key, submit_typed, type_and_observe, wait_for
+from console import cells, composer_echo, fixture_client_image, fixture_service, key, submit_typed, type_and_observe, wait_for
 
 
 def wait_for_composer(child, line):
-    frame = wait_for(child, 120, "> " + line)
-    assert any(row.strip() == "▌ > " + line for row in frame.splitlines()), frame
+    return wait_for(child, 120, lambda frame: composer_echo(frame) == line)
 
 
 def observe(child, rendezvous, stage):
@@ -109,10 +108,24 @@ def exercise(client, control, source, rendezvous):
         peers = [p for p in psutil.Process(child.pid).children() if
                  Path(p.exe()).samefile(image) and p.cmdline()[1:] == ["workbench", "owner-stdio"]]
         assert len(peers) == 1
+        service = fixture_service(child, client, control, os.environ["AIRK_TEST_I4_RECONNECT_SERVICE"])
+        (rendezvous / "driver-step.txt").write_text("reconnect-scope", encoding="ascii")
+        (rendezvous / "hold-reconnect").touch()
         peers[0].kill()
         peers[0].wait(timeout=10)
-        frame = wait_for(child, 120, "Press F5 to review the draft.")
-        assert "> exc" in frame
+        wait_for(child, 120, lambda _frame: (rendezvous / "reconnect-admitted").exists())
+        service.suspend()
+        try:
+            (rendezvous / "hold-reconnect").unlink()
+            (rendezvous / "reconnect-released").touch()
+            frame = wait_for(child, 120, "Press F5 to review the draft.")
+            assert "> exc" in frame
+            type_and_observe(child, 120, "e", prefix="exc")
+            key(win32con.VK_BACK)
+            wait_for_composer(child, "exc")
+            (rendezvous / "reconnected-with-service-held.txt").write_text(frame, encoding="utf-8")
+        finally:
+            service.resume()
         key(win32con.VK_F1)
         frame = wait_for(child, 120, "> x")
         assert "> x" in frame

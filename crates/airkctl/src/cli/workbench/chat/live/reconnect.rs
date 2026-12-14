@@ -168,6 +168,10 @@ impl Chat {
             }
             self.restore_local(&mut fresh)?;
             *self = fresh;
+            #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+            crate::workbench::reconnect_gate().map_err(|error| {
+                super::owner_error("fixture_observation_failed", &error.to_string())
+            })?;
             restored = Some(unknown);
         }
     }

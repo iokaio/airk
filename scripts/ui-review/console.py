@@ -172,8 +172,8 @@ def submit_typed(child, width, text):
     key(win32con.VK_RETURN if text.startswith("/") else win32con.VK_F2)
 
 
-def search_while_service_is_held(child, client, control, width, command, service_id):
-    """Observe Search progress while the exact disposable service cannot reply."""
+def fixture_service(child, client, control, service_id):
+    """Return the verified service process for this driver's disposable console."""
     root = Path(control).resolve(strict=True).parent
     image = fixture_client_image(client, root)
     console = psutil.Process(child.pid)
@@ -186,6 +186,12 @@ def search_while_service_is_held(child, client, control, width, command, service
             or "--runtime-dir" not in args
             or Path(args[args.index("--runtime-dir") + 1]).resolve(strict=True) != root / "state"):
         raise ValueError("Expected this console and the verified disposable I4 service")
+    return service
+
+
+def search_while_service_is_held(child, client, control, width, command, service_id):
+    """Observe Search progress while the exact disposable service cannot reply."""
+    service = fixture_service(child, client, control, service_id)
     type_and_observe(child, width, command)
     service.suspend()
     try:
