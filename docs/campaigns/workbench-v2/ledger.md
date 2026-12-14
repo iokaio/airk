@@ -15300,3 +15300,5 @@ Pasting by hand in Windows Terminal and conhost, a real browser launch and a sig
 - **Owner hand checks on the candidate.** Paste several lines, one of them `/send`, with right-click and with Ctrl+V in Windows Terminal and in conhost. Open `airk workbench --web` in a real browser and sign in.
 
 The tracker rows name the commit but stay Open until their closing check.
+
+**Terminal boards 03 and 11: newer rule applied (coordinator, 13 December 2026).** The 1.9 design boards show a short decision ID before a save and a short run ID in a qualified case. The owner's later rule of 10 December keeps internal IDs out of what users read, so neither ID is shown there. F3 keeps the full details. Board 11 shows the output's file name, as designed. The checks in `scripts/ui-review` are corrected to match, and still prove from the native result that nothing is saved before F2 and that the saved decision is the reviewed one. The board files stay as dated records. The board 03 fixture now starts its Codex process and completes the turn (reported by lane C).
