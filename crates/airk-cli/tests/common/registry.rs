@@ -284,22 +284,40 @@ async fn send<Fut: Future<Output = Result<Response>>>(
     request: &mut impl FnMut(Method) -> Fut,
     method: Method,
 ) -> Result<Response> {
-    anyhow::ensure!(
-        Instant::now() < until,
-        "fixture registry deadline exhausted"
-    );
-    timeout_at(until, request(method))
-        .await
-        .context("fixture registry deadline exhausted")?
+    let observe = observation(&method);
+    loop {
+        anyhow::ensure!(
+            Instant::now() < until,
+            "fixture registry deadline exhausted"
+        );
+        let response = timeout_at(until, request(method.clone()))
+            .await
+            .context("fixture registry deadline exhausted")??;
+        if !observe {
+            return Ok(response);
+        }
+        let Some(delay) = busy_delay(&response) else {
+            return Ok(response);
+        };
+        if !wait_before(until, delay).await {
+            return Ok(response);
+        }
+    }
+}
+
+async fn wait_before(until: Instant, delay: Duration) -> bool {
+    let Some(next) = Instant::now()
+        .checked_add(delay)
+        .filter(|next| *next < until)
+    else {
+        return false;
+    };
+    sleep_until(next).await;
+    Instant::now() < until
 }
 
 async fn next_observation(until: Instant) -> bool {
-    let next = Instant::now() + Duration::from_millis(25);
-    if next >= until {
-        return false;
-    }
-    sleep_until(next).await;
-    Instant::now() < until
+    wait_before(until, Duration::from_millis(25)).await
 }
 
 /// Fixture-only recovery after the typed unknown reply. The transport keeps its

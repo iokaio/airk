@@ -6897,7 +6897,15 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
     let index = f.indexes[0].to_string();
     let mut configured = McpSession::start_configured(&f, &index)?;
     let read = configured.call(2, "find_code", arguments.clone())?;
-    ensure!(read["result"]["isError"] != true, "{read}");
+    ensure!(
+        read["result"]["isError"] != true,
+        "{read}; native read admission: {:?}",
+        airk_host::service_logs::recent(&f.control, 16).map(|page| page
+            .records
+            .into_iter()
+            .map(|record| (record.kind, record.code))
+            .collect::<Vec<_>>())
+    );
     let configured_body = body(&read["result"])?;
     assert_eq!(
         configured_body["read_scope"]["source"], "configured",

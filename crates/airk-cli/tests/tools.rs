@@ -698,6 +698,7 @@ fn current_quiescent(
     use airk_core::service::{ControlMethod, ControlResponse, JobKind, JobOutcome, JobState};
     service.settle_reviewed_index(root, state, until)?;
     let mut observed_audits = std::collections::BTreeSet::new();
+    let mut last_idle = None;
     loop {
         anyhow::ensure!(
             std::time::Instant::now() < until,
@@ -750,13 +751,18 @@ fn current_quiescent(
         let audit_due = due
             .iter()
             .any(|(project, _)| *project == service.project.binding);
+        let visible = serde_json::to_value(&observation)?;
+        let saved = serde_json::to_value(registry.progress_observation(service.project.binding)?)?;
         drop(registry);
-        if idle
-            && !audit_due
-            && !service.background_pending_until(service.project.binding, until)?
+        if !idle
+            || audit_due
+            || service.background_pending_until(service.project.binding, until)?
+            || visible != saved
         {
-            // Read the durable accepted-work census after the due-audit check;
-            // it includes an audit accepted before its first cached sample.
+            last_idle = None;
+        } else if last_idle.as_ref() == Some(&visible) {
+            // The same terminal sample survived two native queue and durable
+            // checks. A job can finish between the checks in one iteration.
             for id in &observed_audits {
                 let ControlResponse::Job { job } =
                     service.metadata(ControlMethod::Job { id: *id }, until)
@@ -772,6 +778,8 @@ fn current_quiescent(
                 );
             }
             return Ok(());
+        } else {
+            last_idle = Some(visible);
         }
         // Every iteration observes actual native state under the same deadline.
         std::thread::yield_now();
@@ -2421,6 +2429,64 @@ fn airkctl_project_commands_print_what_airk_printed() -> anyhow::Result<()> {
         );
     }
     parity.finish();
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn busy_registry_observations_honor_the_original_deadline() -> anyhow::Result<()> {
+    use airk_core::{
+        identity::{Incarnation, Sha256Digest},
+        service::{ControlMethod as Method, ControlResponse as Response, ManagementRetry},
+    };
+    use common::registry;
+    use std::{num::NonZeroU64, time::Duration};
+    use tokio::time::Instant;
+
+    let start = Instant::now();
+    let namespace = Incarnation::from_bytes([0x33; 16]);
+    let pause = Method::Pause {
+        project: Sha256Digest::from_bytes([0x65; 32]),
+        paused: true,
+    };
+    for (request, budget, expected_calls, settles) in [
+        (Method::RequestEpoch, Duration::from_millis(101), 2, true),
+        (Method::RequestEpoch, Duration::from_millis(100), 1, false),
+        (pause, Duration::from_millis(101), 1, false),
+    ] {
+        let began = Instant::now();
+        let expected = serde_json::to_value(&request)?;
+        let mut calls = 0;
+        let reply = registry::settle(request, began + budget, |actual| {
+            assert_eq!(serde_json::to_value(actual).unwrap(), expected);
+            calls += 1;
+            assert_eq!(
+                Instant::now().duration_since(began),
+                Duration::from_millis(if calls == 1 { 0 } else { 100 })
+            );
+            std::future::ready(Ok(if calls == 1 {
+                Response::Retry(ManagementRetry {
+                    code: "registry_busy".into(),
+                    retry_after_ms: NonZeroU64::new(100).unwrap(),
+                })
+            } else {
+                Response::RequestEpoch {
+                    namespace,
+                    epoch: 7,
+                }
+            }))
+        })
+        .await?;
+        assert_eq!(calls, expected_calls);
+        if settles {
+            assert!(matches!(reply, Response::RequestEpoch { epoch: 7, .. }));
+        } else {
+            assert!(matches!(reply, Response::Retry(ref retry) if retry.code == "registry_busy"));
+        }
+    }
+    assert_eq!(
+        Instant::now().duration_since(start),
+        Duration::from_millis(100)
+    );
     Ok(())
 }
 

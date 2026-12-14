@@ -2,7 +2,9 @@
 
 `registry.rs` settles the registry's typed uncertain reply under the fixture's
 existing deadline. Observation requests retain their original identity,
-revision and scope. Keyed journal operations retain the saved request or
+revision and scope. A busy observation honors the native retry delay when
+another read fits within that deadline. Busy mutation replies pass through.
+Keyed journal operations retain the saved request or
 nonce. Unkeyed setup changes use an operation-specific status read. Reviewed
 catalog writes use their exact receipts. Unsettled outcomes raise
 `OutcomeUnknown` so callers cannot inspect a missing reply as data. Tests of
