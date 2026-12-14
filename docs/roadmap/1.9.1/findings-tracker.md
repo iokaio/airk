@@ -54,7 +54,7 @@ Remedy: [action-feedback-and-errors-fix.md](action-feedback-and-errors-fix.md).
 | OPUS-017 | major | Internal sentences reach the user unchanged | Open | | |
 | fable-VWB-19 | minor | Invalid input produces a generic error with no field marked | Open | | |
 | fable-SHR-02 | minor | Catalog fallback names no real next step; disposition codes shown raw | Open | | |
-| OPUS-031 | minor | Project picker and page show raw error codes | Open | | |
+| OPUS-031 | minor | Project picker and page show raw error codes | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "a project list that cannot be read says so beside the menu, and only that read is repeated" |
 | COP-M11 | major | Impact failures collapse to "Check the selected folder" | Open | | |
 | COP-M12 | major | `project_capacity_busy` shown as a bare code | Open | | |
 | grok-010 | major | Capacity message reaches MCP only; catalog next step incomplete | Open | | |
@@ -166,13 +166,13 @@ Remedy: [management-workbench-navigation-fix.md](management-workbench-navigation
 | --- | --- | --- | --- | --- | --- |
 | AGY-BM-03 | blocker | No Workbench link in browser Management; index detail Open Workbench suppressed; Add folder result leads nowhere | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench" and "Open Workbench in the menu opens the last project, the only project, or the Projects page" |
 | grok-known-03 | blocker | Open group has only Help and Project spaces; Search and Review open the same picker; empty picker dead-ends | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "Open Workbench in the menu opens the last project, the only project, or the Projects page" and "without a project, the Projects page gives the step that creates one" |
-| grok-003 | major | Browser "Search and evidence" and "Review" render only the project picker | Open | `55b767a9a` | Menu fixed; old addresses remain for SCR-02, SCR-05 and SCR-08 |
-| fable-BMG-02 | major | Search and evidence, Review and the scoring page are project pickers; scoring links in a loop | Open | `55b767a9a` | Menu fixed; old addresses remain for SCR-02, SCR-05 and SCR-08 |
+| grok-003 | major | Browser "Search and evidence" and "Review" render only the project picker | Open | `55b767a9a`, `47db7ec66` | Menu and Local scoring page fixed; the old Search and Records addresses remain for SCR-05 |
+| fable-BMG-02 | major | Search and evidence, Review and the scoring page are project pickers; scoring links in a loop | Open | `55b767a9a`, `47db7ec66` | Menu and Local scoring page fixed; the old Search and Records addresses remain for SCR-05 |
 | ASTRA-003 | major | VS Code "Open Workbench" on an index discards the index and opens the current scope | Open | | |
 | COP-M01 | major | VS Code index "Open Workbench" opens a generic Workbench | Open | | |
-| OPUS-053 | major | Workbench "Switch workspace" and "Project picker" land on Indexes and sources | Open | | |
+| OPUS-053 | major | Workbench "Switch workspace" and "Project picker" land on Indexes and sources | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | OPUS-034 | minor | Browser index detail never shows "Open Workbench" because `onUseScope` is not passed | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "an index in a project names the project and offers no second way to make it readable" and captures of the index page |
-| SOL-048 | minor | Search and evidence loses its guided task when routed through the picker | Open | `55b767a9a` | Menu fixed; old addresses remain for SCR-02, SCR-05 and SCR-08 |
+| SOL-048 | minor | Search and evidence loses its guided task when routed through the picker | Open | `55b767a9a`, `47db7ec66` | Menu and Local scoring page fixed; the old Search and Records addresses remain for SCR-05 |
 
 ## WP-07 · Agent conversation readiness
 
@@ -180,51 +180,51 @@ Remedy: [agent-chat-readiness-fix.md](agent-chat-readiness-fix.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| OPUS-001 | blocker | Browser agent menu disabled; helper requirement shown only after the hidden button, command unnamed | Open | | |
-| OPUS-002 | major | Neither host loads installed agents when the Workbench opens | Open | | |
-| fable-BWB-01 | blocker | Browser agent dropdown disabled until hidden "Choose or refresh clients"; command not named | Open | | |
+| OPUS-001 | blocker | Browser agent menu disabled; helper requirement shown only after the hidden button, command unnamed | Closed | `47db7ec66` | `packages/admin/test/workbenchConversation.dom.test.mjs`, "when the browser helper is missing, the exact command and Check again appear without losing the draft" and "delayed capabilities, three menus, Refresh agents keeping the choice, evidence bytes line and removed old controls" |
+| OPUS-002 | major | Neither host loads installed agents when the Workbench opens | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| fable-BWB-01 | blocker | Browser agent dropdown disabled until hidden "Choose or refresh clients"; command not named | Closed | `47db7ec66` | `packages/admin/test/workbenchConversation.dom.test.mjs`, "when the browser helper is missing, the exact command and Check again appear without losing the draft" and "delayed capabilities, three menus, Refresh agents keeping the choice, evidence bytes line and removed old controls" |
 | fable-VWB-01 | blocker | VS Code agent dropdown holds only "Choose an agent" | Open | | |
-| AGY-BW-01 | blocker | Browser `helper` never checked on mount; refresh button inside collapsed details | Open | | |
+| AGY-BW-01 | blocker | Browser `helper` never checked on mount; refresh button inside collapsed details | Closed | `47db7ec66` | `packages/admin/test/workbenchConversation.dom.test.mjs`, "when the browser helper is missing, the exact command and Check again appear without losing the draft" and "delayed capabilities, three menus, Refresh agents keeping the choice, evidence bytes line and removed old controls" |
 | AGY-VS-04 | blocker | VS Code never calls `composer.clients` on open; Preview enabled but fails | Open | | |
-| ASTRA-005 | blocker | Browser first-use picker unusable until a hidden capability check | Open | | |
-| SOL-013 | blocker | Fresh browser chat has no primary action to set up an agent | Open | | |
-| COP-B04 | blocker | Browser chat asks for a terminal helper without the exact command | Open | | |
-| grok-017 | major | Helper-missing text says "local AIRK command line", not `airk workbench --web` | Open | | |
+| ASTRA-005 | blocker | Browser first-use picker unusable until a hidden capability check | Closed | `47db7ec66` | `packages/admin/test/workbenchConversation.dom.test.mjs`, "when the browser helper is missing, the exact command and Check again appear without losing the draft" and "delayed capabilities, three menus, Refresh agents keeping the choice, evidence bytes line and removed old controls" |
+| SOL-013 | blocker | Fresh browser chat has no primary action to set up an agent | Closed | `47db7ec66` | `packages/admin/test/workbenchConversation.dom.test.mjs`, "when the browser helper is missing, the exact command and Check again appear without losing the draft" and "delayed capabilities, three menus, Refresh agents keeping the choice, evidence bytes line and removed old controls" |
+| COP-B04 | blocker | Browser chat asks for a terminal helper without the exact command | Closed | `47db7ec66` | `packages/admin/test/workbenchConversation.dom.test.mjs`, "when the browser helper is missing, the exact command and Check again appear without losing the draft" and "delayed capabilities, three menus, Refresh agents keeping the choice, evidence bytes line and removed old controls" |
+| grok-017 | major | Helper-missing text says "local AIRK command line", not `airk workbench --web` | Closed | `47db7ec66` | `packages/admin/test/workbenchConversation.dom.test.mjs`, "when the browser helper is missing, the exact command and Check again appear without losing the draft" and "delayed capabilities, three menus, Refresh agents keeping the choice, evidence bytes line and removed old controls" |
 | COP-M05 | major | Agent profiles and Feedback offer actions before helper availability is known | Open | `963843aa7` | Agent profiles landed; Feedback waits for lane A |
 | OPUS-045 | major | `airk workbench --web` prints nothing about keeping the terminal open or the working folder | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
 | fable-VWB-14 | major | VS Code hides sign-in status and lets unavailable agents be selected | Open | | |
-| SOL-014 | major | Browser unavailable agent shows only its name; refresh switches agent silently | Open | | |
+| SOL-014 | major | Browser unavailable agent shows only its name; refresh switches agent silently | Closed | `47db7ec66` | `packages/admin/test/workbenchConversation.dom.test.mjs`, "not signed in keeps the chosen agent, shows its login command with Copy command, and recovers on Refresh agents" |
 | fable-VWB-03 | major | VS Code Preview needs folder, agents and a prior search, none stated | Open | | |
 | OPUS-003 | major | VS Code Preview refuses until a search has run, with internal wording | Open | | |
-| OPUS-012 | major | Browser Preview and Send disabled with no reason | Open | | |
-| fable-BWB-09 | minor | Browser Preview/Send give no reason; button names differ between hosts | Open | | |
+| OPUS-012 | major | Browser Preview and Send disabled with no reason | Closed | `47db7ec66` | `packages/ui/test/composeDraft.test.mjs`, "composerReadiness returns the first unmet condition, its way out and button state" |
+| fable-BWB-09 | minor | Browser Preview/Send give no reason; button names differ between hosts | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | SOL-026 | major | VS Code Preview has no busy state and can be superseded by repeated clicks | Open | | |
 | grok-039 | cosmetic | Composer's disable-with-reason messages are the pattern to reuse | Open | | |
 | ASTRA-024 | major | VS Code agent working folder fixed to the first local folder | Open | | |
 | SOL-025 | major | VS Code offers no working-folder choice; browser does | Open | | |
-| ASTRA-004 | major | Propose Options and Use in draft replace the message and invalidate the preview | Open | | |
-| SOL-046 | major | Propose Options means different things in the two hosts | Open | | |
-| fable-VWB-18 | minor | Propose Options disabled without reason in VS Code, always enabled in browser | Open | | |
-| OPUS-022 | minor | Propose Options and Use in draft disabled without reason; Stop hidden | Open | | |
-| ASTRA-006 | major | Byte count ignores the context toggle and Help chat | Open | | |
+| ASTRA-004 | major | Propose Options and Use in draft replace the message and invalidate the preview | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| SOL-046 | major | Propose Options means different things in the two hosts | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| fable-VWB-18 | minor | Propose Options disabled without reason in VS Code, always enabled in browser | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| OPUS-022 | minor | Propose Options and Use in draft disabled without reason; Stop hidden | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| ASTRA-006 | major | Byte count ignores the context toggle and Help chat | Closed | `47db7ec66` | `packages/admin/test/workbenchReview.dom.test.mjs`, "the conversation gives the size to send only for the preview it came from" |
 | fable-VWB-16 | minor | "Send screen context" actually controls all selected evidence | Open | | |
-| AGY-BW-10 | major | Browser Allow sub-agents permanently disabled, tooltip only | Open | | |
+| AGY-BW-10 | major | Browser Allow sub-agents permanently disabled, tooltip only | Closed | `47db7ec66` | `packages/admin/test/workbenchReview.dom.test.mjs`, "Preview opens the review in place of the results, and Send sends exactly that message" |
 | AGY-VS-12 | major | VS Code Allow sub-agents permanently disabled, tooltip only | Open | | |
-| ASTRA-052 | minor | Allow sub-agents disabled in both hosts; console supports it | Open | | |
+| ASTRA-052 | minor | Allow sub-agents disabled in both hosts; console supports it | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | fable-VWB-17 | minor | Allow sub-agents checkbox has no handler, only a tooltip | Open | | |
-| grok-005 | minor | Always-disabled Allow sub-agents; console `/subagents` works | Open | | |
-| OPUS-011 | minor | Allow sub-agents disabled; VS Code hard-codes `allow_subagents: false` | Open | | |
-| SOL-032 | minor | Allow sub-agents looks configurable but is not | Open | | |
-| fable-VWB-25 | minor | Same editing level called "Auto" and "Edit automatically" | Open | | |
-| OPUS-013 | minor | Editing level names differ; billing shown differently | Open | | |
-| fable-BWB-08 | minor | Browser always prints "Billing: Unknown" | Open | | |
-| fable-VWB-24 | minor | `agentDisplayName` shows Antigravity as "agy" | Open | | |
-| grok-016 | minor | `agentDisplayName` omits agy and gemini | Open | | |
-| SOL-015 | major | Compose bookmark id does not reopen the saved transcript | Open | | |
+| grok-005 | minor | Always-disabled Allow sub-agents; console `/subagents` works | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| OPUS-011 | minor | Allow sub-agents disabled; VS Code hard-codes `allow_subagents: false` | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| SOL-032 | minor | Allow sub-agents looks configurable but is not | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| fable-VWB-25 | minor | Same editing level called "Auto" and "Edit automatically" | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| OPUS-013 | minor | Editing level names differ; billing shown differently | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| fable-BWB-08 | minor | Browser always prints "Billing: Unknown" | Open | `47db7ec66` | The browser still shows "Billing: Unknown", because the service reports no more |
+| fable-VWB-24 | minor | `agentDisplayName` shows Antigravity as "agy" | Closed | `47db7ec66` | `packages/admin/test/workbenchConversation.dom.test.mjs`, "no agent installed names supported agents without Gemini CLI and keeps the draft after Refresh agents" |
+| grok-016 | minor | `agentDisplayName` omits agy and gemini | Closed | `47db7ec66` | `packages/admin/test/workbenchConversation.dom.test.mjs`, "no agent installed names supported agents without Gemini CLI and keeps the draft after Refresh agents" |
+| SOL-015 | major | Compose bookmark id does not reopen the saved transcript | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "an address of an earlier conversation says that it was not saved here, and starts a new one" |
 | AGY-CLI-05 | major | Terminal Workbench hard-codes the Claude adapter | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
 | SOL-040 | major | Terminal defaults to Claude and swallows the permission failure | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
 | OPUS-021 | cosmetic | VS Code Tool activity shows the raw phase string | Open | | |
-| OPUS-050 | cosmetic | Attachment budget control only in VS Code; browser sends null | Open | | |
+| OPUS-050 | cosmetic | Attachment budget control only in VS Code; browser sends null | Closed | `47db7ec66` | `packages/admin/test/workbenchReview.dom.test.mjs`, "Preview opens the review in place of the results, and Send sends exactly that message" |
 | grok-050 | cosmetic | Browser composer has no link to agent profiles | Open | | |
 
 ## WP-08 · Agent catalog and discovery
@@ -268,8 +268,8 @@ Remedy: [gemini-workbench-agent.md](gemini-workbench-agent.md).
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
 | grok-known-02 | blocker | Check installed agents omits Gemini (`ADAPTERS` has no `gemini`) | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Admin Agents shows every installed CLI in native roster order" |
-| fable-VWB-24 | minor | Workbench shows unknown agent ids raw | Open | | |
-| grok-016 | minor | `agentDisplayName` knows four ids | Open | | |
+| fable-VWB-24 | minor | Workbench shows unknown agent ids raw | Closed | `47db7ec66` | `packages/admin/test/workbenchConversation.dom.test.mjs`, "no agent installed names supported agents without Gemini CLI and keeps the draft after Refresh agents" |
+| grok-016 | minor | `agentDisplayName` knows four ids | Closed | `47db7ec66` | `packages/admin/test/workbenchConversation.dom.test.mjs`, "no agent installed names supported agents without Gemini CLI and keeps the draft after Refresh agents" |
 
 ## WP-09 · Storyboard content and real review entry points
 
@@ -277,17 +277,17 @@ Remedy: [design-sample-content-fix.md](design-sample-content-fix.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| AGY-BW-04 | blocker | Browser role buttons search storyboard phrases; review launchers carry demo labels | Open | | |
+| AGY-BW-04 | blocker | Browser role buttons search storyboard phrases; review launchers carry demo labels | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "Search starts with one box and asks for passages, and the page stays usable while it waits" |
 | AGY-UI-01 | blocker | Shared review modules embed storyboard copy (its call to remove `manuscript_docx` is wrong; see Causes) | Open | | |
 | AGY-VS-05 | blocker | VS Code Change reports and Run activity open fixed 'patch' and 'hold' forms; empty project gives bare text | Open | | |
-| ASTRA-050 | major | Role starters search for the sample project in every workspace | Open | | |
+| ASTRA-050 | major | Role starters search for the sample project in every workspace | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | fable-VWB-07 | major | Role guides and Role menu put fixture queries into the user's project | Open | | |
 | fable-VWB-08 | major | Review flows have fixture titles, closed forms and raw-ID case inputs | Open | | |
-| OPUS-004 | major | Role guides fill sample queries; VS Code Role menu overwrites the typed query | Open | | |
-| OPUS-005 | major | Scenario launchers name the design mock's story | Open | | |
-| OPUS-019 | major | Run activity and Change reports open different screens per host | Open | | |
-| fable-BWB-05 | major | Same rail entry opens different screens in browser and VS Code | Open | | |
-| ASTRA-022 | major | Browser Change reports opens the activity trail | Open | | |
+| OPUS-004 | major | Role guides fill sample queries; VS Code Role menu overwrites the typed query | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| OPUS-005 | major | Scenario launchers name the design mock's story | Open | `47db7ec66` | The launchers left browser Search; Records and Activity follow in SCR-05 |
+| OPUS-019 | major | Run activity and Change reports open different screens per host | Open | `47db7ec66` | The launchers left browser Search; Records and Activity follow in SCR-05 |
+| fable-BWB-05 | major | Same rail entry opens different screens in browser and VS Code | Open | `47db7ec66` | The launchers left browser Search; Records and Activity follow in SCR-05 |
+| ASTRA-022 | major | Browser Change reports opens the activity trail | Open | `47db7ec66` | The launchers left browser Search; Records and Activity follow in SCR-05 |
 | AGY-VS-09 | major | Query records opens Record settings; Assignments and Policy settings duplicate Agents | Open | | |
 | ASTRA-023 | major | VS Code Query records opens record settings, browser opens records | Open | | |
 | AGY-UI-03 | major | Case review requires typed run ID, decision ID and two SHA-256 values | Open | `46a0fab25` | The run list is built and tested; both hosts still have to pass it to the form |
@@ -295,8 +295,8 @@ Remedy: [design-sample-content-fix.md](design-sample-content-fix.md).
 | AGY-UI-04 | major | Editorial and run review start collapsed with a disabled main button | Open | `46a0fab25` | The forms list each missing input and focus its field; entry from Records follows in SCR-05 |
 | ASTRA-033 | major | Required review inputs and their reasons are hidden in Edit review | Open | `46a0fab25` | The forms list each missing input and focus its field; entry from Records follows in SCR-05 |
 | grok-042 | minor | Role-gated launchers and Compare remedies; case producer limits unexplained | Open | | |
-| SOL-033 | minor | Generic review introduced as "Review exporter patch" | Open | | |
-| ASTRA-034 | minor | "Use … search" fills the box in the browser but runs a search in VS Code | Open | | |
+| SOL-033 | minor | Generic review introduced as "Review exporter patch" | Open | `47db7ec66` | The launchers left browser Search; Records and Activity follow in SCR-05 |
+| ASTRA-034 | minor | "Use … search" fills the box in the browser but runs a search in VS Code | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 
 ## WP-10 · Inspect a passage where it was selected
 
@@ -307,10 +307,10 @@ Remedy: [inspect-passage-fix.md](inspect-passage-fix.md).
 | OPUS-052 | major | VS Code Inspect passage seems to do nothing (recorded in this note) | Open | | |
 | grok-known-05 | major | No busy state; source panel below all results; failure at the top | Open | | |
 | AGY-VS-01 | blocker | Claims a workspace-route scope mismatch as the root cause; checked and not confirmed | Open | | |
-| AGY-BW-02 | blocker | Browser Inspect passage fills a card below the results and hides the text behind a second button | Open | | |
-| fable-BWB-02 | major | Browser source card after the result list; full text only after "Inspect source →" | Open | | |
-| OPUS-007 | major | Browser has the same layout fault for Inspect and Add to context | Open | | |
-| SOL-011 | major | Browser inspect needs a second disclosure; focus moves only then | Open | | |
+| AGY-BW-02 | blocker | Browser Inspect passage fills a card below the results and hides the text behind a second button | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "a passage opens under its row, and one that fails says so there and can be tried again" |
+| fable-BWB-02 | major | Browser source card after the result list; full text only after "Inspect source →" | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "a passage opens under its row, and one that fails says so there and can be tried again" |
+| OPUS-007 | major | Browser has the same layout fault for Inspect and Add to context | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "a passage opens under its row, and one that fails says so there and can be tried again" |
+| SOL-011 | major | Browser inspect needs a second disclosure; focus moves only then | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "a passage opens under its row, and one that fails says so there and can be tried again" |
 | grok-014 | major | Open file refuses for a folder outside the window, after the panel is drawn | Open | | |
 | fable-VWB-23 | minor | Open file refusals shown as the generic top notice; button always enabled | Open | | |
 
@@ -320,13 +320,13 @@ Remedy: [add-to-context-fix.md](add-to-context-fix.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| OPUS-051 | blocker | VS Code Add to context fails silently (recorded in this note) | Open | | |
-| grok-known-07 | blocker | No busy state; failure at the top also marks the search failed | Open | | |
+| OPUS-051 | blocker | VS Code Add to context fails silently (recorded in this note) | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| grok-known-07 | blocker | No busy state; failure at the top also marks the search failed | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | AGY-VS-01 | blocker | Claims a workspace-route scope mismatch as the root cause; checked and not confirmed | Open | | |
-| OPUS-007 | major | Browser Add to context failure goes to the off-screen "Current source" card | Open | | |
-| AGY-BW-03 | blocker | Browser Add to context does nothing when the fetched content is truncated | Open | | |
-| fable-BWB-03 | major | Browser failure and 128-item message shown below the results; all buttons disabled | Open | | |
-| SOL-012 | major | Browser read can succeed with no origin and add nothing, with no reason | Open | | |
+| OPUS-007 | major | Browser Add to context failure goes to the off-screen "Current source" card | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "adding a passage changes its row and the Context count, and a refusal stays on its row" |
+| AGY-BW-03 | blocker | Browser Add to context does nothing when the fetched content is truncated | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "adding a passage changes its row and the Context count, and a refusal stays on its row" |
+| fable-BWB-03 | major | Browser failure and 128-item message shown below the results; all buttons disabled | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "adding a passage changes its row and the Context count, and a refusal stays on its row" |
+| SOL-012 | major | Browser read can succeed with no origin and add nothing, with no reason | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "adding a passage changes its row and the Context count, and a refusal stays on its row" |
 
 ## WP-12 · Evidence desk actions
 
@@ -351,27 +351,27 @@ Remedy: [search-consistency-fix.md](search-consistency-fix.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| OPUS-006 | major | Search types and header search differ between hosts | Open | | |
+| OPUS-006 | major | Search types and header search differ between hosts | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | AGY-BW-06 | major | Browser defaults to Code with the selector hidden | Open | | |
-| fable-VWB-15 | minor | Search type lists differ: Passages/Code vs Code/Documents/Passages | Open | | |
-| SOL-010 | minor | "Documents" searches document facts by name | Open | | |
-| fable-BWB-04 | major | Browser header search swaps in a definition card on partial or Developer results | Open | | |
+| fable-VWB-15 | minor | Search type lists differ: Passages/Code vs Code/Documents/Passages | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| SOL-010 | minor | "Documents" searches document facts by name | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| fable-BWB-04 | major | Browser header search swaps in a definition card on partial or Developer results | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "Ctrl+K returns to Search from other project pages and focuses the one search box" |
 | fable-VWB-04 | major | VS Code header search always replaces the list with "Where does … come from?" | Open | | |
-| SOL-034 | minor | "Find the definition behind the code" labels any query | Open | | |
-| SOL-007 | major | Browser promises more results with no continuation | Open | | |
+| SOL-034 | minor | "Find the definition behind the code" labels any query | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| SOL-007 | major | Browser promises more results with no continuation | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "the page says when there is more, when results were cut short and when nothing matched" |
 | SOL-027 | major | VS Code capped result list has no continuation | Open | | |
-| SOL-009 | major | Code and Documents bury why no folder was searched | Open | | |
+| SOL-009 | major | Code and Documents bury why no folder was searched | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | OPUS-018 | minor | "Result order and pin controls" holds an older copy of the results | Open | | |
 | fable-VWB-05 | major | Pin to brief exists only in the hidden duplicate list (Open file is on the source card) | Open | | |
 | fable-VWB-22 | minor | Hidden legacy search form, coverage and counts still rendered | Open | | |
-| grok-025 | minor | Graphical result cards lack the pin action the plain cards have | Open | | |
+| grok-025 | minor | Graphical result cards lack the pin action the plain cards have | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "a passage opens under its row, and one that fails says so there and can be tried again" |
 | AGY-VS-06 | major | Hidden duplicate result list is the only place with Pin to brief | Open | | |
-| AGY-BW-08 | major | Tree Add to context attaches line 1; messages drawn at page bottom | Open | | |
-| ASTRA-009 | major | Tree Open and Add select only the first line | Open | | |
-| OPUS-010 | major | Tree file actions add or show only the first indexed line | Open | | |
-| fable-VWB-21 | minor | Tree file citation is fixed at lines 1–1 | Open | | |
-| SOL-018 | minor | Same tree label opens a first-line preview in the browser, the original in VS Code | Open | | |
-| COP-M08 | major | Tree open/add result drawn after all content with no focus or busy state | Open | | |
+| AGY-BW-08 | major | Tree Add to context attaches line 1; messages drawn at page bottom | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "Browse files lists the files of an index, opens one in view, and adds the lines that the person chooses" |
+| ASTRA-009 | major | Tree Open and Add select only the first line | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "Browse files lists the files of an index, opens one in view, and adds the lines that the person chooses" |
+| OPUS-010 | major | Tree file actions add or show only the first indexed line | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "Browse files lists the files of an index, opens one in view, and adds the lines that the person chooses" |
+| fable-VWB-21 | minor | Tree file citation is fixed at lines 1–1 | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| SOL-018 | minor | Same tree label opens a first-line preview in the browser, the original in VS Code | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| COP-M08 | major | Tree open/add result drawn after all content with no focus or busy state | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "Browse files lists the files of an index, opens one in view, and adds the lines that the person chooses" |
 | AGY-BW-07 | major | Save workflow guide name hidden; imported saved search discards result; rows display-only | Open | | |
 | ASTRA-017 | major | Save workflow guide depends on an input in another closed panel | Open | | |
 | SOL-020 | major | Save workflow guide needs a name from a different disclosure | Open | | |
@@ -379,11 +379,11 @@ Remedy: [search-consistency-fix.md](search-consistency-fix.md).
 | ASTRA-049 | major | Workflow guide outcome rows cannot be selected or attached | Open | | |
 | SOL-047 | major | Guide results have locations but no source actions | Open | | |
 | fable-VWB-13 | minor | Missing indexes lists every unindexed subfolder, never the workspace folder | Open | | |
-| ASTRA-002 | major | Index this folder loses the chosen folder | Open | | |
+| ASTRA-002 | major | Index this folder loses the chosen folder | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "Find unindexed folders names each one, and indexing it keeps the question, the results, the message and the evidence" |
 | fable-VWB-12 | major | `openIndexing` never supplied, so Index this folder opens a generic list | Open | | |
 | OPUS-023 | minor | Local scoring settings button refuses without a search scope | Open | | |
-| SOL-017 | major | Header search stays live on an unindexed project | Open | | |
-| grok-012 | major | Unindexed project notice gives no way forward; search not gated | Open | | |
+| SOL-017 | major | Header search stays live on an unindexed project | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| grok-012 | major | Unindexed project notice gives no way forward; search not gated | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | ASTRA-046 | cosmetic | Keyboard hint always says Ctrl+K | Open | | |
 
 ## WP-14 · Search status and collapsed details
@@ -392,8 +392,8 @@ Remedy: [search-notices-collapse-fix.md](search-notices-collapse-fix.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| grok-known-04 | major | Every notice is a full paragraph; "passages scored" twice; results two screens down | Open | | |
-| OPUS-049 | major | `searchLimitNote`, `scoringWithheld` and Missing indexes also sit above the results | Open | | |
+| grok-known-04 | major | Every notice is a full paragraph; "passages scored" twice; results two screens down | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| OPUS-049 | major | `searchLimitNote`, `scoringWithheld` and Missing indexes also sit above the results | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | AGY-VS-06 | major | Confirms the duplicate scoring notice (its duplicate result list is in [search-consistency-fix.md](search-consistency-fix.md)) | Open | | |
 
 ## WP-15 · Context, pins and source comparisons
@@ -428,27 +428,27 @@ Remedy: [browser-workbench-navigation-fix.md](browser-workbench-navigation-fix.m
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| OPUS-009 | major | Seven rail entries reload the page and lose context | Open | | |
-| fable-BWB-06 | major | Rail entries that load a new page drop context, draft and results | Open | | |
-| ASTRA-021 | major | Back and copied rail links lose the selected activity | Open | | |
-| SOL-035 | major | Distinct rail links share addresses and lose intent in another tab | Open | | |
-| COP-M03 | major | Browser rail omits shared destinations (on manage and loading pages) | Open | | |
-| grok-006 | major | `projectPageDestinations` is a subset of `WORKBENCH_NAVIGATION` | Open | | |
-| fable-VWB-10 | major | Nineteen rail entries: duplicates, misnamed targets, entries that leave the Workbench | Open | | |
+| OPUS-009 | major | Seven rail entries reload the page and lose context | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "the Workbench shell keeps the seven destinations, state and Back without reloading" |
+| fable-BWB-06 | major | Rail entries that load a new page drop context, draft and results | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "the Workbench shell keeps the seven destinations, state and Back without reloading" |
+| ASTRA-021 | major | Back and copied rail links lose the selected activity | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "the Workbench shell keeps the seven destinations, state and Back without reloading" |
+| SOL-035 | major | Distinct rail links share addresses and lose intent in another tab | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "the Workbench shell keeps the seven destinations, state and Back without reloading" |
+| COP-M03 | major | Browser rail omits shared destinations (on manage and loading pages) | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "the Workbench shell keeps the seven destinations, state and Back without reloading" |
+| grok-006 | major | `projectPageDestinations` is a subset of `WORKBENCH_NAVIGATION` | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "the Workbench shell keeps the seven destinations, state and Back without reloading" |
+| fable-VWB-10 | major | Nineteen rail entries: duplicates, misnamed targets, entries that leave the Workbench | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | grok-020 | major | Destination lists are written by hand in several places | Open | `55b767a9a`, `963843aa7` | Browser and VS Code Management landed; the terminal follows |
 | grok-036 | cosmetic | VS Code loading shell shows only three destinations | Closed | `963843aa7` | `packages/vscode/src/test/appearance.dom.test.mjs`, "Workbench offers a retry when the host does not answer its initial read" |
-| AGY-BW-09 | major | Search options Context is a separate local list | Open | | |
-| fable-BWB-07 | minor | Second "Workbench activities" row duplicates the rail | Open | | |
-| OPUS-015 | minor | Hidden second activity row with its own Context | Open | | |
+| AGY-BW-09 | major | Search options Context is a separate local list | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "the Workbench shell keeps the seven destinations, state and Back without reloading" |
+| fable-BWB-07 | minor | Second "Workbench activities" row duplicates the rail | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "the Workbench shell keeps the seven destinations, state and Back without reloading" |
+| OPUS-015 | minor | Hidden second activity row with its own Context | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "the Workbench shell keeps the seven destinations, state and Back without reloading" |
 | ASTRA-007 | major | Record bookmarks resolve only from this browser's history | Open | | |
 | AGY-BW-11 | minor | Record bookmark depends on `localStorage` | Open | | |
-| SOL-015 | major | Compose ID does not reopen a saved conversation | Open | | |
+| SOL-015 | major | Compose ID does not reopen a saved conversation | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "an address of an earlier conversation says that it was not saved here, and starts a new one" |
 | ASTRA-008 | major | Saved sessions are names with no open action | Open | | |
-| ASTRA-010 | major | Tree Jobs and logs loses the index and the jobs view | Open | | |
-| SOL-008 | minor | Tree log action discards the selected root | Open | | |
-| OPUS-048 | minor | Open Local scoring settings leaves the Workbench | Open | | |
-| fable-BWB-10 | minor | Read scope and workspace folder chooser unclear; choosing clears results | Open | | |
-| OPUS-014 | minor | "Choose workspace folder" purpose unclear | Open | | |
+| ASTRA-010 | major | Tree Jobs and logs loses the index and the jobs view | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| SOL-008 | minor | Tree log action discards the selected root | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
+| OPUS-048 | minor | Open Local scoring settings leaves the Workbench | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "passages appear while outlines are pending, scored order toggles, busy index does not auto-retry, and a superseded search is dropped" |
+| fable-BWB-10 | minor | Read scope and workspace folder chooser unclear; choosing clears results | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "Find unindexed folders names each one, and indexing it keeps the question, the results, the message and the evidence" |
+| OPUS-014 | minor | "Choose workspace folder" purpose unclear | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "Find unindexed folders names each one, and indexing it keeps the question, the results, the message and the evidence" |
 | ASTRA-019 | major | "Copy complete export" exports only the shown page | Open | | |
 | SOL-016 | minor | Impact toggle drops Evidence desk state | Open | | |
 
@@ -468,13 +468,13 @@ Remedy: [browser-management-pages-fix.md](browser-management-pages-fix.md).
 | AGY-BM-05 | major | Check folder logs disabled; points to an unrelated picker | Open | | |
 | ASTRA-029 | major | Following a job into a project loses the folder and job | Open | | |
 | SOL-001 | major | View index logs detours through the generic picker | Open | | |
-| ASTRA-011 | major | Load more indexes replaces the first page | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
+| ASTRA-011 | major | Load more indexes replaces the first page | Open | `55b767a9a`, `47db7ec66` | Fixed on the list of indexes; Overview still keeps only the last page: SCR-08 |
 | OPUS-037 | major | Overview has no next-step guidance or Workbench link | Open | `86c697599` | VS Code Overview is done; browser Overview follows in SCR-08 |
 | fable-BMG-06 | major | Overview does not show what a new user must do next | Open | | |
 | grok-031 | major | Overview should be the first-run hub; progress mislabels vector builds | Open | `86c697599` | VS Code Overview is done; browser Overview follows in SCR-08 |
-| AGY-BM-10 | major | Add source folder has no Browse; exclusions need Check source policy first | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
-| COP-M07 | major | Later source operations use free-text paths | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
-| COP-M06 | major | Source pagination says "add it with airk" with no command | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
+| AGY-BM-10 | major | Add source folder has no Browse; exclusions need Check source policy first | Closed | `55b767a9a`, `47db7ec66` | `packages/admin/test/projects.dom.test.mjs`, "a source folder is chosen with Browse, and what is excluded is listed without another step" |
+| COP-M07 | major | Later source operations use free-text paths | Closed | `55b767a9a`, `47db7ec66` | `packages/admin/test/projects.dom.test.mjs`, "a source folder is chosen with Browse, and what is excluded is listed without another step" |
+| COP-M06 | major | Source pagination says "add it with airk" with no command | Closed | `55b767a9a`, `47db7ec66` | `packages/admin/test/projects.dom.test.mjs`, "an index whose folders take two pages is added to a project with all of them" and "Make this folder searchable reads every page of folders" |
 | ASTRA-016 | major | "Open Workspace switching" opens Overview | Open | | |
 | SOL-021 | major | Same: workspace Help destination resolves to Overview | Open | | |
 | AGY-BM-12 | major | Feedback project handoff drops the report intent | Open | | |
@@ -490,9 +490,9 @@ Remedy: [browser-management-pages-fix.md](browser-management-pages-fix.md).
 | SOL-005 | minor | Browser restart stops the service and asks for terminal steps | Open | | |
 | SOL-002 | minor | Older log entries have no recovery action | Open | | |
 | grok-040 | minor | Jobs and logs tab/route mapping; vector counts wrong from Jobs | Open | | |
-| AGY-BM-13 | minor | Pause/Resume and Watch/Stop watching all shown at once | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
-| OPUS-035 | minor | Review setup disabled with a hint for one case only | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
-| AGY-BM-15 | minor | ?index and ?set lost from the browser URL | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
+| AGY-BM-13 | minor | Pause/Resume and Watch/Stop watching all shown at once | Closed | `55b767a9a`, `47db7ec66` | `packages/admin/test/indexStatus.dom.test.mjs`, "index settings show each reported state and read it again after a change" |
+| OPUS-035 | minor | Review setup disabled with a hint for one case only | Closed | `55b767a9a`, `47db7ec66` | `packages/admin/test/projects.dom.test.mjs`, "Review setup names each thing that is still missing" |
+| AGY-BM-15 | minor | ?index and ?set lost from the browser URL | Closed | `55b767a9a`, `47db7ec66` | `packages/admin/test/projects.dom.test.mjs`, "a link names one project or one index, opens it and leaves the address" |
 | grok-028 | minor | Empty catalog is the real create path the picker should lead to | Open | | |
 | AGY-BM-16 | minor | Help maps workspace to Overview and management to Indexes | Open | | |
 | COP-N07 | minor | Help trust/report actions reveal instructions instead of opening a page | Open | | |
@@ -500,8 +500,8 @@ Remedy: [browser-management-pages-fix.md](browser-management-pages-fix.md).
 | SOL-003 | minor | Direct-load guide links lose the guide | Open | | |
 | AGY-BM-14 | minor | Gate text for non-browser hosts (unreachable branch) and no sign-out | Open | | |
 | grok-018 | minor | Gate and 401 page do not mention the Start-menu shortcut | Open | `4fc4b8ff1` | 401 page is done; the session gate follows with the rest of SCR-08 |
-| fable-BMG-05 | minor | "Workspace switching" holds only saved folder defaults | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
-| ASTRA-028 | minor | Invalid folder paths silently disable Review folder default | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
+| fable-BMG-05 | minor | "Workspace switching" holds only saved folder defaults | Closed | `55b767a9a`, `47db7ec66` | `packages/admin/test/browserProjectShell.dom.test.mjs`, "Folder defaults keeps its saved link and opens in Settings" |
+| ASTRA-028 | minor | Invalid folder paths silently disable Review folder default | Closed | `55b767a9a`, `47db7ec66` | `packages/admin/test/workspaceDefaults.dom.test.mjs`, "Browser Admin reopens stored defaults in order and submits only whole-index and set selections" |
 | fable-BMG-11 | minor | Project pages show only the coverage card and an installation-wide link | Open | | |
 | OPUS-041 | minor | Coverage card on every project page; rail entries share pages | Open | | |
 | SOL-006 | minor | Moved-folder notice lost without a stored baseline | Open | | |
