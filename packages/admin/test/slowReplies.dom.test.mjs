@@ -2,14 +2,18 @@
 // A read can take seconds. While one is slow, its page says what it is waiting
 // for, the rest of the page still works, and the page settles when the reply comes.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { adminBundle } from './adminBundle.mjs';
+import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { catalogControls } from './catalogSetup.mjs';
 import { indexLibrary, projectsPage, projectShellFixture } from './projectShellFixture.mjs';
 
 const files = await adminBundle();
 const options = { skip: browserSkip, timeout: 60_000 };
+const scoring = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/cpu-scoring.json', import.meta.url), 'utf8')).status;
+let verificationRunning = false;
 const namespace = '13'.repeat(16), binding = 'c7'.repeat(32);
 const indexId = 'idx_' + '47'.repeat(16), sourceId = 'src_' + '18'.repeat(16), projectId = 'prj_' + '2a'.repeat(16);
 const source = 'C:\\Projects\\Field Notes';
@@ -37,6 +41,26 @@ function answer(operation, body) {
       observation: { job: { id: '9e'.repeat(32), kind: 'verify', state: 'succeeded' }, progress: { phase: 'finished', captured_files: 12, total_files: null } } };
     case 'indexes.watch_state': return { status: 'watch', project: binding, observation: { enabled: true } };
     case 'usage.document': return { status: 'usage_document', document: { enabled: true, primary_root: source, configured: {}, indexed: {}, generation: 8, pending_index: false } };
+    case 'indexes.list': return { status: 'projects', page: { revision: 13, after: null,
+      projects: [{ registration: { binding, root: source, collection: 'field-notes' }, paused: false }] } };
+    case 'service.resources': return { status: 'resources', observation: { running_jobs: 3 } };
+    case 'workbench.scoring_status': return { scoring: { ...scoring, screen_context_enabled: false, availability: 'verified' } };
+    case 'models.catalog': return { status: 'model_catalog', document: { bundled_model: { manifest: { name: 'Fixture embedding model' } } } };
+    case 'agents.settings': return { status: 'agent_settings', document: { schema: 'airk.agent.settings/1',
+      path: 'agent-settings.json', exists: true, revision: '0123456789abcdef', digest: 'e1'.repeat(32), section: '',
+      sections: [], problems: [], entries: [
+        { key: 'workbench.records.conversation.capture', kind: 'choice', value: 'outline' },
+        { key: 'workbench.records.conversation.retention', kind: 'choice', value: 'days_90' },
+      ] } };
+    case 'recovery.plan_create':
+      if (body.acknowledged) return { acknowledged: planPreparation };
+      return body.prepared ? { status: 'plan', plan: planResult } : { preparation: planPreparation, receipt_operation: null };
+    case 'recovery.plan': return { status: 'plan', plan: planResult };
+    case 'recovery.plan_items': return { status: 'plan_items', page: { plan: verificationRunning ? { ...planResult, phase: 'running' } : planResult,
+      items: [{ project: binding, explicit_fallback_required: false, phase: 'ready', action: 'verify', availability: 'read_only' }], after: null } };
+    case 'recovery.plan_execute':
+      verificationRunning = true;
+      return { status: 'plan', plan: { ...planResult, phase: 'running' } };
     case 'files.browse': if (body.folder_browse.path !== undefined) return { status: 'folders', listing: { schema: 1, path: body.folder_browse.path, parent: 'C:\\Projects',
       breadcrumb: [{ name: 'C:', path: 'C:\\' }, { name: 'Projects', path: 'C:\\Projects' }], truncated: false, marks_complete: true,
       entries: Array.from({ length: 30 }, (_, at) => ({ name: 'Folder ' + at, path: body.folder_browse.path + '\\Folder ' + at, kind: 'folder' })) } };
@@ -67,7 +91,11 @@ async function slowly(page, slow, exercise) {
     browser = await browserHarness();
     const ui = catalogControls(browser, button);
     await browser.call('Page.navigate', { url: fixture.origin + page });
-    await exercise({ ...ui, fixture, reply, asked: () => held });
+    const capture = async scene => {
+      const directory = process.env.AIRK_SCR08_BUILT_CAPTURES;
+      if (directory) await captureFixturePage(browser, { origin: fixture.origin, directory, scene, fullPage: true });
+    };
+    await exercise({ ...ui, fixture, reply, capture, asked: () => held });
     assert.ok(held > 0, 'the slow read was asked');
   } finally {
     reply();
@@ -253,4 +281,79 @@ test('Folder defaults: a slow reading says so, and the menu still works', option
     await press(menu('Settings'));
     reply();
     await see(`!${shows('Reading saved folder defaults…')} && ${shows(source)}`);
+  }));
+
+const manage = '/admin/spaces/service/manage/';
+const planId = 'a9'.repeat(32), planPreview = '4b'.repeat(32), planPreparation = 'b2'.repeat(16);
+const planResult = { id: planId, preview_digest: planPreview, phase: 'ready', operation: 'verify', paused: false };
+
+
+test('Service: slow resources leave the stop review usable', options, () =>
+  slowly(manage + 'service', read('service.resources'), async ({ see, click, reply, fixture, capture }) => {
+    await see(shows('Reading resources…'));
+    await click('Review stop');
+    await see(shows('Stopping ends the service connection.'));
+    await click('Cancel');
+    assert.equal(fixture.requests.filter(call => call.operation === 'service.stop').length, 0);
+    reply();
+    await see(shows('Running jobs') + ' && !' + shows('Reading resources…'));
+    await capture('service-resources');
+  }));
+
+test('Verification: waits for the plan items and runs only after the exact prefix', options, () =>
+  slowly(manage + 'recovery', read('recovery.plan_items'), async ({ see, press, choose, type, click, reply, fixture, capture }) => {
+    const folder = `[...document.querySelectorAll('main label.field')].find(node => node.textContent.startsWith('Folder'))?.querySelector('select')`;
+    await choose(folder, binding);
+    await click('Review verification plan');
+    await click('Prepare plan');
+    await click('View planned checks');
+    await see(shows('Reading planned checks…'));
+    assert.equal(await see(`!${button('Run verification')}`), true);
+    await click('Check plan');
+    await see(shows('The verification plan is available.'));
+    reply();
+    await see(shows('Verify index'));
+    await click('Run verification');
+    const confirm = `[...document.querySelectorAll('main form.confirm')].find(node => node.innerText.includes('${planId.slice(0, 12)}'))`;
+    await see(`(${confirm})?.querySelector('button[type=submit]').disabled`);
+    await capture('verification-confirmation');
+    await type(`(${confirm}).querySelector('input')`, 'a9a9a9a9a9a0');
+    await see(`(${confirm})?.querySelector('button[type=submit]').disabled`);
+    assert.equal(fixture.requests.filter(call => call.operation === 'recovery.plan_execute').length, 0);
+    await type(`(${confirm}).querySelector('input')`, planId.slice(0, 12));
+    await press(`(${confirm}).querySelector('button[type=submit]')`);
+    await see(shows('Running verification…'));
+    const writes = fixture.requests.filter(call => call.operation === 'recovery.plan_execute');
+    assert.deepEqual(writes.map(call => call.body), [{
+      method: { plan_execute: { id: planId, preview: planPreview, allow_fallback: false } },
+      confirm_text: planId.slice(0, 12),
+    }]);
+  }));
+
+test('Local scoring: a slow catalog read leaves the scoring check usable', options, () =>
+  slowly(manage + 'scoring', read('models.catalog'), async ({ see, click, reply, fixture, capture }) => {
+    await see(shows('Turn on scoring to select relevant excerpts'));
+    await see(shows('airk scoring on --screen-context'));
+    await click('Check local models');
+    await see(shows('Checking local models…'));
+    await click('Check again');
+    await see(shows('Local scoring is ready'));
+    reply();
+    await see(shows('Bundled model: Fixture embedding model.'));
+    await capture('local-model-catalog');
+    assert.equal(fixture.requests.filter(call => call.operation === 'models.catalog').length, 1);
+  }));
+
+test('Record settings: a slow read reports progress and leaves the rail usable', options, () =>
+  slowly(manage + 'records', read('agents.settings'), async ({ browser, fixture, see, press, reply, capture }) => {
+    await see(shows('Reading saved settings…'));
+    await see(shows('In VS Code, open AIRK Management, then Record settings'));
+    await press(menu('Projects'));
+    await see(heading('Projects'));
+    await browser.call('Page.navigate', { url: fixture.origin + manage + 'records' });
+    await see(shows('Reading saved settings…'));
+    reply();
+    await see(shows('Outline only') + ' && ' + shows('90 days'));
+    assert.equal(await see(`!document.querySelector('main section[aria-label="Record settings"] select:disabled')`), true);
+    await capture('record-settings-read-only');
   }));
