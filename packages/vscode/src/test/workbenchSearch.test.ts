@@ -19,6 +19,10 @@ async function until(predicate: () => boolean, message: string): Promise<void> {
         await new Promise(resolve => setImmediate(resolve));
     }
 }
+/** What the panel told VS Code about the Setup step "Search", in order. */
+function searchedMarks(posted: readonly any[]): unknown[] {
+    return posted.filter(item => item.command === 'setContext' && item.args[0] === 'airk.setup.searched').map(item => item.args[1]);
+}
 const indexIds = fixture.expected.agent_evidence.members.map((member: any) => member.index_id);
 const originProject = 'prj_' + '09'.repeat(16);
 const selectedScope = { identity: 'ab'.repeat(32), index_ids: [...indexIds], member_availability: 'report', project_ids: [originProject], selection: { catalog_revision: 1, owner: 'window', scope_identity: 'cd'.repeat(32) } };
@@ -331,7 +335,7 @@ function passageSearchFixture(options: {
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine() {} } });
     const renderedStates = (): import('../workbench/contracts').SearchState[] =>
         f.posted.filter(message => message.type === 'state').map(message => message.state);
-    return { panel, files, followUpFiles, outlineFiles, outlineSignals, renderedStates,
+    return { panel, posted: f.posted, files, followUpFiles, outlineFiles, outlineSignals, renderedStates,
         measurements: () => ({ startedAt, nativeAt, inFlight, peak, finished, refusals }),
         run: (query = 'Indexed passage') => f.send({ type: 'search', kind: 'passages', query }),
         rendered: () => renderedStates().at(-1)! };
@@ -342,11 +346,13 @@ test('Workbench posts 32 usable passages before the 25 optional outlines and upd
     const fixture = passageSearchFixture({ beforeOutlineReply(file) {
         return new Promise<void>(resolve => { gates.set(file, resolve); });
     } });
-    const { panel, files, outlineFiles, rendered, run, measurements } = fixture;
+    const { panel, posted, files, outlineFiles, rendered, run, measurements } = fixture;
     await panel.open();
     try {
+        assert.deepEqual(searchedMarks(posted), [], 'opening Search is not a search');
         run();
         await until(() => outlineFiles.length >= 4 || !!rendered()?.error, 'four optional reads did not start');
+        assert.deepEqual(searchedMarks(posted), [true], 'a passage search that answered completes the Setup step');
         const initial = rendered();
         assert.equal(initial.error, undefined);
         assert.equal(initial.busy, false);
@@ -479,7 +485,7 @@ test('tree search sends exact native node filters and refuses foreign hits befor
     Object.assign(f.host.windowScope,{managementSelection:()=>grant,
         retryScope:()=>({scope_identity:selection.selection.scope_identity,window_scope_selection:grant}),
         searchScopeChoices:()=>({revision:1,projects:[{id:project,name:'Project'}],indexes:[{id:index,name:'Index',backing:{root:roots[0].root,collection:'neutral'}}]})});
-    let widenedFile=false;
+    let widenedFile=false,nothingFound=false;
     f.session.invoke=async argv=>{
         f.invocations.push([...argv]);
         const args=JSON.parse(argv[argv.indexOf('--args')+1]),tool=argv[2];
@@ -494,8 +500,8 @@ test('tree search sends exact native node filters and refuses foreign hits befor
             [{index_id:index,watch_state:'unavailable',membership:{membership:{index_id:index,project_id:project}}}]:
             [{index_id:index,project_id:project,source_root_id:root,original_root:roots[0].root,aliases:[]}]}:
             {schema:'airk.combined-read/1',selection,publication_vector:{members:[{index_id:index,publication:{token:'revision'}}]},
-                members:[{index_id:index,outcome:'complete',result:{scope_observation:scope,hits:[{path:file,citation:{path:file}}]}}],
-                ranking:[{index_id:index,origin:location,result_pointer:'/members/0/result/hits/0'}]};
+                members:[{index_id:index,outcome:'complete',result:{scope_observation:scope,hits:nothingFound?[]:[{path:file,citation:{path:file}}]}}],
+                ranking:nothingFound?[]:[{index_id:index,origin:location,result_pointer:'/members/0/result/hits/0'}]};
         return {exitCode:0,class:'success',stdout:JSON.stringify({content:[{type:'text',text:JSON.stringify(body)}],structuredContent:body}),stderr:''};
     };
     const panel = new panelApi.WorkbenchSearchPanel(f.context,{session:f.session,host:f.host,output:{appendLine(){}}});
@@ -520,7 +526,14 @@ test('tree search sends exact native node filters and refuses foreign hits befor
             assert.equal(args.origin_publication,file?'revision':undefined);
             assert.match(panel.snapshot().error,/outside the selected node/);
             assert.deepEqual(panel.snapshot().results,[]);
+            assert.deepEqual(searchedMarks(f.posted),[],'a refused answer is not a finished search');
         }
+        nothingFound=true;
+        f.send({type:'tree.search',id:source().id,query:'nothing here'});
+        await until(()=>panel.snapshot().query==='nothing here' && !panel.snapshot().busy,'the empty node search did not settle');
+        assert.equal(panel.snapshot().error,undefined);
+        assert.deepEqual(panel.snapshot().results,[]);
+        assert.deepEqual(searchedMarks(f.posted),[true],'a search inside one folder counts, also when nothing matched');
     } finally {panel.dispose();}
 });
 
@@ -754,6 +767,7 @@ test('Workbench panel displays the native restart guidance from a whole-request 
             assert.equal(posted?.error, expected);
             assert.equal(posted?.busy, false);
             assert.deepEqual(f.invocations.map(argv => argv[2]), ['airk_find_code']);
+            assert.deepEqual(searchedMarks(f.posted), []);
         } finally { panel.dispose(); }
     }
 });
@@ -784,9 +798,11 @@ test('Workbench displays a retained busy result and lets the same search succeed
         assert.equal(panel.snapshot().error, expected);
         assert.equal(panel.snapshot().busy, false);
         assert.equal(f.invocations.length, 1);
+        assert.deepEqual(searchedMarks(f.posted), [], 'a busy refusal is not a finished search');
         await panel.open('settlement date');
         assert.equal(panel.snapshot().error, undefined);
         assert.equal(panel.snapshot().results.length, 4);
+        assert.deepEqual(searchedMarks(f.posted), [true]);
         assert.deepEqual(f.invocations, [f.invocations[0], f.invocations[0]]);
     } finally { release(); panel.dispose(); }
 });
@@ -1220,9 +1236,28 @@ test('superseding and disposing searches abort admitted helper reads', async () 
     const first = panel.search('first'); await new Promise(resolve => setImmediate(resolve));
     await panel.search('second'); await Promise.allSettled([first]);
     assert.equal(aborted.length, 1, 'the superseded read was aborted');
+    assert.deepEqual(searchedMarks(f.posted), [true], 'only the search that answered counts');
     const pending = panel.search('third'); await new Promise(resolve => setImmediate(resolve));
     panel.dispose(); await Promise.allSettled([pending]);
     assert.equal(aborted.length, 2, 'dispose aborts the admitted read');
+    assert.deepEqual(searchedMarks(f.posted), [true]);
+});
+
+test('a search that no index could answer leaves the Setup step open, and one that found nothing completes it', async () => {
+    for (const [coverage, marks] of [['unavailable', []], ['complete', [true]]] as const) {
+        const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+        const payload = combinedPayload();
+        for (const member of payload.agent_evidence.members) Object.assign(member, { coverage, reasons: [], locations: [] });
+        f.session.invoke = async () => ({ exitCode: 0, class: 'success', stderr: '',
+            stdout: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(payload) }] }) });
+        const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
+        try {
+            await panel.open('settlement date');
+            assert.equal(panel.snapshot().error, undefined);
+            assert.deepEqual(panel.snapshot().results, []);
+            assert.deepEqual(searchedMarks(f.posted), marks);
+        } finally { panel.dispose(); }
+    }
 });
 
 test('combined 1A partial and missing coverage remains visible from the fixture', () => {

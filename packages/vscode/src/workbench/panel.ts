@@ -259,6 +259,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const order = scoring ? projectScoredCode(payload, projected.results, scoring) : {};
             this.deps.host.windowScope.observeSelectedScope?.(payload.selection);
             this.state = { ...projected, ...order, searchRead: observed.observation, ...(scoringWithheld ? { scoringWithheld } : {}), ...(resultStale ? { resultStale } : {}) }; this.send();
+            this.noteSearched();
             void this.refreshScoring(generation);
         } catch (error) {
             if (generation !== this.generation || this.disposed) return;
@@ -267,6 +268,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             transport?.close();
             if (this.activeTransport === transport) this.activeTransport = undefined;
         }
+    }
+
+    /** Setup's "Search" step is done once an index has answered, even when nothing matched. */
+    private noteSearched(): void {
+        if (this.state.error || !this.state.coverage.some(row => row.coverage === 'complete' || row.coverage === 'partial')) return;
+        void vscode.commands.executeCommand('setContext', 'airk.setup.searched', true);
     }
 
     /** The stored default's exact catalog selection, resolved before an Open read is sent (bindOpenScoring). */
@@ -405,6 +412,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 roots:catalog.map(({id,name,root})=>({id,name,root})),
                 scope:open ? selected as unknown as SearchState['scope'] : owner.selectedScopeObservation(), searchRead:observed.observation};
             this.send();
+            this.noteSearched();
             // Optional source names cannot invalidate the retained search or its window grant.
             void loadOutlines(async (indexId, projectIds, path, revision, retain) => {
                 const outlineTransport = open
