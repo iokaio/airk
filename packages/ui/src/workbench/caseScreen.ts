@@ -6,7 +6,7 @@ import { caseReason, missingCaseAcceptInputs, missingCaseCheckInputs, reviewedCa
 import { browserId, type ContextItem } from './composeDraft';
 import { dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { indexedSourceLabel } from './roleReview';
-import { reviewMissingInputs, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { reviewMissingInputs, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
 type Run = Extract<ProjectDispositionOutcome, {
     status: 'case_run_detail';
 }>;
@@ -71,8 +71,16 @@ export function createCaseReview<N, Project extends {
         const fixture = sources.find(item => item.key === fixtureKey);
         const origin = fixture?.evidence.origin;
         const fixtureOrigin = origin && 'index_id' in origin ? origin : undefined;
+        const focusInput = useReviewInputFocus(host.hooks, 'data-case-field', editing, () => setEditing(true));
         const checkMissing = missingCaseCheckInputs(inputs, receipt?.availability.status === 'qualified', !!fixtureOrigin);
         const acceptMissing = missingCaseAcceptInputs(!!qualified, !!fixtureOrigin, author, note);
+        // Before a receipt opens, the run picker is the entry point to the other case fields.
+        const acceptGuidance = receipt
+            ? acceptMissing.map(input => input.field === 'qualify' ? checkMissing[0] ?? input : input)
+                .filter((input, i, all) => all.findIndex(other => other.field === input.field) === i)
+            : checkMissing.filter(input => input.field === 'run');
+        const focusCaseInput = (button: HTMLButtonElement, field: string) =>
+            focusInput(button, field === 'run' && props.witnessedRuns && !listScope ? 'index' : field);
 
         function closeList() {
             listGeneration.current++;
@@ -324,8 +332,8 @@ export function createCaseReview<N, Project extends {
                     snapshotNotice(receipt?.fixture_status) && h("p", { role: "status" }, snapshotNotice(receipt?.fixture_status))),
                 !summary && h("div", { class: "wk-review-controls" },
                     h("button", { type: "button", class: "wk-primary", "data-case-action": "accept", disabled: busy || acceptMissing.length > 0, onClick: accept }, "Accept this case"),
-                    qualified && h("span", { class: "wk-badge wk-review-status" }, "Both observations recorded"),
-                    reviewMissingInputs(h, acceptMissing)),
+                    qualified && h("span", { class: "wk-badge wk-review-status" }, "Both observations recorded")),
+                !summary && reviewMissingInputs(h, acceptGuidance, focusCaseInput, busy),
                 h("button", { class: "wk-link", "data-case-action": "edit", "aria-expanded": editing, onClick: () => { if (editing) closeList(); setEditing(!editing); } }, editing ? 'Close review details' : 'Review details'),
                 editing && h("fieldset", { class: "wk-review-editor", disabled: busy },
                     h("legend", null, "Review details"),
@@ -342,19 +350,22 @@ export function createCaseReview<N, Project extends {
                                 setNote('');
                             } }, members.map(item => h("option", { key: item.id, value: item.id }, item.name)))),
                     props.witnessedRuns ? fragment(
-                        h('button', { type: 'button', disabled: listing || !listScope, onClick: () => void listRuns() }, 'Find witnessed runs'),
+                        h('button', { type: 'button', 'data-case-field': list?.runs.length ? undefined : 'run',
+                            disabled: listing || !listScope, onClick: () => void listRuns() }, 'Find witnessed runs'),
                         !listScope && h('p', null, 'Choose an available folder to read witnessed runs.'),
-                        listing && h('p', { role: 'status' }, 'Finding witnessed runs…'),
+                        listing && h('p', { role: 'status', tabIndex: -1,
+                            'data-case-field': list?.runs.length ? undefined : 'run' }, 'Finding witnessed runs…'),
                         listProblem && h('p', { role: 'alert' }, listProblem),
                         list && h('section', { 'aria-label': 'Witnessed runs' },
                             list.incomplete && h('p', null, 'Some activity is unavailable in the current scope.'),
-                            list.runs.length > 0 ? h('ul', null, list.runs.map(choice => {
+                            list.runs.length > 0 ? h('ul', null, list.runs.map((choice, position) => {
                                 const date = new Date(choice.observedAt);
                                 const time = Number.isFinite(date.valueOf()) ? date.toLocaleString() : 'Date unavailable';
                                 const availability = run === choice.id && receipt
                                     ? (receipt.availability.status === 'qualified' ? 'Receipt available' : 'Receipt unavailable')
                                     : 'Recorded';
                                 return h('li', { key: choice.id }, h('button', { type: 'button',
+                                    'data-case-field': position === 0 ? 'run' : undefined,
                                     'aria-pressed': run === choice.id, onClick: () => showRun(choice.id) },
                                 time + ' · ' + choice.fixture), h('span', null, ' · ' + choice.format + ' · ' + availability));
                             })) : !listing && !list.next && h('p', null,
@@ -387,8 +398,8 @@ export function createCaseReview<N, Project extends {
                         h("label", null,
                             "Coverage note",
                             h("textarea", { "data-case-field": "note", value: note, onInput: e => setNote(e.currentTarget.value) })),
-                        h("button", { "data-case-action": "qualify", disabled: checkMissing.length > 0, onClick: qualify }, "Check this case"),
-                        reviewMissingInputs(h, checkMissing)),
+                        h("button", { "data-case-action": "qualify", "data-case-field": "qualify", disabled: checkMissing.length > 0, onClick: qualify }, "Check this case"),
+                        reviewMissingInputs(h, checkMissing, focusCaseInput, busy)),
                     h("label", null,
                         "Saved Decision ID",
                         h("input", { "data-case-field": "record", value: record, onInput: e => { closeDisclosure(); setRecord(e.currentTarget.value); } })),

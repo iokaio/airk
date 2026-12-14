@@ -69,7 +69,7 @@ Run `airk read-document PATH --page 2 --output json` for a complete PDF page rep
 title: What happened to the earlier MCP search tools?
 words: search_passages, find_definition, find_identifier_occurrences, read_indexed_range, outline_file, list_indexed_files, removed tools, unknown tool, old tools
 
-Agents use `find_code` to locate a declaration or a phrase and `related_code` to find nearby evidence. Both use the scope granted to the connection. For indexed passages or cited line ranges, use the Search and evidence views or the terminal commands below.
+Agents use `find_code` to locate a declaration or a phrase and `related_code` to find nearby evidence. Both use the scope granted to the connection. For indexed passages or cited line ranges, use **Search** in Workbench or the terminal commands below.
 - `airk search`: search indexed evidence
 - `airk symbol`: find definitions by exact name
 - `airk refs`: find textual uses of an identifier
@@ -232,7 +232,7 @@ words: what is indexed, supported languages, file types, which files, coverage, 
 - Documents: Markdown, plain text, and text-layer PDF, DOCX, XLSX and PPTX.
 - Scanned PDFs and images only with explicit local OCR.
 
-Source ignores, scan limits, file-size limits, byte budgets and permanent exclusions can leave files out. A file count is not full coverage. Use Search and evidence to check a file's original path, language and extracted text. Review missing or excluded folders in Indexes and sources.
+Source ignores, scan limits, file-size limits, byte budgets and permanent exclusions can leave files out. A file count is not full coverage. Open a file from the **Search** results to check its original path, language and extracted text. Review missing or excluded folders in Indexes and sources.
 
 ## index-documents
 title: Can AIRK index PDFs, Word files and spreadsheets?
@@ -240,7 +240,7 @@ words: pdf, docx, word, xlsx, excel, spreadsheet, pptx, powerpoint, ocr, scanned
 
 Yes, text-layer PDF, DOCX, XLSX and PPTX are read natively, with no Office installation needed. Excerpts keep the original document path. For PDF, DOCX and PPTX the line numbers are extracted-text lines inside a page, block or slide, not page numbers. Spreadsheet formulas are read from their cached values; macros are not run and nothing is recalculated.
 
-Scanned PDFs and images need explicit local OCR with provisioned assets; OCR text is marked as recognized, not original. Raising the index detail cannot recover text that is not there. Open a cited document in Search and evidence to inspect requirements, dates, decisions and features.
+Scanned PDFs and images need explicit local OCR with provisioned assets; OCR text is marked as recognized, not original. Raising the index detail cannot recover text that is not there. Open the cited document from **Search** to inspect requirements, dates, decisions and features.
 
 ## index-detail
 title: Which index detail level should I choose?
@@ -597,7 +597,7 @@ Claude Code, Codex and Copilot have recording-only hook registrations. The regis
 title: How do I inspect recorded session evidence?
 words: sessions, trail query, session status, observer, run activity
 
-Open **Trail** in Workbench for the current session's observations. Check the capture level, witnesses and gaps. To remove saved activity, choose the named session and review its event count and snapshot before confirming. If the trail or selected folders change, open a fresh review. Removing activity keeps your source files and their indexed evidence.
+Open **Tool activity** in the Workbench conversation for the current turn. To reopen a saved session, use **Activity**. Check the capture level, witnesses and gaps. To remove saved activity in the browser, open **Record settings** in Management and expand **Browse saved run activity**. Choose the session and review its event count and snapshot before confirming. If the trail or selected folders change, open a fresh review. Removing activity keeps your source files and their indexed evidence.
 
 ## sessions-no-repeat
 title: Why does the agent not get the same fact twice?
@@ -749,13 +749,13 @@ words: admin pages, admin overview, index library, activity, storage, recovery, 
 
 - Overview: index state and live indexing progress.
 - Indexes and sources: set up, rename and retire indexes. Use Projects to choose which indexed folders belong together.
-- Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.
-- Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.
-- Agent settings: configure hooks and agent tools.
+- Projects: choose the indexed folders each project searches.
+- Jobs and logs: follow indexing work and check its outcome.
+- Agents: find clients and see their connection options.
 - Storage: locations and sizes, with guarded cache and log cleanup.
-- Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.
+- Service and recovery: start and stop the service, check sign-in startup and review recovery options.
 - Usage: calls and failures per client and operation.
-- Search and Help.
+- Help: installed guides and feedback.
 
 Each page shows what happened and the next permitted action. If a change could not be confirmed, check the original request before repeating it.
 
@@ -817,7 +817,7 @@ words: not indexed, not_indexed, nothing found, no results, project not indexed,
 1. Open **Indexes and sources** and look for the folder you expected to search.
 2. No index for the folder: open Indexes and sources to create one. Opening a folder does not index it.
 3. An index exists but is empty: check Jobs and logs, then queue indexing if nothing is scheduled.
-4. For one file, review its original location and extracted text in Search and evidence. Source ignores, limits and exclusions can leave files out.
+4. For one file, open the result in **Search** and check its original location and extracted text. Source ignores, limits and exclusions can leave files out.
 5. If the file is outside the current selection, check the folders the connection can read.
 
 A path can be missing from the index even when another folder is ready to search. If AIRK searched the right folder and found nothing, try a different phrase.
@@ -914,7 +914,7 @@ words: workbench search, editor selection, missing index, partial coverage, sour
 
 ### Search and open a source
 
-In VS Code, type a query in Workbench or run Search Selection in Workbench. In the browser Workbench, enter a query under Search across indexes. Choose a workspace folder to check for missing indexes. Open the role guide to fill the search box from a sample. Use Open citation to see the browser's indexed text and publication.
+Open **Search** in Workbench and enter your query. In VS Code you can also run **Search Selection in Workbench** for selected text. In the browser, use **Find unindexed folders…** to check for missing indexes. Select a result title to see the indexed passage, then use **Add to context** to keep it. For a review, open **Records**, choose **New review** and select your task.
 
 Check the listed coverage and missing roots. Select Index this folder to open setup for an eligible missing root, complete setup explicitly, then repeat the query. Open Indexes and sources in Management to set up another folder. Return to Workbench after checking progress. Open a result to verify its root and original location. An unsaved editor buffer stays separate from the indexed revision.
 
@@ -928,9 +928,9 @@ words: add to context, remove from context, pin to brief, unpin, search result
 
 ### Add or pin a result
 
-Use Add to context on a search hit to select it, or Pin to brief to keep it in the pinned set. Remove or unpin the item from the same result. In the browser, open Context or Brief to see the corresponding list. In VS Code, inspect the selection counts. Open the cited result before relying on it.
+Use **Add to context** on a search hit or **Pin to brief** in an open passage. Open **Context** in either host to inspect, remove or unpin items in the same list. Open the cited result before relying on it.
 
-When you need more text from a named indexed document, open the document in Search and evidence and keep its original locator and revision.
+When you need more text from a named indexed document, open its result in **Search** and keep its original locator and revision.
 
 The context and pin counts reflect the selections. In the search panel these selections are local. Sending an attachment or saving a durable brief requires its own available action.
 
@@ -956,7 +956,7 @@ The row shows its witness and gaps, or the reader explains a missing session, un
 
 ### Review calls to AIRK tools
 
-Reopen the saved turn in Trail after reload. Calls received from the attested turn record the tool, outcome, scope, revisions, digests and any citations. During Stop and drain, a request that reaches the service can leave a refusal entry. Once the turn credential or verified recording service generation is gone, a copied locator fails at transport. It returns no data and leaves no trail row.
+Reopen the recorded session in **Activity** after reload. Calls received from the attested turn record the tool, outcome, scope, revisions, digests and any citations. During Stop and drain, a request that reaches the service can leave a refusal entry. Once the turn credential or verified recording service generation is gone, a copied locator fails at transport. It returns no data and leaves no trail row.
 
 ## workbench-file-changes
 title: Which files changed during a Workbench turn?
@@ -974,9 +974,7 @@ words: `read_work`, titles only, record disclosure, full text, local access, cit
 
 ### Check record access and provenance
 
-Choose a project in Records in AIRK Management, or open the project's Workbench Records page. Filter by class or retention and use Next page. Each withheld row shows a reason without identifying the record.
-
-Open Records for the named project. Filter by class and retention and choose a saved title. Open its references to check the original location and saved revision. Keep the same project, folders and filters when you continue.
+Open **Records** in the project's Workbench. Filter by type or retention and choose a saved title. Open its references to check the original location and saved revision. Use **Load more records** to continue within the same project and filters. Each withheld row shows a reason without identifying the record.
 
 Tokenless loopback defaults to titles only. It returns record existence, class, title, status, owner, citations and locators with exact revisions. It excludes saved prose and evidence excerpts. The full-text setting starts off. The owner setting warns, “Local programs running as you can read saved records when full text is enabled.” If enabled, it allows full text for admitted roots only. Turning it off revokes that access and invalidates older loopback cursors.
 
@@ -996,7 +994,7 @@ words: workbench records, retention settings, 90 days, keep until removed, saved
 
 In VS Code, open Workbench Management → Record settings and select the class. The default retention is 90 days for each class. Choose the keep-until-removed setting to retain that class until explicit removal. Read the effective policy and configuration revision before changing a setting.
 
-In **Project dispositions**, choose the record index and enter a reviewer and note. Save the selected disposition with its source citations. Reopen the saved title in Records to check which citations are available. Select **Show note text** or **Show citation details**.
+In Workbench **Records**, choose **New decision**. Choose where to save it and enter a reviewer and note. Save the decision with its sources. Select the saved title to reopen the decision or its receipt and check which sources are available.
 
 With full Activity capture, decision prompts, labels and diagnostics retain ordinary web links and mask recognized credentials. Outline capture keeps the choices and outcomes. Use a saved reference to reopen a brief, decision, review note or selected excerpt. Check its saved revision and retention before citing it. Open Record settings, choose the class and review recording and retention before applying a change. Check the class's local disclosure on that page. An expired record is unavailable. A surviving reference can report that its target is moved, missing or unresolved. A locally retained excerpt gives evidence about its original revision only.
 
@@ -1040,7 +1038,7 @@ words: workbench client, approval request, intended write folder, enforceable re
 
 ### Choose the level for this turn
 
-Full access lets the agent edit files and run commands without asking. Before the first launch at that level, read the warning and acknowledge it. You can revoke acknowledgement under Agent profiles. Choose Auto to allow ordinary edits, or Ask before editing to review each offered edit. The composer and console show the effective mode when a client supports a stricter level. Allow sub-agents is a separate choice.
+Full access lets the agent edit files and run commands without asking. Before the first launch at that level, read the warning and acknowledge it. You can revoke acknowledgement in the agent's settings. Choose **Edit automatically** to allow ordinary edits, or **Ask before editing** to review each offered edit. The composer and console show the effective mode when a client supports a stricter level. Use the terminal Workbench to allow sub-agents when the client supports them.
 
 A draft choice applies to this conversation. Save a level for the selected agent to use it for future drafts, or clear its saved level to return to the factory Full access preference. In the console, use `/mode` to inspect the current choice, warning and settings revision.
 
@@ -1062,9 +1060,9 @@ The panel shows its query and reported index coverage. Opening the panel starts 
 
 ### Open Workbench in the browser
 
-Open Workbench from the local browser application's navigation. Search across the available indexes or choose a workspace folder to check which indexes are missing. Use Help to open the guide, including before project setup.
+Open **Workbench** from the current project in the browser, then choose **Search**. Use **Find unindexed folders…** to check which indexes are missing. Use **Help** to open the guide, including before project setup.
 
-The browser shows the selected Search, Context, Brief or Records activity. Guide lookup and opening the Workbench start zero agents.
+The browser keeps the project's selected Workbench page visible while you use the conversation. Guide lookup and opening the Workbench start zero agents.
 
 ## workbench-instructions
 title: What instructions can I include in a Workbench turn?
@@ -1225,7 +1223,7 @@ words: evidence, inspect and keep an indexed excerpt for chat
 
 ### Inspect and keep an excerpt
 
-Open citation and check its indexed revision. In the browser, use Add excerpt to chat or Pin excerpt for chat and inspect the selected text in the composer.
+Select the result title and check the indexed revision. Use **Add to context** or **Pin to brief**, then inspect the selected text in **Context**.
 
 The selected excerpt retains the same source locator.
 
@@ -1323,7 +1321,7 @@ words: transfer records, records export, export records, export or import select
 
 ### Transfer selected records
 
-In Admin, open Records in the project and choose a class to preview portable downloads. An explicit download retrieves one reviewed record. For bulk transfer, review the source, destination, record classes and omissions before preparing the transfer.
+Open **Records** in the project and select a title. Use **Export** to review that record and its omitted citations before downloading it in the browser or saving it in VS Code. For a saved-search or workflow-guide bundle, open **Import records…** and review the destination and records before importing.
 
 Portable v3 keeps each admitted citation's source index and saved revision. If a citation falls outside the export scope, the receipt shows a typed omission and withholds the record body. Review an import against the target project before applying it. The receipt reports unavailable citations and duplicates. Import requires the current portable transfer format. If AIRK cannot read an older file, keep it and export a new version from the original installation. If a private archive cannot be reused, keep the original and import the portable transfer into a new archive.
 
@@ -1337,7 +1335,7 @@ words: workspaces, choose the project space and intended operation folder
 
 ### Select and verify the project
 
-Open **Projects** in AIRK Management to see each project and the indexes it searches. You can create, rename or delete a project there, and add or remove indexes. In VS Code, open **Projects** from **Indexes and sources**.
+Open **Projects** in AIRK Management to see each project and the indexes it searches. You can create, rename or delete a project there, and add or remove indexes. In VS Code, open **Projects** from the Management menu.
 
 To work in a project, choose **Open Workbench** in the browser or open the editor panel in the intended workspace. Check for missing folders and the client's effective restrictions before Preview.
 
@@ -1369,14 +1367,14 @@ words: manage agents, check which agent clients are available, Claude Code, Code
 
 ### Check the client list
 
-Select **Choose or refresh clients** to check the adapter version and edit modes. If a client needs input, open the guide about agent decisions and startup recovery.
+In browser Management, open **Agents** and choose **Find installed agents**. In VS Code Management, **Agents** shows availability and connections. Check the agent's effective permission in the conversation preview.
 
 Windows versions checked.
 
-- Claude Code 2.1.330 offers Full, Auto, Ask and Read-only. Ask uses the Workbench approval prompt.
-- Codex 0.171.0 offers Full, Auto, Ask and Read-only. Auto uses workspace-write with networking off. Workbench children are unavailable.
-- GitHub Copilot CLI 1.0.121 uses MAI Code 2 and offers Full, Ask and Read-only. Auto resolves to Ask. Read-only uses the read tool subset.
-- Grok 1.0.100 and Antigravity 1.5.21 offer Full access only on Windows after you acknowledge the risk. Grok cannot verify a restricted mode. Antigravity can edit without approval. Read-only, Auto, Ask and Workbench child controls are unavailable for both.
+- Claude Code 2.1.330 offers Full access, Edit automatically, Ask before editing and Read-only. Ask before editing uses the Workbench approval prompt.
+- Codex 0.171.0 offers Full access, Edit automatically, Ask before editing and Read-only. Edit automatically uses workspace-write with networking off. Workbench children are unavailable.
+- GitHub Copilot CLI 1.0.121 uses MAI Code 2 and offers Full access, Ask before editing and Read-only. Edit automatically resolves to Ask before editing. Read-only uses the read tool subset.
+- Grok 1.0.100 and Antigravity 1.5.21 offer Full access only on Windows after you acknowledge the risk. Grok cannot verify a restricted mode. Antigravity can edit without approval. Read-only, Edit automatically, Ask before editing and Workbench child controls are unavailable for both.
 
 If Send is unavailable, copy the reviewed prompt and use the vendor's terminal.
 
@@ -1384,9 +1382,7 @@ Open **How do I discover the active Workbench MCP catalog?** to learn about the 
 
 ### Manage AIRK skills for an agent
 
-Open Agent profiles, select an agent and review its skill home and shared readers. Choose Install, Update or Remove on a reviewed activity. A locally modified or unmanaged skill needs your attention. Each AIRK stub opens the guide shipped with your installed version. The browser requires a user-started project helper for changes.
-
-Agent profiles shows the activity, current revision and review options. A removed or updated skill with a verified earlier version offers a local restore action.
+In VS Code Management, open **Agents**, select the agent's settings and choose **Check skills and permissions**. Review the skill's change before installing, updating, removing or restoring it. A locally modified or unmanaged skill needs your attention. Each AIRK stub opens the guide shipped with your installed version. In the browser, use the command offered for a change.
 
 ### Activity instruction
 
@@ -1426,7 +1422,7 @@ words: jobs logs usage, check Workbench operations, logs and usage
 
 ### Inspect the selected job
 
-Open Indexing activity and inspect the job's timestamps. Open Logs to verify the observed outcome. Use Usage to inspect captured activity and its export controls.
+Open **Jobs and logs** and inspect the job's timestamps and recorded outcome. Use the usage view to inspect captured activity and its export controls.
 
 The job view shows its confirmed outcome or next valid action.
 
@@ -1578,7 +1574,7 @@ Grok and Antigravity require Windows Full access and the risk acknowledgement.
   A copied locator failed at transport after teardown and returned no data.
 
 The connection serves the scope and revisions approved at Send. Review a new
-turn to read changed publications. Trail records the tool, outcome, the selected folders, indexed revisions and citations. Open the saved turn in Trail to inspect those calls.
+turn to read changed publications. Trail records the tool, outcome, the selected folders, indexed revisions and citations. Open the recorded session in **Activity** to inspect those calls.
 Standalone Help chat serves release Help.
 
 ## workbench-case-witness
@@ -1608,7 +1604,7 @@ words: feedback, review a Workbench feedback report before sending
 
 ### Review feedback before sending
 
-In browser Workbench, open **Help and feedback** and choose **Open feedback form**. In AIRK Management, open **Help**, expand **Report feedback or an issue**, and choose your project. If the project helper is unavailable, run the command shown in the form.
+In AIRK Management, open **Help**, expand **Report feedback or an issue**, and choose your project. If the project helper is unavailable, run the command shown in the form.
 
 Choose the report type and enter a title and details. Diagnostics are optional. Choose **Preview issue** to see the exact public title, body and GitHub destination. Edit any flagged fields and preview again before choosing **Submit**.
 

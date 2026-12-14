@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { digestText } from './digestText';
+import type { MissingReviewInput } from './reviewHost';
 import type { ContextItem } from './composeDraft';
 import { nativeRoot, rootKey } from './search';
 
@@ -29,23 +30,23 @@ export type RunDraft = {
 /** Source arguments are the resolved context keys, or undefined for a missing choice. */
 export function missingRunInputs(flow: RunFlow, draft: RunDraft, selection: {
   saveIndex: boolean; source?: string; log?: string; candidate?: string;
-}): string[] {
+}): MissingReviewInput[] {
   const { saveIndex, source, log, candidate } = selection;
-  if (flow === 'worksheet') return log ? [] : ['Choose the indexed output log.'];
+  if (flow === 'worksheet') return log ? [] : [{ field: 'log', message: 'Choose the indexed output log.' }];
 
-  const missing: string[] = [];
-  if (!draft.title.trim()) missing.push('Enter a review title.');
-  if (!source) missing.push('Choose the governing source.');
-  if (!log) missing.push('Choose the run log.');
-  else if (log === source) missing.push('Choose a different log from the governing source.');
+  const missing: MissingReviewInput[] = [];
+  if (!draft.title.trim()) missing.push({ field: 'title', message: 'Enter a review title.' });
+  if (!source) missing.push({ field: 'source', message: 'Choose the governing source.' });
+  if (!log) missing.push({ field: 'log', message: 'Choose the run log.' });
+  else if (log === source) missing.push({ field: 'log', message: 'Choose a different log from the governing source.' });
   if (flow === 'patch') {
-    if (!candidate) missing.push('Choose the candidate file.');
-    else if (candidate === source || candidate === log) missing.push('Choose a candidate file distinct from the source and log.');
+    if (!candidate) missing.push({ field: 'candidate', message: 'Choose the candidate file.' });
+    else if (candidate === source || candidate === log) missing.push({ field: 'candidate', message: 'Choose a candidate file distinct from the source and log.' });
   }
-  if (!draft.scope.trim()) missing.push('Describe the build, fixture and review scope.');
-  if (!draft.followup.trim()) missing.push('Enter the open follow-up.');
-  if (!draft.author.trim()) missing.push('Enter who is recording the review.');
-  if (!saveIndex) missing.push('Choose where to save the review.');
+  if (!draft.scope.trim()) missing.push({ field: 'scope', message: 'Describe the build, fixture and review scope.' });
+  if (!draft.followup.trim()) missing.push({ field: 'followup', message: 'Enter the open follow-up.' });
+  if (!draft.author.trim()) missing.push({ field: 'author', message: 'Enter who is recording the review.' });
+  if (!saveIndex) missing.push({ field: 'index', message: 'Choose where to save the review.' });
   return missing;
 }
 

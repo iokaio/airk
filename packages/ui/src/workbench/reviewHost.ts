@@ -50,11 +50,44 @@ export function reviewPresentation<N>(element: (tag: string, attrs: Record<strin
   };
 }
 
+export type MissingReviewInput = { field: string; message: string };
+type FocusReviewInput = (button: HTMLButtonElement, field: string) => void;
+
+export function useReviewInputFocus(
+  { useLayoutEffect, useRef }: Hooks, attribute: string, editing: boolean, showEditor: () => void,
+): FocusReviewInput {
+  const pending = useRef<{ section: Element; field: string }>();
+  function focus(section: Element, field: string) {
+    section.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(field)}"]:not(:disabled)`)?.focus();
+  }
+
+  useLayoutEffect(() => {
+    if (!editing || !pending.current) return;
+    const { section, field } = pending.current;
+    pending.current = undefined;
+    focus(section, field);
+  }, [editing]);
+
+  return (button, field) => {
+    const section = button.closest('.wk-review');
+    if (!section) return;
+    if (editing) focus(section, field);
+    else {
+      pending.current = { section, field };
+      showEditor();
+    }
+  };
+}
+
 export function reviewMissingInputs<N, Project extends { id: string }>(
-  h: ReviewHost<N, Project>['h'], missing: readonly string[],
+  h: ReviewHost<N, Project>['h'], missing: readonly MissingReviewInput[], focus: FocusReviewInput, busy: boolean,
 ): N | undefined {
   if (missing.length) return h('ul', { 'aria-label': 'Required inputs' },
-    missing.map(message => h('li', { key: message }, message)));
+    missing.map(({ field, message }) => h('li', { key: message },
+      h('button', {
+        type: 'button', class: 'wk-link', disabled: busy,
+        onClick: (event: FieldEvent<'button'>) => focus(event.currentTarget, field),
+      }, message))));
 }
 
 /** Retain the request identity only while the owning selection and exact save contents match. */

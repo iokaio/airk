@@ -18,8 +18,14 @@ const output = await build({
   bundle: true, platform: 'node', format: 'esm', write: false,
 });
 const {
-  blankReview, missingEditorialInputs, createEditorialReview, emptyRunDraft, missingRunInputs, runLabels, missingCaseCheckInputs, missingCaseAcceptInputs,
+  blankReview, missingEditorialInputs: editorialInputs, createEditorialReview, emptyRunDraft, missingRunInputs: runInputs,
+  runLabels, missingCaseCheckInputs: caseCheckInputs, missingCaseAcceptInputs: caseAcceptInputs,
 } = await import('data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].contents).toString('base64'));
+const messages = inputs => inputs.map(input => input.message);
+const missingEditorialInputs = (...args) => messages(editorialInputs(...args));
+const missingRunInputs = (...args) => messages(runInputs(...args));
+const missingCaseCheckInputs = (...args) => messages(caseCheckInputs(...args));
+const missingCaseAcceptInputs = (...args) => messages(caseAcceptInputs(...args));
 
 test('editorial readiness lists exactly the required text, source and save destination', () => {
   assert.deepEqual(missingEditorialInputs('decision', blankReview, false, false), [
@@ -70,7 +76,7 @@ test('both editorial drafts show their missing inputs beside a disabled review a
     assert.equal(button.props.disabled, true);
     assert.deepEqual(button.children, ['Review draft']);
     const missing = review.feedback.find(child => child?.props?.['aria-label'] === 'Required inputs');
-    assert.deepEqual(missing.children.flat().map(item => item.children[0]), [
+    assert.deepEqual(missing.children.flat().map(item => item.children[0].children[0]), [
       'Enter the question or section.',
       'Describe the first option or current wording.',
       'Describe the alternative or proposed wording.',
@@ -117,8 +123,8 @@ test('case qualification requires independently supplied hashes and valid distin
     'Choose a witnessed run with an available receipt.',
     'Enter the full expected executable SHA-256.',
     'Enter the full expected fixture SHA-256.',
-    'Enter the text the output must contain, up to 128 characters on one line.',
-    'Enter the text the output must not contain, up to 128 characters on one line.',
+    'Enter the text the output must contain on one line.',
+    'Enter the text the output must not contain on one line.',
   ]);
   const expected = { build: 'a'.repeat(64), fixture: 'b'.repeat(64), present: 'Lumière', absent: 'Timeout' };
   assert.deepEqual(missingCaseCheckInputs(expected, true, true), []);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { TrailQueryOutcome } from '../../../contracts-gen/workbench_reads';
 import { recordId } from './disposition';
+import type { MissingReviewInput } from './reviewHost';
 import type { CaseRefusal, CaseSelection, CaseWitness, SourceLocator } from '../../../contracts-gen/i3';
 
 export const caseReason: Record<CaseRefusal, string> = {
@@ -19,40 +20,40 @@ export const validSha = (s:string) => /^[0-9a-f]{64}$/.test(s);
 export type ReviewedInputs = { build:string; fixture:string; present:string; absent:string };
 const encoder = new TextEncoder();
 function expectedTextProblem(text: string, requirement: string): string | undefined {
-  if (!text) return `Enter the text the output ${requirement}, up to 128 characters on one line.`;
+  if (!text) return `Enter the text the output ${requirement} on one line.`;
   if (/\p{Cc}/u.test(text)) return `Remove line breaks, tabs or other hidden characters from the text the output ${requirement}.`;
   if (encoder.encode(text).length > 128) {
     return `Shorten the text the output ${requirement}. Some characters take up more space.`;
   }
 }
 
-function missingExpectedInputs(inputs: ReviewedInputs): string[] {
-  const missing: string[] = [];
-  if (!validSha(inputs.build)) missing.push('Enter the full expected executable SHA-256.');
-  if (!validSha(inputs.fixture)) missing.push('Enter the full expected fixture SHA-256.');
+function missingExpectedInputs(inputs: ReviewedInputs): MissingReviewInput[] {
+  const missing: MissingReviewInput[] = [];
+  if (!validSha(inputs.build)) missing.push({ field: 'build', message: 'Enter the full expected executable SHA-256.' });
+  if (!validSha(inputs.fixture)) missing.push({ field: 'fixture', message: 'Enter the full expected fixture SHA-256.' });
   const presentProblem = expectedTextProblem(inputs.present, 'must contain');
   const absentProblem = expectedTextProblem(inputs.absent, 'must not contain');
-  if (presentProblem) missing.push(presentProblem);
-  if (absentProblem) missing.push(absentProblem);
+  if (presentProblem) missing.push({ field: 'present', message: presentProblem });
+  if (absentProblem) missing.push({ field: 'absent', message: absentProblem });
   if (!presentProblem && !absentProblem && inputs.present === inputs.absent) {
-    missing.push('Enter different text for the present and absent checks.');
+    missing.push({ field: 'absent', message: 'Enter different text for the present and absent checks.' });
   }
   return missing;
 }
 
-export function missingCaseCheckInputs(inputs: ReviewedInputs, available: boolean, hasFixture: boolean): string[] {
+export function missingCaseCheckInputs(inputs: ReviewedInputs, available: boolean, hasFixture: boolean): MissingReviewInput[] {
   const missing = missingExpectedInputs(inputs);
-  if (!available) missing.unshift('Choose a witnessed run with an available receipt.');
-  if (!hasFixture) missing.unshift('Choose the indexed fixture.');
+  if (!available) missing.unshift({ field: 'run', message: 'Choose a witnessed run with an available receipt.' });
+  if (!hasFixture) missing.unshift({ field: 'source', message: 'Choose the indexed fixture.' });
   return missing;
 }
 
-export function missingCaseAcceptInputs(checked: boolean, hasFixture: boolean, author: string, note: string): string[] {
-  const missing: string[] = [];
-  if (!checked) missing.push('Check this case.');
-  if (!hasFixture) missing.push('Choose the indexed fixture.');
-  if (!author.trim()) missing.push('Enter who is recording the decision.');
-  if (!note.trim()) missing.push('Enter a coverage note.');
+export function missingCaseAcceptInputs(checked: boolean, hasFixture: boolean, author: string, note: string): MissingReviewInput[] {
+  const missing: MissingReviewInput[] = [];
+  if (!checked) missing.push({ field: 'qualify', message: 'Check this case.' });
+  if (!hasFixture) missing.push({ field: 'source', message: 'Choose the indexed fixture.' });
+  if (!author.trim()) missing.push({ field: 'author', message: 'Enter who is recording the decision.' });
+  if (!note.trim()) missing.push({ field: 'note', message: 'Enter a coverage note.' });
   return missing;
 }
 
@@ -88,7 +89,7 @@ export function witnessedRunPage(outcome: TrailQueryOutcome, binding: CaseTrailB
 
 export async function reviewedCase(project:string, witness:CaseWitness, locator:SourceLocator, inputs:ReviewedInputs):Promise<CaseSelection> {
   const missing = missingExpectedInputs(inputs);
-  if (missing.length) throw Error(missing.join(' '));
+  if (missing.length) throw Error(missing.map(input => input.message).join(' '));
   const literals = [inputs.present, inputs.absent];
   const assertions = await Promise.all(literals.map(async (text,i)=>{
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(text)));

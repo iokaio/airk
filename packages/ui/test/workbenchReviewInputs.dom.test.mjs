@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { after, before, test } from 'node:test';
+import { person } from '../../admin/test/person.mjs';
+import { browserAvailable, browserHarness, browserSkip } from './browserHarness.mjs';
+
+const { build } = createRequire(new URL('../../admin/package.json', import.meta.url))('esbuild');
+const output = await build({
+  stdin: {
+    resolveDir: fileURLToPath(new URL('../../admin/src/', import.meta.url)),
+    contents: `
+      import { h, render } from 'preact';
+      import { reviewHost } from './reviewHost';
+      import { createEditorialReview } from '../../ui/src/workbench/editorialScreen';
+      import { createRunEvidenceReview } from '../../ui/src/workbench/runEvidenceScreen';
+      import { createCaseReview } from '../../ui/src/workbench/caseScreen';
+      const members = [{ id: 'index', name: 'Indexer' }];
+      const project = { id: 'project' };
+      const items = [
+        ['policy', 'Retry policy', 'docs/retry.md'], ['log', 'Run log', 'tests/worker.log'],
+        ['candidate', 'Changed file', 'src/worker.ts'], ['fixture', 'Retry fixture', 'tests/retry.docx'],
+      ].map(([key, title, path]) => ({
+        key, title,
+        evidence: {
+          id: key, original_text: 'Retry', edit: 'original', lines: null,
+          origin: { project_ids: ['project'], index_id: 'index', source_root_id: 'root',
+            source_relative_path: path, publication: { token: 'reviewed' } },
+        },
+      }));
+      const request = (kind, input) => new Promise(resolve => { window.requests.push({ kind, input, resolve }); });
+      const host = {
+        ...reviewHost,
+        composerIndexes: () => members,
+        projectSelection: (_, index_ids) => ({ project_ids: ['project'], index_ids }),
+        projectDisposition: (_, input) => request('receipt', input),
+      };
+      const Case = createCaseReview(host), Run = createRunEvidenceReview(host), Editorial = createEditorialReview(host);
+      const noop = () => {};
+      window.requests = [];
+      const main = document.createElement('main');
+      document.body.append(main);
+      window.mount = (view, flow) => {
+        render(null, main);
+        render(h(({ editorial: Editorial, run: Run, case: Case })[view], {
+          project, items, flow, step: 'draft', next: noop, search: noop, add: noop,
+          ...(view === 'case' ? { report: noop } : {}),
+          update: noop, ownerChanged: noop,
+          witnessedRuns: { session: '11111111111111111111111111111111',
+            read: (binding, cursor) => request('runs', { binding, cursor }) },
+        }), main);
+      };
+      window.reply = (position, value) => window.requests[position].resolve(value);
+    `,
+  },
+  bundle: true, write: false, platform: 'browser', format: 'iife',
+});
+
+let browser;
+let user;
+before(async () => {
+  if (!browserAvailable) return;
+  browser = await browserHarness();
+  user = person(browser);
+  await browser.evaluate(output.outputFiles[0].text);
+});
+after(async () => { await browser?.close(); });
+
+const element = selector => `document.querySelector(${JSON.stringify(selector)})`;
+const button = (label, selector = 'button') =>
+  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
+const inputNotice = text => button(text, '[aria-label="Required inputs"] button');
+const focus = field => user.see(`document.activeElement === (${field})`);
+const notices = () => browser.evaluate(`[...document.querySelectorAll('[aria-label="Required inputs"] li')].map(row => row.textContent)`);
+const mount = (view, flow) => browser.evaluate(`window.mount(${JSON.stringify(view)}, ${JSON.stringify(flow ?? null)})`);
+
+async function tabTo(control) {
+  await user.see(control);
+  for (let count = 0; count < 24; count++) {
+    if (await browser.evaluate(`document.activeElement === (${control})`)) return;
+    await user.key('Tab');
+  }
+  assert.fail('Could not tab to ' + control);
+}
+
+test('a missing-input button reopens a mounted editorial draft and focuses the source picker by keyboard', { skip: browserSkip }, async () => {
+  await mount('editorial', 'architecture');
+  await user.press(button('Done editing'));
+  await user.see(`!${element('[data-review-field="source"]')}`);
+  const notice = inputNotice('Choose a governing source from this project.');
+  await tabTo(notice);
+  await user.key('Enter');
+  await focus(element('[data-review-field="source"]'));
+  assert.equal(await browser.evaluate(element('[data-review-action="draft"]') + '.disabled'), true);
+});
+
+test('mounted change and run reviews remain disabled until the listed inputs are supplied', { skip: browserSkip }, async () => {
+  const read = key => element(`[data-run-field="${key}"]`);
+  const runMissing = [
+    'Enter a review title.', 'Choose the governing source.', 'Choose the run log.',
+    'Describe the build, fixture and review scope.', 'Enter the open follow-up.', 'Enter who is recording the review.',
+  ];
+  for (const [flow, action] of [['patch', 'Record change review'], ['hold', 'Record run review']]) {
+    await mount('run', flow);
+    assert.equal(await browser.evaluate(button(action) + '.disabled'), true);
+    const expected = [...runMissing];
+    if (flow === 'patch') expected.splice(3, 0, 'Choose the candidate file.');
+    assert.deepEqual(await notices(), expected);
+    await tabTo(inputNotice('Choose the run log.'));
+    await user.key('Enter');
+    await focus(read('log'));
+    await user.choose(read('log'), 'log');
+    await user.choose(read('source'), 'policy');
+    if (flow === 'patch') await user.choose(read('candidate'), 'candidate');
+    await user.type(read('title'), 'Retry');
+    await user.type(read('scope'), 'Job');
+    await user.type(read('followup'), 'Rerun');
+    assert.equal(await browser.evaluate(button(action) + '.disabled'), true);
+    assert.deepEqual(await notices(), ['Enter who is recording the review.']);
+    await user.type(read('author'), 'Quinn');
+    await user.see(`!${button(action)}.disabled`);
+    assert.deepEqual(await notices(), []);
+  }
+  assert.equal(await browser.evaluate('window.requests.length'), 0);
+});
+
+test('the mounted worksheet focuses its output picker and enables the log action on selection alone', { skip: browserSkip }, async () => {
+  await mount('run', 'worksheet');
+  const action = button('Open output log');
+  assert.equal(await browser.evaluate(action + '.disabled'), true);
+  assert.deepEqual(await notices(), ['Choose the indexed output log.']);
+  const log = element('[data-run-field="log"]');
+  await tabTo(inputNotice('Choose the indexed output log.'));
+  await user.key('Enter');
+  await focus(log);
+  await user.choose(log, 'log');
+  await user.see(`!${action}.disabled`);
+  assert.deepEqual(await notices(), []);
+  assert.equal(await browser.evaluate('window.requests.length'), 0);
+});
+
+test('a case review focuses its witnessed-run picker, result row and fixture field by keyboard', { skip: browserSkip }, async () => {
+  await mount('case');
+  const runNotice = inputNotice('Choose a witnessed run with an available receipt.');
+  const picker = button('Find witnessed runs');
+  await tabTo(runNotice);
+  await user.key('Enter');
+  await focus(picker);
+  await user.key('Enter');
+  await user.see('window.requests.length === 1');
+  const run = '2'.repeat(32);
+  const session = '1'.repeat(32);
+  const receipt = {
+    project_id: 'project', format: 'manuscript_docx',
+    fixture: { source_relative_path: 'tests/retry.docx', publication: 'reviewed', content_sha256: 'b'.repeat(64) },
+    build: { relative_path: 'build/writer', artifact_sha256: 'a'.repeat(64) },
+    output: { locator: 'fixture output' }, assertions: [],
+  };
+  const trail = {
+    index_id: 'index', session_id: session, status: 'found', next_cursor: null, gaps: [],
+    events: [{ row: {
+      id: run, index_id: 'index', session_id: session, status: 'observed', observed_at_ms: 1757500000000,
+      witness: { kind: 'workbench_host', observation_id: run }, event: { kind: 'case_witness', ...receipt },
+    } }],
+  };
+  await browser.evaluate(`window.reply(0,${JSON.stringify(trail)})`);
+  const runRow = element('[aria-label="Witnessed runs"] button');
+  await user.see(runRow);
+  // A deliberate click can return focus to the closest available run choice.
+  await user.press(runNotice);
+  await focus(runRow);
+  await user.key('Enter');
+  await user.see('window.requests.length === 2');
+  await browser.evaluate(`window.reply(1,${JSON.stringify({status:'case_run_detail', run_id: run,
+    availability: {status:'qualified'}, receipt})})`);
+  const fixture = element('[data-case-field="source"]');
+  await user.see(fixture);
+  await user.press(button('Close review details'));
+  const fixtureNotice = inputNotice('Choose the indexed fixture.');
+  await tabTo(fixtureNotice);
+  await user.key('Enter');
+  await focus(fixture);
+  await user.choose(fixture, 'fixture');
+  const present = element('[data-case-field="present"]');
+  await user.press(inputNotice('Enter the text the output must contain on one line.'));
+  await focus(present);
+  assert.equal(await browser.evaluate(element('[data-case-action="qualify"]') + '.disabled'), true);
+  assert.equal(await browser.evaluate('window.requests.length'), 2);
+});

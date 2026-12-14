@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { digestText } from './digestText';
+import type { MissingReviewInput } from './reviewHost';
 
 /** Draft material comes from the reviewer. Source identity stays on the selected context item. */
 export type ReviewFlow = 'architecture' | 'wording';
@@ -24,17 +25,17 @@ export const blankReview: ReviewDraft = {
   subject: '', firstTitle: '', firstText: '', firstWork: '', secondTitle: '', secondText: '', secondWork: '', owner: '', rationale: '', revisions: '', author: '', source: '', editedSource: '', openIssue: '',
 };
 
-export function missingEditorialInputs(step: ReviewStep, draft: ReviewDraft, governingSource: boolean, saveIndex: boolean): string[] {
-  const missing: string[] = [];
-  if (!draft.subject.trim()) missing.push('Enter the question or section.');
-  if (!draft.firstText.trim()) missing.push('Describe the first option or current wording.');
-  if (!draft.secondText.trim()) missing.push('Describe the alternative or proposed wording.');
-  if (!draft.owner.trim()) missing.push('Enter the decision owner or evidence summary.');
-  if (!draft.rationale.trim()) missing.push('Describe the rationale or scope of the evidence.');
-  if (!governingSource) missing.push('Choose a governing source from this project.');
+export function missingEditorialInputs(step: ReviewStep, draft: ReviewDraft, governingSource: boolean, saveIndex: boolean): MissingReviewInput[] {
+  const missing: MissingReviewInput[] = [];
+  if (!draft.subject.trim()) missing.push({ field: 'subject', message: 'Enter the question or section.' });
+  if (!draft.firstText.trim()) missing.push({ field: 'firstText', message: 'Describe the first option or current wording.' });
+  if (!draft.secondText.trim()) missing.push({ field: 'secondText', message: 'Describe the alternative or proposed wording.' });
+  if (!draft.owner.trim()) missing.push({ field: 'owner', message: 'Enter the decision owner or evidence summary.' });
+  if (!draft.rationale.trim()) missing.push({ field: 'rationale', message: 'Describe the rationale or scope of the evidence.' });
+  if (!governingSource) missing.push({ field: 'source', message: 'Choose a governing source from this project.' });
   if (step === 'decision') {
-    if (!draft.author.trim()) missing.push('Enter who is recording the review.');
-    if (!saveIndex) missing.push('Choose where to save the review.');
+    if (!draft.author.trim()) missing.push({ field: 'author', message: 'Enter who is recording the review.' });
+    if (!saveIndex) missing.push({ field: 'index', message: 'Choose where to save the review.' });
   }
   return missing;
 }

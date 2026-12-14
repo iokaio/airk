@@ -5,7 +5,7 @@ import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
 import { blankReview, missingEditorialInputs, reviewLabels, reviewNote, reviewStatus, type ReviewDraft, type ReviewFlow, type ReviewStep } from './editorialReview';
 import { indexedSourceLabel } from './roleReview';
-import { reviewMissingInputs, saveProjectReview, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
 export function createEditorialReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -49,6 +49,7 @@ export function createEditorialReview<N, Project extends {
             return origin && 'index_id' in origin ? members.find(member => member.id === origin.index_id)?.name : undefined;
         }
         const sourceRoot = rootName(source);
+        const focusInput = useReviewInputFocus(host.hooks, 'data-review-field', editing, () => setEditing(true));
         const missing = missingEditorialInputs(step, draft, !!rootName(governing), !!index);
         const ready = missing.length === 0;
         function edit<K extends keyof ReviewDraft>(field: K, value: ReviewDraft[K]) {
@@ -111,7 +112,7 @@ export function createEditorialReview<N, Project extends {
                 field('openIssue', 'Open follow-up')),
             h("label", null,
                 "Save in index",
-                h("select", { value: index, onChange: e => { setIndex(e.currentTarget.value); setMessage(''); } }, members.map(member => h("option", { value: member.id, key: member.id }, member.name)))),
+                h("select", { "data-review-field": "index", value: index, onChange: e => { setIndex(e.currentTarget.value); setMessage(''); } }, members.map(member => h("option", { value: member.id, key: member.id }, member.name)))),
             step === 'decision' && h('p', null, 'This saves the decision and its sources.'),
             h("button", { type: "button", onClick: () => setEditing(false) }, "Done editing")) : null;
         const confirmed = saved && saved.draft === draft && saved.index === index && saved.items === props.items ? saved.receipt : undefined;
@@ -122,7 +123,7 @@ export function createEditorialReview<N, Project extends {
                 feedback: fragment(editor,
                     message && h("p", { role: "status" }, message),
                     confirmed && savedDecisionOutcome(h, confirmed),
-                    reviewMissingInputs(h, missing)) }),
+                    reviewMissingInputs(h, missing, focusInput, busy)) }),
             workbench.Source(source?.title ?? (redline ? 'Choose the guide passage' : 'Choose a governing source'), source
                 ? h("p", null,
                     sourceRoot,

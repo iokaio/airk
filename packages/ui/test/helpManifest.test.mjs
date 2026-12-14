@@ -3,10 +3,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 const { engineGuides, nativeHelpContent, sharedHelpManifest } = createRequire(import.meta.url)('../../vscode/scripts/build-explorer.cjs');
+
+test('bundled Workbench Search Help describes the approved route from a result to a review', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../generated/help-manifest.json', import.meta.url), 'utf8'));
+  const search = manifest.native.topics.find(topic => topic.id === 'workbench-search');
+  assert.match(search.text, /Open \*\*Search\*\*.*\*\*Add to context\*\*.*\*\*Records\*\*.*\*\*New review\*\*/);
+  for (const topic of manifest.native.topics) {
+    assert.doesNotMatch(topic.text, /fill the search box from a sample|open the role guide|Choose or refresh clients|Open citation and check|Add excerpt to chat|Pin excerpt for chat|\*\*Project dispositions\*\*/i, topic.id);
+  }
+});
 
 test('shared native guide body preserves multiline commands and tables exactly after its heading', () => {
   const text = '| Action | Result |\n| --- | --- |\n| status | observed |\n\n```sh\nairkctl command \\\n  --option literal\n```';
