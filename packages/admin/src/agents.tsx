@@ -690,6 +690,9 @@ type ConnectionReview = { kind: 'connect'; client: ConnectClient; folder: string
   | { kind: 'repair' | 'disconnect'; folders: readonly string[] };
 
 const missingAgentDirections = 'The agent may still be installed. In AIRK Management in the browser, open Agents, select Find installed agents, then open Folders searched.';
+const repairableConnectionStatuses = new Set([
+  'https_endpoint_mismatch', 'https_unknown_connection', 'https_helper_missing', 'stdio_retired', 'stdio_missing_command',
+]);
 
 function writeBlock(editor: AgentConnectionView): string | undefined {
   if (editor.checkPending) return 'Wait for the check to finish.';
@@ -780,7 +783,10 @@ function Connections({ editor, endpoint, manualSetup }: {
       {agents.map(agent => {
         const check = editor.checks?.find(row => row.adapter_id === agent.id);
         const connected = editor.connections?.find(row => agentDefinition(row.agent)?.id === agent.id && row.folder === currentFolder);
-        const connection = connected?.status === 'ok' ? 'Connected' : connected ? 'Needs repair' : 'Not connected';
+        const connection = connected?.status === 'ok' ? 'Connected'
+          : connected?.status && repairableConnectionStatuses.has(connected.status) ? 'Needs repair'
+          : connected ? 'Configuration found'
+          : editor.connections && currentFolder ? 'Not connected' : 'Connection not checked';
         const signIn = check?.executable === null ? 'Not found' : !agent.sign_in_check ? undefined
           : check?.status_label?.toLowerCase().includes('sign in') ? 'Sign-in needed'
           : check?.available ? 'Signed in' : check ? 'Needs attention' : 'Not checked';
