@@ -82,6 +82,12 @@ fn selector(arguments: &mut Map<String, Value>, key: &str) -> Option<Vec<String>
 fn envelope(response: ControlResponse) -> Value {
     match response {
         ControlResponse::ToolResult { result } => result,
+        ControlResponse::Retry(retry) if retry.code == "registry_busy" => {
+            busy_envelope(retry.retry_after_ms.get())
+        }
+        ControlResponse::Failure { code } if code == "registry_busy" => {
+            busy_envelope(airk_core::service::REGISTRY_BUSY_RETRY_MS.get())
+        }
         ControlResponse::Failure { code } => {
             airk_mcp::unified::failure(&code, &format!("Open read refused: {code}."))
         }
@@ -93,6 +99,18 @@ fn envelope(response: ControlResponse) -> Value {
             "The AIRK service gave no open read answer.",
         ),
     }
+}
+
+fn busy_envelope(retry_after_ms: u64) -> Value {
+    let value = serde_json::json!({"error":{
+        "code":"registry_busy",
+        "message":"AIRK is already handling other work. Wait for the current work to finish, then try again.",
+        "retryable":true,
+        "retry_after_ms":retry_after_ms,
+        "query_submitted":false
+    }});
+    serde_json::json!({"content":[{"type":"text","text":value.to_string()}],
+        "structuredContent":value, "isError":true})
 }
 
 impl RemoteTools for OpenBackend {
@@ -218,6 +236,48 @@ mod tests {
     }
     fn names(tools: &[Tool]) -> Vec<String> {
         tools.iter().map(|tool| tool.name.to_string()).collect()
+    }
+
+    #[test]
+    fn open_read_busy_envelopes_keep_their_retry_hint() {
+        for (reply, delay) in [
+            (
+                ControlResponse::Failure {
+                    code: "registry_busy".into(),
+                },
+                100,
+            ),
+            (
+                ControlResponse::Retry(airk_core::service::ManagementRetry {
+                    code: "registry_busy".into(),
+                    retry_after_ms: std::num::NonZeroU64::new(275).unwrap(),
+                }),
+                275,
+            ),
+        ] {
+            let result = envelope(reply);
+            let body = json!({"error":{"code":"registry_busy","message":"AIRK is already handling other work. Wait for the current work to finish, then try again.",
+                "retryable":true,"retry_after_ms":delay,"query_submitted":false}});
+            assert_eq!(result["isError"], true);
+            assert_eq!(result["structuredContent"], body);
+            assert_eq!(
+                serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap())
+                    .unwrap(),
+                body
+            );
+        }
+        let refused = envelope(ControlResponse::Failure {
+            code: "scoped_read_unavailable".into(),
+        });
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"],
+            "scoped_read_unavailable"
+        );
+        assert!(
+            refused["structuredContent"]["error"]
+                .get("retryable")
+                .is_none()
+        );
     }
 
     #[tokio::test]

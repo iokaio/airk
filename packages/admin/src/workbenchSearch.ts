@@ -34,21 +34,18 @@ function fileMatchesBranch(file: TreeFile, project: string, index: string, root:
     && !!relativePath(file.indexedPath);
 }
 
-function failure(result: CallResult): string {
+function resultOf(result: CallResult) {
   switch (result.kind) {
+    case 'ok': return fields(result.envelope.result);
     case 'failed': {
       const error = result.envelope.error, native = fields(error.native);
-      return workerStartRefusal(native.error ?? native) ?? workerStartRefusal(error) ?? error.code;
+      const diagnostic = native.error ?? native;
+      const guidance = workerStartRefusal(diagnostic);
+      throw Error(guidance ?? workerStartRefusal(error) ?? error.code, { cause: guidance ? diagnostic : error });
     }
-    case 'transport': return result.message;
-    case 'no_session': return 'The project view has changed.';
-    case 'ok': return 'The service returned an unexpected response.';
+    case 'transport': throw Error(result.message);
+    case 'no_session': throw Error('The project view has changed.');
   }
-}
-
-function resultOf(result: CallResult) {
-  if (result.kind !== 'ok') throw Error(failure(result));
-  return fields(result.envelope.result);
 }
 
 const itemKinds = { memberships: 'membership', sources: 'source' } as const;
@@ -269,7 +266,8 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
     const raw = searchBody(original), observation = fields(fields(raw.selection).selection);
     if (fields(original.result).isError === true && !Array.isArray(raw.members)) {
       retain({ operation: tool, request, response: reply });
-      throw Error(workerStartRefusal(raw.error) ?? (string(fields(raw.error).code) || 'The native evidence request was refused.'));
+      throw Error(workerStartRefusal(raw.error) ?? (string(fields(raw.error).code) || 'The native evidence request was refused.'),
+        { cause: raw.error });
     }
     const binding: ReturnedScopeBinding = {
       scopeIdentity: string(observation.scope_identity), catalogRevision: selection.expected_catalog_revision,

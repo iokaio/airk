@@ -50,6 +50,23 @@ test('Workbench code search preserves both member and whole-request startup refu
     assert.equal(projectSearch({ error }, roots, []).error, expected);
 });
 
+test('one busy Workbench member preserves the other index and explains the coverage', () => {
+    const { projectSearch } = require('../workbench/model') as typeof import('../workbench/model');
+    const { searchCoverageReason } = require('../workbench/searchProjection') as typeof import('../workbench/searchProjection');
+    const error = { code: 'registry_busy', retryable: true, retry_after_ms: 100, query_submitted: false };
+    const expected = 'AIRK is already handling other work. Wait for the current work to finish, then try again.';
+    const raw = combinedPayload();
+    raw.members[0].result = { structuredContent: { error }, isError: true };
+    Object.assign(raw.agent_evidence.members[0], { coverage: 'unavailable', reasons: [error.code], locations: [] });
+    const view = projectSearch(raw, roots, []);
+    assert.equal(view.error, undefined);
+    assert.ok(view.partial);
+    assert.deepEqual(view.coverage[0].reasons, [expected]);
+    assert.ok(view.results.length > 0);
+    assert.ok(view.results.every(result => result.indexId === indexIds[1]));
+    assert.equal(searchCoverageReason('registry_busy'), expected);
+});
+
 test('Workbench preserves the native reindex instruction for a member and for the selection', () => {
     const { projectSearch } = require('../workbench/model') as typeof import('../workbench/model');
     const message = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
@@ -667,6 +684,39 @@ test('Workbench panel displays the native restart guidance from a whole-request 
             assert.deepEqual(f.invocations.map(argv => argv[2]), ['airk_find_code']);
         } finally { panel.dispose(); }
     }
+});
+
+test('Workbench displays a retained busy result and lets the same search succeed when repeated', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const expected = 'AIRK is already handling other work. Wait for the current work to finish, then try again.';
+    const body = { error: { code: 'registry_busy', retryable: true, retry_after_ms: 100, query_submitted: false } };
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    f.session.invoke = async argv => {
+        f.invocations.push([...argv]);
+        if (f.invocations.length === 1) {
+            await held;
+            const envelope = { isError: true, structuredContent: body, content: [{ type: 'text', text: JSON.stringify(body) }] };
+            return { exitCode: 1, class: 'refused', stdout: JSON.stringify(envelope), stderr: '' };
+        }
+        return { exitCode: 0, class: 'success', stderr: '', stdout: JSON.stringify({
+            content: [{ type: 'text', text: JSON.stringify(combinedPayload()) }],
+        }) };
+    };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
+    try {
+        const first = panel.open('settlement date');
+        await until(() => f.invocations.length === 1 && panel.snapshot().busy, 'search did not show progress before the reply');
+        release();
+        await first;
+        assert.equal(panel.snapshot().error, expected);
+        assert.equal(panel.snapshot().busy, false);
+        assert.equal(f.invocations.length, 1);
+        await panel.open('settlement date');
+        assert.equal(panel.snapshot().error, undefined);
+        assert.equal(panel.snapshot().results.length, 4);
+        assert.deepEqual(f.invocations, [f.invocations[0], f.invocations[0]]);
+    } finally { release(); panel.dispose(); }
 });
 
 test('opening a saved review citation shows the native snapshot bytes and never opens the file URI', async () => {

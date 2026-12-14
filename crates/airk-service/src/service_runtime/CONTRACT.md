@@ -321,7 +321,13 @@ An open full `find_code` read uses the same scoring presentation for CLI and MCP
   not be set up (`selection_backing`, `resolve_selection`, `resolve_open`)
   keeps a typed pre-query transient's own code through
   `connection_failure_code`; everything else is `scoped_read_unavailable`,
-  with no error text.
+  with no error text. An open-read catalog listing, backing lookup, combined
+  catalog snapshot or window recheck that is busy before query submission
+  keeps the existing `registry_busy` retry. Neither the service nor the CLI
+  repeats the query automatically. A caller can repeat the same read within
+  its own deadline. The open MCP reply includes the delay and
+  `query_submitted: false`. Wrong or expired scope and post-query failures
+  do not gain retry authority from this setup rule.
 - Catalog admission, begin side only (`begin_issue`,
   `capture_current_issue`, `require_worker_start`): another namespace still
   refuses; another revision is `CatalogRevisionChanged`, a clock behind the

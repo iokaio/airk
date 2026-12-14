@@ -59,7 +59,11 @@ pub(crate) use workbench_scoring::qualification::run as verify_workbench_runtime
 pub(crate) use workbench_scoring::qualification::run_threads as verify_workbench_threads;
 
 fn connection_failure_code<'a>(error: &anyhow::Error, fallback: &'a str) -> &'a str {
-    if error
+    if error.is::<tools_call::RegistrySetupBusy>()
+        || airk_store::service::registry::is_read_contention(error)
+    {
+        "registry_busy"
+    } else if error
         .downcast_ref::<airk_catalog_control::catalog_coordinator::CatalogRevisionChanged>()
         .is_some()
     {
@@ -373,10 +377,7 @@ fn admin_selection_reader(
                 airk_https::admin_plane::SelectedReadCaller::BrowserIndexStatus => {
                     return match tools_call::admin_index_status(&state, &grant, context).await {
                         Ok(result) => ControlResponse::ToolResult { result },
-                        Err(tools_call::SelectionRead::Refused(code)) => {
-                            ControlResponse::Failure { code: code.into() }
-                        }
-                        Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
+                        Err(error) => error.into_response(),
                     };
                 }
             };
@@ -393,10 +394,7 @@ fn admin_selection_reader(
             .await
             {
                 Ok(result) => ControlResponse::ToolResult { result },
-                Err(tools_call::SelectionRead::Refused(code)) => {
-                    ControlResponse::Failure { code: code.into() }
-                }
-                Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
+                Err(error) => error.into_response(),
             }
         })
     })

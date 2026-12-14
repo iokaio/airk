@@ -38,6 +38,24 @@ fn configuration_inspection_preserves_typed_native_refusals() {
 }
 
 #[test]
+fn busy_read_refusals_give_cli_and_terminal_retry_guidance() {
+    for response in [
+        ControlResponse::registry_busy(),
+        ControlResponse::Failure {
+            code: "registry_busy".into(),
+        },
+    ] {
+        let line = crate::service::refusal(&response);
+        assert_eq!(line.code, "registry_busy");
+        assert!(line.retryable);
+        assert_eq!(
+            line.message,
+            "AIRK is already handling other work. Wait for the current work to finish, then try again."
+        );
+    }
+}
+
+#[test]
 fn startup_failure_uses_i2_without_constructing_the_parser() {
     for output in ["json", "text"] {
         let args = ["airk", "--output", output, "status"].map(OsString::from);

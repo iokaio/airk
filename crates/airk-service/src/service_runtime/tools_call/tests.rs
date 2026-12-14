@@ -232,6 +232,122 @@ fn ordinary_reads_keep_their_125_second_ceiling() {
     assert_eq!(minted.read_ceiling(), std::time::Duration::from_secs(125));
 }
 
+#[test]
+fn backing_keeps_busy_replies_and_refuses_unadmitted_indexes() -> anyhow::Result<()> {
+    use airk_core::{
+        catalog_management::{CatalogDetail, CatalogItem},
+        identity::Incarnation,
+        index_catalog::{CatalogRevision, IndexDefinition, IndexId, SourceImportState},
+        service::ProjectRegistration,
+    };
+
+    let namespace = Incarnation::from_bytes([0x11; 16]);
+    let other_namespace = Incarnation::from_bytes([0x22; 16]);
+    let revision = CatalogRevision::try_from(7)?;
+    let other_revision = CatalogRevision::try_from(8)?;
+    let id = IndexId::from_identity(Incarnation::from_bytes([0x33; 16]));
+    let registration = ProjectRegistration::new(
+        "/fixture/source".into(),
+        "/fixture/index".into(),
+        "selection".into(),
+    )?;
+    let index = IndexDefinition {
+        id,
+        name: "Fixture index".into(),
+        backing: registration.clone(),
+        definition_revision: revision,
+        source_revision: revision,
+        policy: None,
+        tombstone: false,
+        source_import: SourceImportState::Complete,
+        description: None,
+    };
+    let detail = |namespace, revision, item| ControlResponse::CatalogDetail {
+        detail: CatalogDetail {
+            namespace,
+            revision,
+            item,
+        },
+        capabilities: airk_store::service::registry::catalog::capabilities(),
+    };
+    let check = |response| checked_selection_backing(response, namespace, revision, id);
+    let fail = |response| setup_refusal(check(response).unwrap_err()).into_response();
+    for (reply, delay) in [
+        (
+            ControlResponse::Failure {
+                code: "registry_busy".into(),
+            },
+            100,
+        ),
+        (
+            ControlResponse::Retry(ManagementRetry {
+                code: "registry_busy".into(),
+                retry_after_ms: std::num::NonZeroU64::new(275).unwrap(),
+            }),
+            275,
+        ),
+    ] {
+        assert_eq!(
+            serde_json::to_value(fail(reply))?,
+            serde_json::json!({"status":"retry","code":"registry_busy","retry_after_ms":delay})
+        );
+    }
+    for reply in [
+        detail(
+            other_namespace,
+            revision,
+            Some(CatalogItem::Index(index.clone())),
+        ),
+        detail(
+            namespace,
+            other_revision,
+            Some(CatalogItem::Index(index.clone())),
+        ),
+        detail(namespace, revision, None),
+        detail(
+            namespace,
+            revision,
+            Some(CatalogItem::Index(IndexDefinition {
+                id: IndexId::from_identity(Incarnation::from_bytes([0x44; 16])),
+                ..index.clone()
+            })),
+        ),
+        detail(
+            namespace,
+            revision,
+            Some(CatalogItem::Index(IndexDefinition {
+                tombstone: true,
+                ..index.clone()
+            })),
+        ),
+        detail(
+            namespace,
+            revision,
+            Some(CatalogItem::Index(IndexDefinition {
+                source_import: SourceImportState::PendingMetadata,
+                ..index.clone()
+            })),
+        ),
+        ControlResponse::Failure {
+            code: "catalog_clock_pending".into(),
+        },
+        ControlResponse::Retry(ManagementRetry {
+            code: "unrecognized_busy".into(),
+            retry_after_ms: std::num::NonZeroU64::new(100).unwrap(),
+        }),
+    ] {
+        assert_eq!(
+            serde_json::to_value(fail(reply))?,
+            serde_json::json!({"status":"failure","code":"scoped_read_unavailable"})
+        );
+    }
+    assert_eq!(
+        check(detail(namespace, revision, Some(CatalogItem::Index(index))))?,
+        registration
+    );
+    Ok(())
+}
+
 /// Change-log entry 67: a selection or open backend whose setup failed keeps
 /// a typed pre-query transient's own retryable code; everything else is the
 /// scope refusal, and untyped text never becomes a code.
@@ -244,6 +360,7 @@ fn selection_setup_keeps_typed_transients_and_refuses_the_rest() {
     use airk_supervisor::project_supervisor::ConnectionSetupPending;
     let code = |error: anyhow::Error| match setup_refusal(error.context("selection setup")) {
         SelectionRead::Refused(code) => code,
+        SelectionRead::Retry(_) => "retry",
         SelectionRead::Failed(_) => "failed",
     };
     assert_eq!(

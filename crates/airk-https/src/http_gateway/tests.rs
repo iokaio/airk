@@ -1727,6 +1727,128 @@ async fn narrowed_deadline_expiring_inside_source_gate_refuses_actual_http_cut()
     Ok(())
 }
 
+#[tokio::test]
+async fn open_mcp_caller_can_repeat_a_read_after_a_delayed_busy_reply() -> anyhow::Result<()> {
+    use crate::http_backend::{OpenHooks, open_factory};
+    use airk_core::service::ControlResponse;
+    use serde_json::{Value, json};
+    use tokio::sync::Notify;
+
+    let held = BoundEndpoint::bind(None)?;
+    let port = held.port()?;
+    let mut f = fixture(port)?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let hooks = OpenHooks {
+        reader: Arc::new({
+            let (calls, entered, release) = (calls.clone(), entered.clone(), release.clone());
+            move |read| {
+                let (calls, entered, release) = (calls.clone(), entered.clone(), release.clone());
+                Box::pin(async move {
+                    assert_eq!(airk_core::tool_names::operation(&read.tool), "find_code");
+                    assert_eq!(read.configured_scope.as_deref(), Some("Fixture index"));
+                    assert_eq!(read.arguments["query"], "fixture symbol");
+                    assert!(read.index_names.is_empty() && read.set_names.is_empty());
+                    if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                        entered.notify_one();
+                        release.notified().await;
+                        return ControlResponse::registry_busy();
+                    }
+                    ControlResponse::ToolResult {
+                        result: airk_mcp::unified::success(json!({"answer":"retained result"})),
+                    }
+                })
+            }
+        }),
+    };
+    let state = Arc::get_mut(&mut f.gateway.0).context("fixture gateway already shared")?;
+    state.sse_keep_alive_off = true;
+    state.validate = Arc::new(move |_| {
+        let hooks = hooks.clone();
+        Box::pin(async move { Ok(open_factory(hooks)) })
+    });
+    let stop = CancellationToken::new();
+    let gateway = f.gateway.clone();
+    let shutdown = stop.clone();
+    let server = tokio::spawn(async move { gateway.run(held, shutdown).await });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let client = tokio::time::timeout_at(deadline, async {
+        let socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
+        let connection = tokio::spawn(connection);
+        let post = |body: Value, session: Option<&http::HeaderValue>| {
+            let mut request = Request::builder()
+                .method(http::Method::POST)
+                .uri("/mcp")
+                .header("host", &f.gateway.0.authority)
+                .header("content-type", "application/json")
+                .header("accept", "application/json, text/event-stream")
+                .header("x-airk-scope", "Fixture index");
+            if let Some(session) = session {
+                request = request.header("mcp-session-id", session);
+            }
+            request.body(Full::new(Bytes::from(body.to_string())))
+        };
+        let initialized = sender.send_request(post(json!({
+            "jsonrpc":"2.0","id":1,"method":"initialize","params":{
+                "protocolVersion":"2025-11-25","capabilities":{},
+                "clientInfo":{"name":"open-busy-fixture","version":"1"}
+            }
+        }), None)?).await?;
+        assert_eq!(initialized.status(), StatusCode::OK);
+        let session = initialized.headers()["mcp-session-id"].clone();
+        initialized.into_body().collect().await?;
+        let ready = sender.send_request(post(
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            Some(&session),
+        )?).await?;
+        assert!(ready.status().is_success());
+        ready.into_body().collect().await?;
+        let read = |id| post(json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"find_code","arguments":{"query":"fixture symbol"}}}), Some(&session));
+        async fn result(answer: Response<Incoming>, id: u64) -> anyhow::Result<Value> {
+            assert_eq!(answer.status(), StatusCode::OK);
+            let bytes = answer.into_body().collect().await?.to_bytes();
+            let data = std::str::from_utf8(&bytes)?.lines()
+                .find_map(|line| line.strip_prefix("data:")).context("MCP event missing")?;
+            let message: Value = serde_json::from_str(data.trim())?;
+            assert_eq!(message["id"], id);
+            Ok(message["result"].clone())
+        }
+        let first = {
+            let first = sender.send_request(read(2)?);
+            tokio::pin!(first);
+            tokio::select! {
+                result = &mut first => panic!("read answered before the registry was released: {result:?}"),
+                () = entered.notified() => {}
+            }
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            release.notify_one();
+            result(first.await?, 2).await?
+        };
+        let problem = &first["structuredContent"]["error"];
+        assert_eq!(first["isError"], true);
+        assert_eq!(problem, &json!({"code":"registry_busy","message":"AIRK is already handling other work. Wait for the current work to finish, then try again.",
+            "retryable":true,"retry_after_ms":100,"query_submitted":false}));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let eligible = tokio::time::Instant::now() + Duration::from_millis(100);
+        assert!(eligible < deadline);
+        tokio::time::sleep_until(eligible).await;
+        let second = result(sender.send_request(read(3)?).await?, 3).await?;
+        assert_eq!(second["isError"], false);
+        assert_eq!(second["structuredContent"], json!({"answer":"retained result"}));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        drop(sender);
+        connection.await??;
+        Ok::<_, anyhow::Error>(())
+    }).await;
+    release.notify_one();
+    stop.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server).await???;
+    client?
+}
+
 /// Exercise the tokenless gateway and the open-read adapter. The fixture
 /// supplies only the service Help reader and has no projects or sources.
 #[tokio::test]

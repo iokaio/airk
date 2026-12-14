@@ -428,7 +428,7 @@ async fn evaluate(
     .await
     .map_err(|error| match error {
         SelectionRead::Refused(_) => McpRefusal::ReadRefused,
-        SelectionRead::Failed(_) => failure,
+        SelectionRead::Retry(_) | SelectionRead::Failed(_) => failure,
     })?;
     if result["isError"] == true {
         return Err(McpRefusal::ReadRefused);

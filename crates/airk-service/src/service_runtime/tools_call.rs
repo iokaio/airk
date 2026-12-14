@@ -7,7 +7,10 @@
 //! already uses.
 use airk_core::{
     identity::Incarnation,
-    service::{ControlResponse, ToolResponseMode, ToolSelection, WindowLease},
+    service::{
+        ControlResponse, ManagementRetry, REGISTRY_BUSY_RETRY_MS, ToolResponseMode, ToolSelection,
+        WindowLease,
+    },
 };
 use airk_frontend::tool_call::{
     call_with_context, is_local_help, local_help, project_backend, require_envelope,
@@ -161,6 +164,7 @@ pub(super) async fn window_response(
     super::revoke_dropped(state, dropped);
     let read = match resolved {
         Ok(read) => read,
+        Err(code) if code == "registry_busy" => return (ControlResponse::registry_busy(), None),
         Err(code) => return (ControlResponse::Failure { code }, None),
     };
     let response = async {
@@ -188,10 +192,7 @@ pub(super) async fn window_response(
         .await
         {
             Ok(result) => result,
-            Err(SelectionRead::Refused(code)) => {
-                return ControlResponse::Failure { code: code.into() };
-            }
-            Err(SelectionRead::Failed(error)) => return failed(&error),
+            Err(error) => return error.into_response(),
         };
         if let Err(error) = require_live(&context) {
             return failed(&error);
@@ -223,15 +224,44 @@ pub(super) struct SelectionGrant {
 /// was submitted (change-log entry 67). A typed pre-query transient keeps
 /// its own retryable code; every other failure is the scope refusal, and no
 /// error text is returned.
-fn setup_refusal(error: anyhow::Error) -> SelectionRead {
-    SelectionRead::Refused(super::connection_failure_code(
-        &error,
-        super::scope_grant::SCOPE_UNAVAILABLE,
-    ))
+pub(super) fn setup_refusal(error: anyhow::Error) -> SelectionRead {
+    let code = super::connection_failure_code(&error, super::scope_grant::SCOPE_UNAVAILABLE);
+    if code == "registry_busy" {
+        let retry_after_ms = error
+            .downcast_ref::<RegistrySetupBusy>()
+            .map_or(REGISTRY_BUSY_RETRY_MS, |busy| busy.0);
+        return SelectionRead::Retry(ManagementRetry {
+            code: code.into(),
+            retry_after_ms,
+        });
+    }
+    SelectionRead::Refused(code)
 }
+
+/// The CatalogDetail request was busy before the query could be submitted.
+#[derive(Debug)]
+pub(super) struct RegistrySetupBusy(pub(super) std::num::NonZeroU64);
+
+impl std::fmt::Display for RegistrySetupBusy {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("registry busy during read setup")
+    }
+}
+impl std::error::Error for RegistrySetupBusy {}
+
 pub(super) enum SelectionRead {
     Refused(&'static str),
+    Retry(ManagementRetry),
     Failed(anyhow::Error),
+}
+impl SelectionRead {
+    pub(super) fn into_response(self) -> ControlResponse {
+        match self {
+            Self::Refused(code) => ControlResponse::Failure { code: code.into() },
+            Self::Retry(retry) => ControlResponse::Retry(retry),
+            Self::Failed(error) => failed(&error),
+        }
+    }
 }
 
 /// One read under a selection grant, through the canonical handlers. One
@@ -255,9 +285,7 @@ pub(super) async fn selection_read(
         return local_help(arguments).map_err(SelectionRead::Failed);
     }
     if crate::workbench_records::reads::is_read(&tool) {
-        let listing = super::open_reads::listing(state, true)
-            .await
-            .map_err(SelectionRead::Refused)?;
+        let listing = super::open_reads::listing_before_query(state, true).await?;
         let admitted = super::workbench_reads::Admission {
             listing: &listing,
             indexes: &grant.selection.index_ids,
@@ -825,12 +853,7 @@ async fn selection_backing(
     catalog_revision: airk_core::index_catalog::CatalogRevision,
     index_id: airk_core::index_catalog::IndexId,
 ) -> Result<airk_core::service::ProjectRegistration> {
-    use airk_core::{
-        catalog_management::{CatalogEntity, CatalogItem},
-        index_catalog::SourceImportState,
-        scoped_reads::ScopeReadRefused,
-        service::ControlMethod,
-    };
+    use airk_core::{catalog_management::CatalogEntity, service::ControlMethod};
     let response = super::request(
         control,
         ControlMethod::CatalogDetail {
@@ -839,8 +862,28 @@ async fn selection_backing(
         },
     )
     .await?;
-    let ControlResponse::CatalogDetail { detail, .. } = response else {
-        return Err(ScopeReadRefused.into());
+    checked_selection_backing(response, namespace, catalog_revision, index_id)
+}
+
+fn checked_selection_backing(
+    response: ControlResponse,
+    namespace: airk_core::identity::Incarnation,
+    catalog_revision: airk_core::index_catalog::CatalogRevision,
+    index_id: airk_core::index_catalog::IndexId,
+) -> Result<airk_core::service::ProjectRegistration> {
+    use airk_core::{
+        catalog_management::CatalogItem, index_catalog::SourceImportState,
+        scoped_reads::ScopeReadRefused,
+    };
+    let detail = match response {
+        ControlResponse::CatalogDetail { detail, .. } => detail,
+        ControlResponse::Retry(retry) if retry.code == "registry_busy" => {
+            return Err(RegistrySetupBusy(retry.retry_after_ms).into());
+        }
+        ControlResponse::Failure { code } if code == "registry_busy" => {
+            return Err(RegistrySetupBusy(REGISTRY_BUSY_RETRY_MS).into());
+        }
+        _ => return Err(ScopeReadRefused.into()),
     };
     ensure!(
         detail.namespace == namespace && detail.revision == catalog_revision,

@@ -165,6 +165,27 @@ pub(super) async fn listing(state: &State, sources: bool) -> Result<CatalogListi
         .unwrap_or(Err(agent_scope::SCOPE_UNAVAILABLE))
 }
 
+/// Only pre-query setup exposes contention as a retryable scope read.
+pub(super) async fn listing_before_query(
+    state: &State,
+    sources: bool,
+) -> Result<CatalogListing, tools_call::SelectionRead> {
+    let control = state.control_root.clone();
+    tokio::task::spawn_blocking(move || read_listing(&control, sources, true))
+        .await
+        .unwrap_or(Err(agent_scope::SCOPE_UNAVAILABLE))
+        .map_err(|code| {
+            if code == "registry_busy" {
+                tools_call::setup_refusal(
+                    tools_call::RegistrySetupBusy(airk_core::service::REGISTRY_BUSY_RETRY_MS)
+                        .into(),
+                )
+            } else {
+                tools_call::SelectionRead::Refused(code)
+            }
+        })
+}
+
 pub(super) async fn listing_for_logs(
     control: std::path::PathBuf,
 ) -> Result<CatalogListing, &'static str> {
@@ -254,9 +275,9 @@ async fn response_inner(
     if call.tool == airk_mcp::open::LIST_SCOPES {
         return list(state, &call).await;
     }
-    let listing = match listing(state, reads::is_read(&call.tool)).await {
+    let listing = match listing_before_query(state, reads::is_read(&call.tool)).await {
         Ok(listing) => listing,
-        Err(code) => return refused(code),
+        Err(error) => return error.into_response(),
     };
     // U110: the local caller names its scope, or names a workspace whose
     // stored default applies; nothing else is ambient.
@@ -368,8 +389,7 @@ async fn response_inner(
             .await
         {
             Ok(result) => ControlResponse::ToolResult { result },
-            Err(tools_call::SelectionRead::Refused(code)) => refused(code),
-            Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
+            Err(error) => error.into_response(),
         };
     }
     let mut arguments = call.arguments;
@@ -429,8 +449,7 @@ async fn response_inner(
                 with_scope(&mut result, scope);
                 ControlResponse::ToolResult { result }
             }
-            Err(tools_call::SelectionRead::Refused(code)) => refused(code),
-            Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
+            Err(error) => error.into_response(),
         };
     }
     if index_ids.len() == 1 && !explicit_subset {
@@ -495,16 +514,12 @@ async fn response_inner(
             if let Some(scoring) = scoring {
                 match scoring.apply(state, &context, &mut result).await {
                     Ok(()) => {}
-                    Err(tools_call::SelectionRead::Refused(code)) => return refused(code),
-                    Err(tools_call::SelectionRead::Failed(error)) => {
-                        return tools_call::failed(&error);
-                    }
+                    Err(error) => return error.into_response(),
                 }
             }
             ControlResponse::ToolResult { result }
         }
-        Err(tools_call::SelectionRead::Refused(code)) => refused(code),
-        Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
+        Err(error) => error.into_response(),
     }
 }
 
@@ -532,9 +547,9 @@ async fn list(state: &State, call: &OpenCall) -> ControlResponse {
             };
         }
     };
-    let listing = match listing(state, true).await {
+    let listing = match listing_before_query(state, true).await {
         Ok(listing) => listing,
-        Err(code) => return refused(code),
+        Err(error) => return error.into_response(),
     };
     let mut body = match agent_scope::list_page(&listing, cursor.as_deref(), MAX_PAGE_BYTES) {
         Ok(body) => body,

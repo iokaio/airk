@@ -8,6 +8,8 @@ use std::path::Path;
 /// The refusal `airk-ipc` raises when a `Health` answer names another
 /// version, protocol or user.
 const IDENTITY_REFUSAL: &str = "incompatible native service identity";
+const REGISTRY_BUSY_GUIDANCE: &str =
+    "AIRK is already handling other work. Wait for the current work to finish, then try again.";
 pub(crate) const REGISTRY_OUTCOME_UNKNOWN: &str = "registry_response_unknown_retry_with_key";
 
 /// Send one control request to the service owning `runtime_dir`.
@@ -131,7 +133,12 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
             code,
             retry_after_ms,
         }) => {
-            let mut line = ErrorLine::new(ExitClass::Refused, code, true, code);
+            let message = if code == "registry_busy" {
+                REGISTRY_BUSY_GUIDANCE
+            } else {
+                code
+            };
+            let mut line = ErrorLine::new(ExitClass::Refused, code, true, message);
             line.retry_after_ms = Some(retry_after_ms.get());
             line
         }
@@ -165,7 +172,11 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
             ExitClass::Refused,
             code,
             code == "registry_busy" || code == "runtime_upgrade_in_progress",
-            code,
+            if code == "registry_busy" {
+                REGISTRY_BUSY_GUIDANCE
+            } else {
+                code
+            },
         ),
         ControlResponse::Incompatible { protocol } => ErrorLine::new(
             ExitClass::IncompatiblePair,

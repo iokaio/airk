@@ -4,7 +4,7 @@ import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-ge
 import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { searchResultOrder, ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCoverage, type SearchCitation } from '../../ui/src/workbench/search';
-import { indexedVersion, searchMemberSummary, searchSummary } from '../../ui/src/workbench/search';
+import { fields, indexedVersion, nativeReadRefusal, searchMemberSummary, searchSummary } from '../../ui/src/workbench/search';
 import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
 import { presentError } from '../../ui/src/errorCatalog';
 import { FolderPicker } from './folderPicker';
@@ -202,6 +202,14 @@ export function WorkbenchSearchScreen(props: {
       if (current(ticket)) setResult(next);
     } catch (error) {
       if (current(ticket)) {
+        const diagnostic = fields(error instanceof Error ? error.cause : undefined);
+        if (diagnostic.code === 'registry_busy' || diagnostic.code === 'vector_engine_reindex_required') {
+          const guidance = nativeReadRefusal(diagnostic);
+          if (guidance) {
+            setProblem(guidance);
+            return;
+          }
+        }
         const code = error instanceof Error ? /^([a-z][a-z0-9_]+)(?:\s|$)/.exec(error.message)?.[1] : undefined;
         const problem = code && code !== 'workbench_search_unavailable'
           ? presentError({ code }, { action: 'searching the selected folders', target: 'the selected folders', dispatch: 'read' })

@@ -134,6 +134,9 @@ pub(super) fn check(
     });
     match observe {
         Ok(decided) => decided.map_err(str::to_owned),
+        Err(error) if airk_store::service::registry::is_read_contention(&error) => {
+            Err("registry_busy".to_owned())
+        }
         Err(_) => Err(SCOPE_UNAVAILABLE.to_owned()),
     }
 }

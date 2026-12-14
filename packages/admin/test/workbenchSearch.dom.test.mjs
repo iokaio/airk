@@ -5,6 +5,7 @@ import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -33,6 +34,8 @@ const shell = (await readFile(new URL('../src/index.html', import.meta.url), 'ut
   .replace('{{APP_CSS}}', '/admin/assets/test.css').replace('{{APP_CSS_SRI}}', digest(stylesheet))
   .replace('{{APP_JS}}', '/admin/assets/test.js').replace('{{APP_JS_SRI}}', digest(javascript));
 const envelope = (operation, result) => JSON.stringify({ schema: 'airk-admin/1', operation, ok: true, result });
+
+const keyIntervalMs = 100;
 
 const projectBase = '/admin/spaces/' + project;
 const records = projectBase + '/workbench/records';
@@ -209,6 +212,10 @@ test('browser Workbench renders indexed passages while their optional outlines a
   let outlineCalls = 0;
   const searchEntered = Promise.withResolvers();
   const releaseSearch = Promise.withResolvers();
+  const busyEntered = Promise.withResolvers();
+  const releaseBusy = Promise.withResolvers();
+  const repeatedSearches = [];
+  const retryQuery = 'retry passage';
   const describing = Promise.withResolvers();
   const releaseDescription = Promise.withResolvers();
   let missingProject = false;
@@ -231,6 +238,18 @@ test('browser Workbench renders indexed passages while their optional outlines a
       if (missingProject) result = { project_id: project, state: 'not_found' };
     }
     if (tool === 'airk_search') {
+      if (request.method.tools_call.arguments.query === retryQuery) {
+        repeatedSearches.push(request);
+        if (repeatedSearches.length === 1) {
+          busyEntered.resolve();
+          await releaseBusy.promise;
+          return res.writeHead(409, Object.fromEntries(cspFixture.kinds.api)).end(JSON.stringify({
+            schema: 'airk-admin/1', ok: false,
+            error: { class: 'refused', code: 'registry_busy', retryable: true, retry_after_ms: 100,
+              native: { status: 'retry', code: 'registry_busy', retry_after_ms: 100 } },
+          }));
+        }
+      }
       searchEntered.resolve();
       await releaseSearch.promise;
       const data = result.result.structuredContent;
@@ -266,6 +285,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
   t.after(() => {
     releaseOutline.resolve();
     releaseSearch.resolve();
+    releaseBusy.resolve();
     releaseDescription.resolve();
     return new Promise(resolve => server.close(resolve));
   });
@@ -288,11 +308,38 @@ test('browser Workbench renders indexed passages while their optional outlines a
   await browser.evaluate('document.querySelector(".wk-search-options").open = true');
   await select('#wb-search-index', index.id);
   await select('#wb-search-kind', 'passages');
-  await browser.evaluate(`{const input=document.querySelector("#wb-query");input.value=${JSON.stringify(query)};
-    input.dispatchEvent(new Event("input",{bubbles:true}));}`);
-  await browser.evaluate('document.querySelector("#wb-query").form.requestSubmit()');
-  await searchEntered.promise;
+  const searchInput = 'document.querySelector("#wb-query")';
+  const key = async (name, code, virtualCode, modifiers = 0) => {
+    const event = { key: name, code, windowsVirtualKeyCode: virtualCode, modifiers };
+    await browser.call('Input.dispatchKeyEvent', { ...event, type: 'keyDown' });
+    await browser.call('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+  };
+  const submit = async () => {
+    const point = await browser.evaluate(`(() => {
+      const button = ${searchInput}.form.querySelector('button[type=submit]');
+      button.scrollIntoView({ block: 'nearest' });
+      const bounds = button.getBoundingClientRect();
+      return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    })()`);
+    await browser.call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
+    await browser.call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
+  };
+  const search = async text => {
+    await browser.evaluate(searchInput + '.focus()');
+    if (await browser.evaluate(searchInput + '.value')) {
+      await key('a', 'KeyA', 65, process.platform === 'darwin' ? 4 : 2);
+    }
+    for (const char of text) {
+      await delay(keyIntervalMs);
+      await browser.call('Input.dispatchKeyEvent', { type: 'char', text: char });
+    }
+    await browser.observed(searchInput + '.value === ' + JSON.stringify(text));
+    await delay(keyIntervalMs);
+    await submit();
+  };
+  await search(query);
   await browser.observed('document.querySelector(".wb-search [role=status]")?.innerText.includes("Searching")');
+  await searchEntered.promise;
   await browser.evaluate('document.querySelector(".wk-search-options").open = false');
   await captureReview(t, browser, origin, 'search-loading');
   releaseSearch.resolve();
@@ -319,11 +366,6 @@ test('browser Workbench renders indexed passages while their optional outlines a
   assert.match(await browser.evaluate(results + '.innerText'), /src\/csv\.rs/);
   assert.equal(outlineCalls, 1, 'distinct passages from the same source share one outline even while inspecting a result');
   await captureReview(t, browser, origin, 'search');
-  const search = async text => {
-    await browser.evaluate('{const query=document.querySelector("#wb-query");query.value='+ JSON.stringify(text) +
-      ';query.dispatchEvent(new Event("input",{bubbles:true}));}');
-    await browser.evaluate('document.querySelector("#wb-query").form.requestSubmit()');
-  };
   await search('no matching passage');
   await browser.observed('document.querySelector(".wb-search [role=status]")?.innerText.includes("No matches in 1 folder searched")');
   assert.equal(await browser.evaluate(observedFolders + '?.innerText.trim()'), 'Exporter · Indexed version 1 · Up to date · Searched · Text not checked');
@@ -333,6 +375,24 @@ test('browser Workbench renders indexed passages while their optional outlines a
   assert.equal(await browser.evaluate('document.querySelector("#wb-query").value'), 'read unavailable');
   assert.ok(!(await browser.evaluate('document.querySelector(".wk-main").innerText')).includes('workbench_search_unavailable'));
   await captureReview(t, browser, origin, 'search-error');
+
+  await search(retryQuery);
+  await browser.observed('document.querySelector(".wb-search [role=status]")?.innerText.includes("Searching")');
+  await busyEntered.promise;
+  assert.equal(await browser.evaluate(searchInput + '.disabled'), false);
+  assert.equal(repeatedSearches.length, 1);
+  releaseBusy.resolve();
+  const alert = 'document.querySelector(".wb-search [role=alert]")';
+  const busyGuidance = 'AIRK is already handling other work. Wait for the current work to finish, then try again.';
+  await browser.observed(alert + '?.innerText.trim() === ' + JSON.stringify(busyGuidance));
+  assert.equal(await browser.evaluate(searchInput + '.value'), retryQuery);
+  assert.equal(repeatedSearches.length, 1);
+
+  await browser.evaluate(searchInput + '.focus()');
+  await submit();
+  await browser.observed(results + '?.innerText.includes("src/csv.rs")');
+  assert.equal(await browser.evaluate(alert), null);
+  assert.deepEqual(repeatedSearches, [repeatedSearches[0], repeatedSearches[0]]);
   missingProject = true;
   await browser.call('Page.navigate', { url: origin + path });
   await browser.observed(breadcrumb + ' === "Workspace unavailable"');

@@ -457,10 +457,10 @@ impl WindowPlane {
         dropped: &mut Dropped,
     ) -> Outcome {
         let index = locate(&self.windows, &attempt.window_id, &attempt.lease, now)?;
-        let (scope_identity, catalog_revision) = checked?;
         if self.windows[index].grant_sequence != attempt.sequence {
             return Err(SCOPE_UNAVAILABLE.into());
         }
+        let (scope_identity, catalog_revision) = checked?;
         let selection_ref = SelectionScopeRef {
             owner: SelectionOwnerKind::Window,
             grant_nonce: (self.nonces)(),
@@ -599,7 +599,13 @@ where
         Err(code) => Err(code),
     };
     (
-        outcome.unwrap_or_else(|code| ControlResponse::Failure { code }),
+        outcome.unwrap_or_else(|code| {
+            if code == "registry_busy" {
+                ControlResponse::registry_busy()
+            } else {
+                ControlResponse::Failure { code }
+            }
+        }),
         dropped,
     )
 }
@@ -643,10 +649,11 @@ where
         Err(code) => return (Err(code), dropped),
     };
     read.watch_cancellation();
-    match check(read.grant.selection.clone()).await {
-        Ok(checked) if checked == (read.grant.scope_identity, read.grant.catalog_revision) => {}
+    let busy = match check(read.grant.selection.clone()).await {
+        Ok(checked) if checked == (read.grant.scope_identity, read.grant.catalog_revision) => false,
+        Err(code) if code == "registry_busy" => true,
         _ => return (Err(SCOPE_UNAVAILABLE.into()), dropped),
-    }
+    };
     let confirmed = match plane.lock() {
         Ok(mut windows) => {
             let now = (windows.clock)();
@@ -655,7 +662,14 @@ where
         }
         Err(_) => Err(WINDOW_PLANE_UNAVAILABLE.to_owned()),
     };
-    (confirmed.map(|()| read), dropped)
+    let confirmed = confirmed.and_then(|()| {
+        if busy {
+            Err("registry_busy".into())
+        } else {
+            Ok(read)
+        }
+    });
+    (confirmed, dropped)
 }
 
 impl ReadGrant {
@@ -1353,6 +1367,46 @@ pub(super) mod tests {
             read.ok().unwrap().grant.scope_identity,
             Sha256Digest::from_bytes([0x77; 32])
         );
+    }
+
+    #[tokio::test]
+    async fn a_busy_recheck_leaves_the_window_grant_available_for_the_next_read() {
+        let clock = Arc::new(AtomicU64::new(0));
+        let (_, _, mut plane) = registering_plane(&clock);
+        let window = open(&mut plane, "busy");
+        assert_eq!(
+            grant(&mut plane, &window, INDEX)["status"],
+            "window_scope_granted"
+        );
+        let plane = Arc::new(Mutex::new(plane));
+        let (read, dropped) = read_unlocked(
+            &plane,
+            &window.0,
+            &window.1,
+            &CancellationToken::new(),
+            || Duration::from_secs(60),
+            |_| std::future::ready(Err("registry_busy".to_owned())),
+        )
+        .await;
+        assert_eq!(read.err().as_deref(), Some("registry_busy"));
+        assert!(dropped.into_nonces().is_empty());
+        let (read, _) = read_unlocked(
+            &plane,
+            &window.0,
+            &window.1,
+            &CancellationToken::new(),
+            || Duration::from_secs(60),
+            |selection| {
+                std::future::ready(Ok(plane
+                    .lock()
+                    .unwrap()
+                    .scope(&window.0, &window.1)
+                    .map(|grant| (grant.scope_identity, selection.expected_catalog_revision))
+                    .unwrap()))
+            },
+        )
+        .await;
+        assert!(read.is_ok());
     }
 
     #[tokio::test]

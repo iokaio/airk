@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { savedSourceObservation } from '../../../vscode/src/savedSourceObservation';
+import { presentError } from '../errorCatalog';
 import type { VectorEngineReindexRequired } from '../../../contracts-gen/vector_engine';
 import type { AgentCoverage, AgentEvidence, AgentLocation, LineRange, RankedOrigin, ScoredSearchPosition, WorkbenchSearchScoring } from '../../../contracts-gen/i3';
 
@@ -37,10 +38,16 @@ export function vectorEngineRefusal(error: unknown): string | undefined {
     && Object.keys(unknown).length === 0 ? message : undefined;
 }
 
+function registryBusyMessage(): string {
+  const { message, nextStep } = presentError({ code: 'registry_busy' }, { dispatch: 'read' });
+  return message + ' ' + nextStep;
+}
+
 export function nativeReadRefusal(error: unknown): string | undefined {
   const vector = vectorEngineRefusal(error);
   if (vector) return vector;
   const {code, message} = fields(error);
+  if (code === 'registry_busy') return registryBusyMessage();
   if (code !== WORKER_START_EXHAUSTED) return undefined;
   return typeof message === 'string' && message ? `${code} — ${message}` : code;
 }
@@ -49,6 +56,7 @@ export function nativeReadRefusal(error: unknown): string | undefined {
 export { nativeReadRefusal as workerStartRefusal };
 
 export function searchCoverageReason(reason: string): string {
+  if (reason === 'registry_busy') return registryBusyMessage();
   return reason === WORKER_START_EXHAUSTED || reason.startsWith(WORKER_START_EXHAUSTED + ' — ')
     ? reason : reason.replaceAll('_', ' ');
 }
