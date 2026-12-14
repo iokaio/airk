@@ -359,6 +359,29 @@ test('Portable I4 native-emitted semantics agree with the existing strict decode
     assert.equal(record.installed_by.installer,native.installer);assert.equal(canonical(record),native.record_text);
 });
 
+test('gated guidance names the exact prerequisite and one recovery action', () => {
+    const cases = [
+        {
+            state: { kind: 'gated', reason: 'workspace_untrusted' } as const,
+            status: '$(shield) AIRK: trust needed',
+            action: 'airk.manageWorkspaceTrust',
+        },
+        {
+            state: { kind: 'gated', reason: 'native_execution_disabled' } as const,
+            status: '$(shield) AIRK: native execution off',
+            action: 'airk.enableNativeExecution',
+        },
+    ];
+
+    for (const item of cases) {
+        const actual = guidance(item.state);
+        assert.equal(actual.severity, 'info', item.state.reason);
+        assert.equal(actual.status, item.status, item.state.reason);
+        assert.equal(actual.actions[0], item.action, item.state.reason);
+        assert.ok(!actual.actions.includes('airk.downloadService'));
+        assert.ok(!actual.actions.includes('airk.serviceStart'));
+    }
+});
 test('a corrupt canonical I4 pointer offers only recovery and starts no native process', async () => {
     const fixture = windowsInstall(), host = fakeHost('win32', fixture);
     const file = fixture.files.get(pointerPath(host.home, host.platform).toLowerCase())!;

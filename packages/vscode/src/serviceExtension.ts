@@ -7,6 +7,7 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { retireLegacyShim } from './legacyShim';
 import { InstallerBootstrap, nativeCompletionMatches, type BootstrapChoice, type BootstrapOutcome, type SetupFailure } from './airkctl/bootstrap/controller';
 import { SystemInstaller } from './airkctl/bootstrap/system';
@@ -25,9 +26,10 @@ import {
     retiredStdioWithoutIndex, sweepWithoutService, type Client, type RemovedEntry,
 } from './airkctl/agents/index';
 import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
-import { registerWorkbenchVscode, registerWorkbenchLauncher } from './workbench/index';
+import { registerWorkbenchVscode } from './workbench/index';
 import { registerManagementVscode } from './management/index';
 import { HostResultPanel } from './management/impact/resultPanel';
+import { registerSetupSidebar } from './setupSidebar';
 import type { ResultSummary } from './management/impact/resultData';
 import { presentError } from './errorCatalog';
 
@@ -46,12 +48,43 @@ type HostAction = keyof typeof guidanceLabels;
 const serviceActions = ['airk.management2.service', 'airk.checkAgain'] as const;
 const agentActions = ['airk.management2.agents'] as const;
 const setupRecovery = ['airk.reviewSetupAttempt', 'airk.installationInstructions'] as const;
+type SetupAttemptMarker = { id: string; failure?: SetupFailure; installerExited: boolean };
+function setupAttemptMarker(value: unknown): SetupAttemptMarker | undefined {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    const marker = value as Partial<SetupAttemptMarker>;
+    return typeof marker.id === 'string' && marker.id.length > 0 && typeof marker.installerExited === 'boolean'
+        && (marker.failure === undefined || Object.hasOwn(setupFailureMessage, marker.failure))
+        ? marker as SetupAttemptMarker : undefined;
+}
+function sameSetupAttemptMarker(left: SetupAttemptMarker, right: unknown): boolean {
+    const marker = setupAttemptMarker(right);
+    return marker?.id === left.id && marker.failure === left.failure && marker.installerExited === left.installerExited;
+}
+function observesInstallation(state: AirkctlState): boolean {
+    return state.kind === 'not_installed' || state.kind === 'ready' || state.kind === 'stopped' || state.kind === 'incompatible' || state.kind === 'refused';
+}
 const setupFailureMessage: Readonly<Record<SetupFailure, string>> = {
     'installer-stopped': 'The installer stopped before it could confirm completion.',
     'completion-unconfirmed': 'The installer exited, but AIRK could not verify that this installation completed.',
     'health-unconfirmed': 'Setup completed. AIRK could not confirm that the installed service is ready.',
     interrupted: 'Setup was interrupted. The installation outcome could not be confirmed.',
 };
+function setupAttemptHtml(status: string, clearEnabled: boolean, waiting: string, nonce: string): string {
+    const escape = (value: string) => value.replace(/[&<>"']/g, character => ({
+        '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;',
+    })[character]!);
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'">
+<style>
+body{font:var(--vscode-font-size,13px)/1.45 var(--vscode-font-family,system-ui);padding:18px;color:var(--vscode-editor-foreground);background:var(--vscode-editor-background)}
+h1{font-size:1.4rem;margin:0 0 8px}.card{border:1px solid var(--vscode-widget-border,var(--vscode-contrastBorder,transparent));border-radius:4px;padding:12px;margin:10px 0}
+.actions{display:flex;flex-wrap:wrap;gap:8px}button{font:inherit;min-height:28px;padding:3px 10px;color:var(--vscode-button-secondaryForeground);background:var(--vscode-button-secondaryBackground);border:1px solid var(--vscode-button-border,transparent);border-radius:2px}
+button:hover:enabled{background:var(--vscode-button-secondaryHoverBackground)}button:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:2px}button:disabled{color:var(--vscode-disabledForeground)}
+.reason{color:var(--vscode-descriptionForeground);margin:8px 0 0}
+</style></head>
+<body><main><h1>Last AIRK setup attempt</h1><p>${escape(status)}</p><section class="card"><div class="actions"><button id="check-again">Check again</button><button id="install-manually">Install manually</button><button id="clear-attempt"${clearEnabled ? '' : ' disabled'}>Clear this attempt</button></div>${waiting ? `<p class="reason" role="status">${escape(waiting)}</p>` : ''}</section></main>
+<script nonce="${nonce}">const vscode=acquireVsCodeApi();for(const [id,type] of [['check-again','setup.check-again'],['install-manually','setup.install-manually'],['clear-attempt','setup.clear-attempt']])document.getElementById(id)?.addEventListener('click',()=>vscode.postMessage({type}));</script></body></html>`;
+}
 const agentLabels: Readonly<Record<string, string>> = {
     claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', gemini: 'Gemini',
     antigravity: 'Antigravity', cursor: 'Cursor', roo: 'Roo Code', junie: 'Junie',
@@ -63,10 +96,24 @@ function stateMessage(state: AirkctlState): string {
         case 'incompatible': return `AIRK Service ${state.airkctlVersion} and extension ${state.extensionVersion} are incompatible. Review the installed versions.`;
         case 'refused': return presentError(state.error, { action: 'check AIRK Service', dispatch: 'read' }).message;
         case 'not_installed': return 'AIRK Service is not installed.';
-        case 'gated': return state.reason === 'workspace_untrusted'
-            ? 'Trust this workspace to use AIRK Service.'
-            : 'Enable native execution in your user settings to use AIRK Service.';
+
         default: return guidance(state).message;
+    }
+}
+
+function statusAction(state: AirkctlState): readonly [command: string | undefined, instruction: string] {
+    switch (state.kind) {
+        case 'ready': return ['airk.workbench2.open', 'Click to open AIRK Workbench.'];
+        case 'not_installed': return ['airk.downloadService', 'Click to install AIRK Service.'];
+        case 'stopped': return ['airk.serviceStart', 'Click to start AIRK Service.'];
+        case 'gated': return state.reason === 'workspace_untrusted'
+            ? ['airk.manageWorkspaceTrust', 'Click to manage workspace trust.']
+            : ['airk.enableNativeExecution', 'Click to enable native execution.'];
+        case 'unverified':
+        case 'incompatible':
+        case 'refused': return ['airk.management2.service', 'Click to open Service and recovery.'];
+        case 'checking': return [undefined, 'Wait for the check to finish.'];
+        case 'updating': return [undefined, 'Wait for installation to finish.'];
     }
 }
 
@@ -79,7 +126,7 @@ export class SplitExtension implements vscode.Disposable {
     readonly bootstrap: InstallerBootstrap;
     readonly definitions = new vscode.EventEmitter<void>();
     private lastNotified?: string;
-    private setupFailure?: SetupFailure;
+    private setupAttemptId?: string;
     private disposed = false;
     private bootstrapProgress?: vscode.Progress<{message?:string}>;
     private readonly subscriptions: vscode.Disposable[] = [];
@@ -106,7 +153,7 @@ export class SplitExtension implements vscode.Disposable {
                 const state = this.airkctl.state;
                 return { discovery: state.kind === 'not_installed' ? 'absent' : state.kind === 'ready' || state.kind === 'stopped' ? 'installed' : 'unknown',
                     supported: Boolean(target) && !vscode.env.remoteName,
-                    trusted: vscode.workspace.isTrusted, nativeAllowed: nativeExecutionAllowed(), setupActive: state.kind === 'updating' || this.context.globalState.get<boolean>(INSTALL_PENDING_KEY,false) };
+                    trusted: vscode.workspace.isTrusted, nativeAllowed: nativeExecutionAllowed(), setupActive: state.kind === 'updating' || this.hasPendingSetup() };
             },
             manual: async () => { await vscode.env.openExternal(vscode.Uri.parse(DOWNLOAD_URL)); },
             discover: signal => installer.discover(signal),
@@ -119,7 +166,12 @@ export class SplitExtension implements vscode.Disposable {
                     detail:`Target machine: ${os.hostname()} (${process.platform}/${process.arch}). Download: ${(offer.bytes/(1024*1024)).toFixed(1)} MiB. Official iokaio/airk GitHub release with verified build provenance. ${offer.signature === 'unsigned_digest' ? 'Linux has no OS signature; integrity uses the official release digest.' : 'The platform publisher signature will be verified.'}\nDefault locations: ${defaults}\nCertificate trust is skipped. ${offer.target.endsWith('apple-darwin')?'Login startup is skipped on macOS; AIRK starts once.':'User-level login startup and service start use the installer defaults.'} Any predecessor reset requiring acknowledgement refuses this automatic attempt. Choose manual installation to select other locations.`},'Download and install') === 'Download and install';
             },
             downloadAndVerify: (offer,signal) => installer.downloadAndVerify(offer,signal),
-            execute: (image,signal) => installer.execute(image,signal,()=>Promise.resolve(this.context.globalState.update(INSTALL_PENDING_KEY,true))),
+            execute: (image,signal) => installer.execute(image,signal,async () => {
+                if (this.hasPendingSetup()) throw new Error('A previous AIRK setup attempt needs review.');
+                const id = randomUUID();
+                await this.context.globalState.update(INSTALL_PENDING_KEY, { id, installerExited: false });
+                this.setupAttemptId = id;
+            }),
             confirmNativeSuccess: async (installer,_signal) => {
                 if(this.disposed){return false;}
                 await this.airkctl.check();
@@ -132,9 +184,7 @@ export class SplitExtension implements vscode.Disposable {
             rediscoverAndHealth: async () => {
                 if(this.disposed){return false;}
                 await this.airkctl.check(); await this.host.refresh(false);
-                const ready=this.airkctl.state.kind === 'ready';
-                if (ready) {await this.context.globalState.update(INSTALL_PENDING_KEY,false);}
-                return ready;
+                return this.airkctl.state.kind === 'ready';
             },
             stage:message=>this.bootstrapProgress?.report({message}),
             result: outcome => this.setupResult(outcome),
@@ -145,47 +195,126 @@ export class SplitExtension implements vscode.Disposable {
             log: line => this.output.appendLine(line),
         });
         this.host = new AirkctlExplorerHost(context, this.airkctl, this.output);
-        this.status.command = 'airk.workbench2.open';
+        this.updateStatus(this.airkctl.state);
         this.status.show();
         this.subscriptions.push(this.output, this.status, this.definitions, this.host,
             this.airkctl.onDidChangeState(state => this.stateChanged(state)));
     }
 
-    private setupResult(outcome: BootstrapOutcome): void {
+    private hasPendingSetup(): boolean {
+        const value = this.context.globalState.get<unknown>(INSTALL_PENDING_KEY);
+        return value !== undefined && value !== false;
+    }
+
+    private async setupResult(outcome: BootstrapOutcome): Promise<void> {
+        const id = this.setupAttemptId;
+        this.setupAttemptId = undefined;
+        const marker = setupAttemptMarker(this.context.globalState.get<unknown>(INSTALL_PENDING_KEY));
+        if (marker && marker.id === id) {
+            if (outcome.kind === 'failed') {
+                await this.context.globalState.update(INSTALL_PENDING_KEY,
+                    { id, failure: outcome.failure, installerExited: outcome.installerExited });
+            } else if (outcome.kind === 'ready') {
+                await this.context.globalState.update(INSTALL_PENDING_KEY, undefined);
+            }
+        }
         if (this.disposed) return;
         if (outcome.kind === 'failed' || outcome.kind === 'refused') {
             this.output.appendLine('AIRK installation: ' + outcome.detail);
-            if (outcome.kind === 'failed' && (outcome.receipt || this.context.globalState.get<boolean>(INSTALL_PENDING_KEY, false))) {
-                this.setupFailure = outcome.failure;
+            if (outcome.kind === 'failed' && this.hasPendingSetup()) {
                 this.notify('error', 'AIRK Service installation could not be confirmed. Review the last setup attempt.', setupRecovery);
             } else {
                 this.notify('error', 'AIRK Service installation could not start. Review your installation options.',
                     ['airk.management2.service', 'airk.installationInstructions']);
             }
         } else if (outcome.kind === 'ready') {
-            this.setupFailure = undefined;
             const location = this.airkctl.installation?.pointer.program;
             this.notify('info', location ? 'AIRK Service is ready in ' + location + '.' : 'AIRK Service is installed and ready.',
                 ['airk.management2.service']);
         }
     }
 
-    reviewSetupAttempt(): void {
+    async clearSetupAttempt(selected?: SetupAttemptMarker): Promise<boolean> {
+        if (this.disposed) return false;
+        const observed = setupAttemptMarker(this.context.globalState.get<unknown>(INSTALL_PENDING_KEY));
+        if (!observed?.installerExited || !observed.failure || (selected && !sameSetupAttemptMarker(selected, observed))) return false;
+        const state = await this.airkctl.check();
+        if (this.disposed || !observesInstallation(state) || !sameSetupAttemptMarker(observed,
+            this.context.globalState.get<unknown>(INSTALL_PENDING_KEY))) return false;
+        await this.context.globalState.update(INSTALL_PENDING_KEY, undefined);
+        return true;
+    }
+    async reviewSetupAttempt(): Promise<void> {
         if (this.disposed) return;
-        const title = 'Last AIRK setup attempt';
-        const pending = 'Opening setup outcome…';
-        const panel = new HostResultPanel(title, pending, () => !this.disposed, { surface: 'management', page: 'service' });
-        const status = this.setupFailure ? setupFailureMessage[this.setupFailure]
-            : 'The setup outcome is unavailable in this window.';
-        panel.show({ phase: 'success', title, pending, summary: { status, facts: [{
-            label: 'Next step', value: 'Check the current installation in Service and recovery before trying setup again.',
-        }] } });
+        const panel = vscode.window.createWebviewPanel('airk.setupAttempt', 'Last AIRK setup attempt', vscode.ViewColumn.Active,
+            { enableScripts: true, localResourceRoots: [] });
+        const nonce = Buffer.from(randomUUID()).toString('base64');
+        let panelOpen = true;
+        let checking = false;
+        let eligible: SetupAttemptMarker | undefined;
+        const present = (status: string, reason = '') => {
+            if (panelOpen && !this.disposed) panel.webview.html = setupAttemptHtml(status, Boolean(eligible), reason, nonce);
+        };
+        const refresh = async (explicit = false): Promise<void> => {
+            if (checking || !panelOpen || this.disposed) return;
+            eligible = undefined;
+            const pending = this.hasPendingSetup();
+            const marker = setupAttemptMarker(this.context.globalState.get<unknown>(INSTALL_PENDING_KEY));
+            const status = marker?.failure ? setupFailureMessage[marker.failure] : 'The setup outcome is unavailable in this window.';
+            const provedExit = marker?.failure && marker.installerExited;
+            if (explicit || provedExit) {
+                checking = true;
+                present(status, 'Checking the current AIRK installation…');
+                try {
+                    if (observesInstallation(await this.airkctl.check()) && provedExit && sameSetupAttemptMarker(marker,
+                        this.context.globalState.get<unknown>(INSTALL_PENDING_KEY))) eligible = marker;
+                } catch (error) {
+                    this.output.appendLine('AIRK setup review: ' + errorOf(error).code);
+                } finally { checking = false; }
+            }
+            const reason = eligible || !pending ? '' : provedExit
+                ? 'AIRK could not confirm the current installation state. Check again before clearing this attempt.'
+                : 'Clear this attempt becomes available after AIRK confirms the installer has exited and rechecks the installation.';
+            present(status, reason);
+        };
+        const listener = panel.webview.onDidReceiveMessage(async message => {
+            if (!panelOpen || this.disposed || !message || typeof message !== 'object') return;
+            switch (message.type) {
+                case 'setup.check-again': await refresh(true); break;
+                case 'setup.install-manually': await vscode.commands.executeCommand('airk.installationInstructions'); break;
+                case 'setup.clear-attempt': {
+                    if (!eligible || checking) return;
+                    const selected = eligible;
+                    checking = true;
+                    eligible = undefined;
+                    let cleared = false;
+                    try {
+                        cleared = await this.clearSetupAttempt(selected);
+                    } catch (error) {
+                        this.output.appendLine('AIRK setup review: ' + errorOf(error).code);
+                    } finally { checking = false; }
+                    if (cleared) present('The setup attempt was cleared. Check again before trying installation.');
+                    else await refresh();
+                    break;
+                }
+            }
+        });
+        panel.onDidDispose(() => { panelOpen = false; listener.dispose(); });
+        await refresh();
+    }
+
+    private updateStatus(state: AirkctlState): void {
+        const advice = guidance(state);
+        const [command, action] = statusAction(state);
+        this.status.text = advice.status;
+        this.status.tooltip = stateMessage(state) + ' ' + action;
+        this.status.command = command;
     }
 
     private stateChanged(state: AirkctlState): void {
         const advice = guidance(state);
-        const setupPending = this.context.globalState.get<boolean>(INSTALL_PENDING_KEY, false);
-        this.status.text = advice.status; this.status.tooltip = stateMessage(state);
+        const setupPending = this.hasPendingSetup();
+        this.updateStatus(state);
         void vscode.commands.executeCommand('setContext', 'airk.nativeCommandsAvailable', state.kind === 'ready');
         void vscode.commands.executeCommand('setContext', 'airk.serviceState', state.kind);
         void vscode.commands.executeCommand('setContext', 'airk.freshSetupAvailable', state.kind === 'not_installed' && !setupPending);
@@ -216,7 +345,7 @@ export class SplitExtension implements vscode.Disposable {
 
     async installService(selected?: BootstrapChoice): Promise<void> {
         const state = await this.airkctl.check();
-        const setupPending = this.context.globalState.get<boolean>(INSTALL_PENDING_KEY, false);
+        const setupPending = this.hasPendingSetup();
         if (state.kind !== 'not_installed' || setupPending) {
             this.notify('warning', setupPending ? 'Review the previous AIRK setup attempt before trying again.' : stateMessage(state),
                 setupPending ? setupRecovery : serviceActions);
@@ -587,7 +716,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         () => workbenchVscode.openFeedback(), (origin,text,label) => workbenchVscode.addScreenEvidence(origin,text,label));
     const workbenchVscode = registerWorkbenchVscode(context, extension.host, extension.airkctl, extension.output, management.focusIndex);
     context.subscriptions.push(workbenchVscode,management);
-    context.subscriptions.push(registerWorkbenchLauncher(workbenchVscode.open, extension.output, () => extension.airkctl.state));
+    context.subscriptions.push(registerSetupSidebar(extension.airkctl, stateMessage));
     const safe = (name: string, action: (...args: unknown[]) => unknown) => async (...args: unknown[]) => {
         try { return await action(...args); }
         catch (error) {

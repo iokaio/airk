@@ -44,6 +44,32 @@ test('unknown, installed, unsupported, untrusted, disabled and active setup refu
         assert.deepEqual(calls,['admission','result:refused']);
     }
 });
+test('automatic admission reports each unmet prerequisite without discovering a release', async () => {
+    const { host, calls } = fixture();
+    host.admission = async () => {
+        calls.push('admission');
+        return {
+            discovery: 'unknown',
+            supported: false,
+            trusted: false,
+            nativeAllowed: false,
+            setupActive: true,
+        };
+    };
+
+    const result = await new InstallerBootstrap(host).choose('automatic');
+
+    if (result.kind !== 'refused') assert.fail('The installer must refuse before discovering a release.');
+    assert.deepEqual(calls, ['admission', 'result:refused']);
+    assert.deepEqual(result.detail.split('\n'), [
+        'Trust this workspace before native installation.',
+        'Native execution is disabled in user settings.',
+        'Automatic installation is unavailable on this host. Use manual instructions.',
+        'Another AIRK setup operation is active.',
+        'AIRK absence is not confirmed. Check or recover the existing installation.',
+    ]);
+});
+
 test('rejected review and cancellation never execute',async () => {
     const {host,calls}=fixture();host.review=async () => false;
     assert.equal((await new InstallerBootstrap(host).choose('automatic')).kind,'cancelled');
@@ -62,6 +88,32 @@ test('nonzero installer and zero without verified health preserve failure eviden
         assert.equal(result.failure, exitCode === 0 ? 'health-unconfirmed' : 'installer-stopped');
     }
 });
+test('a failed setup attempt distinguishes a settled installer from unknown exit', async t => {
+    await t.test('nonzero confirmed installer exit', async () => {
+        const { host } = fixture();
+        host.execute = async () => ({ exitCode: 11, receipt: 'private/recovery' });
+        const result = await new InstallerBootstrap(host).choose('automatic');
+        assert.equal(result.kind, 'failed');
+        assert.equal(Reflect.get(result, 'installerExited'), true);
+    });
+
+    await t.test('installer exit unknown after a process observation limit', async () => {
+        const { host } = fixture();
+        host.execute = async () => { throw new Error('Installer process outcome is unknown.'); };
+        const result = await new InstallerBootstrap(host).choose('automatic');
+        assert.equal(result.kind, 'failed');
+        assert.equal(Reflect.get(result, 'installerExited'), false);
+    });
+
+    await t.test('verification throws after a confirmed zero exit', async () => {
+        const { host } = fixture();
+        host.confirmNativeSuccess = async () => { throw new Error('Verification reply was unavailable.'); };
+        const result = await new InstallerBootstrap(host).choose('automatic');
+        assert.equal(result.kind, 'failed');
+        assert.equal(Reflect.get(result, 'installerExited'), true);
+    });
+});
+
 test('single window refuses concurrent attempts',async () => {
     const {host}=fixture();let unblock!:()=>void;let entered!:()=>void;
     const reviewed=new Promise<void>(resolve=>{entered=resolve;});

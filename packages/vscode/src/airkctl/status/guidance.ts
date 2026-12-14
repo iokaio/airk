@@ -32,10 +32,18 @@ export function guidance(state: AirkctlState): Guidance {
         case 'checking': return { severity: 'none', message, status: '$(sync~spin) AIRK', actions: [] };
         // No notification: the installer is on screen; the window reconnects by itself.
         case 'updating': return { severity: 'none', message, status: '$(sync~spin) AIRK Service updating', actions: [] };
-        case 'gated': return {
-            severity: 'none', message, status: '$(shield) AIRK',
-            actions: state.reason === 'workspace_untrusted' ? ['airk.manageWorkspaceTrust'] : ['airk.enableNativeExecution'],
-        };
+        case 'gated':
+            return state.reason === 'workspace_untrusted' ? {
+                severity: 'info',
+                message: 'AIRK is paused until you trust this workspace.',
+                status: '$(shield) AIRK: trust needed',
+                actions: ['airk.manageWorkspaceTrust'],
+            } : {
+                severity: 'info',
+                message: 'Native execution is off. AIRK cannot run on this computer from this window.',
+                status: '$(shield) AIRK: native execution off',
+                actions: ['airk.enableNativeExecution'],
+            };
         case 'not_installed': return { severity: 'info', message, status: '$(cloud-download) AIRK Service not installed', actions: ['airk.downloadService', 'airk.installationInstructions', 'airk.checkAgain'] };
         case 'unverified': return { severity: 'error', message, status: '$(error) AIRK Service unverified', actions: ['airk.checkAgain', 'airk.management2.service', 'airk.showExtensionOutput'] };
         case 'incompatible': return { severity: 'warning', message, status: '$(warning) AIRK incompatible', actions: ['airk.checkAgain', 'airk.management2.service'] };

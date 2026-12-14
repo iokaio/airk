@@ -38,7 +38,7 @@ export interface BootstrapHost {
     confirmNativeSuccess(installer: VerifiedInstaller, signal: AbortSignal): Promise<boolean>;
     /** Fresh I4 verification plus native health; file placement alone is insufficient. */
     rediscoverAndHealth(signal: AbortSignal): Promise<boolean>;
-    result(outcome: BootstrapOutcome): void;
+    result(outcome: BootstrapOutcome): void | PromiseLike<void>;
     stage?(stage: string): void;
 }
 export type SetupFailure = 'installer-stopped' | 'completion-unconfirmed' | 'health-unconfirmed' | 'interrupted';
@@ -46,15 +46,16 @@ export type SetupFailure = 'installer-stopped' | 'completion-unconfirmed' | 'hea
 export type BootstrapOutcome =
     | { kind: 'manual' | 'deferred' | 'cancelled' | 'ready' }
     | { kind: 'refused'; detail: string }
-    | { kind: 'failed'; detail: string; receipt?: string; failure: SetupFailure };
+    | { kind: 'failed'; detail: string; receipt?: string; failure: SetupFailure; installerExited: boolean };
 
 function refusal(value: BootstrapAdmission): string | undefined {
-    if (!value.trusted) { return 'Trust this workspace before native installation.'; }
-    if (!value.nativeAllowed) { return 'Native execution is disabled in user settings.'; }
-    if (!value.supported) { return 'Automatic installation is unavailable on this host. Use manual instructions.'; }
-    if (value.setupActive) { return 'Another AIRK setup operation is active.'; }
-    if (value.discovery !== 'absent') { return 'AIRK absence is not confirmed. Check or recover the existing installation.'; }
-    return undefined;
+    const reasons: string[] = [];
+    if (!value.trusted) { reasons.push('Trust this workspace before native installation.'); }
+    if (!value.nativeAllowed) { reasons.push('Native execution is disabled in user settings.'); }
+    if (!value.supported) { reasons.push('Automatic installation is unavailable on this host. Use manual instructions.'); }
+    if (value.setupActive) { reasons.push('Another AIRK setup operation is active.'); }
+    if (value.discovery !== 'absent') { reasons.push('AIRK absence is not confirmed. Check or recover the existing installation.'); }
+    return reasons.length ? reasons.join('\n') : undefined;
 }
 
 export class InstallerBootstrap {
@@ -70,6 +71,7 @@ export class InstallerBootstrap {
         const signal = controller.signal;
         let outcome: BootstrapOutcome;
         let receipt: string | undefined;
+        let installerExited = false;
         try {
             const before = refusal(await this.host.admission());
             if (before) { outcome = { kind: 'refused', detail: before }; }
@@ -86,22 +88,25 @@ export class InstallerBootstrap {
                     else {
                         this.host.stage?.('Installing service');
                         const result = await this.host.execute(installer, signal);
+                        installerExited = true;
                         receipt = result.receipt;
                         if (result.exitCode !== 0) {
-                            outcome = { kind: 'failed', failure: 'installer-stopped', detail: `Installer exited ${result.exitCode}. Preserve its recovery evidence.`, receipt };
+                            outcome = { kind: 'failed', failure: 'installer-stopped', detail: `Installer exited ${result.exitCode}. Preserve its recovery evidence.`, receipt, installerExited };
                         } else if (!await this.host.confirmNativeSuccess(installer,signal)) {
-                            outcome={kind:'failed',failure:'completion-unconfirmed',detail:'Native successful completion receipt is not confirmed for this installer.',receipt};
+                            outcome={kind:'failed',failure:'completion-unconfirmed',detail:'Native successful completion receipt is not confirmed for this installer.',receipt,installerExited};
                         } else if ((this.host.stage?.('Checking service'), await this.host.rediscoverAndHealth(signal))) { outcome = { kind: 'ready' }; }
-                        else { outcome = { kind: 'failed', failure: 'health-unconfirmed', detail: 'Installer finished, but verified installation and service health are not confirmed.', receipt }; }
+                        else { outcome = { kind: 'failed', failure: 'health-unconfirmed', detail: 'Installer finished, but verified installation and service health are not confirmed.', receipt, installerExited }; }
                     }
                 }
             }
         } catch (error) {
             // Cancellation after process launch is not proof of rollback or absence.
-            outcome = { kind: 'failed', failure: 'interrupted', detail: signal.aborted ? 'Installation cancelled. Check AIRK status before trying again.' : String(error), receipt };
+            outcome = { kind: 'failed', failure: 'interrupted', detail: signal.aborted ? 'Installation cancelled. Check AIRK status before trying again.' : String(error), receipt, installerExited };
+        }
+        try {
+            await this.host.result(outcome);
+            return outcome;
         } finally { this.active = undefined; }
-        this.host.result(outcome);
-        return outcome;
     }
 }
 

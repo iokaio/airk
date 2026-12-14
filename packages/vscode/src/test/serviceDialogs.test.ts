@@ -27,7 +27,18 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     const workspaceState = new Map<string, unknown>();
     let repaired = false;
     let definitions = 0;
+    let setupHtml = '';
     const window = {
+        showInformationMessage: async () => undefined,
+        createWebviewPanel: () => ({
+            reveal() {},
+            dispose() {},
+            onDidDispose: () => ({ dispose() {} }),
+            webview: {
+                set html(value: string) { setupHtml = value; },
+                onDidReceiveMessage: () => ({ dispose() {} }),
+            },
+        }),
         showQuickPick: async (items: { label: string }[]) => {
             quickPickLabels.push(items.map(item => item.label));
             const choice = picks.shift();
@@ -50,7 +61,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
         },
     });
     const setupPanel: unknown[] = [];
-    const editor = { window, workspace: { workspaceFolders: workspace, isTrusted: true },
+    const editor = { window, ViewColumn: { Active: -1 }, workspace: { workspaceFolders: workspace, isTrusted: true },
         env: {}, commands: { executeCommand: async (command: string) => { commands.push(command); } } };
     const loader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
     const original = loader._load;
@@ -70,7 +81,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     const extension = Object.assign(Object.create(ctor.prototype), {
         airkctl: {
             state: { kind: 'ready', capabilities: ['agents-entry-remove/1'] },
-            check: async () => {},
+            check: async () => ({ kind: 'ready', version: '1.9.1', capabilities: [], disabled: [], signature: 'signed' }),
             installation: { pointer: { install_id: 'verified-fictional-installation' } },
             session: { json: async (argv: string[]) => {
                 nativeCalls.push(argv);
@@ -100,7 +111,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
         agentReport: (_severity: string, _title: string, summary: { status: string }) => notices.push(summary.status),
         ...(!legacyFailure ? { notify: (_severity: string, message: string) => notices.push(message) } : {}),
     }) as import('../serviceExtension').SplitExtension;
-    return { extension, nativeCalls, quickPickLabels, modals, states, notices, warnings, commands, setupDialogs, setupPanel, definitions: () => definitions };
+    return { extension, nativeCalls, quickPickLabels, modals, states, notices, warnings, commands, setupDialogs, setupPanel, setupHtml: () => setupHtml, definitions: () => definitions };
 }
 
 test('the old terminal command failure warns and opens local recovery without interrupting service refresh',
@@ -124,26 +135,269 @@ test('the old terminal command failure warns and opens local recovery without in
 test('a recorded setup failure offers direct plain review in Service and recovery', async () => {
     const f = fixture([], [], false, true);
     const setup = f.extension as unknown as {
-        setupResult(value: import('../airkctl/bootstrap/controller').BootstrapOutcome): void;
+        setupResult(value: import('../airkctl/bootstrap/controller').BootstrapOutcome): Promise<void>;
     };
-    Object.assign(f.extension, { output: { appendLine() {} } });
-    setup.setupResult({ kind: 'failed', failure: 'health-unconfirmed', detail: 'private native diagnostic', receipt: 'private path' });
+    let marker: unknown = { id: 'fictional-attempt', installerExited: false };
+    Object.assign(f.extension, { output: { appendLine() {} }, setupAttemptId: 'fictional-attempt',
+        context: { globalState: {
+            get: () => marker,
+            update: async (_key: string, value: unknown) => { marker = value; },
+        } },
+    });
+    await setup.setupResult({ kind: 'failed', failure: 'health-unconfirmed', detail: 'private native diagnostic', receipt: 'private path', installerExited: true });
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(f.setupDialogs, [[
         'AIRK: AIRK Service installation could not be confirmed. Review the last setup attempt.',
         'Review setup attempt', 'Installation instructions',
     ]]);
     assert.deepEqual(f.commands, ['airk.reviewSetupAttempt']);
-    f.extension.reviewSetupAttempt();
-    assert.deepEqual(f.setupPanel, [
-        { title: 'Last AIRK setup attempt', page: { surface: 'management', page: 'service' } },
-        { phase: 'success', title: 'Last AIRK setup attempt', pending: 'Opening setup outcome…', summary: {
-            status: 'Setup completed. AIRK could not confirm that the installed service is ready.',
-            facts: [{ label: 'Next step', value: 'Check the current installation in Service and recovery before trying setup again.' }],
-        } },
-    ]);
+    await f.extension.reviewSetupAttempt();
+    assert.match(f.setupHtml(), /Setup completed\. AIRK could not confirm that the installed service is ready\./);
+    assert.match(f.setupHtml(), /Check again/);
+    assert.match(f.setupHtml(), /Install manually/);
 });
 
+test('a failed setup attempt retains exact exit evidence across reload', async t => {
+    const key = 'airk.installation.pending';
+    for (const installerExited of [true, false]) {
+        await t.test(installerExited ? 'proven exit' : 'unknown exit', async () => {
+            const id = 'fictional-admitted-attempt';
+            const stored = new Map<string, unknown>([[key, { id, installerExited: false }]]);
+            const globalState = {
+                get: (name: string, fallback?: unknown) => stored.get(name) ?? fallback,
+                update: async (name: string, value: unknown) => {
+                    if (value === undefined) stored.delete(name);
+                    else stored.set(name, value);
+                },
+            };
+            const first = fixture([]);
+            Object.assign(first.extension, {
+                context: { globalState },
+                setupAttemptId: id,
+                output: { appendLine() {} },
+            });
+            const setup = first.extension as unknown as {
+                setupResult(value: import('../airkctl/bootstrap/controller').BootstrapOutcome): Promise<void>;
+            };
+            await setup.setupResult({ kind: 'failed', failure: 'health-unconfirmed',
+                detail: 'private native diagnostic', receipt: 'private path', installerExited });
+            await new Promise(resolve => setImmediate(resolve));
+
+            const marker = stored.get(key) as { id?: unknown; failure?: unknown; installerExited?: unknown } | undefined;
+            assert.equal(marker?.id, id);
+            assert.equal(marker?.failure, 'health-unconfirmed');
+            assert.equal(marker?.installerExited, installerExited);
+
+            const reloaded = fixture([]);
+            Object.assign(reloaded.extension, {
+                context: { globalState },
+                output: { appendLine() {} },
+            });
+            Object.assign(reloaded.extension.airkctl, {
+                check: async () => ({ kind: 'not_installed', predecessor: false }),
+            });
+            await reloaded.extension.reviewSetupAttempt();
+            assert.match(reloaded.setupHtml(), /Setup completed\. AIRK could not confirm that the installed service is ready\./);
+            assert.match(reloaded.setupHtml(), /Check again/);
+        });
+    }
+});
+test('a late installer result cannot replace another setup marker', async () => {
+    const f = fixture([]);
+    const marker = { id: 'different-attempt', installerExited: false };
+    Object.assign(f.extension, {
+        setupAttemptId: 'old-attempt',
+        context: { globalState: {
+            get: () => marker,
+            update: async () => assert.fail('A late result must leave the new attempt alone.'),
+        } },
+        output: { appendLine() {} },
+    });
+    await (f.extension as unknown as {
+        setupResult(value: import('../airkctl/bootstrap/controller').BootstrapOutcome): Promise<void>;
+    }).setupResult({ kind: 'failed', failure: 'health-unconfirmed', detail: 'fictional failure',
+        receipt: 'fictional receipt', installerExited: true });
+    assert.deepEqual(marker, { id: 'different-attempt', installerExited: false });
+});
+
+test('Clear this attempt explains why it is disabled and removes the waiting note once enabled', async t => {
+    for (const installerExited of [false, true]) {
+        await t.test(installerExited ? 'clearing available' : 'exit unconfirmed', async () => {
+            const f = fixture([]);
+            Object.assign(f.extension, { context: { globalState: {
+                get: () => ({ id: 'fictional-attempt', failure: 'health-unconfirmed', installerExited }),
+            } } });
+            let reads = 0;
+            Object.assign(f.extension.airkctl, { check: async () => {
+                reads++;
+                return { kind: 'not_installed', predecessor: false };
+            } });
+
+            await f.extension.reviewSetupAttempt();
+            const html = f.setupHtml();
+            assert.match(html, /Check again/);
+            assert.match(html, /Install manually/);
+            const clear = /<button( [^>]*)?> *Clear this attempt *<[/]button>/.exec(html);
+            assert.ok(clear, 'Show the clear action in both review states.');
+            const waiting = /confirm[s]?( that)? (the )?(AIRK )?(installer|setup) has exited/i;
+            if (installerExited) {
+                assert.equal(reads, 1);
+                assert.doesNotMatch(clear[1] ?? '', /(^| )disabled( |$)/);
+                assert.doesNotMatch(html, waiting);
+            } else {
+                assert.match(clear[1] ?? '', /(^| )disabled( |$)/);
+                assert.match(html, waiting);
+            }
+        });
+    }
+});
+
+test('Clear this attempt requires a confirmed installer exit and fresh discovery', async t => {
+    const key = 'airk.installation.pending';
+    const settled = { id: 'fictional-attempt', failure: 'health-unconfirmed', installerExited: true };
+    for (const item of [
+        { label: 'old marker', stored: true, observed: { kind: 'not_installed', predecessor: false }, clears: false },
+        { label: 'uncertain installer exit', stored: { ...settled, installerExited: false }, observed: { kind: 'not_installed', predecessor: false }, clears: false },
+        { label: 'fresh check could not read installation', stored: settled, observed: { kind: 'gated', reason: 'workspace_untrusted' }, clears: false },
+        { label: 'installation is unreadable', stored: settled, observed: { kind: 'unverified', code: 'installation_unreadable', detail: 'fictional' }, clears: false },
+        { label: 'confirmed exit and fresh check', stored: settled, observed: { kind: 'not_installed', predecessor: false }, clears: true },
+    ]) {
+        await t.test(item.label, async () => {
+            const f = fixture([]);
+            const stored = new Map<string, unknown>([[key, item.stored]]);
+            let discoveryReads = 0;
+            let starts = 0;
+            Object.assign(f.extension.airkctl, {
+                check: async () => { discoveryReads++; return item.observed; },
+                start: async () => { starts++; assert.fail('Clearing cannot start the service.'); },
+            });
+            Object.assign(f.extension, {
+                context: { globalState: {
+                    get: (name: string, fallback?: unknown) => stored.get(name) ?? fallback,
+                    update: async (name: string, value: unknown) => {
+                        if (value === undefined) stored.delete(name);
+                        else stored.set(name, value);
+                    },
+                } },
+                bootstrap: { choose: async () => { starts++; assert.fail('Clearing cannot install AIRK.'); } },
+                output: { appendLine() {} },
+            });
+
+            const clear = Reflect.get(f.extension, 'clearSetupAttempt');
+            assert.equal(typeof clear, 'function', 'An explicit guarded clear action must be available.');
+            await clear.call(f.extension);
+
+            assert.equal(starts, 0);
+            if (item.clears) {
+                assert.equal(discoveryReads, 1, 'The clear action must request a fresh observation.');
+                assert.equal(stored.has(key), false);
+            } else {
+                assert.equal(stored.get(key), item.stored, 'Keep an old or uncertain mark intact.');
+            }
+        });
+    }
+});
+
+test('setup review stays actionable while a fresh installation read is pending', async () => {
+    const f = fixture([]);
+    Object.assign(f.extension, { context: { globalState: {
+        get: () => ({ id: 'fictional-attempt', failure: 'health-unconfirmed', installerExited: true }),
+    } } });
+    let entered!: () => void;
+    let release!: () => void;
+    const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
+    const releasePromise = new Promise<void>(resolve => { release = resolve; });
+    Object.assign(f.extension.airkctl, { check: async () => {
+        entered();
+        await releasePromise;
+        return { kind: 'not_installed', predecessor: false };
+    } });
+
+    const review = f.extension.reviewSetupAttempt();
+    await enteredPromise;
+    const pending = f.setupHtml();
+    assert.match(pending, /Checking the current AIRK installation/);
+    assert.match(pending, /Install manually/);
+    assert.match(/<button( [^>]*)?> *Clear this attempt *<[/]button>/.exec(pending)?.[1] ?? '', /(^| )disabled( |$)/);
+
+    release();
+    await review;
+    const settled = f.setupHtml();
+    assert.doesNotMatch(settled, /Checking the current AIRK installation/);
+    assert.doesNotMatch(/<button( [^>]*)?> *Clear this attempt *<[/]button>/.exec(settled)?.[1] ?? '', /(^| )disabled( |$)/);
+});
+test('a stale setup review cannot clear a newer attempt', async () => {
+    const f = fixture([]);
+    const latest = { id: 'fictional-new-attempt', failure: 'health-unconfirmed' as const, installerExited: true };
+    Object.assign(f.extension, { context: { globalState: {
+        get: () => latest,
+        update: async () => assert.fail('Keep the newer review marker.'),
+    } } });
+    Object.assign(f.extension.airkctl, { check: async () => assert.fail('Do not recheck a different attempt.') });
+    assert.equal(await f.extension.clearSetupAttempt({ ...latest, id: 'fictional-old-attempt' }), false);
+});
+
+test('setup review remains usable while the installation check is pending', async () => {
+    const f = fixture([]);
+    const marker = { id: 'fictional-attempt', failure: 'health-unconfirmed', installerExited: true };
+    Object.assign(f.extension, { context: { globalState: { get: () => marker } } });
+    const state = { kind: 'not_installed' as const, predecessor: false };
+    let settle!: (value: typeof state) => void;
+    Object.assign(f.extension.airkctl, {
+        check: () => new Promise<typeof state>(resolve => { settle = resolve; }),
+    });
+    const opening = f.extension.reviewSetupAttempt();
+    assert.match(f.setupHtml(), /Checking the current AIRK installation/);
+    assert.match(f.setupHtml(), /<button [^>]*disabled>Clear this attempt/);
+    assert.match(f.setupHtml(), /<button id="install-manually">Install manually/);
+    settle(state);
+    await opening;
+    assert.doesNotMatch(f.setupHtml(), /Checking the current AIRK installation/);
+    assert.match(f.setupHtml(), /<button id="clear-attempt">Clear this attempt/);
+});
+
+test('an older setup mark stays visible with the reason it cannot be cleared', async () => {
+    const f = fixture([]);
+    Object.assign(f.extension, { context: { globalState: { get: () => true } } });
+    await f.extension.reviewSetupAttempt();
+    assert.match(f.setupHtml(), /could not be|unavailable/);
+    assert.match(f.setupHtml(), /<button [^>]*disabled>Clear this attempt/);
+    assert.match(f.setupHtml(), /AIRK confirms the installer has exited/);
+    assert.match(f.setupHtml(), /Install manually/);
+});
+
+test('status bar command and tooltip match every base service state', () => {
+    const f = fixture([]);
+    const status = { text: '', tooltip: '', command: 'airk.workbench2.open' as string | undefined };
+    Object.assign(f.extension, {
+        status,
+        context: { globalState: { get: () => undefined } },
+        notify: () => {},
+        sweep: async () => {},
+        retireStdioEntries: async () => {},
+    });
+    const change = Reflect.get(f.extension, 'stateChanged') as (state: import('../airkctl/states').AirkctlState) => void;
+    const cases: readonly [import('../airkctl/states').AirkctlState, string | undefined, string][] = [
+        [{ kind: 'not_installed', predecessor: false }, 'airk.downloadService', 'Click to install AIRK Service.'],
+        [{ kind: 'stopped', version: '1.9.0', explicitlyStopped: false }, 'airk.serviceStart', 'Click to start AIRK Service.'],
+        [{ kind: 'gated', reason: 'workspace_untrusted' }, 'airk.manageWorkspaceTrust', 'Click to manage workspace trust.'],
+        [{ kind: 'gated', reason: 'native_execution_disabled' }, 'airk.enableNativeExecution', 'Click to enable native execution.'],
+        [{ kind: 'unverified', code: 'install_record_digest', detail: 'fictional' }, 'airk.management2.service', 'Click to open Service and recovery.'],
+        [{ kind: 'incompatible', reason: 'pair_mismatch', extensionVersion: '1.9.0', extensionContracts: [1],
+            airkctlVersion: '1.9.0', airkctlContracts: [1] }, 'airk.management2.service', 'Click to open Service and recovery.'],
+        [{ kind: 'refused', version: '1.9.0', error: { code: 'service_busy', message: 'fictional', retryable: true } },
+            'airk.management2.service', 'Click to open Service and recovery.'],
+        [{ kind: 'checking' }, undefined, 'Wait for the check to finish.'],
+        [{ kind: 'updating', program: 'C:/fictional/AIRK' }, undefined, 'Wait for installation to finish.'],
+        [{ kind: 'ready', version: '1.9.0', capabilities: [], disabled: [], signature: 'signed' },
+            'airk.workbench2.open', 'Click to open AIRK Workbench.'],
+    ];
+    for (const [state, command, ending] of cases) {
+        change.call(f.extension, state);
+        assert.equal(status.command, command, state.kind);
+        assert.ok(String(status.tooltip).endsWith(ending), `${state.kind}: ${String(status.tooltip)}`);
+    }
+});
 test('Connect shows named workspaces and clients and writes only the selected pair', async () => {
     const f = fixture(['Coastal Atlas', 'Codex']);
     await f.extension.connectAgent();
