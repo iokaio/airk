@@ -15244,3 +15244,10 @@ Screens still need the owner's approval before visible changes are built.
 - The refusal on screen 20 and the Linux browser helper failures on screen 16 say what to do next.
 - A finished vector build row uses a sentence, not raw JSON.
 - The context and removed-item limits follow decision 123.
+
+**WP-08 agent settings edits, review of `755056250` (coordinator, 13 December 2026).** The coordinator read the full change for decisions 120 and 122 and sent three corrections to lane B:
+- The edit refused when any `GIT_` variable was inherited. Claude Code sets `GIT_EDITOR` and VS Code's terminal normally sets `GIT_ASKPASS`, so Connect would fail there. Harmless names go on an exact allowlist; every other `GIT_` name still refuses and is named.
+- The notice says the user can delete the recovery copy, but its folder still counts toward the limit of 16 copies. The notice must name the folder, and the limit message must say where the copies are and what to delete.
+- A code comment ended up on the wrong function.
+
+On the Mac, 31 of 31 selected tests passed at that commit (macOS 26.5.1, Apple silicon). An earlier run failed 27 of 31 because the coordinator's temporary folder had an inherited access list that the fixtures refuse; no code changed between the runs. The corrections need one more Mac run.
