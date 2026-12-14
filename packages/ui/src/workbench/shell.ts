@@ -38,6 +38,11 @@ const iconPaths: Record<Destination, string> = {
   'Workbench Help': 'M10 1a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M7 7q0-4 4-3 5 2 0 6l-1 2m0 2v1',
 };
 
+/** A long path may go to the next line after a separator, so that a name in it stays whole. */
+export function breakablePath<N>(h: View<N>, path: string): Child<N>[] {
+  return path.split(/(?<=[\\/])/).flatMap((part, at) => at ? [h('wbr', null), part] : [part]);
+}
+
 export function workbenchComponents<N>(h: View<N>) {
   const label = (text: string) => h('span', { class: 'wk-eyebrow' }, text);
   const badge = (text: string, tone = '') => h('span', { class: 'wk-badge ' + tone }, text);
@@ -46,7 +51,7 @@ export function workbenchComponents<N>(h: View<N>) {
     h('path', { d: iconPaths[id], class: id === 'Local records' ? 'wk-nav-wide-icon' : undefined }),
     id === 'Local records' ? h('path', { class: 'wk-nav-compact-icon', d: 'M3 3h14v4H3z M4 7v10h12V7 M8 11h4' }) : null);
   function treeNode(node: TreeEntry): N {
-    const name = h('span', { title: node.title ?? node.label }, node.shortLabel ?? node.label);
+    const name = h('span', { title: node.title ?? node.label }, ...breakablePath(h, node.shortLabel ?? node.label));
     const state = node.state ? badge(node.state==='intended folder'?'intended':node.state, node.state==='writable'||node.state==='intended folder'?'wk-write':'') : null;
     const path = node.state === 'writable' || node.state === 'intended folder' ? 'M3 12l1-4 7-7 3 3-7 7z'
       : node.state === 'read-only' ? 'M3 7h10v7H3zM5 7V4a3 3 0 016 0v3' : 'M3 2h6l4 4v8H3zM9 2v4h4';

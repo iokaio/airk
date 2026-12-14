@@ -576,7 +576,7 @@ export function BrowserSearch(props: {
     const collected = props.chatItems.find(row => row.key === retainedKey(citation) && !row.evidence.removed);
     const pinned = !!collected?.evidence.pinned;
     const ranked = firstOrder?.scores.get(citation.key);
-    const score = ranked ? { label: ranked.score.toFixed(2), title: searchScoreLabel(ranked, 2) } : undefined;
+    const score = ranked ? { label: 'Score ' + ranked.score.toFixed(2), title: searchScoreLabel(ranked, 2) } : undefined;
     const locator = citation.indexName + ' · ' + citation.relative + ' · ' + formatLocatorLabel(citation.label)
       + (citation.sourceState === 'moved'
         ? ' · Original moved'

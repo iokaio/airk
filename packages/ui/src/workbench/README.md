@@ -1,14 +1,20 @@
-# Browser Workbench
+# Workbench
 
-Open a project from the Admin picker. Its Workbench URL identifies the project and screen. Search reads the project's admitted indexes. To check for missing indexes, choose a workspace folder before searching. **Index this folder** opens Index Library with that folder filled in. Return to the project and run the retained query after indexing completes.
+This folder holds what the browser, the VS Code editor and the terminal share for the Workbench. The browser pages are built from `searchPage.ts`, `conversation.ts` and `projectTree.ts` with `searchPage.css`. The VS Code editor still uses `shell.ts`, `roleSurface.ts` and `shell.css` until its own Search page is rebuilt.
 
-**Run activity** lists recorded sessions in a selected folder. The date comes from the first event still available in that session. Select a session to read events, recording gaps and test results. Use **Show more activity** to continue and **Details** to inspect the complete public receipt.
+## The browser Workbench
 
-**Open citation** reads the indexed revision in the browser viewer. Context and Brief keep selected citations in the page. Add or pin an opened excerpt to bring it into Agent chat. The composer lets you inspect and edit the excerpt, remove it, restore it, or turn off the attachment. The base instruction and selected activity skill are visible and can be omitted independently. Preview shows what the registered helper prepared. Send submits the reviewed turn. If the agent requests permission, review the action and target, then choose one of the options the helper offers. Closing or reloading the tab disconnects the live view. Use Stop to stop the original turn.
+A project has five Workbench pages: Search, Evidence, Context, Activity and Records. Management and Help follow in the same menu. Each has its own address. Moving between them keeps the question, the results, the message and the selected evidence. The **Project** menu changes the project. If a message, evidence or a running agent waits, the page names it first and asks.
+
+**Search** starts with Passages. Type and Scope change what is searched. A result's title opens the indexed passage under it. **+ Add to context** selects it for the next message, and **Pin to brief** is in the opened passage. The line above the results says how many indexes answered; Details gives the reason for each one that did not.
+
+**Browse files** under the menu lists the indexed files. A file opens above the results, where a person chooses the lines to add. **Find unindexed folders…** lists the subfolders that no index covers. **Index this folder** opens Add a folder with that folder filled in, and **Return to project** comes back to the same question and message.
+
+The **Agent conversation** stands beside every Workbench page and can be collapsed. It names the agent, the working folder and the permission level. When something is missing, the line under the buttons says what it is and how to go on. `composerReadiness` in `composeDraft.ts` decides that line. **Preview outgoing turn** shows the exact message, its evidence and what was left out in the place of the results. Only a reviewed message can be sent. **Tool activity** lists the events of a turn once.
 
 **Records** lists saved records across the project's admitted indexes. Filter by class, retention or a title on the current page. A notice gives the reason for each withheld record. Select a record to bookmark it, or expand it to request its saved text. Record transfer reviews one portable download at a time, with the source folder and omitted citations shown before download.
 
-**Saved searches and plans** uses one selected index. Save a search with its
+**Saved searches and workflow guides**, on Records, uses one selected index. Save a search with its
 filters or save the portable inputs from a reviewed guide. Export one saved
 recipe to a v2 bundle, then choose that file in another project's recipe view
 and review the incoming manifest before importing. Run an imported query or

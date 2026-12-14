@@ -314,6 +314,7 @@ test('passages appear while outlines are pending, scored order toggles, busy ind
       const excerpts = () => browser.evaluate(`${ROWS}.map(row => row.querySelector('.wk-result-excerpt')?.textContent)`);
       assert.deepEqual(await excerpts(), ['Second', 'First', 'Third'].map(label => fixtureQuery + ' ' + label));
       assert.match(await browser.evaluate(`document.querySelector('main .wk-score')?.title ?? ''`), /0[.]90.*position before scoring 2.*30 tokens/);
+      assert.equal(await browser.evaluate(`document.querySelector('main .wk-score')?.innerText`), 'Score 0.90');
       await user.see(SAYS('Locally scored'));
 
       await user.press(BUTTON('Show ordinary order'));

@@ -24,6 +24,7 @@ const SIDE = name => `(${MENU}.find(node => node.matches('button, summary, a') &
 const SIDE_SAYS = text => `document.querySelector('aside[aria-label="Workbench menu"]').innerText.replace(/\\s+/g, ' ').includes(${JSON.stringify(text)})`;
 const MAIN_SAYS = text => `document.querySelector('main').innerText.replace(/\\s+/g, ' ').includes(${JSON.stringify(text)})`;
 const MAIN_LINK = name => `([...document.querySelectorAll('main a')].find(node => node.checkVisibility() && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
+const APPEARANCE = `document.querySelector('.airk-appearance-toggle[role=switch]')`;
 const MAIN_FIELD = name => `([...document.querySelectorAll('main input')].find(node => node.checkVisibility() && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
 const ROWS = `([...document.querySelectorAll('main ul[aria-label="Search results"] > li')].filter(node => node.checkVisibility()))`;
 const IN_DIALOG = (tag, name) => `(${SHOWN}.find(node => node.closest('[role=dialog]') && node.matches(${JSON.stringify(tag)}) && ${NAME_OF}(node).replace(/^\\W+/, '') === ${JSON.stringify(name)}))`;
@@ -116,11 +117,17 @@ test('a message and evidence that wait are named before the project changes, and
     await addPassages(user);
 
     await chooseProject(page, 'Payments desk');
-    await user.see(MAIN_SAYS('Your message and 1 item belong to Developer fixtures.'));
+    await user.see(MAIN_SAYS('Your message and 1 item belong to Developer fixtures. Open Payments desk in a new tab, or switch and discard them.'));
     assert.equal(await browser.evaluate('location.pathname'), searchPage);
     assert.equal(await browser.evaluate(CHOSEN), 'Developer fixtures', 'the menu names the project on view');
-    assert.deepEqual(await browser.evaluate(`(() => { const link = ${MAIN_LINK('Open in a new tab')}; return [link.pathname, link.target, link.rel]; })()`),
+    assert.deepEqual(await browser.evaluate(`(() => { const link = ${MAIN_LINK('Open Payments desk in a new tab')}; return [link.pathname, link.target, link.rel]; })()`),
       [otherSearch, '_blank', 'noopener']);
+    // In both appearances the link has the colour of the other Workbench links.
+    for (const [appearance, colour] of [['dark', 'rgb(193, 182, 255)'], ['light', 'rgb(81, 67, 177)']]) {
+      if (appearance === 'light') await user.press(APPEARANCE);
+      await user.see(`${APPEARANCE}.getAttribute('aria-checked') === '${appearance === 'dark'}'`);
+      assert.equal(await browser.evaluate(`getComputedStyle(${MAIN_LINK('Open Payments desk in a new tab')}).color`), colour, appearance);
+    }
 
     await user.press(MAIN_BUTTON('Stay here'));
     await user.see(`!${MAIN_SAYS('belong to Developer fixtures')}`);
@@ -151,7 +158,7 @@ test('an agent at work is named before the project changes', options, async () =
       await user.press(PANE_BUTTON('Send'));
       await user.see(PANE_BUTTON('Stop'));
       await chooseProject(page, 'Payments desk');
-      await user.see(MAIN_SAYS('Codex is still working in Developer fixtures. Its answer will not show in the other project.'));
+      await user.see(MAIN_SAYS('Codex is still working in Developer fixtures. Its answer will not show in Payments desk.'));
       await user.press(MAIN_BUTTON('Stay here'));
       assert.ok(await browser.evaluate(PANE_BUTTON('Stop') + ' !== undefined'));
       assert.equal(turns.of('workbench.turn.stop').length, 0);
@@ -197,6 +204,9 @@ test('Browse files lists the files of an index, opens one in view, and adds the 
       await user.see(CARD_SAYS('pub const RETRY_LIMIT: u32 = 3;'));
       assert.ok(await browser.evaluate(CARD_SAYS('Exporter · src/retry.rs · 8 lines')));
       assert.equal(await browser.evaluate(`document.activeElement === ${CARD}.querySelector('h2') && document.activeElement.textContent`), 'src/retry.rs');
+      // A path may go to the next line after a separator, not inside a name.
+      assert.deepEqual(await browser.evaluate(`[...${SIDE('src/retry.rs')}.querySelector('span').childNodes].map(node => node.nodeName === 'WBR' ? '|' : node.textContent)`),
+        ['src/', '|', 'retry.rs']);
       assert.deepEqual(file.asked, [[1, 8], [1, 8]]);
       // Opening a file adds nothing, and the results are still there.
       assert.equal(await browser.evaluate(COUNT(1)), false);
@@ -454,6 +464,32 @@ test('an opened file says whether the original changed, and Details names its ve
     await user.see(CARD_SAYS(index.root));
     assert.ok(await browser.evaluate(CARD_SAYS('File facts as JSON')));
   }, file.answer);
+});
+
+test('a file that AIRK has not compared reads like any indexed text, and Details gives the reason', options, async () => {
+  const index = indexes[0], hash = '4d'.repeat(32), receipt = state => ({
+    schema: 'airk.saved-source-verification/1', method: 'sha256-full-saved-source/1', references: [],
+    origins: [{ id: 'one', publication: index.publication.token }],
+    sources: [{ origin_id: 'one', expected_hash: hash, original_root: index.root, source_relative_path: path, state }],
+  });
+  for (const [info, meta, reason] of [
+    [{}, 'Read from the indexed version.', 'AIRK has not compared the original file with this version.'],
+    [{ source_verification: receipt('unreadable') }, 'Read from the indexed version.', 'AIRK could not read the original file to compare it.'],
+    [{ source_verification: receipt('budget_exhausted') }, 'Read from the indexed version.', 'AIRK stopped at its limit before it compared the original file.'],
+    [{ source_verification: receipt('missing') }, 'Original file is missing', undefined],
+  ]) await withWorkbench(searchPage, async ({ browser, user }) => {
+    await user.press(SIDE('Browse files'));
+    await user.press(SIDE('Exporter'));
+    await user.press(SIDE(path));
+    await user.see(CARD_SAYS('Exporter · src/retry.rs · 8 lines · ' + meta));
+    // The file's name has the focus, and it draws no ring: it cannot be operated.
+    assert.deepEqual(await browser.evaluate(`[document.activeElement.tagName, document.activeElement.textContent, getComputedStyle(document.activeElement).outlineStyle]`),
+      ['H2', 'src/retry.rs', 'none']);
+    await user.press(`${CARD}.querySelector('details > summary')`);
+    await user.see(CARD_SAYS('File facts as JSON'));
+    assert.equal(await browser.evaluate(`/AIRK (has not|could not|stopped)/.test(${CARD}.innerText)`), reason !== undefined);
+    if (reason) assert.ok(await browser.evaluate(CARD_SAYS(reason)));
+  }, indexedFile({ info }).answer);
 });
 
 test('a document that is read by page says so, and its passages are a search away', options, async () => {

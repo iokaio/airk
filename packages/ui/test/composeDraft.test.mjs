@@ -133,10 +133,10 @@ test('the Agent menu says what each agent needs, from the status that the servic
 test('the line before a project change names what waits, and nothing waits in an empty draft', () => {
   for (const [message, items, expected] of [
     [false, 0, undefined],
-    [true, 0, 'Your message belongs to Payments.'],
-    [false, 1, '1 item belongs to Payments.'],
-    [false, 2, '2 items belong to Payments.'],
-    [true, 1, 'Your message and 1 item belong to Payments.'],
-    [true, 12, 'Your message and 12 items belong to Payments.'],
-  ]) assert.equal(actual.waitingDraftLine({ message, items, project: 'Payments' }), expected);
+    [true, 0, 'Your message belongs to Payments. Open Billing in a new tab, or switch and discard it.'],
+    [false, 1, '1 item belongs to Payments. Open Billing in a new tab, or switch and discard it.'],
+    [false, 2, '2 items belong to Payments. Open Billing in a new tab, or switch and discard them.'],
+    [true, 1, 'Your message and 1 item belong to Payments. Open Billing in a new tab, or switch and discard them.'],
+    [true, 12, 'Your message and 12 items belong to Payments. Open Billing in a new tab, or switch and discard them.'],
+  ]) assert.equal(actual.waitingDraftLine({ message, items, project: 'Payments', next: 'Billing' }), expected);
 });

@@ -55,7 +55,7 @@ type OpenedFileState = {
   /** One line alone is longer than a read may be. */
   cutLines: readonly number[];
   /** What the service says about the original file, the indexed version and the packet it said it in. */
-  facts?: { state: string; version: string; folder?: string; text: boolean; observation: unknown };
+  facts?: { state: string; version: string; folder?: string; text: boolean; unchecked?: string; observation: unknown };
   error?: 'info' | 'lines' | 'more' | 'document';
   problem?: string;
   from: string;
@@ -75,6 +75,15 @@ type UnindexedState = {
 };
 
 const FILE_CHUNK_LINES = 200;
+
+/** Why AIRK does not know whether an original file still matches its indexed copy. */
+function notCompared(verification: unknown): string {
+  const states = array(fields(verification).sources).map(source => string(fields(source).state));
+  return states.includes('unreadable') ? 'AIRK could not read the original file to compare it.'
+    : states.includes('changed_during_check') ? 'The original file changed while AIRK compared it.'
+    : states.includes('budget_exhausted') ? 'AIRK stopped at its limit before it compared the original file.'
+    : 'AIRK has not compared the original file with this version.';
+}
 
 export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace; route: BrowserRoute; items: ContextItem[];
   onContext(item: ContextItem): boolean; updateItem(item: ContextItem): void;
@@ -317,9 +326,10 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       const facts = {
         state: state === 'matches_index' ? 'Original matches the indexed copy'
           : state === 'changed_since_index' ? 'Original changed since indexing'
-          : state === 'missing' ? 'Original file is missing' : 'Original file could not be verified',
+          : state === 'missing' ? 'Original file is missing' : 'Read from the indexed version.',
         version: indexedVersion(verified.publication),
         folder: member?.roots.find(root => root.id === file.origin.source_root_id)?.path,
+        unchecked: state === 'unchecked' ? notCompared(verified.payload.source_verification) : undefined,
         text: verified.payload.extraction_method === 'utf8', observation,
       };
       setFileView(prev => prev && fileTicket.current === ticket ? { ...prev, facts } : prev);
@@ -574,7 +584,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     const hasContent = !fileView.loading && (!fileView.error || fileView.error === 'more');
     return <section class="wk-card wk-indexed-file" aria-label="Indexed file">
       <div class="wk-file-head">
-        <h2 tabIndex={-1} ref={fileHeadingRef}>{fileView.file.path}</h2>
+        <h2 tabIndex={-1} ref={fileHeadingRef}>{workbench.PathText(fileView.file.path)}</h2>
         <div class="row-actions">
           <button type="button" data-help-action="search-inside-file" onClick={() => toSearch({ label: fileView.file.path, index: fileView.file.origin.index_id, root: fileView.file.origin.source_root_id, file: fileView.file })}>Search inside this file</button>
           <button type="button" class="wk-link" onClick={closeFile}>Close</button>
@@ -633,6 +643,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       {!fileView.loading && fileView.facts && <details>
         <summary>Details</summary>
         <p>{fileView.facts.folder && <><code>{fileView.facts.folder}</code> · </>}{fileView.facts.version}</p>
+        {fileView.facts.unchecked && <p>{fileView.facts.unchecked}</p>}
         {workbenchPresentation.TechnicalDetails({ value: fileView.facts.observation, filename: 'airk-indexed-file.json', label: 'File facts as JSON' })}
       </details>}
     </section>;

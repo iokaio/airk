@@ -216,14 +216,14 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const switchHref = switchTarget ? workbenchPath(switchTarget.id, 'search') : '';
   const waitingText = switchTarget && project ? (
     waiting.runningAgent
-      ? `${waiting.runningAgent} is still working in ${project.name}. Its answer will not show in the other project.`
-      : waitingDraftLine({ message: waiting.message, items: waiting.items, project: project.name })
+      ? `${waiting.runningAgent} is still working in ${project.name}. Its answer will not show in ${switchTarget.name}.`
+      : waitingDraftLine({ message: waiting.message, items: waiting.items, project: project.name, next: switchTarget.name })
   ) : undefined;
   const scopeNotice = project && (problem || project.state === 'partial' || changed || project.truncated || removedNotice || (switchTarget && waitingText)) ? <>
           {switchTarget && waitingText && workbench.Notice(
             waitingText,
             <span class="row-actions">
-              <a href={switchHref} target="_blank" rel="noopener" onClick={() => setSwitchTarget(undefined)}>Open in a new tab</a>
+              <a href={switchHref} target="_blank" rel="noopener" onClick={() => setSwitchTarget(undefined)}>Open {switchTarget.name} in a new tab</a>
               <button type="button" onClick={() => window.location.assign(switchHref)}>
                 {waiting.runningAgent ? 'Switch anyway' : 'Switch and discard'}
               </button>

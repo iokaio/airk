@@ -12,6 +12,8 @@
 .wk-rail .browse > button { border: 0; padding: 2px 4px; background: none; color: #d6d2ff; }
 .wk-header.plain { display: flex; justify-content: space-between; min-height: 38px; }
 .wk-header.plain h1 { padding: 0; }
+/* A heading takes the focus so that a screen reader starts there. It cannot be operated, so it draws no ring. */
+.wk-shell :is(h1, h2, h3)[tabindex='-1']:focus { outline: none; }
 .wk-shell h2 { margin: 0; font-size: var(--airk-panel-heading-size); }
 .wk-shell .query { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px var(--airk-gap); }
 .wk-shell :is(.query, .wk-agent, .wk-header) :is(input:not([type=checkbox]), select) { min-height: var(--airk-control-height); padding: 3px 7px; border: 1px solid var(--wk-edge); border-radius: 3px;
@@ -22,6 +24,10 @@
 .results-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding-bottom: 6px; }
 .results-head p { margin: 0; }
 .wk-shell .coverage { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 6px; padding: 5px 10px; border-left: 3px solid var(--wk-warn); background: color-mix(in srgb, var(--wk-warn) 14%, transparent); }
+/* A link has the Workbench colour in both appearances. In a notice it looks like the action that it is. */
+:where(.wk-page :is(.wk-main, .wk-agent)) a { color: var(--wk-purple); }
+.wk-shell :is(.coverage, .alert, .caution) a { color: var(--wk-purple); font-weight: 600; text-decoration: none; }
+.wk-shell :is(.coverage, .alert, .caution) a:hover { text-decoration: underline; }
 .wk-shell .alert { margin: 0 0 6px; padding: 7px 10px; border-left: 3px solid var(--wk-error); background: color-mix(in srgb, var(--wk-error) 12%, transparent); }
 .wk-shell .alert p { margin: 0 0 4px; }
 .wk-shell .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--airk-gap); }
@@ -30,6 +36,7 @@
 .wk-shell .wk-card.wk-task .wk-result { padding: 5px 4px; }
 .wk-shell .wk-result .wk-result-title { color: var(--wk-purple); min-height: 22px; }
 .wk-shell .wk-card.wk-task .wk-result.open { background: var(--wk-native-card, color-mix(in srgb, var(--wk-lilac) 35%, transparent)); box-shadow: inset 2px 0 var(--wk-purple); }
+.wk-shell .wk-result > .wk-score { justify-self: end; }
 .wk-shell .wk-result > .passage { grid-column: 2 / -1; margin-top: 5px; }
 .wk-shell .passage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .wk-shell .passage h3 { margin: 0; font-size: var(--airk-body-size); }

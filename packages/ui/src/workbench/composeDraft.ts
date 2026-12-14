@@ -117,13 +117,14 @@ export function evidenceBytesLine(selected: number, attached: boolean, prepared?
   if (!attached) return '0 bytes will be sent' + (selected ? ' · ' + bytes(selected) + ' kept in the draft' : '');
   return prepared === undefined ? bytes(selected) + ' of selected text' : bytes(prepared) + ' will be sent';
 }
-/** Names what is waiting in a project before the person switches to another one. */
-export function waitingDraftLine(waiting: { message: boolean; items: number; project: string }): string | undefined {
-  const { message, items, project } = waiting;
+/** Names what is waiting in a project, and the choice, before the person switches to another one. */
+export function waitingDraftLine(waiting: { message: boolean; items: number; project: string; next: string }): string | undefined {
+  const { message, items, project, next } = waiting;
   if (!message && items <= 0) return undefined;
-  if (message && items <= 0) return `Your message belongs to ${project}.`;
-  if (!message) return `${items} ${items === 1 ? 'item belongs' : 'items belong'} to ${project}.`;
-  return `Your message and ${items} ${items === 1 ? 'item' : 'items'} belong to ${project}.`;
+  const choice = (it: string) => ` Open ${next} in a new tab, or switch and discard ${it}.`;
+  if (items <= 0) return `Your message belongs to ${project}.` + choice('it');
+  if (!message) return `${items} ${items === 1 ? 'item belongs' : 'items belong'} to ${project}.` + choice(items === 1 ? 'it' : 'them');
+  return `Your message and ${items} ${items === 1 ? 'item' : 'items'} belong to ${project}.` + choice('them');
 }
 
 /** The sign-in command that the service names in an agent's status, if it names one. */

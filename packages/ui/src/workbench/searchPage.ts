@@ -3,6 +3,7 @@
 // Presentation only: each host supplies the content and decides what each entry opens.
 import { appearanceTitleBar } from '../appearance';
 import { WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../destinations';
+import { breakablePath } from './shell';
 import { SEARCH_KINDS, type SearchKind } from './search';
 
 type Child<N> = N | string | null;
@@ -186,7 +187,7 @@ export function searchPageComponents<N>(h: View<N>) {
       h('span', { class: 'wk-file-kind' }, row.tag),
       h('button', { type: 'button', class: 'wk-result-title', 'data-help-action': 'open-citation', 'aria-expanded': String(open), 'aria-busy': row.opening ? 'true' : undefined,
         disabled: row.opening, ref: row.titleRef, onClick: row.open }, row.title),
-      h('code', { class: 'wb-locator' }, row.locator),
+      h('code', { class: 'wb-locator' }, ...breakablePath(h, row.locator)),
       row.score ? h('span', { class: 'wk-score', title: row.score.title }, row.score.label) : null,
       h('button', { type: 'button', class: 'wk-result-add', 'data-help-action': 'add-to-context', 'aria-pressed': row.added ? 'true' : undefined,
         'aria-busy': row.adding ? 'true' : undefined, disabled: row.adding, onClick: row.toggle },
@@ -206,6 +207,8 @@ export function searchPageComponents<N>(h: View<N>) {
       options.rows.length ? h('ul', { class: 'wb-citations', 'aria-label': 'Search results' }, ...options.rows.map(Result)) : options.empty ?? null,
       options.more ? h('div', { class: 'more' }, options.more) : null);
   }
+
+  const PathText = (path: string): N => h('span', null, ...breakablePath(h, path));
 
   const Notice = (text: Child<N>, action?: N | null): N => h('div', { class: 'coverage' }, h('span', null, text), action ?? null);
 
@@ -254,5 +257,5 @@ export function searchPageComponents<N>(h: View<N>) {
         h('button', { type: 'button', 'data-help-action': 'back-to-search', onClick: options.back }, 'Back to search')));
   }
 
-  return { Page, SearchForm, Results, Notice, Review };
+  return { Page, SearchForm, Results, PathText, Notice, Review };
 }
