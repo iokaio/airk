@@ -457,6 +457,7 @@ Rules:
 - When a state cannot be reached on a real service, the record says so, names the fixture used, and the coordinator decides whether that is enough.
 - A read-only or navigation control records its destination and the state kept on return. A removed control records the check that it is gone on every host.
 - Use a private service, private profiles and fixture folders. Never use the owner's installation, profiles or indexed source folders.
+- Tests that act as a user approximate a real user (owner's rule, 13 December 2026). They type and click at a human pace and wait for each visible result, with a deadline a user would accept. They never assume that a local reply is instant, and they do not use fixed sleeps in place of waiting. Text arrives in one burst only when the test is about pasting. For each page read, one test delays the reply and checks that progress shows, the page stays usable and the read settles.
 
 ## End-of-wave checks
 
