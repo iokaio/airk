@@ -15,12 +15,33 @@ export function watchLabel(state:unknown) {
   return typeof state==='string' && Object.hasOwn(watchLabels,state) ? watchLabels[state as IndexWatchState] : undefined;
 }
 
-export function browserTreeNodes(project:KnownSpace, access:WriteAccess, pageFor:(index:string)=>TreePage|undefined, watchFor:(index:string)=>string|undefined, opened:ReadonlySet<string>, coverage: readonly SearchCoverage[] = []) {
+export function browserTreeNodes(project:KnownSpace, access:WriteAccess, pageFor:(index:string)=>TreePage|undefined, watchFor:(index:string)=>string|undefined, opened:ReadonlySet<string>, coverage: readonly SearchCoverage[] = [], directFiles = false) {
   const branches=new Map<string,TreeBranch>();
   const nodes:ProjectTreeNode[]=project.members.map(member=>{
-    branches.set(member.id,{index:member.id,label:member.name,missing:member.state==='missing'});
     const page=pageFor(member.id);
     const search=coverage.find(row=>row.indexId===member.id);
+    const observation=watchFor(member.id) ?? (member.state==='catalogued' && member.roots.some(root=>!root.missing) ? 'Reading watch status…' : 'Watch unavailable');
+    if (directFiles && member.roots.length === 1) {
+      const root = member.roots[0];
+      const missing = root.missing || member.state === 'missing';
+      branches.set(member.id, { index: member.id, root: root.id, label: member.name, missing });
+      const files = page?.files.filter(file => file.origin.source_root_id === root.id).map(file => {
+        const fileId = JSON.stringify([member.id, root.id, file.path, file.origin.publication.token]);
+        branches.set(fileId, { index: member.id, root: root.id, file, label: file.path, missing: false });
+        return { id: fileId, kind: 'file' as const, label: file.path, status: 'indexed' };
+      });
+      return {
+        id: member.id, kind: 'index', label: member.name, path: root.missing ? undefined : root.path, search,
+        status: root.missing ? 'Source unavailable' : page?.status ?? member.state,
+        watchLabel: opened.has(member.id) ? observation : undefined,
+        children: opened.has(member.id) ? (root.missing ? [] : files ?? []) : undefined,
+        more: opened.has(member.id) && !!page?.cursor && !root.missing,
+        partial: opened.has(member.id) && (root.missing || !!page?.partial),
+        problem: opened.has(member.id) ? page?.problem : undefined,
+        loading: opened.has(member.id) ? page?.loading : undefined,
+      };
+    }
+    branches.set(member.id,{index:member.id,label:member.name,missing:member.state==='missing'});
     const children=member.roots.map(root=>{
       const label=root.path.split(/[\\/]/).filter(Boolean).at(-1) || root.path;
       const id=JSON.stringify([member.id,root.id]);
@@ -38,7 +59,6 @@ export function browserTreeNodes(project:KnownSpace, access:WriteAccess, pageFor
     const states=new Set(member.roots.filter(root=>!root.missing).map(root=>rootWriteAccess(root.path,access)));
     const status=states.size===1?[...states][0]:states.has('writable') || states.has('partly writable')?'partly writable':member.state;
     const path=children.length===1 && !member.roots[0].missing?children[0].path:undefined;
-    const observation=watchFor(member.id) ?? (member.state==='catalogued' && member.roots.some(root=>!root.missing) ? 'Reading watch status…' : 'Watch unavailable');
     return {id:member.id,kind:'index',label:member.name,path,search,status:path?member.state:status,
       watchLabel:opened.has(member.id) ? observation : undefined,
       children:opened.has(member.id) ? children : undefined};

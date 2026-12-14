@@ -76,7 +76,7 @@ export type ConversationOptions<N> = {
     send(): void;
   };
   /** The turn in progress. Its buttons take the place of Preview and Send. */
-  running?: { stop(): void; check(): void; checking: boolean };
+  running?: { stop(): void; check(): void; checking: boolean; busy?: boolean };
 };
 
 const MAX_SOURCES = 3;
@@ -138,7 +138,7 @@ export function conversationComponents<N>(h: View<N>) {
     const { send, running } = options, { readiness } = send;
     const why = readiness.message && !send.preparing ? h('p', { class: 'why', role: 'status' }, readiness.message) : null;
     const row = running ? [action('Stop', running.stop, { primary: !options.ask, help: 'stop-turn' }),
-      action('Check turn status', running.check, { disabled: running.checking, help: 'check-turn' })]
+      action(running.checking ? 'Checking turn status…' : 'Check turn status', running.check, { disabled: running.checking || running.busy, help: 'check-turn' })]
       : [action(send.preparing ? 'Preparing preview…' : send.changedSources ? 'Refresh preview' : 'Preview outgoing turn', send.prepare,
           { primary: send.preparing || !readiness.send, disabled: !readiness.preview || send.busy, help: 'prepare-turn' }),
         action(send.changedSources ? 'Send anyway' : 'Send', send.send,

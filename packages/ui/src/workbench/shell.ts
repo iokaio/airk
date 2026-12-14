@@ -59,7 +59,7 @@ export function workbenchComponents<N>(h: View<N>) {
     if (node.children || node.expand) return h('details', { class: node.fullName ? 'wk-tree-node wk-named-root' : 'wk-tree-node', key: node.id,
       onToggle: (event: Event) => { if ((event.currentTarget as HTMLDetailsElement).open) node.expand?.(); } },
       h('summary', null, h('span',{class:'wk-root-icon','aria-hidden':'true'},rootIcon),name,state,notice), detail, ...(node.children ?? []).map(treeNode));
-    return node.open ? h('button', { type: 'button', class: node.action ? 'wk-tree-file wk-tree-action' : 'wk-tree-file', key: node.id, onClick: node.open, 'aria-label': node.shortLabel ? node.label : undefined }, name, state)
+    return node.open ? h('button', { type: 'button', class: node.action ? 'wk-tree-file wk-tree-action' : 'wk-tree-file', key: node.id, 'data-tree-id': node.id, onClick: node.open, 'aria-label': node.shortLabel ? node.label : undefined }, name, state)
       : h('div', { class: 'wk-tree-leaf', key: node.id }, name, state);
   }
   function Shell(props: ShellOptions<N>): N {

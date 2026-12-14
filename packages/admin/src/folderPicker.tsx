@@ -129,6 +129,7 @@ export function validFolderName(name: string): boolean {
 
 export function FolderPicker(props: {
   title: string;
+  description?: string;
   /** The folder to open at; empty or missing opens the starting list. */
   initial: string;
   /** Whether a new subfolder may be named (index storage that setup creates). */
@@ -282,6 +283,7 @@ export function FolderPicker(props: {
     <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="folder-picker-title" onKeyDown={onKeyDown} ref={dialog}>
       <div class="picker">
         <h3 id="folder-picker-title">{props.title}</h3>
+        {props.description && <p class="muted">{props.description}</p>}
         <div class="actions">
           <span class="muted">Start at:</span>
           {starts.map((entry) => (

@@ -97,7 +97,7 @@ function refusalReason(reply: CallResult): IndexStatusView {
 }
 
 /** A status read covers the published index. `indexes.progress` reports its jobs and whether it is paused. */
-function withWork(payload: Rec, progress: CallResult | undefined): Rec {
+export function withWork(payload: Rec, progress: CallResult | undefined): Rec {
   const read = progress?.kind === 'ok' ? rec(progress.envelope.result) : null;
   if (rec(payload.work) !== null || read?.status !== 'progress') return payload;
   return { ...payload, work: { project_paused: read.project_paused, pending_job: read.pending_job,
@@ -105,10 +105,10 @@ function withWork(payload: Rec, progress: CallResult | undefined): Rec {
 }
 
 /** Jobs that read an index without changing what a search finds. */
-const READ_ONLY_JOBS: ReadonlySet<unknown> = new Set(['inspect', 'plan_inspect', 'verify']);
+export const READ_ONLY_JOBS: ReadonlySet<unknown> = new Set(['inspect', 'plan_inspect', 'verify']);
 
 /** The running job, the next waiting job, or neither. The last finished job stays in the reply. */
-function jobsOf(payload: Rec): { job: Rec | null; waiting: boolean; last: Rec | null } {
+export function jobsOf(payload: Rec): { job: Rec | null; waiting: boolean; last: Rec | null } {
   const work = rec(payload.work), last = rec(rec(work?.progress)?.job), next = rec(work?.pending_job);
   const active = (job: Rec | null) => job?.state === 'running' || job?.state === 'pending';
   if (active(last)) return { job: last, waiting: false, last };

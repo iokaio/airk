@@ -30,7 +30,9 @@ export function person(browser, { between = async () => {} } = {}) {
       if (Date.now() >= until) break;
       await rest(LOOK_MS);
     }
-    const page = await browser.evaluate(`document.querySelector('main')?.innerText.slice(0, 1500) ?? document.title`).catch(error => error.message);
+    // A page with no text says what it loaded, so that a page that never started can be told from an empty one.
+    const page = await browser.evaluate(`document.querySelector('main')?.innerText.slice(0, 1500) || [location.href, document.readyState, document.title,
+      ...performance.getEntriesByType('resource').slice(0, 20).map(entry => entry.responseStatus + ' ' + entry.name)].join('\\n')`).catch(error => error.message);
     assert.fail(`After ${patience / 1000} s the page does not show: ${expression}\n${last?.error ?? 'It gave ' + JSON.stringify(last?.value)}\nThe page shows: ${page}`);
   }
 

@@ -13,8 +13,8 @@ import { snapshotNotice } from '../../ui/src/workbench/disposition';
 import type { ReviewExcerpt, ReviewOmission } from '../../ui/src/workbench/searchPage';
 import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
-import { array, fields, indexedVersion, publicationNotice, relativePath, string, type WriteAccess } from '../../ui/src/workbench/search';
 import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
+import { array, fields, indexedVersion, publicationNotice, relativePath, string, type WriteAccess } from '../../ui/src/workbench/search';
 import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
 import { browserPath, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { workbenchDestination, workbenchPath } from './browserProjectNavigation';
@@ -23,6 +23,7 @@ import { currentSession, onSessionChange } from './session';
 import { BrowserContextPage } from './BrowserContextPage';
 import { CaseReview } from './CaseReview';
 import { BrowserComposer, type OutgoingReview } from './BrowserComposer';
+import { FolderPicker } from './folderPicker';
 import { RunEvidenceReview } from './RunEvidenceReview';
 import { runLabels, type RunFlow, type TurnReport } from '../../ui/src/workbench/runReview';
 import { EditorialReview } from './EditorialReview';
@@ -30,7 +31,7 @@ import { reviewLabels, type ReviewFlow, type ReviewStep } from '../../ui/src/wor
 import { WorkbenchEvidenceScreen } from './WorkbenchEvidenceScreen';
 import { AddFolderCard, BrowserSearch, type SearchCommand } from './BrowserSearch';
 import { BrowserImpact } from './impact/BrowserImpact';
-import { browserWorkbenchSearch, type WorkbenchSearchResult } from './workbenchSearch';
+import { browseWorkbenchFolders, browserWorkbenchSearch, LineRangeError, type FolderCandidate, type WorkbenchSearchResult } from './workbenchSearch';
 import { workbench } from './graphicalWorkbench';
 import { ProjectRecords } from './ProjectRecords';
 import type { KnownSpace } from './recordBrowser';
@@ -42,9 +43,43 @@ type OpenReview = { kind: 'case' } | { kind: 'run'; flow: RunFlow } | { kind: 'e
 const reviewPage = (review: OpenReview): WorkbenchDestinationId =>
   review.kind === 'editorial' && review.flow === 'architecture' ? 'context' : 'records';
 
+type OpenedFileState = {
+  treeId: string;
+  file: IndexedFile;
+  indexName: string;
+  loading: boolean;
+  loadingMore?: boolean;
+  indexedLines?: number;
+  lines: string[];
+  loadedEnd: number;
+  /** One line alone is longer than a read may be. */
+  cutLines: readonly number[];
+  /** What the service says about the original file, the indexed version and the packet it said it in. */
+  facts?: { state: string; version: string; folder?: string; text: boolean; observation: unknown };
+  error?: 'info' | 'lines' | 'more' | 'document';
+  problem?: string;
+  from: string;
+  to: string;
+  adding?: boolean;
+  addMessage?: string;
+  addError?: string;
+  focusSeq: number;
+};
+
+type UnindexedState = {
+  workspace: string;
+  loading?: boolean;
+  missing?: FolderCandidate[];
+  partial?: boolean;
+  error?: string;
+};
+
+const FILE_CHUNK_LINES = 200;
+
 export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace; route: BrowserRoute; items: ContextItem[];
   onContext(item: ContextItem): boolean; updateItem(item: ContextItem): void;
-  open(route: BrowserRoute): void; navigate(id: WorkbenchDestinationId): void;
+  onWaiting?(waiting: { message: boolean; items: number; runningAgent?: string }): void;
+  open(route: BrowserRoute, logIndex?: string): void; navigate(id: WorkbenchDestinationId): void;
   showIndexes(root?: string): void; showExistingIndex(id: string): void;
   projectMenu: JSX.Element; folders: string; notice?: JSX.Element; setup?: JSX.Element;
   /** A project page outside the Workbench, such as Management or Help. */
@@ -76,8 +111,12 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   const [facts, setFacts] = useState(false);
   const [access, setAccess] = useState<WriteAccess>({folder:'',enforced:false,readOnly:false});
   const [filesOpen, openFiles] = useState(false);
-  const conversation = useRef<string>();
-  if (route.area === 'workbench' && route.view === 'compose' && route.record) conversation.current = route.record;
+  const [findingFolders, setFindingFolders] = useState(false);
+  const [unindexed, setUnindexed] = useState<UnindexedState>();
+  const [fileView, setFileView] = useState<OpenedFileState>();
+  const fileHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const fileOpener = useRef<HTMLElement | null>(null);
+  const fileTicket = useRef(0), folderTicket = useRef(0);
   function sourceName(item: ContextItem) {
     const origin = item.evidence.origin;
     return 'screen_context' in origin ? 'Screen context' : project.members.find(member=>member.id===origin.index_id)?.name ?? 'Indexed source';
@@ -97,22 +136,31 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   const searchBox = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; serial.current++; };
+    return () => { mounted.current = false; serial.current++; fileTicket.current++; folderTicket.current++; };
   }, []);
   useLayoutEffect(() => {
     const reset = () => {
       serial.current++;
       sequence.current++;
+      fileTicket.current++;
+      folderTicket.current++;
       loads.current.clear();
       issue(undefined);setOpenedIndexes(new Set());setWatch({});setWatchError('');setResult(undefined);
       setPages({});
       setSource(undefined);
+      setFileView(undefined);
+      setUnindexed(undefined);
+      setFindingFolders(false);
       setOutgoing(undefined);
       setReview(undefined);showReview(false);setReviewOwner('');setCaseActivity(undefined);setTurnReport(undefined);
     };
     reset();
     return onSessionChange(reset);
   }, [props.scopeKey]);
+  useLayoutEffect(() => {
+    if (!fileView?.focusSeq) return;
+    fileHeadingRef.current?.focus();
+  }, [fileView?.focusSeq]);
   // A page opened from the menu, from a link or with Back starts on that page, not in a review of it.
   useLayoutEffect(() => {
     setOutgoing(undefined);showReview(false);
@@ -144,9 +192,9 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   useLayoutEffect(()=>{
     if(treeProject.current===project)return;
     treeProject.current=project;
-    serial.current++;sequence.current++;loads.current.clear();
+    serial.current++;sequence.current++;fileTicket.current++;folderTicket.current++;loads.current.clear();
     if(command?.tree)issue({sequence:sequence.current});
-    setPages({});setSource(undefined);setWatch({});setWatchError('');setOpenedIndexes(new Set());
+    setPages({});setSource(undefined);setFileView(undefined);setUnindexed(undefined);setFindingFolders(false);setWatch({});setWatchError('');setOpenedIndexes(new Set());
   },[project]);
   useEffect(()=>{
     if(!openedIndexes.size || props.setup || !currentSession())return;
@@ -224,58 +272,174 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       try { check(); loads.current.delete(key); } catch { /* A new scope owns its own pending reads. */ }
     }
   }
-  async function openFile(file: IndexedFile) {
-    const check = currentCheck(), ticket = ++sequence.current;
+  async function readInitialLines(ticket: number, file: IndexedFile, indexedLines: number, check: () => void) {
+    if (indexedLines === 0) {
+      setFileView(prev => prev && fileTicket.current === ticket
+        ? { ...prev, loading: false, indexedLines: 0, lines: [], loadedEnd: 0, error: undefined, from: '1', to: '1', focusSeq: prev.focusSeq + 1 }
+        : prev);
+      return;
+    }
+    const end = Math.min(indexedLines, FILE_CHUNK_LINES);
     try {
-      const capture = await port.captureEvidence(check);
-      const {payload, observation} = await capture.read({tool:'airk_file_info',arguments:{...originArgs(file.origin),path:file.indexedPath,verification:'report'}},check,()=>{},true);
+      const chunk = await port.treeLines(file, 1, end, check, true);
       check();
-      if (payload.schema !== 'airk.combined-read/1') throw Error('Missing qualified file response.');
-      const verified = originatingResult(payload,file.origin);
-      const state = nativeSavedSourceState(verified.payload, string(verified.payload.content_hash), verified.publication);
-      const excerpt = await port.treeExcerpt(file, check).catch(() => undefined);
-      check();
-      const folder = project.members.find(member => member.id === file.origin.index_id)?.roots.find(root => root.id === file.origin.source_root_id);
-      const status = state === 'matches_index' ? 'Original matches the indexed copy'
-        : state === 'changed_since_index' ? 'Original changed since indexing'
-        : state === 'missing' ? 'Original file is missing' : 'Original file could not be verified';
-      if (ticket === sequence.current) setSource({ title: file.path, text: status + ' · ' + indexedVersion(verified.publication),
-        excerpt: excerpt?.text, location: [folder?.path, file.path].filter(Boolean).join(' / '), technical: observation });
+      if (fileTicket.current !== ticket) return;
+      setFileView(prev => prev && fileTicket.current === ticket
+        ? {
+            ...prev, loading: false, indexedLines, lines: chunk.lines, loadedEnd: chunk.end,
+            cutLines: chunk.cut ? [chunk.end] : [], error: undefined, from: '1', to: String(chunk.end), focusSeq: prev.focusSeq + 1,
+          }
+        : prev);
     } catch (cause) {
-      try {check();} catch {return;}
-      if (ticket === sequence.current) setSource({title:file.path,text:'The indexed file could not be opened. Refresh the project tree and try again.'});
+      try { check(); } catch { return; }
+      if (fileTicket.current !== ticket) return;
+      setFileView(prev => prev && fileTicket.current === ticket
+        ? { ...prev, loading: false, indexedLines, problem: workbenchReadProblem(cause, 'opening this file'),
+            error: cause instanceof LineRangeError && prev.facts?.text === false ? 'document' : 'lines' }
+        : prev);
     }
   }
-  const {nodes,branches} = browserTreeNodes(project, access, index => pages[pageKey(index)], index => watch[pageKey(index)], openedIndexes, result?.coverage);
+  async function openIndexedFile(treeId: string, file: IndexedFile) {
+    const check = currentCheck(), ticket = ++fileTicket.current;
+    const member = project.members.find(item => item.id === file.origin.index_id);
+    const indexName = member?.name ?? 'Indexed source';
+    setFileView({ treeId, file, indexName, loading: true, lines: [], loadedEnd: 0, cutLines: [], from: '1', to: '1', focusSeq: 0 });
+    try {
+      const capture = await port.captureEvidence(check);
+      const { payload, observation } = await capture.read({ tool: 'airk_file_info', arguments: { ...originArgs(file.origin), path: file.indexedPath, verification: 'report' } }, check, () => {}, true);
+      check();
+      if (fileTicket.current !== ticket) return;
+      if (payload.schema !== 'airk.combined-read/1') throw Error('Missing qualified file response.');
+      const verified = originatingResult(payload, file.origin);
+      const indexedLines = Number(verified.payload.indexed_lines);
+      if (!Number.isSafeInteger(indexedLines) || indexedLines < 0) throw Error('The service omitted the file line count.');
+      const state = nativeSavedSourceState(verified.payload, string(verified.payload.content_hash), verified.publication);
+      const facts = {
+        state: state === 'matches_index' ? 'Original matches the indexed copy'
+          : state === 'changed_since_index' ? 'Original changed since indexing'
+          : state === 'missing' ? 'Original file is missing' : 'Original file could not be verified',
+        version: indexedVersion(verified.publication),
+        folder: member?.roots.find(root => root.id === file.origin.source_root_id)?.path,
+        text: verified.payload.extraction_method === 'utf8', observation,
+      };
+      setFileView(prev => prev && fileTicket.current === ticket ? { ...prev, facts } : prev);
+      await readInitialLines(ticket, file, indexedLines, check);
+    } catch (cause) {
+      try { check(); } catch { return; }
+      if (fileTicket.current !== ticket) return;
+      setFileView(prev => prev && fileTicket.current === ticket
+        ? { ...prev, loading: false, error: 'info', problem: workbenchReadProblem(cause, 'opening this file') } : prev);
+    }
+  }
+  function retryOpenFile() {
+    if (!fileView) return;
+    if (fileView.error === 'lines' && fileView.indexedLines !== undefined) {
+      const check = currentCheck(), ticket = ++fileTicket.current;
+      const { file, indexedLines } = fileView;
+      setFileView(prev => prev ? { ...prev, loading: true, error: undefined, problem: undefined } : prev);
+      void readInitialLines(ticket, file, indexedLines, check);
+      return;
+    }
+    void openIndexedFile(fileView.treeId, fileView.file);
+  }
+  async function loadMoreLines() {
+    if (!fileView || fileView.indexedLines === undefined || fileView.loadingMore || fileView.loadedEnd >= fileView.indexedLines) return;
+    const ticket = fileTicket.current, check = currentCheck();
+    const start = fileView.loadedEnd + 1;
+    const end = Math.min(fileView.indexedLines, fileView.loadedEnd + FILE_CHUNK_LINES);
+    const file = fileView.file;
+    setFileView(prev => prev ? { ...prev, loadingMore: true, error: undefined } : prev);
+    try {
+      const chunk = await port.treeLines(file, start, end, check, true);
+      check();
+      if (fileTicket.current !== ticket) return;
+      setFileView(prev => prev && fileTicket.current === ticket
+        ? { ...prev, loadingMore: false, lines: [...prev.lines, ...chunk.lines], loadedEnd: chunk.end, error: undefined,
+            cutLines: chunk.cut ? [...prev.cutLines, chunk.end] : prev.cutLines,
+            // A range that the person has not changed covers every line on view.
+            to: prev.to === String(prev.loadedEnd) ? String(chunk.end) : prev.to }
+        : prev);
+    } catch (cause) {
+      try { check(); } catch { return; }
+      if (fileTicket.current !== ticket) return;
+      setFileView(prev => prev && fileTicket.current === ticket
+        ? { ...prev, loadingMore: false, error: 'more', problem: workbenchReadProblem(cause, 'reading more lines') } : prev);
+    }
+  }
+  function closeFile() {
+    const treeId = fileView?.treeId;
+    fileTicket.current++;
+    setFileView(undefined);
+    if (treeId) {
+      const target = document.querySelector<HTMLElement>('aside[aria-label="Workbench menu"] button[data-tree-id=' + JSON.stringify(treeId) + ']')
+        ?? (fileOpener.current?.isConnected ? fileOpener.current : null);
+      target?.focus();
+    }
+  }
+  /** The person asked for these lines, so a new range or a closed file does not cancel the add. */
+  async function addSelectedLines(fromLine: number, toLine: number) {
+    if (!fileView || fileView.adding) return;
+    const ticket = fileTicket.current, check = currentCheck();
+    const { file } = fileView;
+    const named = fromLine === toLine ? `Line ${fromLine}` : `Lines ${fromLine}–${toLine}`, one = fromLine === toLine;
+    const settle = (addMessage?: string, addError?: string) => {
+      if (fileTicket.current === ticket) setFileView(prev => prev && { ...prev, adding: false, addMessage, addError });
+      else if (addError) setSource({ title: file.path, text: `${named} ${one ? 'was' : 'were'} not added. ${addError}` });
+    };
+    setFileView(prev => prev ? { ...prev, adding: true, addMessage: undefined, addError: undefined } : prev);
+    try {
+      const { origin, text, sourceHash } = await port.treeLines(file, fromLine, toLine, check);
+      check();
+      const key = JSON.stringify([origin.index_id, origin.source_root_id, file.path, origin.publication.token, fromLine, toLine, sourceHash ?? null]);
+      const item = contextItem(key, file.path, origin, text, { first: fromLine, last: toLine });
+      const kept = props.onContext({ ...item, sourceHash, excerpt: text });
+      if (kept) settle(`${named} ${one ? 'is' : 'are'} in context.`);
+      else settle(undefined, 'Agent chat context holds up to 128 items.');
+    } catch (error) {
+      try { check(); } catch { return; }
+      settle(undefined, workbenchReadProblem(error, 'adding these lines'));
+    }
+  }
+  async function checkUnindexedFolders(workspace: string) {
+    const ticket = ++folderTicket.current, check = currentCheck();
+    setUnindexed({ workspace, loading: true });
+    try {
+      const found = await port.missingFolders(workspace, check);
+      check();
+      if (folderTicket.current !== ticket) return;
+      setUnindexed({ workspace, missing: found.missing, partial: found.partial });
+    } catch (error) {
+      try { check(); } catch { return; }
+      if (folderTicket.current !== ticket) return;
+      setUnindexed({ workspace, error: workbenchReadProblem(error, 'checking these folders') });
+    }
+  }
+  function closeUnindexed() {
+    folderTicket.current++;
+    setUnindexed(undefined);
+  }
+  const {nodes,branches} = browserTreeNodes(project, access, index => pages[pageKey(index)], index => watch[pageKey(index)], openedIndexes, result?.coverage, true);
   const rendered = currentCheck();
   const branch = (id:string) => {
     try { rendered(); } catch { return; }
     return branches.get(id);
   };
-  async function addFile(file:IndexedFile) {
-    const check=currentCheck(), ticket=++sequence.current;
-    try {
-      const {origin,text,sourceHash}=await port.treeExcerpt(file,check);
-      check();
-      if(ticket!==sequence.current)return;
-      const key=JSON.stringify([origin.index_id,origin.source_root_id,file.path,origin.publication.token,1,1,sourceHash ?? null]);
-      const item=contextItem(key,file.path,origin,text,{first:1,last:1});
-      const kept=props.onContext({...item,sourceHash,excerpt:text});
-      setSource({title:file.path,text:kept?'Added the first indexed line to context.':'Agent chat context holds up to 128 items.'});
-    } catch(error) {
-      try { check(); } catch { return; }
-      if(ticket===sequence.current)setSource({title:file.path,text:error instanceof Error?error.message:'Indexed excerpt unavailable.'});
-    }
-  }
   const tree = projectTree(nodes,access,{
     expand(id,more) {
       const target=branch(id);
       if(!target)return;
-      if(!target.root)setOpenedIndexes(previous=>new Set(previous).add(target.index));
-      else if(!target.missing)void loadFiles(target.index,more);
+      setOpenedIndexes(previous=>new Set(previous).add(target.index));
+      if(target.root && !target.missing)void loadFiles(target.index,more);
     },
-    open(id) { const file=branch(id)?.file; if(file){toSearch();void openFile(file);} },
-    context(id) { const file=branch(id)?.file; if(file){toSearch();void addFile(file);} },
+    open(id) {
+      const file=branch(id)?.file;
+      if(file){
+        fileOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        toSearch();
+        void openIndexedFile(id, file);
+      }
+    },
+    context() {},
     search(id) {
       const target=branch(id);
       if (!target) return;
@@ -285,10 +449,10 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     manage(id,screen) {
       const target=branch(id);
       if(!target)return;
-      if(screen==='jobs')props.open({space:project.id,area:'manage',view:'logs'});
+      if(screen==='jobs')props.open({space:project.id,area:'manage',view:'logs'}, target.index);
       else props.showExistingIndex(target.index);
     },
-  });
+  }, { directFiles: true });
   const valid = project.revision !== null && project.state !== 'unindexed';
   const inWorkbench = route.area === 'workbench' && !props.setup;
   const showingOutgoing = Boolean(inWorkbench && outgoing && outgoing.preview.outcome.status === 'ready');
@@ -296,6 +460,8 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   const reviewing = shown?.kind === 'run' ? runLabels[shown.flow] : shown?.kind === 'editorial' ? reviewLabels(shown.flow,shown.step) : undefined;
   const owner = shown?.kind === 'editorial' && reviewOwner ? reviewOwner : undefined;
   const ownerName = shown?.kind === 'editorial' && shown.flow === 'architecture' && shown.step === 'decision' ? owner?.split(' · ')[0].trim() : undefined;
+  /** What fills the page beside the conversation. A preview opens only over the place where it was asked for. */
+  const place = JSON.stringify([route, !!props.setup, shown?.kind, reviewing]);
   const title = props.setup ? 'Add a folder' : props.other?.title ?? (showingOutgoing ? 'Review outgoing message'
     : shown?.kind === 'case' ? 'Reopen the receipt and sign off the tested case'
     : reviewing ? reviewing.page + (ownerName ? ' for ' + ownerName : '') : pageTitle(current));
@@ -361,6 +527,118 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       back: () => { toSearch(); setFocusAfterReview(n => n + 1); },
     });
   })() : null;
+  const unindexedBanner = unindexed ? (
+    unindexed.loading
+      ? workbench.Notice('Looking for unindexed folders in ' + unindexed.workspace + '…', <button type="button" class="wk-link" onClick={closeUnindexed}>Close</button>)
+      : unindexed.error
+        ? <div class="alert" role="alert">
+            <p><strong>Could not check unindexed folders in {unindexed.workspace}.</strong> {unindexed.error}</p>
+            <div class="row-actions">
+              <button type="button" onClick={() => void checkUnindexedFolders(unindexed.workspace)}>Try again</button>
+              <button type="button" class="wk-link" onClick={closeUnindexed}>Close</button>
+            </div>
+          </div>
+      : !unindexed.missing?.length
+        ? workbench.Notice(
+            <>Every folder in <code>{unindexed.workspace}</code> is indexed.{unindexed.partial ? ' Some folders could not be checked.' : ''}</>,
+            <button type="button" class="wk-link" onClick={closeUnindexed}>Close</button>,
+          )
+      : unindexed.missing.length === 1
+        ? workbench.Notice(
+            <>1 folder is not indexed · <code>{unindexed.missing[0].path}</code>{unindexed.partial ? ' · Some folders could not be checked.' : ''}</>,
+            <span class="row-actions">
+              <button type="button" onClick={() => props.showIndexes(unindexed.missing![0].path)}>Index this folder</button>
+              <button type="button" class="wk-link" onClick={closeUnindexed}>Close</button>
+            </span>,
+          )
+      : <section class="coverage" role="status" aria-label="Unindexed folders">
+          <div>
+            <p>{unindexed.missing.length} folders in <code>{unindexed.workspace}</code> are not indexed{unindexed.partial ? ' · Some folders could not be checked.' : ''}</p>
+            <ul class="wk-unindexed-list">
+              {unindexed.missing.map(folder => <li key={folder.path}>
+                <code>{folder.path}</code>
+                <button type="button" onClick={() => props.showIndexes(folder.path)}>Index this folder</button>
+              </li>)}
+            </ul>
+          </div>
+          <button type="button" class="wk-link" onClick={closeUnindexed}>Close</button>
+        </section>
+  ) : null;
+
+  const fileCard = fileView ? (() => {
+    const total = fileView.indexedLines;
+    const fromMatch = /^[1-9]\d*$/.test(fileView.from.trim()) ? Number(fileView.from.trim()) : NaN;
+    const toMatch = /^[1-9]\d*$/.test(fileView.to.trim()) ? Number(fileView.to.trim()) : NaN;
+    const rangeValid = total !== undefined && total > 0 && Number.isSafeInteger(fromMatch) && Number.isSafeInteger(toMatch)
+      && fromMatch >= 1 && toMatch <= total && fromMatch <= toMatch;
+    const hasContent = !fileView.loading && (!fileView.error || fileView.error === 'more');
+    return <section class="wk-card wk-indexed-file" aria-label="Indexed file">
+      <div class="wk-file-head">
+        <h2 tabIndex={-1} ref={fileHeadingRef}>{fileView.file.path}</h2>
+        <div class="row-actions">
+          <button type="button" onClick={() => toSearch({ label: fileView.file.path, index: fileView.file.origin.index_id, root: fileView.file.origin.source_root_id, file: fileView.file })}>Search inside this file</button>
+          <button type="button" class="wk-link" onClick={closeFile}>Close</button>
+        </div>
+      </div>
+      <p class="wk-file-meta">
+        {fileView.indexName} · {fileView.file.path}
+        {total !== undefined ? ` · ${total} ${total === 1 ? 'line' : 'lines'}` : ''}
+        {fileView.facts ? ' · ' + fileView.facts.state : ''}
+      </p>
+      {fileView.loading && <p role="status">Loading file…</p>}
+      {(fileView.error === 'info' || fileView.error === 'lines') && <div class="alert" role="alert">
+        <p><strong>Could not open this file.</strong> {fileView.problem}</p>
+        <div class="row-actions">
+          <button type="button" onClick={retryOpenFile}>Try again</button>
+        </div>
+      </div>}
+      {fileView.error === 'document' && <p>AIRK reads this document one page or section at a time, so it cannot show the whole text here. Search inside this file to find a passage and add it.</p>}
+      {hasContent && total === 0 && <p class="muted">This indexed file is empty.</p>}
+      {hasContent && total !== undefined && total > 0 && <>
+        <div class="wk-file-lines" role="region" aria-label="File lines">
+          {fileView.lines.map((line, index) => <div class="wk-file-line" key={index}>
+            <span class="wk-file-num">{index + 1}</span>
+            <span class="wk-file-text">{line || ' '}{fileView.cutLines.includes(index + 1) ? '… This line is too long to show whole.' : ''}</span>
+          </div>)}
+        </div>
+        {fileView.loadedEnd < total && (fileView.error === 'more'
+          ? <div class="alert" role="alert">
+              <p><strong>Could not load more lines.</strong> {fileView.problem}</p>
+              <div class="row-actions"><button type="button" onClick={() => void loadMoreLines()}>Try again</button></div>
+            </div>
+          : <div class="row-actions">
+              <button type="button" disabled={fileView.loadingMore} onClick={() => void loadMoreLines()}>
+                {fileView.loadingMore ? 'Loading more lines…' : 'Show more lines'}
+              </button>
+            </div>)}
+        <div class="wk-line-range">
+          <label>From line <input type="text" inputMode="numeric" value={fileView.from}
+            onInput={event => {
+              const value = event.currentTarget.value;
+              setFileView(prev => prev ? { ...prev, from: value, addMessage: undefined, addError: undefined } : prev);
+            }} /></label>
+          <label>To line <input type="text" inputMode="numeric" value={fileView.to}
+            onInput={event => {
+              const value = event.currentTarget.value;
+              setFileView(prev => prev ? { ...prev, to: value, addMessage: undefined, addError: undefined } : prev);
+            }} /></label>
+          <button type="button" disabled={!rangeValid || fileView.adding} onClick={() => void addSelectedLines(fromMatch, toMatch)}>
+            {fileView.adding ? 'Adding lines…' : '+ Add lines to context'}
+          </button>
+        </div>
+        {!rangeValid && <p role="alert">Choose lines from 1 to {total}.</p>}
+        {fileView.addMessage && <p role="status">{fileView.addMessage}</p>}
+        {fileView.addError && <p role="alert">{fileView.addError}</p>}
+      </>}
+      {!fileView.loading && fileView.facts && <details>
+        <summary>Details</summary>
+        <p>{fileView.facts.folder && <><code>{fileView.facts.folder}</code> · </>}{fileView.facts.version}</p>
+        {workbenchPresentation.TechnicalDetails({ value: fileView.facts.observation, filename: 'airk-indexed-file.json', label: 'File facts as JSON' })}
+      </details>}
+    </section>;
+  })() : null;
+
+  const aboveResults = (unindexedBanner || fileCard) ? <>{unindexedBanner}{fileCard}</> : undefined;
   // The keys keep the search and its results when the page beside them in the document changes.
   const work = <>
     {props.setup}
@@ -376,14 +654,13 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         next={()=>openReview({ ...review, step: 'decision' })}/></div>}
       <div class="wk-work" hidden={!plain || !onSearch}>
         <BrowserSearch project={project} command={command} chatItems={props.items} inputRef={searchBox}
+          aboveResults={aboveResults}
           updateChatItem={props.updateItem} onIndexFolder={props.showIndexes}
           onManageProject={() => props.navigate('management')}
           reportResult={setResult} onChatContext={props.onContext}/>
         {source && workbench.Source(source.title,<section aria-label="Indexed file details">
           {source.location && <p>{source.location}</p>}
           <p>{source.text}</p>
-          {source.excerpt !== undefined ? <><h3>First indexed line</h3><pre>{source.excerpt}</pre></> : null}
-          {source.technical !== undefined && workbenchPresentation.TechnicalDetails({ value: source.technical, filename: 'airk-indexed-file.json' })}
         </section>, <button type="button" onClick={()=>setSource(undefined)}>Close source</button>)}
       </div>
       {plain && current === 'evidence' && workbench.Card('Evidence desk',
@@ -414,10 +691,11 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         busy: false, unavailable: 'Index this project to search',
         type() {}, search() {}, chooseKind() {}, chooseScope() {},
       })}
+      {onSearch && unindexedBanner}
       <AddFolderCard project={project.name} add={()=>props.showIndexes()} manage={()=>props.navigate('management')}/>
     </>}
   </>;
-  const beside = inWorkbench && (valid || project.state === 'unindexed');
+  const beside = route.area === 'workbench' && (valid || project.state === 'unindexed');
   useLayoutEffect(() => {
     if (!waiting.permission) return;
     moveFocus.current = document.activeElement === chat.current;
@@ -429,24 +707,54 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     if (collapsed) chat.current?.focus();
     else pane.current?.querySelector<HTMLElement>('.wk-agent-heading button')?.focus();
   }, [collapsed]);
+  const earlierConversation = route.area === 'workbench' && route.view === 'compose' && Boolean(route.record);
+  const pageNotice = (props.notice || earlierConversation) ? <>
+    {props.notice}
+    {earlierConversation && workbench.Notice(
+      'This conversation was not saved in this browser. Records has what AIRK kept of it.',
+      <a href={workbenchPath(project.id, 'records')} onClick={event => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        setOutgoing(undefined);
+        props.navigate('records');
+      }}>Open Records</a>,
+    )}
+  </> : undefined;
   return <>{workbench.Page({
-    project: props.projectMenu, folders: props.folders, title, mainRef: props.mainRef, headingRef: node => { headingRef.current = node; }, notice: props.notice,
+    project: props.projectMenu, folders: props.folders, title, mainRef: props.mainRef, headingRef: node => { headingRef.current = node; }, notice: pageNotice,
     current: showingOutgoing ? 'context' : current,
     counts: { context: props.items.filter(item=>!item.evidence.removed).length },
     link: id => workbenchPath(project.id, id),
     navigate: id => { setOutgoing(undefined); props.navigate(id); },
     files: <><button type="button" aria-expanded={filesOpen} onClick={()=>openFiles(!filesOpen)}>{filesOpen ? 'Hide files' : 'Browse files'}</button>
-      {filesOpen && workbench.Tree(tree)}{filesOpen && watchError && <p role="status" data-tree-watch-problem>{watchError}</p>}</>,
+      {filesOpen && workbench.Tree(tree)}
+      {filesOpen && <button type="button" class="wk-find-folders" onClick={() => setFindingFolders(true)}>Find unindexed folders…</button>}
+      {filesOpen && watchError && <p role="status" data-tree-watch-problem>{watchError}</p>}</>,
     work, beside,
     collapsed: beside && collapsed ? <span class="chat-closed"><button type="button" ref={chat} onClick={() => collapse(false)}>
       {(waiting.permission || waiting.draft) && <span class="dot" />}{waiting.permission ? 'Chat · permission requested' : waiting.draft ? 'Chat · draft' : 'Chat'}</button></span> : undefined,
-    conversation: <div ref={pane} hidden={!beside || collapsed}><BrowserComposer key={conversation.current ?? 'current'}
+    conversation: <div ref={pane} hidden={!beside || collapsed}><BrowserComposer key="current"
       reportTurn={setTurnReport} caseActivity={shown?.kind==='case' ? caseActivity : undefined}
       reviewSummary={owner && shown?.kind === 'editorial' ? (shown.flow==='architecture'?'Decision owner · ':'Evidence note · ')+owner : undefined}
-      collapse={() => collapse(true)} onWaiting={setWaiting}
+      collapse={() => collapse(true)} onWaiting={next => {
+        setWaiting({ draft: next.draft, permission: next.permission });
+        props.onWaiting?.({ message: next.message, items: next.items, runningAgent: next.runningAgent });
+      }}
       editSelection={editSelection} scopeKey={props.scopeKey} project={project} reportAccess={setAccess}
       reviewOpen={showingOutgoing} onReview={setOutgoing} shown={beside}
       openAgents={()=>{window.open(browserPath({space:'service',area:'manage',view:'agents'}),'_blank','noopener');}} openProfiles={()=>props.open({space:project.id,area:'manage',view:'agent-settings'})}
-      conversationId={conversation.current} visible={valid || project.state === 'unindexed'} items={props.items} onContext={props.updateItem}/></div>,
-  })}</>;
+      place={place} visible={valid || project.state === 'unindexed'} items={props.items} onContext={props.updateItem}/></div>,
+  })}
+  {findingFolders && <FolderPicker
+    title="Find unindexed folders"
+    description="Choose a folder on this computer. AIRK lists the subfolders that no index covers."
+    initial=""
+    readListing={browseWorkbenchFolders}
+    onPick={workspace => {
+      setFindingFolders(false);
+      toSearch();
+      void checkUnindexedFolders(workspace);
+    }}
+    onClose={() => setFindingFolders(false)}
+  />}</>;
 }

@@ -48,6 +48,13 @@ const role = await readFile(new URL('../../../fixtures/workbench-v2/architect/st
 const prose = role.split(/\r?\n/).find(line => line.startsWith('3. Save the recommendation.'))
   + ' <img src=x onerror="window.untrusted=true">';
 
+/** What a page asked for, apart from the one read that fills its project menu. */
+function besideProjectList(calls) {
+  const isList = call => call.operation === 'catalog.page' && call.request.catalog_page.request.kind === 'projects';
+  assert.equal(calls.filter(isList).length, 1, 'the project menu reads its list once');
+  return calls.filter(call => !isList(call)).map(call => call.operation);
+}
+
 test('browser recipes reject out-of-scope replies and drop a pending result when the index changes', {
   skip: browserSkip, timeout: 30_000,
 }, async t => {
@@ -264,7 +271,7 @@ test('Compare sources on Context describes only selected sources and resets when
     capture: scene => captureReview(t, browser, origin, scene) }, paths);
   await click(emptyAction);
   await wait(active('Search') + ' && ' + SEARCH_BOX);
-  assert.equal(await browser.evaluate('document.querySelector(".project-pick strong").textContent'), 'Developer fixtures');
+  assert.equal(await browser.evaluate('document.querySelector(".project-pick select").selectedOptions[0].textContent'), 'Developer fixtures');
 });
 
 test('Evidence drops captures, cursors and late pages when its index or bookmark changes', {
@@ -450,13 +457,10 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   };
   const watchProblem = 'document.querySelector("[data-tree-watch-problem]")';
   const indexNode = 'document.querySelector(".wk-project-tree > .wk-tree-node > summary")';
-  const rootNode = 'document.querySelector(".wk-tree-node .wk-tree-node > summary")';
   await browser.evaluate(button('Browse files') + '.click()');
   await browser.observed(indexNode);
   await browser.evaluate(indexNode + '.click()');
   await observeTree('refused watch observation', watchProblem);
-  await browser.observed(rootNode);
-  await browser.evaluate(rootNode + '.click()');
   await observeTree('first file-list page', tree + '.innerText.includes("More indexed files are available")');
   assert.match(await browser.evaluate(tree+'.innerText'),/first\.rs/);
   await browser.evaluate(button('Load more files')+'.click()');
@@ -484,8 +488,6 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   await browser.observed(indexNode);
   await browser.evaluate(indexNode + '.click()');
   await observeTree('accepted watch observation', tree + '.innerText.includes("Update monitoring off")');
-  await browser.observed(rootNode);
-  await browser.evaluate(rootNode + '.click()');
   await observeTree('foreign file origin', tree + '.innerText.includes("An indexed file has a different origin")');
   assert.ok(!(await browser.evaluate(tree + '.innerText')).includes('first.rs'));
 });
@@ -712,7 +714,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
   assert.equal(await browser.evaluate('document.querySelector(".wb-lookup")'), null);
   // The conversation beside the page looks for agents once.
   await browser.observed('document.body.innerText.includes("Agent chat in the browser needs the Workbench helper.")');
-  assert.deepEqual(calls.map(call => call.operation), ['project.describe', 'workbench.capabilities']);
+  assert.deepEqual(besideProjectList(calls), ['project.describe', 'workbench.capabilities']);
 
   await go(records);
   await browser.observed('document.querySelector("#project-records")');
@@ -813,7 +815,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
   await browser.call('Page.reload');
   await browser.observed('document.querySelector("main")?.textContent.includes("A project folder moved. Management shows its current location.")');
   assert.equal(await browser.evaluate('location.pathname'), records + '/' + record.id);
-  assert.equal(await browser.evaluate('document.querySelector(".project-pick strong").textContent'), 'Moved developer fixtures');
+  assert.equal(await browser.evaluate('document.querySelector(".project-pick select").selectedOptions[0].textContent'), 'Moved developer fixtures');
   assert.equal(details().length, 2);
 
   await go(projectBase + '/manage/agent-settings');
@@ -864,7 +866,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
   await go(missingPath);
   await browser.observed('document.body.textContent.includes("Project not found")');
   assert.equal(await browser.evaluate('location.pathname'), missingPath);
-  assert.deepEqual(calls.slice(start).map(call => call.operation), ['project.describe']);
+  assert.deepEqual(besideProjectList(calls.slice(start)), ['project.describe']);
   await go('/admin/spaces/' + unindexed + '/workbench/search');
   await browser.observed('document.querySelector("main")?.textContent.includes("Add a folder to search")');
   assert.equal(await browser.evaluate('document.querySelector("main input[type=search]").disabled'), true);
@@ -929,7 +931,7 @@ test('Admin Help opens a project feedback form and only Submit queues the review
   await browser.evaluate(report + '.click()');
   await browser.observed('document.querySelector(' + JSON.stringify('a[href="' + helpPath + '"]') + ')');
   await browser.evaluate('document.querySelector(' + JSON.stringify('a[href="' + helpPath + '"]') + ').click()');
-  await browser.observed(report + ' && document.querySelector(".project-pick strong")?.textContent === "Developer fixtures"');
+  await browser.observed(report + ' && document.querySelector(".project-pick select")?.selectedOptions[0]?.textContent === "Developer fixtures"');
   assert.equal(feedback().length, 0);
   await browser.evaluate(report + '.click()');
   await browser.observed('document.querySelector(".help-body #project-help-report") && ' + button('Open feedback form'));

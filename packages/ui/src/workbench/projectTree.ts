@@ -23,8 +23,11 @@ function railBadge(access: string | undefined, search: ProjectTreeNode['search']
   return access === 'in scope' || !access ? 'indexed' : access;
 }
 
-export function projectTree(nodes: readonly ProjectTreeNode[], access: WriteAccess, actions: ProjectTreeActions): TreeEntry[] {
+export function projectTree(nodes: readonly ProjectTreeNode[], access: WriteAccess, actions: ProjectTreeActions, options?: { directFiles?: boolean }): TreeEntry[] {
   function entry(node: ProjectTreeNode, label = node.label): TreeEntry {
+    if (options?.directFiles && node.kind === 'file') {
+      return { id: node.id, label, title: node.path ?? label, open: () => actions.open(node.id) };
+    }
     const child = (key: string, label: string, open?: () => void, shortLabel?: string): TreeEntry => ({ id: node.id + '/' + key, label, shortLabel, open, action: !!open });
     const singleRoot = node.kind === 'index' && node.children?.length === 1 && !node.more && !node.partial;
     const children: TreeEntry[] = (node.children ?? []).map(item =>

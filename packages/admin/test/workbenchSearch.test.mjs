@@ -7,9 +7,9 @@ import { describe, indexes, namespace, project, query, respond, revision, scopeI
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const compiled = await build({ absWorkingDir: root,
-  stdin: { contents: "export {browserWorkbenchSearch} from './src/workbenchSearch'; export {projectObservation} from './src/projectSpace';", resolveDir: root },
+  stdin: { contents: "export {browserWorkbenchSearch, completeLines} from './src/workbenchSearch'; export {projectObservation} from './src/projectSpace';", resolveDir: root },
   bundle: true, write: false, platform: 'node', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact' });
-const { browserWorkbenchSearch, projectObservation } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'));
+const { browserWorkbenchSearch, completeLines, projectObservation } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'));
 const unchanged = () => {};
 const ok = (operation, result) => ({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', operation, ok: true, result } });
 
@@ -24,7 +24,7 @@ test('a scoped singleton uses the combined owner and keeps its complete I3 evide
     reads.push({ request, reply });
     return reply;
   });
-  const result = await port.search(query, undefined, unchanged);
+  const result = await port.search(query, unchanged);
   assert.equal(result.partial, false);
   assert.equal(result.citations[0].title, 'write_payout_row');
   const selection = { namespace, expected_catalog_revision: revision, index_ids: [indexes[0].id], project_ids: [project] };
@@ -44,7 +44,7 @@ test('Workbench retains an I3 worker refusal and presents the original restart g
     result: { isError: true, structuredContent: { error }, content: [{ type: 'text', text: JSON.stringify({ error }) }] } });
   const port = browserWorkbenchSearch(projectObservation(describe([indexes[0]]), project),
     async (operation, request) => ok(operation, respond(operation, request)), async () => response);
-  await assert.rejects(port.search(query, undefined, unchanged), failure => {
+  await assert.rejects(port.search(query, unchanged), failure => {
     assert.deepEqual(failure.cause, error);
     assert.deepEqual(failure.result.native.map(packet => packet.response), [response]);
     assert.deepEqual(failure.result.coverage[0].reasons,
@@ -73,13 +73,13 @@ test('Code search binds scores to their native locations and discloses ordinary 
       value.result._meta = { 'airk.workbench.search-scoring/1': annotation };
       return ok(operation, value);
     });
-  const rated = await port.search(query, undefined, unchanged);
+  const rated = await port.search(query, unchanged);
   assert.deepEqual(rated.scoring, metadata);
   assert.deepEqual(rated.scoredCodeIds.map(id => rated.citations.find(row => row.key === id)?.title),
     ['reads_v1_payout', 'write_payout_row']);
   assert.equal(rated.citations.length, 4, 'the two supporting locations remain in ordinary order');
   annotation = { state: 'ordinary', scope, reason: 'timed_out' };
-  const fallback = await port.search(query, undefined, unchanged);
+  const fallback = await port.search(query, unchanged);
   assert.deepEqual(fallback.scoring, annotation);
   assert.deepEqual(fallback.citations, rated.citations);
   assert.equal(fallback.scoredCodeIds, undefined);
@@ -99,8 +99,10 @@ test('an unrelated project reply cannot surface in the bookmark or dispatch a st
     }
     return ok(operation, value);
   });
-  await assert.rejects(port.search(query, workspace, unchanged), ({ result }) => {
-    assert.deepEqual(result.missing.map(folder => folder.name), ['payments']);
+  const folders = await port.missingFolders(workspace, unchanged);
+  assert.deepEqual(folders.missing.map(folder => folder.name), ['payments']);
+  assert.equal(folders.partial, false);
+  await assert.rejects(port.search(query, unchanged), ({ result }) => {
     assert.equal(result.citations.length, 0);
     assert.equal(result.native.length, 0);
     assert.ok(result.coverage.some(row => row.kind === 'Code' && row.state === 'unavailable'));
@@ -108,7 +110,7 @@ test('an unrelated project reply cannot surface in the bookmark or dispatch a st
   });
 
   calls = [];
-  await assert.rejects(port.search(query, workspace, () => {
+  await assert.rejects(port.search(query, () => {
     if (calls.length) throw Error('View changed');
   }), /View changed/);
   assert.deepEqual(calls, ['catalog.page']);
@@ -124,7 +126,7 @@ test('an explicit index sends only its project-bound selection and never widens 
       return ok(operation, respond(operation, request));
     });
   const selected = indexes[1].id;
-  const result = await port.search(query, undefined, unchanged, selected);
+  const result = await port.search(query, unchanged, selected);
   const selection = { namespace, expected_catalog_revision: revision, index_ids: [selected], project_ids: [project] };
   assert.deepEqual(result.selection, selection);
   assert.equal(requests.length, 1);
@@ -133,7 +135,7 @@ test('an explicit index sends only its project-bound selection and never widens 
     assert.deepEqual(request.method.tools_call.arguments.index_ids, [selected]);
     assert.deepEqual(request.method.tools_call.arguments.project_ids, [project]);
   }
-  await assert.rejects(port.search(query, undefined, unchanged, 'idx_' + 'fe'.repeat(16)), /no longer in this project/);
+  await assert.rejects(port.search(query, unchanged, 'idx_' + 'fe'.repeat(16)), /no longer in this project/);
   assert.equal(requests.length, 1);
 });
 
@@ -183,14 +185,14 @@ test('Passages keeps the native order and host-memory fallback inside the bookma
       used.push(request.selection);
       return ok(operation, value);
     });
-  const visible = await port.search(query, undefined, unchanged, undefined, 'passages');
+  const visible = await port.search(query, unchanged, undefined, 'passages');
   assert.deepEqual(visible.citations.map(item => item.indexId), indexes.slice(0, 2).map(index => index.id));
   assert.equal(visible.scoring.reason, 'insufficient_host_memory');
   assert.deepEqual(used[0].project_ids, [project]);
   crossedRoot = true;
-  await assert.rejects(port.search(query, undefined, unchanged, undefined, 'passages'), /scope|grant/);
+  await assert.rejects(port.search(query, unchanged, undefined, 'passages'), /scope|grant/);
   crossedRoot = false;
-  await assert.rejects(port.search(query, undefined, () => {
+  await assert.rejects(port.search(query, () => {
     if (used.length === 3) stale = true;
     if (stale) throw Error('Selection superseded');
   }, undefined, 'passages'), /Selection superseded/);
@@ -242,7 +244,7 @@ test('browser Workbench keeps four outline reads in flight and caps a 35-source 
       return ok(operation, reply);
     });
 
-  const search = port.search(query, undefined, unchanged, index.id, 'passages', undefined, snapshot => snapshots.push(snapshot));
+  const search = port.search(query, unchanged, index.id, 'passages', undefined, snapshot => snapshots.push(snapshot));
   try {
     await Promise.race([firstBatch.promise, search]);
     assert.deepEqual(outlineRequests, files.slice(0, 4));
@@ -305,15 +307,15 @@ test('a file search keeps the index, root, path and issuing publication on the n
     reads.push(request);
     return ok(operation,respond(operation,request));
   });
-  await port.search('date',undefined,unchanged,index.id,'passages',tree);
+  await port.search('date',unchanged,index.id,'passages',tree);
   assert.equal(reads.length,1);
   assert.deepEqual(reads[0].selection.index_ids,[index.id]);
   const args=reads[0].method.tools_call.arguments;
   assert.equal(args.exact_path,'src/csv.rs');
   assert.equal(args.source_root_id,index.rootId);
   assert.equal(args.origin_publication,index.publication.token);
-  await assert.rejects(port.search('date',undefined,unchanged,indexes[1].id,'passages',tree),/Select the tree item again/);
-  const search = selection => port.search('date', undefined, unchanged, index.id, 'passages', selection);
+  await assert.rejects(port.search('date',unchanged,indexes[1].id,'passages',tree),/Select the tree item again/);
+  const search = selection => port.search('date', unchanged, index.id, 'passages', selection);
   await assert.rejects(search({ ...tree, file: undefined, root: indexes[1].rootId }), /source root is unavailable/);
   for (const change of [{ index_id: indexes[1].id }, { source_root_id: indexes[1].rootId },
     { project_ids: [] }, { source_relative_path: 'another.rs' }]) {
@@ -323,7 +325,7 @@ test('a file search keeps the index, root, path and issuing publication on the n
 });
 
 
-test('a tree excerpt requires the same file, root and publication as the listing', async ()=>{
+test('a line of a listed file requires the same file, root and publication as the listing', async ()=>{
   const index=indexes[0], space=projectObservation(describe([index]),project);
   const origin={index_id:index.id,source_root_id:index.rootId,source_relative_path:'src/csv.rs',project_ids:[project],publication:index.publication};
   const file={path:'src/csv.rs',indexedPath:'src/csv.rs',origin};
@@ -344,17 +346,28 @@ test('a tree excerpt requires the same file, root and publication as the listing
   });
   const noRead = browserWorkbenchSearch(space, async () => assert.fail('unexpected catalog read'),
     async () => assert.fail('unexpected citation read'));
-  await assert.rejects(noRead.treeExcerpt({ ...file, origin: { ...origin, project_ids: [project, 'prj_' + 'ab'.repeat(16)] } }, unchanged), /outside this project/);
-  await assert.rejects(noRead.treeExcerpt({ ...file, origin: { ...origin, source_root_id: indexes[1].rootId } }, unchanged), /outside this project/);
-  const excerpt=await port.treeExcerpt(file,unchanged);
+  await assert.rejects(noRead.treeLines({ ...file, origin: { ...origin, project_ids: [project, 'prj_' + 'ab'.repeat(16)] } }, 1, 1, unchanged), /outside this project/);
+  await assert.rejects(noRead.treeLines({ ...file, origin: { ...origin, source_root_id: indexes[1].rootId } }, 1, 1, unchanged), /outside this project/);
+  const excerpt=await port.treeLines(file,1,1,unchanged);
   assert.equal(excerpt.text,'Verified first line');
   assert.deepEqual(excerpt.origin,origin);
   relative='other.rs';
-  await assert.rejects(port.treeExcerpt(file,unchanged),/did not match the listed file/);
+  await assert.rejects(port.treeLines(file,1,1,unchanged),/did not match the listed file/);
   relative=file.path;
   const stale={...file,origin:{...origin,publication:indexes[1].publication}};
   file.origin=stale.origin;
-  await assert.rejects(port.treeExcerpt(file,unchanged),/did not match the listed file/);
+  await assert.rejects(port.treeLines(file,1,1,unchanged),/did not match the listed file/);
+});
+
+test('lines keep their count whatever ends them, and a cut line waits for the next read', () => {
+  assert.deepEqual(completeLines('one\ntwo\n', false), { lines: ['one', 'two'], cut: false });
+  assert.deepEqual(completeLines('one\ntwo', false), { lines: ['one', 'two'], cut: false });
+  assert.deepEqual(completeLines('one\n\n', false), { lines: ['one', ''], cut: false });
+  assert.deepEqual(completeLines('one\r\ntwo\r\n', false), { lines: ['one', 'two'], cut: false });
+  assert.deepEqual(completeLines('\n', false), { lines: [''], cut: false });
+  assert.deepEqual(completeLines('one\ntw', true), { lines: ['one'], cut: false });
+  assert.deepEqual(completeLines('one\n', true), { lines: ['one'], cut: false });
+  assert.deepEqual(completeLines('on', true), { lines: ['on'], cut: true });
 });
 
 /** Passages of the first two indexes, with an origin that the project's grant accepts. */
@@ -392,7 +405,7 @@ test('the next page repeats the same question with the cursor and adds to the li
     if (at === 1) Object.assign(body, { cursor: 'page-two', truncated: true });
     else for (const member of body.members) member.result.structuredContent.hits[0].citation.start_line = 89;
   }));
-  const first = await port.search(query, undefined, unchanged, undefined, 'passages');
+  const first = await port.search(query, unchanged, undefined, 'passages');
   assert.equal(first.citations.length, 2);
   assert.equal(first.rest, 'more');
   assert.deepEqual(first.notices.filter(note => note.startsWith('Truncated')), [], 'the status line says it');
@@ -418,7 +431,7 @@ test('a later page that fails leaves the list, and the same page can be asked fo
       error: { code: 'deadline', message: 'The search reached its time limit.' } }, content: [] } };
     return passages(operation, request, body => { if (at === 1) body.cursor = 'page-two'; });
   });
-  const first = await port.search(query, undefined, unchanged, undefined, 'passages');
+  const first = await port.search(query, unchanged, undefined, 'passages');
   await assert.rejects(port.more(first, unchanged));
   assert.equal(first.rest, 'more');
   fail = false;
@@ -429,7 +442,7 @@ test('a later page that fails leaves the list, and the same page can be asked fo
 
 test('a passage that comes again on the next page keeps its own row', async () => {
   const { port } = searching((operation, request, at) => passages(operation, request, body => { if (at === 1) body.cursor = 'page-two'; }));
-  const first = await port.search(query, undefined, unchanged, undefined, 'passages');
+  const first = await port.search(query, unchanged, undefined, 'passages');
   const second = await port.more(first, unchanged);
   assert.equal(second.citations.length, 4);
   assert.equal(new Set(second.citations.map(row => row.key)).size, 4);
@@ -440,7 +453,7 @@ test('a search that never reached the service says so', async () => {
     async (operation, request) => ok(operation, respond(operation, request)),
     async () => ({ kind: 'transport', status: null, message: 'No reply.' }));
   for (const kind of ['code', 'documents', 'passages']) {
-    await assert.rejects(port.search(query, undefined, unchanged, undefined, kind), error => {
+    await assert.rejects(port.search(query, unchanged, undefined, kind), error => {
       assert.equal(error.cause.transport, true, kind);
       return true;
     });
@@ -452,7 +465,7 @@ test('results that stop without a next page are cut short, and say so', async ()
     body.truncated = true;
     body.continuation_unavailable = 'member_failure_or_budget_cutoff';
   }));
-  const result = await port.search(query, undefined, unchanged, undefined, 'passages');
+  const result = await port.search(query, unchanged, undefined, 'passages');
   assert.equal(result.rest, 'cut');
   await assert.rejects(port.more(result, unchanged), /no more results/i);
 });
@@ -461,7 +474,7 @@ test('a search that no index could run fails with the reason, and keeps the repl
   for (const kind of ['code', 'documents', 'passages']) {
     const { port } = searching(() => ({ status: 'tool_result', result: { isError: true, structuredContent: {
       error: { code: 'worker_start_exhausted', message: 'Read the startup log, then restart the project.' } }, content: [] } }));
-    await assert.rejects(port.search(query, undefined, unchanged, undefined, kind), error => {
+    await assert.rejects(port.search(query, unchanged, undefined, kind), error => {
       assert.equal(error.cause.code, 'worker_start_exhausted', kind);
       assert.equal(error.cause.message, 'Read the startup log, then restart the project.', kind);
       assert.equal(error.result.native.length, 1, kind);
@@ -474,7 +487,7 @@ test('a search that no index could run fails with the reason, and keeps the repl
     for (const member of body.members) Object.assign(member, { outcome: 'failed', is_error: true,
       result: { structuredContent: { error: { code: 'root_unavailable', message: 'The folder could not be read.' } } } });
   }));
-  await assert.rejects(each.port.search(query, undefined, unchanged, undefined, 'passages'), error => {
+  await assert.rejects(each.port.search(query, unchanged, undefined, 'passages'), error => {
     assert.equal(error.cause.code, 'root_unavailable');
     assert.deepEqual(error.result.coverage.map(row => [row.name, row.state]), [['Exporter', 'unavailable'], ['Importer', 'unavailable']]);
     return true;
@@ -485,7 +498,7 @@ test('a passage that cannot be attached says why', async () => {
   let change = () => {};
   const { port } = searching((operation, request) => request.method.tools_call.tool === 'airk_search'
     ? passages(operation, request) : (() => { const value = respond(operation, request); change(value.result.structuredContent); return value; })());
-  const result = await port.search(query, undefined, unchanged, undefined, 'passages');
+  const result = await port.search(query, unchanged, undefined, 'passages');
   const [hit] = result.citations;
   const whole = await port.open(result, hit, unchanged);
   assert.equal(whole.refused, undefined);

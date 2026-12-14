@@ -84,7 +84,7 @@ export async function withWorkbench(path, exercise, answer = () => undefined, ex
       const own = await answer(operation, body);
       if (own !== undefined) return own;
       // The project has two indexes, Exporter and Importer.
-      if (['project.describe', 'catalog.detail', 'catalog.page'].includes(operation)) return respond(operation, body);
+      if (['project.describe', 'catalog.detail', 'catalog.page', 'files.browse'].includes(operation)) return respond(operation, body);
       if (operation === 'workbench.capabilities') {
         return {
           status: 'capabilities',

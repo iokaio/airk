@@ -5,8 +5,8 @@ import { pageName, WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '.
 import { browserPath, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, parseBrowserPath, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { BrowserFeedback } from './BrowserFeedback';
 import { BrowserWorkbench } from './BrowserWorkbench';
-import type { ContextItem } from '../../ui/src/workbench/composeDraft';
-import { describeProject, rememberProject, type ProjectSpace } from './projectSpace';
+import { waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { describeProject, listProjects, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
 import { AgentSettings } from './settings';
 import { AgentProfiles } from './AgentProfiles';
@@ -15,8 +15,7 @@ import { BrowserServiceHelp, browserHelpDestinations } from './browserServiceHel
 import { IndexLibrary } from './indexLibrary';
 import { folderLabels } from './folderPicker';
 import { Logs } from './pages';
-import { onSessionChange } from './session';
-import { TERMS } from '../../ui/src/terms';
+import { currentSession, onSessionChange } from './session';
 import { fields } from '../../ui/src/workbench/search';
 import { workbenchDestination, workbenchPath } from './browserProjectNavigation';
 import { workbench } from './graphicalWorkbench';
@@ -52,22 +51,47 @@ async function locationStamps(project: KnownSpace) {
 export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element {
   const [route, setRoute] = useState(() => currentPage(props.route));
   const [items, setItems] = useState<ContextItem[]>([]);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   const main = useRef<HTMLElement>(null);
+  const projectSelect = useRef<HTMLSelectElement>(null);
   const [focusSearch, setFocusSearch] = useState(0);
   const [observation, setObservation] = useState<ProjectSpace>();
   const [problem, setProblem] = useState('');
   const [changed, setChanged] = useState(false);
+  const [removedNotice, setRemovedNotice] = useState('');
   const [reload, setReload] = useState(0);
+  const [projectList, setProjectList] = useState<{ status: 'loading' | 'ready' | 'error'; projects: KnownProject[] }>({ status: 'loading', projects: [] });
+  const [listReload, setListReload] = useState(0);
+  const [switchTarget, setSwitchTarget] = useState<KnownProject>();
+  const [waiting, setWaiting] = useState<{ message: boolean; items: number; runningAgent?: string }>({ message: false, items: 0 });
+  const [logIndex, setLogIndex] = useState<string>();
   const [help, setHelp] = useState({ params: new URLSearchParams(), seq: 0 });
   const [report, setReport] = useState(false);
   const sequence = useRef(0);
   const lastScope = useRef<string>();
+  const lastProject = useRef<{ id: string; namespace: string }>();
   useEffect(() => onSessionChange(() => {
     lastScope.current = undefined;
+    lastProject.current = undefined;
     setItems([]);
+    setRemovedNotice('');
+    setSwitchTarget(undefined);
     setObservation(undefined);
     setReload(value => value + 1);
+    setListReload(value => value + 1);
   }), []);
+  useEffect(() => {
+    let live = true;
+    const session = currentSession();
+    const check = () => { if (!live || session !== currentSession()) throw Error('Cancelled.'); };
+    setProjectList(previous => ({ status: 'loading', projects: previous.projects }));
+    void listProjects(check).then(
+      rows => { if (live && session === currentSession()) setProjectList({ status: 'ready', projects: rows }); },
+      () => { if (live && session === currentSession()) setProjectList(previous => ({ status: 'error', projects: previous.projects })); },
+    );
+    return () => { live = false; };
+  }, [listReload]);
   const [setup, setSetup] = useState<{ params: URLSearchParams; seq: number }>();
   useEffect(() => {
     let live = true;
@@ -77,9 +101,38 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       if (!live) return;
       const scope = project.state === 'not_found' ? project.id
         : JSON.stringify([project.id, project.namespace, project.revision, project.state, project.members, project.truncated]);
-      if (scope !== lastScope.current) {
+      if (project.state === 'not_found') {
         lastScope.current = scope;
+        lastProject.current = undefined;
         setItems([]);
+        setRemovedNotice('');
+      } else {
+        const sameProject = lastProject.current?.id === project.id && lastProject.current?.namespace === project.namespace;
+        lastProject.current = { id: project.id, namespace: project.namespace };
+        if (scope !== lastScope.current) {
+          lastScope.current = scope;
+          if (sameProject) {
+            const stays = (item: ContextItem) => {
+              const origin = item.evidence.origin;
+              if (!('index_id' in origin)) return false;
+              return project.members.some(member => member.state === 'catalogued' && member.id === origin.index_id
+                && member.roots.some(root => !root.missing && root.id === origin.source_root_id));
+            };
+            const prior = itemsRef.current;
+            const gone = prior.filter(item => !item.evidence.removed && !stays(item));
+            const screens = gone.filter(item => 'screen_context' in item.evidence.origin).length, files = gone.length - screens;
+            setItems(prior.filter(stays));
+            setRemovedNotice([
+              files === 1 ? '1 item was removed from your context because its folder is no longer in this project.'
+                : files ? `${files} items were removed from your context because their folders are no longer in this project.` : '',
+              screens === 1 ? '1 screen item was removed from your context because the project changed. Add it again from its page.'
+                : screens ? `${screens} screen items were removed from your context because the project changed. Add them again from their pages.` : '',
+            ].filter(Boolean).join(' '));
+          } else {
+            setItems([]);
+            setRemovedNotice('');
+          }
+        }
       }
       setObservation(project);
       if (project.state === 'not_found') return;
@@ -135,9 +188,10 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     return () => window.removeEventListener('keydown', focus);
   }, [route.space]);
 
-  function openPage(next: BrowserRoute) {
+  function openPage(next: BrowserRoute, nextLogIndex?: string) {
     const path = browserPath(next);
     if (path !== window.location.pathname || window.location.hash) window.history.pushState(null, '', path);
+    setLogIndex(next.area === 'manage' && next.view === 'logs' ? nextLogIndex : undefined);
     setRoute(next);
     setSetup(undefined);
     main.current?.focus();
@@ -145,7 +199,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   function navigate(id: WorkbenchDestinationId) { openPage(parseBrowserPath(workbenchPath(route.space, id))!); }
 
   function keepExcerpt(item: ContextItem): boolean {
-    if (items.length >= 128 && !items.some(row => row.key === item.key)) return false;
+    if (itemsRef.current.length >= 128 && !itemsRef.current.some(row => row.key === item.key)) return false;
     setItems(previous => {
       const existing = previous.find(row => row.key === item.key);
       if (!existing) return [...previous, item];
@@ -159,11 +213,30 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const project = observation?.state !== 'not_found' ? observation : undefined;
   const chooseIndex = (root?: string) => setSetup({ params: new URLSearchParams(root ? { root } : {}), seq: ++sequence.current });
   const reloadProject = <button type="button" class="secondary" onClick={() => setReload(n => n + 1)}>Reload project</button>;
-  const scopeNotice = project && <>
+  const switchHref = switchTarget ? workbenchPath(switchTarget.id, 'search') : '';
+  const waitingText = switchTarget && project ? (
+    waiting.runningAgent
+      ? `${waiting.runningAgent} is still working in ${project.name}. Its answer will not show in the other project.`
+      : waitingDraftLine({ message: waiting.message, items: waiting.items, project: project.name })
+  ) : undefined;
+  const scopeNotice = project && (problem || project.state === 'partial' || changed || project.truncated || removedNotice || (switchTarget && waitingText)) ? <>
+          {switchTarget && waitingText && workbench.Notice(
+            waitingText,
+            <span class="row-actions">
+              <a href={switchHref} target="_blank" rel="noopener" onClick={() => setSwitchTarget(undefined)}>Open in a new tab</a>
+              <button type="button" onClick={() => window.location.assign(switchHref)}>
+                {waiting.runningAgent ? 'Switch anyway' : 'Switch and discard'}
+              </button>
+              <button type="button" onClick={() => { setSwitchTarget(undefined); projectSelect.current?.focus(); }}>
+                Stay here
+              </button>
+            </span>,
+          )}
+          {removedNotice ? workbench.Notice(removedNotice, <button type="button" class="wk-link" onClick={() => setRemovedNotice('')}>Close</button>) : null}
           {problem ? <div class="alert" role="alert"><p>{problem}</p>{reloadProject}</div> : null}
           {project.state === 'partial' ? <p role="status">Partial project coverage.</p> : null}
           {changed ? <p role="status">A project folder moved. Management shows its current location.</p> : null}
-          {project.truncated ? <p>The service returned part of the project's index membership.</p> : null}</>;
+          {project.truncated ? <p>The service returned part of the project's index membership.</p> : null}</> : undefined;
   const folderNames = folderLabels(project?.members.flatMap(member => member.roots.map(root => root.path)) ?? []);
   const projectFolders = project && (<section aria-label="Folders in this project" class="wk-card">
           <h2>{project.name}</h2>
@@ -209,7 +282,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const other = route.area !== 'manage' ? undefined
     : route.view === 'help' ? { title: 'Help', content: helpPage }
     : !project ? undefined
-    : route.view === 'logs' ? { title: 'Logs', content: <Logs key={space + ':' + project.namespace + ':' + project.revision} project={project} /> }
+    : route.view === 'logs' ? { title: 'Logs', content: <Logs key={space + ':' + project.namespace + ':' + project.revision} project={project} initialIndexId={logIndex} /> }
     : route.view === 'agents' ? { title: 'Agent sessions', content: <AgentTrailSessions project={project} /> }
     : route.view === 'agent-settings' ? { title: 'Policy settings', content: <><AgentProfiles project={space} /><AgentSettings readOnly /></> }
     : { title: 'Management', content: <><section class="wk-card" aria-label="AIRK Management">
@@ -219,17 +292,60 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     </section>{projectFolders}</> };
   const folderCount = project?.members.reduce((count, member) => count + member.roots.filter(root => !root.missing).length, 0) ?? 0;
   const folders = !project ? '' : !folderCount ? 'No indexed folders' : folderCount === 1 ? '1 indexed folder' : folderCount + ' indexed folders';
-  const menu = (name: string) => <><strong>{name}</strong> <a href={PROJECTS}>{TERMS.switchProject}</a></>;
+  const missing = observation?.state === 'not_found';
+  const menu = (fallbackLabel: string) => {
+    const hasCurrent = projectList.projects.some(entry => entry.id === space);
+    const options: KnownProject[] = hasCurrent
+      ? projectList.projects.map(entry => entry.id === space ? { id: space, name: fallbackLabel } : entry)
+      : [{ id: space, name: fallbackLabel }, ...projectList.projects];
+    return <>
+      <select
+        ref={projectSelect}
+        aria-label="Project"
+        value={space}
+        onKeyDown={event => {
+          const select = event.currentTarget;
+          if (event.ctrlKey || event.metaKey || event.altKey) return;
+          // An open list takes its own keys. A browser that cannot say whether it is open keeps its own behavior.
+          try { if (select.matches(':open')) return; } catch { return; }
+          if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp'].includes(event.key)
+            || (event.key.length === 1 && /\S/.test(event.key))) {
+            event.preventDefault();
+            try { (select as HTMLSelectElement & { showPicker?(): void }).showPicker?.(); } catch { /* Picker unavailable. */ }
+          }
+        }}
+        onChange={event => {
+          const targetId = event.currentTarget.value;
+          if (!targetId || targetId === space) return;
+          const target = options.find(entry => entry.id === targetId);
+          if (!target) return;
+          if (project && (waiting.runningAgent || waiting.message || waiting.items > 0)) {
+            event.currentTarget.value = space;
+            setSwitchTarget(target);
+            return;
+          }
+          window.location.assign(workbenchPath(target.id, 'search'));
+        }}
+      >
+        {options.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+      </select>
+      {projectList.status === 'loading' && <small role="status">Loading projects…</small>}
+      {projectList.status === 'error' && <div class="project-list-problem">
+        <small role="status">The other projects could not be listed.</small>
+        <button type="button" onClick={() => setListReload(n => n + 1)}>Try again</button>
+      </div>}
+    </>;
+  };
   const mainRef = (node: HTMLElement | null) => { main.current = node; };
   if (project) {
     return <BrowserWorkbench key={project.id} scopeKey={lastScope.current!} notice={scopeNotice} route={route} project={project} items={items}
       projectMenu={menu(project.name)} folders={folders} other={other} setup={setupView} focusSearch={focusSearch} mainRef={mainRef}
+      onWaiting={setWaiting}
       onContext={keepExcerpt} updateItem={item => setItems(previous => previous.map(row => row.key === item.key ? item : row))}
       open={openPage} navigate={navigate} showIndexes={chooseIndex} showExistingIndex={id => {
         if (project.members.some(member => member.id === id)) setSetup({ params: new URLSearchParams({ index: id }), seq: ++sequence.current });
       }} />;
   }
-  const missing = observation?.state === 'not_found';
   return <>{workbench.Page({
     project: menu(missing || problem ? 'Project unavailable' : 'Loading…'), folders, current: workbenchDestination(route),
     title: other?.title ?? (missing ? 'Project not found' : WORKBENCH_DESTINATIONS.find(entry => entry.id === workbenchDestination(route))!.label), link: id => workbenchPath(space, id), navigate, beside: false, mainRef,

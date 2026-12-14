@@ -42,11 +42,11 @@ const labels: Record<LogKind, string> = {
   records_dropped: 'Some log records were not retained',
 };
 
-export function Logs({ target, project, onTargetChange }: { target?: LogTarget; project?: KnownSpace; onTargetChange?(target: LogTarget): void } = {}): JSX.Element {
+export function Logs({ target, project, initialIndexId, onTargetChange }: { target?: LogTarget; project?: KnownSpace; initialIndexId?: string; onTargetChange?(target: LogTarget): void } = {}): JSX.Element {
   const session = currentSession();
   const space = project?.id;
-  const [memberId, setMemberId] = useState('');
   const members = project?.members.filter(item => item.state === 'catalogued') ?? [];
+  const [memberId, setMemberId] = useState(() => initialIndexId && members.some(item => item.id === initialIndexId) ? initialIndexId : '');
   const member = members.find(item => item.id === memberId);
   const memberNames = createNameResolver(members.map(item => ({
     kind: 'index', id: item.id, name: item.name, folder: item.roots.find(root => !root.missing)?.path,
@@ -80,6 +80,9 @@ export function Logs({ target, project, onTargetChange }: { target?: LogTarget; 
   const [requestedProject, setRequestedProject] = useState<string>();
   const names = useIndexes();
   useEffect(() => { setFilter(target); }, [target?.job, target?.project, target?.label]);
+  useEffect(() => {
+    if (initialIndexId && members.some(item => item.id === initialIndexId)) { setLookup(undefined); setMemberId(initialIndexId); }
+  }, [initialIndexId]);
   useEffect(() => { if (!space && session) void names.reload(); }, [space, session]);
   const selection = space ? selected?.binding : filter?.project;
   const showingRequest = requestedProject === selection;

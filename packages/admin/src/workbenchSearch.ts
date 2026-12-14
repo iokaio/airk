@@ -9,7 +9,8 @@ import { composerIndexes, projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
 import { browse, parentOf } from './folderPicker';
 import { itemOf } from './catalogRequests';
-import { body, isCatalogId, OPS } from './operations';
+import { jobsOf, READ_ONLY_JOBS, withWork } from './indexStatus';
+import { body, isCatalogId, isDigest, OPS } from './operations';
 import { returnedSearchScopeMatches, sameIds, searchBody, type ReturnedScopeBinding } from './SearchScreen';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import {
@@ -20,7 +21,7 @@ import {
 
 type BrowserPort = typeof call;
 type CheckCurrent = () => void;
-type FolderCandidate = NonNullable<ReturnType<typeof browseChild>>;
+export type FolderCandidate = NonNullable<ReturnType<typeof browseChild>>;
 type WorkbenchScope = {
   indexes: SearchIndex[];
   registered: string[];
@@ -161,7 +162,7 @@ export const browseWorkbenchFolders: typeof browse = async (requested, showHidde
   if ('error' in response) return response;
   const listing = response.listing, observed = absoluteRoot(listing?.path);
   if (!listing || !Array.isArray(listing.entries) || !Array.isArray(listing.breadcrumb)
-      || (path ? !observed || rootKey(observed) !== rootKey(path) : listing.path !== undefined)) return error;
+      || (path ? !observed || rootKey(observed) !== rootKey(path) : listing.path != null)) return error;
   const marks = (value: typeof listing.indexes) => Array.isArray(value) ? value.filter(mark =>
     mark && typeof mark.index === 'string' && ['indexed_root', 'index_data'].includes(mark.use)) : [];
   const entries = listing.entries.flatMap(entry => {
@@ -236,7 +237,6 @@ export type WorkbenchSearchResult = {
   query: string;
   citations: SearchCitation[];
   coverage: SearchCoverage[];
-  missing: FolderCandidate[];
   partial: boolean;
   rest?: 'more' | 'cut';
   notices: string[];
@@ -261,6 +261,18 @@ type SearchContinuation = {
 
 function searchFailureError(message: string, cause: unknown, result: WorkbenchSearchResult): Error & { result: WorkbenchSearchResult } {
   return Object.assign(Error(message, { cause }), { result });
+}
+
+/** A part of a document that the service cannot read as one range of lines. */
+export class LineRangeError extends Error {}
+
+/** The whole lines of one read. A line that the byte limit cut is left for the next read, unless it is the only one. */
+export function completeLines(text: string, truncated: boolean): { lines: string[]; cut: boolean } {
+  const lines = text.split('\n');
+  const cut = truncated && lines.length === 1;
+  // The service keeps the line break that ends each line.
+  if (text.endsWith('\n') || truncated && !cut) lines.pop();
+  return { lines: lines.map(line => line.replace(/\r$/, '')), cut };
 }
 
 function firstMemberError(raw: Record<string, unknown>): Record<string, unknown> | undefined {
@@ -412,7 +424,31 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       return { indexes, read: readEvidence };
     },
 
-    async search(query: string, workspace: string | undefined, check: CheckCurrent, selectedIndex?: string,
+    async missingFolders(workspace: string, check: CheckCurrent): Promise<{ missing: FolderCandidate[]; partial: boolean }> {
+      const scope = await catalog(port, project, check);
+      return missingFolders(port, workspace, scope.registered, check);
+    },
+
+    async indexingJob(indexId: string, check: CheckCurrent): Promise<string | undefined> {
+      const detailReply = await port(OPS.catalogDetail, body.catalogDetail({ kind: 'index', id: indexId }, project.revision));
+      check();
+      if (detailReply.kind !== 'ok') return undefined;
+      const detail = fields(fields(detailReply.envelope.result).detail);
+      const item = fields(detail.item);
+      const value = fields(item.value);
+      const binding = string(fields(value.backing).binding);
+      if (detail.namespace !== project.namespace || detail.revision !== project.revision
+        || item.kind !== 'index' || value.id !== indexId || !isDigest(binding)) return undefined;
+      const progressReply = await port(OPS.indexesProgress, body.indexesProgress(binding));
+      check();
+      if (progressReply.kind !== 'ok') return undefined;
+      const read = fields(progressReply.envelope.result);
+      if (read.status !== 'progress' || read.project !== binding || read.project_paused === true) return undefined;
+      const { job } = jobsOf(withWork({}, progressReply));
+      return job && !READ_ONLY_JOBS.has(job.kind) && typeof job.id === 'string' && job.id ? job.id : undefined;
+    },
+
+    async search(query: string, check: CheckCurrent, selectedIndex?: string,
       kind: 'code' | 'documents' | 'passages' = 'code', tree?: TreeSearch,
       showPassages?: (snapshot: WorkbenchSearchResult) => void): Promise<WorkbenchSearchResult> {
       if(tree && (tree.index!==selectedIndex || kind!=='passages')) throw Error('Select the tree item again.');
@@ -424,22 +460,10 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         throw Error('The selected source root is unavailable. Refresh the tree.');
       }
       const result: WorkbenchSearchResult = {
-        query, citations: [], coverage: [...scope.excluded], missing: [], native: [], notices: [],
+        query, citations: [], coverage: [...scope.excluded], native: [], notices: [],
         partial: project.state === 'partial' || project.truncated || scope.excluded.length > 0,
       };
       if (selectedIndex) result.notices.push('Search is limited to the selected index.');
-      if (workspace) {
-        try {
-          const folders = await missingFolders(port, workspace, scope.registered, check);
-          result.missing = folders.missing;
-          if (folders.partial) result.notices.push('Some workspace folders or index marks could not be checked.');
-          result.partial ||= folders.partial || folders.missing.length > 0;
-        } catch (error) {
-          check();
-          result.notices.push(error instanceof Error ? error.message : 'Workspace folder coverage is unavailable.');
-          result.partial = true;
-        }
-      }
       if (!scope.indexes.length) {
         result.notices.push('No readable indexes are available. Set up an index or add it to an index set.');
         result.partial = true;
@@ -567,27 +591,44 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       return combined;
     },
 
-    async treeExcerpt(file:TreeFile, check:CheckCurrent) {
-      const {origin}=file;
+    /** Lines of a listed file. With `show`, a range that does not fit gives the whole lines that do, and where they end. */
+    async treeLines(file: TreeFile, start: number, end: number, check: CheckCurrent, show = false) {
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) {
+        throw Error('Choose a valid line range.');
+      }
+      const { origin } = file;
       const member = project.members.find(item => item.id === origin.index_id);
       if (!fileMatchesBranch(file, project.id, origin.index_id, origin.source_root_id)
         || !member?.roots.some(root => !root.missing && root.id === origin.source_root_id)) {
         throw Error('The listed file is outside this project. Refresh the tree.');
       }
-      const citation={indexId:origin.index_id,rootId:origin.source_root_id,path:file.indexedPath,relative:file.path,
-        revision:origin.publication.token,projects:origin.project_ids,range:{start:1,end:1}};
-      const input=citationRead({path:citation.path,revision:citation.revision,start:1,end:1});
-      const raw=await read(projectSelection(project,[citation.indexId]),input.tool,
-        {...input.arguments,origin_publication:citation.revision},check,()=>{},undefined,true);
-      const rows=combinedRows(raw);
-      const hit=rows?.length===1 ? rows[0] : undefined;
-      if(!hit || hit.origin.index_id!==citation.indexId || hit.origin.project_ids.length!==1 || hit.origin.project_ids[0]!==project.id
-        || hit.origin.source_root_id!==citation.rootId || hit.origin.source_relative_path!==citation.relative
-        || hit.origin.publication.token!==citation.revision)throw Error('The first line did not match the listed file. Refresh the project.');
-      const content=citedText(raw,citation), verified=contextOrigin(raw,citation);
-      if(!verified || !content || content.truncated)throw Error('The indexed first line is unavailable at this publication. Refresh the project.');
-      const sourceHash=string(fields(hit.row.citation).content_hash);
-      return {origin:verified,text:content.text,sourceHash:/^[a-f0-9]{64}$/.test(sourceHash)?sourceHash:undefined};
+      const citation = { indexId: origin.index_id, rootId: origin.source_root_id, path: file.indexedPath, relative: file.path,
+        revision: origin.publication.token, projects: origin.project_ids, range: { start, end } };
+      const input = citationRead({ path: citation.path, revision: citation.revision, start, end });
+      const raw = await read(projectSelection(project, [citation.indexId]), input.tool,
+        { ...input.arguments, max_bytes: end > start ? 32768 : input.arguments.max_bytes, origin_publication: citation.revision },
+        check, () => {}, undefined, true);
+      const rows = combinedRows(raw);
+      const hit = rows?.length === 1 ? rows[0] : undefined;
+      if (!hit || hit.origin.index_id !== citation.indexId || hit.origin.project_ids.length !== 1 || hit.origin.project_ids[0] !== project.id
+        || hit.origin.source_root_id !== citation.rootId || hit.origin.source_relative_path !== citation.relative
+        || hit.origin.publication.token !== citation.revision) {
+        const refused = firstMemberError(raw);
+        if (refused?.field === 'range') throw new LineRangeError('These lines are on different pages or sections. Choose fewer lines.');
+        throw Error('The read lines did not match the listed file. Refresh the project.');
+      }
+      const content = citedText(raw, citation), verified = contextOrigin(raw, citation);
+      if (!verified || !content) throw Error('These lines are not available in the indexed version. Refresh the project.');
+      if (!show && content.truncated) throw Error('These lines are too long to add together. Choose fewer lines.');
+      const { lines, cut } = completeLines(content.text, content.truncated);
+      if (lines.length > end - start + 1 || !content.truncated && lines.length !== end - start + 1) {
+        throw new LineRangeError('The service returned a different number of lines. Refresh the project.');
+      }
+      const sourceHash = string(fields(hit.row.citation).content_hash);
+      return {
+        origin: verified, text: content.text, lines, cut, end: start + lines.length - 1,
+        sourceHash: /^[a-f0-9]{64}$/.test(sourceHash) ? sourceHash : undefined,
+      };
     },
     async open(result: WorkbenchSearchResult, citation: SearchCitation, check: CheckCurrent) {
       if (!result.selection || !result.citations.includes(citation)) throw Error('Search again to open this citation.');

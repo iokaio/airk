@@ -190,8 +190,9 @@ export function searchPageComponents<N>(h: View<N>) {
       row.score ? h('span', { class: 'wk-score', title: row.score.title }, row.score.label) : null,
       h('button', { type: 'button', class: 'wk-result-add', 'aria-pressed': row.added ? 'true' : undefined,
         'aria-busy': row.adding ? 'true' : undefined, disabled: row.adding, onClick: row.toggle },
-        row.added ? '✓ In context · Remove' : '+ Add to context'),
+        row.adding ? 'Adding…' : row.added ? '✓ In context · Remove' : '+ Add to context'),
       row.excerpt && !open ? h('span', { class: 'wk-result-excerpt' }, row.excerpt) : null,
+      row.opening && !open ? h('p', { class: 'passage', role: 'status' }, 'Opening…') : null,
       row.problem ? h('div', { class: 'passage' }, row.problem) : null,
       open ? h('div', { class: 'passage' }, row.opened!) : null);
   }

@@ -79,17 +79,19 @@ function blockedPreviewMessage(outcome: Extract<BrowserPreview['outcome'], { sta
 }
 
 export function BrowserComposer(props: {
-  scopeKey?: string; project: KnownSpace; conversationId?: string; visible: boolean;
+  scopeKey?: string; project: KnownSpace; visible: boolean;
   /** The conversation is on view. Agents are checked the first time it is. */
   shown: boolean; items: ContextItem[]; onContext(item: ContextItem): void;
   reportTurn?(report?: import('../../ui/src/workbench/runReview').TurnReport):void;
   reportAccess?(value:WriteAccess):void; openAgents():void; openProfiles():void; reviewSummary?:string; caseActivity?:JSX.Element;
   reviewOpen?: boolean;
+  /** The page beside the conversation. A preview that is ready after the person left it does not open. */
+  place?: string;
   onReview?(update: OutgoingReview | undefined | ((previous: OutgoingReview | undefined) => OutgoingReview | undefined)): void;
   editSelection?: number;
   collapse?(): void;
-  /** Reports what waits here, for the button that shows the conversation again. */
-  onWaiting?(waiting: { draft: boolean; permission: boolean }): void;
+  /** Reports what waits here, for the collapsed Chat button and project switching. */
+  onWaiting?(waiting: { draft: boolean; permission: boolean; message: boolean; items: number; runningAgent?: string }): void;
 }): JSX.Element {
   const { project, items } = props;
   const [tab, setTab] = useState<ConversationTab>('Conversation');
@@ -102,6 +104,8 @@ export function BrowserComposer(props: {
   const historyScope = useRef<string>();
   const selectedScope = props.scopeKey ?? JSON.stringify([project.id,project.namespace,project.revision,project.state,project.members,project.truncated]);
   const liveScope = useRef(selectedScope);
+  const livePlace = useRef(props.place);
+  livePlace.current = props.place;
   const scopeEpoch = useRef(0);
   liveScope.current = selectedScope;
   const editor = useRef<HTMLDetailsElement>(null);
@@ -113,7 +117,7 @@ export function BrowserComposer(props: {
   }
   useLayoutEffect(() => { if (props.editSelection) { setTab('Context'); editContext(); } }, [props.editSelection]);
   const capturedTurn = useRef<string>();
-  const [conversation] = useState(() => props.conversationId ?? browserId());
+  const [conversation] = useState(browserId);
   const [prompt, setPrompt] = useState('');
   const [includeBase, setIncludeBase] = useState(true);
   const [activity, setActivity] = useState('');
@@ -143,6 +147,7 @@ export function BrowserComposer(props: {
   const [copied, setCopied] = useState('');
   const checkedScope = useRef<string>();
   const [observe, setObserve] = useState(0);
+  const [checkingTurn, setCheckingTurn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const locked = useRef(false), revision = useRef(0), mounted = useRef(true);
@@ -306,7 +311,8 @@ export function BrowserComposer(props: {
     const hide = () => stop.abort();
     window.addEventListener('pagehide', hide);
     void (async () => {
-      const result = await api.read(address);
+      setCheckingTurn(true);
+      const result = await api.read(address).finally(() => { if (!stop.signal.aborted) setCheckingTurn(false); });
       if (stop.signal.aborted) return;
       setTranscript(previous => {
         const next = result.events.reduce(appendEvent, previous);
@@ -337,7 +343,7 @@ export function BrowserComposer(props: {
         setHint('Live replies paused. Check turn status to catch up.');
       }
     });
-    return () => { stop.abort(); window.removeEventListener('pagehide', hide); };
+    return () => { stop.abort(); setCheckingTurn(false); window.removeEventListener('pagehide', hide); };
   }, [address, api, observe, selectedScope, props.visible]);
 
   async function action(work: () => Promise<void>) {
@@ -365,7 +371,7 @@ export function BrowserComposer(props: {
     const ticket = revision.current;
     const check = () => { if (!mounted.current || ticket !== revision.current) throw Error('The draft changed. Prepare a new preview.'); };
     const draftPrompt = prompt, draftHistory = keptHistory, draftInstruction = instruction;
-    const draftItems = [...items];
+    const draftItems = [...items], from = props.place;
     void action(async () => {
       try {
         const selection = projectSelection(project, indexes.map(index => index.id).sort());
@@ -374,6 +380,12 @@ export function BrowserComposer(props: {
         if (next.outcome.status === 'blocked') {
           props.onReview?.(undefined);
           setProblem(blockedPreviewMessage(next.outcome));
+          return;
+        }
+        if (livePlace.current !== from) {
+          // Send stays off until the person has seen what goes out.
+          props.onReview?.(undefined);
+          setProblem('You left the page before the preview was ready. Preview this turn again.');
           return;
         }
         setPreview(next);
@@ -505,8 +517,9 @@ export function BrowserComposer(props: {
     </div>)}
   </section> : null;
 
-  const waitingDraft = !inFlight && (!!prompt.trim() || included.length > 0), waitingPermission = transcript.permissions.length > 0;
-  useLayoutEffect(() => { props.onWaiting?.({ draft: waitingDraft, permission: waitingPermission }); }, [waitingDraft, waitingPermission]);
+  const waitingMessage = !inFlight && !!prompt.trim(), waitingItems = inFlight ? 0 : included.length, runningAgent = inFlight ? sentAgent.current : undefined;
+  const waitingDraft = waitingMessage || waitingItems > 0, waitingPermission = transcript.permissions.length > 0;
+  useLayoutEffect(() => { props.onWaiting?.({ draft: waitingDraft, permission: waitingPermission, message: waitingMessage, items: waitingItems, runningAgent }); }, [waitingDraft, waitingPermission, waitingMessage, waitingItems, runningAgent]);
 
   const recorded = useTurnActivity({ project, address: address && transcript.turn && sameScope ? address : undefined, packet: () => sentPacket.current,
     scope: selectedScope, state: observe + '/' + phase, progress: transcript.through, running: inFlight });
@@ -631,6 +644,6 @@ export function BrowserComposer(props: {
     ],
     problem,
     send: { readiness, preparing, busy, changedSources: snapshotWarnings.length > 0, prepare, send },
-    running: inFlight ? { stop: () => void stop(), checking: busy, check: () => { setHint(''); setObserve(value => value + 1); } } : undefined,
+    running: inFlight ? { stop: () => void stop(), checking: checkingTurn, busy, check: () => { setHint(''); setObserve(value => value + 1); } } : undefined,
   })}</div>;
 }

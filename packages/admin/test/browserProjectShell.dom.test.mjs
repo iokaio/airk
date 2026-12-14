@@ -70,7 +70,7 @@ test('browser policy locates ignored settings and keeps the observed defaults an
   }
 });
 
-const named = 'document.querySelector(".project-pick strong")?.textContent === ' + JSON.stringify(projectName);
+const named = 'document.querySelector(".project-pick select")?.selectedOptions[0]?.textContent === ' + JSON.stringify(projectName);
 
 test('every project bookmark opens in the one Workbench page with its entry marked',
   { skip: browserSkip, timeout: 60_000 }, async () => {
@@ -112,7 +112,7 @@ test('every project bookmark opens in the one Workbench page with its entry mark
           railBrand: document.querySelector(".wk-rail .wk-brand")?.textContent ?? null,
           entries: [...document.querySelectorAll('.wk-shell .wk-rail nav a')].map(node => node.textContent),
           active: document.querySelector('.wk-shell .wk-rail [aria-current=page]')?.textContent ?? null,
-          picker: document.querySelector('.wk-shell .project-pick a')?.getAttribute('href'),
+          picker: document.querySelector('.wk-shell .project-pick select')?.getAttribute('aria-label'),
           main: document.querySelector('.wk-shell .wk-main')?.innerText,
         })`);
         assert.equal(rendered.url, url);
@@ -121,7 +121,7 @@ test('every project bookmark opens in the one Workbench page with its entry mark
         assert.equal(rendered.railBrand, null);
         assert.deepEqual(rendered.entries, ['Search', 'Evidence', 'Context', 'Activity', 'Records', 'Management', 'Help'], path);
         assert.equal(rendered.active, active, path);
-        assert.equal(rendered.picker, projectsPage, path);
+        assert.equal(rendered.picker, 'Project', path);
         assert.ok(rendered.main.includes(content), path + '\n' + rendered.main);
       }
       await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/manage/overview' });
@@ -404,7 +404,11 @@ test('Record settings provides read-only policy beside the same scoped project p
 test('project Management and Help name the page, not an ID, while the project loads or is unavailable',
   { skip: browserSkip, timeout: 30_000 }, async t => {
     let ready = Promise.withResolvers();
-    const fixture = await projectShellFixture(files, { state: 'not_found', beforeDescribe: () => ready.promise });
+    const item = (id, name) => ({ kind: 'project', value: { id, name } });
+    const fixture = await projectShellFixture(files, { state: 'not_found', beforeDescribe: () => ready.promise,
+      exchange: ({ operation, body }) => operation === 'catalog.page' && body.catalog_page.request.kind === 'projects'
+        ? { envelope: { result: { status: 'catalog_page', page: { namespace: 'af'.repeat(16), revision: 1,
+          items: [item('prj_' + '20'.repeat(16), 'Payments desk')], continuation: null } } } } : undefined });
     const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
     let browser;
     try {
@@ -419,20 +423,25 @@ test('project Management and Help name the page, not an ID, while the project lo
         const title = 'document.querySelector(".wk-header h1")?.textContent', rail = 'document.querySelector(".project-pick")';
         await browser.observed(title + ' === ' + JSON.stringify(loading) + ' && ' + rail + '.innerText.includes("Loading…")');
         assert.equal(await browser.evaluate(rail + '.innerText.includes(' + JSON.stringify(projectId) + ')'), false);
-        assert.equal(await browser.evaluate(rail + '.querySelector("a").getAttribute("href")'), projectsPage);
+        assert.equal(await browser.evaluate(rail + '.querySelector("select").getAttribute("aria-label")'), 'Project');
         if (directory) {
           const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-' + view + '-loading' });
           paths.forEach(path => t.diagnostic(path));
         }
         ready.resolve();
-        await browser.observed(title + ' === ' + JSON.stringify(unavailable) + ' && ' + rail + '.querySelector("strong").textContent === "Project unavailable"');
+        await browser.observed(title + ' === ' + JSON.stringify(unavailable) + ' && ' + rail + '.querySelector("select").selectedOptions[0]?.textContent === "Project unavailable"');
         assert.equal(await browser.evaluate(rail + '.innerText.includes(' + JSON.stringify(projectId) + ')'), false);
         if (directory) {
           const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-' + view + '-unavailable' });
           paths.forEach(path => t.diagnostic(path));
         }
-        await browser.evaluate('document.querySelector(".project-pick a").click()');
-        await browser.observed('location.pathname === ' + JSON.stringify(projectsPage) + ' && !!document.querySelector("#console-navigation")');
+        // Each page still offers the projects that can be opened.
+        await browser.observed('[...' + rail + '.querySelector("select").options].some(option => option.textContent === "Payments desk")');
+        assert.equal(await browser.evaluate(rail + '.querySelector("select").disabled'), false);
+        if (view === 'overview') {
+          await browser.evaluate('document.querySelector(' + JSON.stringify('main a[href="' + projectsPage + '"]') + ').click()');
+          await browser.observed('location.pathname === ' + JSON.stringify(projectsPage) + ' && !!document.querySelector("#console-navigation")');
+        }
       }
     } finally {
       ready.resolve();

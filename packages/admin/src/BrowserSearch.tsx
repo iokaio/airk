@@ -8,12 +8,13 @@ import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDra
 import {
   fields, indexedVersion, partialCoverageLine, searchDetailsLabel, searchFailure,
   searchNoteGroups, searchQuery, searchResultOrder, searchStatusLine, string,
-  type SearchCitation, type SearchKind,
+  type SearchCitation, type SearchCoverage, type SearchKind,
 } from '../../ui/src/workbench/search';
 import type { ResultRow } from '../../ui/src/workbench/searchPage';
 import { nativeScoringStatus, searchScoreLabel, searchScoringSummary } from '../../vscode/src/scoringPresentation';
 import { scoringStatusLines } from '../../vscode/src/explorerSearch';
 import { observeBrowserScoring } from './api';
+import { browserPath } from './browserRoutes';
 import type { TreeSearch } from './browserProjectTree';
 import { workbench } from './graphicalWorkbench';
 import type { KnownSpace } from './recordBrowser';
@@ -108,6 +109,7 @@ export function BrowserSearch(props: {
   updateChatItem(item: ContextItem): void;
   onIndexFolder(path?: string): void;
   onManageProject(): void;
+  aboveResults?: JSX.Element;
   reportResult?(result?: WorkbenchSearchResult): void;
   onChatContext(item: ContextItem): boolean;
 }): JSX.Element {
@@ -133,6 +135,7 @@ export function BrowserSearch(props: {
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [ordinaryOrder, setOrdinaryOrder] = useState(false);
   const [scoringStatus, setScoringStatus] = useState<WorkbenchScoringStatus>();
+  const [indexingJobs, setIndexingJobs] = useState<ReadonlyMap<string, string>>(new Map());
   const [focusRow, setFocusRow] = useState<{ key: string; seq: number }>();
   const [focusOpened, setFocusOpened] = useState<{ key: string; seq: number }>();
 
@@ -144,6 +147,7 @@ export function BrowserSearch(props: {
   const session = useRef(currentSession());
   const serial = useRef(0);
   const rowSerial = useRef(new Map<string, number>());
+  const progressChecked = useRef(0);
   const resultRef = useRef<WorkbenchSearchResult>();
   resultRef.current = result;
   const queryRef = useRef(query);
@@ -180,6 +184,8 @@ export function BrowserSearch(props: {
       setRows({});
       setOrdinaryOrder(false);
       setScoringStatus(undefined);
+      setIndexingJobs(new Map());
+      progressChecked.current = 0;
     };
     reset();
     return onSessionChange(reset);
@@ -213,6 +219,8 @@ export function BrowserSearch(props: {
       setResult(undefined);
       setFailure(undefined);
       setRows({});
+      setIndexingJobs(new Map());
+      progressChecked.current = 0;
     }
     if (command.tree) inputRef.current?.focus();
   }, [props.command]);
@@ -264,16 +272,38 @@ export function BrowserSearch(props: {
     setFailure(undefined);
     setRows({});
     setOrdinaryOrder(false);
+    setIndexingJobs(new Map());
+    progressChecked.current = 0;
+    const checkUnpublished = (coverage: readonly SearchCoverage[]) => {
+      if (progressChecked.current === ticket) return;
+      progressChecked.current = ticket;
+      const pending = [...new Set(coverage
+        .filter(row => row.state !== 'complete' && row.reasons.includes('unpublished'))
+        .map(row => row.indexId))];
+      for (const indexId of pending) {
+        void port.indexingJob(indexId, check).then(jobId => {
+          if (!current(ticket) || !jobId) return;
+          setIndexingJobs(previous => {
+            if (previous.get(indexId) === jobId) return previous;
+            const updated = new Map(previous);
+            updated.set(indexId, jobId);
+            return updated;
+          });
+        }).catch(() => { /* Leave the reason that the search gave. */ });
+      }
+    };
     try {
-      const next = await port.search(requested, undefined, check, effectiveScope, effectiveKind, within, snapshot => {
+      const next = await port.search(requested, check, effectiveScope, effectiveKind, within, snapshot => {
         if (current(ticket)) {
           setResult(snapshot);
           setBusy(false);
+          checkUnpublished(snapshot.coverage);
         }
       });
       if (current(ticket)) {
         setResult(next);
         setBusy(false);
+        checkUnpublished(next.coverage);
       }
     } catch (error) {
       if (!current(ticket)) return;
@@ -537,7 +567,7 @@ export function BrowserSearch(props: {
     : undefined;
   const orderedCitations = firstOrder ? [...firstOrder.ordered, ...tailSlice] : [];
 
-  const indexingSet = new Set<string>();
+  const indexingSet = new Set(indexingJobs.keys());
   const searchedIndexes = result ? result.coverage.filter(row => row.state === 'complete').length : 0;
   const totalIndexes = result ? (result.coverage.length || busyCount || readable.length) : busyCount;
 
@@ -623,16 +653,16 @@ export function BrowserSearch(props: {
   if (result) {
     const partialText = partialCoverageLine(result.coverage, indexingSet);
     if (partialText) {
-      notices.push(workbench.Notice(partialText) as JSX.Element);
+      const links = [...indexingJobs.entries()].map(([id, job]) => (
+        <a key={id} href={browserPath({ space: 'service', area: 'manage', view: 'activity' }) + '#activity?job=' + encodeURIComponent(job)}
+          target="_blank" rel="noopener">
+          {indexingJobs.size === 1 ? 'View progress' : 'View progress (' + (result.coverage.find(row => row.indexId === id)?.name ?? 'index') + ')'}
+        </a>
+      ));
+      notices.push(workbench.Notice(partialText, links.length ? <>{links}</> : undefined) as JSX.Element);
     }
     if (result.rest === 'cut') {
       notices.push(workbench.Notice('Results were cut short; narrow the search.') as JSX.Element);
-    }
-    for (const folder of result.missing) {
-      notices.push(workbench.Notice(
-        <>1 folder is not indexed · <code>{folder.path}</code></>,
-        <button type="button" onClick={() => props.onIndexFolder(folder.path)}>Index this folder</button>,
-      ) as JSX.Element);
     }
     if (moreError) {
       notices.push(<div key="more-error" class="alert" role="alert">
@@ -735,6 +765,7 @@ export function BrowserSearch(props: {
     {form}
     {treeBanner}
     {validation && <div class="alert" role="alert"><p>{validation}</p></div>}
+    {props.aboveResults}
     {busy && !result && workbench.Results({
       status: searchStatusLine({ matches: 0, searched: 0, indexes: busyCount || readable.length || 1, busy: true }),
       rows: [],
