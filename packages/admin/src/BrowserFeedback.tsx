@@ -17,7 +17,8 @@ const messages: Record<string, string> = {
   feedback_review_stale: 'This review expired or was replaced. Open the form again.',
   feedback_review_busy: 'Another confirmation is in progress in the helper console.',
   feedback_interactive_required: 'Reopen the local Workbench for this project and confirm the issue in its terminal.',
-  feedback_outcome_unknown: 'AIRK could not confirm that the request reached the helper. Check the status before trying again.',
+  feedback_outcome_unknown: 'AIRK could not confirm that the issue was posted. Check the tracker before trying again.',
+  feedback_request_unconfirmed: 'AIRK could not confirm that the request reached the helper. Check the status before trying again.',
   feedback_cancelled: 'You cancelled submission in the helper console.',
   gh_signed_out: 'Sign in to GitHub CLI in your terminal before preparing another review.',
   gh_missing: 'GitHub CLI was unavailable in the project helper.',
@@ -91,7 +92,7 @@ export function BrowserFeedback({ project }: { project: string }) {
     } catch (error) {
       if (sequence.current === token) {
         setProblem(request.action === 'request_review' && sent.current &&
-          !(error instanceof Error && messages[error.message]) ? 'feedback_outcome_unknown' : error instanceof Error ? error.message : 'Feedback is unavailable.');
+          !(error instanceof Error && messages[error.message]) ? 'feedback_request_unconfirmed' : error instanceof Error ? error.message : 'Feedback is unavailable.');
       }
     } finally {
       if (sequence.current === token) { inFlight.current = false; setBusy(false); }

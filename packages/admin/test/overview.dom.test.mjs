@@ -271,6 +271,10 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(record.input, 'health');
         assert.deepEqual(record.output.envelope.error, error);
         assert.equal(record.output.status, 503);
+        await browser.evaluate('Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw new Error("clipboard blocked"); } } })');
+        await user.press('[...' + disclosure + '.querySelectorAll("button")].find(node => node.textContent === "Copy JSON")');
+        await user.see(disclosure + '.innerText.includes("Use your copy shortcut on the selected text.")');
+        assert.deepEqual(await browser.evaluate('JSON.parse(window.getSelection().toString())'), record);
         await capture('overview-service-technical-details');
       });
       await t.test('Service and recovery checks the selected indexing worker and keeps its native request', async () => {

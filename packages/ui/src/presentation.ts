@@ -51,17 +51,29 @@ export function presentationComponents<N>(h: View<N>) {
   }
 
   function TechnicalDetails(options: TechnicalDetailsOptions<N>): N {
-    const content = () => (JSON.stringify(options.value, null, 2) ?? 'null') + '\n';
+    const content = (JSON.stringify(options.value, null, 2) ?? 'null') + '\n';
     async function copy(event: Event) {
       const button = event.currentTarget as HTMLButtonElement;
-      const status = button.closest('details')?.querySelector('.airk-technical-status');
+      const details = button.closest('details');
+      const status = details?.querySelector('.airk-technical-status');
+      if (button.disabled) return;
+      button.disabled = true;
       try {
-        const text = content();
-        if (options.copy) await options.copy(text);
-        else await navigator.clipboard.writeText(text);
-        if (status) status.textContent = 'Details copied.';
+        if (options.copy) await options.copy(content);
+        else await navigator.clipboard.writeText(content);
+        if (status?.isConnected) status.textContent = 'Details copied.';
       } catch {
-        if (status) status.textContent = 'Could not copy the details.';
+        if (!status?.isConnected) return;
+        const preview = details?.querySelector('pre');
+        const selection = button.ownerDocument.getSelection();
+        if (details?.open && preview?.textContent === content && selection) {
+          selection.selectAllChildren(preview);
+          status.textContent = 'Could not copy the details. Use your copy shortcut on the selected text.';
+        } else status.textContent = options.allowDownload === false
+          ? 'Could not copy the details. Check clipboard access and try again.'
+          : 'Could not copy the details. Choose Download JSON to save the exact reply.';
+      } finally {
+        if (button.isConnected) button.disabled = false;
       }
     }
     return h('details', { class: 'airk-technical-details', key: options.filename },
@@ -70,10 +82,10 @@ export function presentationComponents<N>(h: View<N>) {
       h('div', { class: 'airk-technical-actions' },
         h('button', { type: 'button', onClick: copy }, 'Copy JSON'),
         options.allowDownload === false ? null : h('button', { type: 'button', onClick: () => {
-          (options.export ?? exportJson)(options.filename, content());
+          (options.export ?? exportJson)(options.filename, content);
         } }, 'Download JSON'), options.extraActions ?? null),
-      h('p', { class: 'airk-technical-status', role: 'status' }),
-      h('pre', null, displayJson(content())));
+      h('p', { class: 'airk-technical-status', role: 'status', key: content }),
+      h('pre', null, displayJson(content)));
   }
 
   function LoadingState(options: { message: string }): N {

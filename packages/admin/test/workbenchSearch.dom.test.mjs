@@ -974,8 +974,8 @@ test('Admin Help opens a project feedback form and only Submit queues the review
   const cases = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/browser_feedback_cases.json', import.meta.url)));
   const calls = [], feedback = () => calls.filter(call => call.operation === 'workbench.feedback');
   const generation = cases.form.owner_generation, review = cases.prepared.review_id;
-  let helper = false, consoleAvailable = true;
-  const helpPath = projectBase + '/manage/help';
+  let helper = false, consoleAvailable = true, loseReviewReply = false;
+  const helpPath = projectBase + '/manage/help?report=1';
   const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url.startsWith('/admin/spaces/')) {
       res.writeHead(200, { ...Object.fromEntries(cspFixture.kinds.shell),
@@ -1002,6 +1002,10 @@ test('Admin Help opens a project feedback form and only Submit queues the review
     if (request.action === 'form') return ok(cases.form);
     if (request.action === 'prepare') return ok(request.title === cases.draft.title ? cases.prepared : cases.redacted);
     if (request.action === 'request_review') {
+      if (loseReviewReply) {
+        // The server received the review request, but the browser got only part of its result.
+        return res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end('{"schema":');
+      }
       if (consoleAvailable) return ok({ status: 'pending', review_id: review });
       res.writeHead(409, Object.fromEntries(cspFixture.kinds.api)).end(JSON.stringify({ schema: 'airk-admin/1',
         ok: false, error: { class: 'refused', code: 'feedback_interactive_required', retryable: false } })); return;
@@ -1026,11 +1030,12 @@ test('Admin Help opens a project feedback form and only Submit queues the review
   await browser.evaluate('document.querySelector(' + JSON.stringify('a[href="' + helpPath + '"]') + ').click()');
   await browser.observed(report + ' && document.querySelector(".project-pick select")?.selectedOptions[0]?.textContent === "Developer fixtures"');
   assert.equal(feedback().length, 0);
-  await browser.evaluate(report + '.click()');
   await browser.observed('document.querySelector(".help-body #project-help-report") && ' + button('Open feedback form'));
   assert.equal(feedback().length, 0);
   await click('Open feedback form'); await browser.observed('document.body.innerText.includes("Open the local Workbench for this project")');
-  assert.ok(!(await browser.evaluate('document.body.innerText')).includes(project));
+  assert.equal(await browser.evaluate('document.querySelector("#project-help-report code").textContent'),
+    'airk workbench --web --project ' + project);
+  assert.equal(await browser.evaluate('Array.from(document.querySelectorAll("#project-help-report p")).some(p => p.innerText.includes(' + JSON.stringify(project) + '))'), false);
   helper = true;
   await click('Open feedback form'); await browser.observed('document.querySelector("#feedback-heading")?.parentElement.querySelector("select")');
   const change = async (selector, value, event) => browser.evaluate('{const e=document.querySelector("#feedback-heading").parentElement.querySelector('
@@ -1068,6 +1073,17 @@ test('Admin Help opens a project feedback form and only Submit queues the review
   await click('Request issue confirmation'); await browser.observed('document.body.innerText.includes("confirm the issue in its terminal")');
   assert.equal(await browser.evaluate('document.querySelector("#feedback-heading").parentElement.querySelector("fieldset input").value'), cases.draft.title);
   assert.equal(await browser.evaluate(button('Check status') + '===undefined'), true);
+  await click('Preview issue');
+  await browser.observed(button('Request issue confirmation') + ' && !' + button('Request issue confirmation') + '.disabled');
+  loseReviewReply = true;
+  const count = feedback().filter(call => call.request.action === 'request_review').length;
+  await click('Request issue confirmation');
+  await browser.observed('document.body.innerText.includes("AIRK could not confirm that the request reached the helper")');
+  assert.equal(await browser.evaluate(button('Request issue confirmation') + '.disabled'), true);
+  await click('Check status');
+  await browser.observed('[...document.querySelectorAll("#project-help-report a")].find(link => link.textContent === "Open blank tracker form")');
+  assert.equal(feedback().filter(call => call.request.action === 'request_review').length, count + 1);
+  assert.deepEqual(feedback().at(-1).request, { action: 'status', owner_generation: generation, review_id: review });
   assert.ok(feedback().every(c => c.path === '/admin/api/v1/spaces/' + project + '/call/workbench.feedback'
     && c.cookie === 'airk_local=fixture-feedback' && c.marker === '1'));
   assert.deepEqual(await browser.evaluate('window.violations'), []);
