@@ -3,13 +3,14 @@
 // view, so a search, its results and a message in progress are still there on the way back.
 import { contextScoringLines } from '../../vscode/src/scoringPresentation';
 import { Fragment, type JSX } from 'preact';
-import type { BrowserPreview } from '../../contracts-gen/i3';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../../ui/src/destinations';
 import { projectTree } from '../../ui/src/workbench/projectTree';
 import { browserTreeNodes, type TreeFile as IndexedFile, type TreePage as FilePage, type TreeSearch } from './browserProjectTree';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
-import { indexedSourceLabel } from '../../ui/src/workbench/roleReview';
+import { frozenAttachmentRows } from '../../ui/src/workbench/roleReview';
+import { snapshotNotice } from '../../ui/src/workbench/disposition';
+import type { ReviewExcerpt, ReviewOmission } from '../../ui/src/workbench/searchPage';
 import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { array, fields, indexedVersion, publicationNotice, relativePath, string, type WriteAccess } from '../../ui/src/workbench/search';
@@ -20,7 +21,7 @@ import { workbenchDestination, workbenchPath } from './browserProjectNavigation'
 import { currentSession, onSessionChange } from './session';
 import { BrowserContextPage } from './BrowserContextPage';
 import { CaseReview } from './CaseReview';
-import { BrowserComposer } from './BrowserComposer';
+import { BrowserComposer, type OutgoingReview } from './BrowserComposer';
 import { RunEvidenceReview } from './RunEvidenceReview';
 import { runLabels, type RunFlow, type TurnReport } from '../../ui/src/workbench/runReview';
 import { EditorialReview } from './EditorialReview';
@@ -50,8 +51,10 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   focusSearch: number; mainRef(node: HTMLElement | null): void }): JSX.Element {
   const { project, route } = props;
   const current = workbenchDestination(route), onSearch = current === 'search';
-  const [packetView,setPacket] = useState<{value:BrowserPreview;prompt:string}>();
-  const packet=packetView?.value;
+  const [outgoing, setOutgoing] = useState<OutgoingReview>();
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const wasReviewing = useRef(false);
+  const [focusAfterReview, setFocusAfterReview] = useState(0);
   const [editSelection,setEditSelection] = useState(0);
   const [command, issue] = useState<SearchCommand>();
   const [result, setResult] = useState<WorkbenchSearchResult>();
@@ -94,7 +97,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       issue(undefined);setOpenedIndexes(new Set());setWatch({});setWatchError('');setResult(undefined);
       setPages({});
       setSource(undefined);
-      setPacket(undefined);
+      setOutgoing(undefined);
       setReview(undefined);showReview(false);setReviewOwner('');setCaseActivity(undefined);setTurnReport(undefined);
     };
     reset();
@@ -102,22 +105,31 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   }, [props.scopeKey]);
   // A page opened from the menu, from a link or with Back starts on that page, not in a review of it.
   useLayoutEffect(() => {
-    showReview(false);
+    setOutgoing(undefined);showReview(false);
     setFacts(current === 'activity' && window.location.hash === WORKBENCH_REVIEW_ANCHOR);
   }, [route]);
   useLayoutEffect(() => {
+    const open = Boolean(outgoing && route.area === 'workbench' && !props.setup);
+    if (open && !wasReviewing.current) headingRef.current?.focus();
+    wasReviewing.current = open;
+  }, [outgoing, route.area, props.setup]);
+  useLayoutEffect(() => {
+    if (!focusAfterReview) return;
+    searchBox.current?.focus();
+  }, [focusAfterReview]);
+  useLayoutEffect(() => {
     if (!props.focusSearch) return;
-    setPacket(undefined);
+    setOutgoing(undefined);
     searchBox.current?.focus();
     searchBox.current?.select();
   }, [props.focusSearch]);
   function toSearch(tree?: TreeSearch) {
-    setPacket(undefined);
+    setOutgoing(undefined);
     props.navigate('search');
     if (tree) issue({ sequence: ++sequence.current, tree });
   }
   function openReview(next: OpenReview) {
-    setPacket(undefined);setReview(next);showReview(true);
+    setOutgoing(undefined);setReview(next);showReview(true);
   }
   useLayoutEffect(()=>{
     if(treeProject.current===project)return;
@@ -269,34 +281,82 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   });
   const valid = project.revision !== null && project.state !== 'unindexed';
   const inWorkbench = route.area === 'workbench' && !props.setup;
-  const shown = review && reviewShown && inWorkbench && !packet && reviewPage(review) === current ? review : undefined;
+  const showingOutgoing = Boolean(inWorkbench && outgoing && outgoing.preview.outcome.status === 'ready');
+  const shown = review && reviewShown && inWorkbench && !showingOutgoing && reviewPage(review) === current ? review : undefined;
   const reviewing = shown?.kind === 'run' ? runLabels[shown.flow] : shown?.kind === 'editorial' ? reviewLabels(shown.flow,shown.step) : undefined;
   const owner = shown?.kind === 'editorial' && reviewOwner ? reviewOwner : undefined;
   const ownerName = shown?.kind === 'editorial' && shown.flow === 'architecture' && shown.step === 'decision' ? owner?.split(' · ')[0].trim() : undefined;
-  const title = props.setup ? 'Add a folder' : props.other?.title ?? (packet ? 'Review outgoing message'
+  const title = props.setup ? 'Add a folder' : props.other?.title ?? (showingOutgoing ? 'Review outgoing message'
     : shown?.kind === 'case' ? 'Reopen the receipt and sign off the tested case'
     : reviewing ? reviewing.page + (ownerName ? ' for ' + ownerName : '') : pageTitle(current));
-  const plain = inWorkbench && !packet && !shown;
+  const plain = inWorkbench && !showingOutgoing && !shown;
+  const formatLines = (lines: ContextItem['evidence']['lines']) =>
+    lines ? (lines.first === lines.last ? 'line ' + lines.first : 'lines ' + lines.first + '–' + lines.last) : undefined;
+  const outgoingView = showingOutgoing && outgoing && outgoing.preview.outcome.status === 'ready' ? (() => {
+    const { preview } = outgoing;
+    if (preview.outcome.status !== 'ready') return null;
+    const { receipt, attachment_utf8 } = preview.outcome;
+    const byId = new Map(outgoing.items.map(item => [item.evidence.id, item]));
+    const rows = frozenAttachmentRows(attachment_utf8);
+    const attached = rows?.length === receipt.included_item_ids.length ? rows : undefined;
+    const excerpts: ReviewExcerpt[] = receipt.included_item_ids.map((id, position) => {
+      const item = byId.get(id);
+      const origin = item?.evidence.origin;
+      const warning = snapshotNotice(preview.evidence_warnings?.find(row => row.item_id === id)?.status);
+      const text = attached?.[position].text;
+      if (!origin) return { key: id, source: item?.title ?? 'Context item', warning, text };
+      if ('screen_context' in origin) return { key: id, source: item?.title ?? 'Context item', path: 'From this screen', warning, text };
+      return { key: id, source: sourceName(item!), path: origin.source_relative_path, lines: formatLines(item!.evidence.lines), warning, text };
+    });
+    const omissions: ReviewOmission[] = receipt.omissions.map((omission, at) => {
+      const item = byId.get(omission.item_id);
+      const liveItem = props.items.find(row => row.evidence.id === omission.item_id) ?? item;
+      const origin = item?.evidence.origin;
+      const source = item ? ('screen_context' in item.evidence.origin ? item.title : sourceName(item)) : (omission.reason === 'secret_redaction' ? undefined : 'Context item');
+      const path = origin ? ('screen_context' in origin ? 'From this screen' : origin.source_relative_path) : undefined;
+      const lines = item ? formatLines(item.evidence.lines) : undefined;
+      const reason = omission.reason === 'user_removed' ? 'You removed it'
+        : omission.reason === 'budget' ? 'Outside the attachment budget'
+        : 'Sensitive content · ' + (omission.secret_rule ?? 'redacted').replaceAll('_', ' ');
+      return {
+        key: omission.item_id + '-' + at,
+        source, path, lines, reason,
+        restore: omission.reason === 'user_removed' && liveItem?.evidence.removed
+          ? () => props.updateItem({ ...liveItem, evidence: { ...liveItem.evidence, removed: false } })
+          : undefined,
+      };
+    });
+    return workbench.Review({
+      stale: outgoing.stale,
+      message: outgoing.prompt,
+      history: outgoing.history.map(row => ({ role: row.entry.role === 'user' ? 'You' : 'Assistant', text: row.entry.text })),
+      scoringLines: contextScoringLines(preview.screen_context_scoring, id => byId.get(id)?.title),
+      bytes: receipt.attachment_bytes,
+      budget: receipt.attachment_budget_bytes,
+      excerpts,
+      prepared: attached ? undefined : attachment_utf8,
+      omissions,
+      details: <details>
+        <summary>Details</summary>
+        <dl class="reviewed">
+          <dt>Packet ID</dt><dd><code>{receipt.packet_id}</code></dd>
+          <dt>Digest</dt><dd><code>{receipt.packet_sha256}</code></dd>
+          <dt>Draft revision</dt><dd><code>{receipt.draft_revision}</code></dd>
+          {attached?.map((row, at) => row.revision && <Fragment key={at}><dt>{row.title}</dt><dd>{indexedVersion(row.revision)}</dd></Fragment>)}
+        </dl>
+        {outgoing.instruction ? <><h3>Outgoing instructions</h3><pre>{outgoing.instruction.text}</pre></> : null}
+        {workbenchPresentation.TechnicalDetails({ value: preview, filename: 'airk-outgoing-preview.json', label: 'Prepared message as JSON' })}
+      </details>,
+      editSelection: () => { setOutgoing(undefined); setEditSelection(n => n + 1); },
+      back: () => { toSearch(); setFocusAfterReview(n => n + 1); },
+    });
+  })() : null;
   // The keys keep the search and its results when the page beside them in the document changes.
   const work = <>
     {props.setup}
     {!props.setup && props.other && <Fragment key="other">{props.other.content}</Fragment>}
     {valid ? <Fragment key="project">
-      {inWorkbench && packet?.outcome.status==='ready' && <>{workbench.Packet(packetView!.prompt,packet.outcome.attachment_utf8,packet.outcome.receipt.packet_sha256,
-        packet.outcome.receipt.attachment_bytes,packet.outcome.receipt.attachment_budget_bytes,packet.outcome.receipt.included_item_ids.length,
-        (index,root)=>project.members.find(member=>member.id===index && member.roots.some(row=>row.id===root))?.name ?? 'Unavailable folder',
-        ()=>{setPacket(undefined);setEditSelection(n=>n+1);}, position => {
-          const outcome = packet.outcome;
-          if (outcome.status === 'ready') return packet.evidence_warnings?.find(warning => warning.item_id === outcome.receipt.included_item_ids[position])?.status;
-        }, { destination: packet.binding.destination, folder: packet.binding.working_directory })}
-        {contextScoringLines(packet.screen_context_scoring, id => props.items.find(item => item.evidence.id === id)?.title).map(line => <p key={line}>{line}</p>)}
-        <section class="wk-card wk-source" aria-label="Excluded from this message"><div class="wk-eyebrow">Excluded from this message</div>
-          {packet.outcome.receipt.omissions.length===0 ? <p>No evidence was omitted.</p> : packet.outcome.receipt.omissions.map((omission,i)=>{
-            const item=props.items.find(row=>row.evidence.id===omission.item_id);
-            return <div key={i}><strong>{item ? sourceName(item)+' · '+indexedSourceLabel(item) : 'Context item'}</strong>
-              <p>{omission.reason==='user_removed' ? 'Removed from this turn' : omission.reason==='budget' ? 'Outside the attachment budget' : 'Sensitive content redacted · '+(omission.secret_rule ?? 'redacted').replaceAll('_',' ')}</p>
-              {item && omission.reason==='user_removed' && <button type="button" onClick={()=>props.updateItem({...item,evidence:{...item.evidence,removed:false}})}>Restore removed item</button>}</div>;
-          })}</section></>}
+      {outgoingView}
       {review?.kind === 'run' && <div class="wk-review-work" hidden={shown !== review}><RunEvidenceReview key={props.scopeKey+review.flow} flow={review.flow} project={project} items={props.items}
         report={turnReport?.scope===props.scopeKey?turnReport:undefined} add={props.onContext} update={props.updateItem} search={()=>toSearch()}/></div>}
       {review?.kind === 'case' && <div class="wk-review-work" hidden={shown !== review}><CaseReview key={props.scopeKey} project={project} items={props.items} search={()=>toSearch()}
@@ -349,11 +409,11 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   </>;
   const beside = inWorkbench && (valid || project.state === 'unindexed');
   return <>{workbench.Page({
-    project: props.projectMenu, folders: props.folders, title, mainRef: props.mainRef, notice: props.notice,
-    current: packet && inWorkbench ? 'context' : current,
+    project: props.projectMenu, folders: props.folders, title, mainRef: props.mainRef, headingRef: node => { headingRef.current = node; }, notice: props.notice,
+    current: showingOutgoing ? 'context' : current,
     counts: { context: props.items.filter(item=>!item.evidence.removed).length },
     link: id => workbenchPath(project.id, id),
-    navigate: id => { setPacket(undefined); props.navigate(id); },
+    navigate: id => { setOutgoing(undefined); props.navigate(id); },
     files: <><button type="button" aria-expanded={filesOpen} onClick={()=>openFiles(!filesOpen)}>{filesOpen ? 'Hide files' : 'Browse files'}</button>
       {filesOpen && workbench.Tree(tree)}{filesOpen && watchError && <p role="status" data-tree-watch-problem>{watchError}</p>}</>,
     work, beside,
@@ -361,7 +421,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       reportTurn={setTurnReport} caseActivity={shown?.kind==='case' ? caseActivity : undefined}
       reviewSummary={owner && shown?.kind === 'editorial' ? (shown.flow==='architecture'?'Decision owner · ':'Evidence note · ')+owner : undefined}
       editSelection={editSelection} scopeKey={props.scopeKey} project={project} reportAccess={setAccess}
-      inspectPacket={(value,prompt)=>setPacket(value?{value,prompt:prompt??''}:undefined)} packetOpen={!!packet} shown={beside}
+      reviewOpen={showingOutgoing} onReview={setOutgoing} shown={beside}
       openAgents={()=>{window.open(browserPath({space:'service',area:'manage',view:'agents'}),'_blank','noopener');}} openProfiles={()=>props.open({space:project.id,area:'manage',view:'agent-settings'})}
       conversationId={conversation.current} visible={valid || project.state === 'unindexed'} items={props.items} onContext={props.updateItem}/></div>,
   })}</>;

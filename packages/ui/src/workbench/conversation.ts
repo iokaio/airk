@@ -27,6 +27,8 @@ export type ConversationOptions<N> = {
   refresh: { run(): void; disabled: boolean };
   folder: ConversationMenu;
   permission: ConversationMenu;
+  /** Reviewed message summary, taking the place of the three menus while the review is open. */
+  reviewed?: readonly { label: string; value: string; code?: boolean; command?: string }[];
   /** The agent can write outside the working folder. */
   writesElsewhere: boolean;
   /** A permission request of the running turn. It stays above the tabs. */
@@ -40,7 +42,7 @@ export type ConversationOptions<N> = {
   /** What keeps the agent from starting, with the way out. */
   setup?: N | null;
   body: N;
-  evidence?: { attached: boolean; disabled: boolean; sources: readonly { path: string; lines: string }[]; bytes: number; attach(value: boolean): void };
+  evidence?: { attached: boolean; disabled: boolean; sources: readonly { path: string; lines: string }[]; bytes: number; prepared?: number; attach(value: boolean): void };
   message?: { value: string; disabled: boolean; problem: string; type(value: string): void };
   options?: N | null;
   notices?: readonly (N | null)[];
@@ -107,10 +109,10 @@ export function conversationComponents<N>(h: View<N>) {
       'data-help-action': 'include-context', onChange: (event: Event) => evidence.attach((event.currentTarget as HTMLInputElement).checked) }),
     ` Attach selected evidence (${sources.length} ${sources.length === 1 ? 'item' : 'items'})`),
     h('div', { class: 'attached' }, sources.length === 1
-      ? h('div', null, h('code', null, sources[0].path), sources[0].lines ? ' · ' + sources[0].lines : null, ' · ' + evidenceBytesLine(evidence.bytes, evidence.attached)) : null,
+      ? h('div', null, h('code', null, sources[0].path), sources[0].lines ? ' · ' + sources[0].lines : null, ' · ' + evidenceBytesLine(evidence.bytes, evidence.attached, evidence.prepared)) : null,
       ...(sources.length === 1 ? [] : [...sources.slice(0, MAX_SOURCES).map((source, at) => h('div', { key: at }, h('code', null, source.path), source.lines ? ' · ' + source.lines : null)),
         sources.length > MAX_SOURCES ? h('div', null, `and ${sources.length - MAX_SOURCES} more under Context`) : null,
-        h('div', null, evidenceBytesLine(evidence.bytes, evidence.attached))]))];
+        h('div', null, evidenceBytesLine(evidence.bytes, evidence.attached, evidence.prepared))]))];
   }
 
   function Send(options: ConversationOptions<N>): N[] {
@@ -135,9 +137,17 @@ export function conversationComponents<N>(h: View<N>) {
       h('p', { class: 'why', role: 'status' }, helper.checking ? 'Checking agents…' : 'Your message and selected evidence are kept.'));
     const tabs: ConversationTab[] = ['Conversation', 'Context', ...(options.activity ? ['Tool activity' as const] : [])];
     return pane(
-      h('div', { class: 'recipient' },
-        ...field('Agent', 'client', options.agent, action('Refresh agents', options.refresh.run, { disabled: options.refresh.disabled, help: 'check-helper' })),
-        ...field('Working folder', 'working-folder', options.folder), ...field('Permission', 'permission-level', options.permission)),
+      options.reviewed
+        ? h('dl', { class: 'reviewed' }, ...options.reviewed.flatMap(row => [
+            h('dt', { key: row.label + '-dt' }, row.label),
+            h('dd', { key: row.label + '-dd' },
+              ...(row.code ? [h('code', null, row.value)]
+                : row.command ? [row.value.split(row.command)[0], h('code', null, row.command), row.value.split(row.command)[1] ?? '']
+                : [row.value])),
+          ]))
+        : h('div', { class: 'recipient' },
+            ...field('Agent', 'client', options.agent, action('Refresh agents', options.refresh.run, { disabled: options.refresh.disabled, help: 'check-helper' })),
+            ...field('Working folder', 'working-folder', options.folder), ...field('Permission', 'permission-level', options.permission)),
       options.writesElsewhere ? h('p', { class: 'caution' }, 'This client can write elsewhere.') : null,
       options.ask ?? null,
       h('div', { class: 'wk-agent-tabs', role: 'group', 'aria-label': 'Agent views' },

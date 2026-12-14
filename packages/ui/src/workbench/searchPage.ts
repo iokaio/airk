@@ -30,6 +30,7 @@ export type PageOptions<N> = {
   collapsed?: N | null;
   hostTitleBar?: boolean;
   mainRef?(node: HTMLElement | null): void;
+  headingRef?(node: HTMLHeadingElement | null): void;
 };
 
 export type SearchFormOptions = {
@@ -77,6 +78,46 @@ export type ResultsOptions<N> = {
   more?: N | null;
 };
 
+export type ReviewExcerpt = {
+  key: string;
+  source: string;
+  path?: string;
+  lines?: string;
+  warning?: string;
+  /** The exact text that goes to the agent. Left out when the prepared evidence could not be split by item. */
+  text?: string;
+};
+
+export type ReviewOmission = {
+  key: string;
+  source?: string;
+  path?: string;
+  lines?: string;
+  reason: string;
+  restore?(): void;
+};
+
+export type ReviewHistoryItem = {
+  role: string;
+  text: string;
+};
+
+export type ReviewOptions<N> = {
+  stale?: boolean;
+  message: string;
+  history?: readonly ReviewHistoryItem[];
+  scoringLines?: readonly string[];
+  bytes: number;
+  budget: number;
+  excerpts: readonly ReviewExcerpt[];
+  /** The whole prepared evidence, when it could not be split by item. */
+  prepared?: string;
+  omissions: readonly ReviewOmission[];
+  details?: N | null;
+  editSelection(): void;
+  back(): void;
+};
+
 const plainClick = (event: MouseEvent): boolean =>
   event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
 
@@ -109,7 +150,9 @@ export function searchPageComponents<N>(h: View<N>) {
           group(['search', 'evidence', 'context', 'activity', 'records'], options), group(['management', 'help'], options)),
         options.files ? h('div', { class: 'browse' }, options.files) : null),
       h('main', { class: 'wk-main', tabIndex: -1, ref: options.mainRef },
-        h('header', { class: 'wk-header plain' }, h('h1', null, options.title), options.collapsed ?? null),
+        h('header', { class: 'wk-header plain' },
+          h('h1', { tabIndex: options.headingRef ? -1 : undefined, ref: options.headingRef }, options.title),
+          options.collapsed ?? null),
         options.notice ?? null,
         h('div', { class: options.beside && !options.collapsed ? 'wk-columns' : 'wk-single' },
           h('div', { class: 'wk-work' }, options.work), options.conversation ?? null)));
@@ -165,5 +208,50 @@ export function searchPageComponents<N>(h: View<N>) {
 
   const Notice = (text: Child<N>, action?: N | null): N => h('div', { class: 'coverage' }, h('span', null, text), action ?? null);
 
-  return { Page, SearchForm, Results, Notice };
+  function Review(options: ReviewOptions<N>): N {
+    const count = options.excerpts.length;
+    const summary = count === 0
+      ? 'No evidence goes with this message.'
+      : `${count} ${count === 1 ? 'excerpt' : 'excerpts'} · ${options.bytes.toLocaleString('en-US')} of ${options.budget.toLocaleString('en-US')} bytes`;
+    return h('section', { class: 'wk-card review', 'aria-label': 'Outgoing message' },
+      options.stale ? Notice('The draft changed after this preview.') : null,
+      h('h2', null, 'Message'),
+      h('p', { class: 'said' }, options.message),
+      ...(options.history?.length ? [
+        h('h2', null, 'Earlier messages'),
+        ...options.history.map((item, at) => h('p', { key: 'h-' + at, class: 'said' }, h('strong', null, item.role + ': '), item.text)),
+      ] : []),
+      h('h2', null, 'Included evidence'),
+      ...(options.scoringLines ?? []).map((line, at) => h('p', { key: 's-' + at }, line)),
+      h('p', null, summary),
+      ...options.excerpts.flatMap(item => [
+        h('p', { key: item.key + '-loc' },
+          item.source,
+          item.path ? ' · ' : null,
+          item.path ? h('code', null, item.path) : null,
+          item.lines ? ' · ' + item.lines : null,
+          item.warning ? ' ' : null,
+          item.warning ? h('span', { class: 'wk-badge wk-pending' }, item.warning) : null),
+        item.text === undefined ? null : h('pre', { key: item.key + '-text' }, item.text),
+      ]),
+      options.prepared ? h('pre', null, options.prepared) : null,
+      h('h2', null, 'Left out of this message'),
+      ...(options.omissions.length
+        ? options.omissions.map(item => h('p', { key: item.key },
+            item.source ?? null,
+            item.source && item.path ? ' · ' : null,
+            item.path ? h('code', null, item.path) : null,
+            item.lines ? ' · ' + item.lines : null,
+            item.source || item.path ? ' ' : null,
+            h('span', { class: 'removed' }, item.reason),
+            item.restore ? ' ' : null,
+            item.restore ? h('button', { type: 'button', class: 'wk-link', onClick: item.restore }, 'Restore') : null))
+        : [h('p', null, 'Nothing was left out.')]),
+      options.details ?? null,
+      h('div', { class: 'row-actions' },
+        h('button', { type: 'button', onClick: options.editSelection }, 'Edit selection'),
+        h('button', { type: 'button', onClick: options.back }, 'Back to search')));
+  }
+
+  return { Page, SearchForm, Results, Notice, Review };
 }

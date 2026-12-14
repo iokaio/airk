@@ -109,10 +109,13 @@ export const PERMISSION_SOURCE_LABELS = {
 
 const bytes = (count: number): string => count.toLocaleString('en-US') + (count === 1 ? ' byte' : ' bytes');
 
-/** What leaves this computer with the message, and what stays in the draft when the evidence is switched off. */
-export function evidenceBytesLine(count: number, attached: boolean): string {
-  if (attached || !count) return bytes(attached ? count : 0) + ' will be sent';
-  return '0 bytes will be sent · ' + bytes(count) + ' kept in the draft';
+/**
+ * The size of the selected evidence. `selected` counts its text. `prepared` is the size that the service
+ * gives for the evidence of a preview that is still valid: only that one is the size that will be sent.
+ */
+export function evidenceBytesLine(selected: number, attached: boolean, prepared?: number): string {
+  if (!attached) return '0 bytes will be sent' + (selected ? ' · ' + bytes(selected) + ' kept in the draft' : '');
+  return prepared === undefined ? bytes(selected) + ' of selected text' : bytes(prepared) + ' will be sent';
 }
 
 /** The sign-in command that the service names in an agent's status, if it names one. */

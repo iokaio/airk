@@ -99,11 +99,13 @@ test('composerReadiness returns the first unmet condition, its way out and butto
   }
 });
 
-test('evidenceBytesLine follows the attach switch, and editing and source labels are shared', () => {
-  assert.equal(actual.evidenceBytesLine(214, true), '214 bytes will be sent');
-  assert.equal(actual.evidenceBytesLine(1, true), '1 byte will be sent');
-  assert.equal(actual.evidenceBytesLine(1280, true), '1,280 bytes will be sent');
-  assert.equal(actual.evidenceBytesLine(0, true), '0 bytes will be sent');
+test('evidenceBytesLine gives the size to send only after a preview and follows the attach switch, and editing and source labels are shared', () => {
+  assert.equal(actual.evidenceBytesLine(214, true), '214 bytes of selected text');
+  assert.equal(actual.evidenceBytesLine(1, true), '1 byte of selected text');
+  assert.equal(actual.evidenceBytesLine(1280, true), '1,280 bytes of selected text');
+  assert.equal(actual.evidenceBytesLine(214, true, 1280), '1,280 bytes will be sent');
+  assert.equal(actual.evidenceBytesLine(214, true, 0), '0 bytes will be sent');
+  assert.equal(actual.evidenceBytesLine(214, false, 0), '0 bytes will be sent · 214 bytes kept in the draft');
   assert.equal(actual.evidenceBytesLine(214, false), '0 bytes will be sent · 214 bytes kept in the draft');
   assert.equal(actual.evidenceBytesLine(0, false), '0 bytes will be sent');
   assert.deepEqual(actual.EDIT_LEVEL_LABELS, {

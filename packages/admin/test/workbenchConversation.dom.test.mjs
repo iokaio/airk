@@ -109,12 +109,12 @@ test('delayed capabilities, three menus, Refresh agents keeping the choice, evid
       const expectedBytes = Buffer.byteLength(exporterText, 'utf8').toLocaleString('en-US');
       const attachBox = PANE_CHECKBOX('Attach selected evidence (1 item)');
       await user.see(`${attachBox} && ${attachBox}.checked === true`);
-      await user.see(PANE_SAYS(`${expectedBytes} bytes will be sent`));
+      await user.see(PANE_SAYS(`${expectedBytes} bytes of selected text`));
 
       await user.check(attachBox, false);
       await user.see(PANE_SAYS(`0 bytes will be sent · ${expectedBytes} bytes kept in the draft`));
       await user.check(attachBox, true);
-      await user.see(PANE_SAYS(`${expectedBytes} bytes will be sent`));
+      await user.see(PANE_SAYS(`${expectedBytes} bytes of selected text`));
     }, async operation => {
       if (operation !== 'workbench.capabilities') return undefined;
       capabilityCalls++;

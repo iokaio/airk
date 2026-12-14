@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { contextScoringLines } from '../../vscode/src/scoringPresentation';
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, Omission, VisibleSkill, WorkbenchSnapshotWarning, WorkbenchTurnSnapshot } from '../../contracts-gen/i3';
+import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, VisibleSkill, WorkbenchSnapshotWarning, WorkbenchTurnSnapshot } from '../../contracts-gen/i3';
 import { browserId, composerReadiness, EDIT_LEVEL_LABELS, evidenceText, helperCommand, PERMISSION_SOURCE_LABELS, signInCommand, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { agentState, type ConversationCommand, type ConversationTab } from '../../ui/src/workbench/conversation';
 import type { KnownSpace } from './recordBrowser';
@@ -14,16 +13,22 @@ import { workbench } from './graphicalWorkbench';
 import { TurnActivity } from './TurnActivity';
 import { freezeContext, turnState, type FrozenContext } from '../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../ui/src/workbench/runReview';
-import { agentDestination, agentDisplayName } from '../../ui/src/workbench/roleSurface';
-import { frozenAttachmentRows } from '../../ui/src/workbench/roleReview';
-import { indexedVersion, type WriteAccess } from '../../ui/src/workbench/search';
-import { createNameResolver } from '../../ui/src/nameResolver';
+import { agentDisplayName } from '../../ui/src/workbench/roleSurface';
+import type { WriteAccess } from '../../ui/src/workbench/search';
 import { presentError } from '../../ui/src/errorCatalog';
-import { workbenchPresentation } from './WorkbenchPresentation';
 import { composerApi, type ComposerClient } from './composerApi';
 import { appendEvent, emptyTranscript, streamTurn, turnSettled, WorkbenchStreamGap } from './composeEvents';
 import { composerIndexes, projectSelection } from './projectSpace';
-import { snapshotNotice, snapshotWarningText } from '../../ui/src/workbench/disposition';
+import { snapshotWarningText } from '../../ui/src/workbench/disposition';
+
+export type OutgoingReview = {
+  preview: BrowserPreview;
+  prompt: string;
+  history: HistoryDraft[];
+  instruction: VisibleSkill | null;
+  items: ContextItem[];
+  stale: boolean;
+};
 
 const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
@@ -59,64 +64,17 @@ function problemText(error: unknown, fallback: string): string {
   return code ? workbenchRefusal(code[1] || code[2]) : detail;
 }
 
-function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client: ComposerClient; items: ContextItem[]; prompt: string; instruction: VisibleSkill | null; project: KnownSpace; help: boolean }): JSX.Element {
-  const { outcome, binding } = props.value;
-  const folders = props.help ? ['Release guides'] : composerIndexes(props.project).map(member => member.name);
-  const names = createNameResolver(props.project.members.map(member => ({ kind: 'index', id: member.id, name: member.name, folder: member.roots[0]?.path })));
-  const items = new Map(props.items.map(item => [item.evidence.id, item]));
-  const attached = outcome.status === 'ready' ? frozenAttachmentRows(outcome.attachment_utf8) : undefined;
-  const included = outcome.status === 'ready' ? outcome.receipt.included_item_ids : [];
-  const omissions: Omission[] = outcome.status === 'ready' ? outcome.receipt.omissions : outcome.omissions;
-  const omitted = (item: Omission) => item.reason === 'secret_redaction'
-    ? 'Sensitive content · ' + (item.secret_rule ?? 'redacted').replaceAll('_', ' ')
-    : (items.get(item.item_id)?.title ?? 'Context item') + (item.reason === 'budget' ? ' · Outside the attachment budget' : ' · Removed');
-  return <section class="panel wb-compose-preview" aria-label="Outgoing preview">
-    <h2>Outgoing preview</h2>
-    <h3>Message</h3><pre class="wb-compose-text">{props.prompt}</pre>
-    {contextScoringLines(props.value.screen_context_scoring, id => items.get(id)?.title).map(line => <p key={line}>{line}</p>)}
-    <dl>
-      <dt>Destination</dt><dd>{binding.destination}</dd>
-      <dt>Can read</dt><dd>{folders.join(', ') || 'No readable folders'}</dd>
-      <dt>Working folder</dt><dd><code>{binding.working_directory}</code></dd>
-      {binding.intended_write_folder ? <>
-        <dt>Intended write folder</dt><dd><code>{binding.intended_write_folder}</code></dd>
-      </> : null}
-      <dt>Editing</dt><dd>{EDIT_LEVEL_LABELS[binding.effective_edit_mode]}</dd>
-      <dt>Billing</dt><dd>Unknown</dd>
-      <dt>Attachment</dt><dd>{outcome.status === 'ready'
-        ? outcome.receipt.attachment_bytes + ' bytes of ' + outcome.receipt.attachment_budget_bytes
-        : (outcome.required_bytes ?? 'Unknown') + ' bytes required of ' + (outcome.attachment_budget_bytes ?? 'unknown')}</dd>
-    </dl>
-    {binding.intended_write_folder && !props.client.writeRootEnforced ? <p>This client can write elsewhere.</p> : null}
-    {outcome.status === 'ready' && !outcome.attachment_utf8 ? <p>No attachment will be sent.</p> : null}
-    {!props.help && workbenchPresentation.TechnicalDetails({ value: props.value, filename: 'airk-outgoing-preview.json' })}
-    {props.history.length > 0 && <section aria-label="Curated history"><h3>Curated history · {props.history.length} messages</h3>
-      {props.history.map((row,index)=><div key={index}><strong>{row.entry.role}</strong><pre class="wb-compose-text">{row.entry.text}</pre></div>)}</section>}
-    {props.instruction ? <details><summary>Outgoing instructions</summary>
-      <pre class="wb-compose-text">{props.instruction.text}</pre>
-    </details> : null}
-    {outcome.status === 'blocked' ? <p role="alert">{outcome.reason === 'oversized_pins'
-      ? 'Pinned items exceed the attachment budget. Trim or unpin an item to prepare again.'
-      : 'The draft could not be prepared. Check the selected sources and preview again.'}</p> : null}
-    {included.length ? <><h3>Included context</h3><ul aria-label="Included context">{included.map((id, position) => {
-      const item = items.get(id);
-      const origin = item?.evidence.origin;
-      const notice = snapshotNotice(props.value.evidence_warnings?.find(warning => warning.item_id === id)?.status);
-      return <li key={id}>
-        <strong>{item?.title ?? 'Context item'}</strong>
-        {notice && <span class="wk-badge wk-pending">{notice}</span>}
-        {origin ? 'screen_context' in origin ? <>
-          {' · From this screen'}
-        </> : <>
-          {' · ' + names.resolve('index', origin.index_id).label + ' · ' + origin.source_relative_path}
-          {' · ' + indexedVersion(origin.publication.token)}
-        </> : null}
-        {attached?.length === included.length && attached[position] && <pre class="wb-compose-text">{attached[position].text}</pre>}
-      </li>;
-    })}</ul></> : null}
-    {omissions.length ? <><h3>Omissions</h3><ul>{omissions.map(item =>
-      <li key={item.item_id}>{omitted(item)}</li>)}</ul></> : null}
-  </section>;
+function blockedPreviewMessage(outcome: Extract<BrowserPreview['outcome'], { status: 'blocked' }>): string {
+  if (outcome.reason === 'oversized_pins') {
+    if (outcome.required_bytes != null && outcome.attachment_budget_bytes != null) {
+      return `Pinned items need ${outcome.required_bytes.toLocaleString('en-US')} bytes and the limit is ${outcome.attachment_budget_bytes.toLocaleString('en-US')}. Trim or unpin an item, then preview again.`;
+    }
+    return 'Pinned items exceed the attachment limit. Trim or unpin an item, then preview again.';
+  }
+  if (outcome.reason === 'request_too_large') {
+    return 'The outgoing message is too large to send. Shorten the message or trim evidence, then preview again.';
+  }
+  return 'The draft could not be prepared. Check the selected sources and preview again.';
 }
 
 export function BrowserComposer(props: {
@@ -125,12 +83,13 @@ export function BrowserComposer(props: {
   shown: boolean; items: ContextItem[]; onContext(item: ContextItem): void;
   reportTurn?(report?: import('../../ui/src/workbench/runReview').TurnReport):void;
   reportAccess?(value:WriteAccess):void; openAgents():void; openProfiles():void; reviewSummary?:string; caseActivity?:JSX.Element;
-  inspectPacket?(value: BrowserPreview | undefined, prompt?: string):void; packetOpen?:boolean; editSelection?:number;
+  reviewOpen?: boolean;
+  onReview?(update: OutgoingReview | undefined | ((previous: OutgoingReview | undefined) => OutgoingReview | undefined)): void;
+  editSelection?: number;
 }): JSX.Element {
   const { project, items } = props;
   const [tab, setTab] = useState<ConversationTab>('Conversation');
   const [curating, setCurating] = useState(false);
-  const [inspectPreview, setInspectPreview] = useState(false);
   const [history, setHistory] = useState<HistoryDraft[]>([]);
   const sentPrompt = useRef('');
   const sentAgent = useRef('Agent');
@@ -157,6 +116,7 @@ export function BrowserComposer(props: {
   const selectedActivity = activityInstructions.find(row => row.name === activity);
   const helpChat = activity === 'Help chat';
   const instruction = visibleInstruction(!helpChat && includeBase, selectedActivity);
+  const instructionsLabel = helpChat ? 'None' : [!helpChat && includeBase ? 'Base instruction' : '', selectedActivity?.name ?? ''].filter(Boolean).join(', ') || 'None';
   const [context, setContext] = useState(true);
   const indexes = composerIndexes(project);
   const folders = [...new Set(indexes.flatMap(index => index.roots.filter(root => !root.missing).map(root => root.path)))];
@@ -213,12 +173,13 @@ export function BrowserComposer(props: {
     return () => props.reportTurn?.(undefined);
   },[phase,address,transcript.turn,transcript.gap,transcript.text,selectedScope,project.members,props.reportTurn]);
 
-  function invalidate() {
+  function invalidate(closeReview = false) {
     revision.current++;
     if (preview) setStale(true);
     setPreview(undefined);
     setSnapshotWarnings([]);
-    props.inspectPacket?.(undefined);
+    if (closeReview) props.onReview?.(undefined);
+    else props.onReview?.(previous => previous ? { ...previous, stale: true } : undefined);
   }
   const priorScope = useRef(selectedScope);
   useLayoutEffect(() => {
@@ -242,13 +203,15 @@ export function BrowserComposer(props: {
     setProblem('');
     setHint('');
     setStale(false);
+    props.onReview?.(undefined);
     if (!currentTurn.current || phase === 'terminal') {
       currentTurn.current = undefined;
       setAddress(undefined);
       setTranscript(emptyTranscript);
     }
   }, [selectedScope]);
-  useLayoutEffect(() => { invalidate(); }, [selectedScope, items, props.visible]);
+  useLayoutEffect(() => { invalidate(false); }, [items]);
+  useLayoutEffect(() => { invalidate(true); }, [selectedScope, props.visible]);
   useLayoutEffect(() => () => { mounted.current = false; revision.current++; }, []);
 
   function choose(next?: ComposerClient) {
@@ -297,12 +260,12 @@ export function BrowserComposer(props: {
       const unchanged = value && client && next?.id === client.id && next.version === client.version && value.generation === helper?.generation
         && next.modes.join() === client.modes.join() && revisionOf(next) === revisionOf(client);
       setHelper(value);
-      if (!value) invalidate();
+      if (!value) invalidate(true);
       else if (unchanged) setPermission(shown => shown && { ...shown, action_token: next.permission?.action_token });
       else choose(next);
     } catch (error) {
       if (!current()) return;
-      invalidate();
+      invalidate(true);
       setHelper(undefined);
       setCheckFailed(true);
       setProblem('Could not check the agents. ' + problemText(error, 'The Workbench helper did not answer.'));
@@ -388,17 +351,35 @@ export function BrowserComposer(props: {
 
   function prepare() {
     if (!props.visible || !client || !helper || !readiness.preview || locked.current) return;
-    invalidate();
+    revision.current++;
+    setPreview(undefined);
+    setSnapshotWarnings([]);
     setStale(false);
     setPreparing(true);
     const ticket = revision.current;
     const check = () => { if (!mounted.current || ticket !== revision.current) throw Error('The draft changed. Prepare a new preview.'); };
+    const draftPrompt = prompt, draftHistory = keptHistory, draftInstruction = instruction;
+    const draftItems = [...items];
     void action(async () => {
-      const selection = projectSelection(project, indexes.map(index => index.id).sort());
-      const next = await api.prepare(selection, conversation, browserId(), client, folder, effectiveEdit, helper.generation,
-        { permissionRevision: permission?.policy.settings_revision, prompt, context: !helpChat && context, skill: instruction, history:keptHistory, evidence: helpChat ? [] : items.map(item => item.evidence) }, check);
-      setPreview(next);
-      setInspectPreview(true);
+      try {
+        const selection = projectSelection(project, indexes.map(index => index.id).sort());
+        const next = await api.prepare(selection, conversation, browserId(), client, folder, effectiveEdit, helper.generation,
+          { permissionRevision: permission?.policy.settings_revision, prompt: draftPrompt, context: !helpChat && context, skill: draftInstruction, history: draftHistory, evidence: helpChat ? [] : draftItems.map(item => item.evidence) }, check);
+        if (next.outcome.status === 'blocked') {
+          props.onReview?.(undefined);
+          setProblem(blockedPreviewMessage(next.outcome));
+          return;
+        }
+        setPreview(next);
+        setTab('Conversation');
+        props.onReview?.({
+          preview: next, prompt: draftPrompt, history: draftHistory, instruction: draftInstruction,
+          items: draftItems, stale: false,
+        });
+      } catch (error) {
+        props.onReview?.(undefined);
+        throw error;
+      }
     }).finally(() => { if (mounted.current) setPreparing(false); });
   }
 
@@ -420,7 +401,7 @@ export function BrowserComposer(props: {
         if (sendingRevision === revision.current && sendingEpoch === scopeEpoch.current) setSnapshotWarnings(sent.sources);
         return;
       }
-      if (sendingRevision === revision.current) { invalidate(); setStale(false); }
+      if (sendingRevision === revision.current) { invalidate(true); setStale(false); }
       if (sent.status === 'refused') { setProblem(workbenchRefusal(sent.code)); return; }
       const sameScope = sendingEpoch === scopeEpoch.current && selectedScope === liveScope.current;
       historyScope.current = sameScope ? selectedScope : undefined;
@@ -485,7 +466,19 @@ export function BrowserComposer(props: {
     : tooLong && found.preview ? stopped('Shorten the message or keep fewer earlier messages.')
     : found.preview && !helpChat && !client?.modes.includes(effectiveEdit) ? stopped('Choose a permission.') : found;
 
-  const setup = !helper ? null
+  const reviewingNow = Boolean(props.reviewOpen && preview?.outcome.status === 'ready' && !stale && !inFlight);
+  const reviewedRows = reviewingNow && preview ? [
+    { label: 'Agent', value: preview.binding.destination },
+    { label: 'Working folder', value: preview.binding.working_directory, code: true },
+    { label: 'Permission', value: EDIT_LEVEL_LABELS[preview.binding.effective_edit_mode] },
+    { label: 'Can read', value: (helpChat ? ['Release guides'] : indexes.map(member => member.name)).join(', ') || 'No readable folders' },
+    { label: 'Billing', value: 'Unknown' },
+    { label: 'Earlier messages', value: keptHistory.length ? keptHistory.length + (keptHistory.length === 1 ? ' message' : ' messages') : 'None' },
+    { label: 'Instructions', value: instructionsLabel },
+    { label: 'Sub-agents', value: 'Off. The terminal Workbench can allow them with /subagents on.', command: '/subagents on' },
+  ] : undefined;
+
+  const setup = !helper || reviewingNow ? null
     : !agents.length ? workbench.Setup('No supported agents were found. Install ' + SUPPORTED_AGENTS + '.',
       { button: <button type="button" onClick={props.openAgents}>Open Agents in Management</button> })
     : signIn ? workbench.Setup(agent + ' is not signed in. Run this in a terminal, then press Refresh agents.', { command: copyCommand(signIn) })
@@ -526,20 +519,16 @@ export function BrowserComposer(props: {
 
   const measured = publishedBytes !== undefined ? publishedBytes.toLocaleString() + ' bytes' : sourceBytes.toLocaleString() + ' source bytes';
   const body = <>
-    {curating && <section aria-label="Curate messages"><h3>Curate messages</h3>
+    {curating && !reviewingNow && <section aria-label="Curate messages"><h3>Curate messages</h3>
       {history.map((row, index) => <label key={index}><input type="checkbox" checked={row.choice === 'keep'} disabled={off}
         onChange={event => {
           const kept = event.currentTarget.checked;
           setHistory(rows => rows.map((item, at) => at === index ? { ...item, choice: kept ? 'keep' : 'exclude' } : item));
           invalidate();
         }} />{row.entry.role} · {row.entry.text}</label>)}</section>}
+    {tab === 'Conversation' && reviewingNow && <p>The message and its evidence are ready for your review.</p>}
     {tab === 'Conversation' && turn}
-    {tab === 'Context' && props.packetOpen && preview && <div class="wk-context-summary">
-      <h3>You · message draft</h3><p>{prompt}</p>
-      <h3>Agent destination</h3><p>{agentDestination(agent, preview.binding.destination)} · Billing unknown. Send sends the reviewed message and evidence to this destination.</p>
-      <h3>Workbench session</h3><p>{keptHistory.length ? keptHistory.length + ' curated messages in this turn.' : 'Fresh session. No prior messages selected.'}</p>
-    </div>}
-    <div hidden={tab !== 'Context' || props.packetOpen}><h3>Context for the next message</h3>
+    <div hidden={tab !== 'Context'}><h3>Context for the next message</h3>
       <p>{included.length} items you added{included.length && included.every(item => !('screen_context' in item.evidence.origin)) ? ' from search' : ''} · {preview?.outcome.status === 'ready' ? preview.outcome.receipt.attachment_bytes.toLocaleString() + ' of ' + preview.outcome.receipt.attachment_budget_bytes.toLocaleString() + ' bytes' : measured} · <button type="button" class="wk-link" onClick={editContext}>Edit</button></p>
       {workbench.ContextItems(items, editContext, item => {
         const { origin } = item.evidence;
@@ -552,12 +541,6 @@ export function BrowserComposer(props: {
       && <TurnActivity key={JSON.stringify([selectedScope, address.owner_generation, address.conversation_id, address.click_id, observe, phase])}
         project={project} address={address} refresh={String(observe) + '/' + phase} packet={sentPacket.current} controls={null} />}
     {tab === 'Conversation' && props.reviewSummary && <article class="wk-chat-message"><strong>Workbench · review draft</strong><p>{props.reviewSummary}</p></article>}
-    {preview && client && <details class="wk-preview-inspector" open={inspectPreview} onToggle={event => setInspectPreview(event.currentTarget.open)}>
-      <summary>Outgoing preview · {preview.outcome.status === 'ready' ? 'Ready to send' : 'Blocked'}</summary>
-      {preview.outcome.status === 'ready' && props.inspectPacket && <button type="button" data-help-action="open-packet"
-        onClick={() => { props.inspectPacket?.(preview, prompt); setTab('Context'); setInspectPreview(false); }}>Inspect packet in workspace</button>}
-      <Preview history={keptHistory} value={preview} client={client} items={items} prompt={prompt} instruction={instruction} project={project} help={helpChat} />
-    </details>}
   </>;
 
   const options = <details class="wk-conversation-options"><summary>Instructions and saved permission</summary>
@@ -592,6 +575,7 @@ export function BrowserComposer(props: {
   return <div class="wb-compose" id="project-chat">{workbench.Conversation({
     helper: helper === null && !inFlight ? { message: found.message, checking: checkingClients, check: () => void checkClients(),
       command: copyCommand(helperCommand(project.id)) } : undefined,
+    reviewed: reviewedRows,
     agent: { value: client?.id ?? '', disabled: off || !agents.length,
       rows: agents.length ? agents.map(row => {
         const state = agentState({ available: row.modes.length > 0, statusLabel: row.statusLabel });
@@ -610,19 +594,19 @@ export function BrowserComposer(props: {
       } },
     writesElsewhere: !!client?.modes.length && !client.writeRootEnforced && !readOnly && folders.includes(folder),
     ask, tab, selected: included.length, activity: !!address || !!props.caseActivity, setup, body,
-    selectTab: next => { setTab(next); setInspectPreview(false); },
-    curate: history.length ? <button type="button" class="wk-curate" aria-expanded={curating} onClick={() => setCurating(!curating)}>Curate messages</button> : null,
-    evidence: !inFlight && !helpChat && included.length ? { attached: context, disabled: off, attach,
-      bytes: context ? publishedBytes ?? sourceBytes : sourceBytes,
+    selectTab: next => { setTab(next); },
+    curate: !reviewingNow && history.length ? <button type="button" class="wk-curate" aria-expanded={curating} onClick={() => setCurating(!curating)}>Curate messages</button> : null,
+    evidence: !reviewingNow && !inFlight && !helpChat && included.length ? { attached: context, disabled: off, attach,
+      bytes: sourceBytes, prepared: publishedBytes,
       sources: included.map(({ title, evidence: { origin, lines } }) => ({
         path: 'screen_context' in origin ? title : origin.source_relative_path,
         lines: lines ? (lines.first === lines.last ? 'line ' + lines.first : 'lines ' + lines.first + '–' + lines.last) : '' })) } : undefined,
-    message: inFlight && (ask || tab !== 'Conversation') ? undefined : { value: prompt, disabled: off, problem: tooLong,
+    message: reviewingNow || (inFlight && (ask || tab !== 'Conversation')) ? undefined : { value: prompt, disabled: off, problem: tooLong,
       type: value => { setPrompt(value); invalidate(); } },
-    options: inFlight ? null : options,
+    options: reviewingNow || inFlight ? null : options,
     notices: [
       helpChat ? <p>Read only. Release documentation only. Claude API usage may be billed.</p> : null,
-      keptHistory.length > 0 ? <p class="wk-history-count">Curated history · {keptHistory.length} messages · {historyBytes.toLocaleString()} bytes</p> : null,
+      !reviewingNow && keptHistory.length > 0 ? <p class="wk-history-count">Curated history · {keptHistory.length} messages · {historyBytes.toLocaleString()} bytes</p> : null,
       snapshotWarnings.length > 0 ? <p role="status">{snapshotWarningText(snapshotWarnings, id => indexes.find(index => index.id === id)?.name)}</p> : null,
     ],
     problem,
