@@ -83,7 +83,10 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     const deadline = performance.now() + 120_000;
     for (;;) {
       const { pending_job: next, observation } = await fixture.invoke(['progress', '--service-project', fixture.binding]);
-      if (!next && !['pending', 'running'].includes(observation?.job?.state) && await screen.evaluate(ready)) return;
+      if (!next && !['pending', 'running'].includes(observation?.job?.state) && await screen.evaluate(ready)) {
+        if (observation?.job) assert.equal(observation.job.state, 'succeeded', fixture.indexName + ' did not apply its change');
+        return;
+      }
       if (performance.now() >= deadline) {
         const status = (await port.wire()).filter(row => matchIndex(fixture, row.input)).at(-1);
         assert.fail(fixture.indexName + ' did not settle: ' + JSON.stringify({ next, job: observation?.job, ...unread(status ?? {}) }) + ' ' + (await port.snapshot()).slice(0, 600));
@@ -513,7 +516,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     await result('catalog.source_draft', () => port.click('Review source change'));
     await port.fill('Type ' + fixture.nativeName + ' to confirm', fixture.nativeName);
     assert.equal((await apply()).output.ok, true);
-    await sourceShows(leaf, 'Excluded');
+    await sourceShows(leaf, 'Excluded · only this path');
     await settled();
     const applied = await result('catalog.policy_status', () => port.click('Check source policy'));
     const [rule] = applied.output.result.snapshot.policy.denies.filter(item => item.path === leaf);
@@ -732,6 +735,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     await addFolder(another, secondData, name);
     await result('catalog.index_setup_draft', () => port.click('Review setup'));
     const second = await addReviewed();
+    assert.equal(second?.stage, 'ready');
     await port.click('Follow progress');
     // The link names the job while one is running.
     const jobLink = '(' + named('main .page-facts button', 'View job') + ' ?? ' + named('main .page-facts button', 'View jobs') + ')';
