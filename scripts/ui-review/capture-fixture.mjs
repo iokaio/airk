@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { observeBrowserControls } from './browser-control-inventory.mjs';
-import { person } from '../../packages/admin/test/person.mjs';
 
 const sizes = [
   { label: 'panel', width: 1280, height: 800 },
@@ -32,12 +31,11 @@ export async function captureFixturePage(browser, { origin, directory, scene, fu
     await writeFile(join(destination, scene + '-controls.json'), JSON.stringify(inventory, null, 2) + '\n', { flag: 'wx' });
   }
 
-  const user = person(browser);
+  // Setting the capture palette is fixture setup, including on pages with a modal open.
   const setMode = async mode => {
-    const setting = String(mode === 'dark');
-    if (await browser.evaluate(checked) !== setting) await user.press(control);
-    await user.see(onFixture + ' && ' + checked + ' === ' + JSON.stringify(setting)
-      + ' && document.body.dataset.airkAppearance === ' + JSON.stringify(mode));
+    const setting = JSON.stringify(String(mode === 'dark'));
+    await browser.evaluate('(() => { const button = ' + control + '; if (!button || button.matches(":disabled")) throw Error("Appearance control unavailable"); if (button.getAttribute("aria-checked") !== ' + setting + ') button.click(); })()');
+    await browser.observed(onFixture + ' && ' + checked + ' === ' + setting + ' && document.body.dataset.airkAppearance === ' + JSON.stringify(mode));
   };
   const paths = [];
   try {
