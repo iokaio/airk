@@ -10,13 +10,14 @@ Download a folder and open its `index.html` in a browser. GitHub shows the HTML 
 | SCR-02 | Search and the agent conversation in the browser | [Drawings](scr-02/index.html) · [controls](scr-02/controls.md) | Owner, 13 December 2026, decision 116 |
 | SCR-03 | Search and the agent turn in VS Code | [Drawings](scr-03/index.html) · [controls](scr-03/controls.md) | Owner, 13 December 2026, decision 117 |
 | SCR-04 | Evidence and Context in both hosts | [Drawings](scr-04/index.html) · [controls](scr-04/controls.md) | Coordinator, 14 December 2026, with corrections |
+| SCR-05 | Records, Activity and the role Help articles in both hosts | [Drawings](scr-05/index.html) · [controls](scr-05/controls.md) | Coordinator, 14 December 2026, with corrections |
 | SCR-06 | Agents in both hosts and VS Code Management | [Drawings](scr-06/index.html) · [controls](scr-06/controls.md) | Coordinator, 13 December 2026, with corrections |
 | SCR-07 | VS Code status bar, side bar and setup | [Drawings](scr-07/index.html) · [controls](scr-07/controls.md) | Coordinator, 14 December 2026, with corrections |
 | SCR-08 | Browser Overview and the other Management pages | [Drawings](scr-08/index.html) · [controls](scr-08/controls.md) | Coordinator, 14 December 2026, with corrections |
 | SCR-09 | Terminal | [Notes](scr-09/README.txt) · [first open and search](scr-09/01-first-open-and-search.txt) · [picker](scr-09/02-picker.txt) · [draft, turn and evidence](scr-09/03-draft-turn-and-evidence.txt) · [launch and index status](scr-09/04-launch-and-index-status.txt) | Coordinator, 13 December 2026, with corrections |
 | SCR-10 | Installers and READMEs | [Windows](scr-10/windows.txt) · [Linux and macOS](scr-10/unix.txt) · [READMEs](scr-10/readmes.txt) · [hook cleanup](scr-10/hook-cleanup.txt) | Coordinator, 13 December 2026, with corrections |
 
-SCR-05 has no approved drawings yet. Add each set here when it is approved.
+Every screen now has an approved set.
 
 ## Corrections and later decisions
 
