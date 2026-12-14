@@ -13,6 +13,7 @@ out/agentFacts.js
 out/airkctl/adminChunks.js
 out/airkctl/agents/index.js
 out/airkctl/agents/jsonc.js
+out/airkctl/agents/locations.js
 out/airkctl/agents/management.js
 out/airkctl/agents/managementHost.js
 out/airkctl/agents/managementWebview.js
@@ -67,6 +68,7 @@ out/management/panel.js
 out/management/serviceRequestPage.js
 out/management/serviceWebview.js
 out/management/webview.js
+out/managementStatus.js
 out/nativeGate.js
 out/nativeMetadata.js
 out/nativeMetadataCodec.js

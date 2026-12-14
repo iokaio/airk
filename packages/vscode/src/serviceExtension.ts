@@ -31,8 +31,7 @@ import {
     type Client, type RemovedEntry,
 } from './airkctl/agents/index';
 import { refusalOf } from './airkctl/features/windowAgents';
-import { agentConnectRefusalGuidance } from './management/pageState';
-import { AGENT_CATALOG } from './generated/i3.agent-catalog';
+import { agentConnectRefusalGuidance } from './managementStatus';
 import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
 import { registerWorkbenchVscode } from './workbench/index';
 import { registerManagementVscode } from './management/index';
@@ -172,9 +171,10 @@ function installPrerequisitesHtml(rows: readonly PrerequisiteRow[], checking: bo
         + 'document.getElementById("recheck")?.addEventListener("click",()=>vscode.postMessage({type:"setup.recheck"}));'
         + 'document.getElementById("automatic").addEventListener("click",()=>vscode.postMessage({type:"setup.automatic"}));');
 }
-const agentLabels: Readonly<Record<string, string>> = Object.fromEntries(
-    AGENT_CATALOG.windows.flatMap(agent => [agent.id, ...agent.aliases].map(id => [id, agent.display_name])),
-);
+const agentLabels: Readonly<Record<string, string>> = {
+    claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', gemini: 'Gemini CLI',
+    antigravity: 'Antigravity', cursor: 'Cursor', roo: 'Roo Code', junie: 'Junie',
+};
 
 function stateMessage(state: AirkctlState): string {
     switch (state.kind) {

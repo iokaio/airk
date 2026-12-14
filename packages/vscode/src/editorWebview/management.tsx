@@ -22,8 +22,9 @@ import { RecordSettings, SavedRunActivity, type RecordPolicyChange } from '../..
 import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate, SettingsDocument, SkillChange } from '../../../contracts-gen/i3';
 import { LocalScoring } from '../../../admin/src/localScoring';
 import { nativeScoringStatus } from '../scoringPresentation';
-import { agentConnectionsNeedCheck, focusedIndexIsPaused, type CatalogExportRequest, type IndexStatusRequest, type LifecycleState,
-  type ManagementSetupRequest, type PublicManagementObservation, type ScoringChange, type ScoringPanelState } from '../management/pageState';
+import { agentConnectionsNeedCheck, focusedIndexIsPaused } from '../managementStatus';
+import type { CatalogExportRequest, IndexStatusRequest, LifecycleState, ManagementSetupRequest,
+  PublicManagementObservation, ScoringChange, ScoringPanelState } from '../management/pageState';
 
 export { DESTINATIONS } from '../../../ui/src/destinations';
 

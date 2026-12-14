@@ -317,7 +317,7 @@ test('Management applies the confirmed narrowing, clear and external WindowScope
 test('package contributes the Workbench launcher and commands for the Management and Help editor panels', () => {
     const manifest = JSON.parse(readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
     assert.deepEqual(manifest.files.filter((name: string) => name.startsWith('out/management/')), [
-        'out/management/catalog.js', 'out/management/index.js', 'out/management/panel.js', 'out/management/pageState.js', 'out/management/contracts.js',
+        'out/management/catalog.js', 'out/management/index.js', 'out/management/panel.js', 'out/management/contracts.js',
         'out/management/native.js', 'out/management/helpPanel.js', 'out/management/webview.js', 'out/management/serviceWebview.js',
         'out/management/serviceRequestPage.js', 'out/management/impact/impact.js',
         'out/management/impact/resultData.js', 'out/management/impact/resultPanel.js']);

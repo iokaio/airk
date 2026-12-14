@@ -33,7 +33,15 @@ def archive_payload(file, expected_digest, *, predecessor=False):
         manifest = json.loads(archive.read("extension/package.json"))
         if (manifest.get("publisher"), manifest.get("name")) != ("iokaio", "airk"):
             raise ValueError("Unexpected VSIX identity")
-        roster = "expected-vsix-files-1.8.230.txt" if predecessor and manifest["version"] == "1.8.230" else "expected-vsix-files.txt"
+        if predecessor:
+            roster = {
+                "1.8.230": "expected-vsix-files-1.8.230.txt",
+                "1.9.0": "expected-vsix-files-1.9.0.txt",
+            }.get(manifest.get("version"))
+            if roster is None:
+                raise ValueError("No reviewed VSIX inventory for the requested predecessor version")
+        else:
+            roster = "expected-vsix-files.txt"
         sealed = {name for name in Path(__file__).with_name(roster).read_text().splitlines()
                   if name and not name.startswith("#")}
         for member in members:

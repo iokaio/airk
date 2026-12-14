@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
-import { agentConnectionsNeedCheck, focusedIndexIsPaused } from './pageState';
+import { agentConnectionsNeedCheck, focusedIndexIsPaused } from '../managementStatus';
 import { bindAppearance, currentAppearance } from '../appearance';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';

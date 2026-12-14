@@ -73,6 +73,22 @@ def universal_candidate(directory, version=SPLIT, preview=False, commit=COMMIT, 
 
 
 class VsixContracts(unittest.TestCase):
+    def test_update_inventory_is_accepted_by_published_190_loader(self):
+        # This is the path rule published by the 1.9.0 loader. Do not update it
+        # with the current loader: an already running 1.9.0 window uses this rule.
+        published = re.compile(
+            r"(?:package\.json|images/airk\.svg"
+            r"|out/help-manifest\.json"
+            r"|out/generated/readBudget\.js"
+            r"|out/workbench/(?:index|panel|contracts|model|webview|evidencePanel|evidenceReads|export|releaseInstructions|searchProjection|reviewIntents|reviewOperations)\.js"
+            r"|out/management/(?:catalog|index|panel|contracts|native|helpPanel|webview|serviceWebview|serviceRequestPage|impact/(?:impact|resultData|resultPanel))\.js"
+            r"|out/airkctl/bootstrap/(?:controller|release|system|provenance)\.js"
+            r"|out/(?:airkctl/(?:(?:agents|features|status)/)?)?[A-Za-z0-9_-]+\.(?:js|css)"
+            r"|node_modules/jsonc-parser/(?:package\.json|lib/umd/(?:main|impl/[A-Za-z-]+)\.js))"
+        )
+        rejected = [name for name in package.update_inventory_paths() if not published.fullmatch(name)]
+        self.assertEqual(rejected, [], "The published 1.9.0 loader rejects these update inventory paths")
+
     def test_vsix_manifest_patterns_cover_exactly_the_sealed_runtime_outputs(self):
         manifest = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as directory:
@@ -389,6 +405,36 @@ class VsixContracts(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, "update inventory|Reviewed extension"):
                             package.verify_vsix(archive, expected, version=SPLIT)
+
+    def test_integrated_inventory_uses_the_exact_published_190_predecessor_roster(self):
+        inventory = Path(__file__).resolve().parents[1] / "integrated-suite" / "extension-inventory.py"
+        spec = importlib.util.spec_from_file_location("release_inventory", inventory)
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        version = "1.9.0"
+        values = universal_values(version)
+        for name in ("NOTICE", "THIRD_PARTY_NOTICES.md", "node_modules/jsonc-parser/LICENSE.md",
+                     "images/icon.png", "images/local-evidence.png", "images/index-to-context.png",
+                     *package.MODEL_NOTICE_FILES):
+            values[name] = b"fixture content"
+        update = json.loads(values["airk-update.json"])
+        for path in ("out/airkctl/agents/locations.js", "out/managementStatus.js"):
+            del values[path]
+            del update["files"][path]
+        values["airk-update.json"] = json.dumps(update).encode()
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "predecessor.vsix"
+            write_vsix(archive, values, vsix_manifest(version))
+            digest = package.digest(archive.read_bytes())
+            manifest, _, _ = release.archive_payload(archive, digest, predecessor=True)
+            self.assertEqual(manifest["version"], "1.9.0")
+            with self.assertRaisesRegex(ValueError, "Sealed VSIX inventory differs"):
+                release.archive_payload(archive, digest)
+
+            values["package.json"] = json.dumps({"name": "airk", "publisher": "iokaio", "version": "1.9.99"}).encode()
+            write_vsix(archive, values, vsix_manifest("1.9.99"))
+            with self.assertRaisesRegex(ValueError, "No reviewed VSIX inventory"):
+                release.archive_payload(archive, package.digest(archive.read_bytes()), predecessor=True)
 
     def test_integrated_inventory_refuses_safetensors_disguised_as_a_notice(self):
         inventory = Path(__file__).resolve().parents[1] / "integrated-suite" / "extension-inventory.py"
