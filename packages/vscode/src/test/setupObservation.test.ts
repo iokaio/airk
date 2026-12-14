@@ -73,6 +73,8 @@ test('CLI status and control distinguish published, building, failed and paused 
         { name: 'first build running without work in status', published: false, state: 'running',
             expected: { textReady: 'building', textFilesDone: 96, textFilesTotal: 312 } },
         { name: 'finished since last read even if progress is older', published: true, state: 'running', expected: { textReady: 'ready' } },
+        { name: 'first text build queued behind model preparation', published: false, state: 'queued',
+            expected: { textReady: 'building' } },
         { name: 'failed on the first build', published: false, state: 'failed', expected: { textReady: 'failed' } },
         { name: 'paused on the first build', published: false, state: 'paused', expected: {} },
         { name: 'unpublished and no active build', published: false, state: 'idle', expected: {} },
@@ -97,6 +99,35 @@ test('CLI status and control distinguish published, building, failed and paused 
             { catalog_detail: { entity: { kind: 'index', id: setupIndex }, expected_catalog_revision: null } },
             ...(example.published ? [] : [{ progress: { project: setupBinding } }]),
         ]);
+    });
+});
+
+test('idle progress across a publication boundary reads CLI status once more', async t => {
+    const cases = [
+        { name: 'publication arrives', published: true, progress: 'idle' },
+        { name: 'publication arrives before the terminal job reply', published: true, progress: 'settled' },
+        { name: 'still unpublished', published: false, progress: 'idle' },
+    ] as const;
+    for (const { name, published, progress } of cases) await t.test(name, async () => {
+        const order: string[] = [];
+        let readAfterProgress = false;
+        const facts = await observeSetupIndex({
+            async json(argv) {
+                assert.deepEqual(argv, ['index', 'status', '--index', setupIndex]);
+                order.push('status');
+                return setupIndexStatus(readAfterProgress && published);
+            },
+            async invoke() { return assert.fail('The reader must use status JSON and native control.'); },
+            async control(method) {
+                if (Object.hasOwn(method as object, 'catalog_detail')) return setupCatalogDetail(setupIndex);
+                assert.deepEqual(method, { progress: { project: setupBinding } });
+                order.push('progress');
+                readAfterProgress = true;
+                return setupIndexProgress(progress);
+            },
+        }, setupIndex);
+        assert.deepEqual(facts, published ? { textReady: 'ready' } : {});
+        assert.deepEqual(order, ['status', 'progress', 'status']);
     });
 });
 

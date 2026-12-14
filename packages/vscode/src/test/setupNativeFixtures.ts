@@ -27,8 +27,8 @@ export function setupIndexStatus(available: boolean) {
     return reply;
 }
 
-export function setupIndexProgress(state: 'idle' | 'running' | 'failed' | 'paused', done = 96, total = 312) {
-    if (state === 'idle') return { ...structuredClone(control.idle), project: setupBinding };
+export function setupIndexProgress(state: 'idle' | 'queued' | 'running' | 'failed' | 'paused' | 'settled', done = 96, total = 312) {
+    if (state === 'idle' || state === 'queued' || state === 'settled') return structuredClone(control[state]);
     const reply = structuredClone(control.progress);
     const { observation } = reply;
     reply.project = observation.worker.project = observation.job.project = setupBinding;

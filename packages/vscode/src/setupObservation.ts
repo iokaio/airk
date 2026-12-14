@@ -59,10 +59,11 @@ function textWork(work: unknown): TextFacts {
     const value = record(work);
     const sample = record(value.progress);
     const sampledJob = record(sample.job);
-    const current = sampledJob.state === 'running' || sampledJob.state === 'pending';
-    const job = current ? sampledJob : record(value.pending_job ?? (Array.isArray(value.queued_jobs) ? value.queued_jobs[0] : undefined));
     const updatesText = (kind: unknown) => kind === 'index' || kind === 'reconcile' || kind === 'rebuild';
-    if (!updatesText(job.kind) || value.project_paused === true) {
+    const activeText = (job: Record<string, unknown>) => updatesText(job.kind) && (job.state === 'running' || job.state === 'pending');
+    const current = activeText(sampledJob);
+    const queued = [value.pending_job, ...(Array.isArray(value.queued_jobs) ? value.queued_jobs : [])];
+    if ((!current && !queued.some(job => activeText(record(job)))) || value.project_paused === true) {
         return updatesText(sampledJob.kind) && sampledJob.state === 'failed' ? { textReady: 'failed' } : {};
     }
     const progress = current ? record(sample.progress) : {};
@@ -72,27 +73,26 @@ function textWork(work: unknown): TextFacts {
 }
 
 export async function observeSetupIndex(session: Session, indexId: string): Promise<IndexRead> {
-    const [status, detail] = await Promise.allSettled([
-        session.json(['index', 'status', '--index', indexId]),
-        catalogDetail(session, 'index', indexId),
-    ]);
+    const readPublication = async () => {
+        const tool = record(await session.json(['index', 'status', '--index', indexId]));
+        return tool.isError === false ? statusSummary(record(tool.structuredContent)).indexState : 'unknown';
+    };
+    const [status, detail] = await Promise.allSettled([readPublication(), catalogDetail(session, 'index', indexId)]);
     if (detail.status === 'fulfilled' && !detail.value) return { removed: true };
-    let noPublicationObserved = false;
-    if (status.status === 'fulfilled') {
-        const tool = record(status.value);
-        if (tool.isError === false) {
-            const publication = statusSummary(record(tool.structuredContent)).indexState;
-            if (publication === 'available') return { textReady: 'ready' };
-            noPublicationObserved = publication === 'unavailable';
-        }
-    }
+    if (status.status === 'fulfilled' && status.value === 'available') return { textReady: 'ready' };
     const binding = detail.status === 'fulfilled' ? record(detail.value?.backing).binding : undefined;
     if (typeof binding === 'string' && /^[0-9a-f]{64}$/.test(binding)) {
         const progress = await session.control({ progress: { project: binding } });
         if (progress.status === 'progress') {
             const evidence = textWork({ progress: progress.observation, pending_job: progress.pending_job,
                 queued_jobs: progress.queued_jobs, project_paused: progress.project_paused });
-            if (evidence.textReady !== undefined || noPublicationObserved) return evidence;
+            if (evidence.textReady !== undefined) return evidence;
+            if (status.status === 'fulfilled' && status.value === 'unavailable') {
+                // The index may have published between the status and progress reads.
+                const current = await readPublication();
+                if (current === 'available') return { textReady: 'ready' };
+                if (current === 'unavailable') return evidence;
+            }
         }
     }
     throw Error('AIRK could not check whether text search is ready.');

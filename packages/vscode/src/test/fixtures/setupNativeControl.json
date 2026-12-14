@@ -1,14 +1,16 @@
 {
   "sources": {
-    "catalogDetail": "crates/airkctl/src/cli/tests.rs native inspect fixture: detail(index())",
-    "progress": "crates/airkctl/src/cli/workbench/tests.rs vector_index_status_distinguishes_live_build_phases response",
-    "idle": "crates/airk-core/src/service.rs LEGACY_REPLY"
+    "catalogDetail": "capture_ui_review Windows setup-readiness: catalog_detail before publication",
+    "progress": "capture_ui_review Windows setup-readiness: running Progress when the reader observed the first publication",
+    "idle": "capture_ui_review Windows setup-readiness: Progress with no observation or pending job",
+    "queued": "capture_ui_review Windows setup-readiness: Progress with the text job queued behind model preparation",
+    "settled": "capture_ui_review Windows setup-readiness: Progress after the text job finished"
   },
   "catalogDetail": {
     "status": "catalog_detail",
     "detail": {
-      "namespace": "04040404040404040404040404040404",
-      "revision": 1,
+      "namespace": "6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e",
+      "revision": 4,
       "item": {
         "kind": "index",
         "value": {
@@ -21,7 +23,7 @@
             "collection": "fixture"
           },
           "definition_revision": 1,
-          "source_revision": 1,
+          "source_revision": 2,
           "policy": null,
           "tombstone": false,
           "source_import": "complete"
@@ -29,67 +31,215 @@
       }
     },
     "capabilities": {
-      "maximum_registry_schema": 2,
+      "maximum_registry_schema": 13,
       "authority_contract": 1,
       "policy_contract": 1,
+      "reference_refresh_contract": 1,
       "production_activation_enabled": true
     }
   },
   "progress": {
     "status": "progress",
-    "project": "1111111111111111111111111111111111111111111111111111111111111111",
+    "project": "0505050505050505050505050505050505050505050505050505050505050505",
     "observation": {
       "worker": {
-        "service": "22222222222222222222222222222222",
-        "worker": "33333333333333333333333333333333",
-        "project": "1111111111111111111111111111111111111111111111111111111111111111",
+        "service": "71c01e8dc6e1a64a5e9585858dfd04fd",
+        "worker": "0d06aa78aac255b8275ec07f71dbd858",
+        "project": "0505050505050505050505050505050505050505050505050505050505050505",
         "fencing_generation": 1
       },
       "current_fencing_generation": 1,
+      "progress": {
+        "job": "0a14ba62523c6a9bfcad3f5c87cbaa31f26a839190a99a126b82861632d804d0",
+        "grant": "86e2208141533e45a955076296a2075e",
+        "sequence": 1611,
+        "phase": "extracting",
+        "paused": false,
+        "stalled": false,
+        "elapsed_ms": 9480,
+        "phase_elapsed_ms": 1285,
+        "phase_totals_ms": {
+          "starting": 18,
+          "discovering": 420,
+          "extracting": 7785,
+          "preparing": 159,
+          "publishing": 1087
+        },
+        "last_advance_age_ms": 10,
+        "unpaused_idle_ms": 10,
+        "captured_files": 785,
+        "extracted_files": 785,
+        "prepared_changes": 652,
+        "committed_changes": 652,
+        "publications": 6,
+        "verified_objects": 0,
+        "indexed_files": 652,
+        "total_files": null,
+        "completed_semantic_units": null,
+        "publication": "airk-r1:562c9c8eadcf25801b498e23fc20bc99:7:a38f524f346cef4ee9866d16850184b410e107752ec3b5d3dd80ef72c3833715"
+      },
+      "observed_unix_ms": 1797257079385,
       "job": {
-        "id": "4444444444444444444444444444444444444444444444444444444444444444",
-        "project": "1111111111111111111111111111111111111111111111111111111111111111",
-        "kind": "vectors",
+        "id": "0a14ba62523c6a9bfcad3f5c87cbaa31f26a839190a99a126b82861632d804d0",
+        "project": "0505050505050505050505050505050505050505050505050505050505050505",
+        "kind": "index",
         "state": "running",
         "fencing_generation": 1,
         "attempts": 1,
         "outcome": null
-      },
-      "observed_unix_ms": 3723000,
-      "progress": {
-        "job": "4444444444444444444444444444444444444444444444444444444444444444",
-        "grant": "55555555555555555555555555555555",
-        "sequence": 2,
-        "phase": "embedding",
-        "paused": false,
-        "stalled": false,
-        "elapsed_ms": 3000,
-        "phase_elapsed_ms": 2000,
-        "phase_totals_ms": {},
-        "last_advance_age_ms": 1000,
-        "unpaused_idle_ms": 1000,
-        "captured_files": 0,
-        "extracted_files": 0,
-        "prepared_changes": 0,
-        "committed_changes": 0,
-        "publications": 0,
-        "verified_objects": 0,
-        "indexed_files": null,
-        "total_files": null,
-        "completed_semantic_units": null,
-        "publication": null
       }
-    }
+    },
+    "pending_job": {
+      "id": "f79ff1b91fb33708c9dff0b10be7f5b22bb21cad309b1dc6cbd4d3de5964fc87",
+      "project": "0505050505050505050505050505050505050505050505050505050505050505",
+      "kind": "model_setup",
+      "state": "pending",
+      "fencing_generation": 1,
+      "attempts": 1,
+      "outcome": null
+    },
+    "queued_jobs": [
+      {
+        "id": "f79ff1b91fb33708c9dff0b10be7f5b22bb21cad309b1dc6cbd4d3de5964fc87",
+        "project": "0505050505050505050505050505050505050505050505050505050505050505",
+        "kind": "model_setup",
+        "state": "pending",
+        "fencing_generation": 1,
+        "attempts": 1,
+        "outcome": null
+      }
+    ],
+    "queue_truncated": false,
+    "project_paused": false,
+    "pending_paused": false,
+    "observed_unix_ms": 1797257079858
   },
   "idle": {
     "status": "progress",
-    "project": "1111111111111111111111111111111111111111111111111111111111111111",
+    "project": "0505050505050505050505050505050505050505050505050505050505050505",
     "observation": null,
     "pending_job": null,
     "queued_jobs": [],
-    "queue_truncated": null,
-    "project_paused": null,
-    "pending_paused": null,
-    "observed_unix_ms": null
+    "queue_truncated": false,
+    "project_paused": false,
+    "pending_paused": false,
+    "observed_unix_ms": 1797257068740
+  },
+  "queued": {
+    "status": "progress",
+    "project": "0505050505050505050505050505050505050505050505050505050505050505",
+    "observation": null,
+    "pending_job": {
+      "id": "f79ff1b91fb33708c9dff0b10be7f5b22bb21cad309b1dc6cbd4d3de5964fc87",
+      "project": "0505050505050505050505050505050505050505050505050505050505050505",
+      "kind": "model_setup",
+      "state": "pending",
+      "fencing_generation": 1,
+      "attempts": 1,
+      "outcome": null
+    },
+    "queued_jobs": [
+      {
+        "id": "f79ff1b91fb33708c9dff0b10be7f5b22bb21cad309b1dc6cbd4d3de5964fc87",
+        "project": "0505050505050505050505050505050505050505050505050505050505050505",
+        "kind": "model_setup",
+        "state": "pending",
+        "fencing_generation": 1,
+        "attempts": 1,
+        "outcome": null
+      },
+      {
+        "id": "0a14ba62523c6a9bfcad3f5c87cbaa31f26a839190a99a126b82861632d804d0",
+        "project": "0505050505050505050505050505050505050505050505050505050505050505",
+        "kind": "index",
+        "state": "pending",
+        "fencing_generation": 0,
+        "attempts": 0,
+        "outcome": null
+      }
+    ],
+    "queue_truncated": false,
+    "project_paused": false,
+    "pending_paused": false,
+    "observed_unix_ms": 1797257069690
+  },
+  "settled": {
+    "status": "progress",
+    "project": "0505050505050505050505050505050505050505050505050505050505050505",
+    "observation": {
+      "worker": {
+        "service": "71c01e8dc6e1a64a5e9585858dfd04fd",
+        "worker": "0d06aa78aac255b8275ec07f71dbd858",
+        "project": "0505050505050505050505050505050505050505050505050505050505050505",
+        "fencing_generation": 1
+      },
+      "current_fencing_generation": 1,
+      "progress": {
+        "job": "0a14ba62523c6a9bfcad3f5c87cbaa31f26a839190a99a126b82861632d804d0",
+        "grant": "86e2208141533e45a955076296a2075e",
+        "sequence": 3276,
+        "phase": "preparing",
+        "paused": false,
+        "stalled": false,
+        "elapsed_ms": 20135,
+        "phase_elapsed_ms": 398,
+        "phase_totals_ms": {
+          "starting": 18,
+          "discovering": 420,
+          "extracting": 16200,
+          "preparing": 741,
+          "publishing": 2736
+        },
+        "last_advance_age_ms": 295,
+        "unpaused_idle_ms": 295,
+        "captured_files": 1600,
+        "extracted_files": 1600,
+        "prepared_changes": 1600,
+        "committed_changes": 1600,
+        "publications": 11,
+        "verified_objects": 1,
+        "indexed_files": 1600,
+        "total_files": 1600,
+        "completed_semantic_units": null,
+        "publication": "airk-r1:562c9c8eadcf25801b498e23fc20bc99:12:043ee290cd79cf5a731a56b363a13a4b758b99dfe8897a3f0b24142516cd4b55"
+      },
+      "observed_unix_ms": 1797257090041,
+      "job": {
+        "id": "0a14ba62523c6a9bfcad3f5c87cbaa31f26a839190a99a126b82861632d804d0",
+        "project": "0505050505050505050505050505050505050505050505050505050505050505",
+        "kind": "index",
+        "state": "succeeded",
+        "fencing_generation": 1,
+        "attempts": 1,
+        "outcome": {
+          "state": "succeeded",
+          "revision": "airk-r1:562c9c8eadcf25801b498e23fc20bc99:12:043ee290cd79cf5a731a56b363a13a4b758b99dfe8897a3f0b24142516cd4b55"
+        }
+      }
+    },
+    "pending_job": {
+      "id": "f79ff1b91fb33708c9dff0b10be7f5b22bb21cad309b1dc6cbd4d3de5964fc87",
+      "project": "0505050505050505050505050505050505050505050505050505050505050505",
+      "kind": "model_setup",
+      "state": "pending",
+      "fencing_generation": 1,
+      "attempts": 1,
+      "outcome": null
+    },
+    "queued_jobs": [
+      {
+        "id": "f79ff1b91fb33708c9dff0b10be7f5b22bb21cad309b1dc6cbd4d3de5964fc87",
+        "project": "0505050505050505050505050505050505050505050505050505050505050505",
+        "kind": "model_setup",
+        "state": "pending",
+        "fencing_generation": 1,
+        "attempts": 1,
+        "outcome": null
+      }
+    ],
+    "queue_truncated": false,
+    "project_paused": false,
+    "pending_paused": false,
+    "observed_unix_ms": 1797257090110
   }
 }
