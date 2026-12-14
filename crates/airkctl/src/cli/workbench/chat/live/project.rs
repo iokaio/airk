@@ -210,12 +210,15 @@ fn project_list(
 ) -> String {
     let mut body = if projects.is_empty() {
         // Show a literal argument only when double quotes preserve it in both
-        // common Windows shells and POSIX shells.
+        // common Windows shells and POSIX shells. A trailing backslash can
+        // escape the closing quote.
         let shown = folder
             .and_then(Path::to_str)
             .filter(|path| {
-                path.chars()
-                    .all(|ch| ch.is_alphanumeric() || "/:\\ ._-".contains(ch))
+                !path.ends_with('\\')
+                    && path
+                        .chars()
+                        .all(|ch| ch.is_alphanumeric() || "/:\\ ._-".contains(ch))
             })
             .unwrap_or("<folder>");
         format!(
@@ -261,6 +264,22 @@ fn empty_catalog_explains_the_same_recovery_command() {
     let body = project_list(&[], false, 0, Some(Path::new("/fixture/$folder")));
     assert!(body.contains("airk library setup --root \"<folder>\" --apply"));
     assert!(!body.contains("$folder"));
+}
+
+#[cfg(test)]
+#[test]
+fn empty_catalog_uses_a_placeholder_for_a_trailing_backslash() {
+    for folder in [r"C:\", r"C:\Demo\"] {
+        let body = project_list(&[], false, 0, Some(Path::new(folder)));
+        assert!(body.contains("airk open --page index-library --for-folder \"<folder>\"\n"));
+        assert!(body.contains("airk library setup --root \"<folder>\" --apply\n"));
+    }
+
+    let body = project_list(&[], false, 0, Some(Path::new(r"C:\Demo\Orchard Notes")));
+    assert!(
+        body.contains("airk open --page index-library --for-folder \"C:\\Demo\\Orchard Notes\"\n")
+    );
+    assert!(body.contains("airk library setup --root \"C:\\Demo\\Orchard Notes\" --apply\n"));
 }
 
 #[cfg(test)]
