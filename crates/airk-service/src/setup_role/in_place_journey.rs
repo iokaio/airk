@@ -2056,15 +2056,32 @@ fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> 
         assert!(refusal.contains(program));
         assert!(refusal.contains(reason), "{refusal}");
         assert!(refusal.contains("Your indexes and settings are unchanged."));
-        assert!(refusal.contains(&format!("'{program}/{executable}' open")));
+        assert!(
+            refusal.contains(&format!(
+                "To keep using the installed version, run:\n'{program}/{executable}' open"
+            )),
+            "{refusal}",
+        );
         assert!(refusal.ends_with(code), "{refusal}");
     }
+
+    let original_cache = std::mem::replace(
+        &mut setup.operation.locations.cache,
+        "/home/arya/another-cache".into(),
+    );
+    let refusal = setup.placement_kind().unwrap_err().to_string();
+    assert!(
+        refusal.contains("To use the installed folders, run:\n./install.sh --program-dir "),
+        "{refusal}",
+    );
+    assert_eq!(refusal.matches("in_place_locations_mismatch").count(), 1);
+    setup.operation.locations.cache = original_cache;
 
     let installed = &mut setup.existing.as_mut().unwrap().record;
     installed.schema = "airk-install-record/1".into();
     let refusal = setup.placement_kind().unwrap_err().to_string();
     assert!(
-        refusal.contains("This installation uses an older AIRK installation record."),
+        refusal.contains("This version cannot update this installation."),
         "{refusal}",
     );
     assert!(refusal.contains("Your indexes and settings are unchanged."));
@@ -2096,11 +2113,14 @@ fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> 
         !text.contains("requires its owned uninstall"),
         "The native plan must not tell the user to remove the retained install: {text}",
     );
-    let command = format!("ls -la '{}'", old.locations.program);
+    assert!(!text.contains("ls -la"), "{text}");
     assert!(
-        text.lines().any(|line| line.trim() == command),
-        "The complete diagnostic command must be directly copyable: {text}",
+        !text
+            .lines()
+            .any(|line| line.contains("from the AIRK") && line.ends_with('.')),
+        "{text}"
     );
+    assert!(!text.contains("--purge-indexes"), "{text}");
     Ok(())
 }
 

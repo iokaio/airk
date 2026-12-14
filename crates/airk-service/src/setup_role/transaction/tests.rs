@@ -1831,19 +1831,46 @@ fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<
 }
 
 #[test]
-fn unix_proof_failures_offer_only_read_only_folder_inspection() -> Result<()> {
-    let mut f = fixture(false)?;
-    f.original.record.locations.program = "/home/arya/AIRK service".into();
+fn unix_proof_failures_direct_exact_package_restoration() -> Result<()> {
+    let f = fixture(false)?;
     let installed = Installed {
         pointer: f.original.pointer.clone(),
         record: f.original.record.clone(),
     };
-    let diagnostic =
-        super::super::Setup::unix_proof_diagnostic(&installed, "in_place_payload_unverified")
-            .context("known proof failure should have a diagnostic")?;
-    assert_eq!(diagnostic, "ls -la '/home/arya/AIRK service'");
-    assert!(!diagnostic.contains(" open"));
-    assert!(super::super::Setup::unix_proof_diagnostic(&installed, "unrelated_refusal").is_none());
+    let recovery = super::super::Setup::unix_proof_recovery(
+        &installed,
+        "in_place_payload_unverified",
+        "notices/unrecognized.txt belongs to no verified payload",
+    )
+    .context("unknown payload file should have an exact recovery instruction")?;
+    assert!(recovery.contains("AIRK will not replace notices/unrecognized.txt"));
+    assert!(
+        recovery.contains("Otherwise move the unrecognized file out of the AIRK program folder")
+    );
+    let detail = super::super::Setup::unix_error_detail(
+        "in_place_payload_unverified: notices/license.txt changed since installation",
+        "in_place_payload_unverified",
+    );
+    assert_eq!(detail, "notices/license.txt changed since installation");
+    let changed =
+        super::super::Setup::unix_proof_recovery(&installed, "in_place_payload_unverified", detail)
+            .context("changed payload file should have an exact recovery instruction")?;
+    assert!(changed.contains("AIRK will not replace notices/license.txt"));
+    assert!(changed.contains(&format!(
+        "Restore it from the AIRK {} package",
+        installed.record.version
+    )));
+    assert!(!changed.contains("in_place_payload_unverified"));
+    assert!(!recovery.contains(" open"));
+    assert!(!recovery.contains("--purge-indexes"));
+    assert!(
+        super::super::Setup::unix_proof_recovery(
+            &installed,
+            "unrelated_refusal",
+            "unrelated_refusal: changed",
+        )
+        .is_none()
+    );
     Ok(())
 }
 

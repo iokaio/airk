@@ -1226,6 +1226,7 @@ impl Setup {
             )
         };
         if verified_open {
+            text.push_str("\nTo keep using the installed version, run:");
             text.push_str(&format!("\n{quoted} open"));
         }
         if let Some(next) = next {
@@ -1263,21 +1264,48 @@ impl Setup {
         .then(|| code.to_owned())
     }
 
-    fn unix_proof_diagnostic(installed: &Installed, code: &str) -> Option<String> {
-        matches!(
-            code,
-            "in_place_payload_unverified"
-                | "in_place_state_incompatible"
-                | "in_place_version_unverified"
-                | "installation_unverified"
-                | "removal_ownership_unproven"
-        )
-        .then(|| {
-            format!(
-                "ls -la {}",
-                Self::posix_quote(&installed.record.locations.program)
-            )
-        })
+    fn unix_error_detail<'a>(text: &'a str, code: &str) -> &'a str {
+        text.strip_prefix(code)
+            .and_then(|detail| detail.strip_prefix(':'))
+            .map_or(text, str::trim_start)
+    }
+
+    fn unix_proof_recovery(installed: &Installed, code: &str, detail: &str) -> Option<String> {
+        let version = &installed.record.version;
+        if code == "in_place_payload_unverified" {
+            if let Some(relative) = detail.strip_suffix(" belongs to no verified payload") {
+                return Some(format!(
+                    "AIRK will not replace {relative} because it cannot recognize the file. Restore it from the AIRK {version} package for this platform if that package contains it. Otherwise move the unrecognized file out of the AIRK program folder to keep it. Then run this installer again."
+                ));
+            }
+            let relative = detail
+                .strip_suffix(" changed since installation")
+                .or_else(|| detail.strip_suffix(" could not be verified"))?;
+            return Some(format!(
+                "AIRK will not replace {relative} because it cannot recognize the file. Restore it from the AIRK {version} package for this platform, then run this installer again."
+            ));
+        }
+        if code == "installation_unverified" {
+            let program = Path::new(&installed.record.locations.program);
+            for executable in [
+                &installed.record.executables.airk,
+                &installed.record.executables.airkctl,
+            ] {
+                let path = plan::program_file(program, &executable.path);
+                if detail.strip_prefix(path.to_str()?).is_some_and(|rest| {
+                    matches!(
+                        rest,
+                        " changed content" | " changed size" | " is not a regular file"
+                    )
+                }) {
+                    return Some(format!(
+                        "AIRK will not replace {} because it cannot recognize the file. Restore it from the AIRK {version} package for this platform, then run this installer again.",
+                        executable.path
+                    ));
+                }
+            }
+        }
+        None
     }
 
     fn clean_break_blocker(&self) -> Option<String> {
@@ -1336,16 +1364,12 @@ impl Setup {
         }
         if installed.record.schema != RECORD_SCHEMA {
             if unix_installer_request {
-                let next = format!(
-                    "ls -la {}",
-                    Self::posix_quote(&installed.record.locations.program)
-                );
                 bail!(
                     "{}",
                     self.unix_setup_refusal(
                         installed,
-                        "This installation uses an older AIRK installation record.",
-                        Some(&next),
+                        "This version cannot update this installation.",
+                        None,
                         Some("clean_break_uninstall_required"),
                         false,
                     )
@@ -1394,7 +1418,7 @@ impl Setup {
                     "in_place_version_unverified" => {
                         "The installed AIRK version cannot be verified.".into()
                     }
-                    _ => error.to_string(),
+                    _ => Self::unix_error_detail(&error.to_string(), &code).to_owned(),
                 };
                 let next = match code.as_str() {
                     "in_place_downgrade_refused" => Some(format!(
@@ -1409,7 +1433,7 @@ impl Setup {
                             Host::Windows => return Err(error),
                         };
                         Some(format!(
-                            "{installer} --program-dir {} --data-dir {} --state-dir {} --cache-dir {} --logs-dir {}",
+                            "To use the installed folders, run:\n{installer} --program-dir {} --data-dir {} --state-dir {} --cache-dir {} --logs-dir {}",
                             Self::posix_quote(&locations.program),
                             Self::posix_quote(&locations.data),
                             Self::posix_quote(&locations.state),
@@ -1419,8 +1443,8 @@ impl Setup {
                     }
                     _ => None,
                 };
-                let diagnostic = Self::unix_proof_diagnostic(installed, &code);
-                let next = next.or(diagnostic);
+                let recovery = Self::unix_proof_recovery(installed, &code, &reason);
+                let next = next.or(recovery);
                 let verified_open = matches!(
                     code.as_str(),
                     "in_place_downgrade_refused"
@@ -1445,14 +1469,15 @@ impl Setup {
                 let Some(code) = Self::unix_error_code(&error) else {
                     return Err(error);
                 };
-                let reason = error.to_string();
-                let diagnostic = Self::unix_proof_diagnostic(installed, &code);
+                let detail = error.to_string();
+                let reason = Self::unix_error_detail(&detail, &code);
+                let recovery = Self::unix_proof_recovery(installed, &code, reason);
                 bail!(
                     "{}",
                     self.unix_setup_refusal(
                         installed,
-                        &reason,
-                        diagnostic.as_deref(),
+                        reason,
+                        recovery.as_deref(),
                         Some(&code),
                         false,
                     )

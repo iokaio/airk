@@ -193,9 +193,19 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
         let known = original.files.get(relative).with_context(|| {
             format!("in_place_payload_unverified: {relative} belongs to no verified payload")
         })?;
-        require_replacement_payload(&path)?;
+        let inspect = || {
+            require_replacement_payload(&path)?;
+            files::digest_file(&path)
+        };
+        let actual = if is_unix_installer_request(setup.host, &setup.operation) {
+            inspect().with_context(|| {
+                format!("in_place_payload_unverified: {relative} could not be verified")
+            })?
+        } else {
+            inspect()?
+        };
         ensure!(
-            files::digest_file(&path)? == (known.sha256, known.bytes),
+            actual == (known.sha256, known.bytes),
             "in_place_payload_unverified: {relative} changed since installation"
         );
     }
