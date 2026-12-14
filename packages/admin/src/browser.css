@@ -21,6 +21,20 @@
 .wk-theme :is(input,select,textarea) { font-family: inherit; max-width: 100%; }
 .wk-theme .panel { overflow-wrap: anywhere; }
 .wk-theme .panel > p { max-width: 82ch; }
+
+.overview-checklist { list-style: none; margin-block: 1rem; padding: 0; }
+.overview-checklist li {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(12rem, 1fr) auto;
+  align-items: baseline;
+  gap: .5rem 1rem;
+  padding-block: .5rem;
+  border-bottom: 1px solid var(--wk-edge);
+}
+.overview-done { color: var(--airk-ok); }
+@media (max-width: 680px) {
+  .overview-checklist li { grid-template-columns: 1fr; }
+}
 .wk-theme .panel > :last-child { margin-bottom: 0; }
 .wk-theme :is(button:not(.link), .admin-action) { border-radius: 6px; }
 .wk-theme .admin-action {

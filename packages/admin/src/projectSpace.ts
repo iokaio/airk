@@ -82,33 +82,65 @@ export function rememberConversation(collapsed: boolean): void {
 }
 
 export type KnownProject = { id: string; name: string };
-export async function listProjects(check: () => void): Promise<KnownProject[]> {
-  const result: KnownProject[] = [], seen = new Set<string>(), cursors = new Set<string>();
-  let namespace: string | undefined, revision: number | null = null, after: unknown = null;
+type ProjectCatalogIdentity = { namespace?: string; revision: number | null };
+
+async function projectCatalogRows(kind: 'projects' | 'memberships', check: () => void, identity: ProjectCatalogIdentity, indexId?: string) {
+  const rows: Record<string, unknown>[] = [], cursors = new Set<string>();
+  let after: unknown = null;
   for (let page = 0; page < 128; page++) {
     check();
-    const response = fields(fields(browserResult(await call(OPS.catalogPage, body.catalogPage('projects', {}, after, revision)))).page);
+    const input = body.catalogPage(kind, indexId ? { indexId } : {}, after, identity.revision);
+    const response = fields(fields(browserResult(await call(OPS.catalogPage, input))).page);
     check();
     const observed = string(response.namespace);
     if (!isIncarnation(observed) || !Number.isSafeInteger(response.revision) || Number(response.revision) < 0
-        || !Array.isArray(response.items) || (namespace && (namespace !== observed || revision !== response.revision))) {
+        || !Array.isArray(response.items) || (identity.namespace && (identity.namespace !== observed || identity.revision !== response.revision))) {
       throw Error('The project catalog changed. Reload this view.');
     }
-    namespace = observed;
-    revision = Number(response.revision);
+    identity.namespace = observed;
+    identity.revision = Number(response.revision);
     for (const raw of response.items) {
-      const item = fields(raw), value = fields(item.value);
-      if (item.kind !== 'project' || !projectId(value.id) || seen.has(value.id)) throw Error('The project catalog returned an invalid project.');
-      seen.add(value.id);
-      result.push({ id: value.id, name: string(value.name) || TERMS.unnamedProject });
+      const item = fields(raw);
+      if (item.kind !== (kind === 'projects' ? 'project' : 'membership')) throw Error('The project catalog returned an invalid row.');
+      rows.push(fields(item.value));
     }
-    if (response.continuation === null) return result;
+    if (response.continuation === null) return rows;
     const cursor = fields(response.continuation), key = JSON.stringify(cursor);
-    if (cursor.namespace !== namespace || cursor.revision !== revision || cursors.has(key)) throw Error('The project catalog returned an invalid continuation.');
+    if (cursor.namespace !== identity.namespace || cursor.revision !== identity.revision || cursors.has(key)) throw Error('The project catalog returned an invalid continuation.');
     cursors.add(key);
     after = cursor;
   }
   throw Error('The project catalog exceeds the browser page limit.');
+}
+
+function namedProjects(rows: Record<string, unknown>[]): KnownProject[] {
+  const seen = new Set<string>();
+  return rows.map(value => {
+    if (!projectId(value.id) || seen.has(value.id)) throw Error('The project catalog returned an invalid project.');
+    seen.add(value.id);
+    return { id: value.id, name: string(value.name) || TERMS.unnamedProject };
+  });
+}
+
+export async function listProjects(check: () => void): Promise<KnownProject[]> {
+  return namedProjects(await projectCatalogRows('projects', check, { revision: null }));
+}
+
+/** Resolve names from the same catalog revision as the selected index memberships. */
+export async function projectsForIndex(indexId: string, check: () => void): Promise<KnownProject[]> {
+  if (!isCatalogId('idx_', indexId)) throw Error('Choose a catalogued index.');
+  const identity: ProjectCatalogIdentity = { revision: null };
+  const members = await projectCatalogRows('memberships', check, identity, indexId);
+  const projects = new Set<string>();
+  for (const member of members) {
+    if (member.index_id !== indexId || !projectId(member.project_id)) throw Error('The project catalog returned a different membership.');
+    projects.add(member.project_id);
+  }
+  if (!projects.size) return [];
+  const names = namedProjects(await projectCatalogRows('projects', check, identity));
+  const matching = names.filter(project => projects.has(project.id));
+  if (matching.length !== projects.size) throw Error('Some projects could not be read.');
+  return matching;
 }
 
 export function composerIndexes(project: { members: readonly ProjectMember[] }): ProjectMember[] {
