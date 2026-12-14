@@ -89,6 +89,42 @@ fn vector_index_status_distinguishes_live_build_phases() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[test]
+fn settled_status_summarizes_combined_members_and_retains_progress_failure_fallback() {
+    let mut status = serde_json::json!({
+        "schema": "airk.combined-read/1",
+        "partial": false,
+        "truncated": false,
+        "ranking": [],
+        "members": [
+            {"index_id":"idx_11111111111111111111111111111111","outcome":"complete","is_error":false,
+             "result":{"semantic_readiness":{"state":"ready"}}},
+            {"index_id":"idx_22222222222222222222222222222222","outcome":"complete","is_error":false,
+             "result":{"semantic_readiness":{"state":"ready"}}},
+        ],
+    });
+    let summary = |body: &Value, progress_unavailable| {
+        super::settled_vector_summary(&serde_json::to_vec(body).unwrap(), progress_unavailable)
+    };
+    assert_eq!(
+        summary(&status, false).as_deref(),
+        Some("All 2 selected vector indexes are ready.")
+    );
+    assert_eq!(summary(&status, true), None, "keep the native status body");
+
+    status["members"][1]["result"]["semantic_readiness"]["state"] = "failed".into();
+    assert_eq!(
+        summary(&status, false).as_deref(),
+        Some("1 of 2 selected vector indexes are ready.")
+    );
+    status["members"][1]["outcome"] = "failed".into();
+    status["members"][1]["is_error"] = true.into();
+    assert_eq!(
+        summary(&status, false).as_deref(),
+        Some("Vector status is incomplete for the selected indexes.")
+    );
+}
+
 fn invoke(args: &[&str], input: &[u8], native_owner: bool) -> (u8, Vec<u8>, Vec<u8>) {
     let argv = std::iter::once("airk")
         .chain(args.iter().copied())

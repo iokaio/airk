@@ -215,69 +215,36 @@ fn index_status(
     let Some(catalog) = catalog else {
         return scoped_read(cx, selection, "airk_status", arguments, scope);
     };
-    let mut status_body = Vec::new();
-    let control = catalog.control.clone();
-    let instance = catalog.instance;
-    let indexes = catalog.indexes.clone();
-    let code = {
-        let mut io = super::Io {
-            read_attempt: cx.io.read_attempt.clone(),
-            stdin: cx.io.stdin,
-            stdout: &mut status_body,
-            stderr: cx.io.stderr,
-            full_responses: cx.io.full_responses,
-            window: None,
-        };
-        super::scope_selection::catalog_read(
-            &mut Context {
-                output: Output::Text,
-                io: &mut io,
-            },
-            catalog,
-            "airk_status",
-            arguments,
-            ReadProjection::Workbench,
-        )
-    };
-    if code != ExitClass::Success.code() {
-        let output = cx.io.stdout.write_all(&status_body);
-        return if output.is_ok() {
-            code
-        } else {
-            super::written(cx, output)
-        };
-    }
-    let mut headings = Vec::new();
-    let mut progress_unavailable = false;
-    for index in &indexes {
-        let progress = crate::service::request_fenced(
-            &control,
-            airk_core::service::ControlMethod::Progress {
-                project: index.backing.binding,
-                include_vector_counts: true,
-            },
-            super::VERSION,
-            Some(instance),
+    let (headings, progress_unavailable) = vector_status_progress(&catalog);
+    if !headings.is_empty() && !progress_unavailable {
+        let output = writeln!(
+            cx.io.stdout,
+            "{}\nRepeat this command with --output json for the full index status.",
+            headings.join("\n\n")
         );
-        match progress {
-            Ok(response @ ControlResponse::Progress { .. }) => {
-                if let Some(heading) = vector_status_heading(&response) {
-                    let label = if indexes.len() > 1 {
-                        format!("{}\n", record_text::safe(&index.name, false))
-                    } else {
-                        String::new()
-                    };
-                    headings.push(format!("{label}{heading}"));
-                }
-            }
-            _ => progress_unavailable = true,
-        }
+        return super::written(cx, output);
     }
-    let status = serde_json::from_slice::<Value>(&status_body).ok();
-    let ready = status
-        .as_ref()
-        .is_some_and(|body| body["semantic_readiness"]["state"] == "ready");
-    let output = if progress_unavailable {
+
+    let mut status_body = Vec::new();
+    let mut io = super::Io {
+        read_attempt: cx.io.read_attempt.clone(),
+        stdin: cx.io.stdin,
+        stdout: &mut status_body,
+        stderr: cx.io.stderr,
+        full_responses: cx.io.full_responses,
+        window: None,
+    };
+    let code = scoped_read(
+        &mut Context {
+            output: Output::Text,
+            io: &mut io,
+        },
+        selection,
+        "airk_status",
+        arguments,
+        scope,
+    );
+    if progress_unavailable && code == ExitClass::Success.code() {
         let notice = writeln!(
             cx.io.stderr,
             "Could not verify the current vector build for every selected index."
@@ -285,22 +252,88 @@ fn index_status(
         if notice.is_err() {
             return super::written(cx, notice);
         }
-        cx.io.stdout.write_all(&status_body)
-    } else if !headings.is_empty() {
-        writeln!(
+    }
+
+    let summary = settled_vector_summary(&status_body, progress_unavailable);
+    let output = match summary {
+        Some(summary) => writeln!(
             cx.io.stdout,
-            "{}\nRepeat this command with --output json for the full index status.",
-            headings.join("\n\n")
-        )
-    } else if ready {
-        writeln!(
-            cx.io.stdout,
-            "The vector index is ready. Repeat this command with --output json for the full index status."
-        )
-    } else {
-        cx.io.stdout.write_all(&status_body)
+            "{summary} Repeat this command with --output json for the full index status."
+        ),
+        None => cx.io.stdout.write_all(&status_body),
     };
-    super::written(cx, output)
+    if output.is_ok() {
+        code
+    } else {
+        super::written(cx, output)
+    }
+}
+
+fn settled_vector_summary(status: &[u8], progress_unavailable: bool) -> Option<String> {
+    if progress_unavailable {
+        return None;
+    }
+    let body: Value = serde_json::from_slice(status).ok()?;
+    if body["schema"] == airk_core::combined_reads::COMBINED_READ_SCHEMA {
+        let incomplete = "Vector status is incomplete for the selected indexes.";
+        let Ok(body) = airk_core::combined_reads::materialize_combined_read(&body) else {
+            return Some(incomplete.into());
+        };
+        let Some(members) = body["members"].as_array() else {
+            return Some(incomplete.into());
+        };
+        if body["partial"] != false
+            || body["truncated"] != false
+            || !body["error"].is_null()
+            || members
+                .iter()
+                .any(|member| member["outcome"] != "complete" || member["is_error"] != false)
+        {
+            return Some(incomplete.into());
+        }
+        let ready = members
+            .iter()
+            .filter(|member| member["result"]["semantic_readiness"]["state"] == "ready")
+            .count();
+        return Some(if ready == members.len() {
+            format!("All {ready} selected vector indexes are ready.")
+        } else {
+            format!(
+                "{ready} of {} selected vector indexes are ready.",
+                members.len()
+            )
+        });
+    }
+    (body["semantic_readiness"]["state"] == "ready").then(|| "The vector index is ready.".into())
+}
+
+fn vector_status_progress(catalog: &super::scope_selection::CatalogScope) -> (Vec<String>, bool) {
+    let mut headings = Vec::new();
+    for index in &catalog.indexes {
+        let progress = crate::service::request_fenced(
+            &catalog.control,
+            ControlMethod::Progress {
+                project: index.backing.binding,
+                include_vector_counts: true,
+            },
+            super::VERSION,
+            Some(catalog.instance),
+        );
+        let Ok(response @ ControlResponse::Progress { .. }) = progress else {
+            return (Vec::new(), true);
+        };
+        if let Some(heading) = vector_status_heading(&response) {
+            if catalog.indexes.len() > 1 {
+                headings.push(format!(
+                    "{}\n{heading}",
+                    record_text::safe(&index.name, false)
+                ));
+            } else {
+                headings.push(heading);
+            }
+        }
+    }
+    (headings, false)
 }
 
 fn vector_status_heading(response: &airk_core::service::ControlResponse) -> Option<String> {
