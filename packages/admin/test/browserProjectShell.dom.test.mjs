@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
+import { person } from './person.mjs';
 import { describe, indexes, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { build } from 'esbuild';
 import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
@@ -452,6 +453,7 @@ test('project Management and Help name the page, not an ID, while the project lo
 test('the second view of Activity reads agent facts from the chosen index, and Run activity lists a session',
   { skip: browserSkip, timeout: 80_000 }, async t => {
     let hold, crossed = false;
+    let nextHeldRead;
     let relatedDisabled = false;
     const sourcePath = 'src/csv.rs';
     const savedSession = 'b5'.repeat(16);
@@ -465,6 +467,7 @@ test('the second view of Activity reads agent facts from the chosen index, and R
       if (hold) {
         const current = hold;
         hold = undefined;
+        nextHeldRead?.resolve();
         await current.promise;
       }
       const selection = body.selection;
@@ -616,7 +619,8 @@ test('the second view of Activity reads agent facts from the chosen index, and R
       await enter('input', sourcePath, 'input');
       relatedDisabled = true;
       await run();
-      await seen('This evidence tool is off. Turn it on in Agent settings, then try again.');
+      await seen('AIRK reports that this evidence tool is turned off.');
+      await capture('impact-disabled', area + '.querySelector("[role=alert]")');
       assert.equal(await browser.evaluate(area + '.innerText.includes("tool_disabled")'), false);
       assert.equal(await browser.evaluate(details + '.open'), false);
 
@@ -633,11 +637,27 @@ test('the second view of Activity reads agent facts from the chosen index, and R
       await enter('textarea', sourcePath, 'input');
       crossed = true;
       await run();
-      await seen('AIRK couldn’t finish the review');
+      await seen('AIRK could not finish this evidence read. Check again or open Jobs and logs.');
       assert.equal(await browser.evaluate(area + '.querySelector(' + JSON.stringify('[aria-label="Changed files"]') + ') === null'), true);
       assert.equal(await browser.evaluate(details + '.open'), false);
       assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(indexes[1].id) + ')'), false);
       await capture('project-evidence-changes-error', area + '.querySelector("[role=alert]")');
+      crossed = false;
+      relatedDisabled = false;
+      const personUsingImpact = person(browser);
+      const started = fixture.requests.length;
+      nextHeldRead = Promise.withResolvers();
+      hold = pending = Promise.withResolvers();
+      await personUsingImpact.press(area + '.querySelector("fieldset button")');
+      await personUsingImpact.see(area + '.innerText.includes("Reading indexed evidence")');
+      try {
+        await nextHeldRead.promise;
+        await personUsingImpact.choose(area + '.querySelector("fieldset select")', 'related');
+        await personUsingImpact.see(area + '.innerText.includes("Indexed path")');
+      } finally { pending.resolve(); }
+      await personUsingImpact.see(area + '.querySelector("fieldset select").value === "related"');
+      assert.equal(await browser.evaluate(area + '.querySelector(\'[aria-label="Changed files"]\')'), null);
+      assert.equal(fixture.requests.slice(started).filter(frame => frame.body.method?.tools_call?.tool === 'review_changes').length, 1);
       await go('Search');
       await browser.observed('!!document.querySelector("main input[type=search]")');
       await go('Activity');
@@ -675,6 +695,143 @@ test('the second view of Activity reads agent facts from the chosen index, and R
       await go('Search');
     } finally {
       pending?.resolve();
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+test('service logs resolves the selected index to a project under the same catalog revision',
+  { skip: browserSkip, timeout: 30_000 }, async t => {
+    const waiting = Promise.withResolvers(), arrived = Promise.withResolvers();
+    const identity = describe([indexes[0]]);
+    const job = 'a4'.repeat(32);
+    const fixture = await projectShellFixture(files, { scopedResult: async ({ operation, body }) => {
+      if (operation === 'indexes.list') return { status: 'projects', page: { revision: 1, after: null,
+        projects: [{ registration: { binding: logBinding, root: projectRoot, collection: indexes[0].collection }, paused: false }] } };
+      if (operation !== 'catalog.page') return undefined;
+      const input = body.catalog_page.request;
+      let items;
+      if (input.kind === 'memberships') {
+        assert.equal(input.index_id, indexes[0].id);
+        arrived.resolve();
+        await waiting.promise;
+        items = [{ kind: 'membership', value: { index_id: indexes[0].id, project_id: identity.project_id } }];
+      } else if (input.kind === 'projects') {
+        assert.equal(input.expected_catalog_revision, identity.catalog_revision);
+        items = [{ kind: 'project', value: { id: identity.project_id, name: projectName } }];
+      } else items = [{ kind: 'index', value: { id: indexes[0].id, name: 'Payout export', backing: {
+        root: projectRoot, collection: indexes[0].collection, binding: logBinding } } }];
+      return { status: 'catalog_page', page: { namespace: identity.namespace, revision: identity.catalog_revision, items, continuation: null } };
+    } });
+    let browser;
+    try {
+      browser = await browserHarness();
+      const user = person(browser);
+      const href = '/admin/spaces/service/manage/logs#logs?' + new URLSearchParams({ project: logBinding, job });
+      await browser.call('Page.navigate', { url: fixture.origin + href });
+      await user.see('document.querySelector("main").innerText.includes("Checking which projects contain this index")');
+      await arrived.promise;
+      assert.equal(await browser.evaluate('[...document.querySelectorAll("main button")].some(node => node.textContent.trim() === "Check folder logs")'), false);
+      waiting.resolve();
+      const link = '[...document.querySelectorAll("main a")].find(node => node.textContent.trim() === "Open logs in Payout demo")';
+      await user.see(link);
+      assert.equal(await browser.evaluate(link + '.getAttribute("href")'),
+        projectBase + '/manage/logs?' + new URLSearchParams({ index: indexes[0].id, job }));
+      assert.equal(fixture.requests.filter(frame => frame.operation === 'logs.project_recent').length, 0);
+      const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+      const scenes = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
+      if (directory && (!scenes || scenes.includes('jobs-project'))) {
+        (await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'jobs-project' })).forEach(path => t.diagnostic(path));
+      }
+    } finally {
+      waiting.resolve();
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+test('project logs keeps the index and job in a reloaded bookmark with delayed lookup and read',
+  { skip: browserSkip, timeout: 30_000 }, async t => {
+    const lookup = Promise.withResolvers(), reading = Promise.withResolvers();
+    const job = 'a4'.repeat(32), other = 'b5'.repeat(32);
+    const fixture = await projectShellFixture(files, { scopedResult: async ({ operation, body }) => {
+      if (operation === 'catalog.detail') await lookup.promise;
+      if (operation !== 'logs.project_recent') return undefined;
+      await reading.promise;
+      assert.deepEqual(body, { scoped_logs: { request: { project: logBinding, limit: 32 } } });
+      return { status: 'scoped_logs', page: { project: logBinding, tail_truncated: true, records: [
+        { kind: 'job_failed', project: logBinding, job, observed_unix_ms: 1796659200000 },
+        { kind: 'worker_stopped', project: logBinding, job: other, observed_unix_ms: 1796659300000 },
+      ] } };
+    } });
+    let browser;
+    try {
+      browser = await browserHarness();
+      const user = person(browser);
+      const bookmark = projectBase + '/manage/logs?' + new URLSearchParams({ index: indexes[0].id, job });
+      await browser.call('Page.navigate', { url: fixture.origin + bookmark });
+      await user.see('document.querySelector("main").innerText.includes("Checking the selected folder")');
+      assert.equal(await browser.evaluate('document.querySelector("main select.field")?.value ?? [...document.querySelectorAll("main select")].find(node => node.value === ' + JSON.stringify(indexes[0].id) + ')?.value'), indexes[0].id);
+      lookup.resolve();
+      await browser.call('Page.reload');
+      await user.see('location.pathname + location.search === ' + JSON.stringify(bookmark));
+      const read = '[...document.querySelectorAll("main button")].find(node => node.textContent.trim() === "Check folder logs")';
+      await user.press(read);
+      await user.see('document.querySelector("main").innerText.includes("Checking recent logs")');
+      reading.resolve();
+      await user.see('document.querySelector("main").innerText.includes("An indexing job failed")');
+      const rendered = await browser.evaluate('document.querySelector("main").innerText');
+      assert.match(rendered, /1 of 2 loaded entries shown/);
+      assert.match(rendered, /Older entries are outside this view/);
+      assert.doesNotMatch(rendered, /Indexing stopped|includes older entries/);
+      assert.equal(fixture.requests.filter(frame => frame.operation === 'logs.project_recent').length, 1);
+      const back = '[...document.querySelectorAll("main a")].find(node => node.textContent.trim() === "Back to Payout demo")';
+      await user.see(back);
+      assert.equal(await browser.evaluate(back + '.getAttribute("href")'), projectBase + '/manage/overview');
+      const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+      const scenes = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
+      if (directory && (!scenes || scenes.includes('logs-more'))) {
+        (await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'logs-more' })).forEach(path => t.diagnostic(path));
+      }
+    } finally {
+      lookup.resolve(); reading.resolve();
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+test('the report bookmark names its project and ignores a failed form read after leaving Help',
+  { skip: browserSkip, timeout: 30_000 }, async t => {
+    const waiting = Promise.withResolvers(), arrived = Promise.withResolvers();
+    const fixture = await projectShellFixture(files, { scopedResult: async ({ operation }) => {
+      if (operation !== 'workbench.feedback') return undefined;
+      arrived.resolve();
+      await waiting.promise;
+      return undefined;
+    } });
+    let browser;
+    try {
+      browser = await browserHarness();
+      const user = person(browser);
+      const report = 'document.querySelector("#project-help-report")';
+      await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/manage/help?report=1' });
+      await user.see(report + '?.innerText.includes("project’s Workbench helper")');
+      assert.equal(await browser.evaluate(report + '.querySelector("code").textContent'),
+        'airk workbench --web --project ' + projectBase.split('/').at(-1));
+      const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+      const scenes = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
+      if (directory && (!scenes || scenes.includes('help-report'))) {
+        (await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'help-report' })).forEach(path => t.diagnostic(path));
+      }
+      const button = '[...' + report + '.querySelectorAll("button")].find(node => node.textContent === "Open feedback form")';
+      await user.press(button);
+      await user.see(report + '.innerText.includes("Opening the feedback form")');
+      await arrived.promise;
+      await user.press('[...document.querySelectorAll(".wk-rail nav a")].find(node => node.textContent.trim() === "Search")');
+      await user.see('location.pathname.endsWith("/workbench/search")');
+      waiting.resolve();
+      await user.see('document.querySelector("main input[type=search]")');
+      assert.equal(await browser.evaluate('!!' + report), false);
+      assert.equal(fixture.requests.filter(frame => frame.operation === 'workbench.feedback').length, 1);
+    } finally {
+      waiting.resolve();
       try { await browser?.close(); } finally { await fixture.close(); }
     }
   });

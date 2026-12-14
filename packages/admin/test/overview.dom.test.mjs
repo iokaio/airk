@@ -10,6 +10,7 @@ import test from 'node:test';
 import { build } from 'esbuild';
 import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
+import { person } from './person.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const [script, style] = await Promise.all([
@@ -27,6 +28,10 @@ const route = serviceRoot + 'overview';
 const project = 'prj_' + '62'.repeat(16);
 const namespace = '31'.repeat(16);
 const binding = 'a6'.repeat(32);
+const nextBinding = 'b7'.repeat(32);
+const cursor = 'd2'.repeat(32);
+const secondPage = Promise.withResolvers();
+const vectorSample = Promise.withResolvers();
 const indexId = 'idx_' + '54'.repeat(16);
 const folder = 'C:/Projects/Coastal Atlas';
 const health = { status: 'health', observation: { instance: '21'.repeat(16), version: '1.9.0' } };
@@ -64,6 +69,7 @@ const supplemental = [{
 test('Overview keeps observed states and full public replies in the real Browser Admin shell',
   { skip: browserSkip, timeout: 60_000 }, async t => {
     let populated = false;
+    let vector = false;
     let service = 'startup';
     const startup = Promise.withResolvers();
     let usageMode = 'ready';
@@ -72,7 +78,7 @@ test('Overview keeps observed states and full public replies in the real Browser
     const waiting = new Promise(resolve => { settleHealth = resolve; });
     const requests = [];
     const server = createServer(async (request, response) => {
-      if ([route, serviceRoot + 'usage', serviceRoot + 'search', serviceRoot + 'missing'].includes(new URL(request.url, 'http://127.0.0.1').pathname)) return response.writeHead(200, { 'Content-Type': 'text/html' }).end(html);
+      if ([route, serviceRoot + 'usage', serviceRoot + 'search', serviceRoot + 'help', serviceRoot + 'missing'].includes(new URL(request.url, 'http://127.0.0.1').pathname)) return response.writeHead(200, { 'Content-Type': 'text/html' }).end(html);
       if (request.url === '/admin/assets/fixture.js') return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(script);
       if (request.url === '/admin/assets/fixture.css') return response.writeHead(200, { 'Content-Type': 'text/css' }).end(style);
       const prefix = '/admin/api/v1/call/';
@@ -98,16 +104,26 @@ test('Overview keeps observed states and full public replies in the real Browser
         }
         result = health;
       } else if (operation === 'indexes.list') {
-        result = { status: 'projects', page: { revision: 1, after: null, projects: populated
+        if (input.projects.after === cursor) {
+          await secondPage.promise;
+          result = { status: 'projects', page: { revision: 1, after: null, projects: [
+            { registration: { binding: nextBinding, root: 'C:/Projects/Tide Almanac', collection: 'Tide Almanac' }, paused: true },
+          ] } };
+        } else result = { status: 'projects', page: { revision: 1, after: populated ? cursor : null, projects: populated
           ? [{ registration: { binding, root: folder, collection: 'coastal-atlas' }, paused: false }] : [] } };
       } else if (operation === 'catalog.page') {
         const kind = input.catalog_page.request.kind;
         const items = !populated ? [] : kind === 'projects'
           ? [{ kind: 'project', value: { id: project, name: 'Coastal Atlas workspace' } }]
+          : kind === 'memberships' ? [{ kind: 'membership', value: { project_id: project, index_id: indexId } }]
           : [{ kind: 'index', value: { id: indexId, name: 'Coastal Atlas', backing: { binding, root: folder } } }];
         result = { status: 'catalog_page', page: { namespace, revision: 1, continuation: null, items } };
       } else if (operation === 'indexes.progress') {
-        result = { status: 'progress', project: binding, project_paused: false, queued_jobs: [], observation: null };
+        if (vector) await vectorSample.promise;
+        result = { status: 'progress', project: binding, project_paused: false, queued_jobs: [],
+          observation: vector ? { job: { kind: 'vectors', state: 'running' }, progress: { phase: 'preparing',
+            completed_semantic_units: 480, committed_changes: 0, captured_files: 0 } } : null,
+          ...(vector ? { vector_counts: { vector_completed_files: 9, vector_selected_files: 32 } } : {}) };
       } else if (operation === 'usage.document') {
         const read = input.usage_document.read;
         if (read === 'policy') {
@@ -154,7 +170,8 @@ test('Overview keeps observed states and full public replies in the real Browser
       browser = await browserHarness();
       const seen = value => browser.observed('document.querySelector(".admin-overview")?.innerText.includes(' + JSON.stringify(value) + ')');
       const button = label => '[...document.querySelectorAll(".admin-overview button")].find(button => button.textContent.trim() === ' + JSON.stringify(label) + ')';
-      const click = label => browser.evaluate(button(label) + '.click()');
+      const user = person(browser);
+      const click = label => user.press(button(label));
       await browser.call('Page.navigate', { url: origin + route });
       const capture = async (scene, focus) => {
         const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
@@ -185,27 +202,53 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(await browser.evaluate('document.body.innerText.includes("Add an index to follow its activity.")'), true);
         await capture('overview-empty');
       });
-      await t.test('named folders and observed worker state replace binding fields', async () => {
+      await t.test('named folders replace binding fields', async () => {
         populated = true;
-        await click('Check indexes again');
+        await click('Refresh');
         await seen('Coastal Atlas');
         await seen('No job is running or waiting');
-        await browser.evaluate('[...document.querySelectorAll(".admin-overview summary")].find(node => node.textContent === "Check index workers").click()');
-        await click('Select all shown');
-        await click('Check workers');
-        await seen('No worker observed');
-        assert.deepEqual(requests.find(row => row.operation === 'service.workers').input, { workers: { projects: [binding] } });
         const content = await browser.evaluate('document.querySelector(".admin-overview").innerText');
         assert.ok(content.includes(folder));
         assert.ok(!content.includes(binding) && !content.includes(indexId));
         await capture('overview-ready');
       });
+      await t.test('Load more keeps the selected folder while page two is held, then appends it', async () => {
+        const selection = 'document.querySelector(".admin-overview select")';
+        await click('Load more indexes');
+        await seen('Checking indexes');
+        try {
+          assert.equal(await browser.evaluate(selection + '.value'), binding);
+          assert.equal(await browser.evaluate(selection + '.options.length'), 1);
+          const read = requests.find(row => row.operation === 'indexes.list' && row.input.projects.after === cursor);
+          assert.equal(read?.input.projects.revision, 1);
+        } finally { secondPage.resolve(); }
+        await seen('Tide Almanac');
+        assert.deepEqual(await browser.evaluate('[...' + selection + '.options].map(option => option.value)'), [binding, nextBinding]);
+        assert.equal(await browser.evaluate(selection + '.value'), binding);
+        await capture('overview-paged');
+      });
+      await t.test('a held vector progress read gives way to counts and keeps semantic units in Details', async () => {
+        vector = true;
+        await user.press(button('Check progress'));
+        try {
+          await seen('Reading progress…');
+          assert.equal(await browser.evaluate('document.querySelector(".progress-panel").innerText.includes("Vectors:")'), false);
+        } finally { vectorSample.resolve(); }
+        await seen('Vectors: 9 of 32 files');
+        const summary = 'document.querySelector(".progress-panel")';
+        assert.equal(await browser.evaluate(summary + '.innerText.includes("0 of 0 captured files")'), false);
+        assert.equal(await browser.evaluate(summary + '.innerText.includes("Semantic units")'), false);
+        await capture('index-vectors');
+        await user.press('[...document.querySelectorAll(".progress-panel summary")].find(node => node.textContent === "Progress details")');
+        await seen('Semantic units: 480');
+        vector = false;
+      });
       await t.test('service recheck retains the prior dated observation', async () => {
         service = 'waiting';
-        await click('Check again');
+        await click('Refresh');
         await seen('Checking the service');
         await seen('Last seen running');
-        assert.equal(await browser.evaluate(button('Check again') + '.disabled'), true);
+        assert.equal(await browser.evaluate(button('Refresh') + '.disabled'), true);
         await capture('overview-checking');
       });
       await t.test('failure is announced without the raw error identifier', async () => {
@@ -214,7 +257,8 @@ test('Overview keeps observed states and full public replies in the real Browser
         await seen('Couldn’t check whether the service is running.');
         assert.equal(await browser.evaluate('document.querySelector(".admin-overview [role=alert]").innerText.includes("original request")'), false);
         assert.equal(await browser.evaluate('document.querySelector(".admin-overview").innerText.includes(' + JSON.stringify(error.code) + ')'), false);
-        assert.equal(await browser.evaluate(button('Check again') + '.disabled'), false);
+        assert.equal(await browser.evaluate(button('Refresh') + '.disabled'), false);
+        assert.equal(await browser.evaluate(navigation('Open Workbench') + '.disabled'), false);
         await capture('overview-service-unavailable');
       });
       await t.test('Details start closed and preserve the whole public response', async () => {
@@ -228,6 +272,17 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.deepEqual(record.output.envelope.error, error);
         assert.equal(record.output.status, 503);
         await capture('overview-service-technical-details');
+      });
+      await t.test('Service and recovery checks the selected indexing worker and keeps its native request', async () => {
+        service = 'healthy';
+        await user.press(navigation('Service and recovery'));
+        await user.press('[...document.querySelectorAll("main summary")].find(node => node.textContent === "Check index workers")');
+        const control = label => '[...document.querySelectorAll("main button")].find(node => node.textContent === ' + JSON.stringify(label) + ')';
+        await user.press('[...document.querySelectorAll("main label")].find(node => node.textContent.includes("Coastal Atlas") && node.querySelector("input[type=checkbox]"))');
+        await user.press(control('Check index workers'));
+        await user.see('document.querySelector("main").innerText.includes("No worker observed")');
+        assert.deepEqual(requests.find(row => row.operation === 'service.workers').input, { workers: { projects: [binding] } });
+        await capture('service-workers');
       });
 
       service = 'healthy';
@@ -290,7 +345,17 @@ test('Overview keeps observed states and full public replies in the real Browser
         await browser.evaluate('[...document.querySelectorAll(".admin-usage button")].find(button => button.textContent === "Copy CSV").click()');
         await browser.observed('typeof window.copiedReport === "string"');
         assert.equal(await browser.evaluate('window.copiedReport'), csv);
-        await capture('usage-csv-export', 'document.querySelector(".admin-usage details.panel p[role=status]")');
+        await seen('Copied');
+        await capture('usage-copied', 'document.querySelector(".admin-usage details.panel p[role=status]")');
+        const copyReport = '[...document.querySelectorAll(".admin-usage button")].find(button => button.textContent === "Copy CSV")';
+        await browser.evaluate('navigator.clipboard.writeText = async () => { throw new Error("clipboard blocked"); }');
+        await user.press(copyReport);
+        await seen('Use your copy shortcut on the selected text or download it.');
+        const fallback = 'document.querySelector(\'textarea[aria-label="Report text"]\')';
+        const selectedText = await browser.evaluate('[' + fallback + '.value, ' + fallback + '.selectionStart, ' + fallback + '.selectionEnd]');
+        assert.deepEqual(selectedText, [csv.replaceAll('\r\n', '\n'), 0, csv.replaceAll('\r\n', '\n').length]);
+        assert.equal(await browser.evaluate('[...document.querySelectorAll(".admin-usage button")].find(button => button.textContent === "Download CSV").disabled'), false);
+        await capture('usage-copy-failed', 'document.querySelector(".admin-usage details.panel p[role=alert]")');
 
         await usageTest.test('Usage renders the selected index settings through shared Management', async () => {
           const settingsButton = '[...document.querySelectorAll(".admin-usage button")].find(button => button.textContent === "Read settings")';
@@ -415,6 +480,18 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes(' + JSON.stringify(project) + ')'), false);
         await capture('review-project-selection');
       });
+      await t.test('the Usage guide loads directly and stays selected through refresh', async () => {
+        const guide = serviceRoot + 'help?guide=usage-report&library=installed';
+        await browser.call('Page.navigate', { url: origin + guide });
+        const content = 'document.querySelector("main").innerText';
+        await user.see(content + '.includes("How do I see how much AIRK was used?")');
+        assert.equal(await browser.evaluate(content + '.includes("?guide=")'), false);
+        await browser.call('Page.reload');
+        await user.see(content + '.includes("How do I see how much AIRK was used?")');
+        assert.equal(await browser.evaluate('location.pathname + location.search'), guide);
+        await capture('help-guide');
+      });
+
       await t.test('an unreachable service offers a retry without treating the session as expired', async () => {
         service = 'unreachable';
         const start = requests.length;
@@ -428,6 +505,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         await browser.evaluate('[...document.querySelectorAll(".admin-session-gate button")].find(button => button.textContent === "Check again").click()');
         await browser.observed('document.querySelector(".admin-overview")?.innerText.includes("The service is running")');
         assert.equal(await browser.evaluate('location.pathname'), route);
+        await user.see('[...document.querySelectorAll(".overview-checklist li")].some(row => row.innerText.includes("belongs to a project") && row.querySelector("strong")?.textContent === "Done")');
       });
 
       await t.test('an expired session offers a local reopening instruction and offline Help', async () => {
@@ -436,9 +514,9 @@ test('Overview keeps observed states and full public replies in the real Browser
         await browser.call('Page.navigate', { url: origin + route });
         await browser.observed('document.querySelector(".admin-session-gate h1")?.textContent === "Your session expired"');
         const gate = 'document.querySelector(".admin-session-gate")';
-        const help = gate + '.querySelector("button")';
-        assert.equal(await browser.evaluate(gate + '.querySelector("p").textContent'),
-          'Run airk open in a terminal to open a new session.');
+        const help = '[...document.querySelectorAll(".admin-session-gate button")].find(node => node.textContent === "Read offline Help")';
+        assert.equal(await browser.evaluate(gate + '.querySelector("code").textContent'), 'airk open');
+        assert.match(await browser.evaluate(gate + '.innerText'), /AIRK: Open Management in Browser/);
         assert.equal(await browser.evaluate(help + '.textContent'), 'Read offline Help');
         assert.equal(await browser.evaluate('!!document.querySelector(".airk-technical-details")'), false);
         assert.equal(await browser.evaluate(navigation('Overview') + '.getAttribute("aria-current")'), 'page');
@@ -462,17 +540,17 @@ test('Overview keeps observed states and full public replies in the real Browser
         await browser.observed('document.querySelector(".admin-overview")?.innerText.includes("The service is running")');
         service = 'expired';
         const start = requests.length;
-        await click('Check again');
+        await click('Refresh');
         await browser.observed('document.querySelector(".admin-session-gate h1")?.textContent === "Your session expired"');
         assert.equal(await browser.evaluate('location.pathname'), route);
         assert.equal(await browser.evaluate(navigation('Overview') + '.getAttribute("aria-current")'), 'page');
         assert.equal(await browser.evaluate(navigation('Jobs and logs') + '.disabled'), true);
-        await browser.evaluate('document.querySelector(".admin-session-gate button").click()');
+        await user.press('[...document.querySelectorAll(".admin-session-gate button")].find(node => node.textContent === "Read offline Help")');
         const returnToManagement = '[...document.querySelectorAll("main nav button")].find(button => button.textContent.trim() === "Management")';
         await browser.observed('location.pathname.endsWith("/help") && ' + returnToManagement);
         await browser.evaluate(returnToManagement + '.click()');
         await browser.observed('location.pathname.endsWith("/overview") && !!document.querySelector(".admin-session-gate")');
-        assert.deepEqual(requests.slice(start), [{ operation: 'service.health', input: 'health' }]);
+        assert.equal(requests.slice(start).filter(row => row.operation === 'service.health').length, 1);
         service = 'healthy';
       });
 

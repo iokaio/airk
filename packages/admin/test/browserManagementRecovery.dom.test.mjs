@@ -526,7 +526,7 @@ for (const replacement of replacementCases) {
       return {};
     }, async (browser, calls, url) => {
       const stopForm = "[...document.querySelectorAll('form.confirm')].find(form => form.querySelector('code')?.textContent === 'stop service')";
-      const review = "[...document.querySelectorAll('main button')].find(button => button.textContent === 'Review stop')";
+      const review = "[...document.querySelectorAll('main button')].find(button => button.textContent === 'Stop the service…')";
       const status = "document.querySelector('[aria-label=\"Service lifecycle\"] [role=\"status\"]')?.textContent";
       const sessions = "window.sessionWitness.sessions.map(session => session?.serviceInstance ?? null)";
       const observeProbe = (probe, condition) => Promise.all([releaseProbe(probe), browser.observed(condition)]);
@@ -552,7 +552,7 @@ for (const replacement of replacementCases) {
         assert.equal(await browser.evaluate('window.sessionWitness.currentSession()'), null);
         assert.deepEqual(await browser.evaluate(sessions), [original, null]);
         assert.equal(await browser.evaluate("!!document.querySelector('main .gate') && !!document.querySelector('#console-navigation [aria-current=page]')"), true);
-        assert.equal(await browser.evaluate("document.querySelector('.gate p code')?.textContent"), 'airk open');
+        assert.equal(await browser.evaluate("document.querySelector('.gate code')?.textContent"), 'airk open');
         assert.equal(await browser.evaluate('location.href'), url);
         assert.equal(calls.filter(call => call.operation === 'service.resources').length, originalCallCount);
         assert.deepEqual(calls.filter(call => ['service.stop', 'service.restart'].includes(call.operation)), [
@@ -577,7 +577,7 @@ test('browser Stop shows its pending button and reads canonical health after a t
     return {};
   }, async (browser, calls) => {
     const stopForm = "[...document.querySelectorAll('form.confirm')].find(form => form.querySelector('code')?.textContent === 'stop service')";
-    const review = "[...document.querySelectorAll('main button')].find(button => button.textContent === 'Review stop')";
+    const review = "[...document.querySelectorAll('main button')].find(button => button.textContent === 'Stop the service…')";
     const user = person(browser);
     await user.press(review);
     await user.see(stopForm);
