@@ -44,10 +44,10 @@ use std::path::{Path, PathBuf};
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 pub(super) enum LibraryCommand {
-    /// One catalog page (or every page with --all): indexes, index sets
-    /// (projects), memberships, sources, grants or contexts.
+    /// List indexes, projects, memberships, sources, grants or contexts.
+    /// Use --all to follow every page.
     List(LibraryList),
-    /// One catalog entity: an index or an index set.
+    /// Show one index or project. Use --set to select a project.
     Show {
         #[arg(long, conflicts_with = "set", required_unless_present = "set")]
         index: Option<String>,
@@ -169,7 +169,7 @@ pub(super) struct LibraryList {
     /// Limit memberships or sources to one index (`idx_…`).
     #[arg(long)]
     index: Option<String>,
-    /// Limit memberships to one index set (`prj_…`).
+    /// Limit memberships to one project (`prj_…`).
     #[arg(long)]
     set: Option<String>,
     /// A continuation cursor a previous page printed (JSON).

@@ -2555,8 +2555,8 @@ The index library: list, show and set up indexes (the admin pages' Index library
 Usage: airk library [OPTIONS] <COMMAND>
 
 Commands:
-  list         One catalog page (or every page with --all): indexes, index sets (projects), memberships, sources, grants or contexts
-  show         One catalog entity: an index or an index set
+  list         List indexes, projects, memberships, sources, grants or contexts. Use --all to follow every page
+  show         Show one index or project. Use --set to select a project
   setup        Draft a new index for --root (and --data-dir) and print the service's review; --apply also creates it
   setup-apply  Apply a draft `setup` printed. Accepts the bare draft or a full setup result
   change       Preview any catalog operation (JSON, as the admin pages send it); --yes applies the preview
@@ -2710,7 +2710,7 @@ Options:
 ## airk library list
 
 ```text
-One catalog page (or every page with --all): indexes, index sets (projects), memberships, sources, grants or contexts
+List indexes, projects, memberships, sources, grants or contexts. Use --all to follow every page
 
 Usage: airk library list [OPTIONS]
 
@@ -2735,7 +2735,7 @@ Options:
           A registered project binding
 
       --set <SET>
-          Limit memberships to one index set (`prj_…`)
+          Limit memberships to one project (`prj_…`)
 
       --after <AFTER>
           A continuation cursor a previous page printed (JSON)
@@ -3145,7 +3145,7 @@ Options:
 ## airk library show
 
 ```text
-One catalog entity: an index or an index set
+Show one index or project. Use --set to select a project
 
 Usage: airk library show [OPTIONS]
 

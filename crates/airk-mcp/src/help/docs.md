@@ -748,7 +748,7 @@ title: What pages does AIRK Management have?
 words: admin pages, admin overview, index library, activity, storage, recovery, usage page, logs page, agent settings page, search page
 
 - Overview: index state and live indexing progress.
-- Index library: set up, rename and retire indexes and index sets.
+- Indexes and sources: set up, rename and retire indexes. Use Projects to choose which indexed folders belong together.
 - Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.
 - Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.
 - Agent settings: configure hooks and agent tools.
@@ -765,7 +765,7 @@ words: airk, cli, command line, commands, list of commands, rk, terminal, what c
 
 Use `airk` from a terminal to work with the local service. List commands with `airk --help` and flags with `airk COMMAND --help`. Common global options: `--output json|text`, `--root FOLDER` (the project folder, default the current one), `--service-project`, `--service-runtime-dir`, `--data-dir` and `--collection`.
 
-Groups: service (start, stop, status, logs), library (indexes and index sets), index, progress, status, watch, agents (connect, hooks, sessions, silence), scope, admin, usage, the read commands  and tools (list, help, call, shell). Keep complete `--output json` results when reporting a problem.
+Groups: service (start, stop, status, logs), library (list, inspect and set up indexes and index sets), index, progress, status, watch, agents (connect, hooks, sessions, silence), scope, admin, usage, the read commands  and tools (list, help, call, shell). Keep complete `--output json` results when reporting a problem.
 
 ## cli-read-commands
 title: Which airk commands read the index?
@@ -916,7 +916,7 @@ words: workbench search, editor selection, missing index, partial coverage, sour
 
 In VS Code, type a query in Workbench or run Search Selection in Workbench. In the browser Workbench, enter a query under Search across indexes. Choose a workspace folder to check for missing indexes. Open the role guide to fill the search box from a sample. Use Open citation to see the browser's indexed text and publication.
 
-Check the listed coverage and missing roots. Select Index this folder to open setup for an eligible missing root, complete setup explicitly, then repeat the query. The browser's Index library also opens setup. Return to Workbench after checking progress. Open a result to verify its root and original location. An unsaved editor buffer stays separate from the indexed revision.
+Check the listed coverage and missing roots. Select Index this folder to open setup for an eligible missing root, complete setup explicitly, then repeat the query. Open Indexes and sources in Management to set up another folder. Return to Workbench after checking progress. Open a result to verify its root and original location. An unsaved editor buffer stays separate from the indexed revision.
 
 The result opens at its cited location and the panel shows which selected roots answered. Search and indexing start zero agents.
 
@@ -1136,26 +1136,26 @@ Cite the release guide and heading for each recommendation. Label any authorized
 The chosen activity contributes only its stated instruction to the visible turn preview. It grants no operation or permission.
 
 ## workbench-architect
-title: How do I recommend a decision when requirements conflict?
+action: Architect · Compare two approaches
 words: architect, recommend a decision when requirements conflict
 
-### Compare decision evidence
+### Compare two options and record a decision
 
-Open governing requirements from Search, verify both cited observations, then identify the decision owner and options.
+Find the source that governs the behavior and add it to Context. Compare the options against that source and state who owns the decision. Use Records to find a saved decision and open its sources.
 
-A reader can reopen the governing citation and tell who still needs to decide.
+A reader can reopen the governing source and see who still needs to decide.
 
 ### Activity instruction
 
 Distinguish governing requirements, observed behavior and proposed remedies.
 
 ## workbench-developer
-title: How do I verify a change across indexed roots?
+action: Developer · Trace behavior to the code
 words: developer, verify a change across indexed roots
 
-### Verify the changed revision
+### Trace behavior to the code
 
-Search across the selected roots and explicitly index an eligible missing folder. Open the cited revision and verify affected consumers and candidate tests.
+Use Search to find where the behavior is implemented, then open the cited revision and add the passage to Context. For a change review, also find the candidate file and a separate test log. Record the revision and any consumers or tests you could not check.
 
 A reviewer can identify the checked revision and outstanding consumer checks.
 
@@ -1164,12 +1164,12 @@ A reviewer can identify the checked revision and outstanding consumer checks.
 Keep the changed revision, impacted consumers and observed test boundaries.
 
 ## workbench-qa
-title: How do I verify what a task actually tested?
+action: QA · Verify an expected result
 words: qa, verify what a task actually tested
 
-### Verify a run
+### Verify an expected result
 
-In the trail, compare the witnessed invocation, completion and output assertions. Check the tested revision and fixture before sign-off.
+In Activity, open the recorded session and check what ran, how it ended and what its output shows. For a witnessed test case, use the run receipt and bring the expected build and fixture SHA-256 values from your own test materials. Use Records to reopen a saved case decision.
 
 The receipt distinguishes the recorded exit from unobserved assertions.
 
@@ -1178,12 +1178,12 @@ The receipt distinguishes the recorded exit from unobserved assertions.
 Report launch, completion and observed output assertions separately.
 
 ## workbench-writer
-title: How do I verify a wording change against its sources?
+action: Writer · Check what a guide can say
 words: writer, verify a wording change against its sources
 
-### Verify a passage
+### Check what a guide can say
 
-Open the original passage, cell or page. Compare the proposed wording against the original, then keep a separate citation for any witnessed QA result.
+Open the source that governs the wording and the passage you want to revise. Add both to Context. Compare the proposed wording with the governing source before recording the review, and cite any witnessed test result separately.
 
 A reviewer can reopen the governing passage and inspect the unresolved wording.
 
