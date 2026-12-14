@@ -44,9 +44,9 @@ def verify(client, control, source, project, index, recorded_session, output):
 
         observe("Open the scoped console", "Intended write folder")
         key(win32con.VK_F1)
-        observe("Open the named task chooser", "Type to find a task by name.", "Workbench tasks")
+        observe("Open the grouped task chooser", "Type to filter commands.", "Commands")
         type_text("witnessed")
-        observe("Filter the task chooser", "Browse or open a witnessed QA run", "Workbench tasks")
+        observe("Filter the task chooser", "Browse or open a witnessed QA run", "Commands")
         key(win32con.VK_ESCAPE)
         submit("/case open")
         observe("Open empty witnessed-run chooser", "No witnessed runs are available in this session")

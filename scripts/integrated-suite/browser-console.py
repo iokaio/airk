@@ -9,8 +9,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "ui-review"))
-import win32con
-from console import key, wait_for  # noqa: E402
+from console import wait_for  # noqa: E402
 from console_boards import Journey, save  # noqa: E402
 from console_theme import capture_width  # noqa: E402
 
@@ -28,13 +27,11 @@ def observe(client, source, directory, width, theme, query, project_id, index_id
         )
     run = Journey(child, width, lane)
     try:
-        frame = wait_for(child, width, "AIRK WORKBENCH")
+        frame = wait_for(child, width, "Getting started", heading="Projects and scope")
         save(frame, width, directory, "initial")
         if not re.search(r"munarium", frame, re.IGNORECASE):
             raise AssertionError("The console did not show munarium")
-        if "Select a project" in frame:
-            key(win32con.VK_RETURN)
-        project = wait_for(child, width, "Intended write folder")
+        project = wait_for(child, width, "Intended write folder", heading="Projects and scope")
         if "munarium" not in project.casefold():
             raise AssertionError("The selected project's rail did not show munarium")
         save(project, width, directory, "project")
@@ -49,7 +46,7 @@ def observe(client, source, directory, width, theme, query, project_id, index_id
         ordinal, hit = next(run.ranked_hits())
         run.command("/draft Explain the selected indexed passage.", "Outgoing preview", heading="Outgoing preview")
         run.command(f"/evidence add {ordinal}", "Outgoing preview", heading="Outgoing preview")
-        frame = run.command("/evidence", "1 item", heading="Draft evidence")
+        frame = run.command("/evidence", "1 in context · 0 removed (restorable)", heading="Draft evidence")
         save(frame, width, directory, "evidence")
         entries = next(row for row in reversed(run.documents()) if isinstance(row, list))
         expected_path = hit["citation"]["path"]

@@ -59,10 +59,8 @@ def observe(config, directory):
                 "request": {"operation": operation, "id": recipe_id, **fields}}
 
     try:
-        frame = wait_for(child, 120, "AIRK WORKBENCH")
-        if "Select a project" in frame:
-            key(win32con.VK_RETURN)
-        wait_for(child, 120, "Intended write folder")
+        wait_for(child, 120, "Getting started", heading="Projects and scope")
+        wait_for(child, 120, "Intended write folder", heading="Projects and scope")
         result = {"project": config["project"]}
         if config["phase"] == "before":
             # Establish that the very same request succeeded at the reviewed catalog revision.

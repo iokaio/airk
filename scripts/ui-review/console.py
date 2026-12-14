@@ -84,9 +84,8 @@ def wait_for(child, width, marker, *, heading=None, empty_composer=False):
         rows = frame.splitlines()
         title_matches = heading is None or (
             rows and (
-                rows[0].strip() == "AIRK WORKBENCH  /  " + heading
-                or (rows[0].lstrip().startswith("AIRK WORKBENCH ") and
-                    len(rows) > 4 and rows[4].strip() == "▌ " + heading)
+                rows[0].strip() == heading
+                or rows[0].strip().endswith(" / " + heading)
             )
         )
         cleared = not empty_composer or any("▌ > Type a prompt or / for commands" in row for row in rows)
@@ -102,7 +101,12 @@ def key(code, character="\0"):
     record = win32console.PyINPUT_RECORDType(win32console.KEY_EVENT)
     record.KeyDown = True
     record.RepeatCount = 1
+    if character.isprintable():
+        mapping = ctypes.windll.user32.VkKeyScanW(ord(character))
+        if mapping & 0xff != 0xff:
+            code = mapping & 0xff
     record.VirtualKeyCode = code
+    record.VirtualScanCode = ctypes.windll.user32.MapVirtualKeyW(code, 0)
     record.Char = character
     stream = win32console.GetStdHandle(win32console.STD_INPUT_HANDLE)
     stream.WriteConsoleInput([record])
@@ -128,18 +132,18 @@ def capture(client, control, source, output, catalog_root, width, explicit):
             if name == "scope":
                 text = public_scope(text, source, catalog_root, width, "combined2")
             (output / filename).write_text(text, encoding="utf-8")
-        save("picker", "Fictional Project")
+        save("picker", "Fictional Project", heading="Project picker")
         key(ord("3"), "3")
-        key(win32con.VK_F2)
-        save("scope", "Intended write folder")
+        key(win32con.VK_RETURN)
+        save("scope", "Intended write folder", heading="Projects and scope")
         key(win32con.VK_F1)
         save("commands", "Type to filter commands", heading="Commands")
         key(win32con.VK_ESCAPE)
         for ch in "/search settlement":
             key(ord(ch.upper()), ch)
         wait_for(child, width, "> /search settlement")
-        key(win32con.VK_F2)
-        save("search", "Indexed passages")
+        key(win32con.VK_RETURN)
+        save("search", "Indexed passages", heading="Search")
         for ch in "/excerpt 1":
             key(ord(ch.upper()), ch)
         key(win32con.VK_F2)
