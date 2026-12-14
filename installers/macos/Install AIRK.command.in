@@ -362,8 +362,8 @@ show_login_consent() {
     /usr/bin/grep -Fq 'login_startup_failed: Approve AIRK in System Settings Login Items, then resume the original setup' "$diagnostic" || return 1
     printf '%s\n\n' 'AIRK Service files are installed. Setup needs permission to start AIRK at login.' >&2
     printf '%s\n' 'Open System Settings, choose General, then Login Items, and allow AIRK.' >&2
-    printf '%s\n  ./%s --resume %s\n\n' 'Resume the original setup from the same disk image:' \
-        "$(airk_shell_quote 'Install AIRK.command')" "$(airk_shell_quote "$request")" >&2
+    printf '%s\n  %s --resume %s\n\n' 'Resume the original setup from the same disk image:' \
+        "$(airk_shell_quote "$installer_dir/Install AIRK.command")" "$(airk_shell_quote "$request")" >&2
     printf '%s\n' 'Keep the recovery request and verified setup image.' >&2
 }
 

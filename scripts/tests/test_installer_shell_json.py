@@ -282,17 +282,18 @@ class ShellFinish(unittest.TestCase):
             "then resume the original setup\n"
         )
         request = "/fixture/Dev's recovery/operation-request.json"
-        script = finish + "\n" + helper + '\nshow_login_consent "$1" "$2"\n'
+        installer = "/Volumes/AIRK 1.9.1"
+        script = finish + "\n" + helper + '\ninstaller_dir=$3\nshow_login_consent "$1" "$2"\n'
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "setup.err"
             file.write_text(diagnostic, encoding="utf-8", newline="\n")
             consent = subprocess.run(
-                [shell, "-s", "--", file.as_posix(), request], input=script,
+                [shell, "-s", "--", file.as_posix(), request, installer], input=script,
                 capture_output=True, text=True, timeout=10,
             )
             file.write_text("another failure\n", encoding="utf-8", newline="\n")
             unexpected = subprocess.run(
-                [shell, "-s", "--", file.as_posix(), request], input=script,
+                [shell, "-s", "--", file.as_posix(), request, installer], input=script,
                 capture_output=True, text=True, timeout=10,
             )
         self.assertEqual((consent.returncode, consent.stdout), (0, ""))
@@ -300,7 +301,8 @@ class ShellFinish(unittest.TestCase):
             "AIRK Service files are installed. Setup needs permission to start AIRK at login.\n\n"
             "Open System Settings, choose General, then Login Items, and allow AIRK.\n"
             "Resume the original setup from the same disk image:\n"
-            "  ./'Install AIRK.command' --resume '/fixture/Dev'\\''s recovery/operation-request.json'\n\n"
+            "  '/Volumes/AIRK 1.9.1/Install AIRK.command' --resume "
+            "'/fixture/Dev'\\''s recovery/operation-request.json'\n\n"
             "Keep the recovery request and verified setup image.\n"
         ))
         self.assertEqual((unexpected.returncode, unexpected.stdout, unexpected.stderr), (1, "", ""))
