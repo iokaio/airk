@@ -15250,4 +15250,4 @@ Screens still need the owner's approval before visible changes are built.
 - The notice says the user can delete the recovery copy, but its folder still counts toward the limit of 16 copies. The notice must name the folder, and the limit message must say where the copies are and what to delete.
 - A code comment ended up on the wrong function.
 
-On the Mac, 31 of 31 selected tests passed at that commit (macOS 26.5.1, Apple silicon). An earlier run failed 27 of 31 because the coordinator's temporary folder had an inherited access list that the fixtures refuse; no code changed between the runs. The corrections need one more Mac run.
+On the Mac, 31 of 31 selected tests passed at that commit (macOS 26.5.1, Apple silicon). An earlier run failed 27 of 31 because the coordinator's temporary folder had an inherited access list that the fixtures refuse; no code changed between the runs. The three corrections are in `6522eed74`. The coordinator read them and reran the same selection on the Mac: 34 of 34 passed. The Linux run, the Help refresh and the lane's handoff are still to come.
