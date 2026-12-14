@@ -7,7 +7,7 @@ import { indexedVersion } from './search';
 import { presentationComponents } from '../presentation';
 
 type DecisionChoice = { id: string; title: string };
-type ChoicePage = { rows: DecisionChoice[]; next: string | null; omitted?: number; technical?: unknown };
+type ChoicePage = { rows: DecisionChoice[]; next: string | null; omitted?: number; limited?: boolean; technical?: unknown };
 type Summary = Extract<ProjectDispositionOutcome, {
     status: 'found';
 }>;
@@ -195,7 +195,9 @@ export function createProjectDispositions<N, Project extends {
                 setChoiceList(prior => next ? [...prior, ...page.rows] : page.rows);
                 setCursor(page.next ?? undefined);
                 setListPages(prior => next ? [...prior, page] : [page]);
-                if (!page.rows.length) setMessage('No saved decisions on this page.');
+                // A page can hold only records of other folders, so an empty page is not the end while another one follows.
+                if (!page.rows.length) setMessage(page.next ? 'No saved decisions in this folder yet. Choose “Show more decisions” to look further.'
+                    : next && choiceList.length ? 'No more saved decisions in this folder.' : 'No saved decisions in this folder.');
             } catch {
                 if (ticket === generation.current) setMessage('Could not list saved decisions. Check the folder and try again.');
             } finally {
@@ -239,6 +241,7 @@ export function createProjectDispositions<N, Project extends {
                     choices.map(row => h("option", { key: row.id, value: row.id }, row.title)))),
             choices.length > 0 && h("button", { type: "button", disabled: busy || !recordId(record),
                 onClick: () => void invoke('reopen') }, "Open saved decision"),
+            listPages.some(page => page.limited) && h("p", null, "AIRK could not list every folder of this project. Decisions with sources in other folders may be missing."),
             listPages.some(page => page.omitted) && h("p", null, "Some records are outside the selected folders or could not be verified."),
             listPages.some(page => page.technical) && ui.TechnicalDetails({
                 value: listPages.map(page => page.technical), filename: "airk-saved-decisions.json",

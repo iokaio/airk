@@ -4,7 +4,7 @@ import type { ProjectWorkList, ProjectWorkOmission, ReadWork } from '../../contr
 import { callProject } from './api';
 import { body } from './operations';
 import { recordId } from './browserRoutes';
-import { browserResult, projectSelection, type ProjectSpace } from './projectSpace';
+import { browserResult, composerIndexes, projectSelection, type ProjectSpace } from './projectSpace';
 import { array, fields, relativePath, string } from '../../ui/src/workbench/search';
 import { searchBody } from './SearchScreen';
 
@@ -21,6 +21,8 @@ export type RecordDisplay = RecordAddress & { title: string; owner?: string; sta
 export type RecordSummary = RecordDisplay & { retained: WorkbenchExportPage };
 type ListedRecord = { kind: 'record'; record: RecordDisplay } | { kind: 'omission'; reason: ProjectWorkOmission };
 type RecordFilters = Pick<ProjectWorkList, 'classes' | 'retention'>;
+/** AIRK answered and refused the list. A lost connection is not a refusal. */
+class ListRefused extends Error {}
 export type RecordBrowsePage = { rows: ListedRecord[]; next: string | null; retained: WorkbenchExportPage };
 
 export function recordAddress(value: unknown, project: KnownSpace): RecordAddress | undefined {
@@ -90,13 +92,15 @@ export async function browseRecords(project: KnownSpace, filters: RecordFilters,
   const input: ProjectWorkList = { view: 'project_list', project_id: project.id, ...filters, cursor };
   const method = body.searchCall('read_work', input, 'full');
   const request = { selection, method };
-  const reply = browserResult(await callProject(project.id, 'search.call', request));
+  const answer = await callProject(project.id, 'search.call', request);
+  if (answer.kind === 'failed') throw new ListRefused(answer.envelope.error.code);
+  const reply = browserResult(answer);
   const packet = searchBody(reply), page = fields(packet.result);
   if (fields(fields(reply).result).isError === true || packet.schema !== 'airk.workbench.read-work-list/2') {
-    throw Error('The service refused this saved-record list.');
+    throw new ListRefused('The service refused this saved-record list.');
   }
   if (page.reason === 'cursor_expired') throw Error('This continuation expired. Reload the first page.');
-  if (page.reason === 'byte_limit') throw Error('A saved record exceeds the response size limit.');
+  if (page.reason === 'byte_limit') throw new ListRefused('A saved record exceeds the response size limit.');
   if (page.project_id !== project.id || page.disclosure !== 'titles_only' || !Array.isArray(page.records)
       || page.records.length > 50 || (page.next_cursor !== null && (typeof page.next_cursor !== 'string'
         || !page.next_cursor || page.next_cursor.length > 4096 || page.next_cursor === cursor))) {
@@ -117,6 +121,34 @@ export async function browseRecords(project: KnownSpace, filters: RecordFilters,
     return { kind: 'record', record: recordDisplay(address, record, project, 'found', string(item.owner)) };
   });
   return { rows, next: page.next_cursor, retained: { request, response: reply } };
+}
+
+const FOLDER_ONLY = 'folder only ';
+/**
+ * The decisions saved under one folder. A decision can cite sources in several folders, and AIRK omits it from a list
+ * that does not cover them all. So this asks for every folder that the project can read and keeps the rows of the chosen one.
+ * If AIRK refuses that list, it asks for the chosen folder alone and marks the page `limited`.
+ */
+export async function savedDecisions(project: KnownSpace, index: string, cursor?: string) {
+  const readable = composerIndexes(project);
+  const read = (members: typeof readable, after?: string) => browseRecords({ ...project, members }, { classes: ['review_note'] }, after);
+  const chosen = readable.filter(member => member.id === index);
+  let limited = cursor?.startsWith(FOLDER_ONLY) ?? false, page: RecordBrowsePage;
+  if (limited) page = await read(chosen, cursor!.slice(FOLDER_ONLY.length));
+  else try {
+    page = await read(readable, cursor);
+  } catch (error) {
+    if (cursor || readable.length < 2 || !(error instanceof ListRefused)) throw error;
+    page = await read(chosen);
+    limited = true;
+  }
+  return {
+    limited, technical: page.retained, next: page.next && limited ? FOLDER_ONLY + page.next : page.next,
+    // AIRK does not say which folder an omitted record has, so each one counts.
+    omitted: page.rows.filter(row => row.kind === 'omission').length,
+    rows: page.rows.flatMap(row => row.kind === 'record' && row.record.indexId === index
+      ? [{ id: row.record.ref.id, title: row.record.title }] : []),
+  };
 }
 
 /** Only an explicit request for one selected record invokes this function. */

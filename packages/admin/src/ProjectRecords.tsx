@@ -13,7 +13,7 @@ import { ProjectDispositions } from './ProjectDispositions';
 import type { ContextItem } from '../../ui/src/workbench/composeDraft';
 import { ProjectRunActivity } from './ProjectRunActivity';
 import type { ProjectWorkList, WorkReadClass } from '../../contracts-gen/workbench_reads';
-import { browseRecords, RECORD_CLASSES, readRecordBody, readRecordSummary, recordAddress,
+import { browseRecords, RECORD_CLASSES, readRecordBody, readRecordSummary, recordAddress, savedDecisions,
   type KnownSpace, type RecordAddress, type RecordBrowsePage, type RecordDisplay, type RecordSummary } from './recordBrowser';
 
 const HISTORY_LIMIT = 16;
@@ -244,11 +244,7 @@ export function ProjectRecords(props: { project: KnownSpace; bookmark?: string; 
     {!bookmark ? <>
       <ProjectRunActivity key={project.namespace + '/' + project.id + '/' + project.revision} project={project} />
       <ProjectDispositions key={JSON.stringify([project.id,project.namespace,project.revision,project.members])} project={project} items={props.items ?? []}
-        list={async (index, cursor) => {
-          const page = await browseRecords({ ...project, members: project.members.filter(member => member.id === index) }, { classes: ['review_note'] }, cursor);
-          return { next: page.next, technical: page.retained, omitted: page.rows.filter(row => row.kind === 'omission').length,
-            rows: page.rows.flatMap(row => row.kind === 'record' ? [{ id: row.record.ref.id, title: row.record.title }] : []) };
-        }} />
+        list={(index, cursor) => savedDecisions(project, index, cursor)} />
       <WorkbenchRecordTransfer key={project.namespace + '/' + project.id + '/' + project.revision} project={project} />
       <details><summary>Saved searches and workflow guides</summary><WorkbenchRecipes project={project} query="" /></details>
       <RecordBrowse project={project} />
