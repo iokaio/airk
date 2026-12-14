@@ -150,7 +150,7 @@ pub(super) fn clean_unadmitted_stages(
                 return Ok(());
             }
             let path = entry.path();
-            verify_unadmitted_contents(&path, &stage, &operation)?;
+            verify_unadmitted_contents(&path, program, &stage, &operation)?;
             drop(stage);
             std::fs::remove_dir_all(&path)?;
             program.sync_all()?;
@@ -186,9 +186,11 @@ fn read_stage_request(stage: &OpenedDirectory) -> Result<SetupOperation> {
 
 fn verify_unadmitted_contents(
     path: &Path,
+    program: &OpenedDirectory,
     stage: &OpenedDirectory,
     operation: &SetupOperation,
 ) -> Result<()> {
+    require_stage_volume(program, stage)?;
     let (files, directories) = files::list_program(path)?;
     let inventory = airk_ipc::private_record::read_private_at(
         stage,
@@ -250,6 +252,34 @@ fn verify_unadmitted_contents(
             verify_file(&file, expected)?;
         }
     }
+    Ok(())
+}
+
+fn require_stage_volume(program: &OpenedDirectory, stage: &OpenedDirectory) -> Result<()> {
+    use airk_process::directory::ObjectIdentity::{Unix, Windows};
+    let same_volume = match (program.identity()?, stage.identity()?) {
+        (
+            Unix {
+                device: installed, ..
+            },
+            Unix { device: staged, .. },
+        ) => installed == staged,
+        (
+            Windows {
+                volume_serial: installed,
+                ..
+            },
+            Windows {
+                volume_serial: staged,
+                ..
+            },
+        ) => installed == staged,
+        _ => false,
+    };
+    ensure!(
+        same_volume,
+        "the staging folder is mounted from another volume"
+    );
     Ok(())
 }
 
@@ -375,12 +405,21 @@ fn sync_payload(payload: &Path) -> Result<()> {
 
 #[cfg(target_os = "macos")]
 fn copy_app(source: &Path, destination: &Path, inventory: &PayloadInventory) -> Result<()> {
+    let to = destination.join(APP);
+    copy_bundle(&source.join(APP), &to)?;
+    let signing = inventory
+        .signing
+        .as_ref()
+        .context("missing application signing identity")?;
+    verify_app(&to, inventory, signing)
+}
+
+#[cfg(target_os = "macos")]
+fn copy_bundle(from: &Path, to: &Path) -> Result<()> {
     use std::{
         ffi::CString,
         os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     };
-    let from = source.join(APP);
-    let to = destination.join(APP);
     let native_from = CString::new(from.as_os_str().as_bytes())?;
     let native_to = CString::new(to.as_os_str().as_bytes())?;
     // Copy within the setup process so no copy can outlive its outer lease.
@@ -401,15 +440,11 @@ fn copy_app(source: &Path, destination: &Path, inventory: &PayloadInventory) -> 
     if result != 0 {
         return Err(std::io::Error::last_os_error()).context("could not copy signed AIRK.app");
     }
-    for name in files::list_files(&to)? {
+    for name in files::list_files(to)? {
         let mode = std::fs::metadata(from.join(&name))?.permissions().mode() & 0o755;
         std::fs::set_permissions(to.join(name), std::fs::Permissions::from_mode(mode))?;
     }
-    let signing = inventory
-        .signing
-        .as_ref()
-        .context("missing application signing identity")?;
-    verify_app(&to, inventory, signing)
+    Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -626,7 +661,7 @@ pub(super) fn resume_stage(setup: &Setup) -> Result<Pending> {
                 read_stage_request(&pin)? == setup.operation,
                 "the partial stage belongs to a different request"
             );
-            verify_unadmitted_contents(&partial, &pin, &setup.operation)?;
+            verify_unadmitted_contents(&partial, &program_pin, &pin, &setup.operation)?;
             drop(pin);
             std::fs::remove_dir_all(partial)?;
             program_pin.sync_all()?;
@@ -686,6 +721,7 @@ fn verified_retained_stage(
         .open_child(OsStr::new(&name))
         .context("the staging folder is missing or unavailable")?;
     airk_ipc::endpoint::require_private_directory_handle(pin.as_file())?;
+    require_stage_volume(root, &pin)?;
     let raw_operation = airk_ipc::private_record::read_private_at(
         &pin,
         REQUEST,

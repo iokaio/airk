@@ -3,6 +3,9 @@
 use super::*;
 use airk_core::install_record::payload_inventory::InventoryFile;
 use sha2::{Digest, Sha256};
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod tests;
 use std::{
     collections::BTreeSet,
     fs,
