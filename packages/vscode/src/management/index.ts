@@ -2,7 +2,7 @@
 import * as vscode from 'vscode';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { type ManagementScreen } from './contracts';
+import { type CopilotRegistration, type ManagementScreen } from './contracts';
 import { ManagementController } from './panel';
 import { registerImpactManagement, type ScreenEvidenceSink } from './impact/impact';
 import { WorkbenchHelpPanel } from './helpPanel';
@@ -21,8 +21,9 @@ const COMMANDS: Readonly<Record<string, ManagementScreen | 'help'>> = {
 
 /** Registers the distinct native management view and its real command entry points. */
 export function registerManagementVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl,
-    openFeedback: () => Promise<void>, addScreenEvidence: ScreenEvidenceSink) {
-    const controller = new ManagementController(context, host, airkctl, openFeedback);
+    openFeedback: () => Promise<void>, addScreenEvidence: ScreenEvidenceSink,
+    copilot?: { registration(): Promise<CopilotRegistration>; manage(): Promise<void> }) {
+    const controller = new ManagementController(context, host, airkctl, openFeedback, copilot);
     const help = new WorkbenchHelpPanel(context, airkctl);
     const registration = vscode.Disposable.from(
         help,

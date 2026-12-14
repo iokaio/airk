@@ -31,6 +31,7 @@ import {
 import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
 import { registerWorkbenchVscode } from './workbench/index';
 import { registerManagementVscode } from './management/index';
+import type { CopilotRegistration } from './management/contracts';
 import { HostResultPanel } from './management/impact/resultPanel';
 import type { ResultSummary } from './management/impact/resultData';
 import { presentError } from './errorCatalog';
@@ -1243,12 +1244,22 @@ export class SplitExtension implements vscode.Disposable {
         this.refreshSetup(true);
     }
 
+    private copilotBlocker(requireOptIn = true): CopilotRegistration | undefined {
+        if (!vscode.workspace.isTrusted) return { state: 'untrusted' };
+        if (!vscode.workspace.getConfiguration('airk').get<boolean>('mcp.registrationEnabled', true))
+            return { state: 'registration_disabled' };
+        const installId = this.airkctl.installation?.pointer.install_id;
+        if (this.disposed || !installId || this.airkctl.state.kind !== 'ready') return { state: 'service_not_ready' };
+        if (!requireOptIn) return;
+        const enabledFor = this.context.workspaceState.get<string>(VSCODE_PROVIDE_KEY);
+        if (enabledFor === undefined) return { state: 'not_enabled' };
+        if (enabledFor !== installId) return { state: 'installation_changed' };
+    }
+
     /** VS Code MCP provider (§8.1, U110): the service's endpoint URL with the response-mode header; no credential. */
     async provideDefinitions(): Promise<vscode.McpHttpServerDefinition[]> {
-        if (this.disposed || !vscode.workspace.isTrusted || !vscode.workspace.getConfiguration('airk').get<boolean>('mcp.registrationEnabled', true)) { return []; }
+        if (this.copilotBlocker()) return [];
         const installId = this.airkctl.installation?.pointer.install_id;
-        if (installId === undefined || this.context.workspaceState.get<string>(VSCODE_PROVIDE_KEY) !== installId
-            || this.airkctl.state.kind !== 'ready') { return []; }
         let url: string | undefined;
         try { url = connectionUrl(await agentEndpoint(this.airkctl)); }
         catch (error) {
@@ -1256,20 +1267,28 @@ export class SplitExtension implements vscode.Disposable {
             this.notify('warning', 'Copilot could not connect to AIRK Service.', agentActions);
             return [];
         }
-        if (!url || this.airkctl.installation?.pointer.install_id !== installId) { return []; }
+        const state = this.airkctl.state;
+        if (!url || state.kind !== 'ready' || this.copilotBlocker() || this.airkctl.installation?.pointer.install_id !== installId) return [];
         const mode = vscode.workspace.getConfiguration('airk').get<string>('mcp.responseMode', 'terse') === 'full' ? 'full' : 'terse';
-        return [new vscode.McpHttpServerDefinition('AIRK', vscode.Uri.parse(url), { 'X-AIRK-Response-Mode': mode }, `${installId}:${this.airkctl.state.version}:${url}:${mode}`)];
+        return [new vscode.McpHttpServerDefinition('AIRK', vscode.Uri.parse(url), { 'X-AIRK-Response-Mode': mode }, `${installId}:${state.version}:${url}:${mode}`)];
+    }
+    async copilotRegistration(): Promise<CopilotRegistration> {
+        const blocker = this.copilotBlocker();
+        if (blocker) return blocker;
+        const definitions = await this.provideDefinitions();
+        return this.copilotBlocker() ?? { state: definitions.length ? 'ready' : 'endpoint_unavailable' };
     }
     async manageVscodeMcp(): Promise<void> {
         await this.requireReady();
         const installId = this.airkctl.installation?.pointer.install_id;
         if (installId === undefined) { this.notify('warning', 'AIRK could not verify the installation for this window.', serviceActions); return; }
+        if (this.copilotBlocker(false)) return;
         const current = this.context.workspaceState.get<string>(VSCODE_PROVIDE_KEY) === installId;
         const picked = await vscode.window.showQuickPick([
             { label: 'Make AIRK available to Copilot', description: current ? 'Current setting' : undefined, provide: true },
             { label: 'Disable the AIRK connection for Copilot', description: current ? undefined : 'Current setting', provide: false },
         ], { title: 'AIRK connection for Copilot in this window' });
-        if (!picked || this.airkctl.installation?.pointer.install_id !== installId) { return; }
+        if (!picked || this.copilotBlocker(false) || this.airkctl.installation?.pointer.install_id !== installId) return;
         await this.context.workspaceState.update(VSCODE_PROVIDE_KEY, picked.provide ? installId : undefined);
         this.definitions.fire();
     }
@@ -1348,7 +1367,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
     const extension = new SplitExtension(context); active = extension;
     context.subscriptions.push(extension);
     const management = registerManagementVscode(context, extension.host, extension.airkctl,
-        () => workbenchVscode.openFeedback(), (origin,text,label) => workbenchVscode.addScreenEvidence(origin,text,label));
+        () => workbenchVscode.openFeedback(), (origin,text,label) => workbenchVscode.addScreenEvidence(origin,text,label), {
+            registration: () => extension.copilotRegistration(),
+            manage: () => extension.manageVscodeMcp(),
+        });
     const workbenchVscode = registerWorkbenchVscode(context, extension.host, extension.airkctl, extension.output, management.focusIndex);
     context.subscriptions.push(workbenchVscode,management);
     extension.setupWindowFocusChanged(vscode.window.state?.focused ?? false);

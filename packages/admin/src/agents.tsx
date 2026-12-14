@@ -412,11 +412,19 @@ export type AgentConnectionView = {
   pending?: boolean;
   checkPending?: boolean;
   checkResult?: PublicManagementObservation;
+  copilotRegistration?: string;
+  copilotRegistrationPending?: boolean;
+  copilotCanStart?: boolean;
   readConnections(): void;
   openService(): void;
   openSettings(agent: string): void;
   openFolder(): void;
   check(): void;
+  copilotStatus(): void;
+  manageCopilot(): void;
+  manageCopilotTrust(): void;
+  openCopilotSettings(): void;
+  startService(): void;
   connect(client: 'claude' | 'codex' | 'vscode', folder: string): void;
   repair(): void;
   disconnect(): void;
@@ -583,6 +591,34 @@ function AgentCheck({ editor }: { editor: AgentConnectionView }): JSX.Element {
   </div>;
 }
 
+function CopilotRegistration({ editor }: { editor: AgentConnectionView }): JSX.Element {
+  const state = editor.copilotRegistration;
+  const ready = state === 'ready';
+  const blocked = !state || state === 'untrusted' || state === 'registration_disabled' || state === 'service_not_ready';
+  const text = ready ? 'On. AIRK is available to Copilot in this window.'
+    : state === 'untrusted' ? 'This workspace must be trusted before AIRK can be offered to Copilot.'
+    : state === 'registration_disabled' ? 'AIRK registration is disabled in VS Code settings.'
+    : state === 'service_not_ready' ? 'AIRK Service must be ready before it can be offered to Copilot.'
+    : state === 'installation_changed' ? 'The AIRK installation changed. Enable Copilot again for this window.'
+    : state === 'endpoint_unavailable' ? 'AIRK could not verify the Copilot endpoint.'
+    : 'Off. Make AIRK available to Copilot in this window.';
+  return <section class="panel" aria-label="Copilot in this window">
+    <h3>GitHub Copilot in this window</h3>
+    <button type="button" role="switch" aria-checked={ready} disabled={blocked || editor.copilotRegistrationPending}
+      onClick={editor.manageCopilot}>Make AIRK available to Copilot in this window</button>
+    {editor.copilotRegistrationPending ? <p role="status">Checking the Copilot connection…</p> : <p>{text}</p>}
+    {!editor.copilotRegistrationPending && state === 'untrusted'
+      && <button type="button" class="secondary" onClick={editor.manageCopilotTrust}>Manage Workspace Trust</button>}
+    {!editor.copilotRegistrationPending && state === 'registration_disabled'
+      && <button type="button" class="secondary" onClick={editor.openCopilotSettings}>Open Settings</button>}
+    {!editor.copilotRegistrationPending && state === 'service_not_ready' && (editor.copilotCanStart
+      ? <button type="button" class="secondary" onClick={editor.startService}>Start service</button>
+      : <button type="button" class="secondary" onClick={editor.openService}>Service and recovery</button>)}
+    {!editor.copilotRegistrationPending && state === 'endpoint_unavailable'
+      && <button type="button" class="secondary" onClick={editor.copilotStatus}>Check again</button>}
+  </section>;
+}
+
 function Connections({ editor }: { editor: AgentConnectionView }): JSX.Element {
   const installed = editor.installed;
   const geminiObserved = !!installed?.some(row => row.adapter_id === 'gemini' && row.executable)
@@ -680,6 +716,7 @@ function Connections({ editor }: { editor: AgentConnectionView }): JSX.Element {
     </> : ui.EmptyState({ title: 'Open a workspace folder to connect an agent', action: { label: 'Open folder', run: editor.openFolder } }))}
     {editor?.pending && !editor.checkPending && ui.LoadingState({ message: 'Checking agent connections…' })}
     {editor?.action && <ConnectionOutcome editor={editor} observation={editor.action} />}
+    <CopilotRegistration editor={editor} />
   </Panel>;
 }
 

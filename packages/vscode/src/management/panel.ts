@@ -19,6 +19,7 @@ import { ManagementNative } from './native';
 import { chooseWorkbenchExport, nativeExportDocument } from '../workbench/export';
 import type { CatalogExportRequest } from './pageState';
 import { manageWorkbenchRecipes, RecipeHandoffError } from '../workbenchRecipes';
+import type { CopilotRegistration } from './contracts';
 import { managementHtml } from './webview';
 
 type Surface = vscode.WebviewPanel;
@@ -45,7 +46,8 @@ export class ManagementController implements vscode.Disposable {
         observations: [], workspaceChoices: [], workspaceFolders: [],
     };
     constructor(private readonly context: vscode.ExtensionContext, private readonly host: AirkctlExplorerHost, private readonly airkctl: Airkctl,
-        private readonly openFeedback: () => Promise<void>) {
+        private readonly openFeedback: () => Promise<void>,
+        private readonly copilot?: { registration(): Promise<CopilotRegistration>; manage(): Promise<void> }) {
         this.native = new ManagementNative({ host, airkctl });
         this.state = { ...this.state, ready: this.native.readiness(), workspaceFolders: (vscode.workspace.workspaceFolders ?? [])
             .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath) };
@@ -59,7 +61,7 @@ export class ManagementController implements vscode.Disposable {
             if (changed) this.state = { ...this.state, serviceAdmin: undefined };
             service = next.kind;
             if (currentInstance !== undefined || next.kind === 'stopped') instance = currentInstance;
-            if (changed && this.surfaces.size && (this.state.screen === 'service' || this.state.screen === 'overview')) {
+            if (changed && this.surfaces.size && (this.state.screen === 'service' || this.state.screen === 'overview' || this.state.screen === 'agents')) {
                 if (this.lifecycleBusy) this.serviceRefreshPending = true;
                 else void this.read();
             }
@@ -208,7 +210,15 @@ export class ManagementController implements vscode.Disposable {
             }
             return;
         }
-        if (message.type === 'open-folder') { if (this.state.screen === 'agents') await vscode.commands.executeCommand('vscode.openFolder'); return; }
+        if (message.type === 'open-folder') {
+            if (this.state.screen !== 'agents' && this.state.screen !== 'workspace') return;
+            const folders = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true,
+                canSelectMany: false, openLabel: 'Open folder' });
+            const folder = folders?.[0];
+            if (folder?.scheme === 'file' && !this.disposed)
+                await vscode.commands.executeCommand('vscode.openFolder', folder, { forceNewWindow: true });
+            return;
+        }
         if (message.type === 'open-workbench') { await vscode.commands.executeCommand('airk.workbench2.open'); return; }
         if (message.type === 'screen') { await this.select(message.screen); return; }
         if (message.type === 'refresh') { await this.read(); return; }
@@ -231,7 +241,42 @@ export class ManagementController implements vscode.Disposable {
         }
         if (message.type === 'export-catalog') { await this.exportCatalog(message.selected); return; }
         if (message.type === 'service-command') {
-            if (this.state.screen === 'service') await this.startService();
+            const ready = this.native.readiness();
+            const copilotCanStart = this.state.screen === 'agents' && this.state.copilotRegistration?.state === 'service_not_ready'
+                && ready.trusted && ready.nativeEnabled && ready.service === 'stopped';
+            if (this.state.screen === 'service' || copilotCanStart) await this.startService();
+            return;
+        }
+        if (message.type === 'copilot-status') {
+            if (!this.state.copilotRegistrationPending) await this.readCopilotRegistration();
+            return;
+        }
+        if (message.type === 'copilot-manage') {
+            if (!this.copilot || this.state.screen !== 'agents' || this.state.copilotRegistrationPending) return;
+            const observed = this.state.copilotRegistration?.state;
+            if (observed === undefined || ['untrusted', 'registration_disabled', 'service_not_ready'].includes(observed)) return;
+            const generation = this.generation;
+            this.state = { ...this.state, copilotRegistrationPending: true };
+            this.sendAll();
+            try {
+                await this.copilot.manage();
+                if (this.generation === generation) await this.readCopilotRegistration();
+            } finally {
+                if (!this.disposed && this.generation === generation) {
+                    this.state = { ...this.state, copilotRegistrationPending: false };
+                    this.sendAll();
+                }
+            }
+            return;
+        }
+        if (message.type === 'copilot-trust') {
+            if (this.state.screen === 'agents' && this.state.copilotRegistration?.state === 'untrusted')
+                await vscode.commands.executeCommand('workbench.trust.manage');
+            return;
+        }
+        if (message.type === 'copilot-settings') {
+            if (this.state.screen === 'agents' && this.state.copilotRegistration?.state === 'registration_disabled')
+                await vscode.commands.executeCommand('workbench.action.openSettings', '@id:airk.mcp.registrationEnabled');
             return;
         }
         if (message.type === 'service-reconnect') { await this.reconnectService(); return; }
@@ -484,7 +529,7 @@ export class ManagementController implements vscode.Disposable {
             } catch (error) {
                 if (!this.disposed) this.lifecycleNotice('start', 'AIRK could not start the service. Check the service status before trying again.', true, errorOf(error));
             }
-            if (!this.disposed && this.state.screen === 'service') await this.read();
+            if (!this.disposed && (this.state.screen === 'service' || this.state.screen === 'agents')) await this.read();
         } finally {
             this.finishLifecycle();
         }
@@ -493,7 +538,7 @@ export class ManagementController implements vscode.Disposable {
     private async select(screen: ManagementScreen): Promise<void> {
         this.generation++;
         this.state = { ...this.state, screen, error: undefined, observations: this.focused ? [] : this.actionObservations.get(screen) ?? [],
-            busy: false, agentCheckPending: false };
+            busy: false, agentCheckPending: false, copilotRegistrationPending: false };
         this.sendAll(); await this.read();
     }
 
@@ -506,10 +551,12 @@ export class ManagementController implements vscode.Disposable {
         this.state = { ...this.state, ready, serviceAdmin: undefined, busy: ready.trusted && ready.nativeEnabled && readable,
             agentCheckPending: false, error: undefined };
         this.sendAll();
+        if (this.state.screen === 'agents') void this.readCopilotRegistration();
         if (!ready.trusted || !ready.nativeEnabled || !readable) {
             this.state = { ...this.state, busy: false, error: 'Native management requires a trusted workspace, enabled native execution and a ready AIRK Service. Existing results are retained; use the lifecycle command or Refresh after recovery.' };
             this.sendAll(); return;
         }
+
         try {
             if (this.focused) {
                 const target=this.focused,screen=this.state.screen;
@@ -542,6 +589,23 @@ export class ManagementController implements vscode.Disposable {
             this.state = { ...this.state, busy: false, error: error instanceof Error ? error.message : String(error) };
         }
         this.sendAll();
+    }
+
+    private async readCopilotRegistration(): Promise<void> {
+        if (!this.copilot || this.disposed || this.state.screen !== 'agents') return;
+        const generation = this.generation;
+        this.state = { ...this.state, copilotRegistrationPending: true };
+        this.sendAll();
+        try {
+            const registration = await this.copilot.registration().catch((): CopilotRegistration => ({ state: 'endpoint_unavailable' }));
+            if (this.disposed || this.generation !== generation || this.state.screen !== 'agents') return;
+            this.state = { ...this.state, copilotRegistration: registration };
+        } finally {
+            if (!this.disposed && this.generation === generation && this.state.screen === 'agents') {
+                this.state = { ...this.state, copilotRegistrationPending: false };
+                this.sendAll();
+            }
+        }
     }
 
     private reconcileWorkspace(): boolean {

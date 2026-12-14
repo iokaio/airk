@@ -217,9 +217,21 @@ test('management HTML is an accessible, self-contained IDE view', () => {
 
 test('Management applies the confirmed narrowing, clear and external WindowScope change to the choices it sends to the webview', async () => {
     const subscription = () => ({ dispose() {} });
+    const offered = { scheme: 'file', fsPath: 'C:/Fictional/Outside window' };
+    let pickFolder = true;
+    let service: 'ready' | 'stopped' = 'ready';
+    let copilot: import('../management/contracts').CopilotRegistrationState = 'ready';
+    const commands: unknown[][] = [];
     const vscode = { workspace: { isTrusted: true, workspaceFolders: [], getConfiguration: () => ({ inspect: () => undefined, get: () => undefined }),
         onDidChangeConfiguration: subscription }, Disposable: { from: (...items: ReturnType<typeof subscription>[]) => ({ dispose: () => items.forEach(item => item.dispose()) }) },
-        window: { showErrorMessage: (message: string) => assert.fail(message) } };
+        commands: { executeCommand: async (...args: unknown[]) => {
+            commands.push(args);
+            if (args[0] === 'airk.serviceStart') { service = 'ready'; copilot = 'ready'; }
+        } },
+        window: { showErrorMessage: (message: string) => assert.fail(message), showOpenDialog: async (options: unknown) => {
+            assert.deepEqual(options, { canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: 'Open folder' });
+            return pickFolder ? [offered] : undefined;
+        } } };
     const moduleLoader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
     const original = moduleLoader._load;
     moduleLoader._load = function (name, ...args) { return name === 'vscode' ? vscode : original.call(this, name, ...args); };
@@ -252,8 +264,8 @@ test('Management applies the confirmed narrowing, clear and external WindowScope
     const panelStates: ManagementState[] = [];
     const controller = new Controller({ subscriptions: [] } as unknown as import('vscode').ExtensionContext,
         { windowScope: scope } as unknown as import('../airkctl/features/explorerHost').AirkctlExplorerHost,
-        { state: { kind: 'ready' }, onDidChangeState: subscription, session: { json: async () => ({ schema: 1, entries: [] }) } } as unknown as import('../airkctl').Airkctl,
-        async () => {});
+        { get state() { return { kind: service }; }, onDidChangeState: subscription, session: { json: async () => ({ schema: 1, entries: [] }) } } as unknown as import('../airkctl').Airkctl,
+        async () => {}, { registration: async () => ({ state: copilot }), manage: async () => assert.fail('Unexpected Copilot opt-in') });
     (controller as unknown as { attach(panel: import('vscode').WebviewPanel): void }).attach({ webview: { onDidReceiveMessage: subscription, postMessage: (message: { state: ManagementState }) => panelStates.push(message.state) },
         onDidChangeViewState: subscription, onDidDispose: subscription } as unknown as import('vscode').WebviewPanel);
     const receive = (message: NonNullable<ReturnType<typeof parseManagementMessage>>) =>
@@ -263,6 +275,15 @@ test('Management applies the confirmed narrowing, clear and external WindowScope
     await scope.applySearchScope({ index_ids: [indexA, indexB], project_ids: [set] }, reviewed);
     await receive({ type: 'screen', screen: 'workspace' });
     assert.deepEqual(checked(), [indexA, indexB, set]);
+
+    const beforeDialog = structuredClone(grants);
+    await receive({ type: 'open-folder' });
+    assert.deepEqual(commands, [['vscode.openFolder', offered, { forceNewWindow: true }]]);
+    assert.deepEqual(checked(), [indexA, indexB, set]);
+    assert.deepEqual(grants, beforeDialog);
+    pickFolder = false;
+    await receive({ type: 'open-folder' });
+    assert.equal(commands.length, 1);
 
     await receive({ type: 'workspace', indexIds: [indexA], projectIds: [set], reviewed });
     assert.deepEqual(checked(), [indexA, set]);
@@ -281,13 +302,22 @@ test('Management applies the confirmed narrowing, clear and external WindowScope
     assert.deepEqual(checked(), [indexB, set]);
     await scope.clearSearchScope();
     assert.deepEqual(checked(), []);
+
+    service = 'stopped';
+    copilot = 'service_not_ready';
+    await receive({ type: 'screen', screen: 'agents' });
+    assert.equal(panelStates.at(-1)?.copilotRegistration?.state, 'service_not_ready');
+    await receive({ type: 'service-command' });
+    assert.deepEqual(commands.slice(1), [['airk.serviceStart']]);
+    assert.equal(panelStates.at(-1)?.screen, 'agents');
+    assert.equal(panelStates.at(-1)?.copilotRegistration?.state, 'ready');
     controller.dispose();
 });
 
 test('package contributes the Workbench launcher and commands for the Management and Help editor panels', () => {
     const manifest = JSON.parse(readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
     assert.deepEqual(manifest.files.filter((name: string) => name.startsWith('out/management/')), [
-        'out/management/catalog.js', 'out/management/index.js', 'out/management/panel.js', 'out/management/contracts.js',
+        'out/management/catalog.js', 'out/management/index.js', 'out/management/panel.js', 'out/management/pageState.js', 'out/management/contracts.js',
         'out/management/native.js', 'out/management/helpPanel.js', 'out/management/webview.js', 'out/management/serviceWebview.js',
         'out/management/serviceRequestPage.js', 'out/management/impact/impact.js',
         'out/management/impact/resultData.js', 'out/management/impact/resultPanel.js']);

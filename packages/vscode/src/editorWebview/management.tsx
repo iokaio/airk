@@ -110,6 +110,8 @@ type SharedState = WorkspaceWire & { screen: string; serviceInstance?: string; w
   recordActivityScope?: unknown;
   recordActivityPending?: boolean;
   agentCheckPending?: boolean;
+  copilotRegistration?: string;
+  copilotRegistrationPending?: boolean;
 };
 type AgentRequest = { type: 'agent-clients' | 'agent-repair' | 'agent-disconnect' | 'open-folder' }
   | { type: 'agent-connect'; client: 'claude' | 'codex' | 'vscode'; project: string }
@@ -120,7 +122,10 @@ type AgentRequest = { type: 'agent-clients' | 'agent-repair' | 'agent-disconnect
   | { type: 'agent-silence'; action: 'list' | 'add' | 'remove'; project?: string }
   | { type: 'agent-sessions'; index: string; after?: string; session?: string; review?: string }
   | { type: 'run-activity'; index: string; session: string; cursor?: string };
-type SharedRequest = CatalogExportRequest | AgentRequest | { type: 'service-command' | 'service-reconnect' } | AdminUiRequest | IndexStatusRequest | WorkspaceMessage | { type: 'refresh' | 'open-workbench' | 'open-guides'; } | { type: 'screen'; screen: 'jobs' | 'workspace' | 'service' | 'agents' };
+type SharedRequest = CatalogExportRequest | AgentRequest | { type: 'service-command' | 'service-reconnect' } | AdminUiRequest | IndexStatusRequest | WorkspaceMessage
+  | { type: 'refresh' | 'open-workbench' | 'open-guides'; }
+  | { type: 'screen'; screen: 'jobs' | 'workspace' | 'service' | 'agents' }
+  | { type: 'copilot-status' | 'copilot-manage' | 'copilot-trust' | 'copilot-settings' };
 type SharedProps = { state: SharedState; send(message: SharedRequest): void };
 
 let sharedPage: { root: HTMLElement; props: SharedProps } | undefined;
@@ -173,6 +178,9 @@ function agentView(state: SharedState, send: SharedProps['send'], openSettings: 
     folders: state.workspaceFolders,
     ready: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready',
     checks, connections, geminiSettingsObserved, action, needsCheck,
+    copilotRegistration: state.copilotRegistration,
+    copilotRegistrationPending: state.copilotRegistrationPending || state.lifecycle?.phase === 'pending' && state.lifecycle.action === 'start',
+    copilotCanStart: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'stopped',
     checkResult, checkPending: state.agentCheckPending, pending: state.busy || state.agentCheckPending,
     readFailed: latestConnectionRead?.ok === false,
     previousConnections: !!connections?.length && (latestConnectionRead?.ok === false
@@ -183,6 +191,11 @@ function agentView(state: SharedState, send: SharedProps['send'], openSettings: 
     openSettings,
     openFolder: () => send({ type: 'open-folder' }),
     check: () => send({ type: 'agent-clients' }),
+    copilotStatus: () => send({ type: 'copilot-status' }),
+    manageCopilot: () => send({ type: 'copilot-manage' }),
+    manageCopilotTrust: () => send({ type: 'copilot-trust' }),
+    openCopilotSettings: () => send({ type: 'copilot-settings' }),
+    startService: () => send({ type: 'service-command' }),
     connect: (client, project) => send({ type: 'agent-connect', client, project }),
     repair: () => send({ type: 'agent-repair' }),
     disconnect: () => send({ type: 'agent-disconnect' }),
@@ -308,7 +321,13 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
     return;
   }
   if (state.screen === 'workspace') {
-    render(<WorkspaceDefaults live={workspaceWindow(state, send)} />, root);
+    render(<>
+      <div class="panel">
+        <p>Open a folder in VS Code. Project scope is reviewed in the new window.</p>
+        <button type="button" class="secondary" onClick={() => send({ type: 'open-folder' })}>Open folder</button>
+      </div>
+      <WorkspaceDefaults live={workspaceWindow(state, send)} />
+    </>, root);
     return;
   }
   if (owner.isOpen()) {

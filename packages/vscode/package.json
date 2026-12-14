@@ -68,6 +68,7 @@
     "out/management/catalog.js",
     "out/management/index.js",
     "out/management/panel.js",
+    "out/management/pageState.js",
     "out/management/contracts.js",
     "out/management/native.js",
     "out/management/helpPanel.js",

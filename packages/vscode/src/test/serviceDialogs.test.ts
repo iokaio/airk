@@ -27,6 +27,11 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     const warnings: [string, string][] = [];
     const commands: string[] = [];
     const workspaceState = new Map<string, unknown>();
+    const readyState = { kind: 'ready', capabilities: ['agents-entry-remove/1'], version: '1.9.1', disabled: [], signature: 'signed' };
+    let serviceState: { kind: string } = readyState;
+    let installId = 'verified-fictional-installation';
+    let registrationEnabled = true;
+    let endpointReply: () => unknown = () => ({ endpoint: { url: 'http://127.0.0.1:9821/mcp' } });
     let repaired = false;
     let definitions = 0;
     let setupHtml = '';
@@ -69,8 +74,14 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
         },
     });
     const setupPanel: unknown[] = [];
-    const editor = { window, ViewColumn: { Active: -1 }, workspace: { workspaceFolders: workspace, isTrusted: true },
-        env: {}, commands: { executeCommand: async (command: string) => { commands.push(command); } } };
+    const editor = { window, ViewColumn: { Active: -1 }, workspace: { workspaceFolders: workspace, isTrusted: true,
+        getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'mcp.registrationEnabled' ? registrationEnabled : fallback }) },
+        env: {}, commands: { executeCommand: async (command: string) => { commands.push(command); } },
+        Uri: { parse: (value: string) => value },
+        McpHttpServerDefinition: class {
+            constructor(readonly label: string, readonly uri: string, readonly headers: unknown, readonly version: string) {}
+        },
+    };
     const loader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
     const original = loader._load;
     loader._load = (name, ...args) => name === 'vscode' ? editor
@@ -88,10 +99,10 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
 
     const extension = Object.assign(Object.create(ctor.prototype), {
         airkctl: {
-            state: { kind: 'ready', capabilities: ['agents-entry-remove/1'] },
-            checkForCommand: async () => ({ kind: 'ready' }),
-            check: async () => ({ kind: 'ready', version: '1.9.1', capabilities: [], disabled: [], signature: 'signed' }),
-            installation: { pointer: { install_id: 'verified-fictional-installation' } },
+            get state() { return serviceState; },
+            checkForCommand: async () => serviceState,
+            check: async () => serviceState,
+            get installation() { return { pointer: { install_id: installId } }; },
             session: { json: async (argv: string[]) => {
                 nativeCalls.push(argv);
                 switch (argv[1]) {
@@ -107,6 +118,8 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
                         return { schema: 1, blockers: [], actions: [{ file, serverKey: old.serverKey, changed: true, error: null }] };
                     case 'connect':
                         return { schema: 1, blockers: [], actions: [] };
+                    case 'endpoint':
+                        return endpointReply();
                     default:
                         assert.fail('Unexpected native operation ' + argv[1]);
                 }
@@ -121,7 +134,15 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
         agentReport: (_severity: string, _title: string, summary: { status: string }) => notices.push(summary.status),
         ...(!legacyFailure ? { notify: (_severity: string, message: string) => notices.push(message) } : {}),
     }) as import('../serviceExtension').SplitExtension;
-    return { extension, nativeCalls, quickPickLabels, openAgentsDescriptions, modals, states, notices, information, warnings, commands, setupDialogs, setupPanel, setupHtml: () => setupHtml, reviewTabs, reveals: () => reveals, definitions: () => definitions };
+    return { extension, nativeCalls, quickPickLabels, openAgentsDescriptions, modals, states, notices, information, warnings, commands,
+        setupDialogs, setupPanel, setupHtml: () => setupHtml, reviewTabs, reveals: () => reveals, definitions: () => definitions,
+        copilot: { setTrust: (value: boolean) => { editor.workspace.isTrusted = value; },
+            setRegistration: (value: boolean) => { registrationEnabled = value; },
+            setRunning: (value: boolean) => { serviceState = value ? readyState : { kind: 'stopped' }; },
+            setInstallation: (value: string) => { installId = value; },
+            setOptIn: (value: string) => workspaceState.set('airk.vscodeMcp.provide', value),
+            setEndpoint: (reply: () => unknown) => { endpointReply = reply; } },
+    };
 }
 
 test('the old terminal command failure warns and opens local recovery without interrupting service refresh',
@@ -488,6 +509,43 @@ test('Copilot changes only the chosen window setting and cancel emits no update'
     assert.deepEqual(f.states, ['verified-fictional-installation', undefined]);
     assert.equal(f.definitions(), 2);
     assert.deepEqual(f.nativeCalls, []);
+});
+
+test('Copilot status uses the provider gates and discards a delayed endpoint after installation changes', { timeout: 10000 }, async () => {
+    const f = fixture([]);
+    const extension = f.extension as typeof f.extension & { copilotRegistration(): Promise<{ state: string }> };
+    assert.deepEqual(await extension.copilotRegistration(), { state: 'not_enabled' });
+    f.copilot.setTrust(false);
+    assert.deepEqual(await extension.copilotRegistration(), { state: 'untrusted' });
+    assert.deepEqual(await extension.provideDefinitions(), []);
+    f.copilot.setTrust(true);
+    f.copilot.setRegistration(false);
+    assert.deepEqual(await extension.copilotRegistration(), { state: 'registration_disabled' });
+    assert.deepEqual(await extension.provideDefinitions(), []);
+    f.copilot.setRegistration(true);
+    f.copilot.setRunning(false);
+    assert.deepEqual(await extension.copilotRegistration(), { state: 'service_not_ready' });
+    assert.deepEqual(await extension.provideDefinitions(), []);
+    assert.deepEqual(f.nativeCalls, []);
+    f.copilot.setRunning(true);
+    f.copilot.setOptIn('verified-fictional-installation');
+    let enter!: () => void, deliver!: (reply: unknown) => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const endpoint = new Promise<unknown>(resolve => { deliver = resolve; });
+    f.copilot.setEndpoint(() => { enter(); return endpoint; });
+    const reading = extension.copilotRegistration();
+    await Promise.race([entered, reading.then(() => assert.fail('Registration settled before it checked the endpoint'))]);
+    f.copilot.setInstallation('replacement-fixture-installation');
+    deliver({ endpoint: { url: 'http://127.0.0.1:9821/mcp' } });
+    assert.deepEqual(await reading, { state: 'installation_changed' });
+    assert.deepEqual(await extension.copilotRegistration(), { state: 'installation_changed' });
+    assert.deepEqual(await extension.provideDefinitions(), []);
+    f.copilot.setOptIn('replacement-fixture-installation');
+    assert.deepEqual(await extension.copilotRegistration(), { state: 'ready' });
+    const [definition] = await extension.provideDefinitions();
+    assert.equal(definition.label, 'AIRK');
+    assert.deepEqual(definition.headers, { 'X-AIRK-Response-Mode': 'terse' });
+    assert.deepEqual(f.nativeCalls, [['agents', 'endpoint'], ['agents', 'endpoint'], ['agents', 'endpoint']]);
 });
 
 test('reconnect requires separate repair and removal consent', async () => {

@@ -102,6 +102,8 @@ export interface ManagementState extends ScoringPanelState {
     readonly workspaceChoices: readonly WorkspaceChoice[];
     readonly workspaceRevision?: ReviewedWorkspace;
     readonly workspaceFolders: readonly string[];
+    readonly copilotRegistration?: CopilotRegistration;
+    readonly copilotRegistrationPending?: boolean;
     readonly agentCheckPending?: boolean;
     readonly recordActivityPending?: boolean;
 }
@@ -122,6 +124,11 @@ export type AgentManagementMessage =
     | { readonly type: 'agent-sessions'; readonly index: string; readonly after?: string; readonly session?: string; readonly review?: string }
     | { readonly type: 'agent-silence'; readonly action: 'list' | 'add' | 'remove'; readonly project?: string };
 
+export type CopilotRegistrationState =
+    'not_enabled' | 'untrusted' | 'registration_disabled' | 'service_not_ready'
+    | 'installation_changed' | 'endpoint_unavailable' | 'ready';
+export type CopilotRegistration = { readonly state: CopilotRegistrationState };
+
 export type ManagementMessage =
     | { readonly type: 'focus.resume' | 'focus.reindex' | 'focus.return' }
     | AgentManagementMessage
@@ -139,6 +146,7 @@ export type ManagementMessage =
     | { readonly type: 'feedback' }
     | { readonly type: 'catalog-watch-status'; readonly project: string }
     | { readonly type: 'service-command' }
+    | { readonly type: 'copilot-status' | 'copilot-manage' | 'copilot-trust' | 'copilot-settings' }
     | { readonly type: 'service-reconnect' }
     | { readonly type: 'copy' | 'save'; readonly selected: readonly string[]; readonly format?: ManagementExportFormat }
     | { readonly type: 'usage-document'; readonly id: string; readonly delivery: 'copy' | 'save' }
@@ -166,7 +174,10 @@ export function parseManagementMessage(value: unknown, limit?: (message: string)
     }
     if (row.type === 'focus.resume' || row.type === 'focus.reindex' || row.type === 'focus.return')
         return Object.keys(row).length === 1 ? {type:row.type} : undefined;
-    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'service-reconnect' || row.type === 'open-guides' || row.type === 'open-workbench' || row.type === 'open-folder' || row.type === 'feedback' || row.type === 'recipes') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
+    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'service-reconnect'
+        || row.type === 'copilot-status' || row.type === 'copilot-manage' || row.type === 'copilot-trust' || row.type === 'copilot-settings'
+        || row.type === 'open-guides' || row.type === 'open-workbench' || row.type === 'open-folder' || row.type === 'feedback' || row.type === 'recipes')
+        return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
     if (row.type === 'catalog-watch-status') return Object.keys(row).length === 2 && typeof row.project === 'string' && /^[0-9a-f]{64}$/.test(row.project)
         ? { type: row.type, project: row.project } : undefined;

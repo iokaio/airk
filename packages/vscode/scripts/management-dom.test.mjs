@@ -1087,6 +1087,28 @@ window.adminReply = function(message) {
   await capture('editor-agents-disconnect-review');
   await click('Cancel');
 
+  const copilotRegistration = '[aria-label="Copilot in this window"]';
+  const copilotSwitch = copilotRegistration + ' button[role="switch"]';
+  await show('agents', { copilotRegistrationPending: true, observations: [
+    observation('agents.list', { entries: [] }),
+  ] });
+  await browser.observed('document.querySelector(' + JSON.stringify(copilotSwitch) + ')?.disabled === true');
+  await contains('Checking the Copilot connection…');
+  await show('agents', { copilotRegistration: 'untrusted', observations: [observation('agents.list', { entries: [] })] });
+  await contains('This workspace must be trusted');
+  await click('Manage Workspace Trust');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'copilot-trust' });
+  await show('agents', { copilotRegistration: 'registration_disabled', observations: [observation('agents.list', { entries: [] })] });
+  await click('Open Settings');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'copilot-settings' });
+  await show('agents', { copilotRegistration: 'service_not_ready',
+    ready: { ...baseline.ready, service: 'stopped' }, observations: [observation('agents.list', { entries: [] })] });
+  await click('Start service');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'service-command' });
+  await show('agents', { copilotRegistration: 'ready', observations: [observation('agents.list', { entries: [] })] });
+  await see('document.querySelector(' + JSON.stringify(copilotSwitch) + ')?.getAttribute("aria-checked") === "true"');
+  await contains('AIRK is available to Copilot in this window.');
+
   const atlasA = 'C:\\' + 'Fictional long fixture parent\\'.repeat(8) + 'North\\Coastal Atlas';
   const atlasB = 'C:\\' + 'Fictional long fixture parent\\'.repeat(8) + 'South\\Coastal Atlas';
   const unique = 'C:\\' + 'Fictional long fixture parent\\'.repeat(8) + 'River Notes';
@@ -1102,6 +1124,17 @@ window.adminReply = function(message) {
   await press(workspaceSelect + '.closest(".agent-workspace-folder").querySelector("summary")');
   await contains(atlasB);
   await capture('editor-agents-long-folder-path');
+
+  await show('workspace', { workspaceChoices: [], workspaceFolders: [],
+    workspaceRevision: { namespace, revision: 1 } });
+  await contains('This window');
+  await contains('Project scope is reviewed in the new window.');
+  const selectedInWindow = 'document.querySelector(\'section[aria-label="This window"]\')';
+  await see(selectedInWindow + '.innerText.includes("No indexes are available yet")');
+  await click('Open folder');
+  await see('window.fixtureMessages.some(message => message.type === "open-folder")');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.type === "open-folder")'), { type: 'open-folder' });
+  assert.equal(await browser.evaluate(selectedInWindow + '.querySelectorAll("input:checked").length'), 0);
 
   await show('workspace', { workspaceChoices: [
     { kind: 'index', id: index, name: 'Coastal Atlas', folder, selected: true },
