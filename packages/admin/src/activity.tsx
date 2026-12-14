@@ -362,13 +362,13 @@ export function Activity(props: { tab?: 'jobs' | 'events' | 'requests'; initialJ
 
       {jobId !== '' && props.tab !== 'requests' ? (
         <Panel title="Selected job">
-          {props.onLogs && <button type="button" class="secondary" onClick={() => props.onLogs?.({ job: jobId })}>View job logs</button>}
           <JobDetail
             key={`${jobContext.current.generation}:${jobSelection.token}:${jobId}`}
             id={jobId}
             seed={jobSelection.seed?.context === session ? jobSelection.seed : undefined}
             timeline={timeline}
             nameOf={names.nameOf}
+            onLogs={props.onLogs}
             currentSelection={() => selectedJob.current.token}
             onSelect={(id, seed) => {
               if (session !== currentSession() || selectedJob.current.token !== jobSelection.token) return;
@@ -622,6 +622,7 @@ function JobDetail(props: {
   timeline: Timeline | null;
   nameOf: (binding: string) => string;
   currentSelection: () => unknown;
+  onLogs?(target: LogTarget): void;
   onSelect: (id: string, seed?: JobTransition) => void;
 }): JSX.Element {
   const [job, runJob] = useCall();
@@ -653,13 +654,18 @@ function JobDetail(props: {
     && str(acceptedTransition.job.id) === id) {
     actionState = { phase: 'done', operation: OPS.jobsRetry, result: acceptedTransition.result, at: acceptedTransition.at };
   }
-  return <JobCard id={id} record={view.record} state={view.detailCurrent ? job : { phase: 'idle' }} action={actionState}
+  const binding = str(view.record?.project) ?? undefined;
+  return <>
+    {props.onLogs && view.record && <button type="button" class="secondary"
+      onClick={() => props.onLogs?.({ job: id, project: binding })}>View job logs</button>}
+    <JobCard id={id} record={view.record} state={view.detailCurrent ? job : { phase: 'idle' }} action={actionState}
     retryBlocked={retry?.pending ? 'pending' : retry?.unknown ? 'unknown' : retry?.capacity ? 'capacity' : undefined}
     actionOrigin={acceptedTransition?.origin} timeline={props.timeline} nameOf={props.nameOf}
     onOrigin={() => { if (acceptedTransition) props.onSelect(acceptedTransition.origin); }}
     onReload={() => void requests.openJob(id, context)}
     onRecover={retry?.unknown && retry.result && preparationOf(retry.result) ? () => void requests.recoverRetry(context) : undefined}
-    onChange={kind => { const acceptedId = str(requests.snapshot().record?.id); if (acceptedId !== null) void requests.jobChange(acceptedId, kind, context); }} />;
+    onChange={kind => { const acceptedId = str(requests.snapshot().record?.id); if (acceptedId !== null) void requests.jobChange(acceptedId, kind, context); }} />
+  </>;
 }
 
 function JobCard(props: {

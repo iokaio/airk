@@ -7,7 +7,8 @@ import { createNameResolver } from '../../ui/src/nameResolver';
 import { presentationComponents } from '../../ui/src/presentation';
 import { Complete, IndexSelect, ProblemLine, useIndexes, type LogTarget } from './activity';
 import { call, callProject } from './api';
-import { PROJECTS } from './browserRoutes';
+import { browserPath, INDEX_LIBRARY } from './browserRoutes';
+import { projectsForIndex, type KnownProject } from './projectSpace';
 import { body, isDigest, OPS } from './operations';
 import { Panel, resultOf, useCall } from './render';
 import { currentSession } from './session';
@@ -92,6 +93,24 @@ export function Logs({ target, project, initialIndexId, onTargetChange }: { targ
     entry !== null && typeof entry === 'object' && !Array.isArray(entry)) : [];
   const matches = records.filter(entry => (!filter?.job || entry.job === filter.job) && (!selection || entry.project === selection));
   const selectedName = member ? memberNames.resolve('index', member.id).label : selection ? names.nameOf(selection) : undefined;
+  const catalogIndex = browserOwner ? names.indexes.find(index => index.binding === selection)?.id : undefined;
+  const [projectLinks, setProjectLinks] = useState<{ index: string; rows: KnownProject[]; failed: boolean }>();
+  const [findProjects, setFindProjects] = useState(0);
+  useEffect(() => {
+    if (!catalogIndex) return;
+    let live = true;
+    const ensure = () => { if (!live || currentSession() !== session) throw Error('The log selection changed.'); };
+    setProjectLinks(undefined);
+    void projectsForIndex(catalogIndex, ensure).then(rows => {
+      ensure();
+      setProjectLinks({ index: catalogIndex, rows, failed: false });
+    }).catch(() => {
+      if (live && currentSession() === session) setProjectLinks({ index: catalogIndex, rows: [], failed: true });
+    });
+    return () => { live = false; };
+  }, [catalogIndex, findProjects, session]);
+  const linked = projectLinks?.index === catalogIndex ? projectLinks : undefined;
+  const needsProject = browserOwner && !!filter?.project;
   const pending = logs.phase === 'pending';
   const canRead = !pending && !!session && (space ? !!selected?.binding : !filter?.project || isDigest(filter.project) && !browserOwner);
   return <Panel title="Recent service logs">
@@ -105,15 +124,28 @@ export function Logs({ target, project, initialIndexId, onTargetChange }: { targ
           {members.map(item => <option key={item.id} value={item.id}>{memberNames.resolve('index', item.id).label}</option>)}
         </select>
       </label>}
-      <button type="button" disabled={!canRead} onClick={() => {
+      {!needsProject && <button type="button" disabled={!canRead} onClick={() => {
         setRequestedProject(selection);
         if (selection) void runLogs(OPS.logsProjectRecent, body.logsProjectRecent({ project: selection, limit: 32 }));
         else void runLogs(OPS.logsRecent, body.logsRecent(32));
-      }}> {space || filter?.project ? 'Check folder logs' : 'Check recent service logs'} </button>
+      }}> {space || filter?.project ? 'Check folder logs' : 'Check recent service logs'} </button>}
     </div>
     {project && member && !selected && ui.LoadingState({ message: 'Checking the selected folder…' })}
     {selected && !selected.binding && <p role="alert">AIRK could not identify this folder. Reload the project and choose it again.</p>}
-    {browserOwner && filter?.project && <p><a href={PROJECTS}>Open a project</a> to check logs for {names.nameOf(filter.project)}.</p>}
+    {needsProject && <div>
+      {!catalogIndex ? names.problem ? <p role="alert">AIRK could not read the selected index. <button class="secondary" type="button"
+        onClick={() => void names.reload()}>Check indexes again</button></p> : names.registryKnown ? <p>
+        This index has no catalog entry. <a href={INDEX_LIBRARY}>Open Indexes and sources</a>.</p>
+        : <p role="status">Checking the selected index…</p>
+      : !linked ? <p role="status">Checking which projects contain this index…</p>
+      : linked.failed ? <p role="alert">AIRK could not read its projects. <button class="secondary" type="button"
+        onClick={() => setFindProjects(n => n + 1)}>Check projects again</button></p>
+      : linked.rows.length ? <ul>{linked.rows.map(item => {
+        const query = new URLSearchParams({ index: catalogIndex });
+        if (filter?.job) query.set('job', filter.job);
+        return <li key={item.id}><a href={browserPath({ space: item.id, area: 'manage', view: 'logs' }) + '?' + query}>Open logs in {item.name}</a></li>;
+      })}</ul> : <p>No project contains this index. <a href={INDEX_LIBRARY + '#index-library?' + new URLSearchParams({ index: catalogIndex })}>Open index details</a>.</p>}
+    </div>}
     {filter?.job && <p>{filter.label || 'Selected job'}{' '}
       <button type="button" class="secondary" onClick={() => selectFilter({ project: filter.project })}>Clear job filter</button>
     </p>}
