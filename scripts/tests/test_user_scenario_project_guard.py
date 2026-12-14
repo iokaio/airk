@@ -97,7 +97,137 @@ class ProjectProtectionTests(unittest.TestCase):
     def compare(self, *allow):
         return self.cli("compare", "--run", "fixture", "start.json", "end.json", *allow)
 
+    def make_linked(self, relative="linked workshop", branch="linked-fixture"):
+        path = self.project / relative
+        self.git("worktree", "add", "-qb", branch, str(path))
+        (path / "private leaf").mkdir()
+        (path / "private leaf" / ".gitignore").write_bytes(b"*\n")
+        return path
+
+    def make_independent(self):
+        path = self.project / "independent workspace"
+        path.mkdir()
+        checkout_git(path, "init", "-q", "--initial-branch=independent")
+        checkout_git(path, "config", "user.name", "Nested Fixture")
+        checkout_git(path, "config", "user.email", "nested@example.invalid")
+        (path / "editable.txt").write_bytes(b"nested contents\n")
+        checkout_git(path, "add", "--", "editable.txt")
+        checkout_git(path, "commit", "-qm", "Nested baseline")
+        (path / ".gitignore").write_bytes(b"*.scratch\n")
+        return path
+
+    def test_nested_edits_commits_and_stashes_are_reported_without_paths(self):
+        linked = self.make_linked()
+        separate = self.make_independent()
+        for prefix, nested, name in (("linked", linked, "untouched.txt"), ("separate", separate, "editable.txt")):
+            with self.subTest(worktree=prefix):
+                source = nested / name
+                baseline = self.record(prefix + "-start.json")["data"]
+                source.write_bytes(b"nested edit with a different size\n")
+                self.record(prefix + "-edit.json", prefix + "-start.json")
+                self.assert_nested_change(prefix, "start", "edit", nested, name)
+
+                checkout_git(nested, "add", "--", name)
+                checkout_git(nested, "commit", "-qm", "A nested commit")
+                committed = self.record(prefix + "-commit.json", prefix + "-start.json")["data"]
+                kind = "Git history:" if nested == linked else "nested worktree files:"
+                output = self.assert_nested_change(prefix, "edit", "commit", nested, name, kind)
+                if nested == linked:
+                    self.assertIn("branches: changed", output)
+                    self.assertIn("worktrees: changed", output)
+                    self.assertIn("Git history: changed", output)
+                    self.assertNotEqual(
+                        baseline["Git history"]["nested"][nested.name]["logs/HEAD"],
+                        committed["Git history"]["nested"][nested.name]["logs/HEAD"],
+                    )
+
+                source.write_bytes(b"bytes for a nested stash\n")
+                self.record(prefix + "-before-stash.json", prefix + "-start.json")
+                checkout_git(nested, "stash", "push", "-qm", "A nested stash")
+                self.record(prefix + "-stash.json", prefix + "-start.json")
+                output = self.assert_nested_change(prefix, "before-stash", "stash", nested, name)
+                if nested == linked:
+                    self.assertIn("stash: changed", output)
+
+    def assert_nested_change(self, prefix, before, after, nested, name, kind="nested worktree files:"):
+        status, output = self.cli("compare", "--run", "fixture", prefix + "-" + before + ".json",
+                                  prefix + "-" + after + ".json", "--allow", f"{nested.name}/{name}")
+        self.assertEqual(status, 1, output)
+        self.assertIn(kind, output)
+        self.assertNotIn(nested.name, output)
+        self.assertNotIn(name, output)
+        return output
+
+    def test_linked_status_refresh_passes_and_a_logical_index_change_fails(self):
+        # A nested index can contain a path named like a file-evidence field.
+        name = "stamp"
+        self.write(name, b"tracked fixture\n")
+        self.git("add", "--", name)
+        self.git("commit", "-qm", "Add the stamp path")
+        nested = self.make_linked()
+        timestamp = 1_600_000_000_000_000_000
+        os.utime(nested / name, ns=(timestamp, timestamp))
+        before = self.record("start.json")["data"]
+        subprocess.run(["git", "--no-pager", "status"], cwd=nested,
+                       env=os.environ | {"GIT_OPTIONAL_LOCKS": "1"},
+                       capture_output=True, check=True)
+        after = self.record("end.json", "start.json")["data"]
+        self.assertEqual(before["nested worktree files"], after["nested worktree files"])
+        self.assertEqual(before["nested worktree indexes"], after["nested worktree indexes"])
+        self.assertNotEqual(before["index storage"]["nested"][nested.name],
+                            after["index storage"]["nested"][nested.name])
+        status, output = self.compare()
+        self.assertEqual((status, output.splitlines()), (0, ["Index file refreshed, staged content unchanged."]))
+
+        checkout_git(nested, "update-index", "--assume-unchanged", name)
+        flagged = self.record("flagged.json", "start.json")["data"]
+        self.assertEqual(flagged["nested worktree indexes"][nested.name][name]["0"]["flags"],
+                         ["assume-unchanged"])
+        status, output = self.cli("compare", "--run", "fixture", "end.json", "flagged.json")
+        self.assertEqual(status, 1, output)
+        self.assertIn("nested worktree indexes: 1 changed", output)
+        self.assertNotIn(nested.name, output)
+        self.assertNotIn(name, output)
+        self.assertNotIn("Index file refreshed", output)
+
+    def test_save_refuses_existing_and_missing_files_in_nested_worktrees(self):
+        linked = self.make_linked()
+        independent = self.make_independent()
+        self.record("start.json")
+        for name in (f"{linked.name}/untouched.txt", f"{linked.name}/new.txt",
+                     f"{independent.name}/editable.txt", f"{independent.name}/new.txt"):
+            with self.subTest(file=name):
+                status, output = self.cli("save", "--run", "fixture", "--project",
+                                          str(self.project), "backup.json", "start.json", "--file", name)
+                self.assertEqual(status, 2, output)
+                self.assertIn("A named scenario file is inside a nested worktree.", output)
+                self.assertNotIn(name, output)
+                self.assertFalse((self.evidence / "fixture" / "backup.json").exists())
+
+    def test_removed_nested_marker_cannot_expose_baseline_files(self):
+        linked = self.make_linked()
+        self.record("start.json")
+        (linked / ".git").unlink()
+        after = self.record("end.json", "start.json")["data"]
+        self.assertIn(f"{linked.name}/untouched.txt", after["nested worktree files"])
+        self.assertNotIn(f"{linked.name}/untouched.txt", after["untracked files"])
+        self.assertEqual(self.compare()[0], 1)
+
+    def test_submodule_remains_unsupported(self):
+        head = self.git("rev-parse", "HEAD").decode("ascii").strip()
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{head},submodule")
+        status, output = self.cli("record", "--run", "fixture", "--project", str(self.project), "start.json")
+        self.assertEqual(status, 2, output)
+        self.assertIn("Submodules require a separately protected test project.", output)
+        self.assertFalse(self.evidence.exists())
+
+
     def test_record_reads_no_ignored_bytes_and_does_not_write_inside_project(self):
+        linked = self.make_linked()
+        independent = self.make_independent()
+        hidden = self.make_linked("private/deep/hidden workshop", "hidden-fixture")
+        nested_roots = [path.relative_to(self.project).as_posix() + "/"
+                        for path in (linked, independent, hidden)]
         self.write(".git/index.lock", b"leave the existing lock alone")
         # Make an old-but-byte-identical tracked file whose stat cache Git
         # normally wants to refresh. The proof checks timestamps as well as bytes.
@@ -107,23 +237,39 @@ class ProjectProtectionTests(unittest.TestCase):
 
         def check_read(path, info, operation):
             key = path.relative_to(self.project).as_posix()
+            self.assertFalse(key.startswith(tuple(nested_roots)), key)
             self.assertNotIn(key, {"private/ignored caf\u00e9.secret", "private/.gitignore",
                                    "other ignored.secret"})
             return actual_read(path, info, operation)
 
         with patch.object(guard, "read_regular", side_effect=check_read), \
+                patch.object(git_reader, "read_regular", side_effect=check_read), \
                 patch.object(git_reader.subprocess, "run", wraps=subprocess.run) as calls:
             record = self.record("start.json")
         self.assertGreater(len(calls.call_args_list), 8)
         for call in calls.call_args_list:
             self.assertEqual(call.args[0][:2], ["git", "--no-optional-locks"])
             self.assertEqual(call.kwargs["env"]["GIT_OPTIONAL_LOCKS"], "0")
+            self.assertEqual(call.kwargs["cwd"], self.project)
+            if "check-ignore" in call.args[0]:
+                names = os.fsdecode(call.kwargs["input"]).split("\0")
+                self.assertFalse(any(name.startswith(tuple(nested_roots)) for name in names))
         self.assertEqual(before, disk_state(self.project))
         tracked = record["data"]["tracked files"]
         self.assertEqual(set(tracked), {".gitignore", "draft caf\u00e9.txt", "untouched.txt"})
         self.assertEqual(set(record["data"]["ignored files"]),
                          {"private/ignored caf\u00e9.secret", "private/.gitignore", "other ignored.secret"})
         self.assertEqual(len(record["data"]["ignored files"]["private/.gitignore"]), 2)
+        nested = record["data"]["nested worktree files"]
+        self.assertIn(f"{linked.name}/.git", nested)
+        self.assertIn(f"{independent.name}/.git/index", nested)
+        self.assertIn("private/deep/hidden workshop/private leaf/.gitignore", nested)
+        for name in (f"{linked.name}/untouched.txt", f"{independent.name}/editable.txt",
+                     "private/deep/hidden workshop/untouched.txt"):
+            metadata = (self.project / name).stat()
+            self.assertEqual(nested[name], [metadata.st_size, metadata.st_mtime_ns])
+        self.assertEqual(set(record["data"]["nested worktree indexes"]), {linked.name})
+        self.assertIn("logs/HEAD", record["data"]["Git history"]["nested"][linked.name])
         self.assertEqual(record["data"]["staged"], {})
         self.assertEqual(record["data"]["unstaged"], {})
 

@@ -19,9 +19,14 @@ from project_guard_git import (  # noqa: E402
 )
 
 
-VERSION = 2
+VERSION = 3
 EVIDENCE = Path(__file__).resolve().parents[2] / "artifacts" / "user-scenarios"
-FILE_KINDS = {"index", "staged", "unstaged", "tracked files", "untracked files", "ignored files"}
+IGNORED = "ignored files"
+NESTED = "nested worktree files"
+NESTED_ROOTS = "nested worktree roots"
+NESTED_INDEXES = "nested worktree indexes"
+PRIVATE_KINDS = {IGNORED, NESTED, NESTED_ROOTS, NESTED_INDEXES}
+FILE_KINDS = {"index", "staged", "unstaged", "tracked files", "untracked files"} | PRIVATE_KINDS
 EDIT_KINDS = {"tracked files", "untracked files", "unstaged"}
 STATE_KINDS = FILE_KINDS | {"HEAD", "branches", "tags", "remote refs", "other refs", "stash",
                            "configuration", "hooks", "worktrees", "Git history", "Git storage",
@@ -80,47 +85,56 @@ def same_project(left, right):
         raise GuardError("The evidence belongs to another project or worktree.")
 
 
-def inventory(project, index, protected):
-    """Walk by depth. Git never receives an ignored directory's descendants."""
+def inventory(project, index, baseline):
+    """Walk by depth, keeping Git out of protected directory contents."""
     seen = {}
-    pending = [(project.root, "", False)]
+    roots = {}
+    pending = [(project.root, "", None)]
     tracked = {name_key(name) for name in index}
-    protected = {name_key(name) for name in protected}
+    protected = {name_key(name) for name in baseline.get(IGNORED, ())}
+    protected_roots = {name_key(name) for name in baseline.get(NESTED_ROOTS, ())}
     while pending:
         entries = []
         for folder, prefix, inherited in pending:
             directory(folder)
-            with os.scandir(folder) as children:
-                for child in children:
-                    key = prefix + child.name
-                    if child.name.casefold() == ".git":
-                        if prefix and not inherited:
-                            raise GuardError("A nested Git worktree needs its own protection record.")
-                        if not prefix:
-                            continue
-                    # On Windows DirEntry.stat can omit file identity/link counts.
-                    info = Path(child.path).lstat() if os.name == "nt" else child.stat(follow_symlinks=False)
-                    is_tracked = name_key(key) in tracked
-                    is_private = name_key(key) in protected
-                    if child.name.casefold() == ".gitignore" and not inherited:
-                        # Git reads the ignore file to classify its neighbours.
-                        if not is_tracked or is_private or not regular(info):
-                            raise GuardError("A visible .gitignore must be a tracked regular file.")
-                    if is_tracked and is_private:
-                        raise GuardError("A previously ignored path is now tracked. Stop the scenario.")
-                    entries.append((child.path, key, inherited or is_private, is_tracked, info))
-        ignored = project.ignore([key for _, key, private, tracked_here, _ in entries
-                                  if not private and not tracked_here])
+            with os.scandir(folder) as scan:
+                children = list(scan)
+            if prefix and inherited != NESTED:
+                name = prefix[:-1]
+                if any(child.name.casefold() == ".git" for child in children):
+                    roots[name] = inherited is None
+                    inherited = NESTED
+                elif name_key(name) in protected_roots:
+                    # A deleted .git marker does not make the old boundary public.
+                    inherited = NESTED
+            for child in children:
+                key = prefix + child.name
+                if not prefix and child.name.casefold() == ".git":
+                    continue
+                # On Windows DirEntry.stat can omit file identity/link counts.
+                info = Path(child.path).lstat() if os.name == "nt" else child.stat(follow_symlinks=False)
+                is_tracked = name_key(key) in tracked
+                is_private = name_key(key) in protected
+                if child.name.casefold() == ".gitignore" and inherited is None:
+                    # Git reads the ignore file to classify its neighbours.
+                    if not is_tracked or is_private or not regular(info):
+                        raise GuardError("A visible .gitignore must be a tracked regular file.")
+                if is_tracked and is_private:
+                    raise GuardError("A previously ignored path is now tracked. Stop the scenario.")
+                category = inherited or (IGNORED if is_private else None)
+                entries.append((child.path, key, category, is_tracked, info))
+        ignored = project.ignore([key for _, key, category, tracked_here, _ in entries
+                                  if category is None and not tracked_here])
         pending = []
-        for path, key, private, tracked_here, info in entries:
-            private = not tracked_here and (private or key in ignored)
+        for path, key, category, tracked_here, info in entries:
+            if category != NESTED:
+                category = None if tracked_here else category or (IGNORED if key in ignored else None)
             if stat.S_ISDIR(info.st_mode) and not linked(info):
-                pending.append((Path(path), key + "/", private))
+                pending.append((Path(path), key + "/", category))
                 seen[key] = ("directory", info)
             else:
-                seen[key] = ("ignored files" if private else
-                             "tracked files" if tracked_here else "untracked files", info)
-    return seen
+                seen[key] = (category or ("tracked files" if tracked_here else "untracked files"), info)
+    return seen, roots
 
 
 def fingerprint(project, name, info):
@@ -153,14 +167,17 @@ def inventory_stamps(entries):
     return {name: (kind, stamp(info)) for name, (kind, info) in entries.items()}
 
 
-def capture(project, protected=()):
+def capture(project, baseline=None):
     before = project.snapshot()
     index = before["index"]
-    entries = inventory(project, index, protected)
-    for kind in ("tracked files", "untracked files", "ignored files", "unstaged"):
+    baseline = baseline or {}
+    entries, roots = inventory(project, index, baseline)
+    before[NESTED_ROOTS] = roots
+    project.capture_nested_worktrees(before, roots)
+    for kind in ("tracked files", "untracked files", IGNORED, NESTED, "unstaged"):
         before[kind] = {}
     for name, (kind, info) in entries.items():
-        if kind == "ignored files":
+        if kind in (IGNORED, NESTED):
             before[kind][name] = [info.st_size, info.st_mtime_ns]
         elif kind != "directory":
             before[kind][name] = fingerprint(project, name, info)
@@ -173,9 +190,11 @@ def capture(project, protected=()):
                 os.name != "nt" and indexed["mode"] != "120000"
                 and live.get("executable") != (indexed["mode"] == "100755")):
             before["unstaged"][name] = live
-    if inventory_stamps(entries) != inventory_stamps(inventory(project, index, protected)):
+    verified, verified_roots = inventory(project, index, baseline)
+    if roots != verified_roots or inventory_stamps(entries) != inventory_stamps(verified):
         raise GuardError("The worktree changed during the record. Stop the writer and record again.")
     after = project.snapshot()
+    project.capture_nested_worktrees(after, roots)
     if any(before[key] != value for key, value in after.items()):
         raise GuardError("Git state changed during the record. Stop the writer and record again.")
     return before
@@ -188,7 +207,13 @@ def file_content(item):
 
 
 def index_refreshed(before, after):
-    return before["index storage"] != after["index storage"] and before["index"] == after["index"]
+    return (before["index storage"] != after["index storage"]
+            and before["index"] == after["index"]
+            and before[NESTED_INDEXES] == after[NESTED_INDEXES])
+
+
+def comparable_entry(kind, value):
+    return file_content(value) if kind in EDIT_KINDS else value
 
 
 def differences(before, after, allowed):
@@ -204,13 +229,17 @@ def differences(before, after, allowed):
                 raise GuardError("The record contains invalid file evidence.")
             paths = [name for name in sorted(old.keys() | new.keys())
                      if name not in old or name not in new
-                     or file_content(old[name]) != file_content(new[name])]
+                     or comparable_entry(kind, old[name]) != comparable_entry(kind, new[name])]
             if kind in EDIT_KINDS:
                 paths = [name for name in paths if name_key(name) not in allowed]
             if paths:
                 yield kind, paths
         elif old != new:
             yield kind, None
+
+
+def inside_nested(key, roots):
+    return any(key == root or key.startswith(root + "/") for root in roots)
 
 
 def selected_files(record):
@@ -222,12 +251,16 @@ def checked_path(project, name):
     for part in file_name(name).split("/")[:-1]:
         path /= part
         directory(path)
+        if optional_info(path / ".git") is not None:
+            raise GuardError("A named scenario file is inside a nested worktree.")
     return project.root / name
 
 
 def require_candidate(snapshot, name):
     key = name_key(name)
-    if any(name_key(path) == key for path in snapshot["ignored files"]):
+    if inside_nested(key, (name_key(root) for root in snapshot[NESTED_ROOTS])):
+        raise GuardError("A named scenario file is inside a nested worktree.")
+    if any(name_key(path) == key for path in snapshot[IGNORED]):
         raise GuardError("A named scenario file is ignored.")
     matches = [item for path, item in selected_files(snapshot).items() if name_key(path) == key]
     if len(matches) > 1 or (matches and matches[0].get("type") != "file"):
@@ -272,7 +305,7 @@ def restore(project, backups, baseline, result):
     if list(differences(baseline, result, names)):
         raise GuardError("The scenario changed something outside its named files. Stop the scenario.")
     # Compare the whole project again before any edit, including ignore policy.
-    current = capture(project, baseline["ignored files"])
+    current = capture(project, baseline)
     if list(differences(result, current, set())):
         raise GuardError("The project changed after the scenario result. Stop the scenario.")
     operations = []
@@ -355,6 +388,11 @@ def run(args):
         unexpected = False
         tracked = {name_key(name) for record in (baseline, result)
                    for name in record["data"]["tracked files"].keys() | record["data"]["index"].keys()}
+        private_paths = {name_key(path) for record in (baseline, result)
+                         for kind in (IGNORED, NESTED)
+                         for path in record["data"][kind]}
+        nested_roots = {name_key(path) for record in (baseline, result)
+                        for path in record["data"][NESTED_ROOTS]}
         for kind, paths in delta:
             if paths is None:
                 print(f"{kind}: changed")
@@ -364,11 +402,14 @@ def run(args):
                 unexpected |= len(permitted) != len(paths)
                 suffix = f" ({len(permitted)} allowed)" if permitted else ""
                 print(f"{kind}: {len(paths)} changed{suffix}")
-                if kind == "ignored files":
+                if kind in PRIVATE_KINDS:
                     print(f"  See private records under artifacts/user-scenarios/{args.run}/")
                     continue
                 for name in paths:
-                    if name_key(name) in tracked or name_key(name) in allowed:
+                    key = name_key(name)
+                    if key in private_paths or inside_nested(key, nested_roots):
+                        continue
+                    if key in tracked or key in allowed:
                         print("  " + json.dumps(name, ensure_ascii=True))
         if index_refreshed(baseline["data"], result["data"]):
             print("Index file refreshed, staged content unchanged.")
@@ -382,15 +423,15 @@ def run(args):
     if baseline:
         same_project(project.identity, baseline["project"])
     if args.command == "record":
-        state = capture(project, baseline["data"]["ignored files"] if baseline else ())
+        state = capture(project, baseline["data"] if baseline else None)
         output = write_evidence(args.run, args.record, "record", project, state)
         counts = ", ".join(f"{len(state[kind])} {kind}"
-                           for kind in ("tracked files", "untracked files", "ignored files"))
+                           for kind in ("tracked files", "untracked files", IGNORED, NESTED))
         print(f"Recorded {counts} in {output.relative_to(EVIDENCE.parent.parent).as_posix()}")
     elif args.command == "save":
         if len({name_key(name) for name in args.file}) != len(args.file):
             raise GuardError("Name each scenario file once.")
-        state = capture(project, baseline["data"]["ignored files"])
+        state = capture(project, baseline["data"])
         if list(differences(baseline["data"], state, set())):
             raise GuardError("The project changed after the starting record. Stop the scenario.")
         backups = save(project, state, args.file)

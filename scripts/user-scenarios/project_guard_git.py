@@ -89,12 +89,15 @@ def private_metadata(root, names, *, modes=False):
     return found
 
 
-def git(cwd, *args, payload=None, okay=(0,)):
+def git(cwd, *args, payload=None, okay=(0,), git_dir=None):
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1",
                GIT_TERMINAL_PROMPT="0")
+    command = ["git", "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false"]
+    if git_dir is not None:
+        command.extend(("--git-dir", str(git_dir), "--bare"))
     result = subprocess.run(
-        ["git", "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", *args],
+        [*command, *args],
         cwd=cwd, input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         env=env, check=False,
     )
@@ -164,6 +167,10 @@ def object_packs(common):
     return entries
 
 
+WORKTREE_HISTORY = ("logs", "ORIG_HEAD", "MERGE_HEAD", "REBASE_HEAD",
+                    "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "FETCH_HEAD")
+
+
 class GitProject:
     def __init__(self, root, evidence_root):
         self.root = root
@@ -206,19 +213,21 @@ class GitProject:
     def call(self, *args, **kwargs):
         return git(self.root, *args, **kwargs)
 
+    def check_config_file(self, path):
+        info = optional_info(path)
+        if info is None:
+            return
+        if not regular(info):
+            raise GuardError("Git configuration is linked or unreadable.")
+        keys = self.call("config", "--file", str(path), "--no-includes",
+                         "--null", "--name-only", "--list")
+        if any(key.lower().startswith((b"include.", b"includeif.")) for key in nul(keys)):
+            raise GuardError("Git configuration includes are unsupported for project protection.")
+
     def check_configuration(self):
-        # Read repository-local policy before invoking Git in the project. An
-        # include could otherwise direct Git to open a private worktree file.
+        # An include could direct Git to open a private worktree file.
         for path in {self.common / "config", self.gitdir / "config.worktree"}:
-            info = optional_info(path)
-            if info is None:
-                continue
-            if not regular(info):
-                raise GuardError("Git configuration is linked or unreadable.")
-            keys = git(self.root, "config", "--file", str(path), "--no-includes",
-                       "--null", "--name-only", "--list")
-            if any(key.lower().startswith((b"include.", b"includeif.")) for key in nul(keys)):
-                raise GuardError("Git configuration includes are unsupported for project protection.")
+            self.check_config_file(path)
         # Git loads the user's normal ignore rules. Do not let them point back
         # into the project or use a repository file as a second ignore source.
         for value in nul(self.call("config", "--null", "--type=path", "--get-all", "core.excludesFile",
@@ -233,6 +242,66 @@ class GitProject:
                            payload=b"".join(os.fsencode(name) + b"\0" for name in names),
                            okay=(0, 1))
         return {os.fsdecode(name) for name in nul(output)}
+
+    def nested_gitdirs(self, worktrees, roots):
+        listed = {absolute_from(self.root, os.fsencode(entry.removeprefix("worktree ")))
+                  for entry in worktrees if entry.startswith("worktree ")}
+        wanted = {}
+        for name, visible in roots.items():
+            folder = self.root / name
+            if visible and folder in listed:
+                marker = folder / ".git"
+                info = marker.lstat()
+                if stat.S_ISREG(info.st_mode) and not linked(info):
+                    wanted[marker] = name
+        if not wanted:
+            return {}
+        registrations = self.common / "worktrees"
+        directory(registrations)
+        found = {}
+        for gitdir in registrations.iterdir():
+            info = gitdir.lstat()
+            if linked(info):
+                raise GuardError("A linked worktree has a redirected Git registration.")
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+            backlink = gitdir / "gitdir"
+            info = optional_info(backlink)
+            if info is None:
+                continue
+            raw = read_regular(backlink, info, lambda stream: stream.read()).rstrip(b"\r\n")
+            name = wanted.get(absolute_from(gitdir, raw))
+            if name is not None:
+                if name in found:
+                    raise GuardError("A nested worktree has duplicate Git registrations.")
+                common = gitdir / "commondir"
+                target = read_regular(common, common.lstat(), lambda stream: stream.read()).rstrip(b"\r\n")
+                if absolute_from(gitdir, target) != self.common:
+                    raise GuardError("A nested worktree points to a different common Git directory.")
+                found[name] = gitdir
+        if set(found) != set(wanted.values()):
+            raise GuardError("A visible nested worktree's Git registration could not be verified.")
+        return found
+
+    def capture_nested_worktrees(self, state, roots):
+        indexes = {}
+        storage = {}
+        history = {}
+        for name, gitdir in self.nested_gitdirs(state["worktrees"], roots).items():
+            self.check_config_file(gitdir / "config.worktree")
+            storage[name] = private_metadata(gitdir, ["index"])
+            # Bare, with an explicit registration directory, so Git reads the
+            # linked index and its split-index data without opening its worktree.
+            indexes[name] = logical_index(self.call("ls-files", "--stage", "--debug", "-z",
+                                                    git_dir=gitdir))
+            if any(entry["mode"] == "160000" for stages in indexes[name].values()
+                   for entry in stages.values()):
+                raise GuardError("Submodules require a separately protected test project.")
+            history[name] = private_metadata(gitdir, WORKTREE_HISTORY)
+        state["nested worktree indexes"] = indexes
+        state["index storage"]["nested"] = storage
+        state["Git history"]["nested"] = history
+
 
     def snapshot(self):
         self.check_configuration()
@@ -287,10 +356,7 @@ class GitProject:
             "worktrees": [os.fsdecode(entry) for entry in
                           nul(self.call("worktree", "list", "--porcelain", "-z"))],
             "Git history": {"common": private_metadata(self.common, ["logs"]),
-                            "worktree": private_metadata(self.gitdir, ["logs", "ORIG_HEAD", "MERGE_HEAD",
-                                                                      "REBASE_HEAD", "CHERRY_PICK_HEAD",
-                                                                      "REVERT_HEAD", "BISECT_LOG",
-                                                                      "FETCH_HEAD"])},
+                            "worktree": private_metadata(self.gitdir, WORKTREE_HISTORY)},
             "Git storage": {"packed refs": private_metadata(self.common, ["packed-refs"]),
                             "object packs": object_packs(self.common)},
             "index": index,
