@@ -662,8 +662,10 @@ export class WindowScope {
             }
             if (missing.length) {
                 const one = missing.length === 1;
+                const names = missing.map(id => this.choices?.indexes.find(index => index.id === id)?.name);
+                const subject = names.every(Boolean) ? names.join(', ') : one ? 'The selected index' : 'The selected indexes';
                 throw new WindowScopeError('window_scope_index_not_readable',
-                    `${missing.map(id => this.names('indexes', [id])).join(', ')} ${one ? 'is' : 'are'} outside every project. In AIRK Management, open Projects to add ${one ? 'this index' : 'these indexes'} to a project, or open Indexes and sources to make ${one ? 'this folder' : 'these folders'} searchable.`,
+                    `${subject} ${one ? 'is' : 'are'} outside every project. In AIRK Management, open Projects to add ${one ? 'this index' : 'these indexes'} to a project, or open Indexes and sources to make ${one ? 'this folder' : 'these folders'} searchable.`,
                     { status: 'refused', code: 'window_scope_index_not_readable', index_ids: missing });
             }
             for (const id of extra) { for (const set of map.get(id)!) { if (!project_ids.includes(set) && !added.includes(set)) { added.push(set); } } }

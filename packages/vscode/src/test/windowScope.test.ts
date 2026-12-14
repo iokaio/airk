@@ -112,7 +112,8 @@ test('apply sends exactly one scope_select frame with the set members at the rea
     // set-create command, is refused before any frame with the way to give it a set.
     await assert.rejects(scope.applySearchScope({ index_ids: [idx(9)], project_ids: [prj(1)] }), (error: any) => error.code === 'window_scope_index_not_readable');
     await assert.rejects(scope.applySearchScope({ index_ids: [idx(9)], project_ids: [] }), (error: any) => error.code === 'window_scope_index_not_readable'
-        && /create an index set named after it, or make it readable in Management’s Indexes and sources/.test(error.message) && error.nativeResponse.index_ids[0] === idx(9));
+        && error.message === 'The selected index is outside every project. In AIRK Management, open Projects to add this index to a project, or open Indexes and sources to make this folder searchable.'
+        && error.nativeResponse.index_ids[0] === idx(9));
     assert.equal(s.selects.length, 1);
     await scope.applySearchScope({ index_ids: [], project_ids: [] });
     assert.deepEqual(s.releases, [1]); assert.equal(scope.active, false);
@@ -149,7 +150,7 @@ test('management refreshes a stale set-only choice before granting its exact mem
     revision = 8;
     await assert.rejects(scope.applySearchScope(choice, { namespace, revision: 7 }), {
         code: 'catalog_revision_changed',
-        message: 'The index library changed. Refresh the workspace choices and apply the scope again.',
+        message: 'The list of projects and indexes changed. Refresh Projects and apply your selection again.',
         nativeResponse: { status: 'failure', code: 'catalog_revision_changed' },
     });
     assert.deepEqual(s.selects, []);
@@ -202,7 +203,7 @@ test('a refused grant keeps its code; scoped_read_unavailable marks an active sc
     const scope = new WindowScope(s.fake, ready, memento(), base);
     await scope.readSearchScope(); await scope.applySearchScope({ project_ids: [prj(1)] });
     refuse = true;
-    await assert.rejects(scope.applySearchScope({ project_ids: [prj(1)], index_ids: [idx(1)] }), (error: any) => error.code === 'scoped_read_unavailable' && /out of date — reselect/.test(error.message));
+    await assert.rejects(scope.applySearchScope({ project_ids: [prj(1)], index_ids: [idx(1)] }), (error: any) => error.code === 'scoped_read_unavailable' && error.message === 'Selection out of date. Choose what to search in Projects.');
     assert.equal(scope.active, true, 'a refused grant leaves the previous one'); assert.equal(scope.searchScopeSummary().outOfDate, true);
 });
 

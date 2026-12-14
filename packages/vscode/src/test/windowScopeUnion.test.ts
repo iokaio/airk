@@ -133,7 +133,7 @@ test('U104 library set-create requests one JSON document and retains the complet
         error: { airkctl_error: 1, class: 'refused', code: 'catalog_name_conflict', message: 'The name is used.', retryable: false, native: refusal } };
     await assert.rejects(library.createSet('Index 6', [idx(6)]), (error: any) => {
         assert.equal(error.code, 'catalog_name_conflict');
-        assert.match(error.message, /was not created: The name is used/);
+        assert.equal(error.message, 'Could not create the project "Index 6". The name is used.');
         assert.deepEqual(error.nativeResponse, {
             argv: ['library', 'set-create', '--name', 'Index 6', '--index', idx(6), '--yes', '--output', 'json'],
             status: 'refused', class: 'refused', exitCode: 1, code: 'catalog_name_conflict', error: answer.error, native,
