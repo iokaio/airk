@@ -345,7 +345,7 @@ A screen delivery meets every acceptance item and closes every finding its packa
 | SCR-07 VS Code status bar and setup | 06 | WP-04; WP-01 for VS Code Management, the side bar and the installer bootstrap | S-106 as built by SCR-03 | B | SCR-06, SCR-02 readiness module |
 | SCR-08 Browser Overview and other Management pages | 07 | The rest of WP-17; WP-01 browser Overview; WP-02 Management banners, exports and the 401 page; WP-18 display in every host; the local model check that SCR-01 removes from Add a folder, placed on Local scoring status (S-014, required before the candidate) | S-008; S-004 as built by SCR-01 | C | SCR-02, C-110 |
 | SCR-09 Terminal | landed at `7d791281a`; F4 key and `airk open` messages wait for SCR-01 | WP-19; the terminal parts of WP-05, WP-07, WP-15 and WP-18 (`airk index status`) | none | C | C-110 |
-| SCR-10 Installers | drawing | WP-03 | none | C | SCR-09, WP-08 hook command |
+| SCR-10 Installers | building | WP-03 | none | C | SCR-09, WP-08 hook command |
 
 Native work with no screen of its own: C-109, C-110 and C-111 (landed), the WP-18 kernel progress events (landed), the WP-08 discovery, catalog contract, settings edits and hook command (landed), and WP-08a (Gemini CLI).
 
