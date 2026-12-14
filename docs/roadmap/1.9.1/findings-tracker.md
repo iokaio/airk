@@ -59,7 +59,7 @@ Remedy: [action-feedback-and-errors-fix.md](action-feedback-and-errors-fix.md).
 | COP-M12 | major | `project_capacity_busy` shown as a bare code | Open | | |
 | grok-010 | major | Capacity message reaches MCP only; catalog next step incomplete | Open | | |
 | ASTRA-048 | minor | Usage report copy gives no success feedback | Open | | |
-| COP-N06 | minor | 401 page Copy gives no feedback | Open | | |
+| COP-N06 | minor | 401 page Copy gives no feedback | Closed | `4fc4b8ff1` | `packages/admin/test/lockedBookmark.dom.test.mjs`, "the native bookmark switches appearance and reports both copy outcomes" |
 | AGY-UI-06 | minor | Technical details copy failure offers no manual fallback | Open | | |
 | fable-VWB-26 | minor | Save with recording off gives no link to Record settings | Open | | |
 | AGY-VS-03 | blocker | VS Code Management never renders the readiness `state.error` | Closed | `86c697599` | `packages/vscode/scripts/management-dom.test.mjs`, "Management checklist and notices share live readiness and keep recovery visible" |
@@ -290,10 +290,10 @@ Remedy: [design-sample-content-fix.md](design-sample-content-fix.md).
 | ASTRA-022 | major | Browser Change reports opens the activity trail | Open | | |
 | AGY-VS-09 | major | Query records opens Record settings; Assignments and Policy settings duplicate Agents | Open | | |
 | ASTRA-023 | major | VS Code Query records opens record settings, browser opens records | Open | | |
-| AGY-UI-03 | major | Case review requires typed run ID, decision ID and two SHA-256 values | Open | | |
-| ASTRA-032 | major | Witnessed-case flow needs an opaque run ID before any work | Open | | |
-| AGY-UI-04 | major | Editorial and run review start collapsed with a disabled main button | Open | | |
-| ASTRA-033 | major | Required review inputs and their reasons are hidden in Edit review | Open | | |
+| AGY-UI-03 | major | Case review requires typed run ID, decision ID and two SHA-256 values | Open | `46a0fab25` | The run list is built and tested; both hosts still have to pass it to the form |
+| ASTRA-032 | major | Witnessed-case flow needs an opaque run ID before any work | Open | `46a0fab25` | The run list is built and tested; both hosts still have to pass it to the form |
+| AGY-UI-04 | major | Editorial and run review start collapsed with a disabled main button | Open | `46a0fab25` | The forms list each missing input and focus its field; entry from Records follows in SCR-05 |
+| ASTRA-033 | major | Required review inputs and their reasons are hidden in Edit review | Open | `46a0fab25` | The forms list each missing input and focus its field; entry from Records follows in SCR-05 |
 | grok-042 | minor | Role-gated launchers and Compare remedies; case producer limits unexplained | Open | | |
 | SOL-033 | minor | Generic review introduced as "Review exporter patch" | Open | | |
 | ASTRA-034 | minor | "Use … search" fills the box in the browser but runs a search in VS Code | Open | | |
@@ -459,9 +459,9 @@ Remedy: [browser-management-pages-fix.md](browser-management-pages-fix.md).
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
 | AGY-BM-01 | blocker | Local scoring checkboxes disabled; browser has no change handler | Open | | |
-| AGY-BM-02 | blocker | Verification plan can be prepared but never run | Open | | |
+| AGY-BM-02 | blocker | Verification plan can be prepared but never run | Closed | `3d6e4570b` | `packages/admin/test/slowReplies.dom.test.mjs`, "Verification: waits for the plan items and runs only after the exact prefix" and the five other Verification cases |
 | grok-043 | major | Scoring can be changed in VS Code and console, not the browser | Open | | |
-| COP-M04 | major | Action-shaped links reach disabled controls and "use VS Code" text | Open | | |
+| COP-M04 | major | Action-shaped links reach disabled controls and "use VS Code" text | Open | `3d6e4570b` | Local scoring and Record settings name the route that works; the other pages follow in SCR-08 |
 | AGY-BM-09 | major | Read-only settings hide guidance in collapsed sections; usage Help link has no guide | Open | | |
 | AGY-BM-06 | major | "Review restart" only stops the service and breaks the tab | Open | | |
 | COP-M15 | major | Stop/restart recovery needs terminal commands with no copy control | Open | | |
@@ -480,7 +480,7 @@ Remedy: [browser-management-pages-fix.md](browser-management-pages-fix.md).
 | AGY-BM-12 | major | Feedback project handoff drops the report intent | Open | | |
 | ASTRA-051 | major | Choosing a feedback project loses the report form | Open | | |
 | grok-009 | major | Continue with this project goes to project Help, not feedback | Open | | |
-| fable-BMG-04 | major | Session gate has no button and no way to start the service | Open | | |
+| fable-BMG-04 | major | Session gate has no button and no way to start the service | Open | `4fc4b8ff1` | 401 page is done; the session gate follows with the rest of SCR-08 |
 | COP-M13 | major | Browser has no sign-out | Open | | |
 | AGY-BM-11 | major | Impact results display-only; disabled-tool text points to read-only settings | Open | | |
 | COP-M11 | major | Impact failures all say "Check the selected folder" | Open | | |
@@ -499,7 +499,7 @@ Remedy: [browser-management-pages-fix.md](browser-management-pages-fix.md).
 | ASTRA-031 | minor | "Getting started" marked current on unrelated guides | Open | | |
 | SOL-003 | minor | Direct-load guide links lose the guide | Open | | |
 | AGY-BM-14 | minor | Gate text for non-browser hosts (unreachable branch) and no sign-out | Open | | |
-| grok-018 | minor | Gate and 401 page do not mention the Start-menu shortcut | Open | | |
+| grok-018 | minor | Gate and 401 page do not mention the Start-menu shortcut | Open | `4fc4b8ff1` | 401 page is done; the session gate follows with the rest of SCR-08 |
 | fable-BMG-05 | minor | "Workspace switching" holds only saved folder defaults | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
 | ASTRA-028 | minor | Invalid folder paths silently disable Review folder default | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
 | fable-BMG-11 | minor | Project pages show only the coverage card and an installation-wide link | Open | | |
