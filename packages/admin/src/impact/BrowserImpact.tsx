@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, type JSX } from 'preact';
 import { presentationComponents } from '../../../ui/src/presentation';
+import { presentError, type NativeDiagnostic } from '../../../ui/src/errorCatalog';
 import { AgentTrailSessions } from '../AgentTrailSessions';
 import { Text } from '../render';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -122,6 +123,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
         setAttachment('');
         setRejected(undefined);
         let seen: { request: unknown; reply: unknown } | undefined;
+        let refusal: NativeDiagnostic | undefined;
         try {
             const ids = selected ? [selected] : allMembers ? members.map(member => member.id) : [];
             if (!ids.length) throw Error('Choose a currently available index.');
@@ -166,13 +168,19 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
             if (reply.kind === 'no_session' || reply.kind === 'transport') {
                 throw Error(reply.kind === 'transport' ? reply.message : 'The project session changed.');
             }
-            if (reply.kind === 'failed') throw Error(reply.envelope.error.code);
+            if (reply.kind === 'failed') {
+                refusal = reply.envelope.error;
+                throw Error('The native read was refused.');
+            }
             const response = reply.envelope.result;
             const native = fields(fields(response).result);
             const result = fields(native.structuredContent);
             let logical = result;
             if (fields(response).status !== 'tool_result' || native.isError !== false) {
-                throw Error(String(fields(result.error).code || 'The native read was refused.'));
+                const error = fields(result.error);
+                refusal = { code: string(error.code), class: string(error.class), retryable: error.retryable === true,
+                    retry_after_ms: typeof error.retry_after_ms === 'number' ? error.retry_after_ms : undefined };
+                throw Error('The native read was refused.');
             }
             const binding = { scopeIdentity: readScope, catalogRevision: selection.expected_catalog_revision,
                 indexIds: selection.index_ids, projectIds: selection.project_ids };
@@ -222,10 +230,12 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
             }
         } catch (error) {
             if (current()) {
-                const disabled = error instanceof Error && error.message === 'tool_disabled';
+                const text = refusal ? presentError(refusal, { action: 'reading this evidence',
+                    target: selectedMember?.name ?? project.name, area: 'evidence', dispatch: 'read' }) : undefined;
                 setProblem(error instanceof AgentFactInputError ? error.message
-                    : disabled ? 'This evidence tool is off. Turn it on in Agent settings, then try again.'
-                    : 'AIRK couldn’t finish the review. Check the selected folder and try again.');
+                    : refusal?.code === 'tool_disabled' ? 'AIRK reports that this evidence tool is turned off. Keep your inputs and check again when the tool is available.'
+                    : text ? [text.message, text.nextStep, text.retryAfterSeconds ? 'Try again in ' + text.retryAfterSeconds + ' seconds.' : ''].filter(Boolean).join(' ')
+                    : 'AIRK could not finish this evidence read. Check again or open Jobs and logs.');
                 setRejected(seen);
             }
         } finally {
@@ -236,7 +246,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
     return <section class="project-impact" aria-label="Workbench impact and agent facts">
         {showHeading && <h2>{initialScreen === 'trail' ? 'Run activity' : 'Evidence desk'}</h2>}
         <form onSubmit={event => { event.preventDefault(); void run(); }}>
-            <fieldset class="project-impact-fields" aria-label="Task inputs" disabled={busy}>
+            <fieldset class="project-impact-fields" aria-label="Task inputs">
                 <label>Task <select value={screen} onChange={event => {
                     const nextMode = modes.find(([value]) => value === event.currentTarget.value);
                     if (nextMode) { setScreen(nextMode[0]); setIndex(''); setLine(''); setSessionId(''); }
@@ -274,7 +284,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
                     if (value) setFocus(value);
                 }}>{MAP_FOCI.map(value => <option value={value} key={value}>{focusLabels[value]}</option>)}</select></label> : null}
                 {screen === 'trail' && (showHeading || initialScreen !== 'trail') && <p>See what happened during this run.</p>}
-                <button disabled={(!selected && !allMembers) || project.revision === null || (review && !source.trim()) || (screen === 'trail' && !sessionId)}>
+                <button disabled={busy || (!selected && !allMembers) || project.revision === null || (review && !source.trim()) || (screen === 'trail' && !sessionId)}>
                     {review ? 'Review changes' : screen === 'trail' ? 'Load activity' : 'Find evidence'}
                 </button>
             </fieldset>
