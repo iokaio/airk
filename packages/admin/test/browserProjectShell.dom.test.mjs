@@ -70,62 +70,64 @@ test('browser policy locates ignored settings and keeps the observed defaults an
   }
 });
 
-test('every project bookmark uses the Workbench shell and retains its destination and page content',
+const named = 'document.querySelector(".project-pick strong")?.textContent === ' + JSON.stringify(projectName);
+
+test('every project bookmark opens in the one Workbench page with its entry marked',
   { skip: browserSkip, timeout: 60_000 }, async () => {
     const record = '77'.repeat(16);
     const cases = [
-      ['manage/overview', 'Workspaces', 'payout'],
-      ['manage/agents', 'Agents', 'Check saved sessions'],
-      ['manage/logs', 'Jobs and logs', 'Check folder logs'],
-      ['manage/agent-settings', 'Policy settings', 'Refresh policy'],
+      ['manage/overview', 'Management', 'Manage this installation'],
+      ['manage/agents', 'Activity', 'Check saved sessions'],
+      ['manage/logs', 'Management', 'Check folder logs'],
+      ['manage/agent-settings', 'Management', 'Refresh policy'],
       ['manage/help', 'Help', 'Report a problem'],
-      ['manage/index-library', null, 'Open the installation-wide index library page'],
-      ['manage/activity', null, 'Open the installation-wide activity page'],
-      ['manage/storage', null, 'Open the installation-wide storage page'],
-      ['manage/recovery', null, 'Open the installation-wide recovery page'],
-      ['manage/service', null, 'Open the installation-wide service page'],
-      ['manage/usage', null, 'Open the installation-wide usage page'],
-      ['manage/search', 'Search', 'Project coverage'],
-      ['workbench/search', 'Search', 'Search the project'],
-      ['workbench/records', 'Local records', 'Reopen project records'],
-      ['workbench/records/' + record, 'Local records', 'Reopen project records'],
-      ['workbench/compose', 'Conversation', 'Review the next turn'],
-      ['workbench/compose/' + record, 'Conversation', 'Review the next turn'],
+      ['manage/index-library', 'Management', 'Indexes and sources'],
+      ['manage/activity', 'Management', 'Jobs and logs'],
+      ['manage/storage', 'Management', 'Manage this installation'],
+      ['manage/recovery', 'Management', 'Service and recovery'],
+      ['manage/service', 'Management', 'Service and recovery'],
+      ['manage/usage', 'Management', 'Manage this installation'],
+      ['manage/search', 'Search', 'Agent conversation', 'workbench/search'],
+      ['workbench/search', 'Search', 'Agent conversation'],
+      ['workbench/evidence', 'Evidence', 'Evidence desk'],
+      ['workbench/context', 'Context', 'No evidence is selected.'],
+      ['workbench/activity', 'Activity', 'Run activity'],
+      ['workbench/records', 'Records', 'New review'],
+      ['workbench/records/' + record, 'Records', 'New review'],
+      ['workbench/compose', 'Search', 'Agent conversation'],
+      ['workbench/compose/' + record, 'Search', 'Agent conversation'],
     ];
     const fixture = await projectShellFixture(files);
     let browser;
     try {
       browser = await browserHarness();
-      for (const [path, active, content] of cases) {
-        const url = projectBase + '/' + path;
-        await browser.call('Page.navigate', { url: fixture.origin + url });
-        await browser.observed('document.querySelector(".wk-breadcrumb strong")?.textContent === ' + JSON.stringify(projectName));
+      for (const [path, active, content, address = path] of cases) {
+        const url = projectBase + '/' + address;
+        await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/' + path });
+        await browser.observed(named);
         const rendered = await browser.evaluate(`({
           url: location.pathname,
           brand: document.querySelector(".wk-title-bar .wk-brand")?.textContent,
           titleBarLogo: document.querySelector(".wk-title-bar .wk-brand i")?.getAttribute("aria-hidden"),
           railBrand: document.querySelector(".wk-rail .wk-brand")?.textContent ?? null,
-          groups: [...document.querySelectorAll('.wk-shell .wk-rail nav section > .wk-eyebrow')].map(node => node.textContent),
+          entries: [...document.querySelectorAll('.wk-shell .wk-rail nav a')].map(node => node.textContent),
           active: document.querySelector('.wk-shell .wk-rail [aria-current=page]')?.textContent ?? null,
-          picker: document.querySelector('.wk-shell .wk-header .wk-switch a')?.getAttribute('href'),
+          picker: document.querySelector('.wk-shell .project-pick a')?.getAttribute('href'),
           main: document.querySelector('.wk-shell .wk-main')?.innerText,
-          coverage: document.querySelector('.wb-project-coverage')?.getAttribute('aria-label'),
         })`);
         assert.equal(rendered.url, url);
-        assert.equal(rendered.brand, path === 'manage/help' ? 'AIRK Help' : path.startsWith('manage/') ? 'AIRK Management' : 'AIRK Workbench');
+        assert.equal(rendered.brand, 'AIRK Workbench');
         assert.equal(rendered.titleBarLogo, 'true');
         assert.equal(rendered.railBrand, null);
-        assert.deepEqual(rendered.groups, ['Workspace', 'Supervision', 'Manage', 'Settings', 'Help'], path);
+        assert.deepEqual(rendered.entries, ['Search', 'Evidence', 'Context', 'Activity', 'Records', 'Management', 'Help'], path);
         assert.equal(rendered.active, active, path);
         assert.equal(rendered.picker, projectsPage, path);
-        if (content === 'Project coverage') assert.equal(rendered.coverage, content);
-        else assert.ok(rendered.main.includes(content), path + '\n' + rendered.main);
+        assert.ok(rendered.main.includes(content), path + '\n' + rendered.main);
       }
       await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/manage/overview' });
-      await browser.observed('document.querySelector(".wk-breadcrumb strong")?.textContent === ' + JSON.stringify(projectName));
-      assert.equal(await browser.evaluate('document.querySelector(".wk-switch [data-help-action=help]").getAttribute("href")'), '/admin/spaces/service/manage/help');
+      await browser.observed(named);
       const start = fixture.requests.filter(request => request.operation === 'project.describe').length;
-      await browser.evaluate(`[...document.querySelectorAll('.wk-rail a')].find(node => node.textContent === 'Jobs and logs').click()`);
+      await browser.evaluate(`[...document.querySelectorAll('.wk-main button')].find(node => node.textContent === 'Project logs').click()`);
       await browser.observed('location.pathname.endsWith("/manage/logs") && document.activeElement.matches(".wk-main")');
       assert.equal(fixture.requests.filter(request => request.operation === 'project.describe').length, start);
       const logField = 'document.querySelector(".wk-main select")';
@@ -140,15 +142,7 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
       assert.equal(detail?.body?.catalog_detail?.entity?.id, await browser.evaluate(logField + '.value'));
       await browser.evaluate(loadLogs + '.click()');
       await browser.observed('document.querySelector(".wk-main").innerText.includes("No recent log entries for Payout export.")');
-      const projectPanel = 'document.querySelector(".wb-project-coverage")';
-      assert.equal(await browser.evaluate(projectPanel + '.innerText.includes(' + JSON.stringify(projectRoot) + ')'), false);
       assert.equal(await browser.evaluate('document.querySelector(".wk-main").innerText.includes("0 of 0 loaded entries shown")'), false);
-      const pathDisclosure = projectPanel + '.querySelector(".airk-source-path")';
-      assert.equal(await browser.evaluate(pathDisclosure + '.open'), false);
-      assert.equal(await browser.evaluate(pathDisclosure + '.querySelector("summary").innerText'), 'Show folder path');
-      await browser.evaluate(pathDisclosure + '.querySelector("summary").click()');
-      assert.equal(await browser.evaluate(pathDisclosure + '.querySelector("p").innerText'), projectRoot);
-      await browser.evaluate(pathDisclosure + '.querySelector("summary").click()');
       const project = projectBase.split('/').at(-1);
       assert.deepEqual(fixture.requests.find(request => request.operation === 'logs.project_recent'), {
         path: '/admin/api/v1/spaces/' + project + '/call/logs.project_recent', operation: 'logs.project_recent',
@@ -159,7 +153,14 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
         for (const path of await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-folder-logs' })) console.log(path);
       }
       await browser.evaluate('history.back()');
-      await browser.observed('location.pathname.endsWith("/manage/overview") && document.querySelector(".wk-header h1")?.textContent === "Project overview"');
+      await browser.observed('location.pathname.endsWith("/manage/overview") && document.querySelector(".wk-header h1")?.textContent === "Management"');
+      const projectPanel = 'document.querySelector(\'[aria-label="Folders in this project"]\')';
+      assert.equal(await browser.evaluate(projectPanel + '.innerText.includes(' + JSON.stringify(projectRoot) + ')'), false);
+      const pathDisclosure = projectPanel + '.querySelector(".airk-source-path")';
+      assert.equal(await browser.evaluate(pathDisclosure + '.open'), false);
+      assert.equal(await browser.evaluate(pathDisclosure + '.querySelector("summary").innerText'), 'Show folder path');
+      await browser.evaluate(pathDisclosure + '.querySelector("summary").click()');
+      assert.equal(await browser.evaluate(pathDisclosure + '.querySelector("p").innerText'), projectRoot);
     } finally {
       try { await browser?.close(); } finally { await fixture.close(); }
     }
@@ -170,30 +171,30 @@ test('Management Review opens the chosen project directly on changed-file eviden
   const fixture = await projectShellFixture(files, { beforeDescribe: () => lookup.promise });
   let browser;
   const reviewPath = '/admin/spaces/service/manage/search#review/changes';
-  const bookmark = projectBase + '/workbench/search#review/changes';
-  const current = name => 'document.querySelector(' + JSON.stringify('.wk-rail nav [aria-label="' + name + '"]') + ')';
+  const bookmark = projectBase + '/workbench/search#review/changes', opened = projectBase + '/workbench/activity#review/changes';
+  const current = name => '[...document.querySelectorAll(".wk-rail nav a")].find(node => node.textContent === ' + JSON.stringify(name) + ')';
   try {
     browser = await browserHarness();
     await browser.call('Page.navigate', { url: fixture.origin + reviewPath });
     const link = 'document.querySelector(' + JSON.stringify('main a[href="' + bookmark + '"]') + ')';
     await browser.observed(link);
     await browser.evaluate(link + '.click()');
-    await browser.observed('location.pathname+location.hash===' + JSON.stringify(bookmark) + ' && !!document.querySelector(".wk-header h1")');
-    assert.equal(await browser.evaluate('document.querySelector(".wk-header h1").textContent'), 'Evidence desk');
+    await browser.observed('location.pathname+location.hash===' + JSON.stringify(opened) + ' && !!document.querySelector(".wk-header h1")');
+    assert.equal(await browser.evaluate('document.querySelector(".wk-header h1").textContent'), 'Activity');
     assert.equal(await browser.evaluate(current('Search') + '.getAttribute("aria-current")'), null);
-    assert.equal(await browser.evaluate(current('Evidence desk') + '.getAttribute("aria-current")'), 'page');
+    assert.equal(await browser.evaluate(current('Activity') + '.getAttribute("aria-current")'), 'page');
     lookup.resolve();
     const task = 'document.querySelector(".project-impact fieldset select")';
     await browser.observed(task + '?.value === "changes"');
-    assert.equal(await browser.evaluate('document.querySelector(".wk-breadcrumb strong").textContent'), projectName);
+    assert.ok(await browser.evaluate(named));
     assert.equal(await browser.evaluate('document.querySelector(".project-impact fieldset label:nth-of-type(2) option:nth-of-type(2)").textContent'), 'Payout export');
     assert.ok(fixture.requests.some(call => call.operation === 'project.describe' && call.path.includes(projectBase.split('/').at(-1))));
     assert.equal(fixture.requests.some(call => call.operation === 'search.call'), false);
     await browser.evaluate(current('Search') + '.click()');
     await browser.observed(current('Search') + '?.getAttribute("aria-current") === "page" && location.hash === ""');
     await browser.evaluate('history.back()');
-    await browser.observed(current('Evidence desk') + '?.getAttribute("aria-current") === "page" && ' + task + '?.value === "changes"');
-    assert.equal(await browser.evaluate('location.pathname+location.hash'), bookmark);
+    await browser.observed(current('Activity') + '?.getAttribute("aria-current") === "page" && ' + task + '?.value === "changes"');
+    assert.equal(await browser.evaluate('location.pathname+location.hash'), opened);
   } finally {
     lookup.resolve();
     try { await browser?.close(); } finally { await fixture.close(); }
@@ -206,7 +207,7 @@ test('a Review bookmark cannot switch the active browser project', { skip: brows
   const otherProject = 'prj_' + '9e'.repeat(16);
   const otherSearchPath = '/admin/spaces/' + otherProject + '/workbench/search';
   assert.notEqual(otherSearchPath, searchPath);
-  const current = name => 'document.querySelector(' + JSON.stringify('.wk-rail nav [aria-label="' + name + '"]') + ')';
+  const current = name => '[...document.querySelectorAll(".wk-rail nav a")].find(node => node.textContent === ' + JSON.stringify(name) + ')';
   // Keep the original project's browser session mounted while changing the URL.
   const openReview = path => `new Promise(resolve => {
     addEventListener('hashchange', () => requestAnimationFrame(() => resolve(location.pathname + location.hash)), { once: true });
@@ -217,42 +218,37 @@ test('a Review bookmark cannot switch the active browser project', { skip: brows
   try {
     browser = await browserHarness();
     await browser.call('Page.navigate', { url: fixture.origin + searchPath });
-    await browser.observed(current('Search') + '?.getAttribute("aria-current") === "page" && !!document.querySelector("#wb-query")');
+    await browser.observed(current('Search') + '?.getAttribute("aria-current") === "page" && !!document.querySelector("main input[type=search]")');
     assert.equal(await browser.evaluate(openReview(otherSearchPath)), otherSearchPath + '#review/changes');
     assert.equal(await browser.evaluate(current('Search') + '.getAttribute("aria-current")'), 'page');
     assert.equal(await browser.evaluate('document.querySelector(".project-impact")'), null);
-    assert.equal(await browser.evaluate('document.querySelector(".wk-breadcrumb strong").textContent'), projectName);
+    assert.ok(await browser.evaluate(named));
     assert.equal(fixture.requests.some(call => call.path.includes('/' + otherProject + '/') || call.operation === 'search.call'), false);
 
-    assert.equal(await browser.evaluate(openReview(searchPath)), searchPath + '#review/changes');
-    await browser.observed(current('Evidence desk') + '?.getAttribute("aria-current") === "page" && ' +
+    assert.equal(await browser.evaluate(openReview(searchPath)), projectBase + '/workbench/activity#review/changes');
+    await browser.observed(current('Activity') + '?.getAttribute("aria-current") === "page" && ' +
       'document.querySelector(".project-impact fieldset select")?.value === "changes"');
   } finally {
     try { await browser?.close(); } finally { await fixture.close(); }
   }
 });
 
-test('the Indexes sidebar link opens the in-page Index Library from project management and Workbench',
+test('Add a folder opens the index page inside the project, and the way back keeps the address',
   { skip: browserSkip, timeout: 30_000 }, async () => {
     const fixture = await projectShellFixture(files);
     let browser;
     try {
       browser = await browserHarness();
-      for (const route of ['workbench/search', 'manage/overview']) {
-        const url = projectBase + '/' + route;
-        await browser.call('Page.navigate', { url: fixture.origin + url });
-        await browser.observed('document.querySelector(".wk-breadcrumb strong")?.textContent === ' + JSON.stringify(projectName));
-        const indexes = `[...document.querySelectorAll('.wk-rail a')].find(link => link.textContent === 'Indexes')`;
-        assert.equal(await browser.evaluate(indexes + '.getAttribute("href")'), indexLibrary);
-        await browser.evaluate(indexes + '.click()');
-        const library = `[...document.querySelectorAll('.wk-main [aria-label="Index setup"] h2')].find(heading => heading.checkVisibility() && heading.textContent === 'Indexes and sources')`;
-        await browser.observed('location.pathname !== ' + JSON.stringify(url) + ' || !!(' + library + ')');
-        assert.equal(await browser.evaluate('location.pathname'), url, route);
-        assert.ok(await browser.evaluate('!!(' + library + ')'), route);
-        await browser.evaluate('document.querySelector("[data-help-action=return-to-project]").click()');
-        await browser.observed(`!document.querySelector('.wk-main [aria-label="Index setup"]')`);
-        assert.equal(await browser.evaluate('location.pathname'), url, route);
-      }
+      const url = projectBase + '/manage/overview';
+      await browser.call('Page.navigate', { url: fixture.origin + url });
+      await browser.observed(named);
+      await browser.evaluate('document.querySelector("[data-help-action=project-index-library]").click()');
+      const library = `[...document.querySelectorAll('.wk-main [aria-label="Index setup"] h2')].find(heading => heading.checkVisibility() && heading.textContent === 'Indexes and sources')`;
+      await browser.observed('!!(' + library + ')');
+      assert.equal(await browser.evaluate('location.pathname'), url);
+      await browser.evaluate('document.querySelector("[data-help-action=return-to-project]").click()');
+      await browser.observed(`!document.querySelector('.wk-main [aria-label="Index setup"]')`);
+      assert.equal(await browser.evaluate('location.pathname'), url);
     } finally {
       try { await browser?.close(); } finally { await fixture.close(); }
     }
@@ -405,7 +401,7 @@ test('Record settings provides read-only policy beside the same scoped project p
     }
   });
 
-test('project Management and Help keep named breadcrumbs while the project loads or is unavailable',
+test('project Management and Help name the page, not an ID, while the project loads or is unavailable',
   { skip: browserSkip, timeout: 30_000 }, async t => {
     let ready = Promise.withResolvers();
     const fixture = await projectShellFixture(files, { state: 'not_found', beforeDescribe: () => ready.promise });
@@ -415,28 +411,27 @@ test('project Management and Help keep named breadcrumbs while the project loads
       browser = await browserHarness();
       const projectId = projectBase.split('/').at(-1);
       for (const [view, loading, unavailable] of [
-        ['overview', 'Project loading', 'Project unavailable'],
+        ['overview', 'Management', 'Project not found'],
         ['help', 'Help', 'Help'],
       ]) {
         ready = Promise.withResolvers();
         await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/manage/' + view });
-        const breadcrumb = 'document.querySelector(".wk-breadcrumb")';
-        await browser.observed(breadcrumb + '?.querySelector("strong")?.textContent === ' + JSON.stringify(loading));
-        assert.equal(await browser.evaluate(breadcrumb + '.innerText.includes(' + JSON.stringify(projectId) + ')'), false);
-        assert.equal(await browser.evaluate('document.querySelector(".wk-switch a").getAttribute("href")'), projectsPage);
+        const title = 'document.querySelector(".wk-header h1")?.textContent', rail = 'document.querySelector(".project-pick")';
+        await browser.observed(title + ' === ' + JSON.stringify(loading) + ' && ' + rail + '.innerText.includes("Loading…")');
+        assert.equal(await browser.evaluate(rail + '.innerText.includes(' + JSON.stringify(projectId) + ')'), false);
+        assert.equal(await browser.evaluate(rail + '.querySelector("a").getAttribute("href")'), projectsPage);
         if (directory) {
           const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-' + view + '-loading' });
           paths.forEach(path => t.diagnostic(path));
         }
         ready.resolve();
-        await browser.observed('document.querySelector(".wk-shell .wk-main h1")?.textContent === "Project not found"');
-        assert.equal(await browser.evaluate(breadcrumb + '.querySelector("strong").textContent'), unavailable);
-        assert.equal(await browser.evaluate(breadcrumb + '.innerText.includes(' + JSON.stringify(projectId) + ')'), false);
+        await browser.observed(title + ' === ' + JSON.stringify(unavailable) + ' && ' + rail + '.querySelector("strong").textContent === "Project unavailable"');
+        assert.equal(await browser.evaluate(rail + '.innerText.includes(' + JSON.stringify(projectId) + ')'), false);
         if (directory) {
           const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-' + view + '-unavailable' });
           paths.forEach(path => t.diagnostic(path));
         }
-        await browser.evaluate('document.querySelector(".wk-switch a").click()');
+        await browser.evaluate('document.querySelector(".project-pick a").click()');
         await browser.observed('location.pathname === ' + JSON.stringify(projectsPage) + ' && !!document.querySelector("#console-navigation")');
       }
     } finally {
@@ -445,7 +440,7 @@ test('project Management and Help keep named breadcrumbs while the project loads
     }
   });
 
-test('project Evidence desk retains scoped results and the Workbench navigation',
+test('the second view of Activity reads agent facts from the chosen index, and Run activity lists a session',
   { skip: browserSkip, timeout: 80_000 }, async t => {
     let hold, crossed = false;
     let relatedDisabled = false;
@@ -526,39 +521,27 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
     } });
     const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
     const area = 'document.querySelector(\'[aria-label="Workbench impact and agent facts"]\')';
-    const activity = name => '[...document.querySelectorAll(".wb-activities button")].find(button => button.textContent.trim() === ' + JSON.stringify(name) + ')';
-    const rail = name => '[...document.querySelectorAll(".wk-rail :is(a,button)")].find(item => item.textContent.trim() === ' + JSON.stringify(name) + ')';
+    const rail = name => '[...document.querySelectorAll(".wk-rail nav a")].find(item => item.textContent.trim() === ' + JSON.stringify(name) + ')';
+    const view = name => '[...document.querySelectorAll(".wk-main button[aria-pressed]")].find(button => button.textContent.trim() === ' + JSON.stringify(name) + ')';
     let browser, pending;
     try {
       browser = await browserHarness();
       await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/workbench/search' });
-      await browser.observed('document.querySelector(".wk-breadcrumb strong")?.textContent === ' + JSON.stringify(projectName));
-      const joined = await browser.evaluate('!!' + rail('Evidence desk'));
-      assert.ok(joined || !directory, 'Capture only after joining the Workbench destinations');
-      const go = async (destination, fallback) => {
-        const entry = joined ? rail(destination) : activity(fallback);
-        await browser.observed(entry);
-        await browser.evaluate(entry + '.click()');
-        if (joined) await browser.observed(rail(destination) + '?.getAttribute("aria-current") === "page"');
+      await browser.observed(named);
+      const go = async destination => {
+        await browser.observed(rail(destination));
+        await browser.evaluate(rail(destination) + '.click()');
+        await browser.observed(rail(destination) + '?.getAttribute("aria-current") === "page"');
       };
-      await go('Evidence desk', 'Evidence');
-      const impactButton = '[...document.querySelectorAll(".wb-search button")].find(button => button.textContent.trim() === "Impact and agent facts")';
-      await browser.observed(impactButton);
-      await browser.evaluate(impactButton + '.click()');
-      await browser.observed(area);
+      await go('Activity');
+      await browser.observed(view('Impact and agent facts'));
+      await browser.evaluate(view('Impact and agent facts') + '.click()');
+      await browser.observed(area + ' && location.hash === "#review/changes"');
       const capture = async (scene, focus) => {
         assert.equal(await browser.evaluate('document.querySelector(".wk-title-bar .wk-brand")?.textContent'), 'AIRK Workbench');
         const selected = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
         if (!directory || selected && !selected.includes(scene)) return;
-        const destination = scene.startsWith('project-run-activity') ? 'Run activity' : 'Evidence desk';
-        assert.equal(await browser.evaluate(rail(destination) + '?.getAttribute("aria-current")'), 'page');
-        assert.equal(await browser.evaluate('document.querySelector(".wk-header h1")?.innerText'), destination);
-        if (destination === 'Run activity') {
-          assert.match(await browser.evaluate('document.querySelector(".wk-header")?.innerText'), /See what happened during this run\./);
-        }
-        const repeatedHeading = '[...' + area + '.querySelectorAll("h2")].some(heading => heading.textContent.trim() === ' + JSON.stringify(destination) + ')';
-        assert.equal(await browser.evaluate(repeatedHeading), false);
-        assert.equal(await browser.evaluate('document.querySelector(".wb-activities")'), null);
+        assert.equal(await browser.evaluate(rail('Activity') + '?.getAttribute("aria-current")'), 'page');
         await browser.evaluate('document.querySelector(".wk-main")?.scrollTo(0, 0); window.scrollTo(0, 0);');
         if (focus) await browser.evaluate(focus + '?.scrollIntoView({ block: "nearest" })');
         const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene });
@@ -646,9 +629,9 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
       assert.equal(await browser.evaluate(details + '.open'), false);
       assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(indexes[1].id) + ')'), false);
       await capture('project-evidence-changes-error', area + '.querySelector("[role=alert]")');
-      await go('Search', 'Search');
-      await browser.observed('!!document.querySelector("#wb-query")');
-      await go('Run activity', 'Run activity');
+      await go('Search');
+      await browser.observed('!!document.querySelector("main input[type=search]")');
+      await go('Activity');
       await seen('Choose an index to see its recorded sessions');
       await capture('project-run-activity-ready');
       await select(2, indexes[0].id);
@@ -691,8 +674,7 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         assert.ok(!process.env.AIRK_UI_REVIEW_SCENES?.includes('project-run-activity-result'),
           'Join the named activity selector before capturing the selected activity');
       }
-      await go('Search', 'Search');
-      await browser.observed('!!document.querySelector("#wb-query")');
+      await go('Search');
     } finally {
       pending?.resolve();
       try { await browser?.close(); } finally { await fixture.close(); }
@@ -713,7 +695,7 @@ test('unavailable project keeps the shared shell and a picker recovery link',
     }
   });
 
-test('project Overview and Workbench project actions keep named missing folders and reveal their exact paths',
+test('project Management names a missing folder and reveals its exact path',
   { skip: browserSkip, timeout: 30_000 }, async () => {
     const observation = describe([{ ...indexes[0], root: projectRoot, name: 'Payout export' }], { state: 'partial', name: projectName });
     observation.members[0].roots[0].state = 'missing';
@@ -723,71 +705,17 @@ test('project Overview and Workbench project actions keep named missing folders 
     let browser;
     try {
       browser = await browserHarness();
-      for (const [route, workbench, scene] of [
-        ['/manage/overview', false, 'project-overview-folder'],
-        ['/workbench/search', true, 'project-workbench-folder'],
-      ]) {
-        await browser.call('Page.navigate', { url: fixture.origin + projectBase + route });
-        const area = 'document.querySelector(".wb-project-coverage")';
-        await browser.observed(area + '?.textContent.includes("payout · Folder missing")');
-        if (workbench) {
-          await browser.evaluate('document.querySelector(".wk-project-actions > summary").click()');
-        }
-        assert.equal(await browser.evaluate(area + '.checkVisibility()'), true);
-        assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(projectRoot) + ')'), false);
-        assert.match(await browser.evaluate(area + '.innerText'), /payout · Folder missing/);
-        const path = area + '.querySelector(".airk-source-path")';
-        assert.equal(await browser.evaluate(path + '.open'), false);
-        assert.equal(await browser.evaluate(path + '.querySelector("summary").innerText'), 'Show folder path');
-        await browser.evaluate(path + '.querySelector("summary").click()');
-        assert.equal(await browser.evaluate(path + '.querySelector("p").innerText'), projectRoot);
-        assert.match(await browser.evaluate(area + '.innerText'), /payout · Folder missing/);
-        await browser.evaluate(path + '.querySelector("summary").click()');
-        const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
-        const selected = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
-        if (workbench) {
-          assert.equal(await browser.evaluate('getComputedStyle(' + path + '.querySelector("summary")).display'), 'list-item');
-        }
-        if (directory && selected?.includes(scene)) {
-          const scrolled = workbench ? {
-            ...browser,
-            async call(method, parameters) {
-              if (method === 'Page.captureScreenshot') {
-                const contrast = await browser.evaluate(`(() => {
-                  const summary = (${path}).querySelector("summary");
-                  const text = getComputedStyle(summary).color;
-                  const card = getComputedStyle(${area}).backgroundColor;
-                  const luminance = color => color.match(/\\d+/g).slice(0, 3).map(Number)
-                    .map(byte => byte / 255).map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4)
-                    .reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0);
-                  const tones = [luminance(text), luminance(card)].sort((a, b) => a - b);
-                  return { mode: document.body.dataset.airkAppearance, text, card, marker: getComputedStyle(summary, "::marker").color,
-                    ratio: (tones[1] + .05) / (tones[0] + .05) };
-                })()`);
-                assert.ok(contrast.ratio >= 4.5, JSON.stringify(contrast));
-                assert.equal(contrast.marker, contrast.text);
-                console.log('Folder disclosure contrast', JSON.stringify(contrast));
-              }
-              const result = await browser.call(method, parameters);
-              if (method === 'Emulation.setDeviceMetricsOverride') {
-                await browser.evaluate(`(() => {
-                  const rail = document.querySelector(".wk-rail");
-                  const bottom = (${path}).getBoundingClientRect().bottom;
-                  rail.scrollTop += Math.max(0, bottom - Math.min(rail.getBoundingClientRect().bottom, innerHeight) + 12);
-                })()`);
-                const placement = await browser.evaluate(`(() => {
-                  const {top, bottom} = (${path}).getBoundingClientRect();
-                  return { top, bottom, viewport: innerHeight, railScroll: document.querySelector(".wk-rail").scrollTop };
-                })()`);
-                assert.ok(placement.top >= 42 && placement.bottom <= placement.viewport, JSON.stringify(placement));
-                assert.equal(await browser.evaluate('!!document.querySelector(".wk-title-bar [role=switch]") && !!document.querySelector(".wk-switch a[href]")'), true);
-              }
-              return result;
-            },
-          } : browser;
-          for (const capture of await captureFixturePage(scrolled, { origin: fixture.origin, directory, scene })) console.log(capture);
-        }
-      }
+      await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/manage/overview' });
+      const area = 'document.querySelector(\'[aria-label="Folders in this project"]\')';
+      await browser.observed(area + '?.textContent.includes("payout · Folder missing")');
+      assert.equal(await browser.evaluate(area + '.checkVisibility()'), true);
+      assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(projectRoot) + ')'), false);
+      const path = area + '.querySelector(".airk-source-path")';
+      assert.equal(await browser.evaluate(path + '.open'), false);
+      assert.equal(await browser.evaluate(path + '.querySelector("summary").innerText'), 'Show folder path');
+      await browser.evaluate(path + '.querySelector("summary").click()');
+      assert.equal(await browser.evaluate(path + '.querySelector("p").innerText'), projectRoot);
+      assert.match(await browser.evaluate(area + '.innerText'), /payout · Folder missing/);
     } finally {
       try { await browser?.close(); } finally { await fixture.close(); }
     }

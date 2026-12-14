@@ -183,10 +183,10 @@ body.airk-surface > #help.airk-help-host {
 }
 
 .admin-console:has(.help-screen:not([hidden])):has(main > section:not([hidden]) .help-screen) > nav,
-.wk-shell:has(.help-screen) > .wk-rail,
-.wk-shell:has(.help-screen) > .wk-main > .wk-header { display: none; }
+.wk-shell:not(.wk-page):has(.help-screen) > .wk-rail,
+.wk-shell:not(.wk-page):has(.help-screen) > .wk-main > .wk-header { display: none; }
 .admin-console:has(main > section:not([hidden]) .help-screen) > main,
-.wk-shell:has(.help-screen) > .wk-main { grid-column: 1 / -1; width: 100%; max-width: none; margin: 0; padding: 0; }
+.wk-shell:not(.wk-page):has(.help-screen) > .wk-main { grid-column: 1 / -1; width: 100%; max-width: none; margin: 0; padding: 0; }
 
 @media (max-width: 690px) {
   .help-screen { grid-template-columns: 1fr; }

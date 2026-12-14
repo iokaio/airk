@@ -111,5 +111,6 @@ export function workbenchComponents<N>(h: View<N>) {
       h('div', { class: 'wk-composer' }, options.composer),
       h('footer', { class: 'wk-agent-status' }, options.status));
   }
-  return { Shell, Card, Source, Agent, badge };
+  const Tree = (nodes: readonly TreeEntry[]): N => h('section', { class: 'wk-project-tree', 'aria-label': 'Project files' }, ...nodes.map(treeNode));
+  return { Shell, Tree, Card, Source, Agent, badge };
 }

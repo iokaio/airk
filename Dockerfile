@@ -456,6 +456,8 @@ COPY packages/ui/src/workbench/runActivity.ts ./packages/ui/src/workbench/runAct
 COPY packages/ui/src/workbench/runEvidenceScreen.ts ./packages/ui/src/workbench/runEvidenceScreen.ts
 COPY packages/ui/src/workbench/runReview.ts ./packages/ui/src/workbench/runReview.ts
 COPY packages/ui/src/workbench/search.ts ./packages/ui/src/workbench/search.ts
+COPY packages/ui/src/workbench/searchPage.css ./packages/ui/src/workbench/searchPage.css
+COPY packages/ui/src/workbench/searchPage.ts ./packages/ui/src/workbench/searchPage.ts
 COPY packages/ui/src/workbench/shell.ts ./packages/ui/src/workbench/shell.ts
 COPY packages/ui/src/workbench/turnActivity.ts ./packages/ui/src/workbench/turnActivity.ts
 COPY packages/ui/src/workbench/turnTranscript.ts ./packages/ui/src/workbench/turnTranscript.ts

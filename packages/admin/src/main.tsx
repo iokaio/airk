@@ -26,8 +26,9 @@ async function start(): Promise<void> {
     render(<App initialGate={{ kind: 'invalid-page' }} browserView="overview" />, root);
     return;
   }
-  const searchAnchor = route.area === 'workbench' && route.view === 'search'
-    && (hash === LOCAL_SCORING_ANCHOR || hash === WORKBENCH_REVIEW_ANCHOR);
+  const searchAnchor = route.area === 'workbench'
+    && (route.view === 'search' && hash === LOCAL_SCORING_ANCHOR
+      || (route.view === 'search' || route.view === 'activity') && hash === WORKBENCH_REVIEW_ANCHOR);
   const evidenceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'search'
     && isBrowserEvidenceRoute(hash.slice(1));
   const workspaceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'agents'
@@ -41,7 +42,7 @@ async function start(): Promise<void> {
   if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
   root.className = '';
   root.replaceChildren();
-  document.title = route.view === 'help' ? 'Help' : route.area === 'workbench' ? 'AIRK Workbench' : 'AIRK Management';
+  document.title = route.space !== 'service' ? 'AIRK Workbench' : route.view === 'help' ? 'Help' : 'AIRK Management';
   if (route.space === 'service' && route.area === 'manage') {
     if (route.view !== 'help') render(<App initialGate={{ kind: 'opening' }} browserView={route.view} />, root);
     const health = route.view === 'help' ? null : await observeBrowserHealth(AbortSignal.timeout(5_000));

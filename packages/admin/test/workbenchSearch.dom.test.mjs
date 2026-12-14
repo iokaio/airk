@@ -53,7 +53,6 @@ const prose = role.split(/\r?\n/).find(line => line.startsWith('3. Save the reco
 test('browser recipes reject out-of-scope replies and drop a pending result when the index changes', {
   skip: browserSkip, timeout: 30_000,
 }, async t => {
-  const path = projectBase + '/workbench/search';
   const recipeRequests = new EventEmitter();
   const release = Promise.withResolvers();
   t.after(() => release.resolve());
@@ -70,7 +69,7 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   const operations = [];
   let namedList = false;
   const server = createServer(async (req, res) => {
-    if (req.url === path || req.url === records) return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
+    if (req.url === records) return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
     if (req.url === '/admin/assets/test.js') return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end(javascript);
     if (req.url === '/admin/assets/test.css') return res.writeHead(200, { 'Content-Type': 'text/css' }).end(stylesheet);
     if (req.method !== 'POST') return res.writeHead(404).end();
@@ -140,7 +139,7 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   t.after(() => browser.close());
   const origin = 'http://127.0.0.1:' + server.address().port;
   await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
-  await browser.call('Page.navigate', { url: origin + path });
+  await browser.call('Page.navigate', { url: origin + records });
   const area = 'document.querySelector(\'section[aria-label="Saved searches and workflow guides"]\')';
   await browser.observed(area);
   await browser.evaluate('for(let node='+area+'.parentElement;node;node=node.parentElement)if(node instanceof HTMLDetailsElement)node.open=true;');
@@ -177,12 +176,8 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   assert.match(await browser.evaluate(detail + '.innerText'), /settlement date[\s\S]*Within src\//);
   assert.equal(await browser.evaluate(area + '.querySelector(".airk-technical-details").open'), false);
   await captureReview(t, browser, origin, 'saved-search');
-  assert.equal(await browser.evaluate(area + '.querySelector("input[type=file]")'), null);
-  await browser.evaluate('[...document.querySelectorAll(".wk-rail nav a")].find(link=>link.textContent.trim()==="Local records").click()');
-  const recipes = 'document.querySelector(\'[aria-label="Saved searches and workflow guides"]\')';
-  await browser.observed('document.querySelector(".wk-rail [aria-current=page]")?.textContent === "Local records"');
-  await browser.observed(recipes + '?.closest(".wb-records")');
-  await browser.evaluate('for(let node='+recipes+';node;node=node.parentElement)if(node instanceof HTMLDetailsElement)node.open=true;');
+  const recipes = area;
+  assert.ok(await browser.evaluate(recipes + '.closest(".wb-records")'));
   await select(indexes[0].id);
   await browser.evaluate('for(let node='+recipes+'.querySelector("input[type=file]");node;node=node.parentElement)if(node instanceof HTMLDetailsElement)node.open=true;');
   await browser.evaluate('{const upload=' + area + '.querySelector("input[type=file]");const files=new DataTransfer();'
@@ -864,7 +859,7 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.equal(await browser.evaluate(impact + '.querySelector("details") === null'), true);
 });
 
-test('browser Conflicts describes only selected sources and resets when cleared', { skip: browserSkip }, async t => {
+test('Compare sources on Context describes only selected sources and resets when cleared', { skip: browserSkip }, async t => {
   const server = createServer(async (req, res) => {
     if (req.url === projectBase + '/workbench/search') {
       res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
@@ -892,13 +887,16 @@ test('browser Conflicts describes only selected sources and resets when cleared'
     await wait(selector);
     await browser.evaluate('(' + selector + ').click()');
   };
-  const rail = label => 'document.querySelector(".wk-rail [aria-label=' + label + ']")';
-  const active = label => rail(label) + '?.getAttribute("aria-current") === "page"';
+  const rail = name => '[...document.querySelectorAll(".wk-rail a")].find(link=>link.textContent.startsWith(' + JSON.stringify(name) + '))';
+  const active = name => rail(name) + '?.getAttribute("aria-current") === "page"';
+  const button = name => '[...document.querySelectorAll("button")].find(node=>node.checkVisibility() && node.textContent.trim()===' + JSON.stringify(name) + ')';
+  const compare = '[...document.querySelectorAll("summary")].find(node=>node.textContent==="Compare sources")';
   const emptyAction = 'document.querySelector(".wk-claims .airk-empty-state button")';
-  await click(rail('Conflicts'));
-  await wait(active('Conflicts') + ' && ' + emptyAction);
-  await click(emptyAction);
-  await wait(active('Search') + ' && document.querySelector("#wb-query")');
+  await click(rail('Context'));
+  await wait(active('Context') + ' && ' + button('Search the project'));
+  assert.equal(await browser.evaluate(compare), undefined);
+  await click(button('Search the project'));
+  await wait(active('Search') + ' && document.querySelector("#wb-query").checkVisibility()');
 
   async function search(kind) {
     await browser.evaluate('(() => { const kind = document.querySelector("#wb-search-kind"); kind.value = ' +
@@ -918,19 +916,20 @@ test('browser Conflicts describes only selected sources and resets when cleared'
   await collect(paths[2]);
   await search('documents');
   await collect(paths[0]);
-  await click(rail('Conflicts'));
-  await wait(active('Conflicts'));
+  await click(rail('Context'));
+  await wait(active('Context'));
+  await click(compare);
   await exerciseClaimSelections({ observe: browser.evaluate, wait, click, dispatch: browser.evaluate,
     capture: scene => captureReview(t, browser, origin, scene) }, paths);
   await click(emptyAction);
-  await wait(active('Search') + ' && document.querySelector("#wb-query")');
-  assert.equal(await browser.evaluate('document.querySelector(".wk-breadcrumb strong").textContent'), 'Developer fixtures');
+  await wait(active('Search') + ' && document.querySelector("#wb-query").checkVisibility()');
+  assert.equal(await browser.evaluate('document.querySelector(".project-pick strong").textContent'), 'Developer fixtures');
 });
 
 test('Evidence drops captures, cursors and late pages when its index or bookmark changes', {
   skip: browserSkip,
 }, async t => {
-  const path = projectBase + '/workbench/search';
+  const path = projectBase + '/workbench/evidence';
   const reads = [], watchReads = [], recentRequests = [];
   let refuseWatch = true, foreignPublication = false;
   let currentRevision = revision;
@@ -1032,14 +1031,26 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
     await Promise.race([page.started.promise, once(server, 'error', { signal: AbortSignal.timeout(5000) })]);
     return page;
   };
-  await browser.observed(button('Evidence'));
-  await browser.evaluate(button('Evidence') + '.click()');
+  // Refresh project is on the Management page, so the reader leaves Evidence and returns to it.
+  const visit = async name => {
+    const entry = '[...document.querySelectorAll(".wk-rail a")].find(link=>link.textContent.startsWith(' + JSON.stringify(name) + '))';
+    await browser.evaluate(entry + '.click()');
+    await browser.observed(entry + '.getAttribute("aria-current") === "page"');
+  };
+  const refreshProject = async () => {
+    await visit('Management');
+    const heading = 'document.querySelector(\'[aria-label="Folders in this project"] h2\').textContent';
+    await browser.observed(button('Refresh project'));
+    await browser.evaluate(button('Refresh project') + '.click()');
+    await browser.observed(heading + ' === "Evidence revision " + ' + currentRevision);
+  };
   await browser.observed(read + ' && !' + read + '.disabled');
   await captureReview(t, browser, origin, 'evidence-fresh');
   await browser.evaluate('window.evidencePagesRead=0; const originalEvidenceFetch=window.fetch; window.fetch=async (...args)=>{'
     + 'const reply=await originalEvidenceFetch(...args);if(String(args[0]).endsWith("search.call")'
     + '&&JSON.parse(args[1].body).method.tools_call.arguments.cursor){await reply.clone().text();window.evidencePagesRead++;}return reply;}');
-  await browser.evaluate('{const input=document.querySelector("[aria-label=\\"Project evidence\\"] input");input.value="fixture";input.dispatchEvent(new Event("input",{bubbles:true}));}');
+  const enterQuery = () => browser.evaluate('{const input=document.querySelector("[aria-label=\\"Project evidence\\"] input");input.value="fixture";input.dispatchEvent(new Event("input",{bubbles:true}));}');
+  await enterQuery();
   await browser.evaluate(read + '.click()');
   await browser.observed(next + ' && ' + result + ' && ' + exportControl);
   const evidenceText = 'document.querySelector(\'[aria-label="Evidence results"]\')?.innerText';
@@ -1068,16 +1079,18 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   const oldRevision = await startHeldPage();
   currentRevision++;
   refuseCapture = true;
-  await browser.evaluate(button('Refresh project') + '.click()');
-  await browser.observed('document.querySelector(".wb-project-coverage h2").textContent === "Evidence revision " + ' + currentRevision);
+  await refreshProject();
+  await visit('Evidence');
   await browser.observed(empty + ' && ' + read + '.disabled && document.querySelector(\'[aria-label="Project evidence"] [role="alert"]\')?.textContent.includes("checking the project folders")');
   oldRevision.release.resolve();
   await browser.observed('window.evidencePagesRead === 2 && ' + empty + ' && ' + read + '.disabled');
   assert.equal(await browser.evaluate(select + '.value'), '');
   await captureReview(t, browser, origin, 'evidence-error');
   refuseCapture = false;
-  await browser.evaluate(button('Refresh project') + '.click()');
+  await refreshProject();
+  await visit('Evidence');
   await browser.observed('!' + read + '.disabled');
+  await enterQuery();
   await browser.evaluate(read + '.click()');
   await browser.observed(next);
   assert.equal(reads.at(-1).selection.expected_catalog_revision, currentRevision);
@@ -1097,6 +1110,8 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   const watchProblem = 'document.querySelector("[data-tree-watch-problem]")';
   const indexNode = 'document.querySelector(".wk-project-tree > .wk-tree-node > summary")';
   const rootNode = 'document.querySelector(".wk-tree-node .wk-tree-node > summary")';
+  await browser.evaluate(button('Browse files') + '.click()');
+  await browser.observed(indexNode);
   await browser.evaluate(indexNode + '.click()');
   await observeTree('refused watch observation', watchProblem);
   await browser.observed(rootNode);
@@ -1118,11 +1133,13 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   ]);
   assert.deepEqual(reads.at(-1).selection.index_ids,[indexes[0].id]);
   refuseWatch = false;
-  await browser.evaluate(button('Refresh project') + '.click()');
+  await refreshProject();
   await browser.observed('!document.querySelector("[data-tree-watch-problem]")');
 
   foreignPublication = true;
   await browser.call('Page.navigate', { url: origin + path });
+  await browser.observed(button('Browse files'));
+  await browser.evaluate(button('Browse files') + '.click()');
   await browser.observed(indexNode);
   await browser.evaluate(indexNode + '.click()');
   await observeTree('accepted watch observation', tree + '.innerText.includes("Update monitoring off")');
@@ -1406,7 +1423,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
   await noProse();
   assert.equal(details().length, 0);
 
-  await browser.evaluate('document.querySelector(".wk-project-actions>summary").click();document.querySelector("[data-help-action=refresh-project]").focus()');
+  await browser.evaluate('document.querySelector("main h1").focus()');
   await browser.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
   await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
   for (let steps = 0; steps < 12 && !await browser.evaluate('document.activeElement === document.querySelector(".wb-disclosure input")'); steps++) {
@@ -1451,9 +1468,9 @@ test('project records browse both indexes and bookmarks fetch one record only on
   await browser.observed('localStorage.getItem("airk.browser.locations.' + project + '") !== null');
   moved = true;
   await browser.call('Page.reload');
-  await browser.observed('document.querySelector(".wb-project-coverage")?.textContent.includes("A project folder moved")');
+  await browser.observed('document.querySelector("main")?.textContent.includes("A project folder moved. Management shows its current location.")');
   assert.equal(await browser.evaluate('location.pathname'), records + '/' + record.id);
-  assert.match(await browser.evaluate('document.querySelector(".wb-project-coverage").textContent'), /Moved developer fixtures/);
+  assert.equal(await browser.evaluate('document.querySelector(".project-pick strong").textContent'), 'Moved developer fixtures');
   assert.equal(details().length, 2);
 
   await go(projectBase + '/manage/agent-settings');
@@ -1510,7 +1527,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
   assert.equal(await browser.evaluate('location.pathname'), missingPath);
   assert.deepEqual(calls.slice(start).map(call => call.operation), ['project.describe']);
   await go('/admin/spaces/' + unindexed + '/workbench/search');
-  await browser.observed('document.body.textContent.includes("This project is unindexed.")');
+  await browser.observed('document.querySelector("main")?.textContent.includes("Add a folder to search")');
   assert.equal(await browser.evaluate('document.querySelector("#wb-query")'), null);
   assert.ok(calls.every(call => call.cookie === undefined && call.csrf === undefined && call.origin === origin));
   assert.ok(calls.every(call => !call.operation.includes('_apply') && !call.operation.includes('prepare_turn')));
@@ -1573,7 +1590,7 @@ test('Admin Help opens a project feedback form and only Submit queues the review
   await browser.evaluate(report + '.click()');
   await browser.observed('document.querySelector(' + JSON.stringify('a[href="' + helpPath + '"]') + ')');
   await browser.evaluate('document.querySelector(' + JSON.stringify('a[href="' + helpPath + '"]') + ').click()');
-  await browser.observed(report + ' && document.querySelector(".wk-breadcrumb strong")?.textContent === "Developer fixtures"');
+  await browser.observed(report + ' && document.querySelector(".project-pick strong")?.textContent === "Developer fixtures"');
   assert.equal(feedback().length, 0);
   await browser.evaluate(report + '.click()');
   await browser.observed('document.querySelector(".help-body #project-help-report") && ' + button('Open feedback form'));

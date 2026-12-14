@@ -597,6 +597,8 @@ scripts/dev/workbench-probes/**
 !packages/ui/src/workbench/runEvidenceScreen.ts
 !packages/ui/src/workbench/runReview.ts
 !packages/ui/src/workbench/search.ts
+!packages/ui/src/workbench/searchPage.css
+!packages/ui/src/workbench/searchPage.ts
 !packages/ui/src/workbench/shell.css
 !packages/ui/src/workbench/shell.ts
 !packages/ui/src/workbench/turnActivity.ts

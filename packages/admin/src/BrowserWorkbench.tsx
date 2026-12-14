@@ -1,98 +1,74 @@
 // SPDX-License-Identifier: Apache-2.0
+// One project in the browser. Search and the conversation stay in the page while another page is on
+// view, so a search, its results and a message in progress are still there on the way back.
 import { contextScoringLines } from '../../vscode/src/scoringPresentation';
-import { type JSX } from 'preact';
+import { Fragment, type JSX } from 'preact';
 import type { BrowserPreview } from '../../contracts-gen/i3';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { Destination } from '../../ui/src/workbench/shell';
+import { WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../../ui/src/destinations';
 import { projectTree } from '../../ui/src/workbench/projectTree';
 import { browserTreeNodes, type TreeFile as IndexedFile, type TreePage as FilePage, type TreeSearch } from './browserProjectTree';
-import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
-import { CLAIM_ROLES, indexedSourceLabel, type ClaimRole, type ClaimSelection, type SelectionCoverage } from '../../ui/src/workbench/roleReview';
+import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { indexedSourceLabel } from '../../ui/src/workbench/roleReview';
 import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
-import { array, fields, indexedVersion, publicationNotice, relativePath, string, type SearchCoverage, type WriteAccess } from '../../ui/src/workbench/search';
-import { TERMS } from '../../ui/src/terms';
+import { array, fields, indexedVersion, publicationNotice, relativePath, string, type WriteAccess } from '../../ui/src/workbench/search';
 import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
 import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
-import { browserPath, LOCAL_SCORING_ANCHOR, PROJECTS, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
-import { projectDestinationPath } from './browserProjectNavigation';
+import { WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
+import { workbenchDestination, workbenchPath } from './browserProjectNavigation';
 import { currentSession, onSessionChange } from './session';
-import { PageVisible } from './pageVisibility';
+import { BrowserContextPage } from './BrowserContextPage';
 import { CaseReview } from './CaseReview';
 import { BrowserComposer } from './BrowserComposer';
 import { RunEvidenceReview } from './RunEvidenceReview';
 import { runLabels, type RunFlow, type TurnReport } from '../../ui/src/workbench/runReview';
 import { EditorialReview } from './EditorialReview';
 import { reviewLabels, type ReviewFlow, type ReviewStep } from '../../ui/src/workbench/editorialReview';
+import { WorkbenchEvidenceScreen } from './WorkbenchEvidenceScreen';
 import { WorkbenchSearchScreen, type SearchCommand } from './WorkbenchSearchScreen';
-import { browserWorkbenchSearch } from './workbenchSearch';
+import { BrowserImpact } from './impact/BrowserImpact';
+import { browserWorkbenchSearch, type WorkbenchSearchResult } from './workbenchSearch';
 import { workbench } from './graphicalWorkbench';
 import { ProjectRecords } from './ProjectRecords';
 import type { KnownSpace } from './recordBrowser';
 
-const titles = {
-  'Workflow guide': ['Choose a role and a starting question', 'Search the scoped index for evidence to support the next decision.'],
-  Search: ['Search the project', 'Find indexed code and documents, inspect a source and choose the evidence for the next message.'],
-  'Evidence desk': ['Evidence desk', 'Read the indexed publication and check its citation before using it.'],
-  Briefs: ['Prepare a brief', 'Review the sources pinned for the next handoff.'],
-  Conflicts: ['Compare cited claims', 'Choose project passages and compare what each one supports.'],
-  'Run activity': ['Run activity', 'See what happened during this run.'],
-  'Change reports': ['Review the change report', 'Compare the requested change with the recorded evidence.'],
-  Assignments: ['Review assignments', 'Inspect the available agent sessions and the work they recorded.'],
-  'Query records': ['Reopen project records', 'Use an indexed record reference to inspect its source and status.'],
-  'Local records': ['Reopen project records', 'Inspect a saved decision, brief or review note in its originating index.'],
-  'Local model': ['Local scoring', 'Inspect the built-in scorer, CPU scoring readiness and settings.'],
-  Conversation: ['Review the next turn', 'Choose an agent and inspect the exact outgoing evidence before sending.'],
-} as const;
-type Location = keyof typeof titles;
+const pageTitle = (id: WorkbenchDestinationId) => WORKBENCH_DESTINATIONS.find(entry => entry.id === id)!.label;
 
-const activityFor = (item: Destination): SearchCommand['activity'] => {
-  if (item === 'Briefs') return 'Brief';
-  if (item === 'Evidence desk') return 'Evidence';
-  if (item === 'Run activity' || item === 'Change reports') return 'Run activity';
-  return 'Search';
-};
+/** A review opened from Records or Context. It keeps what was entered while another page is on view. */
+type OpenReview = { kind: 'case' } | { kind: 'run'; flow: RunFlow } | { kind: 'editorial'; flow: ReviewFlow; step: ReviewStep };
+const reviewPage = (review: OpenReview): WorkbenchDestinationId =>
+  review.kind === 'editorial' && review.flow === 'architecture' ? 'context' : 'records';
 
-export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element; project: KnownSpace; route: Extract<BrowserRoute,{area:'workbench'}>;
-  items: ContextItem[]; onContext(item: ContextItem): boolean; updateItem(item: ContextItem): void;
-  showIndexes(root?: string): void; showExistingIndex?(id: string): void; setup?: JSX.Element; projectTools?: JSX.Element; changeRoute(route: BrowserRoute): void }): JSX.Element {
+export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace; route: BrowserRoute; items: ContextItem[];
+  onContext(item: ContextItem): boolean; updateItem(item: ContextItem): void;
+  open(route: BrowserRoute): void; navigate(id: WorkbenchDestinationId): void;
+  showIndexes(root?: string): void; showExistingIndex(id: string): void;
+  projectMenu: JSX.Element; folders: string; notice?: JSX.Element; setup?: JSX.Element;
+  /** A project page outside the Workbench, such as Management or Help. */
+  other?: { title: string; content: JSX.Element };
+  focusSearch: number; mainRef(node: HTMLElement | null): void }): JSX.Element {
   const { project, route } = props;
-  const reviewBookmark = route.view === 'search' && window.location.hash === WORKBENCH_REVIEW_ANCHOR;
-  const initial = route.view === 'records' ? 'Local records' : route.view === 'compose' ? 'Conversation'
-    : reviewBookmark ? 'Evidence desk' : 'Search';
-  const [selected, select] = useState<Location>(initial);
+  const current = workbenchDestination(route), onSearch = current === 'search';
   const [packetView,setPacket] = useState<{value:BrowserPreview;prompt:string}>();
   const packet=packetView?.value;
   const [editSelection,setEditSelection] = useState(0);
-  const [command, issue] = useState<SearchCommand | undefined>(reviewBookmark
-    ? { sequence: 0, activity: 'Evidence', destination: 'Evidence desk', reviewBookmark: true } : undefined);
-  const [coverage, setCoverage] = useState<readonly SearchCoverage[]>();
-  const [selection, setSelection] = useState<SelectionCoverage>();
-  const [role, setRole] = useState('');
-  const [caseOpen, setCaseOpen] = useState(false);
+  const [command, issue] = useState<SearchCommand>();
+  const [result, setResult] = useState<WorkbenchSearchResult>();
+  const [review, setReview] = useState<OpenReview>();
+  const [reviewShown, showReview] = useState(false);
   const [caseActivity, setCaseActivity] = useState<JSX.Element>();
-  const [review,setReview] = useState<{flow:ReviewFlow;step:ReviewStep}>();
-  const [runFlow,setRunFlow] = useState<RunFlow>();
   const [turnReport,setTurnReport] = useState<TurnReport>();
-  const [reviewVisible,showReview] = useState(false);
   const [reviewOwner,setReviewOwner] = useState('');
-  function openReview(flow:ReviewFlow, step:ReviewStep) {
-    setPacket(undefined);setRunFlow(undefined);setReview({flow,step});showReview(true);
-  }
-  function openRun(flow:RunFlow) {
-    setPacket(undefined);setReview(undefined);setRunFlow(flow);showReview(true);
-  }
-  const [claims, assignClaims] = useState<ClaimSelection>({});
-  const [claimRole, setClaimRole] = useState<ClaimRole>('policy');
-  const [statements, setStatements] = useState<Partial<Record<ClaimRole,string>>>({});
-  const [inspect, setInspect] = useState(false);
+  const [facts, setFacts] = useState(false);
   const [access, setAccess] = useState<WriteAccess>({folder:'',enforced:false,readOnly:false});
-  const claim = props.items.find(item=>item.key===claims[claimRole] && !item.evidence.removed);
-  function rootLabel(item: ContextItem) {
+  const [filesOpen, openFiles] = useState(false);
+  const conversation = useRef<string>();
+  if (route.area === 'workbench' && route.view === 'compose' && route.record) conversation.current = route.record;
+  function sourceName(item: ContextItem) {
     const origin = item.evidence.origin;
     return 'screen_context' in origin ? 'Screen context' : project.members.find(member=>member.id===origin.index_id)?.name ?? 'Indexed source';
   }
-  function showClaim(role: ClaimRole) { setClaimRole(role);setInspect(true); }
   const [pages, setPages] = useState<Record<string, FilePage>>({});
   const [openedIndexes,setOpenedIndexes] = useState<ReadonlySet<string>>(new Set());
   const [watch,setWatch] = useState<Record<string,string>>({});
@@ -105,8 +81,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   const scope = useRef(props.scopeKey);
   scope.current = props.scopeKey;
   const port = useMemo(() => browserWorkbenchSearch(project), [project]);
-  const globalInput = useRef<HTMLInputElement>(null);
-  const [globalQuery, setGlobalQuery] = useState('');
+  const searchBox = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; serial.current++; };
@@ -116,49 +91,39 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       serial.current++;
       sequence.current++;
       loads.current.clear();
-      issue(undefined);setOpenedIndexes(new Set());setWatch({});setWatchError('');setSelection(undefined);setCoverage(undefined);
-      setCaseOpen(false);setCaseActivity(undefined);
+      issue(undefined);setOpenedIndexes(new Set());setWatch({});setWatchError('');setResult(undefined);
       setPages({});
       setSource(undefined);
       setPacket(undefined);
-      setReview(undefined);setReviewOwner('');setRunFlow(undefined);setTurnReport(undefined);
-      showReview(false);
-      assignClaims({});
-      setStatements({});
-      setInspect(false);
+      setReview(undefined);showReview(false);setReviewOwner('');setCaseActivity(undefined);setTurnReport(undefined);
     };
     reset();
     return onSessionChange(reset);
   }, [props.scopeKey]);
-  useEffect(() => {
-    const focus = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault(); globalInput.current?.focus(); globalInput.current?.select();
-      }
-    };
-    window.addEventListener('keydown', focus);
-    return () => window.removeEventListener('keydown', focus);
-  }, []);
-  function go(item: Destination, query?: string, tree?:TreeSearch, reviewBookmark = false) {
-    setPacket(undefined);showReview(false);setCaseOpen(false);
-    if (item === 'Indexes') { props.showIndexes(); return; }
-    const path = projectDestinationPath(project.id,item) + (reviewBookmark ? WORKBENCH_REVIEW_ANCHOR : '');
-    if (path !== window.location.pathname + window.location.hash) {
-      if (['Service','Jobs and logs','Agents','Policy settings','Workbench Help','Workspaces','Assignments'].includes(item)) {
-        window.location.assign(path); return;
-      }
-      window.history.pushState(null,'',path);
-    }
-    const view = item === 'Local records' || item === 'Query records' ? 'records' : item === 'Conversation' ? 'compose' : 'search';
-    props.changeRoute({ space: project.id, area:'workbench', view });
-    select(item in titles ? item as Location : 'Search');
-    issue({ sequence: ++sequence.current, activity: activityFor(item), query, tree, destination: item, reviewBookmark });
+  // A page opened from the menu, from a link or with Back starts on that page, not in a review of it.
+  useLayoutEffect(() => {
+    showReview(false);
+    setFacts(current === 'activity' && window.location.hash === WORKBENCH_REVIEW_ANCHOR);
+  }, [route]);
+  useLayoutEffect(() => {
+    if (!props.focusSearch) return;
+    setPacket(undefined);
+    searchBox.current?.focus();
+    searchBox.current?.select();
+  }, [props.focusSearch]);
+  function toSearch(tree?: TreeSearch) {
+    setPacket(undefined);
+    props.navigate('search');
+    if (tree) issue({ sequence: ++sequence.current, tree });
+  }
+  function openReview(next: OpenReview) {
+    setPacket(undefined);setReview(next);showReview(true);
   }
   useLayoutEffect(()=>{
     if(treeProject.current===project)return;
     treeProject.current=project;
     serial.current++;sequence.current++;loads.current.clear();
-    if(command?.tree)issue({sequence:sequence.current,activity:'Search',destination:'Search'});
+    if(command?.tree)issue({sequence:sequence.current});
     setPages({});setSource(undefined);setWatch({});setWatchError('');setOpenedIndexes(new Set());
   },[project]);
   useEffect(()=>{
@@ -178,17 +143,6 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     });
     return ()=>{active=false;};
   },[props.scopeKey,port,!!props.setup,openedIndexes.size>0]);
-  useEffect(() => {
-    const syncBookmark = (event?: HashChangeEvent) => {
-      if (window.location.pathname !== browserPath({ space: project.id, area: 'workbench', view: 'search' })) return;
-      if (window.location.hash === LOCAL_SCORING_ANCHOR) go('Local model');
-      else if (window.location.hash === WORKBENCH_REVIEW_ANCHOR) go('Evidence desk', undefined, undefined, true);
-      else if (event && [LOCAL_SCORING_ANCHOR, WORKBENCH_REVIEW_ANCHOR].includes(new URL(event.oldURL).hash)) go('Search');
-    };
-    syncBookmark();
-    window.addEventListener('hashchange', syncBookmark);
-    return () => window.removeEventListener('hashchange', syncBookmark);
-  }, [project.id]);
   function currentCheck() {
     const session = currentSession(), generation = serial.current, selectedScope = props.scopeKey;
     return () => {
@@ -270,7 +224,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       if (ticket === sequence.current) setSource({title:file.path,text:'The indexed file could not be opened. Refresh the project tree and try again.'});
     }
   }
-  const {nodes,branches} = browserTreeNodes(project, access, index => pages[pageKey(index)], index => watch[pageKey(index)], openedIndexes, coverage);
+  const {nodes,branches} = browserTreeNodes(project, access, index => pages[pageKey(index)], index => watch[pageKey(index)], openedIndexes, result?.coverage);
   const rendered = currentCheck();
   const branch = (id:string) => {
     try { rendered(); } catch { return; }
@@ -298,37 +252,37 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       if(!target.root)setOpenedIndexes(previous=>new Set(previous).add(target.index));
       else if(!target.missing)void loadFiles(target.index,more);
     },
-    open(id) { const file=branch(id)?.file; if(file)void openFile(file); },
-    context(id) { const file=branch(id)?.file; if(file)void addFile(file); },
+    open(id) { const file=branch(id)?.file; if(file){toSearch();void openFile(file);} },
+    context(id) { const file=branch(id)?.file; if(file){toSearch();void addFile(file);} },
     search(id) {
       const target=branch(id);
       if (!target) return;
       if (target.missing) {setSource({title:target.label,text:'This tree item is unavailable in the current project.'});return;}
-      go('Search',undefined,target);
+      toSearch(target);
     },
     manage(id,screen) {
       const target=branch(id);
       if(!target)return;
-      if(screen==='jobs')go('Jobs and logs');
-      else if(props.showExistingIndex)props.showExistingIndex(target.index);
-      else props.showIndexes();
+      if(screen==='jobs')props.open({space:project.id,area:'manage',view:'logs'});
+      else props.showExistingIndex(target.index);
     },
   });
-  const effective = route.view === 'records' && selected !== 'Query records' ? 'Local records'
-    : route.view === 'compose' ? 'Conversation' : selected;
-  const [pageTitle,subtitle] = packet ? ['Review the evidence going to the agent','Review the outgoing message, evidence and destination before choosing Send.'] : titles[effective];
-  const activeCase = caseOpen && !packet && !props.setup && route.view!=='compose';
-  const activeRun = !activeCase && !packet && reviewVisible && runFlow && route.view==='search' && !props.setup ? runLabels[runFlow] : undefined;
-  const activeReview = activeRun ?? (!activeCase && !packet && reviewVisible && review && route.view==='search' && !props.setup ? reviewLabels(review.flow,review.step) : undefined);
-  const destination = activeCase ? 'Change reports' : activeRun?.rail ?? (activeReview && review ? (review.flow==='wording' && review.step==='decision' ? 'Change reports' : 'Conflicts') : effective);
-  const ownerName = reviewOwner.split(' · ')[0].trim();
-  const visibleSelection = !activeCase && !activeReview && !packet && effective === 'Search' && !props.setup ? selection : undefined;
-  const title = activeCase ? 'Reopen the receipt and sign off the tested case' : visibleSelection ? 'Find the definition behind the code' : activeReview ? activeReview.page + (review?.flow==='architecture' && review.step==='decision' && ownerName ? ' for '+ownerName : '') : !packet && effective==='Search' && role ? 'Search the index and add results to the context' : pageTitle;
   const valid = project.revision !== null && project.state !== 'unindexed';
-  const content = <>
+  const inWorkbench = route.area === 'workbench' && !props.setup;
+  const shown = review && reviewShown && inWorkbench && !packet && reviewPage(review) === current ? review : undefined;
+  const reviewing = shown?.kind === 'run' ? runLabels[shown.flow] : shown?.kind === 'editorial' ? reviewLabels(shown.flow,shown.step) : undefined;
+  const owner = shown?.kind === 'editorial' && reviewOwner ? reviewOwner : undefined;
+  const ownerName = shown?.kind === 'editorial' && shown.flow === 'architecture' && shown.step === 'decision' ? owner?.split(' · ')[0].trim() : undefined;
+  const title = props.setup ? 'Add a folder' : props.other?.title ?? (packet ? 'Review outgoing message'
+    : shown?.kind === 'case' ? 'Reopen the receipt and sign off the tested case'
+    : reviewing ? reviewing.page + (ownerName ? ' for ' + ownerName : '') : pageTitle(current));
+  const plain = inWorkbench && !packet && !shown;
+  // The keys keep the search and its results when the page beside them in the document changes.
+  const work = <>
     {props.setup}
-    {valid ? <>
-      {packet?.outcome.status==='ready' && <>{workbench.Packet(packetView!.prompt,packet.outcome.attachment_utf8,packet.outcome.receipt.packet_sha256,
+    {!props.setup && props.other && <Fragment key="other">{props.other.content}</Fragment>}
+    {valid ? <Fragment key="project">
+      {inWorkbench && packet?.outcome.status==='ready' && <>{workbench.Packet(packetView!.prompt,packet.outcome.attachment_utf8,packet.outcome.receipt.packet_sha256,
         packet.outcome.receipt.attachment_bytes,packet.outcome.receipt.attachment_budget_bytes,packet.outcome.receipt.included_item_ids.length,
         (index,root)=>project.members.find(member=>member.id===index && member.roots.some(row=>row.id===root))?.name ?? 'Unavailable folder',
         ()=>{setPacket(undefined);setEditSelection(n=>n+1);}, position => {
@@ -339,71 +293,70 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
         <section class="wk-card wk-source" aria-label="Excluded from this message"><div class="wk-eyebrow">Excluded from this message</div>
           {packet.outcome.receipt.omissions.length===0 ? <p>No evidence was omitted.</p> : packet.outcome.receipt.omissions.map((omission,i)=>{
             const item=props.items.find(row=>row.evidence.id===omission.item_id);
-            return <div key={i}><strong>{item ? rootLabel(item)+' · '+indexedSourceLabel(item) : 'Context item'}</strong>
+            return <div key={i}><strong>{item ? sourceName(item)+' · '+indexedSourceLabel(item) : 'Context item'}</strong>
               <p>{omission.reason==='user_removed' ? 'Removed from this turn' : omission.reason==='budget' ? 'Outside the attachment budget' : 'Sensitive content redacted · '+(omission.secret_rule ?? 'redacted').replaceAll('_',' ')}</p>
               {item && omission.reason==='user_removed' && <button type="button" onClick={()=>props.updateItem({...item,evidence:{...item.evidence,removed:false}})}>Restore removed item</button>}</div>;
           })}</section></>}
-      {runFlow && <div class="wk-review-work" hidden={!activeRun}><RunEvidenceReview key={props.scopeKey+runFlow} flow={runFlow} project={project} items={props.items}
-        report={turnReport?.scope===props.scopeKey?turnReport:undefined} add={props.onContext} update={props.updateItem} search={()=>go('Search')}/></div>}
-      {activeCase && <CaseReview key={props.scopeKey} project={project} items={props.items} search={()=>go('Search')}
-        report={setCaseActivity} add={props.onContext} update={props.updateItem}/>}
-      {review && <div class="wk-review-work" hidden={!activeReview}><EditorialReview key={props.scopeKey+review.flow} project={project} flow={review.flow}
-        step={review.step} ownerChanged={setReviewOwner} items={props.items} update={props.updateItem} add={props.onContext} search={()=>go('Search')}
-        next={()=>openReview(review.flow,'decision')}/></div>}
-      <div hidden={activeCase || !!activeReview || !!packet || route.view === 'records' || selected === 'Conflicts' || !!props.setup}><PageVisible.Provider value={!activeCase && !activeReview && !packet && route.view !== 'records' && selected !== 'Conflicts' && !props.setup}>
-        <WorkbenchSearchScreen project={project} graphical role={role} command={command} chatItems={props.items} onRole={setRole}
-          updateChatItem={props.updateItem} onIndexFolder={props.showIndexes}
-          onIndexLibrary={props.showIndexes} onExistingIndex={props.showExistingIndex} reportSelection={setSelection} reportCoverage={setCoverage}
-          reportActivity={activity => select(({ Search: 'Search', Evidence: 'Evidence desk', Context: 'Conversation',
-            Brief: 'Briefs', 'Run activity': 'Run activity', Records: 'Local records' } as const)[activity])}
-          onChatContext={props.onContext}/>
-        {role==='Developer' && <button type="button" class="wk-review-launch" data-run-open="patch" onClick={()=>openRun('patch')}>Review exporter patch →</button>}
-        {role==='QA' && <div class="wk-run-links"><button type="button" data-run-open="worksheet" onClick={()=>openRun('worksheet')}>Reopen earlier worksheet</button>
-          <button type="button" data-run-open="hold" onClick={()=>openRun('hold')}>Review retest activity</button></div>}
-        {role==='QA' && <button type="button" class="wk-review-launch" data-case-action="launch" onClick={()=>setCaseOpen(true)}>Review a witnessed case →</button>}
-        {role==='Writer' && <button type="button" class="wk-review-launch" onClick={()=>openReview('wording',review?.flow==='wording'?review.step:'draft')}>Review guide wording →</button>}
-      </PageVisible.Provider></div>
-      {!activeReview && !packet && selected === 'Conflicts' && !props.setup && <>{workbench.Card('Cited sources',
-        workbench.Claims({items:props.items,roles:claims,statements,inspect:showClaim,search:()=>go('Search'),
-          origin:item=>rootLabel(item)+' · '+indexedSourceLabel(item)}))}
-        {workbench.Source(claim?.title ?? 'Select a supporting source',
-          <p>{claim ? 'Inspect the selected indexed passage, add it to context or pin it to the brief.' : 'Choose a cited passage to support the selected claim.'}</p>,
-          <><div class="wk-source-actions"><button type="button" onClick={()=>setInspect(!inspect)}>{claim ? 'Inspect source →' : 'Choose cited source'}</button>
-            {claim && <><button type="button" onClick={()=>props.onContext(claim)}>+ Add to context</button>
-              <button type="button" onClick={()=>props.updateItem({...claim,evidence:{...claim.evidence,pinned:!claim.evidence.pinned}})}>
-                {claim.evidence.pinned?'Unpin from brief':'Pin to brief'}</button></>}</div>
-            {inspect && <section class="wk-inspector"><label>Claim role<select value={claimRole} onChange={e=>setClaimRole(e.currentTarget.value as ClaimRole)}>
-              {CLAIM_ROLES.map(role=><option key={role.id} value={role.id}>{role.label}</option>)}</select></label>
-              <label>Cited source<select aria-label="Claim cited source" value={claims[claimRole] ?? ''} onChange={e=>{
-                const key=e.currentTarget.value;assignClaims(old=>({...old,[claimRole]:key}));setStatements(old=>({...old,[claimRole]:undefined}));
-              }}><option value="">Choose from context</option>{props.items.filter(item=>!item.evidence.removed).map(item=><option key={item.key} value={item.key} title={indexedSourceLabel(item)}>{item.title}</option>)}</select></label>
-              {claim && <><label>Claim statement<input value={statements[claimRole] ?? ''} maxLength={256} onInput={e=>{
-                const text=e.currentTarget.value;setStatements(old=>({...old,[claimRole]:text}));}}/></label>
-                <code>{indexedSourceLabel(claim)}</code><pre>{evidenceText(claim.evidence)}</pre></>}
-              <button type="button" onClick={()=>setInspect(false)}>Close inspection</button></section>}</>,
-          claim ? rootLabel(claim)+' · indexed' : undefined)}
-        <button type="button" class="wk-review-launch" onClick={()=>openReview('architecture',review?.flow==='architecture'?review.step:'draft')}>Compare remedies →</button>
-      </>}
-      {route.view === 'records' && !activeCase && !props.setup && <><ProjectRecords project={project} items={props.items} bookmark={route.record}/>
-        <button type="button" class="wk-review-launch" onClick={()=>setCaseOpen(true)}>Reopen a QA Decision →</button></>}
-    </> : <section class="wk-card"><h2>Index setup</h2><p>This project has no readable index.</p>
-      <button type="button" onClick={()=>props.showIndexes()}>Open Index Library</button></section>}
-    {source && workbench.Source(source.title,<section aria-label="Indexed file details">
-      {source.location && <p>{source.location}</p>}
-      <p>{source.text}</p>
-      {source.excerpt !== undefined ? <><h3>First indexed line</h3><pre>{source.excerpt}</pre></> : null}
-      {source.technical !== undefined && workbenchPresentation.TechnicalDetails({ value: source.technical, filename: 'airk-indexed-file.json' })}
-    </section>,
-      <button onClick={()=>setSource(undefined)}>Close source</button>)}
+      {review?.kind === 'run' && <div class="wk-review-work" hidden={shown !== review}><RunEvidenceReview key={props.scopeKey+review.flow} flow={review.flow} project={project} items={props.items}
+        report={turnReport?.scope===props.scopeKey?turnReport:undefined} add={props.onContext} update={props.updateItem} search={()=>toSearch()}/></div>}
+      {review?.kind === 'case' && <div class="wk-review-work" hidden={shown !== review}><CaseReview key={props.scopeKey} project={project} items={props.items} search={()=>toSearch()}
+        report={setCaseActivity} add={props.onContext} update={props.updateItem}/></div>}
+      {review?.kind === 'editorial' && <div class="wk-review-work" hidden={shown !== review}><EditorialReview key={props.scopeKey+review.flow} project={project} flow={review.flow}
+        step={review.step} ownerChanged={setReviewOwner} items={props.items} update={props.updateItem} add={props.onContext} search={()=>toSearch()}
+        next={()=>openReview({ ...review, step: 'decision' })}/></div>}
+      <div class="wk-work" hidden={!plain || !onSearch}>
+        <WorkbenchSearchScreen project={project} command={command} chatItems={props.items} inputRef={searchBox}
+          updateChatItem={props.updateItem} onIndexFolder={props.showIndexes} onExistingIndex={props.showExistingIndex}
+          reportResult={setResult} onChatContext={props.onContext}/>
+        {source && workbench.Source(source.title,<section aria-label="Indexed file details">
+          {source.location && <p>{source.location}</p>}
+          <p>{source.text}</p>
+          {source.excerpt !== undefined ? <><h3>First indexed line</h3><pre>{source.excerpt}</pre></> : null}
+          {source.technical !== undefined && workbenchPresentation.TechnicalDetails({ value: source.technical, filename: 'airk-indexed-file.json' })}
+        </section>, <button type="button" onClick={()=>setSource(undefined)}>Close source</button>)}
+      </div>
+      {plain && current === 'evidence' && workbench.Card('Evidence desk',
+        <WorkbenchEvidenceScreen port={port} project={project.id} passages={result?.citations ?? []} showHeading={false}/>)}
+      <div class="wk-work" hidden={!plain || current !== 'context'}><BrowserContextPage key={props.scopeKey} items={props.items}
+        sourceName={sourceName} update={props.updateItem} search={()=>toSearch()}
+        compare={()=>openReview({ kind: 'editorial', flow: 'architecture', step: review?.kind === 'editorial' && review.flow === 'architecture' ? review.step : 'draft' })}/></div>
+      {plain && current === 'activity' && <section class="wk-card wk-task">
+        <div class="row-actions">{([['Run activity', false], ['Impact and agent facts', true]] as const).map(([label, value]) =>
+          <button key={label} type="button" aria-pressed={facts === value} onClick={() => {
+            window.history.replaceState(null, '', workbenchPath(project.id, 'activity') + (value ? WORKBENCH_REVIEW_ANCHOR : ''));
+            setFacts(value);
+          }}>{label}</button>)}
+          <button type="button" onClick={()=>props.open({space:project.id,area:'manage',view:'agents'})}>Agent sessions</button></div>
+        <BrowserImpact key={props.scopeKey + facts} project={project} onContext={props.onContext} showHeading={false} initialScreen={facts ? 'changes' : 'trail'}/>
+      </section>}
+      {plain && route.view === 'records' && <><ProjectRecords project={project} items={props.items} bookmark={route.record}/>
+        <details class="wk-card"><summary>New review</summary><div class="row-actions">
+          <button type="button" class="wk-review-launch" data-run-open="patch" onClick={()=>openReview({kind:'run',flow:'patch'})}>Review exporter patch →</button>
+          <button type="button" data-run-open="worksheet" onClick={()=>openReview({kind:'run',flow:'worksheet'})}>Reopen earlier worksheet</button>
+          <button type="button" data-run-open="hold" onClick={()=>openReview({kind:'run',flow:'hold'})}>Review retest activity</button>
+          <button type="button" class="wk-review-launch" data-case-action="launch" onClick={()=>openReview({kind:'case'})}>Reopen a QA decision →</button>
+          <button type="button" class="wk-review-launch" onClick={()=>openReview({kind:'editorial',flow:'wording',step:review?.kind==='editorial' && review.flow==='wording'?review.step:'draft'})}>Review guide wording →</button>
+        </div></details></>}
+    </Fragment> : inWorkbench && <section class="wk-card empty"><h2>Add a folder to search</h2>
+      <p>{project.name} has no indexed folder yet. AIRK indexes a folder so you can search it, and your files stay in place.</p>
+      <div class="row-actions"><button type="button" class="wk-primary" onClick={()=>props.showIndexes()}>Add a folder</button>
+        <button type="button" onClick={()=>props.navigate('management')}>Open this project in Management</button></div></section>}
   </>;
-  return <>{workbench.Shell({
-    notice:props.notice,project:project.name,destination,tree,title,subtitle:activeCase ? 'Open the witnessed output and record a decision for this build and fixture.' : visibleSelection ? 'The header search runs locally. See which project indexes were searched.' : activeReview?.subtitle ?? subtitle,projectTools:<>{props.projectTools}{watchError && <p role="status" data-tree-watch-problem>{watchError}</p>}</>,link:item=>projectDestinationPath(project.id,item),onNavigate:go,
-    switchProject:<a href={PROJECTS}>{TERMS.switchProject}</a>,
-    search:<input type="search" aria-label="Global project search" placeholder="Search code and documents in every root…"
-      ref={globalInput} value={globalQuery} onInput={event=>setGlobalQuery(event.currentTarget.value)}
-      onKeyDown={event=>{if(event.key==='Enter' && globalQuery.trim())go('Search',globalQuery.trim());}}/>,
-    content,conversation:<div hidden={!valid || !!props.setup}><BrowserComposer key={route.view==='compose' ? route.record ?? 'current' : 'current'}
-      reportTurn={setTurnReport} caseActivity={activeCase ? caseActivity : undefined} localSelection={visibleSelection} reviewSummary={review && activeReview && reviewOwner ? (review?.flow==='architecture'?'Decision owner · ':'Evidence note · ')+reviewOwner : undefined}
-      editSelection={editSelection} scopeKey={props.scopeKey} project={project} reportAccess={setAccess} inspectPacket={(value,prompt)=>setPacket(value?{value,prompt:prompt??''}:undefined)} packetOpen={!!packet} attachSource={()=>go('Search')} conversationId={route.view==='compose'?route.record:undefined} visible={valid && !props.setup} items={props.items} onContext={props.updateItem}/></div>,
+  const beside = valid && inWorkbench;
+  return <>{workbench.Page({
+    project: props.projectMenu, folders: props.folders, title, mainRef: props.mainRef, notice: props.notice,
+    current: packet && inWorkbench ? 'context' : current,
+    counts: { context: props.items.filter(item=>!item.evidence.removed).length },
+    link: id => workbenchPath(project.id, id),
+    navigate: id => { setPacket(undefined); props.navigate(id); },
+    files: <><button type="button" aria-expanded={filesOpen} onClick={()=>openFiles(!filesOpen)}>{filesOpen ? 'Hide files' : 'Browse files'}</button>
+      {filesOpen && workbench.Tree(tree)}{filesOpen && watchError && <p role="status" data-tree-watch-problem>{watchError}</p>}</>,
+    work, beside,
+    conversation: <div hidden={!beside}><BrowserComposer key={conversation.current ?? 'current'}
+      reportTurn={setTurnReport} caseActivity={shown?.kind==='case' ? caseActivity : undefined}
+      reviewSummary={owner && shown?.kind === 'editorial' ? (shown.flow==='architecture'?'Decision owner · ':'Evidence note · ')+owner : undefined}
+      editSelection={editSelection} scopeKey={props.scopeKey} project={project} reportAccess={setAccess}
+      inspectPacket={(value,prompt)=>setPacket(value?{value,prompt:prompt??''}:undefined)} packetOpen={!!packet} attachSource={()=>toSearch()}
+      conversationId={conversation.current} visible={valid} items={props.items} onContext={props.updateItem}/></div>,
   })}</>;
 }
