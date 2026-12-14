@@ -503,7 +503,7 @@ window.adminReply = function(message) {
   await contains('AIRK Service is ready.');
   await capture('editor-overview-ready');
   await show('overview', { ready: { ...baseline.ready, service: 'stopped' } });
-  await contains('Start service');
+  await contains('Start AIRK Service');
   await capture('editor-overview-stopped');
   await show('indexes');
   await press('document.querySelector(\'#navigation button[aria-label="Settings"]\')');
@@ -1206,9 +1206,9 @@ window.adminReply = function(message) {
     ready: { ...baseline.ready, service: 'stopped' } });
   await contains('AIRK Service must be ready before it can be offered to Copilot.');
   await capture('editor-agents-copilot-service-stopped');
-  const start = '[...document.querySelectorAll("#shared-management button")].filter(button => button.textContent === "Start service")';
+  const start = '[...document.querySelectorAll("#shared-management button")].filter(button => button.textContent === "Start AIRK Service")';
   assert.equal(await browser.evaluate(start + '.length'), 1);
-  await click('Start service');
+  await click('Start AIRK Service');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action: 'start-service' });
   await show('agents', { ...multiAgentState, copilotRegistration: { state: 'installation_changed' } });
   await contains('The AIRK installation changed. Enable Copilot again for this window.');
