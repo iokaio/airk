@@ -285,6 +285,8 @@ test('Focused index keeps navigation while checking and shows live vector progre
     assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /Semantic units/);
     await user.open(panel + '.querySelector("details")');
     await seeText('Semantic units: 224');
+    await user.press(panel + '.querySelector("details[open] summary")');
+    await user.see('!' + panel + '.querySelector("details").open');
     assert.equal(await browser.evaluate(hasResume), false);
     const paused = progress({ ...working, observation: null, project_paused: true });
     await show(false, [status, paused]);

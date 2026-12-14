@@ -6,7 +6,7 @@
 // tab is hidden. The readable summary never replaces the complete native result,
 // which stays available below it.
 import { h, type JSX } from 'preact';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { PageVisible } from './pageVisibility';
 import { Badge, JOB_STATE, jobKind } from './activity';
 import { presentError } from '../../ui/src/errorCatalog';
@@ -226,7 +226,11 @@ export function ProgressPanel(props: { binding: string }): JSX.Element {
   };
   const refresh = async (binding: string): Promise<void> => {
     stopTimer();
-    if (!visibleNow.current) { setLive('hidden'); return; }
+    if (!visibleNow.current || document.visibilityState === 'hidden') {
+      stoppedHidden.current = true;
+      setLive('hidden');
+      return;
+    }
     stoppedHidden.current = false;
     const mine = ++ticket.current;
     setLive('loading');
@@ -252,7 +256,7 @@ export function ProgressPanel(props: { binding: string }): JSX.Element {
     timer.current = window.setTimeout(() => void refresh(binding), POLL_MS);
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isDigest(props.binding)) return undefined;
     if (!visible) { stopTimer(); setLive('hidden'); return undefined; }
     const binding = props.binding;
