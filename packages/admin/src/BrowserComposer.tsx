@@ -17,10 +17,10 @@ import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
 import { agentDisplayName } from '../../ui/src/workbench/roleSurface';
 import type { WriteAccess } from '../../ui/src/workbench/search';
 import { presentError } from '../../ui/src/errorCatalog';
-import { composerApi, type ComposerClient } from './composerApi';
+import { composerApi, type ComposerClient, type TurnObservation } from './composerApi';
 import { readableFolderPath } from './folderPicker';
 import { copyCommand as copyText, workbenchPresentation } from './WorkbenchPresentation';
-import { appendEvent, emptyTranscript, streamTurn, turnSettled, WorkbenchStreamGap } from './composeEvents';
+import { appendEvent, emptyTranscript, streamTurn, turnSettled, WorkbenchStreamGap, type Transcript } from './composeEvents';
 import { composerIndexes, projectSelection } from './projectSpace';
 import { snapshotWarningText } from '../../ui/src/workbench/disposition';
 
@@ -67,6 +67,18 @@ function problemText(error: unknown, fallback: string): string {
   const detail = message(error, fallback);
   const code = /^(workbench_[a-z0-9_]+)$|\((workbench_[a-z0-9_]+)\)$/.exec(detail);
   return code ? workbenchRefusal(code[1] || code[2]) : detail;
+}
+
+/** The service names a refusal by its code. Anything else is a reply that never came. */
+const refusalOf = (error: unknown): string | undefined => /^([a-z][a-z0-9_]+)$|\(([a-z][a-z0-9_]+)\)$/.exec(message(error, ''))?.slice(1).find(Boolean);
+
+const ANSWER_ARRIVED = 'The helper received your permission answer.';
+const ANSWER_LOST = 'Your answer did not reach the agent. Choose again.';
+
+/** What the turn says now, added to what was shown of it. */
+function withObservation(shown: Transcript, observed: TurnObservation): Transcript {
+  const next = observed.events.reduce(appendEvent, shown);
+  return { ...next, turn: observed.turn, gap: next.gap || observed.gap, permissions: observed.turn.phase === 'terminal' ? [] : next.permissions };
 }
 
 function blockedPreviewMessage(outcome: Extract<BrowserPreview['outcome'], { status: 'blocked' }>): string {
@@ -164,6 +176,10 @@ export function BrowserComposer(props: {
   const currentTurn = useRef<BrowserTurnAddress>();
   const stopping = useRef<BrowserTurnAddress>();
   const submittedPermissions = useRef(new Set<string>());
+  /** Answers that may or may not have arrived, because the turn could not be read afterwards. */
+  const unconfirmedAnswers = useRef(new Set<string>());
+  const liveTranscript = useRef(transcript);
+  liveTranscript.current = transcript;
   const api = useMemo(() => composerApi(project.id, callProject), [project.id]);
   // The helper also lists the agents that are not installed. Those have no program to start.
   const agents = helper?.clients.filter(candidate => candidate.executable) ?? [];
@@ -256,15 +272,31 @@ export function BrowserComposer(props: {
 
   function changePermission(draft?: PermissionLevel, change?: PermissionChange) {
     if (!permission || locked.current || inFlight) return;
-    const ticket = ++permissionTicket.current;
-    permissionChanges.current.push(permission.policy.agent);
+    const ticket = ++permissionTicket.current, { agent, settings_revision } = permission.policy;
+    const forMessage = permission.requested.source === 'draft' ? permission.requested.level : undefined;
+    permissionChanges.current.push(agent);
     invalidate();
     void action(async () => {
-      const saved = change ? await api.updatePermission(permission, change) : undefined;
-      let next = saved ?? await api.reviewPermission(permission.policy.agent, draft);
-      if (change && (change.action === 'acknowledge_full_access' || change.action === 'revoke_full_access')
-          && permission.requested.source === 'draft') next = await api.reviewPermission(permission.policy.agent, permission.requested.level);
-      if (!mounted.current || ticket !== permissionTicket.current) return;
+      const current = () => mounted.current && ticket === permissionTicket.current;
+      let saved: PermissionReview | undefined, next: PermissionReview;
+      try {
+        saved = change ? await api.updatePermission(permission, change) : undefined;
+        next = saved ?? await api.reviewPermission(agent, draft);
+      } catch {
+        // The next try needs the setting as it is now, and the page shows that one.
+        const present = change && await api.reviewPermission(agent, forMessage).catch(() => undefined);
+        if (!current()) return;
+        if (present) { setPermission(present); setEdit(present.effective ?? 'read_only'); }
+        setProblem(present && present.policy.settings_revision !== settings_revision
+          ? 'The change could not be confirmed. The setting that is in effect now is shown.' : 'The permission was not changed. Try again.');
+        return;
+      }
+      let unread = false;
+      if (forMessage && (change?.action === 'acknowledge_full_access' || change?.action === 'revoke_full_access')) {
+        next = await api.reviewPermission(agent, forMessage).catch(() => { unread = true; return next; });
+      }
+      if (!current()) return;
+      if (unread) setProblem('The change is saved. The permission for this message could not be read, so choose it again.');
       if (saved) setHelper(current => current ? {...current, clients: current.clients.map(row =>
         row.id === saved.policy.agent ? {...row, permission: saved} : row)} : current);
       setPermission(next);
@@ -326,28 +358,32 @@ export function BrowserComposer(props: {
   const copyCommand = (text: string): ConversationCommand => ({ text, copied, copy: event => { void copyText(text, event).then(setCopied); } });
 
   useEffect(() => {
-    if (!address || !props.visible || historyScope.current !== selectedScope) return;
+    if (!address || !props.visible) return;
+    // A turn of an earlier scope is followed to its end. Nothing that it says or asks is kept.
+    const keep = historyScope.current === selectedScope ? (next: Transcript) => next
+      : ({ turn }: Transcript): Transcript => ({ ...emptyTranscript, turn });
     const stop = new AbortController();
     const hide = () => stop.abort();
     window.addEventListener('pagehide', hide);
     void (async () => {
       setCheckingTurn(true);
+      const unconfirmed = [...unconfirmedAnswers.current];
       const result = await api.read(address).finally(() => { if (!stop.signal.aborted) setCheckingTurn(false); });
       if (stop.signal.aborted) return;
-      setTranscript(previous => {
-        const next = result.events.reduce(appendEvent, previous);
-        return { ...next, turn: result.turn, gap: next.gap || result.gap,
-          permissions: result.turn.phase === 'terminal' ? [] : next.permissions };
-      });
+      setTranscript(previous => keep(withObservation(previous, result)));
+      for (const id of unconfirmed) {
+        unconfirmedAnswers.current.delete(id);
+        setProblem(asksAgain(id, withObservation(liveTranscript.current, result)) ? ANSWER_LOST : '');
+      }
       const shouldContinue = (turn: WorkbenchTurnSnapshot) => turn.agent_failure
         ? !turnSettled(turn) && turn.stop_status !== 'stop_unconfirmed'
         : turn.phase !== 'terminal' && turn.phase !== 'uncertain';
       if (!shouldContinue(result.turn)) return;
       await streamTurn(project.id, address, result.turn.receipt.owner_id, stop.signal, event => {
-        setTranscript(previous => appendEvent(previous, event));
+        setTranscript(previous => keep(appendEvent(previous, event)));
         return event.kind !== 'turn' || shouldContinue(event.turn);
       }, turn => {
-        setTranscript(previous => ({ ...previous, turn, permissions: turn.phase === 'terminal' ? [] : previous.permissions }));
+        setTranscript(previous => keep({ ...previous, turn, permissions: turn.phase === 'terminal' ? [] : previous.permissions }));
         return shouldContinue(turn);
       });
     })().catch(error => {
@@ -454,7 +490,8 @@ export function BrowserComposer(props: {
         if (sendingRevision === revision.current && sendingEpoch === scopeEpoch.current) setSnapshotWarnings(sent.sources);
         return;
       }
-      if (sendingRevision === revision.current) { invalidate(true); setStale(false); }
+      if (sendingRevision === revision.current) invalidate(true);
+      setStale(false);
       if (sent.status === 'refused') { setProblem(workbenchRefusal(sent.code)); return; }
       const sameScope = sendingEpoch === scopeEpoch.current && selectedScope === liveScope.current;
       historyScope.current = sameScope ? selectedScope : undefined;
@@ -464,6 +501,7 @@ export function BrowserComposer(props: {
       sentAgent.current = agentDisplayName(client.id);
       setTranscript(emptyTranscript);
       submittedPermissions.current.clear();
+      unconfirmedAnswers.current.clear();
       currentTurn.current = exact;
       setAddress(exact);
       if (sameScope) setTab('Conversation');
@@ -471,25 +509,57 @@ export function BrowserComposer(props: {
     });
   }
 
+  /** Offers a choice again if the turn still waits for it. */
+  function asksAgain(id: string, shown: Transcript): boolean {
+    const waits = shown.turn?.phase === 'waiting_for_approval' && shown.permissions.some(request => request.permission_id === id);
+    if (waits) submittedPermissions.current.delete(id);
+    return waits;
+  }
+
   function answer(permissionId: string, choiceId: string) {
     if (!props.visible || !inFlight || !address || historyScope.current !== selectedScope || locked.current || submittedPermissions.current.has(permissionId)) return;
     submittedPermissions.current.add(permissionId);
     void action(async () => {
-      await api.decide({ ...address, permission_id: permissionId, choice_id: choiceId });
-      if (mounted.current) setHint('The helper received your permission answer.');
+      setHint(shown => shown === ANSWER_ARRIVED ? '' : shown);
+      try {
+        await api.decide({ ...address, permission_id: permissionId, choice_id: choiceId });
+        if (mounted.current) setHint(ANSWER_ARRIVED);
+      } catch (error) {
+        // The turn knows whether the agent still waits. An answer is never sent again without a press.
+        const current = () => mounted.current && currentTurn.current === address && historyScope.current === liveScope.current;
+        if (!current()) return;
+        const observed = await api.read(address).catch(() => undefined), code = refusalOf(error);
+        if (!current()) return;
+        if (!observed) {
+          unconfirmedAnswers.current.add(permissionId);
+          setProblem('Your answer could not be confirmed. Press Check turn status, or stop the turn.');
+          return;
+        }
+        const next = withObservation(liveTranscript.current, observed), expired = code === 'workbench_permission_stale';
+        const again = !expired && asksAgain(permissionId, next);
+        setTranscript(previous => {
+          const shown = withObservation(previous, observed);
+          return again ? shown : { ...shown, permissions: shown.permissions.filter(request => request.permission_id !== permissionId) };
+        });
+        setProblem(again ? code === 'workbench_permission_choice_refused' ? 'That answer was refused. Choose another one.' : ANSWER_LOST
+          : expired ? 'The permission request changed or expired.' : 'The agent no longer waits for this answer.');
+      }
     });
   }
 
   async function stop() {
     if (!props.visible || !inFlight || !address || stopping.current === address) return;
     stopping.current = address;
+    setProblem('');
     try {
       const result = await api.stop(address);
       if (!mounted.current || currentTurn.current !== address) return;
       setTranscript(previous => ({ ...previous, turn: result.turn, permissions: result.turn.phase === 'terminal' ? [] : previous.permissions }));
       setObserve(value => value + 1);
     } catch (error) {
-      if (mounted.current && currentTurn.current === address) setProblem(message(error, 'Stop could not be confirmed.'));
+      const code = refusalOf(error);
+      if (mounted.current && currentTurn.current === address) setProblem(code && code !== 'workbench_helper_unavailable'
+        ? 'The turn was not stopped. Press Stop again.' : 'Stop could not be confirmed. Press Stop again.');
     } finally {
       if (stopping.current === address) stopping.current = undefined;
     }
@@ -570,7 +640,7 @@ export function BrowserComposer(props: {
       {workbench.Turn('user', '', sentPrompt.current)}
       {workbench.Turn('assistant', sentAgent.current, transcript.text,
         !transcript.turn ? 'Checking turn status…' : ask ? 'Waiting for permission' : turnState(transcript.turn))}
-    </> : <p role="status">Turn started in a previous scope. Stop is available.</p>}
+    </> : <p role="status">{inFlight ? 'Turn started in a previous scope. Stop is available.' : 'The turn from before the project changed has ended.'}</p>}
     {transcript.gap ? <p role="status">Some earlier reply output is unavailable.</p> : null}
     {hint ? <p role="status">{hint}</p> : null}
     {failure && sameScope ? <section aria-label="Agent feedback">

@@ -6,8 +6,9 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { projectBase } from './projectShellFixture.mjs';
-import { MAIN_BUTTON, MESSAGE_BOX, PANE_BUTTON, PANE_MENU, PANE_SAYS, PANE_TEXT } from './workbenchFixture.mjs';
-import { addPassages, codex, owner, permissionId, project, scopeIdentity, turnService, withTurns } from './workbenchTurnFixture.mjs';
+import { MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, PANE_BUTTON, PANE_MENU, PANE_SAYS, PANE_TEXT } from './workbenchFixture.mjs';
+import { describe } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { addPassages, codex, indexes, owner, permissionId, project, scopeIdentity, turnService, withTurns } from './workbenchTurnFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 120_000 };
 const question = 'Which date does the payout writer use?';
@@ -83,6 +84,134 @@ test('Send starts one turn, its request is answered once, and Stop works while t
       assert.deepEqual(service.calls.map(call => call.path).filter(path => !path.includes('/' + project + '/')), [], 'every request of the turn names this project');
     });
   } finally { answered.resolve(); }
+});
+
+const request = { kind: 'permission_request', permission_id: permissionId, action: 'Edit target', target_path: 'src/csv.rs',
+  target_root: 'C:\\workbench-fixture\\exporter', outside_write_root: false, child_id: null,
+  options: [{ choice_id: 'deny', label: 'Deny' }, { choice_id: 'allow', label: 'Allow once' }] };
+const CHOICES = `[...(${ASK}?.querySelectorAll('button') ?? [])]`;
+const CHOOSABLE = `${CHOICES}.length === 2 && ${CHOICES}.every(node => !node.disabled)`;
+
+test('an answer that did not arrive can be given again, one at a time, and Stop works throughout', options, async () => {
+  // What happens to each answer, and to the read that then looks at the turn.
+  let decide, read;
+  const service = turnService({ refuse: { 'workbench.permission.decide': () => decide?.promise, 'workbench.turn.read': () => read?.promise },
+    async stream({ event }) { event(request); } });
+  const answers = () => service.of('workbench.permission.decide').map(row => row.choice_id);
+  try {
+    await withTurns(service, async ({ browser, user }) => {
+      await user.see(PANE_SAYS('Type a message.'));
+      await send(user);
+      await user.see(CHOOSABLE);
+
+      // The relay could not deliver it. The page asks the turn before it offers the choice again.
+      decide = Promise.withResolvers();
+      await user.press(PANE_BUTTON('Allow once'));
+      await user.see(`${CHOICES}.every(node => node.disabled) && !${PANE_BUTTON('Stop')}.disabled`);
+      read = Promise.withResolvers();
+      const reads = service.of('workbench.turn.read').length;
+      decide.resolve('workbench_permission_relay_unavailable');
+      for (const until = Date.now() + 15_000; service.of('workbench.turn.read').length === reads;) {
+        assert.ok(Date.now() < until, 'the turn is read');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.equal(await browser.evaluate(`${CHOICES}.every(node => node.disabled) && !${PANE_BUTTON('Stop')}.disabled`), true);
+      read.resolve();
+      await user.see(`${ALERT} === 'Your answer did not reach the agent. Choose again.' && ${CHOOSABLE}`);
+      assert.deepEqual(answers(), ['allow'], 'nothing is sent again without a press');
+
+      // Neither the answer nor the turn can be reached. Stop stays on, and Check turn status brings the choice back.
+      decide = Promise.withResolvers();
+      read = Promise.withResolvers();
+      await user.press(PANE_BUTTON('Deny'));
+      decide.resolve('workbench_helper_unavailable');
+      read.resolve('workbench_helper_unavailable');
+      await user.see(`${ALERT} === 'Your answer could not be confirmed. Press Check turn status, or stop the turn.'`);
+      assert.equal(await browser.evaluate(`${CHOICES}.every(node => node.disabled) && !${PANE_BUTTON('Stop')}.disabled`), true);
+      read = undefined;
+      await user.press(PANE_BUTTON('Check turn status'));
+      await user.see(`${ALERT} === 'Your answer did not reach the agent. Choose again.' && ${CHOOSABLE}`);
+
+      // The next one arrives, and the old message goes away with it.
+      decide = undefined;
+      await user.press(PANE_BUTTON('Allow once'));
+      await user.see(`${PANE_SAYS('The helper received your permission answer.')} && ${ALERT} === ''`);
+      assert.deepEqual(answers(), ['allow', 'deny', 'allow']);
+    });
+  } finally { decide?.resolve(); read?.resolve(); }
+});
+
+test('a request that the agent no longer asks goes away, and a refused Stop can be pressed again', options, async () => {
+  let refuseStop = 'workbench_route_unavailable';
+  const service = turnService({ async stream({ event }) { event(request); }, refuse: {
+    // Another window answered first.
+    'workbench.permission.decide': () => { service.state.phase = 'streaming'; return 'workbench_permission_relay_unavailable'; },
+    'workbench.turn.stop': () => refuseStop } });
+  await withTurns(service, async ({ browser, user }) => {
+    await user.see(PANE_SAYS('Type a message.'));
+    await send(user);
+    await user.see(CHOOSABLE);
+    await user.press(PANE_BUTTON('Allow once'));
+    await user.see(`${ALERT} === 'The agent no longer waits for this answer.' && !${ASK}`);
+
+    for (const [code, said] of [['workbench_route_unavailable', 'The turn was not stopped. Press Stop again.'],
+      ['workbench_helper_unavailable', 'Stop could not be confirmed. Press Stop again.']]) {
+      refuseStop = code;
+      await user.press(PANE_BUTTON('Stop'));
+      await user.see(`${ALERT} === ${JSON.stringify(said)} && !${PANE_BUTTON('Stop')}.disabled`);
+    }
+    refuseStop = undefined;
+    await user.press(PANE_BUTTON('Stop'));
+    await user.see(`${PANE_SAYS('Codex · Stopped')} && ${ALERT} === ''`);
+    assert.equal(service.of('workbench.turn.stop').length, 3);
+    assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), question);
+  });
+});
+
+test('a turn that was sent while the project changed ends and frees the conversation, and shows none of its content', options, async () => {
+  for (const ended of [false, true]) {
+    const sending = Promise.withResolvers(), accepted = Promise.withResolvers(), ending = Promise.withResolvers();
+    const receipt = () => ({ owner_id: owner, adapter_id: 'codex', read_scope_id: scopeIdentity, conversation_id: service.prepared().conversation_id, click_id: service.state.click });
+    const service = turnService({ async stream({ event }) {
+      event({ kind: 'output', text: 'Text of the old scope.' });
+      event(request);
+      await ending.promise;
+      Object.assign(service.state, { phase: 'terminal', terminal: 'completed', stop: 'stopped' });
+      event({ kind: 'turn', turn: { phase: 'terminal', terminal_kind: 'completed', stop_status: 'stopped', receipt: receipt() } });
+    } });
+    let changed = false;
+    const answer = async (operation, body) => {
+      if (operation === 'project.describe' && changed) return describe(indexes.slice(0, 1), { catalog_revision: 8 });
+      if (operation === 'workbench.admission.claim') { sending.resolve(); await accepted.promise; }
+      return service.answer(operation, body);
+    };
+    try {
+      await withTurns({ ...service, answer }, async ({ browser, user }) => {
+        await user.see(PANE_SAYS('Type a message.'));
+        await send(user);
+        await sending.promise;
+        changed = true;
+        await user.press(MENU_ENTRY('Management'));
+        await user.press(MAIN_BUTTON('Refresh project'));
+        await user.see(`document.body.innerText.includes('1 indexed folder')`);
+        await user.press(MENU_ENTRY('Search'));
+        await user.see(`${MAIN_HEADING} === 'Search'`);
+        if (ended) Object.assign(service.state, { phase: 'terminal', terminal: 'completed', stop: 'stopped' });
+        accepted.resolve();
+        if (!ended) {
+          // It still runs, and only Stop and its state are on view.
+          await user.see(`${PANE_SAYS('Turn started in a previous scope. Stop is available.')} && !${PANE_BUTTON('Stop')}.disabled`);
+          assert.equal(await browser.evaluate(`!${ASK} && !${PANE_TEXT}.includes('Text of the old scope.')`), true);
+          ending.resolve();
+        }
+        await user.see(PANE_SAYS('The turn from before the project changed has ended.'));
+        assert.equal(await browser.evaluate(`!${PANE_BUTTON('Stop')} && !${ASK} && !${REPLY} && !${PANE_TEXT}.includes('Text of the old scope.')`), true);
+        assert.equal(await browser.evaluate(`Boolean(${PANE_BUTTON('Curate messages')})`), false, 'its messages are not offered in the new scope');
+        await user.see(`${PANE_SAYS('Preview this turn before sending.')} && !${MESSAGE_BOX}.disabled`);
+        assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), question, 'the message is kept');
+      });
+    } finally { accepted.resolve(); ending.resolve(); }
+  }
 });
 
 test('a failed turn says what to do, with a command to copy, and Retry prepares the same message again', options, async () => {
@@ -204,12 +333,12 @@ test('a permission is chosen for one message, or saved, cleared and revoked for 
   let current = review('first');
   const after = { save: review('second', { saved: 'full_access' }), clear: review('third'), revoke_full_access: review('fourth', { acknowledged: false }),
     acknowledge_full_access: review('fifth') };
-  let refusal = 'workbench_permission_review_expired';
-  const service = turnService({ refuse: { 'workbench.permission.update': () => refusal } });
+  let refusal = 'workbench_permission_review_expired', refuseReview;
+  const service = turnService({ refuse: { 'workbench.permission.update': () => refusal, 'workbench.permission.review': () => refuseReview } });
   const client = () => ({ ...codex, edit_modes: ['full_access'], permission: current });
   const answer = (operation, body) => {
     if (operation === 'workbench.capabilities') return { status: 'capabilities', owner_generation: service.state.generation, clients: [client()] };
-    if (operation === 'workbench.permission.review') return { ...current, requested: { level: body.draft, source: 'draft' }, effective: body.draft };
+    if (operation === 'workbench.permission.review') return body.draft ? { ...current, requested: { level: body.draft, source: 'draft' }, effective: body.draft } : current;
     if (operation !== 'workbench.permission.update') return service.answer(operation, body);
     current = after[body.change.action];
     return current;
@@ -224,7 +353,7 @@ test('a permission is chosen for one message, or saved, cleared and revoked for 
     // The helper refuses the first try. The page says so, and the setting reads as before.
     await user.press(PANE_BUTTON('Save for this agent'));
     await user.see(`${ALERT} !== ''`);
-    assert.doesNotMatch(await browser.evaluate(ALERT), /workbench_permission/);
+    assert.equal(await browser.evaluate(ALERT), 'The permission was not changed. Try again.');
     assert.ok(await browser.evaluate(PANE_SAYS('Default setting: Full access. In effect: Full access.')));
 
     refusal = undefined;
@@ -242,8 +371,16 @@ test('a permission is chosen for one message, or saved, cleared and revoked for 
 
     // Permission changes the next message only. It asks what is then in effect, and saves nothing.
     // The menu is off during each request, and the arrow keys still work after it.
-    await user.choose(PANE_MENU('Permission'), 'ask_before_editing');
-    assert.equal(await browser.evaluate(`document.activeElement === ${PANE_MENU('Permission')}`), true);
+    refuseReview = 'workbench_permission_policy_unavailable';
+    const menu = PANE_MENU('Permission'), [from, to] = ['full_access', 'ask_before_editing'];
+    await browser.evaluate(`${menu}.focus()`);
+    await user.key('ArrowUp');
+    await user.see(`${ALERT} === 'The permission was not changed. Try again.' && !${menu}.disabled`);
+    assert.equal(await browser.evaluate(`${menu}.value`), from, 'the menu shows what is in effect');
+    refuseReview = undefined;
+    await user.choose(menu, to);
+    await user.see(`${ALERT} === ''`);
+    assert.equal(await browser.evaluate(`document.activeElement === ${menu}`), true);
     await user.see(PANE_SAYS('This review: Ask before editing. In effect: Ask before editing.'));
     assert.deepEqual(service.of('workbench.permission.review').at(-1), { agent: 'codex', draft: 'ask_before_editing' });
     assert.deepEqual(service.of('workbench.permission.update'), [

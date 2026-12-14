@@ -75,8 +75,12 @@ export function turnService({ clients = [codex], alter = reply => reply, refuse 
     let sequence = 0;
     const nth = ++streams;
     return { stream: write => stream({ nth, write,
-      event: value => write({ kind: 'event', cursor: 'stub', event: { kind: 'owner',
-        event: { cursor: { owner_id: owner, ...address(), sequence: ++sequence }, ...value } } }) }) };
+      event: value => {
+        // The turn waits for as long as its request is open.
+        if (value.kind === 'permission_request' && state.phase === 'streaming') state.phase = 'waiting_for_approval';
+        return write({ kind: 'event', cursor: 'stub', event: { kind: 'owner',
+        event: { cursor: { owner_id: owner, ...address(), sequence: ++sequence }, ...value } } });
+      } }) };
   }
   return { state, calls, of, answer, exchange, prepared: () => prepared };
 }
