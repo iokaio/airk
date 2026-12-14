@@ -514,15 +514,15 @@ export const adminCases = {
       await open(c, name);
       await show(c.page, {records:/records|no saved/i, usage:/usage|no usage/i, agents:/agents|clients/i}[name]);
       if (name === 'agents') {
-        const connections = panel(c.page, 'Agent connections');
+        const installed = panel(c.page, 'Installed agents');
         const [read] = await Promise.all([
           c.page.waitForResponse(reply => reply.url().endsWith('/workbench.client_inventory')),
-          button(connections, 'Check installed agents').click(),
+          button(installed, 'Find installed agents').click(),
         ]);
         const observed = successful({status: read.status(), body: await read.json()}).clients;
-        const details = await technicalDetails(connections);
+        const details = await technicalDetails(installed);
         assert.deepEqual(details.envelope.result.clients, observed);
-        const table = connections.getByRole('table', {name:'Detected agents', exact:true});
+        const table = installed.getByRole('table', {name:'Detected agents', exact:true});
         const names = {claude:'Claude Code', codex:'Codex', copilot:'GitHub Copilot', vscode:'GitHub Copilot',
           grok:'Grok', agy:'Google Antigravity', gemini:'Gemini CLI'};
         for (const client of clients.filter(row => row.executable || row.installed || row.available)) {
