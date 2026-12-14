@@ -265,6 +265,7 @@ async function build() {
         'src/editorWebview/managementPort.ts',
         'src/explorerStatus.ts',
         'src/indexingCatalog.ts',
+        'src/management/pageState.ts',
         'src/management/serviceRequestPage.ts',
         'src/publications.ts',
         'src/savedSourceObservation.ts',

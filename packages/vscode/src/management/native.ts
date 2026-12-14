@@ -205,23 +205,31 @@ export class ManagementNative implements vscode.Disposable {
         if (typeof binding==='string' && /^[0-9a-f]{64}$/.test(binding)) return {binding,name:String(index?.name ?? target.index),selection};
     }
 
-    async readFocused(screen: 'indexes'|'jobs', target: import('./contracts').IndexFocus): Promise<NativeObservation> {
+    async readFocused(screen: 'indexes'|'jobs', target: import('./contracts').IndexFocus): Promise<NativeObservation[]> {
         const registration=this.focusedRegistration(target);
         if (!registration) throw Error('The selected index is no longer in this window scope.');
-        if (screen==='jobs') return this.call(screen,'logs.project_recent',{scoped_logs:{request:{project:registration.binding,limit:32}}});
+        if (screen==='jobs') return [await this.call(screen,'logs.project_recent',{scoped_logs:{request:{project:registration.binding,limit:32}}})];
         const owner=this.deps.host.windowScope;
         const session=new AirkctlToolSession(this.deps.airkctl.session,{window:true,requireWindowScope:registration.selection},{
             windowReadScope:()=>owner.retryScope(),windowReadFailed:code=>owner.refused(code)});
         const request={name:'airk_status',arguments:{index_ids:[target.index],project_ids:[target.project],
             member_availability:'report',response_mode:'full',max_bytes:32768}};
         try {
-            const response=await session.request('tools/call',request,30000);
+            const status = session.request('tools/call',request,30000).then(
+                response => this.observation(screen,request.name,request,response,null,record(response)?.isError!==true),
+                error => this.observation(screen,request.name,request,error instanceof ToolCallError ? error.result : null,null,false,
+                    error instanceof Error?error.message:String(error)),
+            );
+            const [observed, progress] = await Promise.all([
+                status,
+                this.adminCall(screen, 'indexes.progress', { progress: { project: registration.binding } }),
+            ]);
             if (!this.focusedRegistration(target)) throw Error('The selected index changed during the status read.');
-            return this.observation(screen,request.name,request,response,null,record(response)?.isError!==true);
+            return [observed, progress];
         } catch(error) {
             if (!this.focusedRegistration(target)) throw Error('The selected index changed during the status read.');
-            return this.observation(screen,request.name,request,error instanceof ToolCallError ? error.result : null,null,false,
-                error instanceof Error?error.message:String(error));
+            return [this.observation(screen,request.name,request,error instanceof ToolCallError ? error.result : null,null,false,
+                error instanceof Error?error.message:String(error))];
         } finally { session.close(); }
     }
 

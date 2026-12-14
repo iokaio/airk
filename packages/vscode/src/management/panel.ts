@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
+import { focusedIndexIsPaused } from './pageState';
 import { bindAppearance, currentAppearance } from '../appearance';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -194,6 +195,7 @@ export class ManagementController implements vscode.Disposable {
             if (message.type==='screen' && (message.screen==='indexes'||message.screen==='jobs')) await this.select(message.screen);
             if (message.type==='refresh') await this.read();
             if ((message.type==='focus.resume'||message.type==='focus.reindex') && this.state.screen==='indexes' && !this.state.busy) {
+                if (message.type === 'focus.resume' && !focusedIndexIsPaused(this.state.observations)) return;
                 const operation=message.type==='focus.resume'?'indexes.pause':'jobs.enqueue';
                 const input=message.type==='focus.resume'?{pause:{project:registration.binding,paused:false}}:{enqueue:{project:registration.binding,kind:'index'}};
                 const generation=++this.generation;
@@ -512,9 +514,9 @@ export class ManagementController implements vscode.Disposable {
             if (this.focused) {
                 const target=this.focused,screen=this.state.screen;
                 if(screen!=='indexes' && screen!=='jobs') throw Error('Choose Indexes or Jobs for this index.');
-                const observation=await this.native.readFocused(screen,target);
+                const observations=await this.native.readFocused(screen,target);
                 if(generation!==this.generation || this.disposed || this.focused!==target || !this.native.focusedRegistration(target)) return;
-                this.state={...this.state,busy:false,observations:[observation]};this.sendAll();return;
+                this.state={...this.state,busy:false,observations};this.sendAll();return;
             }
             if (this.state.screen === 'indexes' || this.state.screen === 'jobs') {
                 this.state = { ...this.state, busy: false };

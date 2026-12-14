@@ -201,6 +201,61 @@ test('Management export menu preserves all eight exact complete and selected act
     }
 });
 
+test('Focused index keeps navigation while checking and shows live vector progress, pause and refusal', { skip: browserSkip }, async () => {
+    await load(management);
+    const user = person(browser);
+    const panel = 'document.getElementById("shared-management")';
+    const check = '[...document.querySelectorAll("#shared-management button")].find(node => node.textContent.trim() === "Check index")';
+    const seeText = text => user.see(panel + '.innerText.includes(' + JSON.stringify(text) + ')');
+    const hasResume = '[...document.querySelectorAll("#shared-management button")].some(node => node.textContent.trim() === "Review resume")';
+    const capturedAt = '2026-12-08T12:00:00Z';
+    const state = { screen: 'indexes', focusedIndex: 'Coastal Atlas',
+        ready: { trusted: true, nativeEnabled: true, service: 'ready' }, observations: [],
+        workspaceChoices: [], workspaceFolders: [] };
+    const show = (busy, observations = []) => emit({ type: 'state', state: { ...state, busy, observations } });
+    const observe = (operation, output, ok = true) => ({ id: operation, operation, input: {}, output, ok,
+        httpStatus: operation === 'indexes.progress' ? 200 : null, retryable: null, capturedAt,
+        signals: { readiness: [], coverage: [], continuation: [], truncated: false } });
+    const status = observe('airk_status', { isError: false, structuredContent: { index_state: 'available', files: 12 } });
+    const working = {
+        status: 'progress', project_paused: false, pending_job: null, queued_jobs: [],
+        observation: { observed_unix_ms: 1796731200000, job: { kind: 'vectors', state: 'running', id: 'fixture-vector-job' },
+            progress: { phase: 'embedding', elapsed_ms: 10000, last_advance_age_ms: 500, captured_files: 0, total_files: 0 } },
+    };
+    const progress = result => observe('indexes.progress',
+        { schema: 'airk-admin/1', ok: true, operation: 'indexes.progress', result });
+    await show(false);
+    await user.press(check);
+    await user.see('posts.at(-1)?.type === "refresh"');
+    await show(true);
+    await seeText('Checking index status…');
+    await user.see('document.querySelector("#navigation button[aria-label=\'Back to Workbench\']")?.checkVisibility()');
+    assert.equal(await browser.evaluate(hasResume), false);
+
+    await show(false, [status, progress(working)]);
+    await seeText('Building vectors · started ');
+    await seeText(' · last activity ');
+    assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /0 of 0|0 captured|fixture-vector-job/);
+    assert.equal(await browser.evaluate(hasResume), false);
+    await show(false, [status, progress({ ...working, vector_counts: { vector_selected_files: 7, vector_completed_files: 3 } })]);
+    await seeText('Vectors: 3 of 7 files');
+    assert.equal(await browser.evaluate(hasResume), false);
+    const paused = progress({ ...working, observation: null, project_paused: true });
+    await show(false, [status, paused]);
+    await seeText('Paused');
+    await user.see(hasResume);
+    await show(false, [status, paused, observe('indexes.pause', { status: 'paused', project_paused: false })]);
+    await seeText('Indexing resumed');
+    assert.equal(await browser.evaluate(hasResume), false);
+    await show(false, [observe('airk_status', {
+        isError: true, structuredContent: { error: { code: 'registry_busy', retryable: true } },
+    }, false)]);
+    await seeText('AIRK is already handling other work.');
+    await seeText('Wait for the current work to finish, then try again.');
+    assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /registry_busy/);
+    assert.equal(await browser.evaluate(hasResume), false);
+});
+
 const managementContent = 'document.getElementById("shared-management")';
 const confirmForm = 'document.querySelector("#shared-management form.confirm")';
 const managementButton = label => '[...document.querySelectorAll("#shared-management button")].find(node => node.textContent.trim() === ' + JSON.stringify(label) + ')';

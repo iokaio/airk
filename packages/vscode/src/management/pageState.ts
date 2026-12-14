@@ -16,6 +16,15 @@ export interface PublicManagementObservation {
     readonly nativeError?: ErrorLine;
 }
 
+export function focusedIndexIsPaused(observations: readonly PublicManagementObservation[]): boolean {
+    const latest = [...observations].reverse().find(row => row.operation === 'indexes.progress' || row.operation === 'indexes.pause');
+    if (!latest?.ok || latest.operation !== 'indexes.progress') return false;
+    const envelope = latest.output as { schema?: string; operation?: string;
+        result?: { status?: string; project_paused?: unknown } } | null;
+    return envelope?.schema === 'airk-admin/1' && envelope.operation === 'indexes.progress'
+        && envelope.result?.status === 'progress' && envelope.result.project_paused === true;
+}
+
 export type CatalogExportRequest = { type: 'management.catalog-export'; requestId: string; capture: WorkbenchExportRequest };
 
 export type IndexStatusRequest = { type: 'management.index-status'; requestId: string; indexId: string };

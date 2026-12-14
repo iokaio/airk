@@ -10,6 +10,7 @@ import { IndexLibrary } from '../../../admin/src/indexLibrary';
 import { NativeCatalogExport } from '../../../admin/src/WorkbenchExportControls';
 import { WorkspaceDefaults, type LiveWorkspace } from '../../../admin/src/workspaceDefaults';
 import type { CallResult } from '../../../admin/src/api';
+import { parseEnvelope } from '../../../admin/src/envelope';
 import { JobsAndLogs } from '../../../admin/src/jobsAndLogs';
 import { Usage } from '../../../admin/src/usage';
 import { presentationComponents } from '../../../ui/src/presentation';
@@ -20,7 +21,8 @@ import { RecordSettings, SavedRunActivity, type RecordPolicyChange } from '../..
 import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate, SettingsDocument, SkillChange } from '../../../contracts-gen/i3';
 import { LocalScoring } from '../../../admin/src/localScoring';
 import { nativeScoringStatus } from '../scoringPresentation';
-import type { CatalogExportRequest, IndexStatusRequest, LifecycleState, PublicManagementObservation, ScoringChange, ScoringPanelState } from '../management/pageState';
+import { focusedIndexIsPaused, type CatalogExportRequest, type IndexStatusRequest, type LifecycleState,
+  type PublicManagementObservation, type ScoringChange, type ScoringPanelState } from '../management/pageState';
 
 export { DESTINATION_ICONS } from '../../../ui/src/navigation';
 
@@ -325,6 +327,30 @@ export function unmount(root: HTMLElement) {
 
 type FocusRequest = { type: 'refresh' | 'focus.return' | 'focus.resume' | 'focus.reindex' };
 
+const rec = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : undefined;
+
+function focusedStatusCall(observation: PublicManagementObservation | undefined): CallResult | undefined {
+  if (!observation) return undefined;
+  if (observation.output !== null) return { kind: 'ok', status: 200, envelope: {
+    schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
+    result: { status: 'tool_result', result: observation.output },
+  } };
+  return { kind: 'failed', status: 409, envelope: {
+    schema: 'airk-admin/1', ok: false,
+    error: { code: observation.nativeError?.code ?? 'index_read_unavailable',
+      class: 'refused',
+      retryable: observation.nativeError?.retryable ?? observation.retryable ?? false,
+      native: observation.output },
+  } };
+}
+
+function focusedProgressCall(observation: PublicManagementObservation | undefined): CallResult | undefined {
+  if (!observation || !rec(observation.output)) return undefined;
+  return parseEnvelope(observation.ok ? 200 : 409, JSON.stringify(observation.output));
+}
+
 function FocusedIndex({ state, send }: { state: SharedState; send(message: FocusRequest): void }) {
   const [review, setReview] = useState<'focus.resume' | 'focus.reindex'>();
   const trigger = useRef<HTMLButtonElement>();
@@ -332,21 +358,39 @@ function FocusedIndex({ state, send }: { state: SharedState; send(message: Focus
   const observation = state.observations.at(-1);
   const job = state.screen === 'jobs';
   const statusRead = [...state.observations].reverse().find(row => row.operation === 'airk_status');
+  const progressRead = [...state.observations].reverse().find(row => row.operation === 'indexes.progress');
   const change = [...state.observations].reverse().find(row => row.operation === 'jobs.enqueue' || row.operation === 'indexes.pause');
   const unknown = !!change && !change.ok && !change.nativeError;
   useLayoutEffect(() => { if (review) confirm.current?.focus(); }, [review]);
   const close = () => { setReview(undefined); trigger.current?.focus(); };
   const value = observation?.output as { structuredContent?: unknown; result?: { page?: { records?: unknown[] } } } | undefined;
-  const status = !job && statusRead?.ok
-    ? indexStatusView({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
-      result: { status: 'tool_result', result: statusRead.output } } }) : undefined;
+  const statusCall = focusedStatusCall(statusRead);
+  const status = !job && statusCall ? indexStatusView(statusCall, focusedProgressCall(progressRead)) : undefined;
+  const progressEnvelope = rec(progressRead?.output);
+  const progressResult = rec(progressEnvelope?.result);
+  const progressObservation = rec(progressResult?.observation);
+  const progress = rec(progressObservation?.progress);
+  const jobObservation = rec(progressObservation?.job);
+  const canResume = focusedIndexIsPaused(state.observations);
+  const vectorBuild = !job && progressRead?.ok === true
+    && jobObservation?.kind === 'vectors' && jobObservation.state === 'running';
+  const time = (elapsed: unknown) => {
+    const observed = progressObservation?.observed_unix_ms;
+    const value = typeof observed === 'number' && typeof elapsed === 'number' && elapsed >= 0 && observed >= elapsed
+      ? new Date(observed - elapsed) : undefined;
+    return value && Number.isFinite(value.getTime()) ? value.toLocaleString() : 'not yet reported';
+  };
+  const vectorCounts = rec(progressResult?.vector_counts);
+  const done = vectorCounts?.vector_completed_files, total = vectorCounts?.vector_selected_files;
+  const hasVectorCounts = typeof done === 'number' && typeof total === 'number'
+    && Number.isSafeInteger(done) && Number.isSafeInteger(total)
+    && done >= 0 && total > 0 && done <= total;
   const count = job && observation?.ok && Array.isArray(value?.result?.page?.records) ? value.result.page.records.length : undefined;
   return <section class="panel">
     <h2>{state.focusedIndex}</h2>
     {ui.Toolbar({ label: 'Selected index actions', items: [
-      <button type="button" class="secondary" onClick={() => send({ type: 'focus.return' })}>Return to Workbench</button>,
       <button type="button" disabled={state.busy} onClick={() => send({ type: 'refresh' })}>{job ? 'Check folder logs' : 'Check index'}</button>,
-      ...(!job && !state.error ? (['focus.resume', 'focus.reindex'] as const).map(type =>
+      ...(!job && !state.error ? (canResume ? ['focus.resume', 'focus.reindex'] as const : ['focus.reindex'] as const).map(type =>
         <button key={type} type="button" class="secondary" disabled={state.busy || unknown}
           onClick={event => { trigger.current = event.currentTarget; setReview(type); }}>
           {type === 'focus.resume' ? 'Review resume' : 'Review index update'}
@@ -356,18 +400,24 @@ function FocusedIndex({ state, send }: { state: SharedState; send(message: Focus
       <h3>{review === 'focus.resume' ? 'Resume indexing' : 'Queue an index update'} for {state.focusedIndex}</h3>
       <p>{review === 'focus.resume' ? 'Allow indexing to continue for this folder.' : 'Check the source folders for changes and queue work to update the index. The original files stay in place.'}</p>
       <div class="actions">
-        <button ref={confirm} type="button" disabled={state.busy || unknown || !!state.error} onClick={() => { send({ type: review }); close(); }}>
+        <button ref={confirm} type="button" disabled={state.busy || unknown || !!state.error
+          || review === 'focus.resume' && !canResume} onClick={() => { send({ type: review }); close(); }}>
           {review === 'focus.resume' ? 'Resume indexing' : 'Queue index update'}
         </button>
         <button type="button" class="secondary" onClick={close}>Cancel</button>
       </div>
     </section>}
     {state.busy && ui.LoadingState({ message: job ? 'Checking folder logs…' : 'Checking index status…' })}
-    {state.error && <p role="alert">The window selection changed. Return to Workbench and select a folder again.</p>}
+    {state.error && <p role="alert">{state.error}</p>}
     {status && <p role="status">{status.reindexRequired ? 'Rebuild required' : READINESS_LABEL[status.readiness]}
       {status.files === null ? '' : ' · ' + status.files.toLocaleString() + ' indexed files'}</p>}
+    {status?.reason && <p role="alert">{status.reason}</p>}
+    {vectorBuild && <p role="status">{hasVectorCounts ? 'Vectors: ' + done + ' of ' + total + ' files'
+      : 'Building vectors · started ' + time(progress?.elapsed_ms) + ' · last activity ' + time(progress?.last_advance_age_ms)}</p>}
     {count !== undefined && <p role="status">{count} recent log entries for this folder.</p>}
-    {observation?.ok === false && !change && <p role="alert">AIRK could not complete this check. Check again or return to Workbench.</p>}
+    {job && observation?.ok === false && <p role="alert">AIRK could not read folder logs. Check again or return to Workbench.</p>}
+    {progressRead?.ok === false && !change && !status?.reason
+      && <p role="alert">AIRK could not read indexing progress. Check again or return to Workbench.</p>}
     {change && ui.Outcome(presentResult(change.ok
       ? { phase: change.operation === 'jobs.enqueue' ? 'accepted' : 'success', value: state.focusedIndex }
       : { phase: 'error', diagnostic: diagnostic(change), context: { dispatch: unknown ? 'unknown' : 'not-sent' } }, {
