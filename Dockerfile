@@ -70,6 +70,7 @@ COPY fixtures/inference-reference/minilm-inputs.json ./fixtures/inference-refere
 COPY packages/admin/src/ReviewScreen.tsx ./packages/admin/src/ReviewScreen.tsx
 COPY packages/admin/src/EvidenceToolsScreen.tsx ./packages/admin/src/EvidenceToolsScreen.tsx
 COPY packages/admin/src/SearchScreen.tsx ./packages/admin/src/SearchScreen.tsx
+COPY packages/admin/src/BrowserAgentProfiles.tsx ./packages/admin/src/BrowserAgentProfiles.tsx
 COPY packages/admin/src/addFolder.tsx ./packages/admin/src/addFolder.tsx
 COPY packages/admin/src/browserReview.ts ./packages/admin/src/browserReview.ts
 COPY packages/admin/src/browserEvidenceRoutes.ts ./packages/admin/src/browserEvidenceRoutes.ts
@@ -101,6 +102,7 @@ COPY packages/vscode/src/explorerSearch.ts ./packages/vscode/src/explorerSearch.
 COPY packages/vscode/src/explorerStatus.ts ./packages/vscode/src/explorerStatus.ts
 COPY packages/vscode/src/generated/readBudget.ts ./packages/vscode/src/generated/readBudget.ts
 COPY packages/vscode/src/indexingCatalog.ts ./packages/vscode/src/indexingCatalog.ts
+COPY packages/vscode/src/managementStatus.ts ./packages/vscode/src/managementStatus.ts
 COPY packages/vscode/src/nativeMessageLimits.ts ./packages/vscode/src/nativeMessageLimits.ts
 COPY packages/vscode/src/nativeMetadataCodec.d.ts ./packages/vscode/src/nativeMetadataCodec.d.ts
 COPY packages/vscode/src/nativeMetadataCodec.js ./packages/vscode/src/nativeMetadataCodec.js
@@ -301,6 +303,7 @@ COPY packages/admin/src/scopeConcurrency.ts ./packages/admin/src/scopeConcurrenc
 COPY packages/admin/src/session.ts ./packages/admin/src/session.ts
 COPY packages/admin/src/usage.tsx ./packages/admin/src/usage.tsx
 COPY packages/admin/tsconfig.json ./packages/admin/tsconfig.json
+COPY packages/contracts-gen/i3.agent-catalog.ts ./packages/contracts-gen/i3.agent-catalog.ts
 COPY packages/contracts-gen/i3.ts ./packages/contracts-gen/i3.ts
 COPY scripts/build-admin-assets.py ./scripts/build-admin-assets.py
 COPY scripts/combined_evidence.py ./scripts/combined_evidence.py

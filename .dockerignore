@@ -235,6 +235,7 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/package.json
 !packages/admin/src/activity.tsx
 !packages/admin/src/activityRequests.ts
+!packages/admin/src/BrowserAgentProfiles.tsx
 !packages/admin/src/addFolder.tsx
 !packages/admin/src/agents.tsx
 !packages/admin/src/api.ts
@@ -274,6 +275,7 @@ packages/vscode/src/test/fixtures/**
 !packages/contracts-gen/vector_engine.schema.json
 !packages/contracts-gen/vector_engine.ts
 !packages/contracts-gen/i3.schema.json
+!packages/contracts-gen/i3.agent-catalog.ts
 !packages/contracts-gen/i3.ts
 !packages/ui/generated/help-manifest.json
 !packages/ui/src/apiPort.ts
@@ -372,6 +374,7 @@ scripts/vector-engine-fixture/**
 !packages/vscode/src/explorerStatus.ts
 !packages/vscode/src/generated/readBudget.ts
 !packages/vscode/src/indexingCatalog.ts
+!packages/vscode/src/managementStatus.ts
 !packages/vscode/src/nativeMessageLimits.ts
 !packages/vscode/src/nativeMetadataCodec.d.ts
 !packages/vscode/src/nativeMetadataCodec.js
