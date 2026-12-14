@@ -495,7 +495,9 @@ export class ManagementNative implements vscode.Disposable {
         }
     }
 
-    agent(message: AgentManagementMessage): Promise<NativeObservation> { return this.agents.agent(message); }
+    agent(message: AgentManagementMessage, active?: () => boolean): Promise<NativeObservation> {
+        return this.agents.agent(message, active);
+    }
 
     listAgentConnections(): Promise<NativeObservation> { return this.agents.list(this.folders()); }
 

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import Module from 'node:module';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import type { Airkctl } from '../airkctl';
 import { runAgentCommand } from '../airkctl/agents/management';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import type { ManagementMessage, ManagementState } from '../management/contracts';
+import type { CopilotRegistration, ManagementMessage, ManagementState } from '../management/contracts';
 
 const subscription = () => ({ dispose() {} });
 const vscode = {
+    window: {}, Uri: {}, ViewColumn: {},
     workspace: {
-        isTrusted: true, workspaceFolders: [], onDidChangeConfiguration: subscription,
+        isTrusted: true, workspaceFolders: [] as { uri: { scheme: string; fsPath: string } }[], onDidChangeConfiguration: subscription,
         getConfiguration: () => ({ inspect: () => undefined, get: () => undefined }),
     },
     Disposable: { from: (...items: ReturnType<typeof subscription>[]) => ({
@@ -159,4 +160,229 @@ test('Agents reports a delayed check before the native refusal and allows the sa
     } finally {
         controller.dispose();
     }
+});
+
+const reviewFolder = 'C:\\reviewed-folder';
+const reviewInstall = 'fixture-installation';
+const reviewed = { folders: [reviewFolder], installation: reviewInstall };
+const repair = { type: 'agent-repair', reviewed } as const;
+const repairArgv = ['agents', 'repair', '--project-folder', reviewFolder, '--no-user'];
+const emptyConnections = { entries: [], findings: [], blockers: [] };
+const repairReply = { schema: 1, actions: [], blockers: [] };
+
+function deferred<T>() {
+    let release!: (value: T) => void;
+    const reply = new Promise<T>(resolve => { release = resolve; });
+    return { reply, release };
+}
+
+function connectionFixture(t: TestContext, copilot?: () => Promise<CopilotRegistration>) {
+    const states: ManagementState[] = [];
+    const calls: string[][] = [];
+    const notifications: Array<{ severity: string; message: string; action: string }> = [];
+    const modals: string[] = [];
+    const confirmation = deferred<string>();
+    const modalEntered = deferred<void>();
+    const panels: import('vscode').WebviewPanel[] = [];
+    const windows = {
+        createWebviewPanel: () => {
+            const listeners = new Set<() => void>();
+            const panel = {
+                webview: {
+                    onDidReceiveMessage: subscription,
+                    postMessage: (message: { type: string; state: ManagementState }) => {
+                        if (message.type === 'state') states.push(message.state);
+                        return Promise.resolve(true);
+                    },
+                },
+                onDidChangeViewState: subscription,
+                onDidDispose: (listener: () => void) => {
+                    listeners.add(listener);
+                    return { dispose: () => listeners.delete(listener) };
+                },
+                dispose: () => { for (const listener of [...listeners]) listener(); },
+                reveal() {},
+            } as unknown as import('vscode').WebviewPanel;
+            panels.push(panel);
+            return panel;
+        },
+        showWarningMessage: async (message: string, options: string | { modal?: boolean }, action?: string) => {
+            if (options === 'Open Agents') {
+                notifications.push({ severity: 'warning', message, action: options });
+                return undefined;
+            }
+            assert.deepEqual(options, { modal: true });
+            assert.equal(action, 'Run reviewed action');
+            modals.push(message);
+            modalEntered.release();
+            return confirmation.reply;
+        },
+        showInformationMessage: async (message: string, action: string) => {
+            notifications.push({ severity: 'info', message, action });
+            return undefined;
+        },
+    };
+    const setFolders = (...folders: string[]) => {
+        vscode.workspace.workspaceFolders = folders.map(fsPath => ({ uri: { scheme: 'file', fsPath } }));
+    };
+    setFolders(reviewFolder);
+    Object.assign(vscode, { window: windows, Uri: { joinPath: () => ({}) }, ViewColumn: { Active: 1 } });
+    const { ManagementController: Controller } = withEditor(
+        (): typeof import('../management/panel') => require('../management/panel'),
+    );
+    let onCommand = async (argv: readonly string[]): Promise<unknown> => argv[1] === 'list' ? emptyConnections : repairReply;
+    const airkctl = {
+        state: { kind: 'ready' }, installation: { pointer: { install_id: reviewInstall } }, onDidChangeState: subscription,
+        session: { json: (argv: readonly string[]) => {
+            calls.push([...argv]);
+            return onCommand(argv);
+        } },
+    };
+    const windowScope = { onDidChange: subscription, async loadChoices() {},
+        searchScopeChoices: () => undefined, managementSelection: () => undefined };
+    const controller = new Controller({ subscriptions: [] } as unknown as import('vscode').ExtensionContext,
+        { windowScope } as unknown as AirkctlExplorerHost, airkctl as unknown as Airkctl, async () => {},
+        copilot ? { registration: copilot, manage: async () => {} } : undefined);
+    const inspect = controller as unknown as { receive(message: ManagementMessage): Promise<void> };
+    t.after(() => { controller.dispose(); setFolders(); });
+    return {
+        receive: inspect.receive.bind(controller),
+        open: () => controller.open('agents'),
+        close: () => panels.at(-1)!.dispose(),
+        state: () => states.at(-1)!,
+        setFolders, notifications, calls, modals, modalEntered,
+        confirm: () => confirmation.release('Run reviewed action'),
+        handleCommands: (handle: typeof onCommand) => { onCommand = handle; },
+    };
+}
+
+test('A background page read leaves the reviewed Repair confirmation valid', { timeout: 5000 }, async t => {
+    const fixture = connectionFixture(t);
+    await fixture.open();
+    const repairing = fixture.receive(repair);
+    await fixture.modalEntered.reply;
+
+    const readEntered = deferred<void>();
+    const nativeWrite = deferred<void>();
+    const read = deferred<unknown>();
+    let heldRead = false;
+    fixture.handleCommands(async argv => {
+        if (argv[1] === 'list' && !heldRead) {
+            heldRead = true;
+            readEntered.release();
+            return read.reply;
+        }
+        if (argv[1] === 'repair') nativeWrite.release();
+        return argv[1] === 'list' ? emptyConnections : repairReply;
+    });
+    const refreshing = fixture.receive({ type: 'refresh' });
+    await readEntered.reply;
+    fixture.confirm();
+    try {
+        const started = await Promise.race([nativeWrite.reply.then(() => true), repairing.then(() => false)]);
+        assert.equal(started, true, 'the write starts while the unrelated page read is held');
+        assert.deepEqual(fixture.calls.filter(argv => argv[1] === 'repair'), [repairArgv]);
+        assert.equal(fixture.state().agentConnectionNotice, undefined);
+    } finally {
+        read.release(emptyConnections);
+        await Promise.all([refreshing, repairing]);
+    }
+    const result = fixture.state().observations.find(row => row.operation === 'agents.repair');
+    assert.equal(result?.ok, true);
+    assert.deepEqual(result?.output, { reviewedList: emptyConnections, result: repairReply });
+});
+
+test('Repair tells the user to review again when folders change during confirmation', { timeout: 5000 }, async t => {
+    const fixture = connectionFixture(t);
+    await fixture.open();
+    const repairing = fixture.receive(repair);
+    await fixture.modalEntered.reply;
+    fixture.setFolders('C:\\different-folder');
+    fixture.confirm();
+    await repairing;
+    assert.equal(fixture.calls.filter(argv => argv[1] === 'repair').length, 0);
+    assert.deepEqual(fixture.state().agentConnectionNotice, {
+        client: undefined, kind: 'unchanged', message: 'The open workspace folders changed. Review the action again.',
+    });
+    assert.equal(fixture.state().agentConnectionPending, false);
+});
+
+test('A duplicate Repair cannot start another modal or write', { timeout: 5000 }, async t => {
+    const fixture = connectionFixture(t);
+    const nativeWrite = deferred<void>();
+    const nativeReply = deferred<unknown>();
+    fixture.handleCommands(async argv => {
+        if (argv[1] !== 'repair') return emptyConnections;
+        nativeWrite.release();
+        return nativeReply.reply;
+    });
+    await fixture.open();
+    const repairing = fixture.receive(repair);
+    await fixture.modalEntered.reply;
+    const repeated = fixture.receive(repair);
+    assert.deepEqual(fixture.modals, ['Repair AIRK entries in the open workspace?']);
+    await repeated;
+    fixture.confirm();
+    await nativeWrite.reply;
+    try {
+        await fixture.receive(repair);
+        assert.deepEqual(fixture.modals, ['Repair AIRK entries in the open workspace?']);
+        assert.deepEqual(fixture.calls.filter(argv => argv[1] === 'repair'), [repairArgv]);
+    } finally {
+        nativeReply.release(repairReply);
+        await repairing;
+    }
+});
+
+test('Connect shows a Copilot row refusal when a delayed prerequisite check no longer passes', { timeout: 5000 }, async t => {
+    const reading = deferred<void>();
+    const registration = deferred<CopilotRegistration>();
+    let checks = 0;
+    const fixture = connectionFixture(t, async () => {
+        if (++checks === 1) return { state: 'ready' };
+        reading.release();
+        return registration.reply;
+    });
+    await fixture.open();
+    const connecting = fixture.receive({ type: 'agent-connect', client: 'vscode', project: reviewFolder, reviewed });
+    await reading.reply;
+    assert.equal(fixture.state().agentConnectionPending, true);
+    registration.release({ state: 'not_enabled' });
+    await connecting;
+    assert.equal(fixture.calls.filter(argv => argv[1] === 'connect').length, 0);
+    assert.deepEqual(fixture.state().agentConnectionNotice, {
+        client: 'vscode', kind: 'unchanged',
+        message: 'Make AIRK available to Copilot in this window first. Review the action again.',
+    });
+});
+
+test('Closing Management preserves the delayed connection receipt and warns about an unknown result', { timeout: 5000 }, async t => {
+    const fixture = connectionFixture(t);
+    const nativeWrite = deferred<void>();
+    const nativeReply = deferred<void>();
+    const refusal = { class: 'refused', code: 'agent_config_edit_refused', message: 'Inspect the retained fixture receipt.',
+        retryable: false, native: { reason: 'outcome_unknown' } };
+    fixture.handleCommands(async argv => {
+        if (argv[1] !== 'connect') return emptyConnections;
+        nativeWrite.release();
+        await nativeReply.reply;
+        throw Object.assign(new Error(refusal.message), { code: refusal.code, result: { error: refusal } });
+    });
+    await fixture.open();
+    const connecting = fixture.receive({ type: 'agent-connect', client: 'codex', project: reviewFolder, reviewed });
+    await nativeWrite.reply;
+    fixture.close();
+    nativeReply.release();
+    await connecting;
+    assert.deepEqual(fixture.notifications, [{
+        severity: 'warning', message: 'AIRK could not confirm the change. Check connections again before trying again.', action: 'Open Agents',
+    }]);
+    assert.deepEqual(fixture.calls.filter(argv => argv[1] === 'connect'), [
+        ['agents', 'connect', '--client', 'codex', '--project-folder', reviewFolder],
+    ]);
+    await fixture.open();
+    const result = fixture.state().observations.find(row => row.operation === 'agents.connect');
+    assert.equal(result?.ok, false);
+    assert.deepEqual(result?.nativeError, refusal);
+    assert.equal(fixture.state().agentConnectionPending, false);
 });

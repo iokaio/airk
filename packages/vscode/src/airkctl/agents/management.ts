@@ -43,13 +43,23 @@ export function parseAgentManagementMessage(row: Record<string, unknown>): Agent
             if (change) return { type: row.type, update: { agent: u.agent, expected_revision: u.expected_revision, change } };
             break;
         }
-        case 'agent-connect':
+        case 'agent-connect': {
+            const reviewed = connectionReview(row.reviewed);
+            if (count === 4 && reviewed && (row.client === 'claude' || row.client === 'codex' || row.client === 'vscode')
+                && projectPath(row.project) && reviewed.folders.includes(row.project))
+                return { type: row.type, client: row.client, project: row.project, reviewed };
+            break;
+        }
         case 'agent-manual':
             if (count === 3 && (row.client === 'claude' || row.client === 'codex' || row.client === 'vscode')
                 && projectPath(row.project)) return { type: row.type, client: row.client, project: row.project };
             break;
         case 'agent-repair':
-        case 'agent-disconnect':
+        case 'agent-disconnect': {
+            const reviewed = connectionReview(row.reviewed);
+            if (count === 2 && reviewed) return { type: row.type, reviewed };
+            break;
+        }
         case 'agent-clients':
             if (count === 1) return { type: row.type };
             break;
@@ -73,6 +83,14 @@ export function parseAgentManagementMessage(row: Record<string, unknown>): Agent
             break;
     }
     return undefined;
+}
+
+function connectionReview(value: unknown): import('../../management/pageState').AgentConnectionReviewScope | undefined {
+    const row = object(value);
+    if (!row || Object.keys(row).some(key => key !== 'folders' && key !== 'installation')
+        || !Array.isArray(row.folders) || !row.folders.length || !row.folders.every(projectPath)
+        || (row.installation !== undefined && (typeof row.installation !== 'string' || !row.installation || row.installation.length > 128))) return;
+    return { folders: row.folders, ...(row.installation === undefined ? {} : { installation: row.installation }) };
 }
 
 function nativeId(value: unknown): value is string {

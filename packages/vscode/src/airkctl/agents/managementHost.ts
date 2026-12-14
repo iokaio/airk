@@ -74,11 +74,12 @@ export class AgentManagementHost {
             case 'agent-repair': {
                 if (!folders.length) throw new Error('Open a workspace folder to repair its agent entries.');
                 const listed = await this.list(folders);
+                if (!active()) throw new Error('The reviewed connections changed.');
                 return this.agentCommand('agents.repair', repairArgv(folders), undefined, listed);
             }
             case 'agent-disconnect':
                 if (!folders.length) throw new Error('Open a workspace folder to disconnect its agent entries.');
-                return this.disconnectAgents(folders);
+                return this.disconnectAgents(folders, active);
             case 'agent-hooks':
                 return this.agentCommand('agents.hooks', ['agents', 'hooks', message.action, '--client', message.client]);
             case 'agent-sessions':
@@ -131,7 +132,7 @@ export class AgentManagementHost {
         return observation;
     }
 
-    private async disconnectAgents(folders: readonly string[]): Promise<NativeObservation> {
+    private async disconnectAgents(folders: readonly string[], active: () => boolean): Promise<NativeObservation> {
         try { requireEntryRemoval(this.airkctl); }
         catch (error) {
             return this.observation('agents.remove', { folders }, null, null, false,
@@ -142,6 +143,7 @@ export class AgentManagementHost {
             null, false, listed.error, listed.nativeError);
         const entries = agentEntries(listed.output);
         if (!entries.length) return this.observation('agents.remove', { folders }, { reviewedList: listed.output }, null, true);
+        if (!active()) throw new Error('The reviewed connections changed.');
         const labels: Readonly<Record<string, string>> = {
             claude: 'Claude Code', codex: 'Codex', vscode: 'GitHub Copilot', copilot: 'GitHub Copilot',
         };
@@ -158,7 +160,7 @@ export class AgentManagementHost {
             { modal: true, detail: selected.map(item => item.label + ' · ' + item.description).join('\n') }, 'Disconnect agents');
         if (answer !== 'Disconnect agents') return listed;
         const ready = this.readiness();
-        if (!ready.trusted || !ready.nativeEnabled || ready.service !== 'ready'
+        if (!active() || !ready.trusted || !ready.nativeEnabled || ready.service !== 'ready'
             || folders.some(folder => !this.folders().includes(folder)))
             throw new Error('The workspace changed during agent entry review.');
         return this.agentCommand('agents.remove', removeArgv(folders, selected.map(item => item.entry)), undefined, listed);

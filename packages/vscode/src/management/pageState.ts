@@ -21,6 +21,23 @@ export type CopilotRegistrationState =
     | 'installation_changed' | 'endpoint_unavailable' | 'ready';
 export type CopilotRegistration = { readonly state: CopilotRegistrationState };
 
+export type AgentConnectionClient = 'claude' | 'codex' | 'vscode';
+
+export type AgentConnectionReviewScope = {
+    readonly folders: readonly string[];
+    readonly installation?: string;
+};
+
+export type AgentConnectionWrite =
+    | { readonly type: 'agent-connect'; readonly client: AgentConnectionClient; readonly project: string; readonly reviewed: AgentConnectionReviewScope }
+    | { readonly type: 'agent-repair' | 'agent-disconnect'; readonly reviewed: AgentConnectionReviewScope };
+
+export type AgentConnectionNotice = {
+    readonly client?: AgentConnectionClient;
+    readonly kind: 'unchanged' | 'unknown';
+    readonly message: string;
+};
+
 export type AgentDefaultOffer = {
     readonly receipt: string;
     readonly state: 'available' | 'saving' | 'saved' | 'changed' | 'unconfirmed';

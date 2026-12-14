@@ -1162,7 +1162,7 @@ window.adminReply = function(message) {
   await contains('Workspace folder: ' + secondFolder);
   await click('Connect', '[aria-label="Connect Codex"] button');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), {
-    type: 'agent-connect', client: 'codex', project: secondFolder,
+    type: 'agent-connect', client: 'codex', project: secondFolder, reviewed: { folders: [folder, secondFolder] },
   });
   await choose(workspaceSelect, folder);
   await click('Review repairs');
@@ -1187,6 +1187,13 @@ window.adminReply = function(message) {
   await show('agents', { ...multiAgentState, copilotRegistration: { state: 'untrusted' },
     ready: { ...baseline.ready, trusted: false } });
   await contains('This workspace must be trusted');
+  assert.equal(await browser.evaluate(`(() => {
+    const reason = 'Trust this workspace before changing agent connections.';
+    const row = document.querySelector(${JSON.stringify(codexRow)});
+    const batch = [...document.querySelectorAll('#shared-management button')].find(button => button.textContent === 'Review repairs').parentElement;
+    return row.querySelector('.agent-actions button').disabled && row.querySelector('.agent-state').innerText.includes(reason)
+      && [...batch.querySelectorAll('button')].every(button => button.disabled) && batch.innerText.includes(reason);
+  })()`), true);
   await capture('editor-agents-copilot-untrusted');
   await click('Manage Workspace Trust');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action: 'trust-workspace' });

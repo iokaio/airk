@@ -23,7 +23,7 @@ import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate,
 import { LocalScoring } from '../../../admin/src/localScoring';
 import { nativeScoringStatus } from '../scoringPresentation';
 import { agentConnectionsNeedCheck, focusedIndexIsPaused } from '../managementStatus';
-import type { CatalogExportRequest, CopilotRegistration, IndexStatusRequest, LifecycleState, ManagementSetupRequest,
+import type { AgentConnectionWrite, CatalogExportRequest, CopilotRegistration, IndexStatusRequest, LifecycleState, ManagementSetupRequest,
   PublicManagementObservation, ScoringChange, ScoringPanelState } from '../management/pageState';
 
 export { DESTINATIONS } from '../../../ui/src/destinations';
@@ -112,12 +112,14 @@ type SharedState = WorkspaceWire & { screen: string; serviceInstance?: string; w
   recordActivityScope?: unknown;
   recordActivityPending?: boolean;
   agentCheckPending?: boolean;
+  agentConnectionPending?: boolean;
+  agentConnectionNotice?: AgentConnectionView['connectionNotice'];
+  agentInstallation?: string;
   agentDefaultOffer?: AgentConnectionView['defaultOffer'];
   copilotRegistration?: CopilotRegistration;
   copilotRegistrationPending?: boolean;
 };
-type AgentRequest = { type: 'agent-clients' | 'agent-repair' | 'agent-disconnect' | 'open-folder' }
-  | { type: 'agent-connect'; client: 'claude' | 'codex' | 'vscode'; project: string }
+type AgentRequest = AgentConnectionWrite | { type: 'agent-clients' | 'open-folder' }
   | { type: 'agent-default'; receipt: string }
   | { type: 'agent-skills' | 'agent-level'; agent: AgentCli }
   | { type: 'agent-level-change'; update: PermissionUpdate }
@@ -190,7 +192,7 @@ function agentView(state: SharedState, send: SharedProps['send'], openSettings: 
     typeof path === 'string' && path.replaceAll('\\', '/').endsWith('/' + geminiPath));
   const action = [...state.observations].reverse().find(row =>
     row.operation === 'agents.connect' || row.operation === 'agents.repair' || row.operation === 'agents.remove');
-  const needsCheck = agentConnectionsNeedCheck(state.observations);
+  const needsCheck = state.agentConnectionNotice?.kind === 'unknown' || agentConnectionsNeedCheck(state.observations);
   return {
     folders: state.workspaceFolders,
     ready: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready',
@@ -198,13 +200,15 @@ function agentView(state: SharedState, send: SharedProps['send'], openSettings: 
     unavailableReason: !state.ready.trusted ? 'Trust this workspace before changing agent connections.'
       : !state.ready.nativeEnabled ? 'Enable native execution before changing agent connections.'
       : state.ready.service !== 'ready' ? 'AIRK Service must be ready before changing connections.' : undefined,
+    installation: state.agentInstallation,
+    connectionNotice: state.agentConnectionNotice,
     defaultOffer: state.agentDefaultOffer,
     saveFolderDefault: receipt => send({ type: 'agent-default', receipt }),
     openProjects: () => send({ type: 'screen', screen: 'workspace' }),
     copilotRegistration: state.copilotRegistration?.state,
     copilotRegistrationPending: state.copilotRegistrationPending || state.lifecycle?.phase === 'pending' && state.lifecycle.action === 'start',
     setupActionAvailable: firstManagementSetupAction(state)?.action !== undefined,
-    checkResult, checkPending: state.agentCheckPending, pending: state.busy || state.agentCheckPending,
+    checkResult, checkPending: state.agentCheckPending, pending: state.busy || state.agentCheckPending || state.agentConnectionPending,
     readFailed: latestConnectionRead?.ok === false,
     previousConnections: !!connections?.length && (latestConnectionRead?.ok === false
       || !!action && !!lastSuccessfulRead && lastSuccessfulRead.capturedAt <= action.capturedAt),
@@ -217,9 +221,9 @@ function agentView(state: SharedState, send: SharedProps['send'], openSettings: 
     copilotStatus: () => send({ type: 'copilot-status' }),
     manageCopilot: () => send({ type: 'copilot-manage' }),
     openCopilotSettings: () => send({ type: 'copilot-settings' }),
-    connect: (client, project) => send({ type: 'agent-connect', client, project }),
-    repair: () => send({ type: 'agent-repair' }),
-    disconnect: () => send({ type: 'agent-disconnect' }),
+    connect: (client, project, reviewed) => send({ type: 'agent-connect', client, project, reviewed }),
+    repair: reviewed => send({ type: 'agent-repair', reviewed }),
+    disconnect: reviewed => send({ type: 'agent-disconnect', reviewed }),
   };
 }
 

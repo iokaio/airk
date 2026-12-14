@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { parseAgentManagementMessage } from '../airkctl/agents/management';
 import type { AgentDefaultOffer, CopilotRegistration, LifecycleState, PublicManagementObservation, ScoringChange, ScoringPanelState } from './pageState';
+import type { AgentConnectionClient, AgentConnectionNotice, AgentConnectionWrite } from './pageState';
+export type { AgentConnectionWrite } from './pageState';
 export type { CopilotRegistration, CopilotRegistrationState, LifecycleState, ManagementReadiness, ScoringChange, ScoringSetting } from './pageState';
 import { nativeScoringStatus } from '../scoringPresentation';
 import type { WorkbenchScoringStatus } from '../generated/i3';
@@ -105,6 +107,9 @@ export interface ManagementState extends ScoringPanelState {
     readonly copilotRegistration?: CopilotRegistration;
     readonly copilotRegistrationPending?: boolean;
     readonly agentCheckPending?: boolean;
+    readonly agentConnectionPending?: boolean;
+    readonly agentConnectionNotice?: AgentConnectionNotice;
+    readonly agentInstallation?: string;
     readonly agentDefaultOffer?: AgentDefaultOffer;
     readonly recordActivityPending?: boolean;
 }
@@ -116,11 +121,12 @@ export const SCORING_KEYS = {
 export type ManagementExportFormat = 'json' | 'markdown';
 
 export type AgentManagementMessage =
+    | AgentConnectionWrite
     | { readonly type: 'agent-skills' | 'agent-level'; readonly agent: import('../generated/i2').AgentCli }
     | { readonly type: 'agent-skill-change'; readonly change: import('../generated/i2').SkillChange }
     | { readonly type: 'agent-level-change'; readonly update: import('../generated/i2').PermissionUpdate }
-    | { readonly type: 'agent-connect' | 'agent-manual'; readonly client: 'claude' | 'codex' | 'vscode'; readonly project: string }
-    | { readonly type: 'agent-repair' | 'agent-disconnect' | 'agent-clients' }
+    | { readonly type: 'agent-manual'; readonly client: AgentConnectionClient; readonly project: string }
+    | { readonly type: 'agent-clients' }
     | { readonly type: 'agent-hooks'; readonly client: 'claude' | 'codex' | 'copilot'; readonly action: 'status' | 'install' | 'repair' | 'remove' }
     | { readonly type: 'agent-sessions'; readonly index: string; readonly after?: string; readonly session?: string; readonly review?: string }
     | { readonly type: 'agent-silence'; readonly action: 'list' | 'add' | 'remove'; readonly project?: string };

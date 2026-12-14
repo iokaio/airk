@@ -60,9 +60,11 @@ test('management messages preserve exact inputs and reject unreviewed shapes', (
     assert.equal(parseManagementMessage({ type: 'record-disclosure', enabled: true, screen: 'records' }), undefined);
     assert.equal(parseManagementMessage({ type: 'save', selected: [], setting: 'search' }), undefined);
     assert.equal(parseManagementMessage({ ...scope, reviewed: { ...reviewed, revision: -1 } }), undefined);
-    assert.equal(parseManagementMessage({ type: 'agent-connect', client: 'gemini', project: 'C:\\repo' }), undefined);
+    assert.equal(parseManagementMessage({ type: 'agent-connect', client: 'gemini', project: 'C:\\repo', reviewed: { folders: ['C:\\repo'] } }), undefined);
     assert.deepEqual(parseManagementMessage({ type: 'record-disclosure', enabled: true }), { type: 'record-disclosure', enabled: true });
-    assert.deepEqual(parseManagementMessage({ type: 'agent-disconnect' }), { type: 'agent-disconnect' });
+    const reviewedDisconnect = { type: 'agent-disconnect', reviewed: { folders: ['C:\\repo'], installation: 'test-installation' } };
+    assert.deepEqual(parseManagementMessage(reviewedDisconnect), reviewedDisconnect);
+    assert.equal(parseManagementMessage({ type: 'agent-disconnect' }), undefined);
     assert.deepEqual(parseManagementMessage({ type: 'open-guides' }), { type: 'open-guides' });
     assert.equal(parseManagementMessage({ type: 'open-guides', topic: '../project' }), undefined);
     assert.deepEqual(parseManagementMessage({ type: 'feedback' }), { type: 'feedback' });
@@ -143,7 +145,8 @@ test('agent management keeps explicit probing and exact settings requests on the
     assert.equal(parseManagementMessage({ type: 'agent-sessions', index, review }), undefined);
     assert.deepEqual(parseManagementMessage({ type: 'agent-sessions', index, session, review }),
         { type: 'agent-sessions', index, after: undefined, session, review });
-    assert.equal(parseManagementMessage({ type: 'agent-connect', client: 'codex', project: 'C:\\repo', checkSignIn: true }), undefined);
+    assert.equal(parseManagementMessage({ type: 'agent-connect', client: 'codex', project: 'C:\\repo',
+        reviewed: { folders: ['C:\\repo'] }, checkSignIn: true }), undefined);
     assert.deepEqual(parseManagementMessage({ type: 'agent-hooks', client: 'copilot', action: 'repair' }),
         { type: 'agent-hooks', client: 'copilot', action: 'repair' });
     assert.equal(parseManagementMessage({ type: 'agent-hooks', client: 'vscode', action: 'repair' }), undefined);

@@ -13,7 +13,7 @@ import { presentationComponents } from '../../ui/src/presentation';
 import { presentError } from '../../ui/src/errorCatalog';
 import { presentResult, type OutcomeSummary } from '../../ui/src/resultPresenter';
 import { agentConnectRefusalGuidance } from '../../vscode/src/managementStatus';
-import type { PublicManagementObservation } from '../../vscode/src/management/pageState';
+import type { AgentConnectionClient, AgentConnectionNotice, AgentConnectionReviewScope, PublicManagementObservation } from '../../vscode/src/management/pageState';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { body, OPS } from './operations';
 import type { AgentCatalogRow, AgentCli, AgentManualEntry, SearchSkipReason, WorkbenchClientInstallation } from '../../contracts-gen/i3';
@@ -450,6 +450,8 @@ export type AgentConnectionView = {
   needsCheck?: boolean;
   pending?: boolean;
   checkPending?: boolean;
+  installation?: string;
+  connectionNotice?: AgentConnectionNotice;
   checkResult?: PublicManagementObservation;
   copilotRegistration?: string;
   copilotRegistrationPending?: boolean;
@@ -462,9 +464,9 @@ export type AgentConnectionView = {
   copilotStatus(): void;
   manageCopilot(): void;
   openCopilotSettings(): void;
-  connect(client: 'claude' | 'codex' | 'vscode', folder: string): void;
-  repair(): void;
-  disconnect(): void;
+  connect(client: AgentConnectionClient, folder: string, reviewed: AgentConnectionReviewScope): void;
+  repair(reviewed: AgentConnectionReviewScope): void;
+  disconnect(reviewed: AgentConnectionReviewScope): void;
 };
 
 function WorkspaceFolderSelect({ folders, selected, onSelect }: {
@@ -691,9 +693,17 @@ function CopilotRegistration({ editor }: { editor: AgentConnectionView }): JSX.E
   </section>;
 }
 
-type ConnectClient = NonNullable<AgentCatalogRow['connect_client']>;
-type ConnectionReview = { kind: 'connect'; client: ConnectClient; folder: string }
-  | { kind: 'repair' | 'disconnect'; folders: readonly string[] };
+type ConnectionReview = AgentConnectionReviewScope & (
+  { kind: 'connect'; client: AgentConnectionClient; folder: string } | { kind: 'repair' | 'disconnect' }
+);
+
+function ConnectionNotice({ notice, check }: { notice: AgentConnectionNotice; check(): void }): JSX.Element {
+  return <section class="panel agent-connection-result" aria-label="Connection result" role="alert">
+    <h3>{notice.kind === 'unchanged' ? 'No connections changed' : 'AIRK could not confirm the change'}</h3>
+    <p>{notice.message}</p>
+    {notice.kind === 'unknown' && <button type="button" class="secondary" onClick={check}>Check connections again</button>}
+  </section>;
+}
 
 const missingAgentDirections = 'The agent may still be installed. In AIRK Management in the browser, open Agents, select Find installed agents, then open Folders searched.';
 const repairableConnectionStatuses = new Set([
@@ -731,8 +741,9 @@ function Connections({ editor, endpoint, manualSetup }: {
   const trigger = useRef<HTMLButtonElement>();
   const confirm = useRef<HTMLButtonElement>(null);
   const currentFolder = editor.folders.includes(folder) ? folder : editor.folders[0] ?? '';
-  const currentReview = review?.kind === 'connect' ? (review.folder === currentFolder ? review : undefined)
-    : review?.folders.length === editor.folders.length && review.folders.every(path => editor.folders.includes(path)) ? review : undefined;
+  const currentReview = review && review.installation === editor.installation
+    && review.folders.length === editor.folders.length && review.folders.every((path, index) => path === editor.folders[index])
+    && (review.kind !== 'connect' || review.folder === currentFolder) ? review : undefined;
   useEffect(() => {
     if (review && !currentReview) setReview(undefined);
     else if (currentReview) confirm.current?.focus();
@@ -740,6 +751,8 @@ function Connections({ editor, endpoint, manualSetup }: {
 
   const result = connectInput(editor.action);
   const reason = writeBlock(editor);
+  const reviewScope = () => ({ folders: [...editor.folders], installation: editor.installation });
+  const notice = editor.connectionNotice;
   function changeFolder(path: string) {
     setReview(undefined);
     setFolder(path);
@@ -767,9 +780,10 @@ function Connections({ editor, endpoint, manualSetup }: {
       {connect && <p>AIRK also tries to install user-level activity recording hooks.</p>}
       <div class="actions">
         <button ref={confirm} type="button" class="wk-primary" disabled={!!blocked} onClick={() => {
-          if (active.kind === 'connect') editor.connect(active.client, active.folder);
-          else if (active.kind === 'repair') editor.repair();
-          else editor.disconnect();
+          const reviewed = { folders: active.folders, installation: active.installation };
+          if (active.kind === 'connect') editor.connect(active.client, active.folder, reviewed);
+          else if (active.kind === 'repair') editor.repair(reviewed);
+          else editor.disconnect(reviewed);
           closeReview();
         }}>{action}</button>
         <button type="button" class="secondary" onClick={closeReview}>Cancel</button>
@@ -816,7 +830,7 @@ function Connections({ editor, endpoint, manualSetup }: {
           </div>
           {client && <div class="actions agent-actions">
             {connection !== 'Connected' && <button type="button" disabled={!!blocked}
-              onClick={event => openReview(event, { kind: 'connect', client, folder: currentFolder })}>Connect</button>}
+              onClick={event => openReview(event, { kind: 'connect', client, folder: currentFolder, ...reviewScope() })}>Connect</button>}
             <button type="button" class="secondary" aria-label={'Agent settings for ' + agent.display_name}
               onClick={() => editor.openSettings(agent.id as AgentCli)}>Agent settings</button>
           </div>}
@@ -827,20 +841,22 @@ function Connections({ editor, endpoint, manualSetup }: {
             <CopyButton text={agent.sign_in_command} label="Copy command" />
           </div>}
           {client && currentReview?.kind === 'connect' && currentReview.client === client && reviewPanel(currentReview, blocked)}
-          {connectResult && <ConnectionOutcome editor={editor} observation={connectResult} />}
+          {notice?.client && notice.client === client && <ConnectionNotice notice={notice} check={editor.readConnections} />}
+          {!notice && connectResult && <ConnectionOutcome editor={editor} observation={connectResult} />}
         </li>;
       })}
     </ul>
     <div class="actions">
       <button type="button" class="secondary" disabled={!!reason}
-        onClick={event => openReview(event, { kind: 'repair', folders: [...editor.folders] })}>Review repairs</button>
+        onClick={event => openReview(event, { kind: 'repair', ...reviewScope() })}>Review repairs</button>
       <button type="button" class="secondary" disabled={!!reason}
-        onClick={event => openReview(event, { kind: 'disconnect', folders: [...editor.folders] })}>Review disconnection</button>
+        onClick={event => openReview(event, { kind: 'disconnect', ...reviewScope() })}>Review disconnection</button>
       {reason && <span>{reason}</span>}
     </div>
     {currentReview && currentReview.kind !== 'connect' && reviewPanel(currentReview, reason)}
     {editor.pending && !editor.checkPending && ui.LoadingState({ message: 'Checking agent connections…' })}
-    {editor.action && editor.action.operation !== 'agents.connect' && <ConnectionOutcome editor={editor} observation={editor.action} />}
+    {notice && !notice.client && <ConnectionNotice notice={notice} check={editor.readConnections} />}
+    {!notice && editor.action && editor.action.operation !== 'agents.connect' && <ConnectionOutcome editor={editor} observation={editor.action} />}
     <details><summary>Other agents</summary><dl>{otherAgents.map(agent => {
       const check = editor.checks?.find(row => row.adapter_id === agent.id);
       return <Fragment key={agent.id}><dt>{agent.display_name}{check?.executable === null ? ' · Not found' : ''}</dt>
