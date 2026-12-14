@@ -37,7 +37,7 @@ Fix the foundations first. They make every other screen honest about what is rea
 | 6 | [management-workbench-navigation-fix.md](management-workbench-navigation-fix.md) † | A Workbench link in browser Management. "Search and evidence" and "Review" are no longer bare pickers, and "Open Workbench" works from an index on both hosts | 2 | 5 | 2 | 0 |
 | 7 | [agent-chat-readiness-fix.md](agent-chat-readiness-fix.md) | Agents load when the Workbench opens, without a hidden "Choose or refresh clients". The browser helper command is named. Preview and Send say why they are disabled. Also fixes the fixed working folder, the dead "Allow sub-agents" checkbox, level, billing and agent names, and the terminal defaulting to Claude | 8 | 20 | 14 | 4 |
 | 8 | [agent-discovery-fix.md](agent-discovery-fix.md) † | Finds agents outside fixed Windows folders and Gemini CLI. Browser Agents can show connection and sign-in. Replaces 16 hand-written agent lists with one catalog, and fixes MCP `scope_required` after connecting and the hidden Copilot registration gate | 2 | 16 | 6 | 0 |
-| 8a | [gemini-workbench-agent.md](gemini-workbench-agent.md) | Owner scope addition: Gemini CLI as a full Workbench agent. A CLI qualification probe first, then detection, an ACP client, sign-in, permission mapping (a contract decision), edit witness, recording hooks, MCP connect and names | — | — | — | — |
+| 8a | [gemini-workbench-agent.md](gemini-workbench-agent.md) | **Removed on 14 December 2026 by decision 135.** Owner scope addition: Gemini CLI as a full Workbench agent. A CLI qualification probe first, then detection, an ACP client, sign-in, permission mapping (a contract decision), edit witness, recording hooks, MCP connect and names | — | — | — | — |
 
 ### 3. Workbench: search, results and context
 
@@ -94,6 +94,6 @@ The simplification proposal ([simplification.md](simplification.md)) conflicted 
 Several files end with "Owner decisions". The ones that block implementation are:
 - ~~**Project name.**~~ Decided 13 December 2026: "project" everywhere users see it (item 5).
 - ~~**Workbench URLs.**~~ Decided 13 December 2026: each of the seven rail entries gets its own route (decision 109, item 16).
-- ~~**Gemini CLI.**~~ Decided 13 December 2026: Gemini CLI becomes a full Workbench agent in 1.9.1 (item 8a).
+- ~~**Gemini CLI.**~~ Decided 13 December 2026: Gemini CLI becomes a full Workbench agent in 1.9.1 (item 8a). Replaced on 14 December 2026: AIRK supports Google Antigravity, not Gemini CLI (decision 135).
 - ~~**Progress fields.**~~ Decided 13 December 2026: vector-build file counts are shown live beside the progress record and never saved (decision 110 as amended, item 18).
 - **Sample content.** Which design-sample features are removed outright and which wait for real data: item 9.

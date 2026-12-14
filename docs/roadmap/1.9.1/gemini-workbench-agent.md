@@ -1,5 +1,7 @@
 # Make Gemini CLI a full Workbench agent
 
+**Cancelled on 14 December 2026 by [decision 135](../../campaigns/workbench-v2/decisions.md).** AIRK supports Google Antigravity, not Gemini CLI. This note is kept as a record.
+
 Status: scope added by the owner on 13 December 2026 for 1.9.1. It replaces the earlier "MCP client only" decision recorded the same day. No code has changed.
 
 ## Decision

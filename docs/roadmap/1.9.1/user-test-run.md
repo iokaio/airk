@@ -2,7 +2,7 @@
 
 This is the plan and record for the first run of the [user testing procedure](../../development/testing/user-scenario-testing.md), with the [scenario catalog](../../development/testing/user-scenarios.md). The owner asked for it on 13 December 2026 ([decision 129](../../campaigns/workbench-v2/decisions.md)).
 
-**Status, 13 December 2026:** planned. Nothing has run. It starts when all ten screens and Gemini support have landed.
+**Status, 13 December 2026:** planned. Nothing has run. It starts when all ten screens have landed.
 
 ## Assignments
 

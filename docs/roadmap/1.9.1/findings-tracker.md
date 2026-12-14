@@ -141,22 +141,22 @@ Remedy: [project-spaces-and-terminology-fix.md](project-spaces-and-terminology-f
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| COP-B03 | blocker | Folder added is reported but looks unsearchable until Make readable (the Make readable part is wrong; setup creates the set) | Open | | |
-| ASTRA-020 | blocker | A newly created project does not appear in the picker | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
-| ASTRA-013 | blocker | Empty terminal picker has no route to creating a project | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
-| SOL-038 | blocker | Terminal "No projects" suggests starting an already running service | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
-| AGY-BM-07 | major | Index sets versus project spaces; claims Make readable is required (wrong for new folders) | Open | | |
-| OPUS-033 | major | Folder-added result says nothing about searching it and has no Workbench link | Open | | |
-| OPUS-032 | major | Project space, index set, project and workspace all name one object | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
-| COP-M14 | major | Several names for one project and scope journey | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
-| grok-038 | major | Three different empty-state names for the same setup chain | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
-| AGY-CLI-04 | major | Empty terminal catalog shows an irrelevant start hint and no setup command | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
-| COP-M02 | major | Terminal has no setup action for an empty project or index scope | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
-| fable-TRM-01 | major | Terminal empty project list names no command | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
-| OPUS-043 | major | Terminal "No projects" and "no default read indexes" messages name no command or page | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
-| fable-BMG-07 | minor | Add folder result leads nowhere; browser index detail has no Open Workbench | Open | | |
-| fable-BMG-13 | minor | "Make readable" section and catalog jargon on every index | Open | | |
-| fable-BMG-08 | minor | Same object named project space, index set, project, workspace, search scope | Open | | |
+| COP-B03 | blocker | Folder added is reported but looks unsearchable until Make readable (the Make readable part is wrong; setup creates the set) | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench" |
+| ASTRA-020 | blocker | A newly created project does not appear in the picker | Closed | `7d791281a`, `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench"; terminal part in `7d791281a` |
+| ASTRA-013 | blocker | Empty terminal picker has no route to creating a project | Open | `7d791281a`, `55b767a9a` | Browser needs nothing more; the terminal F4 setup key follows in lane C |
+| SOL-038 | blocker | Terminal "No projects" suggests starting an already running service | Open | `7d791281a`, `55b767a9a` | Browser needs nothing more; the terminal F4 setup key follows in lane C |
+| AGY-BM-07 | major | Index sets versus project spaces; claims Make readable is required (wrong for new folders) | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench" |
+| OPUS-033 | major | Folder-added result says nothing about searching it and has no Workbench link | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench" |
+| OPUS-032 | major | Project space, index set, project and workspace all name one object | Open | `7d791281a`, `55b767a9a` | Projects and indexes landed; old names remain on screens listed in `oldNames.dom.test.mjs` and `old-names.test.mjs` |
+| COP-M14 | major | Several names for one project and scope journey | Open | `7d791281a`, `55b767a9a` | Projects and indexes landed; old names remain on screens listed in `oldNames.dom.test.mjs` and `old-names.test.mjs` |
+| grok-038 | major | Three different empty-state names for the same setup chain | Open | `7d791281a`, `55b767a9a` | Projects and indexes landed; old names remain on screens listed in `oldNames.dom.test.mjs` and `old-names.test.mjs` |
+| AGY-CLI-04 | major | Empty terminal catalog shows an irrelevant start hint and no setup command | Open | `7d791281a`, `55b767a9a` | Browser needs nothing more; the terminal F4 setup key follows in lane C |
+| COP-M02 | major | Terminal has no setup action for an empty project or index scope | Open | `7d791281a`, `55b767a9a` | Browser needs nothing more; the terminal F4 setup key follows in lane C |
+| fable-TRM-01 | major | Terminal empty project list names no command | Open | `7d791281a`, `55b767a9a` | Browser needs nothing more; the terminal F4 setup key follows in lane C |
+| OPUS-043 | major | Terminal "No projects" and "no default read indexes" messages name no command or page | Open | `7d791281a`, `55b767a9a` | Browser needs nothing more; the terminal F4 setup key follows in lane C |
+| fable-BMG-07 | minor | Add folder result leads nowhere; browser index detail has no Open Workbench | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench" |
+| fable-BMG-13 | minor | "Make readable" section and catalog jargon on every index | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "an index in a project names the project and offers no second way to make it readable" |
+| fable-BMG-08 | minor | Same object named project space, index set, project, workspace, search scope | Open | `55b767a9a` | Projects and indexes landed; old names remain on screens listed in `oldNames.dom.test.mjs` and `old-names.test.mjs` |
 
 ## WP-06 · Navigation between Management and Workbench
 
@@ -164,15 +164,15 @@ Remedy: [management-workbench-navigation-fix.md](management-workbench-navigation
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| AGY-BM-03 | blocker | No Workbench link in browser Management; index detail Open Workbench suppressed; Add folder result leads nowhere | Open | | |
-| grok-known-03 | blocker | Open group has only Help and Project spaces; Search and Review open the same picker; empty picker dead-ends | Open | | |
-| grok-003 | major | Browser "Search and evidence" and "Review" render only the project picker | Open | | |
-| fable-BMG-02 | major | Search and evidence, Review and the scoring page are project pickers; scoring links in a loop | Open | | |
+| AGY-BM-03 | blocker | No Workbench link in browser Management; index detail Open Workbench suppressed; Add folder result leads nowhere | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench" and "Open Workbench in the menu opens the last project, the only project, or the Projects page" |
+| grok-known-03 | blocker | Open group has only Help and Project spaces; Search and Review open the same picker; empty picker dead-ends | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "Open Workbench in the menu opens the last project, the only project, or the Projects page" and "without a project, the Projects page gives the step that creates one" |
+| grok-003 | major | Browser "Search and evidence" and "Review" render only the project picker | Open | `55b767a9a` | Menu fixed; old addresses remain for SCR-02, SCR-05 and SCR-08 |
+| fable-BMG-02 | major | Search and evidence, Review and the scoring page are project pickers; scoring links in a loop | Open | `55b767a9a` | Menu fixed; old addresses remain for SCR-02, SCR-05 and SCR-08 |
 | ASTRA-003 | major | VS Code "Open Workbench" on an index discards the index and opens the current scope | Open | | |
 | COP-M01 | major | VS Code index "Open Workbench" opens a generic Workbench | Open | | |
 | OPUS-053 | major | Workbench "Switch workspace" and "Project picker" land on Indexes and sources | Open | | |
-| OPUS-034 | minor | Browser index detail never shows "Open Workbench" because `onUseScope` is not passed | Open | | |
-| SOL-048 | minor | Search and evidence loses its guided task when routed through the picker | Open | | |
+| OPUS-034 | minor | Browser index detail never shows "Open Workbench" because `onUseScope` is not passed | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "an index in a project names the project and offers no second way to make it readable" and captures of the index page |
+| SOL-048 | minor | Search and evidence loses its guided task when routed through the picker | Open | `55b767a9a` | Menu fixed; old addresses remain for SCR-02, SCR-05 and SCR-08 |
 
 ## WP-07 · Agent conversation readiness
 
@@ -259,7 +259,9 @@ Remedy: [agent-discovery-fix.md](agent-discovery-fix.md).
 | ASTRA-012 | minor | "Find a project helper" lists projects without checking any helper | Open | | |
 | COP-M05 | major | Agent profiles offer actions before helper availability (fix shared with agent-chat-readiness-fix.md) | Open | | |
 
-## WP-08a · Gemini CLI as a Workbench agent
+## WP-08a · Gemini CLI as a Workbench agent (removed from 1.9.1)
+
+Decision 135 removed the package. Its three findings stay here until SCR-06 proves the agent names and the missing-agent reason.
 
 Remedy: [gemini-workbench-agent.md](gemini-workbench-agent.md).
 
@@ -433,7 +435,7 @@ Remedy: [browser-workbench-navigation-fix.md](browser-workbench-navigation-fix.m
 | COP-M03 | major | Browser rail omits shared destinations (on manage and loading pages) | Open | | |
 | grok-006 | major | `projectPageDestinations` is a subset of `WORKBENCH_NAVIGATION` | Open | | |
 | fable-VWB-10 | major | Nineteen rail entries: duplicates, misnamed targets, entries that leave the Workbench | Open | | |
-| grok-020 | major | Destination lists are written by hand in several places | Open | | |
+| grok-020 | major | Destination lists are written by hand in several places | Open | `55b767a9a` | Browser Management landed; VS Code and the terminal follow |
 | grok-036 | cosmetic | VS Code loading shell shows only three destinations | Open | | |
 | AGY-BW-09 | major | Search options Context is a separate local list | Open | | |
 | fable-BWB-07 | minor | Second "Workbench activities" row duplicates the rail | Open | | |
@@ -466,13 +468,13 @@ Remedy: [browser-management-pages-fix.md](browser-management-pages-fix.md).
 | AGY-BM-05 | major | Check folder logs disabled; points to an unrelated picker | Open | | |
 | ASTRA-029 | major | Following a job into a project loses the folder and job | Open | | |
 | SOL-001 | major | View index logs detours through the generic picker | Open | | |
-| ASTRA-011 | major | Load more indexes replaces the first page | Open | | |
+| ASTRA-011 | major | Load more indexes replaces the first page | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
 | OPUS-037 | major | Overview has no next-step guidance or Workbench link | Open | | |
 | fable-BMG-06 | major | Overview does not show what a new user must do next | Open | | |
 | grok-031 | major | Overview should be the first-run hub; progress mislabels vector builds | Open | | |
-| AGY-BM-10 | major | Add source folder has no Browse; exclusions need Check source policy first | Open | | |
-| COP-M07 | major | Later source operations use free-text paths | Open | | |
-| COP-M06 | major | Source pagination says "add it with airk" with no command | Open | | |
+| AGY-BM-10 | major | Add source folder has no Browse; exclusions need Check source policy first | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
+| COP-M07 | major | Later source operations use free-text paths | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
+| COP-M06 | major | Source pagination says "add it with airk" with no command | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
 | ASTRA-016 | major | "Open Workspace switching" opens Overview | Open | | |
 | SOL-021 | major | Same: workspace Help destination resolves to Overview | Open | | |
 | AGY-BM-12 | major | Feedback project handoff drops the report intent | Open | | |
@@ -488,9 +490,9 @@ Remedy: [browser-management-pages-fix.md](browser-management-pages-fix.md).
 | SOL-005 | minor | Browser restart stops the service and asks for terminal steps | Open | | |
 | SOL-002 | minor | Older log entries have no recovery action | Open | | |
 | grok-040 | minor | Jobs and logs tab/route mapping; vector counts wrong from Jobs | Open | | |
-| AGY-BM-13 | minor | Pause/Resume and Watch/Stop watching all shown at once | Open | | |
-| OPUS-035 | minor | Review setup disabled with a hint for one case only | Open | | |
-| AGY-BM-15 | minor | ?index and ?set lost from the browser URL | Open | | |
+| AGY-BM-13 | minor | Pause/Resume and Watch/Stop watching all shown at once | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
+| OPUS-035 | minor | Review setup disabled with a hint for one case only | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
+| AGY-BM-15 | minor | ?index and ?set lost from the browser URL | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
 | grok-028 | minor | Empty catalog is the real create path the picker should lead to | Open | | |
 | AGY-BM-16 | minor | Help maps workspace to Overview and management to Indexes | Open | | |
 | COP-N07 | minor | Help trust/report actions reveal instructions instead of opening a page | Open | | |
@@ -498,8 +500,8 @@ Remedy: [browser-management-pages-fix.md](browser-management-pages-fix.md).
 | SOL-003 | minor | Direct-load guide links lose the guide | Open | | |
 | AGY-BM-14 | minor | Gate text for non-browser hosts (unreachable branch) and no sign-out | Open | | |
 | grok-018 | minor | Gate and 401 page do not mention the Start-menu shortcut | Open | | |
-| fable-BMG-05 | minor | "Workspace switching" holds only saved folder defaults | Open | | |
-| ASTRA-028 | minor | Invalid folder paths silently disable Review folder default | Open | | |
+| fable-BMG-05 | minor | "Workspace switching" holds only saved folder defaults | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
+| ASTRA-028 | minor | Invalid folder paths silently disable Review folder default | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
 | fable-BMG-11 | minor | Project pages show only the coverage card and an installation-wide link | Open | | |
 | OPUS-041 | minor | Coverage card on every project page; rail entries share pages | Open | | |
 | SOL-006 | minor | Moved-folder notice lost without a stored baseline | Open | | |
@@ -572,5 +574,5 @@ Remedy: [shared-catalogs-and-wording-fix.md](shared-catalogs-and-wording-fix.md)
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| grok-020 | major | Seven hand-written destination lists with drifting labels | Open | | |
+| grok-020 | major | Seven hand-written destination lists with drifting labels | Open | `55b767a9a` | Browser Management landed; VS Code and the terminal follow |
 | AGY-UI-05 | minor | Help links built as legacy hash links | Open | | |
