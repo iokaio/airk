@@ -368,6 +368,39 @@ test('a folder added a moment ago reads as indexing until its first index is rea
   });
 });
 
+test('a source folder change shows as indexing, and its folder as included once that ends', edge, async t => {
+  const project = '5c'.repeat(32);
+  let step = 'paused';
+  const source = (name, owner) => ({ kind: 'source', value: { id: 'src_' + name.repeat(16), index_id: READY, owner, aliases: [],
+    canonical_path: 'C:\\fixture\\' + name, enabled: step === 'done' } });
+  const answer = (operation, input) => {
+    switch (operation) {
+      case 'service.health': return { observation: { instance: '11'.repeat(16) } };
+      case 'catalog.page': { const { kind } = input.catalog_page.request;
+        return { page: { namespace, revision: 7, continuation: null, items: kind === 'indexes' ? [rows[0]] : kind === 'sources' ? [source('1a', true), source('2b', false)] : [] } }; }
+      case 'catalog.detail': return { detail: { namespace, revision: 7, item: rows[0] } };
+      case 'indexes.status': return step === 'done' ? tool(observed)
+        : { refusal: { status: 409, error: { code: 'scoped_read_unavailable', class: 'refused', retryable: false } } };
+      case 'indexes.progress': return { status: 'progress', project, project_paused: step === 'paused', queued_jobs: [], observation: null,
+        pending_job: step === 'done' ? null : jobOf('index', 'pending') };
+      default: return {};
+    }
+  };
+  await withStatusPage(t, answer, async browser => {
+    const folders = `[...document.querySelectorAll('main tr')].filter(row => row.checkVisibility() && /fixture.(1a|2b)/.test(row.textContent)).map(row => row.cells[1].textContent).join()`;
+    await openStatus(browser, READY, 'ready-index');
+    assert.deepEqual((({ readiness, reason }) => [readiness, reason])(await browser.evaluate(shown(READY))),
+      ['Paused', 'A change to this index is waiting until indexing resumes.']);
+    await clickButton(browser, 'Sources', '[aria-label="Index views"] button');
+    await until(browser, `${folders} === 'Not included,Not included'`, 'the folders while the change waits');
+    step = 'applying';
+    await clickButton(browser, 'Refresh');
+    await until(browser, `(${shown(READY)})?.readiness === 'Indexing'`, 'the change being applied');
+    step = 'done';
+    await until(browser, `(${shown(READY)})?.readiness === 'Ready' && ${folders} === 'Included,Included'`, 'the folders once the change is applied');
+  });
+});
+
 test('legacy index labels use their source folder in the list, filter and details', edge, async t => {
   const nativeName = '4a'.repeat(32);
   const legacy = row(READY, nativeName, 'Field notes');

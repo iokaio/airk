@@ -63,8 +63,10 @@ export function useIndexStatuses(targets: readonly IndexTarget[], session: unkno
           continue;
         }
         const binding = bindings.current.get(id) ?? '';
-        const [result, progress] = await Promise.all([read(id),
-          isDigest(binding) ? call(OPS.indexesProgress, body.indexesProgress(binding)) : undefined]);
+        const work = () => isDigest(binding) ? call(OPS.indexesProgress, body.indexesProgress(binding)) : undefined;
+        const [result, observed] = await Promise.all([read(id), work()]);
+        // A refused status can take longer than the jobs that explain it, so they are read again.
+        const progress = epoch === state.epoch && result.kind === 'failed' ? await work() : observed;
         if (epoch !== state.epoch) break;
         setEntries((previous) => new Map(previous).set(id, { phase: 'done', result, progress, at: Date.now() }));
       }

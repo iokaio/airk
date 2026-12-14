@@ -110,10 +110,29 @@ function jobsOf(payload: Rec): { job: Rec | null; waiting: boolean; last: Rec | 
   return { job, waiting: job !== null && job.state !== 'running', last };
 }
 
+/**
+ * The service refuses to read an index while a change to its folders waits or
+ * is applied. Its jobs then say what is happening; any other refusal stands.
+ */
+function refusedStatus(reply: CallResult, progress: CallResult | undefined): IndexStatusView {
+  const refused = refusalReason(reply);
+  if (reply.kind !== 'failed' || refused.reindexRequired) return refused;
+  const body = withWork({}, progress);
+  const { job, waiting } = jobsOf(body);
+  const changing = job !== null && !READ_ONLY_JOBS.has(job.kind);
+  if (changing && waiting && rec(body.work)?.project_paused === true) {
+    return { ...refused, readiness: 'paused', retryable: false, reason: 'A change to this index is waiting until indexing resumes.' };
+  }
+  if (changing || reply.envelope.error.code === 'catalog_clock_pending') {
+    return { ...refused, readiness: 'indexing', retryable: true, reason: 'AIRK is applying a change to this index. You can search it again when that finishes.' };
+  }
+  return refused;
+}
+
 /** What the Indexes page shows for one `indexes.status` reply and the `indexes.progress` reply read with it. */
 export function indexStatusView(reply: CallResult, progress?: CallResult): IndexStatusView {
   const payload = statusBody(reply);
-  if (payload === null) return refusalReason(reply);
+  if (payload === null) return refusedStatus(reply, progress);
   const body = withWork(payload, progress);
   const status = statusSummary(body);
   const indexError = rec(body.index_error);

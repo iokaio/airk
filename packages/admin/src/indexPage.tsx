@@ -805,7 +805,11 @@ export function IndexDetail(props: {
     requestedReload.current = props.reload;
     void runDetail(OPS.catalogDetail, body.catalogDetail({ kind: 'index', id: props.id }, null));
   };
-  useLayoutEffect(load, [props.id, props.reload]);
+  // Indexing can include a new source folder, so its end reads the catalog again.
+  const [finished, setFinished] = useState(0);
+  const changing = useRef(false);
+  const current = props.reload + finished;
+  useLayoutEffect(load, [props.id, current]);
   // While a reload of the same index is pending, the last loaded details stay
   // shown, so the panels below (progress, running reviews) keep their state.
   const lastGood = useRef<{ id: string; detail: Rec } | null>(null);
@@ -826,7 +830,7 @@ export function IndexDetail(props: {
     }
   }, [d, loaded, statusReload]);
   const request = { reload: props.reload, onRevision: props.onRevision };
-  const sources = useKeptPages({ kind: 'sources', indexId: props.id, ...request });
+  const sources = useKeptPages({ kind: 'sources', indexId: props.id, ...request, reload: current });
   const memberships = useKeptPages({ kind: 'memberships', indexId: props.id, ...request });
   const projects = useKeptPages({ kind: 'projects', ...request });
   const binding = text(rec(index?.backing)?.binding);
@@ -840,6 +844,12 @@ export function IndexDetail(props: {
   const entry = retired ? undefined : known.current;
   const status = entry?.phase === 'done' ? indexStatusView(entry.result, entry.progress) : null;
   const activity = entry?.phase === 'done' ? indexActivity(entry.result, entry.progress) : null;
+  useEffect(() => {
+    if (entry?.phase !== 'done') return;
+    const now = entry.result.kind !== 'ok' || status?.readiness === 'indexing';
+    if (changing.current && !now) setFinished(value => value + 1);
+    changing.current = now;
+  }, [entry]);
   const watching = useWatchSetting(binding, props.reload, pageVisible && index !== null && !retired);
   const indexing = { on: activity?.paused == null ? null : !activity.paused, checking: latest?.phase !== 'done' };
   const searchableIn = memberships.rows?.map(row => {
@@ -876,8 +886,6 @@ export function IndexDetail(props: {
       <p>Rebuild {name} to search it again.</p>
       <ReindexAction project={binding} name={name} onActivity={props.onActivity} />
     </Panel>}
-    {!retired && status?.reason && !status.reindexRequired && status.readiness !== 'indexing' &&
-      <p class="need" data-field="reason"><Text value={status.reason} /></p>}
     <section hidden={retired || tab !== 'overview'}>
       {searchableIn && <MakeSearchable index={index} memberCount={searchableIn.length} onChanged={props.onChanged} />}
       {searchableIn?.length !== 0 && <Panel title="Projects using this index">
@@ -888,7 +896,12 @@ export function IndexDetail(props: {
             ? <p class="error" role="alert">AIRK could not read the projects that use this index. Choose Refresh to try again.</p>
             : <p role="status">Reading the projects that use this index…</p>}
       </Panel>}
-      <Panel title="Indexing"><IndexingLine activity={activity} onActivity={props.onActivity} /></Panel>
+      <Panel title="Indexing">
+        <IndexingLine activity={activity} onActivity={props.onActivity} />
+        {/* It can arrive late, so it stands where it moves no control. */}
+        {status?.reason && !status.reindexRequired && status.readiness !== 'indexing' &&
+          <p class="need" data-field="reason"><Text value={status.reason} /></p>}
+      </Panel>
       <details class="airk-technical-details" onToggle={event => setFollowing(event.currentTarget.open)}>
         <summary>Details</summary>
         {status?.semantic && <p data-field="semantic" data-value={status.semanticState ?? ''}>Meaning-based search: <Text value={status.semantic} /></p>}
@@ -910,7 +923,7 @@ export function IndexDetail(props: {
           {!sourceChange && <><h3>Pending source change</h3>
             <PendingSource indexId={props.id} name={name} onResolved={setResolvedSource} /></>}
           <h3>Source policy</h3>
-          {!retired && <PolicyPanel indexId={props.id} name={name} open={tab === 'sources'} reload={props.reload} onRead={setPolicy} />}
+          {!retired && <PolicyPanel indexId={props.id} name={name} open={tab === 'sources'} reload={current} onRead={setPolicy} />}
         </MoreDetails>
       </Panel>
       {editing && <Panel title="Edit sources">
@@ -918,6 +931,7 @@ export function IndexDetail(props: {
           exclusion={editing.exclusion} resolvedSource={resolvedSource} onCancel={() => setEditing(null)} onApplied={result => {
             const id = str(rec(result.receipt)?.operation_id);
             if (id !== null && isIncarnation(id)) setSourceChange(id);
+            changing.current = true;
             props.onChanged();
           }} />
       </Panel>}

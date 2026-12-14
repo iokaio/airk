@@ -144,6 +144,22 @@ const live = { ...published, freshness: { state: 'unavailable', live_source_veri
 const unpublished = { version: '1.9.1', health: 'unknown', index_state: 'unavailable', publication: null, files: null, chunks: null,
   freshness: { state: 'unavailable', live_source_verified: false }, index_error: { code: 'index_status_unavailable', retryable: false } };
 
+test('a refused status follows the change that is waiting or being applied, and only that', () => {
+  const refused = code => ({ kind: 'failed', status: 409, envelope: { schema: 'airk-admin/1', ok: false, error: { code, class: 'refused', retryable: false } } });
+  const jobs = (paused, kind, state) => ({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.progress',
+    result: { status: 'progress', project_paused: paused, queued_jobs: [], observation: null, pending_job: kind ? { id: 'a1'.repeat(32), kind, state } : null } } });
+  const state = (code, progress) => { const { readiness, reason, files, retryable } = indexStatusView(refused(code), progress); return [readiness, reason, files, retryable]; };
+  const waiting = ['paused', 'A change to this index is waiting until indexing resumes.', null, false];
+  const applying = ['indexing', 'AIRK is applying a change to this index. You can search it again when that finishes.', null, true];
+  assert.deepEqual(state('scoped_read_unavailable', jobs(true, 'configure', 'pending')), waiting);
+  assert.deepEqual(state('index_read_unavailable', jobs(false, 'index', 'pending')), applying);
+  assert.deepEqual(state('catalog_clock_pending', jobs(false)), applying);
+  const other = ['unavailable', 'The selected action is unavailable for this folder or permission. Review which folders this connection can access.', null, false];
+  assert.deepEqual(state('scoped_read_unavailable', jobs(true)), other);
+  assert.deepEqual(state('scoped_read_unavailable', jobs(false, 'verify', 'pending')), other);
+  assert.deepEqual(state('scoped_read_unavailable'), other);
+});
+
 test('an index without a publication is indexing while its first jobs wait or run', () => {
   for (const [name, progress, reason] of [
     ['nothing started', {}, 'AIRK has not started indexing this folder yet.'],
