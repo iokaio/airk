@@ -2156,10 +2156,11 @@ test('browser Send refuses an unacknowledged Full preview without dispatching ev
 });
 
 
-test('Admin Records and Local scoring admit only service reads until a project is chosen', {
+test('Admin Records and Local scoring admit only service reads, and no link on Local scoring leads back to it', {
   skip: browserSkip, timeout: 30_000,
 }, async t => {
   const calls = [];
+  let statusRead;
   const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url.startsWith('/admin/spaces/')) {
       return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
@@ -2172,6 +2173,7 @@ test('Admin Records and Local scoring admit only service reads until a project i
     const request = JSON.parse(Buffer.concat(chunks).toString());
     const operation = req.url.split('/').at(-1);
     calls.push(operation);
+    if (operation === 'workbench.scoring_status') statusRead?.resolve();
     const result = operation === 'service.health' ? { observation: { instance: 'af'.repeat(16) } }
       : operation === 'agents.settings' ? { document: {
         schema: 'airk.agent.settings/1', path: 'agent-settings.json', exists: true, section: '',
@@ -2210,9 +2212,9 @@ test('Admin Records and Local scoring admit only service reads until a project i
 
   calls.length = 0;
   await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/scoring' });
-  const options = projectBase + '/workbench/search#local-scoring';
+  const options = projectBase + '/workbench/search#local-scoring', scoringPage = '/admin/spaces/service/manage/scoring';
   const score = 'document.querySelector(\'main section[aria-label="Local scoring"]\')';
-  await browser.observed(link(options) + ' && ' + score + '?.innerText.includes("Local scoring is ready")');
+  await browser.observed(score + '?.innerText.includes("Local scoring is ready")');
   const settings = await browser.evaluate('[...' + score + '.querySelectorAll(\'input[type=checkbox]\')].map(input=>[input.closest("label").innerText.trim(),input.checked,input.disabled])');
   assert.deepEqual(settings, [['Sort passage search results', true, true], ['Select screen context', true, true]]);
   const details = score + '.querySelector(".airk-technical-details")';
@@ -2221,10 +2223,16 @@ test('Admin Records and Local scoring admit only service reads until a project i
   assert.equal(scoring.model_revision, 'f7481e6055501a30fb19d090657df9ec1f79ab2c');
   assert.equal(scoring.verification, 'verified');
   assert.equal(await browser.evaluate(score + '.innerText.includes(' + JSON.stringify(scoring.model_revision) + ')'), false);
-  assert.deepEqual([...calls].sort(), ['catalog.page', 'service.health', 'workbench.scoring_status']);
+  assert.deepEqual([...calls].sort(), ['service.health', 'workbench.scoring_status']);
+  const links = await browser.evaluate('[...document.querySelectorAll("main a")].map(node => new URL(node.href)).map(url => url.pathname + url.hash)');
+  assert.deepEqual(links.filter(target => target === scoringPage || target.endsWith('#local-scoring')), []);
   assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("button, a")].map(node => node.innerText).filter(label => /download/i.test(label))'), []);
-  await browser.evaluate(link(options) + '.click()');
-  await browser.observed('document.querySelector("h1")?.innerText === "Local scoring"');
-  assert.equal(await browser.evaluate('location.pathname + location.hash'), options);
+  // A bookmark of the scoring panel that Search had opens this page.
+  statusRead = Promise.withResolvers();
+  await browser.call('Page.navigate', { url: origin + options });
+  // The page leaves at once, which ends any script running in it, so wait for the next page to read its status.
+  await statusRead.promise;
+  await browser.observed(score + '?.innerText.includes("Local scoring is ready")');
+  assert.equal(await browser.evaluate('location.pathname + location.hash'), scoringPage);
   assert.ok(!calls.includes('workbench.scoring.review') && !calls.includes('workbench.scoring.download'));
 });

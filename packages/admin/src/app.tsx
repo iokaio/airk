@@ -506,7 +506,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
             })) : undefined}
         />)}
         {browser && page === 'records' && <div key={settingsRead}><BrowserRecordSettings /><BrowserProjects purpose="records" /></div>}
-        {browser && page === 'scoring' && <div key={settingsRead}><BrowserScoringStatus allowDownload={false} /><BrowserProjects purpose="scoring" /></div>}
+        {browser && page === 'scoring' && <div key={settingsRead}><BrowserScoringStatus allowDownload={false} /></div>}
         {view('search', browser ? <BrowserProjects purpose={isBrowserReviewRoute(pageRoute('search').params.get('tool')) ? 'review' : 'search'} />
           : <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}
         {view('help', <>

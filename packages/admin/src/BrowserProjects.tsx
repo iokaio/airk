@@ -3,7 +3,7 @@ import type { JSX } from 'preact';
 import { createNameResolver } from '../../ui/src/nameResolver';
 import { TERMS } from '../../ui/src/terms';
 import { useEffect, useState } from 'preact/hooks';
-import { browserPath, LOCAL_SCORING_ANCHOR, WORKBENCH_REVIEW_ANCHOR } from './browserRoutes';
+import { browserPath, WORKBENCH_REVIEW_ANCHOR } from './browserRoutes';
 import { listProjects, type KnownProject } from './projectSpace';
 
 const pickerTitles = {
@@ -11,7 +11,6 @@ const pickerTitles = {
   review: 'Choose a project to review changed files',
   feedback: 'Choose a project for feedback',
   records: 'Choose a project to review its records',
-  scoring: 'Choose a project to review scoring options',
 } as const;
 type PickerPurpose = keyof typeof pickerTitles;
 
@@ -25,8 +24,6 @@ function ProjectLinks({ project, purpose }: { project: KnownProject; purpose: Pi
       return <a class="admin-action" aria-label={'Review project ' + project.name} href={search + WORKBENCH_REVIEW_ANCHOR}>Open Workbench</a>;
     case 'records':
       return <a class="admin-action" aria-label={project.name + ' records'} href={browserPath({ space, area: 'workbench', view: 'records' })}>View records</a>;
-    case 'scoring':
-      return <a class="admin-action" aria-label={project.name + ' scoring options'} href={search + LOCAL_SCORING_ANCHOR}>Scoring options</a>;
     case 'feedback':
       return <a class="admin-action" aria-label={'Continue with this project, ' + project.name} href={browserPath({ space, area: 'manage', view: 'help' })}>Continue with this project</a>;
   }
