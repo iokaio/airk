@@ -15,7 +15,8 @@ import { presentResult, type OutcomeSummary } from '../../ui/src/resultPresenter
 import type { PublicManagementObservation } from '../../vscode/src/management/pageState';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { body, OPS } from './operations';
-import type { AgentCli, AgentManualEntry, WorkbenchClientInstallation } from '../../contracts-gen/i3';
+import type { AgentCatalogRow, AgentCli, AgentManualEntry, WorkbenchClientInstallation } from '../../contracts-gen/i3';
+import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
 import { CLIENT_INVENTORY_OPERATION, observeBrowserClientInventory } from './api';
 import { folderLabels, readableFolderPath } from './folderPicker';
 import { Panel, Text, type CallState, useCall, useNamedCall } from './render';
@@ -300,11 +301,10 @@ export function ManualCard(props: { entries: readonly AgentManualEntry[]; url: s
 
 // ---------------------------------------------------------------------------
 
-const CLIENT_NAMES: Readonly<Record<string, string>> = {
-  claude: 'Claude Code', copilot: 'GitHub Copilot', grok: 'Grok',
-  agy: 'Google Antigravity', codex: 'Codex', vscode: 'GitHub Copilot', gemini: 'Gemini CLI',
-};
-export const agentName = (id: string): string => Object.hasOwn(CLIENT_NAMES, id) ? CLIENT_NAMES[id] : 'Installed agent';
+const agentCatalog: readonly AgentCatalogRow[] = AGENT_CATALOG.windows;
+const agentDefinition = (id: string) => agentCatalog.find(agent => agent.id === id || agent.aliases.includes(id));
+export const agentName = (id: string): string => agentDefinition(id)?.display_name ?? 'Installed agent';
+const geminiWorkbenchReason = agentDefinition('gemini')?.workbench_unavailable_reason;
 
 function publicInstalledAgentReport(value: unknown): unknown {
   const result = obj(value);
@@ -338,6 +338,7 @@ export type AgentConnectionView = {
     status_label?: string | null;
   }[];
   connections?: readonly { agent: string; status: string | null }[];
+  geminiSettingsObserved?: boolean;
   results?: readonly unknown[];
   action?: PublicManagementObservation;
   readFailed?: boolean;
@@ -523,8 +524,16 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
   const read = () => { if (editor) editor.check(); else void run(CLIENT_INVENTORY_OPERATION, {}); };
   useEffect(() => { if (!editor) read(); }, []);
   const installed = editor?.installed ?? installationsOf(state);
-  const clients = [...new Set([...(installed?.map(row => row.adapter_id) ?? []), ...(editor?.checks?.map(row => row.adapter_id) ?? []),
-    ...(editor?.connections?.map(row => row.agent) ?? [])])];
+  const geminiObserved = !!installed?.some(row => row.adapter_id === 'gemini' && row.executable)
+    || !!editor?.checks?.some(row => row.adapter_id === 'gemini' && row.executable)
+    || !!editor?.connections?.some(row => row.agent === 'gemini')
+    || editor?.geminiSettingsObserved === true;
+  const clients = [...new Set([
+    ...(installed?.map(row => row.adapter_id) ?? []),
+    ...(editor?.checks?.map(row => row.adapter_id) ?? []),
+    ...(editor?.connections?.map(row => row.agent) ?? []),
+    ...(geminiObserved ? ['gemini'] : []),
+  ])].filter(id => id !== 'gemini' || geminiObserved);
   const [review, setReview] = useState<'connect' | 'repair' | 'disconnect'>();
   const [client, setClient] = useState<'claude' | 'codex' | 'vscode'>('codex');
   const [folder, setFolder] = useState(editor?.folders[0] ?? '');
@@ -544,6 +553,7 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
     : undefined;
   function connectionOf(id: string): string {
     const configured = editor?.connections?.find(row => row.agent === id || (id === 'copilot' && row.agent === 'vscode'));
+    if (!configured && id === 'gemini') return editor?.geminiSettingsObserved ? 'Settings found' : 'No AIRK connection';
     if (!configured) return editor?.readFailed ? 'Connection unavailable' : editor ? 'Available to connect' : 'Not checked';
     if (configured.status === 'ok') return 'Connected';
     if (configured.status && ['https_endpoint_mismatch', 'https_unknown_connection', 'https_helper_missing', 'stdio_retired', 'stdio_missing_command'].includes(configured.status)) return 'Needs repair';
@@ -562,12 +572,14 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
     {editor?.previousConnections && <p>Last checked connections. Check status to see the current configuration.</p>}
     {clients.length ? ui.CompactTable({
       label: 'Detected agents', rows: clients, key: id => id, columns: [
-        { label: 'Client', cell: agentName },
+        { label: 'Client', cell: (id: string) => id === 'gemini'
+          ? <>{agentName(id)}<div class="muted">{geminiWorkbenchReason}</div></>
+          : agentName(id) },
         { label: 'Connection', cell: connectionOf },
         { label: 'Sign-in', cell: checkLabel },
         ...(editor ? [{ label: 'Settings', cell: (id: string) => {
           const agent = settingsAgent(id);
-          return agentName(agent) === 'Installed agent' ? null
+          return agent === 'gemini' || agentName(agent) === 'Installed agent' ? null
             : <button type="button" aria-label={`Agent settings for ${agentName(agent)}`}
               onClick={() => editor.openSettings(agent)}>Agent settings</button>;
         } }] : []),

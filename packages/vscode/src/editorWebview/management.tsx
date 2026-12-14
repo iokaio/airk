@@ -14,6 +14,7 @@ import { JobsAndLogs } from '../../../admin/src/jobsAndLogs';
 import { Usage } from '../../../admin/src/usage';
 import { presentationComponents } from '../../../ui/src/presentation';
 import type { AdminUiRequest } from '../adminUiContract';
+import { PROJECT_FILES } from '../airkctl/agents/recognizer';
 import { createManagementPort } from './managementPort';
 import { RecordSettings, SavedRunActivity, type RecordPolicyChange } from '../../../admin/src/recordSettings';
 import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate, SettingsDocument, SkillChange } from '../../../contracts-gen/i3';
@@ -158,6 +159,10 @@ function agentView(state: SharedState, send: SharedProps['send'], openSettings: 
   const lastSuccessfulRead = state.observations.reduce<PublicManagementObservation | undefined>((latest, row) =>
     row.operation === 'agents.list' && row.ok && (!latest || row.capturedAt >= latest.capturedAt) ? row : latest, undefined);
   const connections = (lastSuccessfulRead?.output as { entries?: AgentConnectionView['connections'] } | undefined)?.entries;
+  const checked = (lastSuccessfulRead?.output as { checked?: unknown } | undefined)?.checked;
+  const geminiPath = PROJECT_FILES.find(([agent]) => agent === 'gemini')?.[1].join('/');
+  const geminiSettingsObserved = !!geminiPath && Array.isArray(checked) && checked.some(path =>
+    typeof path === 'string' && path.replaceAll('\\', '/').endsWith('/' + geminiPath));
   const action = [...state.observations].reverse().find(row =>
     row.operation === 'agents.connect' || row.operation === 'agents.repair' || row.operation === 'agents.remove');
   const needsCheck = action?.error === 'session_outcome_unknown'
@@ -165,7 +170,7 @@ function agentView(state: SharedState, send: SharedProps['send'], openSettings: 
   return {
     folders: state.workspaceFolders,
     ready: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready',
-    checks, connections, action, needsCheck,
+    checks, connections, geminiSettingsObserved, action, needsCheck,
     checkResult, checkPending: state.agentCheckPending, pending: state.busy || state.agentCheckPending,
     readFailed: latestConnectionRead?.ok === false,
     previousConnections: !!connections?.length && (latestConnectionRead?.ok === false

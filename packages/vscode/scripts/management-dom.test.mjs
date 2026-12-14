@@ -1044,6 +1044,21 @@ window.adminReply = function(message) {
   ]);
   await click('Back to Agents', '#shared-management button');
   await contains('Agent connections');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Gemini CLI")'), false);
+  await show('agents', { observations: [
+    observation('agents.list', { entries: [], checked: [folder + '\\.gemini\\settings.json'], findings: [], blockers: [] }),
+    observation('workbench.clients', { clients: [{ adapter_id: 'codex', available: true, status_label: null }] }),
+  ] });
+  const geminiReason = 'Workbench does not support starting Gemini CLI. Use Google Antigravity (agy).';
+  await contains(geminiReason);
+  const geminiRow = '[...document.querySelectorAll("#shared-management tr")].find(row => row.cells[0]?.textContent.includes("Gemini CLI"))';
+  await see(geminiRow + ' != null');
+  assert.equal(await browser.evaluate(geminiRow + '.querySelectorAll("button, select, a[href]").length'), 0);
+  await show('agents', { observations: [
+    observation('agents.list', { entries: [], checked: [folder + '\\.mcp.json'], findings: [], blockers: [] }),
+    observation('workbench.clients', { clients: [{ adapter_id: 'codex', available: true, status_label: null }] }),
+  ] });
+  await see(geminiRow + ' == null');
   await click('Review connection');
   await contains('Add the AIRK connection to the selected client configuration.');
   await capture('editor-agents-review');

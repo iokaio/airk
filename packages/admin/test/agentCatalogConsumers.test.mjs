@@ -31,6 +31,7 @@ test('the generated inventory, connection, recording and sign-in menus have the 
   });
   const { AGENT_CATALOG } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64'));
   assert.deepEqual(Object.keys(AGENT_CATALOG).sort(), ['linux', 'macos', 'windows']);
+
   const ids = (rows, capability) => rows.filter(row => row[capability]).map(row => row.id);
   const pairs = (rows, capability) => rows.filter(row => row[capability]).map(row => [row.id, row[capability]]);
   for (const [platform, rows] of Object.entries(AGENT_CATALOG)) {
@@ -47,6 +48,7 @@ test('the generated inventory, connection, recording and sign-in menus have the 
       ['agy', 'agy acp --login'], ['codex', 'codex login'],
     ], platform);
     assert.deepEqual(rows.filter(row => !row.detect_installed && !row.launch_workbench).map(row => row.id), other, platform);
+
     const cannotStart = 'Workbench cannot start this agent.';
     assert.deepEqual(rows.filter(row => row.workbench_unavailable_reason)
       .map(row => [row.id, row.workbench_unavailable_reason]), [
@@ -75,11 +77,11 @@ const retained = [
   'crates/airkctl/src/cli/workbench/chat/live.rs match: claude, codex, copilot, grok, agy, gemini',
   'crates/airkctl/src/workbench/agent_feedback.rs match: claude, codex, copilot, grok',
   'crates/airkctl/src/workbench/agent_feedback.rs match: codex, grok, copilot, agy',
-  'packages/admin/src/AgentProfiles.tsx array: claude, codex, copilot, grok, agy, gemini',
+
   'packages/admin/src/agents.tsx array: claude, codex, copilot',
   'packages/admin/src/agents.tsx array: claude, codex, vscode',
   'packages/admin/src/agents.tsx array: claude, codex, vscode',
-  'packages/admin/src/agents.tsx map: claude, copilot, grok, agy, codex, vscode, gemini',
+
   'packages/admin/src/agents.tsx options: claude, codex, vscode',
   'packages/admin/src/recordSettings.tsx map: claude_code, codex, copilot, grok, antigravity',
   'packages/admin/src/usage.tsx map: claude_code, codex, cursor, gemini',

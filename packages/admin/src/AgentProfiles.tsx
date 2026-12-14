@@ -4,6 +4,7 @@ import { presentationComponents } from '../../ui/src/presentation';
 import { agentName } from './agents';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AgentCli, AgentSkillInventory, PermissionChange, PermissionLevel, PermissionReview, SkillAction, SkillFailure, SkillMutationResult, SkillRow } from '../../contracts-gen/i3';
+import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
 import { callProject } from './api';
 import { browserResult, listProjects, type KnownProject } from './projectSpace';
 import { browserPath, PROJECTS } from './browserRoutes';
@@ -15,7 +16,8 @@ const states = {
 };
 const sources = { factory: 'Default setting', saved: 'Saved setting', draft: 'This review' };
 
-const agents: readonly AgentCli[] = ['claude','codex','copilot','grok','agy','gemini'];
+const agents = AGENT_CATALOG.windows.filter(agent => agent.launch_workbench && agent.manage_skills)
+  .map(agent => agent.id as AgentCli);
 const labels: Record<PermissionLevel, string> = { full_access: 'Full access', automatic: 'Auto', ask_before_editing: 'Ask before editing' };
 
 class SkillRefused extends Error {
@@ -151,7 +153,7 @@ export function AgentProfiles({ project, editor, selectedAgent }: {
       {permission.policy.full_access_acknowledged ? <button type="button" onClick={event => stagePermission(event, { action: 'revoke_full_access' })}>Review revoking acknowledgement</button>
         : <><button type="button" onClick={event => stagePermission(event, { action: 'acknowledge_full_access' })}>Review Full access risk</button></>}
     </fieldset>}
-    {inventory && <><h3>Activity skills</h3><p>{inventory.readers.map(agentName).join(', ')}</p>
+    {inventory && <><h3>Activity skills</h3><p>{inventory.readers.filter(id => id !== 'gemini').map(agentName).join(', ')}</p>
       <table><thead><tr><th>Activity</th><th>Installed</th><th>Release</th><th>Actions</th></tr></thead>
         <tbody>{inventory.skills.map(row => <tr key={row.skill}><td>{row.activity}</td><td>{states[row.status]} {row.installed_release}</td>
           <td>{row.release}</td><td>{row.actions.map(action => !editor && (offline || action === 'restore')
