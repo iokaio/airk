@@ -141,203 +141,6 @@ fn pasted_text(keys: &[KEY_EVENT_RECORD]) -> Option<Input> {
     Some(Input::Paste { text, limited })
 }
 
-#[cfg(test)]
-#[test]
-fn buffered_windows_text_converts_return_into_literal_newlines() {
-    fn event(code: u16, unit: u16) -> KEY_EVENT_RECORD {
-        // SAFETY: zero is valid for the remaining numeric console event fields.
-        let mut key: KEY_EVENT_RECORD = unsafe { zeroed() };
-        key.bKeyDown = 1;
-        key.wVirtualKeyCode = code;
-        if code == VK_RETURN {
-            key.wVirtualScanCode = 0x1c;
-        }
-        key.uChar.UnicodeChar = unit;
-        key
-    }
-    let command: Vec<_> = "/send\r\nfollow-up"
-        .encode_utf16()
-        .map(|unit| event(if unit == 13 { VK_RETURN } else { VK_PACKET }, unit))
-        .collect();
-    assert_eq!(
-        pasted_text(&command),
-        Some(Input::Paste {
-            text: "/send\nfollow-up".into(),
-            limited: false
-        })
-    );
-    assert_eq!(pasted_text(&[event(VK_RETURN, 13)]), None);
-}
-
-#[cfg(test)]
-mod burst_tests {
-    use super::*;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
-
-    fn key_pair(code: u16, unit: u16, shift: bool) -> [KEY_EVENT_RECORD; 2] {
-        let key = KEY_EVENT_RECORD {
-            bKeyDown: 1,
-            wRepeatCount: 1,
-            wVirtualKeyCode: code,
-            wVirtualScanCode: code,
-            uChar: windows_sys::Win32::System::Console::KEY_EVENT_RECORD_0 { UnicodeChar: unit },
-            dwControlKeyState: if shift { SHIFT_PRESSED } else { 0 },
-        };
-        [key, KEY_EVENT_RECORD { bKeyDown: 0, ..key }]
-    }
-
-    fn terminal() -> Terminal {
-        // The decoder needs no console handles. Drop skips suspension.
-        Terminal {
-            input: null_mut(),
-            output: null_mut(),
-            input_mode: 0,
-            output_mode: 0,
-            entered: false,
-            high_surrogate: None,
-            input_events: VecDeque::new(),
-            last_frame: String::new(),
-            theme: Theme::Dark,
-        }
-    }
-
-    #[test]
-    fn paired_paste_with_shift_and_unicode_cannot_submit_a_slash_command() {
-        let mut records = Vec::new();
-        for unit in "/send\r/search x\rCafé Ω".encode_utf16() {
-            let code = match unit {
-                13 => VK_RETURN,
-                0x00e9 | 0x03a9 => VK_PACKET,
-                _ => u16::from((unit as u8).to_ascii_uppercase()),
-            };
-            let shift = unit == u16::from(b'C');
-            if shift {
-                records.push(key_pair(VK_SHIFT, 0, true)[0]);
-            }
-            records.extend(key_pair(code, unit, shift));
-            if shift {
-                records.push(key_pair(VK_SHIFT, 0, false)[1]);
-            }
-        }
-        let mut console = terminal();
-        let mut text = Vec::new();
-        for key in records {
-            console.queue_key(key, &mut text);
-        }
-        console.queue_text(&mut text);
-        assert_eq!(
-            console.input_events,
-            [Input::Paste {
-                text: "/send\n/search x\nCafé Ω".into(),
-                limited: false,
-            }]
-        );
-    }
-
-    #[test]
-    fn three_ime_characters_type_and_four_become_pasted_text() {
-        let input = "éΩ東京";
-        let keys: Vec<_> = input
-            .encode_utf16()
-            .map(|unit| key_pair(VK_PACKET, unit, false)[0])
-            .collect();
-        let mut console = terminal();
-        console.queue_text(&mut keys[..3].to_vec());
-        assert_eq!(console.input_events, ['é', 'Ω', '東'].map(Input::Character));
-        console.input_events.clear();
-        console.queue_text(&mut keys.clone());
-        assert_eq!(
-            console.input_events.pop_front(),
-            Some(Input::Paste {
-                text: input.into(),
-                limited: false,
-            })
-        );
-    }
-
-    #[test]
-    fn overlapping_keys_stay_typed_before_a_separate_enter() {
-        use super::super::Event;
-
-        let mut console = terminal();
-        let mut text = Vec::new();
-        let [x, x_up] = key_pair(u16::from(b'X'), u16::from(b'x'), false);
-        let [y, y_up] = key_pair(u16::from(b'Y'), u16::from(b'y'), false);
-        for key in [x, y, x_up, y_up] {
-            console.queue_key(key, &mut text);
-        }
-        console.queue_text(&mut text);
-        let mut composer = "/search ".to_owned();
-        for event in console.input_events.drain(..) {
-            assert!(matches!(event, Input::Character(_)));
-            super::super::edit_text(&mut composer, &event);
-        }
-        for key in key_pair(VK_RETURN, 13, false) {
-            console.queue_key(key, &mut text);
-        }
-        console.queue_text(&mut text);
-        assert_eq!(
-            Event::poll(false, Some(&mut composer), || Ok(console
-                .input_events
-                .pop_front()))
-            .unwrap(),
-            Event::Run("/search xy".into())
-        );
-    }
-
-    #[test]
-    fn short_burst_with_line_break_and_lone_synthetic_return_are_data() {
-        let a = key_pair(u16::from(b'A'), u16::from(b'a'), false)[0];
-        let physical_return = key_pair(VK_RETURN, 13, false)[0];
-        assert_eq!(
-            pasted_text(&[a, physical_return]),
-            Some(Input::Paste {
-                text: "a\n".into(),
-                limited: false,
-            })
-        );
-        let synthetic_return = KEY_EVENT_RECORD {
-            wVirtualScanCode: 0,
-            ..physical_return
-        };
-        assert_eq!(
-            pasted_text(&[synthetic_return]),
-            Some(Input::Paste {
-                text: "\n".into(),
-                limited: false,
-            })
-        );
-    }
-
-    #[test]
-    fn return_at_start_of_the_next_console_read_remains_literal() {
-        let mut console = terminal();
-        let mut text = Vec::new();
-        for _ in 0..128 {
-            for key in key_pair(u16::from(b'A'), u16::from(b'a'), false) {
-                console.queue_key(key, &mut text);
-            }
-        }
-        assert!(console.input_events.is_empty());
-        for key in key_pair(VK_RETURN, 13, false) {
-            console.queue_key(key, &mut text);
-        }
-        console.queue_text(&mut text);
-        assert_eq!(
-            console.input_events.pop_front(),
-            Some(Input::Paste {
-                text: format!("{}\n", "a".repeat(128)),
-                limited: false,
-            })
-        );
-        for key in key_pair(VK_RETURN, 13, false) {
-            console.queue_key(key, &mut text);
-        }
-        console.queue_text(&mut text);
-        assert_eq!(console.input_events.pop_front(), Some(Input::Enter));
-    }
-}
-
 fn background(output: HANDLE) -> Option<Theme> {
     // SAFETY: Windows fills the sized structure using the validated console output handle.
     let mut info: CONSOLE_SCREEN_BUFFER_INFOEX = unsafe { zeroed() };
@@ -649,4 +452,201 @@ fn input_error() -> ErrorLine {
         "workbench_terminal_input",
         &format!("Could not use the live Windows console: {error}"),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn buffered_windows_text_converts_return_into_literal_newlines() {
+    fn event(code: u16, unit: u16) -> KEY_EVENT_RECORD {
+        // SAFETY: zero is valid for the remaining numeric console event fields.
+        let mut key: KEY_EVENT_RECORD = unsafe { zeroed() };
+        key.bKeyDown = 1;
+        key.wVirtualKeyCode = code;
+        if code == VK_RETURN {
+            key.wVirtualScanCode = 0x1c;
+        }
+        key.uChar.UnicodeChar = unit;
+        key
+    }
+    let command: Vec<_> = "/send\r\nfollow-up"
+        .encode_utf16()
+        .map(|unit| event(if unit == 13 { VK_RETURN } else { VK_PACKET }, unit))
+        .collect();
+    assert_eq!(
+        pasted_text(&command),
+        Some(Input::Paste {
+            text: "/send\nfollow-up".into(),
+            limited: false
+        })
+    );
+    assert_eq!(pasted_text(&[event(VK_RETURN, 13)]), None);
+}
+
+#[cfg(test)]
+mod burst_tests {
+    use super::*;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
+
+    fn key_pair(code: u16, unit: u16, shift: bool) -> [KEY_EVENT_RECORD; 2] {
+        let key = KEY_EVENT_RECORD {
+            bKeyDown: 1,
+            wRepeatCount: 1,
+            wVirtualKeyCode: code,
+            wVirtualScanCode: code,
+            uChar: windows_sys::Win32::System::Console::KEY_EVENT_RECORD_0 { UnicodeChar: unit },
+            dwControlKeyState: if shift { SHIFT_PRESSED } else { 0 },
+        };
+        [key, KEY_EVENT_RECORD { bKeyDown: 0, ..key }]
+    }
+
+    fn terminal() -> Terminal {
+        // The decoder needs no console handles. Drop skips suspension.
+        Terminal {
+            input: null_mut(),
+            output: null_mut(),
+            input_mode: 0,
+            output_mode: 0,
+            entered: false,
+            high_surrogate: None,
+            input_events: VecDeque::new(),
+            last_frame: String::new(),
+            theme: Theme::Dark,
+        }
+    }
+
+    #[test]
+    fn paired_paste_with_shift_and_unicode_cannot_submit_a_slash_command() {
+        let mut records = Vec::new();
+        for unit in "/send\r/search x\rCafé Ω".encode_utf16() {
+            let code = match unit {
+                13 => VK_RETURN,
+                0x00e9 | 0x03a9 => VK_PACKET,
+                _ => u16::from((unit as u8).to_ascii_uppercase()),
+            };
+            let shift = unit == u16::from(b'C');
+            if shift {
+                records.push(key_pair(VK_SHIFT, 0, true)[0]);
+            }
+            records.extend(key_pair(code, unit, shift));
+            if shift {
+                records.push(key_pair(VK_SHIFT, 0, false)[1]);
+            }
+        }
+        let mut console = terminal();
+        let mut text = Vec::new();
+        for key in records {
+            console.queue_key(key, &mut text);
+        }
+        console.queue_text(&mut text);
+        assert_eq!(
+            console.input_events,
+            [Input::Paste {
+                text: "/send\n/search x\nCafé Ω".into(),
+                limited: false,
+            }]
+        );
+    }
+
+    #[test]
+    fn three_ime_characters_type_and_four_become_pasted_text() {
+        let input = "éΩ東京";
+        let keys: Vec<_> = input
+            .encode_utf16()
+            .map(|unit| key_pair(VK_PACKET, unit, false)[0])
+            .collect();
+        let mut console = terminal();
+        console.queue_text(&mut keys[..3].to_vec());
+        assert_eq!(console.input_events, ['é', 'Ω', '東'].map(Input::Character));
+        console.input_events.clear();
+        console.queue_text(&mut keys.clone());
+        assert_eq!(
+            console.input_events.pop_front(),
+            Some(Input::Paste {
+                text: input.into(),
+                limited: false,
+            })
+        );
+    }
+
+    #[test]
+    fn overlapping_keys_stay_typed_before_a_separate_enter() {
+        use super::super::Event;
+
+        let mut console = terminal();
+        let mut text = Vec::new();
+        let [x, x_up] = key_pair(u16::from(b'X'), u16::from(b'x'), false);
+        let [y, y_up] = key_pair(u16::from(b'Y'), u16::from(b'y'), false);
+        for key in [x, y, x_up, y_up] {
+            console.queue_key(key, &mut text);
+        }
+        console.queue_text(&mut text);
+        let mut composer = "/search ".to_owned();
+        for event in console.input_events.drain(..) {
+            assert!(matches!(event, Input::Character(_)));
+            super::super::edit_text(&mut composer, &event);
+        }
+        for key in key_pair(VK_RETURN, 13, false) {
+            console.queue_key(key, &mut text);
+        }
+        console.queue_text(&mut text);
+        assert_eq!(
+            Event::poll(false, Some(&mut composer), || Ok(console
+                .input_events
+                .pop_front()))
+            .unwrap(),
+            Event::Run("/search xy".into())
+        );
+    }
+
+    #[test]
+    fn short_burst_with_line_break_and_lone_synthetic_return_are_data() {
+        let a = key_pair(u16::from(b'A'), u16::from(b'a'), false)[0];
+        let physical_return = key_pair(VK_RETURN, 13, false)[0];
+        assert_eq!(
+            pasted_text(&[a, physical_return]),
+            Some(Input::Paste {
+                text: "a\n".into(),
+                limited: false,
+            })
+        );
+        let synthetic_return = KEY_EVENT_RECORD {
+            wVirtualScanCode: 0,
+            ..physical_return
+        };
+        assert_eq!(
+            pasted_text(&[synthetic_return]),
+            Some(Input::Paste {
+                text: "\n".into(),
+                limited: false,
+            })
+        );
+    }
+
+    #[test]
+    fn return_at_start_of_the_next_console_read_remains_literal() {
+        let mut console = terminal();
+        let mut text = Vec::new();
+        for _ in 0..128 {
+            for key in key_pair(u16::from(b'A'), u16::from(b'a'), false) {
+                console.queue_key(key, &mut text);
+            }
+        }
+        assert!(console.input_events.is_empty());
+        for key in key_pair(VK_RETURN, 13, false) {
+            console.queue_key(key, &mut text);
+        }
+        console.queue_text(&mut text);
+        assert_eq!(
+            console.input_events.pop_front(),
+            Some(Input::Paste {
+                text: format!("{}\n", "a".repeat(128)),
+                limited: false,
+            })
+        );
+        for key in key_pair(VK_RETURN, 13, false) {
+            console.queue_key(key, &mut text);
+        }
+        console.queue_text(&mut text);
+        assert_eq!(console.input_events.pop_front(), Some(Input::Enter));
+    }
 }
