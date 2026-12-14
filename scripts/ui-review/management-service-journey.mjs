@@ -300,12 +300,16 @@ async function editorPage(fixture) {
     }
     const page = { ...browser, observed, pump };
     const port = view(page);
-    const names = { indexes: 'Indexes and sources', jobs: 'Jobs and logs', service: 'Service and recovery',
-      workspace: 'Workspaces', agents: 'Agents', records: 'Record settings', scoring: 'Local scoring status' };
+    const names = { overview: 'Overview', indexes: 'Indexes and sources', jobs: 'Jobs and logs', service: 'Service and recovery',
+      workspace: 'Projects', agents: 'Agents', records: 'Record settings', scoring: 'Local scoring status' };
     async function goto(destination) {
       const label = names[destination];
-      await port.click(label, '#navigation button');
-      await observed('document.querySelector("#navigation [aria-current=page]")?.getAttribute("aria-label") === ' + quote(label));
+      const settings = destination === 'records' || destination === 'scoring';
+      const railLabel = settings ? 'Settings' : label;
+      await port.click(railLabel, '#navigation button');
+      await observed('document.querySelector("#navigation [aria-current=page]")?.getAttribute("aria-label") === ' + quote(railLabel));
+      if (settings) await port.click(label, '#management-settings button');
+      await observed('document.getElementById("title")?.textContent === ' + quote(label));
     }
     async function ownerObservation(operation, match = () => true, { acceptFailure = false } = {}) {
       const deadline = performance.now() + deadlineMs;

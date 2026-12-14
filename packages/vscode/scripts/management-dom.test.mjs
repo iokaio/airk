@@ -140,8 +140,8 @@ test('Opening Management clears on direct entry and refresh in every editor dest
   const { see } = person(browser);
   const origin = 'http://127.0.0.1:' + server.address().port;
   for (const [screen, title] of [
-    ['indexes', 'Indexes and sources'], ['jobs', 'Jobs and logs'], ['service', 'Service and recovery'],
-    ['agents', 'Agents'], ['workspace', 'Workspaces'], ['records', 'Record settings'], ['scoring', 'Local scoring status'],
+    ['overview', 'Overview'], ['indexes', 'Indexes and sources'], ['jobs', 'Jobs and logs'], ['service', 'Service and recovery'],
+    ['agents', 'Agents'], ['workspace', 'Projects'], ['records', 'Record settings'], ['scoring', 'Local scoring status'],
   ]) {
     await browser.call('Page.navigate', { url: origin + '/' + screen });
     await see('location.pathname === ' + JSON.stringify('/' + screen)
@@ -247,10 +247,11 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
     compact: getComputedStyle(button.querySelector('.mgmt-nav-label')).display === 'none'
       && button.querySelector('svg').getBoundingClientRect().width > 0,
   }))`), [
-    'Indexes and sources', 'Jobs and logs', 'Service and recovery', 'Agents', 'Workspaces',
-    'Record settings', 'Local scoring status', 'Back to Workbench', 'Help',
+    'Overview', 'Projects', 'Indexes and sources', 'Jobs and logs', 'Service and recovery',
+    'Agents', 'Settings', 'Back to Workbench', 'Help',
   ].map(label => ({ label, tooltip: label, compact: true })), 'the 600 px rail shows icons and retains the complete destination names');
-  assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").getAttribute("aria-label")'), 'Local scoring status');
+  assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").getAttribute("aria-label")'), 'Settings');
+  assert.equal(await browser.evaluate('document.querySelector("#management-settings [aria-current=page]").textContent'), 'Local scoring status');
   await press('document.querySelector(\'#navigation [aria-label="Back to Workbench"]\')');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
   await press('[...document.querySelectorAll("#navigation button")].find(button => button.textContent === "Help")');

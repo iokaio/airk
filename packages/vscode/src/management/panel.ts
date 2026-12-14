@@ -41,7 +41,7 @@ export class ManagementController implements vscode.Disposable {
     private recipesInProgress = false;
     private diagnostics?: vscode.OutputChannel;
     private state: ManagementState = {
-        screen: 'indexes', ready: { trusted: vscode.workspace.isTrusted, nativeEnabled: false, service: 'not_observed' }, busy: false,
+        screen: 'overview', ready: { trusted: vscode.workspace.isTrusted, nativeEnabled: false, service: 'not_observed' }, busy: false,
         observations: [], workspaceChoices: [], workspaceFolders: [],
     };
     constructor(private readonly context: vscode.ExtensionContext, private readonly host: AirkctlExplorerHost, private readonly airkctl: Airkctl,
@@ -59,7 +59,7 @@ export class ManagementController implements vscode.Disposable {
             if (changed) this.state = { ...this.state, serviceAdmin: undefined };
             service = next.kind;
             if (currentInstance !== undefined || next.kind === 'stopped') instance = currentInstance;
-            if (changed && this.state.screen === 'service') {
+            if (changed && this.surfaces.size && (this.state.screen === 'service' || this.state.screen === 'overview')) {
                 if (this.lifecycleBusy) this.serviceRefreshPending = true;
                 else void this.read();
             }
@@ -79,7 +79,7 @@ export class ManagementController implements vscode.Disposable {
         await this.open(screen,target);
     }
 
-    async open(screen: ManagementScreen = 'indexes', target?:IndexFocus): Promise<void> {
+    async open(screen: ManagementScreen = 'overview', target?:IndexFocus): Promise<void> {
         if (this.disposed) throw new Error('AIRK Management is closed.');
         this.focused=target;this.focusExpired=false;
         this.state={...this.state,screen,focusedIndex:target?this.native.focusedRegistration(target)?.name:undefined,

@@ -8,7 +8,7 @@ import { registerImpactManagement, type ScreenEvidenceSink } from './impact/impa
 import { WorkbenchHelpPanel } from './helpPanel';
 
 const COMMANDS: Readonly<Record<string, ManagementScreen | 'help'>> = {
-    'airk.management2.open': 'indexes',
+    'airk.management2.open': 'overview',
     'airk.management2.indexes': 'indexes',
     'airk.management2.jobs': 'jobs',
     'airk.management2.service': 'service',

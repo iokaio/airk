@@ -300,7 +300,7 @@ function connectManagement(controller) {
             await browser.evaluate(managementContent + '?.innerText'));
     }
     return {
-        dispatch, wait, sent, replies, held,
+        dispatch, pump, wait, sent, replies, held,
         park(test) { parkedTest = test; },
         release() { parkedTest = undefined; for (const message of held.splice(0)) dispatch(message); },
         get state() { return latest; },
@@ -335,6 +335,45 @@ function connectManagement(controller) {
 function serviceReply(operation, result, request) {
     return { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true, operation, result, ...(request ? { request } : {}) }) };
 }
+
+test('Management Overview waits for health and keeps the separate Help action usable', { skip: browserSkip }, async t => {
+    await load(management);
+    const identity = { serviceInstance: '32'.repeat(16) };
+    const pendingHealth = Promise.withResolvers();
+    t.after(() => pendingHealth.resolve());
+    const calls = [];
+    const opened = [];
+    commands.executeCommand = id => { opened.push(id); };
+    const controller = new ManagementController({ subscriptions: [] }, { windowScope: { onDidChange: eventSubscription } }, {
+        state: { kind: 'ready', health: { instance: identity.serviceInstance } },
+        onDidChangeState: eventSubscription,
+        session: { hello: identity, alignAdminService() {}, captureAdmin: () => identity, adminCurrent: candidate => candidate === identity,
+            async adminClose() {}, async adminCall(candidate, operation, payload) {
+                assert.equal(candidate, identity);
+                calls.push([operation, payload]);
+                await pendingHealth.promise;
+                return serviceReply(operation, { observation: { instance: identity.serviceInstance } });
+            } },
+    }, async () => {});
+    t.after(() => controller.dispose());
+    const f = connectManagement(controller);
+    const user = person(browser, { between: f.pump });
+    const nav = label => 'document.querySelector(' + JSON.stringify('#navigation button[aria-label="' + label + '"]') + ')';
+    await user.see(nav('Overview') + '?.getAttribute("aria-current") === "page"');
+    await user.press(nav('Overview'));
+    await user.see(managementContent + '.innerText.includes("Checking AIRK Service…")');
+    await user.press(nav('Help'));
+    await f.pump();
+    assert.deepEqual(opened, ['airk.management2.help']);
+    assert.equal(f.state.screen, 'overview');
+    assert.equal(f.state.busy, true);
+    assert.deepEqual(calls, [['service.health', 'health']]);
+    pendingHealth.resolve();
+    await user.see(managementContent + '.innerText.includes("AIRK Service is ready.")');
+    assert.equal(f.state.observations.length, 1);
+    assert.deepEqual(f.state.observations[0].output,
+        { schema: 'airk-admin/1', ok: true, operation: 'service.health', result: { observation: { instance: identity.serviceInstance } } });
+});
 
 test('Management Start displays busy, then the canonical status and the result without manual Refresh', { skip: browserSkip }, async t => {
     await load(management);

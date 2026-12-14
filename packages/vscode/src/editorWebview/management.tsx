@@ -24,7 +24,7 @@ import { nativeScoringStatus } from '../scoringPresentation';
 import { focusedIndexIsPaused, type CatalogExportRequest, type IndexStatusRequest, type LifecycleState,
   type PublicManagementObservation, type ScoringChange, type ScoringPanelState } from '../management/pageState';
 
-export { DESTINATION_ICONS } from '../../../ui/src/navigation';
+export { DESTINATIONS } from '../../../ui/src/destinations';
 
 const ui = presentationComponents<JSX.Element>(h);
 
@@ -120,7 +120,7 @@ type AgentRequest = { type: 'agent-clients' | 'agent-repair' | 'agent-disconnect
   | { type: 'agent-silence'; action: 'list' | 'add' | 'remove'; project?: string }
   | { type: 'agent-sessions'; index: string; after?: string; session?: string; review?: string }
   | { type: 'run-activity'; index: string; session: string; cursor?: string };
-type SharedRequest = CatalogExportRequest | AgentRequest | { type: 'service-command' | 'service-reconnect' } | AdminUiRequest | IndexStatusRequest | WorkspaceMessage | { type: 'refresh' | 'open-workbench' | 'open-guides'; } | { type: 'screen'; screen: 'jobs' | 'workspace' | 'service' };
+type SharedRequest = CatalogExportRequest | AgentRequest | { type: 'service-command' | 'service-reconnect' } | AdminUiRequest | IndexStatusRequest | WorkspaceMessage | { type: 'refresh' | 'open-workbench' | 'open-guides'; } | { type: 'screen'; screen: 'jobs' | 'workspace' | 'service' | 'agents' };
 type SharedProps = { state: SharedState; send(message: SharedRequest): void };
 
 let sharedPage: { root: HTMLElement; props: SharedProps } | undefined;
@@ -256,7 +256,32 @@ function EditorAgents({ state, send }: SharedProps): JSX.Element {
   } />;
 }
 
+function Overview({ state, send }: SharedProps) {
+  const health = [...state.observations].reverse().find(row => row.operation === 'service.health');
+  const status = !state.ready.trusted ? 'Trust this workspace in VS Code to use AIRK.'
+    : !state.ready.nativeEnabled ? 'Enable native execution in VS Code settings to use AIRK Service.'
+    : state.ready.service === 'stopped' ? 'AIRK Service has stopped.'
+    : state.ready.service === 'not_installed' ? 'Install AIRK Service before checking this window.'
+    : state.ready.service !== 'ready' ? 'AIRK Service is unavailable.'
+    : health?.ok ? 'AIRK Service is ready.'
+    : 'AIRK could not check the service.';
+  return <section class="panel" aria-label="Setup">
+    <h2>Setup</h2>
+    {state.busy ? ui.LoadingState({ message: 'Checking AIRK Service…' }) : <p role="status">{status}</p>}
+    <div class="actions">
+      <button type="button" disabled={state.busy} onClick={() => send({ type: 'refresh' })}>Check again</button>
+      <button type="button" class="secondary" onClick={() => send({ type: 'screen', screen: 'service' })}>Service and recovery</button>
+      <button type="button" class="secondary" onClick={() => send({ type: 'screen', screen: 'workspace' })}>Projects</button>
+      <button type="button" class="secondary" onClick={() => send({ type: 'screen', screen: 'agents' })}>Agents</button>
+    </div>
+  </section>;
+}
+
 function showPage(root: HTMLElement, { state, send }: SharedProps) {
+  if (state.screen === 'overview') {
+    render(<Overview state={state} send={send} />, root);
+    return;
+  }
   if (state.screen === 'agents') {
     render(<EditorAgents state={state} send={send} />, root);
     return;
@@ -312,7 +337,7 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
 export function renderManagement(root: HTMLElement, state: SharedState, send: SharedProps['send']) {
   sharedPage = { root, props: { state, send } };
   const ready = state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready';
-  if (!ready) owner.bind(undefined, send);
+  if (!ready || state.screen === 'overview') owner.bind(undefined, send);
   else if (state.screen !== 'service' || !state.busy && state.serviceAdmin?.kind !== 'reconnect') {
     owner.bind(state.serviceInstance, send);
   }

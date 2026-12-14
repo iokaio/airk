@@ -24,7 +24,8 @@ const state = (observations: readonly NativeObservation[]): Pick<ManagementState
 });
 
 test('management destinations expose their reviewed operation groups', () => {
-    assert.deepEqual(MANAGEMENT_SCREENS.map(screen => screen.id), ['indexes', 'jobs', 'service', 'workspace', 'agents', 'records', 'scoring']);
+    assert.deepEqual(MANAGEMENT_SCREENS.map(screen => screen.id),
+        ['overview', 'indexes', 'jobs', 'service', 'workspace', 'agents', 'records', 'scoring']);
     assert.equal(new Set(MANAGEMENT_SCREENS.map(screen => screen.title)).size, MANAGEMENT_SCREENS.length);
     assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.index_setup_apply'));
     assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.source_resolve'));
@@ -34,6 +35,10 @@ test('management destinations expose their reviewed operation groups', () => {
     assert.ok(MANAGEMENT_OPERATIONS.service.includes('service.configure_resources'));
     assert.ok(MANAGEMENT_OPERATIONS.agents.includes('agents.settings_apply'));
     assert.deepEqual(MANAGEMENT_OPERATIONS.scoring, []);
+    const commands = readFileSync(path.resolve(__dirname, '../../src/management/index.ts'), 'utf8');
+    assert.match(commands, /'airk\.management2\.open': 'overview'/);
+    assert.match(commands, /'airk\.management2\.indexes': 'indexes'/);
+    assert.match(commands, /'airk\.management2\.help': 'help'/);
 });
 
 test('management messages preserve exact inputs and reject unreviewed shapes', () => {
@@ -196,7 +201,9 @@ test('management HTML is an accessible, self-contained IDE view', () => {
     assert.match(html, /Skip to management screen/);
     assert.match(html, /@media \(forced-colors: active\)/);
     assert.match(html, /aria-live="polite"/);
-    assert.match(html, /Copy or save the public observations/);
+    assert.match(html, /<summary>Export this page<\/summary>/);
+    assert.match(html, /aria-label="Export format"/);
+    assert.match(html, /aria-label="Export scope"/);
     assert.match(html, /<header class="wk-title-bar">[\s\S]*?AIRK Management[\s\S]*?class="airk-appearance-toggle" type="button" role="switch" aria-label="Dark appearance" aria-checked="true"[\s\S]*?Dark<\/button>[\s\S]*?<\/header>/);
     assert.match(html, /Content-Security-Policy/);
     assert.doesNotMatch(html, /https:\/\//);

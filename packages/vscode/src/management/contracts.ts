@@ -11,10 +11,11 @@ export const MANAGEMENT_VIEW_ID = 'airk.management.v2';
 export const MAX_MANAGEMENT_COPY_BYTES = 1024 * 1024;
 
 export const MANAGEMENT_SCREENS = [
+    { id: 'overview', title: 'Overview', description: 'Check AIRK Service and choose what to set up.' },
     { id: 'indexes', title: 'Indexes and sources', description: 'Manage the folders AIRK can search.' },
     { id: 'jobs', title: 'Jobs and logs', description: 'Jobs, events, client requests, usage and service logs.' },
     { id: 'service', title: 'Service and recovery', description: 'Health, resources, storage, lifecycle and repair plans.' },
-    { id: 'workspace', title: 'Workspaces', description: 'Choose this window\'s readable indexes and index sets.' },
+    { id: 'workspace', title: 'Projects', description: 'Choose what this window can search and save defaults for folders.' },
     { id: 'agents', title: 'Agents', description: 'Endpoint, connection, repair and policy settings.' },
     { id: 'records', title: 'Record settings', description: 'Choose what AIRK records and how long to keep it.' },
     { id: 'scoring', title: 'Local scoring status', description: 'Choose how AIRK uses scoring on this computer.' },
@@ -22,6 +23,7 @@ export const MANAGEMENT_SCREENS = [
 export type ManagementScreen = (typeof MANAGEMENT_SCREENS)[number]['id'];
 
 export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly Operation[]>> = {
+    overview: ['service.health'],
     indexes: [
         'service.health', 'service.workers', 'indexes.list', 'indexes.pause', 'indexes.progress', 'indexes.inspect',
         'indexes.watch', 'indexes.watch_state', 'indexes.prepare_configuration', 'indexes.configure', 'usage.document', 'jobs.enqueue', 'models.catalog',

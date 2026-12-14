@@ -244,6 +244,7 @@ async function build() {
         '../contracts-gen/i3.agent-catalog.ts',
         '../ui/src/additionalErrorMessages.ts',
         '../ui/src/browserPilot.ts',
+        '../ui/src/destinations.ts',
         '../ui/src/errorCatalog.ts',
         '../ui/src/errorMessages.ts',
         '../ui/src/nameResolver.ts',

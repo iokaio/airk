@@ -70,7 +70,8 @@ ${appearanceHeader(nonce, 'AIRK Management', mode)}
 <div class="wk-shell airk-management">
   <aside class="wk-rail"><nav id="navigation" aria-label="AIRK management screens"></nav></aside>
   <main class="wk-main" id="main" tabindex="-1">
-    <header class="wk-header"><h1 id="title">Indexes and sources</h1><p id="description">Manage the folders AIRK can search.</p></header>
+    <header class="wk-header"><h1 id="title">Overview</h1><p id="description">Check AIRK Service and choose what to set up.</p></header>
+    <nav id="management-settings" aria-label="Settings views" class="actions" hidden></nav>
     <div id="shared-management" aria-live="polite"><p id="management-bootstrap" role="status">Opening Management…</p></div>
     <details id="management-export" hidden>
       <summary>Export this page</summary>
@@ -96,12 +97,12 @@ ${appearanceHeader(nonce, 'AIRK Management', mode)}
 const vscode = acquireVsCodeApi();
 initializeAirkAppearance(vscode);
 const definitions = ${screens};
-const { DESTINATION_ICONS: icons } = EditorManagement;
-const railIcons = {
-    indexes: icons.indexes, jobs: icons.activity, service: icons.service, agents: icons.agents,
-    workspace: icons.overview, records: icons.docs, scoring: icons.review, workbench: icons.search, help: icons.help,
-};
+const destinations = EditorManagement.DESTINATIONS;
+const desktopScreen = { overview: 'overview', projects: 'workspace', settings: 'records', scoring: 'scoring' };
+const screenFor = entry => entry.vscode ?? desktopScreen[entry.id];
+const settingsScreens = ['records', 'scoring'];
 const navigation = document.getElementById('navigation');
+const settingsNavigation = document.getElementById('management-settings');
 const root = document.getElementById('shared-management');
 const send = message => vscode.postMessage(message);
 const exportLabels = {
@@ -177,7 +178,7 @@ function navButton(label, icon, action, selected) {
     svg.setAttribute('stroke-linejoin', 'round');
     svg.setAttribute('aria-hidden', 'true');
     const path = document.createElementNS(svg.namespaceURI, 'path');
-    path.setAttribute('d', railIcons[icon]);
+    path.setAttribute('d', icon);
     svg.append(path);
     const name = document.createElement('span');
     name.className = 'mgmt-nav-label';
@@ -188,27 +189,41 @@ function navButton(label, icon, action, selected) {
     return button;
 }
 function renderNavigation(state) {
-    const groups = state.focusedIndex ? [['Manage', ['indexes', 'jobs']]] : [
-        ['Manage', ['indexes', 'jobs', 'service', 'agents']],
-        ['Settings', ['workspace', 'records', 'scoring']],
-    ];
     navigation.replaceChildren();
-    for (const [label, ids] of groups) {
+    for (const label of ['Manage', 'Open']) {
         const group = document.createElement('section');
         const title = document.createElement('span');
         title.className = 'wk-eyebrow';
         title.textContent = label;
         group.append(title);
-        for (const id of ids) {
-            const definition = definitions.find(screen => screen.id === id);
-            group.append(navButton(definition.title, id, () => send({ type: 'screen', screen: id }), id === state.screen));
+        for (const entry of destinations.filter(entry => entry.group === label)) {
+            const screen = screenFor(entry);
+            if (entry.id === 'workbench') {
+                group.append(navButton('Back to Workbench', entry.icon,
+                    () => send({ type: state.focusedIndex ? 'focus.return' : 'open-workbench' })));
+            } else if (entry.id === 'help') {
+                group.append(navButton(entry.label, entry.icon, () => send({ type: 'open-guides' })));
+            } else if (screen && (!state.focusedIndex || screen === 'indexes' || screen === 'jobs')) {
+                const selected = entry.id === 'settings' ? settingsScreens.includes(state.screen) : screen === state.screen;
+                group.append(navButton(entry.label, entry.icon, () => send({ type: 'screen', screen }), selected));
+            }
         }
         navigation.append(group);
     }
-    navigation.append(navButton('Back to Workbench', 'workbench', () => send({ type: state.focusedIndex ? 'focus.return' : 'open-workbench' })));
-    navigation.append(navButton('Help', 'help', () => send({ type: 'open-guides' })));
+    settingsNavigation.hidden = !settingsScreens.includes(state.screen);
+    settingsNavigation.replaceChildren();
+    if (!settingsNavigation.hidden) for (const entry of destinations.filter(entry => settingsScreens.includes(screenFor(entry)) && entry.id !== 'settings')) {
+        const screen = screenFor(entry);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = entry.label;
+        if (screen === state.screen) button.setAttribute('aria-current', 'page');
+        else button.className = 'secondary';
+        button.addEventListener('click', () => send({ type: 'screen', screen }));
+        settingsNavigation.append(button);
+    }
 }
-renderNavigation({ screen: 'indexes' });
+renderNavigation({ screen: 'overview' });
 window.addEventListener('message', ({data}) => {
     if (data?.type !== 'state') return;
     const state = data.state;
@@ -221,7 +236,8 @@ window.addEventListener('message', ({data}) => {
         exportRoot.open = false;
         activePage = state.screen;
         previousFocus = focused;
-        document.getElementById('title').textContent = definition.title;
+        const destination = destinations.find(entry => screenFor(entry) === state.screen && entry.id !== 'settings');
+        document.getElementById('title').textContent = destination?.label ?? definition.title;
         document.getElementById('description').textContent = definition.description;
         renderNavigation(state);
     }

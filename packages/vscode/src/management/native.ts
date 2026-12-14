@@ -385,6 +385,7 @@ export class ManagementNative implements vscode.Disposable {
     async read(screen: ManagementScreen): Promise<ManagementRead> {
         const folders = this.folders();
         const calls: Array<() => Promise<NativeObservation>> = [];
+        if (screen === 'overview') calls.push(() => this.adminCall(screen, 'service.health', 'health'));
         if (screen === 'indexes') return {
             observations: await readCatalogOverview((operation, body) => this.adminCall(screen, operation, body)),
             workspaceFolders: folders, workspaceChoices: [],
