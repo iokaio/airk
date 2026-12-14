@@ -342,7 +342,7 @@ window.adminReply = function(message) {
   let result;
   if (message.type === 'management.catalog-export') result = JSON.stringify({ pages: [{ rows: [{ id: '1:/page/items/0', label: 'Coastal Atlas' }] }] });
   else if (message.type === 'admin.session') result = { epoch: 1, serviceInstance: f.instance, pending: [] };
-  else if (message.type === 'management.index-status') result = { ok: true, output: { structuredContent: f.status, isError: false } };
+  else if (message.type === 'management.index-status') result = f.dropStatus ? undefined : { ok: true, output: { structuredContent: f.status, isError: false } };
   else if (message.type === 'admin.call') {
     let output = f.replies[message.operation] ?? {};
     if (message.operation === 'service.login_startup_status' && f.loginRefused) {
@@ -636,6 +636,13 @@ window.adminReply = function(message) {
   await capture('editor-indexes-filtered');
   await click('Clear filter');
   await contains('Coastal Atlas');
+  // Choosing a page again drops the status reads under way. The row offers the read again.
+  await browser.evaluate('window.managementFixture.dropStatus = true');
+  await click('Refresh');
+  await contains('Status unavailable');
+  await browser.evaluate('window.managementFixture.dropStatus = false');
+  await click('Check again');
+  await contains('Ready');
   await browser.evaluate('window.managementFixture.status = window.managementFixture.rebuildRequired');
   await click('Refresh');
   await click('View rebuild options');

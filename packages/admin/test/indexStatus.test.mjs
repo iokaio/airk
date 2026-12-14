@@ -30,7 +30,7 @@ const published = {
 
 test('the index states have the labels the page shows', () => {
   assert.deepEqual({ ...READINESS_LABEL }, {
-    ready: 'Ready', indexing: 'Indexing', attention: 'Needs attention', failed: 'Failed',
+    ready: 'Ready', indexing: 'Indexing', paused: 'Paused', attention: 'Needs attention', failed: 'Failed',
     starting: 'Service starting', waiting_memory: 'Waiting for memory', unavailable: 'Status unavailable',
   });
 });
@@ -126,7 +126,12 @@ test('a readable index whose latest update failed needs attention', () => {
   assert.equal(indexStatusView(ok({ ...published, freshness: { state: 'blocked' } })).readiness, 'attention');
   assert.equal(indexStatusView(ok({ ...published, semantic_readiness: { state: 'failed' } })).reason,
     'Semantic indexing failed. Text search is still readable.');
-  assert.equal(indexStatusView(ok({ ...published, work: { project_paused: true } })).reason, 'Indexing is paused.');
+});
+
+test('a paused index says so, unless its last update failed', () => {
+  const state = status => { const { readiness, files, reason } = indexStatusView(ok({ ...published, work: { project_paused: true }, ...status })); return [readiness, files, reason]; };
+  assert.deepEqual(state({}), ['paused', 1441, null]);
+  assert.deepEqual(state({ freshness: { state: 'failed' } }), ['attention', 1441, 'The latest source update failed. The published snapshot is still readable.']);
 });
 
 // The replies of one index as the service sends them: the status never names a
@@ -151,7 +156,7 @@ test('an index without a publication is indexing while its first jobs wait or ru
   }
   for (const [name, progress, readiness] of [
     ['the first index job failed', { observation: work('index', 'failed') }, 'failed'],
-    ['indexing is paused', { project_paused: true }, 'attention'],
+    ['indexing is paused', { project_paused: true }, 'paused'],
   ]) assert.equal(indexStatusView(ok(unpublished), progressOf(progress)).readiness, readiness, name);
   // Without the progress reply, nothing says that work is on its way.
   assert.equal(indexStatusView(ok(unpublished)).readiness, 'failed');
@@ -167,7 +172,7 @@ test('a published index shows work, a pause and a check without confusing them',
   assert.deepEqual(state({ observation: work('verify', 'running', { phase: 'verifying', captured_files: 0, total_files: null }) }),
     ['ready', { ...idle, work: { phase: 'verifying', job: '9e'.repeat(32), done: 0, total: null } }]);
   assert.deepEqual(state({ project_paused: true, pending_job: { id: '9e'.repeat(32), kind: 'index', state: 'pending' }, observation: work('index', 'succeeded') }),
-    ['attention', { ...idle, paused: true, changes: 'pending' }]);
+    ['paused', { ...idle, paused: true, changes: 'pending' }]);
   assert.equal(state({ observation: work('index', 'failed') })[1].changes, 'failed');
   // A refused progress read reports no pause and no work.
   const refused = { kind: 'failed', status: 404, envelope: { schema: 'airk-admin/1', ok: false, operation: 'indexes.progress',

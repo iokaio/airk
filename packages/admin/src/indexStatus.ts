@@ -11,11 +11,12 @@ import { vectorEngineRefusal } from '../../ui/src/workbench/search';
 import { presentError } from '../../ui/src/errorCatalog';
 import { semanticExplanation, statusSummary } from '../../vscode/src/explorerStatus';
 
-export type IndexReadiness = 'ready' | 'indexing' | 'attention' | 'failed' | 'starting' | 'waiting_memory' | 'unavailable';
+export type IndexReadiness = 'ready' | 'indexing' | 'paused' | 'attention' | 'failed' | 'starting' | 'waiting_memory' | 'unavailable';
 
 export const READINESS_LABEL: Readonly<Record<IndexReadiness, string>> = {
   ready: 'Ready',
   indexing: 'Indexing',
+  paused: 'Paused',
   attention: 'Needs attention',
   failed: 'Failed',
   starting: 'Service starting',
@@ -151,7 +152,7 @@ export function indexStatusView(reply: CallResult, progress?: CallResult): Index
       return { ...shared, readiness: 'indexing', retryable: true, reason: 'The first publication is not ready yet.' };
     }
     if (rec(body.work) !== null && (status.indexError === undefined || status.indexError === 'index_status_unavailable')) {
-      if (status.workPaused === true) return { ...shared, readiness: 'attention', retryable: false, reason: 'Indexing is paused.' };
+      if (status.workPaused === true) return { ...shared, readiness: 'paused', retryable: false, reason: 'This folder has not been indexed yet.' };
       // Setup prepares the model first. No job has tried to index this folder yet.
       if (last === null || last.kind === 'model_setup' && last.state === 'succeeded') {
         return { ...shared, readiness: 'indexing', retryable: true, reason: 'AIRK has not started indexing this folder yet.' };
@@ -163,13 +164,13 @@ export function indexStatusView(reply: CallResult, progress?: CallResult): Index
       reason: 'The latest indexing attempt failed. Check Jobs and logs for this folder.' };
     return { ...shared, readiness: 'attention', retryable: false, reason: 'The index has no readable publication and no indexing work is reported.' };
   }
-  if (status.workPaused === true) return { ...shared, readiness: 'attention', retryable: false, reason: 'Indexing is paused.' };
   if (status.freshness === 'failed') {
     return { ...shared, readiness: 'attention', retryable: false, reason: 'The latest source update failed. The published snapshot is still readable.' };
   }
   if (status.freshness === 'blocked') {
     return { ...shared, readiness: 'attention', retryable: false, reason: 'Source updates are blocked. The published snapshot is still readable.' };
   }
+  if (status.workPaused === true) return { ...shared, readiness: 'paused', retryable: false, reason: null };
   if (working) return { ...shared, readiness: 'indexing', retryable: true, reason: 'Saved source changes are being indexed. Counts describe the published snapshot.' };
   if (status.semantic === 'failed') return { ...shared, readiness: 'attention', retryable: false, reason: 'Semantic indexing failed. Text search is still readable.' };
   if (status.semantic === 'unavailable') return { ...shared, readiness: 'attention', retryable: false, reason: 'The semantic pipeline is unavailable. Text search is still readable.' };

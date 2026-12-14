@@ -139,7 +139,8 @@ function workspaceWindow(state: WorkspaceWire, send: (message: SharedRequest) =>
 
 async function indexStatus(id: string, send: SharedProps['send']): Promise<CallResult> {
   const observed = await owner.indexStatus(id, send);
-  if (!observed) return { kind: 'no_session' };
+  // Choosing a page again drops the reads under way, so this read ended without a reply.
+  if (!observed) return { kind: 'transport', status: null, message: 'AIRK did not return the index status.' };
   if (observed.ok) return { kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
     result: { status: 'tool_result', result: observed.output } } };
   const error = observed.nativeError;

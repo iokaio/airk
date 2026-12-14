@@ -131,7 +131,7 @@ export function useIndexStatuses(targets: readonly IndexTarget[], session: unkno
 
 /** One word for an index, with how much it needs the reader's attention. */
 const TONE: Readonly<Record<IndexReadiness, Tone>> = {
-  ready: '', indexing: 'busy', starting: 'busy', waiting_memory: 'busy', attention: 'warn', failed: 'warn', unavailable: 'warn',
+  ready: '', indexing: 'busy', starting: 'busy', waiting_memory: 'busy', paused: 'warn', attention: 'warn', failed: 'warn', unavailable: 'warn',
 };
 
 /** The state of one index, with a link only when there is something to do. */

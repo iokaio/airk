@@ -55,8 +55,6 @@ ${MANAGEMENT_PAGE_STYLE}
 .airk-management :is(th,td) { text-align: start; padding: 2px var(--airk-gap, 6px); border-bottom: 1px solid var(--wk-edge); height: var(--airk-row-height, 26px); overflow-wrap: anywhere; }
 .airk-management .airk-compact-list { list-style: none; padding: 0; }
 .airk-management .airk-compact-list > li { min-height: var(--airk-row-height, 26px); }
-.airk-management .index-status .facts { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--airk-gap, 6px); }
-.airk-management .index-status [data-field="reason"] { flex-basis: 100%; }
 .airk-management .muted { color: var(--wk-muted); }
 .airk-management :is(.error,[role=alert]) { color: var(--wk-native-error, var(--wk-ink)); }
 .airk-management pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; }
