@@ -324,7 +324,7 @@ impl Session {
         let until = std::time::Instant::now() + Duration::from_secs(5);
         loop {
             let reply = self.call_until(id, name, arguments.clone(), until)?;
-            let Some(retry) = common::read_retry::within(&reply["result"], until) else {
+            let Some(retry) = common::read_retry::within_tool(name, &reply["result"], until) else {
                 return Ok(reply);
             };
             std::thread::sleep(retry.delay);
@@ -983,8 +983,9 @@ fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_wr
     // native read: only this single refused status read can repeat with its explicit receipt.
     // The evidence plan above still executes once, without whole-plan replay.
     let status_request = json!({"schema":"airk.parse.request/1","mode":"execute","text":"/status","response_mode":"full"});
-    let parsed =
-        status_plan_with_retry(|| decode(session.call(5, "parse", status_request.clone())?))?;
+    let parsed = status_plan_with_retry(|deadline| {
+        decode(session.call_until(5, "parse", status_request.clone(), deadline)?)
+    })?;
     let nested = &parsed["steps"][0]["result"];
     assert_eq!(parsed["steps"][0]["status"], "complete", "{parsed}");
     // U110 (contracts §2.11): `scope` reports how the outer read's scope was
@@ -1018,14 +1019,22 @@ fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_wr
             &json!({"schema":"airk.parse.request/1","mode":"execute","text":"/status"}),
         )?,
     )?;
-    // native read: the same single-status request; additional/completed steps cannot repeat.
-    let cli_plan = status_plan_with_retry(|| {
-        cli_call(
-            root.path(),
-            state.path(),
-            "project-a",
-            &["parse", "--request", file.to_str().unwrap()],
-        )
+    // The same single status request gets the remaining observation budget.
+    let mut command = common::scoped_command(root.path(), state.path(), "project-a");
+    command.args(["parse", "--request", file.to_str().unwrap()]);
+    let cli_plan = status_plan_with_retry(|deadline| {
+        let output = common::read_retry::once_until(&command, deadline)?;
+        anyhow::ensure!(
+            output.status.success(),
+            "CLI status plan failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result = command.decode_json(&output)?;
+        if result.get("content").is_some() {
+            native_payload(&result)
+        } else {
+            Ok(result)
+        }
     })?;
     assert_eq!(
         cli_plan["steps"][0]["result"]["query_concurrency"], 16,
@@ -1035,38 +1044,46 @@ fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_wr
     Ok(())
 }
 
-// A fixture may repeat one explicitly refused status read: at most 12 attempts,
-// with further attempts admitted only within 30 seconds. Other plans execute once.
+// A fixture may repeat one explicitly retryable status read under its original
+// 30-second and 12-attempt bounds. Other plans execute once.
 fn status_plan_with_retry(
-    mut read: impl FnMut() -> anyhow::Result<Value>,
+    mut read: impl FnMut(std::time::Instant) -> anyhow::Result<Value>,
 ) -> anyhow::Result<Value> {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let mut attempts = 1;
-    let mut reply = read()?;
+    let mut reply = read(deadline)?;
     loop {
         let single_status = reply["executed"] == true
-            && reply["status"] == "failed"
             && reply["calls"] == 1
             && reply["plan"]["steps"].as_array().is_some_and(|steps| {
                 steps.len() == 1
                     && steps[0]["tool"] == "status"
                     && steps[0]["bind"].as_array().is_some_and(Vec::is_empty)
             })
-            && reply["steps"].as_array().is_some_and(|steps| {
-                steps.len() == 1 && steps[0]["tool"] == "status" && steps[0]["status"] == "failed"
-            });
-        let retry = single_status
-            .then(|| common::read_retry::within(&reply["steps"][0]["result"], deadline))
-            .flatten()
-            .filter(|_| attempts < 12);
+            && reply["steps"]
+                .as_array()
+                .is_some_and(|steps| steps.len() == 1 && steps[0]["tool"] == "status");
+        let retry = if single_status && attempts < 12 {
+            let step = &reply["steps"][0];
+            match (reply["status"].as_str(), step["status"].as_str()) {
+                (Some("complete"), Some("complete")) => {
+                    common::read_retry::within_status(&step["result"], deadline)
+                }
+                (Some("failed"), Some("failed")) => {
+                    common::read_retry::within(&step["result"], deadline)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         if let Some(retry) = retry {
-            eprintln!("status plan refusal {attempts}: {reply}");
             std::thread::sleep(retry.delay);
             if std::time::Instant::now() >= deadline {
                 return Ok(reply);
             }
             attempts += 1;
-            reply = read()?;
+            reply = read(deadline)?;
         } else {
             return Ok(reply);
         }
@@ -1074,23 +1091,30 @@ fn status_plan_with_retry(
 }
 
 #[test]
-fn workbench_prepared_plans_retry_only_single_explicit_status_refusals() -> anyhow::Result<()> {
+fn workbench_prepared_plans_retry_only_single_retryable_status_reads() -> anyhow::Result<()> {
     let receipt = json!({"isError":true,"content":[{"type":"text","text":json!({"status":"retry","retryable":true,"code":"publication_busy","retry_after_ms":1,"action":"repeat_same_request"}).to_string()}]});
     let refused = json!({"executed":true,"status":"failed","calls":1,"plan":{"steps":[{"tool":"status","bind":[]}]},"steps":[{"tool":"status","status":"failed","result":receipt}]});
     let complete = json!({"status":"complete","steps":[{"tool":"status","status":"complete","result":{"query_concurrency":16}}]});
-    let mut calls = 0;
-    assert_eq!(
-        status_plan_with_retry(|| {
-            calls += 1;
-            Ok(if calls == 1 {
-                refused.clone()
-            } else {
-                complete.clone()
-            })
-        })?,
-        complete
-    );
-    assert_eq!(calls, 2);
+    let waiting = json!({"executed":true,"status":"complete","calls":1,
+        "plan":{"steps":[{"tool":"status","bind":[]}]},
+        "steps":[{"tool":"status","status":"complete","result":{
+            "index_state":"unknown","index_error":{"code":"memory_budget","stage":"setup",
+            "retryable":true,"message":"Waiting for memory"}}}]});
+    for transient in [&refused, &waiting] {
+        let mut calls = 0;
+        assert_eq!(
+            status_plan_with_retry(|_| {
+                calls += 1;
+                Ok(if calls == 1 {
+                    transient.clone()
+                } else {
+                    complete.clone()
+                })
+            })?,
+            complete
+        );
+        assert_eq!(calls, 2);
+    }
     let mut cases = vec![];
     let mut value = refused.clone();
     value["calls"] = json!(2);
@@ -1109,10 +1133,16 @@ fn workbench_prepared_plans_retry_only_single_explicit_status_refusals() -> anyh
         value["steps"][0]["result"] = result;
         cases.push(value);
     }
+    let mut value = waiting.clone();
+    value["steps"][0]["result"]["index_error"]["retryable"] = json!(false);
+    cases.push(value);
+    let mut value = waiting;
+    value["plan"]["steps"][0]["bind"] = json!(["prior_result"]);
+    cases.push(value);
     for value in cases {
         let mut calls = 0;
         assert_eq!(
-            status_plan_with_retry(|| {
+            status_plan_with_retry(|_| {
                 calls += 1;
                 Ok(value.clone())
             })?,

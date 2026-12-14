@@ -3346,15 +3346,20 @@ impl McpSession {
         if scope.is_empty() {
             scope = self.transport.scope.cli_arguments();
         }
-        let output = common::ctl::Ctl::new()
+        let mut command = common::ctl::Ctl::new();
+        command
             .arg("--service-runtime-dir")
             .arg(&self.control)
             .args(["tools", "call", &native])
             .args(scope)
             .args(["--args".to_owned(), arguments.to_string()])
             .env("AIRK_MCP_RESPONSE_MODE", "full")
-            .env("AIRK_USAGE_MODE", "disabled")
-            .output()?;
+            .env("AIRK_USAGE_MODE", "disabled");
+        let output = if airk_core::tool_names::operation(&native) == "status" {
+            read_retry::output(&mut command)?
+        } else {
+            command.output()?
+        };
         ensure!(
             output.status.success() || output.status.code() == Some(1),
             "{}\n{}",
@@ -3369,7 +3374,7 @@ impl McpSession {
         loop {
             let reply =
                 self.request(id, "tools/call", json!({"name":name,"arguments":arguments}))?;
-            let Some(retry) = read_retry::within(&reply["result"], deadline) else {
+            let Some(retry) = read_retry::within_tool(name, &reply["result"], deadline) else {
                 return Ok(reply);
             };
             std::thread::sleep(retry.delay);
@@ -6336,8 +6341,9 @@ async fn pipe_read(
 ) -> Result<std::result::Result<Value, Value>> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let response = crate::common::registry::request(
+        let response = crate::common::registry::request_until(
             &f.control,
+            None,
             ControlMethod::ToolsCall {
                 tool: tool.into(),
                 arguments: arguments
@@ -6349,12 +6355,13 @@ async fn pipe_read(
                 usage_client: airk_core::usage::ClientFamily::Unknown,
                 read_attempt: None,
             },
+            deadline.into(),
         )
         .await?;
         let ControlResponse::ToolResult { result } = response else {
             return Ok(Err(serde_json::to_value(&response)?));
         };
-        let Some(retry) = read_retry::within(&result, deadline) else {
+        let Some(retry) = read_retry::within_tool(tool, &result, deadline) else {
             return Ok(Ok(result));
         };
         tokio::time::sleep(retry.delay).await;

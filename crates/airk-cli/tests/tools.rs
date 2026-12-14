@@ -673,10 +673,27 @@ fn current_native(
     control: &Path,
     method: airk_core::service::ControlMethod,
 ) -> anyhow::Result<airk_core::service::ControlResponse> {
+    current_native_until(
+        control,
+        method,
+        std::time::Instant::now() + std::time::Duration::from_secs(60),
+    )
+}
+
+fn current_native_until(
+    control: &Path,
+    method: airk_core::service::ControlMethod,
+    deadline: std::time::Instant,
+) -> anyhow::Result<airk_core::service::ControlResponse> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(common::registry::request(control, method))
+        .block_on(common::registry::request_until(
+            control,
+            None,
+            method,
+            deadline.into(),
+        ))
 }
 
 fn current_unix_ms() -> anyhow::Result<u64> {
@@ -928,18 +945,25 @@ fn current_tool(
     arguments: Value,
 ) -> anyhow::Result<(airk_core::service::ControlResponse, u64)> {
     let started = current_unix_ms()?;
-    let response = current_native(
-        control,
-        airk_core::service::ControlMethod::ToolsCall {
-            read_attempt: None,
-            tool: tool.into(),
-            arguments: arguments.as_object().unwrap().clone(),
-            selection,
-            response_mode: airk_core::service::ToolResponseMode::Full,
-            usage_client: airk_core::usage::ClientFamily::Cli,
-        },
-    )?;
-    Ok((response, started))
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let method = airk_core::service::ControlMethod::ToolsCall {
+        read_attempt: None,
+        tool: tool.into(),
+        arguments: arguments.as_object().unwrap().clone(),
+        selection,
+        response_mode: airk_core::service::ToolResponseMode::Full,
+        usage_client: airk_core::usage::ClientFamily::Cli,
+    };
+    loop {
+        let response = current_native_until(control, method.clone(), deadline)?;
+        if let airk_core::service::ControlResponse::ToolResult { result } = &response
+            && let Some(retry) = common::read_retry::within_status_tool(tool, result, deadline)
+        {
+            std::thread::sleep(retry.delay);
+        } else {
+            return Ok((response, started));
+        }
+    }
 }
 
 /// Measures admitted Window reads against an already running service. The
@@ -1228,14 +1252,19 @@ fn current_ctl_routed(
     if let Some(window) = window {
         command.window(window.clone());
     }
-    Ok(command
+    command
         .arg("--service-runtime-dir")
         .arg(control)
         .args(["--output", "json"])
         .args(selection)
         .args(arguments)
-        .env("AIRK_MCP_RESPONSE_MODE", "full")
-        .output()?)
+        .env("AIRK_MCP_RESPONSE_MODE", "full");
+    if let ["tools", "call", tool, ..] = arguments
+        && airk_core::tool_names::operation(tool) == "status"
+    {
+        return Ok(common::read_retry::output(&mut command)?);
+    }
+    Ok(command.output()?)
 }
 
 fn current_assert_tool(

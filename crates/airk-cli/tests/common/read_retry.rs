@@ -74,6 +74,51 @@ pub fn within(envelope: &Value, deadline: Instant) -> Option<Retry> {
     classify(envelope).filter(|retry| Instant::now() + retry.delay < deadline)
 }
 
+/// Wait only when the status publisher explicitly marks this observation retryable.
+pub fn within_status(body: &Value, deadline: Instant) -> Option<Retry> {
+    let error = body.get("index_error")?;
+    if error.get("retryable")? != true || error.get("code")?.as_str()?.is_empty() {
+        return None;
+    }
+    let milliseconds = match error.get("retry_after_ms") {
+        Some(hint) => hint.as_u64()?,
+        None => 25,
+    };
+    if !(1..=1000).contains(&milliseconds) {
+        return None;
+    }
+    let delay = Duration::from_millis(milliseconds);
+    (Instant::now().checked_add(delay)? < deadline).then_some(Retry {
+        delay,
+        fresh_brokerage: false,
+        publication: false,
+    })
+}
+
+pub fn within_status_tool(name: &str, envelope: &Value, deadline: Instant) -> Option<Retry> {
+    if airk_core::tool_names::operation(name) != "status" || envelope.get("isError")? != false {
+        return None;
+    }
+    let [item] = envelope.get("content")?.as_array()?.as_slice() else {
+        return None;
+    };
+    if item.get("type")? != "text" {
+        return None;
+    }
+    let body: Value = serde_json::from_str(item.get("text")?.as_str()?).ok()?;
+    if envelope
+        .get("structuredContent")
+        .is_some_and(|structured| structured != &body)
+    {
+        return None;
+    }
+    within_status(&body, deadline)
+}
+
+pub fn within_tool(name: &str, envelope: &Value, deadline: Instant) -> Option<Retry> {
+    within(envelope, deadline).or_else(|| within_status_tool(name, envelope, deadline))
+}
+
 fn combined_body(envelope: &Value) -> Option<Value> {
     if envelope.get("isError")? != true {
         return None;
@@ -396,6 +441,13 @@ fn output_with_retry<C: Invocation + ?Sized>(
         .window_scope()
         .filter(|_| window_evidence_read(&*command));
     let arguments = original_cli_arguments(&*command);
+    let status = command.invocation_args().windows(3).any(|args| {
+        args[0] == "tools"
+            && args[1] == "call"
+            && args[2]
+                .to_str()
+                .is_some_and(|name| airk_core::tool_names::operation(name) == "status")
+    });
     loop {
         let output = once_until(&*command, deadline)?;
         let retry = if let Some((selection, source)) = &window {
@@ -415,6 +467,13 @@ fn output_with_retry<C: Invocation + ?Sized>(
         } else {
             from_output(&output, deadline)
         };
+        let retry = retry.or_else(|| {
+            if !status || !output.status.success() {
+                return None;
+            }
+            let envelope = serde_json::from_slice(&output.stdout).ok()?;
+            within_status_tool("airk_status", &envelope, deadline)
+        });
         let retry = retry.or_else(|| {
             observe_registry
                 .then(|| registry_busy_output(&output, deadline))
@@ -708,8 +767,8 @@ pub fn status_summary(value: &Value) -> Value {
         "metadata_samples_complete":work["failed_observations"] == serde_json::json!([])})
 }
 
-/// A successful diagnostic observation is not a typed retry hint. These opaque
-/// unavailable codes can conceal permanent causes; callers keep one deadline.
+/// Opaque unavailable codes can conceal permanent causes. Check the complete
+/// diagnostic state, under the same deadline, before treating publication as pending.
 pub fn publication_pending(value: &Value, collection: &str, project: &str) -> Result<bool> {
     let summary = status_summary(value);
     if value["index_state"] == "available" {
@@ -799,9 +858,13 @@ pub async fn direct(
 ) -> Result<Value> {
     loop {
         let receipt = connection.status_receipt();
-        // Neither a transport error nor a successful query authorizes replay.
-        let reply = connection.call(name.into(), arguments.clone()).await?;
-        let Some(retry) = within(&reply, deadline) else {
+        let call = connection.call(name.into(), arguments.clone());
+        let reply = if airk_core::tool_names::operation(name) == "status" {
+            tokio::time::timeout_at(deadline.into(), call).await??
+        } else {
+            call.await?
+        };
+        let Some(retry) = within_tool(name, &reply, deadline) else {
             return Ok(reply);
         };
         // A raw connection cannot satisfy a request for fresh brokerage.
@@ -830,7 +893,12 @@ pub async fn backend(
     mut rejected: impl FnMut(&Value),
 ) -> Result<Value> {
     loop {
-        let reply = backend.call(name.into(), arguments.clone()).await?;
+        let call = backend.call(name.into(), arguments.clone());
+        let reply = if airk_core::tool_names::operation(name) == "status" {
+            tokio::time::timeout_at(deadline.into(), call).await??
+        } else {
+            call.await?
+        };
         let retry = if !evidence_read_tool(name) {
             None
         } else if combined_body(&reply).is_some() {
@@ -840,7 +908,7 @@ pub async fn backend(
         } else {
             within(&reply, deadline)
         };
-        let Some(retry) = retry else {
+        let Some(retry) = retry.or_else(|| within_status_tool(name, &reply, deadline)) else {
             return Ok(reply);
         };
         rejected(&reply);
@@ -875,7 +943,8 @@ pub async fn backend_for_selection(
                 classify_for_selection_with_arguments(&reply, expected, source, arguments)
                     .filter(|retry| Instant::now() + retry.delay < deadline)
             })
-            .flatten();
+            .flatten()
+            .or_else(|| within_status_tool(name, &reply, deadline));
         let Some(retry) = retry else {
             return Ok(reply);
         };

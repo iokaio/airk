@@ -14,6 +14,28 @@ fn envelope(hint: Value) -> Value {
     json!({"isError":true,"content":[{"type":"text","text":hint.to_string()}]})
 }
 
+#[test]
+fn successful_status_can_wait_for_memory_under_its_existing_read_deadline() {
+    let body = json!({"health":"unknown","index_state":"unknown","publication":null,"files":null,
+        "chunks":null,"query_concurrency":16,"index_error":{"code":"memory_budget","stage":"setup",
+        "retryable":true,"message":"Waiting for memory"}});
+    let mut reply = json!({"isError":false,"structuredContent":body,
+        "content":[{"type":"text","text":body.to_string()}]});
+    let deadline = Instant::now() + Duration::from_secs(1);
+    assert_eq!(
+        read_retry::within_tool("index_status", &reply, deadline)
+            .unwrap()
+            .delay,
+        Duration::from_millis(25)
+    );
+    assert!(read_retry::within_tool("airk_search", &reply, deadline).is_none());
+    assert!(read_retry::within_tool("index_status", &reply, Instant::now()).is_none());
+    reply["structuredContent"]["index_error"]["retryable"] = json!(false);
+    assert!(read_retry::within_tool("index_status", &reply, deadline).is_none());
+    reply["content"][0]["text"] = json!(reply["structuredContent"].to_string());
+    assert!(read_retry::within_tool("index_status", &reply, deadline).is_none());
+}
+
 fn single_required_retry(hint: Value) -> Value {
     let index = format!("idx_{}", "01".repeat(16));
     let mut value = json!({"schema":"airk.combined-read/1",
