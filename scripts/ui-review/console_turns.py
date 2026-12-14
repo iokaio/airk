@@ -68,8 +68,18 @@ def send_turn(run, board, skill, prompt, sources):
     page = next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and "disclosures" in doc)
     assert page["click"] == settled["receipt"]["click_id"] and page["session"] == settled["recording_address"]["session_id"]
     rows = [item["row"] for item in page["events"]]
-    assert [(row["event"]["kind"], row["witness"]["kind"]) for row in rows] == [
-        ("command_launch", "workbench_host"), ("agent_statement", "client_stream"), ("command_exit", "workbench_host")]
+    expected_events = [
+        ("command_launch", "workbench_host"), ("agent_statement", "client_stream"),
+        ("command_exit", "workbench_host"),
+    ]
+    if board in {"02", "03", "08", "10"}:
+        expected_events.append(("workspace_change_coverage", "workbench_host"))
+        coverage = rows[-1]["event"]
+        assert coverage["observed"] == "write_folder_only" and coverage["write_folder"] == ""
+        assert coverage["source_root_id"] == "src_33333333333333333333333333333333"
+        assert coverage["complete"] and not coverage["limits"]
+        assert all(coverage["counts"][name] == 0 for name in ("added", "modified", "removed"))
+    assert [(row["event"]["kind"], row["witness"]["kind"]) for row in rows] == expected_events
     assert all(row["turn_id"] == page["click"] for row in rows)
     expected = "Sent with this turn · " + str(len(sources)) + (" item" if len(sources) == 1 else " items") + " · "
     assert page["packet_summary"].startswith(expected) and page["packet_summary"].endswith("(from the packet receipt)")
@@ -131,10 +141,19 @@ def role_turn(run, board, save):
     run.command("/review", "Local review draft")
     pending = next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and doc.get("author") == fields[-1])
     assert len(pending["citations"]) >= 2 and fields[-2] in pending["text"]
-    if board in {"03", "07", "10", "14"}:
-        key(0,"s")
-        frame = wait_for(run.child,run.width,"F2 confirms this save.")
-        assert pending["decision_id"][:8] in frame
+    armed_disclosures = {
+        "03": "Save recommendation in Contracts · 4 citations · Recorded by Architecture reviewer",
+        "07": "Offer patch in Exporter · 3 citations · Recorded by Exporter reviewer",
+        "10": "Save hold decision in QA exports · 2 citations · Recorded by QA reviewer",
+        "14": "Accept wording in Contracts · 3 citations · Recorded by Guide editor",
+    }
+    if board in armed_disclosures:
+        key(0, "s")
+        confirmation = "F2 confirms this save. Esc returns to the draft."
+        frame = wait_for(run.child, run.width,
+                         lambda view: confirmation in " ".join(view.split()))
+        assert armed_disclosures[board] in " ".join(frame.split())
+        assert pending["decision_id"][:8] not in frame
         save(frame, NAMES[board])
         paste_input("\rx")
         wait_for(run.child, run.width,
@@ -147,7 +166,7 @@ def role_turn(run, board, save):
         key(win32con.VK_BACK)
         wait_for(run.child, run.width, None, empty_composer=True)
         key(win32con.VK_F2)
-        wait_for(run.child,run.width,"Saved decision")
+        wait_for(run.child, run.width, "Decision saved.", heading="Review decision")
         full = next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and doc.get("status") == "saved")
         assert full["id"] == pending["decision_id"] and len(full["evidence"]) == len(pending["citations"])
         frame = run.command("/review reopen " + pending["index_id"] + " " + full["id"], "Open the saved note")
