@@ -69,7 +69,7 @@ export function ownerEvent(value: unknown, address: BrowserTurnAddress, owner: s
   return value as WorkbenchOwnerEvent;
 }
 
-export { appendEvent, emptyTranscript, type Transcript } from '../../ui/src/workbench/turnTranscript';
+export { appendEvent, emptyTranscript, withTurn, type Transcript } from '../../ui/src/workbench/turnTranscript';
 
 const resyncReasons: readonly WorkbenchStreamResync[] = [
   'overflow', 'cursor_unavailable', 'native_gap', 'scope_ended', 'owner_ended',

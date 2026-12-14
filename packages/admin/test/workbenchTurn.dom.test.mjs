@@ -80,8 +80,9 @@ test('Send starts one turn, its request is answered once, and Stop works while t
       await user.see(PANE_SAYS('Codex · Stopped'));
       await user.see(`${MESSAGE_BOX}?.value === ${JSON.stringify(question)}`);
       answered.resolve();
-      await user.see(`${ALERT}.includes('The permission request changed or expired.')`);
-      assert.equal(await browser.evaluate(`${PANE_TEXT}.includes('workbench_permission_stale')`), false);
+      // What became of the answer no longer matters to a turn that has ended.
+      await user.see(`!${MESSAGE_BOX}.disabled`);
+      assert.deepEqual(await browser.evaluate(`[${ALERT}, ${PANE_SAYS('Codex · Stopped')}, ${PANE_TEXT}.includes('workbench_permission_stale')]`), ['', true, false]);
 
       const turn = { owner_generation: service.state.generation, conversation_id, click_id };
       assert.deepEqual(service.of('workbench.turn.stop'), [turn]);
@@ -146,6 +147,97 @@ test('an answer that did not arrive can be given again, one at a time, and Stop 
       assert.deepEqual(answers(), ['allow', 'deny', 'allow']);
     });
   } finally { decide?.resolve(); read?.resolve(); }
+});
+
+test('a late look at the turn does not bring back a turn that Stop has ended', options, async () => {
+  // How the look at the turn after the failed answer ends: it saw the turn waiting, or it fails too.
+  for (const late of ['waiting', 'failed']) {
+    const looked = Promise.withResolvers(), release = Promise.withResolvers();
+    let refused = false, held = false;
+    const service = turnService({ async stream({ event }) { event(request); }, refuse: {
+      'workbench.permission.decide': () => { refused = true; return 'workbench_permission_relay_unavailable'; },
+      // After Stop, the helper cannot be asked again.
+      'workbench.turn.read': async () => {
+        if (service.state.stop === 'stopped') return 'workbench_helper_unavailable';
+        if (!refused || held || late === 'waiting') return undefined;
+        held = true;
+        looked.resolve();
+        await release.promise;
+        return 'workbench_helper_unavailable';
+      } } });
+    const answer = async (operation, body) => {
+      const reply = service.answer(operation, body);
+      if (operation === 'workbench.turn.read' && refused && !held) {
+        held = true;
+        assert.equal(reply.turn.phase, 'waiting_for_approval');
+        looked.resolve();
+        await release.promise;
+      }
+      return reply;
+    };
+    try {
+      await withTurns({ ...service, answer }, async ({ browser, user }) => {
+        await user.see(PANE_SAYS('Type a message.'));
+        await send(user);
+        await user.see(CHOOSABLE);
+        await user.press(PANE_BUTTON('Allow once'));
+        await looked.promise;
+        await user.press(PANE_BUTTON('Stop'));
+        await user.see(PANE_SAYS('Codex · Stopped'));
+        release.resolve();
+        await user.see(`!${MESSAGE_BOX}.disabled && ${PANE_SAYS('Live replies paused. Check turn status to catch up.')}`);
+        assert.deepEqual(await browser.evaluate(`[${PANE_SAYS('Codex · Stopped')}, ${ALERT}, Boolean(${ASK}), Boolean(${PANE_BUTTON('Stop')})]`), [true, '', false, false]);
+        await user.type(MESSAGE_BOX, 'And who signs it?');
+      });
+    } finally { release.resolve(); }
+  }
+});
+
+test('a late look at the turn does not replace what the live view said since', options, async () => {
+  const looked = Promise.withResolvers(), release = Promise.withResolvers(), elsewhere = Promise.withResolvers();
+  let refused = false;
+  const service = turnService({ refuse: { 'workbench.permission.decide': () => { refused = true; return 'workbench_permission_relay_unavailable'; } },
+    async stream({ event }) {
+      event(request);
+      const waiting = service.answer('workbench.turn.read').turn;
+      await elsewhere.promise;
+      event({ kind: 'permission_resolved', permission_id: permissionId, choice_id: 'allow' });
+      event({ kind: 'turn', turn: { ...waiting, phase: 'streaming' } });
+      event({ kind: 'output', text: 'The writer goes on.' });
+      await release.promise;
+      await new Promise(resolve => setTimeout(resolve, 2_000));
+    } });
+  const answer = async (operation, body) => {
+    const reply = service.answer(operation, body);
+    if (operation === 'workbench.turn.read' && refused) { looked.resolve(); await release.promise; }
+    return reply;
+  };
+  try {
+    await withTurns({ ...service, answer }, async ({ browser, user }) => {
+      await user.see(PANE_SAYS('Type a message.'));
+      await send(user);
+      await user.see(CHOOSABLE);
+      await user.press(PANE_BUTTON('Allow once'));
+      await looked.promise;
+      elsewhere.resolve();
+      await user.see(`${REPLY}?.textContent.includes('The writer goes on.') && ${PANE_SAYS('Codex · Responding')}`);
+      release.resolve();
+      await user.see(`${ALERT} === 'The agent no longer waits for this answer.'`);
+      assert.deepEqual(await browser.evaluate(`[${PANE_SAYS('Codex · Responding')}, Boolean(${ASK})]`), [true, false]);
+    });
+  } finally { elsewhere.resolve(); release.resolve(); }
+});
+
+test('a request that expired goes away while the turn goes on', options, async () => {
+  const service = turnService({ async stream({ event }) { event(request); }, refuse: { 'workbench.permission.decide': 'workbench_permission_stale' } });
+  await withTurns(service, async ({ browser, user }) => {
+    await user.see(PANE_SAYS('Type a message.'));
+    await send(user);
+    await user.see(CHOOSABLE);
+    await user.press(PANE_BUTTON('Allow once'));
+    await user.see(`${ALERT} === 'The permission request changed or expired.' && !${ASK}`);
+    assert.equal(await browser.evaluate(`${PANE_BUTTON('Stop')}.disabled`), false);
+  });
 });
 
 test('a request that the agent no longer asks goes away, and a refused Stop can be pressed again', options, async () => {
@@ -401,4 +493,60 @@ test('a permission is chosen for one message, or saved, cleared and revoked for 
     await user.press(PANE_BUTTON('Manage agent profiles'));
     await user.see(`location.pathname === ${JSON.stringify(projectBase + '/manage/agent-settings')}`);
   });
+});
+
+test('a permission change that may have been saved is not used until the setting is read again', options, async () => {
+  const warning = 'Full access lets the agent edit files and run commands without asking.';
+  const review = (revision, saved) => ({
+    policy: { agent: 'codex', saved_level: saved, full_access_acknowledged: true, settings_revision: revision },
+    requested: { level: 'full_access', source: saved ? 'saved' : 'factory' }, effective: 'full_access',
+    acknowledgement_required: false, warning, action_token: revision + '-token' });
+  const SAVE = PANE_BUTTON('Save for this agent');
+  for (const outcome of ['saved', 'refused']) {
+    let current = review('first', null), lost = true;
+    const saving = Promise.withResolvers();
+    const service = turnService({ refuse: {
+      'workbench.permission.update': async () => { await saving.promise; return outcome === 'refused' && lost ? 'settings_revision_changed' : undefined; },
+      'workbench.permission.review': () => lost ? 'workbench_helper_unavailable' : undefined } });
+    const answer = (operation, body) => {
+      if (operation === 'workbench.capabilities') {
+        return { status: 'capabilities', owner_generation: service.state.generation, clients: [{ ...codex, edit_modes: ['full_access'], permission: current }] };
+      }
+      if (operation === 'workbench.permission.review') return current;
+      if (operation !== 'workbench.permission.update') return service.answer(operation, body);
+      // The setting is saved, and the reply cannot be verified.
+      current = review('second', 'full_access');
+      return lost ? {} : current;
+    };
+    try {
+      await withTurns({ ...service, answer }, async ({ browser, user }) => {
+        await user.see(PANE_SAYS('Type a message.'));
+        await user.type(MESSAGE_BOX, question);
+        await user.see(`${PANE_BUTTON('Preview outgoing turn')}.disabled === false`);
+        await user.open(`document.querySelector('.wk-conversation-options')`);
+        await user.press(SAVE);
+        await user.see(`${PANE_BUTTON('Refresh agents')}.disabled`);
+        saving.resolve();
+        await user.see(`${ALERT} !== ''`);
+        assert.equal(await browser.evaluate(ALERT), outcome === 'refused'
+          ? 'The permission was not changed. Press Refresh agents before you try again.'
+          : 'The change could not be confirmed. Press Refresh agents to see the setting that is in effect.');
+
+        // Nothing is sent or saved with a setting that may be out of date, and the page says what to do.
+        await user.see(`${PANE_SAYS('Press Refresh agents to read the permission again.')} && ${PANE_SAYS('This setting could not be read. Press Refresh agents.')}`);
+        assert.deepEqual(await browser.evaluate(`[${PANE_BUTTON('Preview outgoing turn')}.disabled, ${PANE_BUTTON('Send')}.disabled, Boolean(${SAVE}), ${PANE_MENU('Permission')}.disabled,
+          ${PANE_SAYS('In effect: Full access.')}]`), [true, true, false, true, false]);
+
+        lost = false;
+        await user.press(PANE_BUTTON('Refresh agents'));
+        await user.see(PANE_SAYS(outcome === 'saved' ? 'Saved setting: Full access. In effect: Full access.' : 'Default setting: Full access. In effect: Full access.'));
+        await user.see(`${ALERT} === '' && !${PANE_BUTTON('Preview outgoing turn')}.disabled && !${PANE_MENU('Permission')}.disabled`);
+        assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), question);
+        await user.press(PANE_BUTTON('Preview outgoing turn'));
+        await user.see(`${PANE_BUTTON('Send')}.disabled === false`);
+        assert.equal(service.prepared().permission_revision, outcome === 'saved' ? 'second' : 'first');
+        assert.equal(service.of('workbench.permission.update').length, 1);
+      });
+    } finally { saving.resolve(); }
+  }
 });

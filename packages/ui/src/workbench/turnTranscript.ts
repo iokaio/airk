@@ -3,13 +3,27 @@ import type { WorkbenchTurnSnapshot, WorkbenchOwnerEvent } from '../../../contra
 
 export type Transcript = {
   turn?: WorkbenchTurnSnapshot;
+  /** The place of `turn` in the order in which its states were asked for or announced. */
+  at: number;
   through: number;
   text: string;
   gap: boolean;
   permissions: Extract<WorkbenchOwnerEvent, { kind: 'permission_request' }>[];
 };
-export const emptyTranscript: Transcript = { through: 0, text: '', gap: false, permissions: [] };
+export const emptyTranscript: Transcript = { at: 0, through: 0, text: '', gap: false, permissions: [] };
 const MAX_DISPLAY_UNITS = 128 * 1024;
+
+/** An ended turn does not begin again, and one whose process has stopped stays stopped. */
+const ending = (turn?: WorkbenchTurnSnapshot) => turn?.phase !== 'terminal' ? 0
+  : turn.stop_status === 'stopped' || turn.stop_status === 'not_started' ? 2 : 1;
+
+/** Shows a state of the turn, unless what is on view is nearer to its end, or as near and from a later look. */
+export function withTurn(transcript: Transcript, turn: WorkbenchTurnSnapshot, at = transcript.at): Transcript {
+  const nearer = ending(turn) - ending(transcript.turn);
+  if (nearer < 0 || nearer === 0 && at < transcript.at) return transcript;
+  return { ...transcript, turn, at: Math.max(at, transcript.at),
+    permissions: turn.phase === 'terminal' || turn.phase === 'uncertain' ? [] : transcript.permissions };
+}
 
 export function appendEvent(transcript: Transcript, event: WorkbenchOwnerEvent): Transcript {
   if (event.cursor.sequence <= transcript.through) return transcript;
@@ -18,10 +32,7 @@ export function appendEvent(transcript: Transcript, event: WorkbenchOwnerEvent):
     through: event.cursor.sequence,
     gap: transcript.gap || event.cursor.sequence > transcript.through + 1,
   };
-  if (event.kind === 'turn') {
-    next.turn = event.turn;
-    if (event.turn.phase === 'terminal' || event.turn.phase === 'uncertain') next.permissions = [];
-  }
+  if (event.kind === 'turn') return withTurn(next, event.turn);
   if (event.kind === 'output') {
     const text = next.text + event.text;
     next.text = text.slice(-MAX_DISPLAY_UNITS);
@@ -29,7 +40,7 @@ export function appendEvent(transcript: Transcript, event: WorkbenchOwnerEvent):
   }
   if (event.kind === 'permission_request' || event.kind === 'permission_resolved') {
     next.permissions = next.permissions.filter(item => item.permission_id !== event.permission_id);
-    if (event.kind === 'permission_request') next.permissions.push(event);
+    if (event.kind === 'permission_request' && !ending(next.turn)) next.permissions.push(event);
   }
   return next;
 }
