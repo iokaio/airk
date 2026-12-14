@@ -22,22 +22,22 @@ Remedy: [setup-readiness-and-first-run.md](setup-readiness-and-first-run.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| OPUS-047 | blocker | No surface computes or shows overall readiness; each screen finds a missing prerequisite only when the user acts | Open | | |
-| grok-047 | blocker | No shared setup checklist; walkthrough, Overview, status bar and installer each mention a subset | Open | | |
-| AGY-VS-03 | blocker | VS Code Management computes the reason it cannot connect and never renders it | Open | | |
+| OPUS-047 | blocker | No surface computes or shows overall readiness; each screen finds a missing prerequisite only when the user acts | Open | `9bf875171`, `86c697599` | VS Code side bar, status bar and Management are done; browser Overview follows in SCR-08, the Workbench notices in SCR-02 and SCR-03 |
+| grok-047 | blocker | No shared setup checklist; walkthrough, Overview, status bar and installer each mention a subset | Open | `9bf875171`, `86c697599` | VS Code side bar, status bar and Management are done; browser Overview follows in SCR-08, the Workbench notices in SCR-02 and SCR-03 |
+| AGY-VS-03 | blocker | VS Code Management computes the reason it cannot connect and never renders it | Closed | `86c697599` | `packages/vscode/scripts/management-dom.test.mjs`, "Management checklist and notices share live readiness and keep recovery visible" |
 | grok-011 | blocker | Unscoped MCP reads return `scope_required` until a folder default is saved; nothing prompts for it | Closed | `963843aa7` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Connect can save only the reviewed folder and unchanged window scope"; `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
-| fable-VMG-01 | major | Management pages show "…are unavailable" without naming trust, native execution or service | Open | | |
+| fable-VMG-01 | major | Management pages show "…are unavailable" without naming trust, native execution or service | Closed | `86c697599` | `packages/vscode/scripts/management-dom.test.mjs`, "Management checklist and notices share live readiness and keep recovery visible" |
 | fable-VWB-11 | major | VS Code Workbench opens in every state and names no missing prerequisite | Open | | |
 | fable-BMG-06 | major | Browser Overview has no next step, project, agent or Workbench information | Open | | |
-| OPUS-037 | major | Overview says nothing about project spaces, agents, scoring or vectors and has no Workbench link | Open | | |
-| grok-031 | major | Overview should be the first-run hub with Add a folder or Open Workbench | Open | | |
+| OPUS-037 | major | Overview says nothing about project spaces, agents, scoring or vectors and has no Workbench link | Open | `86c697599` | VS Code Overview is done; browser Overview follows in SCR-08 |
+| grok-031 | major | Overview should be the first-run hub with Add a folder or Open Workbench | Open | `86c697599` | VS Code Overview is done; browser Overview follows in SCR-08 |
 | fable-VSX-06 | major | Copilot sees no AIRK server until a hidden per-window choice is made; reinstall clears it | Closed | `963843aa7` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Copilot status uses the provider gates and discards a delayed endpoint after installation changes"; `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
 | grok-041 | major | No in-UI explanation when Copilot cannot see AIRK | Closed | `963843aa7` | `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
 | ASTRA-038 | major | The Copilot quick pick can succeed while the provider still returns nothing | Closed | `963843aa7` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Copilot status uses the provider gates and discards a delayed endpoint after installation changes" |
 | SOL-024 | major | Per-window Copilot opt-in stays invisible when another gate blocks it | Closed | `963843aa7` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Copilot status uses the provider gates and discards a delayed endpoint after installation changes"; `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
-| grok-013 | minor | VS Code Management empty state says "Check the local service" instead of the real gate | Open | | |
+| grok-013 | minor | VS Code Management empty state says "Check the local service" instead of the real gate | Closed | `86c697599` | `packages/vscode/scripts/management-dom.test.mjs`, "Management checklist and notices share live readiness and keep recovery visible" |
 | AGY-IN-06 | minor | The automatic installer refuses one prerequisite at a time with no combined checklist | Closed | `79d4d79bd` | `packages/vscode/src/test/setupSidebar.test.ts`, "automatic setup shows every blocked prerequisite and its action before discovery" |
-| fable-VMG-06 | minor | Workspaces empty state has no link to add a folder | Open | | |
+| fable-VMG-06 | minor | Workspaces empty state has no link to add a folder | Closed | `86c697599` | `packages/vscode/scripts/management-dom.test.mjs`, "Management checklist and notices share live readiness and keep recovery visible" and "Management mounts shared pages using scoped fixture responses and named controls" |
 
 ## WP-02 · Action feedback and errors
 
@@ -62,7 +62,7 @@ Remedy: [action-feedback-and-errors-fix.md](action-feedback-and-errors-fix.md).
 | COP-N06 | minor | 401 page Copy gives no feedback | Open | | |
 | AGY-UI-06 | minor | Technical details copy failure offers no manual fallback | Open | | |
 | fable-VWB-26 | minor | Save with recording off gives no link to Record settings | Open | | |
-| AGY-VS-03 | blocker | VS Code Management never renders the readiness `state.error` | Open | | |
+| AGY-VS-03 | blocker | VS Code Management never renders the readiness `state.error` | Closed | `86c697599` | `packages/vscode/scripts/management-dom.test.mjs`, "Management checklist and notices share live readiness and keep recovery visible" |
 | fable-VSX-09 | minor | `requireReady` and `safe()` notify the same failure twice | Closed | `79d4d79bd` | `packages/vscode/src/test/setupSidebar.test.ts`, "a fresh check that finds the service stopped produces one actionable notification" |
 
 ## WP-03 · Installer first run
@@ -143,17 +143,17 @@ Remedy: [project-spaces-and-terminology-fix.md](project-spaces-and-terminology-f
 | --- | --- | --- | --- | --- | --- |
 | COP-B03 | blocker | Folder added is reported but looks unsearchable until Make readable (the Make readable part is wrong; setup creates the set) | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench" |
 | ASTRA-020 | blocker | A newly created project does not appear in the picker | Closed | `7d791281a`, `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench"; terminal part in `7d791281a` |
-| ASTRA-013 | blocker | Empty terminal picker has no route to creating a project | Open | `7d791281a`, `55b767a9a` | Browser needs nothing more; the terminal F4 setup key follows in lane C |
-| SOL-038 | blocker | Terminal "No projects" suggests starting an already running service | Open | `7d791281a`, `55b767a9a` | Browser needs nothing more; the terminal F4 setup key follows in lane C |
+| ASTRA-013 | blocker | Empty terminal picker has no route to creating a project | Closed | `7d791281a`, `55b767a9a`, `718b11174` | `physical_f4_requests_setup_but_f4_with_text_does_not` and `empty_catalog_explains_the_same_recovery_command` in `airkctl` |
+| SOL-038 | blocker | Terminal "No projects" suggests starting an already running service | Closed | `7d791281a`, `55b767a9a`, `718b11174` | `empty_catalog_explains_the_same_recovery_command` in `airkctl` |
 | AGY-BM-07 | major | Index sets versus project spaces; claims Make readable is required (wrong for new folders) | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench" |
 | OPUS-033 | major | Folder-added result says nothing about searching it and has no Workbench link | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench" |
 | OPUS-032 | major | Project space, index set, project and workspace all name one object | Open | `7d791281a`, `55b767a9a` | Projects and indexes landed; old names remain on screens listed in `oldNames.dom.test.mjs` and `old-names.test.mjs` |
 | COP-M14 | major | Several names for one project and scope journey | Open | `7d791281a`, `55b767a9a` | Projects and indexes landed; old names remain on screens listed in `oldNames.dom.test.mjs` and `old-names.test.mjs` |
 | grok-038 | major | Three different empty-state names for the same setup chain | Open | `7d791281a`, `55b767a9a` | Projects and indexes landed; old names remain on screens listed in `oldNames.dom.test.mjs` and `old-names.test.mjs` |
-| AGY-CLI-04 | major | Empty terminal catalog shows an irrelevant start hint and no setup command | Open | `7d791281a`, `55b767a9a` | Browser needs nothing more; the terminal F4 setup key follows in lane C |
-| COP-M02 | major | Terminal has no setup action for an empty project or index scope | Open | `7d791281a`, `55b767a9a` | Browser needs nothing more; the terminal F4 setup key follows in lane C |
-| fable-TRM-01 | major | Terminal empty project list names no command | Open | `7d791281a`, `55b767a9a` | Browser needs nothing more; the terminal F4 setup key follows in lane C |
-| OPUS-043 | major | Terminal "No projects" and "no default read indexes" messages name no command or page | Open | `7d791281a`, `55b767a9a` | Browser needs nothing more; the terminal F4 setup key follows in lane C |
+| AGY-CLI-04 | major | Empty terminal catalog shows an irrelevant start hint and no setup command | Closed | `7d791281a`, `55b767a9a`, `718b11174` | `empty_catalog_explains_the_same_recovery_command` in `airkctl`; `open_prints_a_clean_bookmark_when_the_desktop_is_unavailable` in `airk-cli` |
+| COP-M02 | major | Terminal has no setup action for an empty project or index scope | Closed | `7d791281a`, `55b767a9a`, `718b11174` | `physical_f4_requests_setup_but_f4_with_text_does_not`, `unix_terminal_keys_decode_fragmented_input_and_suppress_paste_actions` and `a_folder_prefill_keeps_a_windows_drive_path` |
+| fable-TRM-01 | major | Terminal empty project list names no command | Closed | `7d791281a`, `55b767a9a`, `718b11174` | `empty_catalog_explains_the_same_recovery_command` in `airkctl` |
+| OPUS-043 | major | Terminal "No projects" and "no default read indexes" messages name no command or page | Closed | `7d791281a`, `55b767a9a`, `718b11174` | `empty_catalog_explains_the_same_recovery_command` in `airkctl`; `opening_reports_the_clean_bookmark_and_keeps_other_refusals`. The "no default read indexes" text was read in the source |
 | fable-BMG-07 | minor | Add folder result leads nowhere; browser index detail has no Open Workbench | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench" |
 | fable-BMG-13 | minor | "Make readable" section and catalog jargon on every index | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "an index in a project names the project and offers no second way to make it readable" |
 | fable-BMG-08 | minor | Same object named project space, index set, project, workspace, search scope | Open | `55b767a9a` | Projects and indexes landed; old names remain on screens listed in `oldNames.dom.test.mjs` and `old-names.test.mjs` |
@@ -469,9 +469,9 @@ Remedy: [browser-management-pages-fix.md](browser-management-pages-fix.md).
 | ASTRA-029 | major | Following a job into a project loses the folder and job | Open | | |
 | SOL-001 | major | View index logs detours through the generic picker | Open | | |
 | ASTRA-011 | major | Load more indexes replaces the first page | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
-| OPUS-037 | major | Overview has no next-step guidance or Workbench link | Open | | |
+| OPUS-037 | major | Overview has no next-step guidance or Workbench link | Open | `86c697599` | VS Code Overview is done; browser Overview follows in SCR-08 |
 | fable-BMG-06 | major | Overview does not show what a new user must do next | Open | | |
-| grok-031 | major | Overview should be the first-run hub; progress mislabels vector builds | Open | | |
+| grok-031 | major | Overview should be the first-run hub; progress mislabels vector builds | Open | `86c697599` | VS Code Overview is done; browser Overview follows in SCR-08 |
 | AGY-BM-10 | major | Add source folder has no Browse; exclusions need Check source policy first | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
 | COP-M07 | major | Later source operations use free-text paths | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
 | COP-M06 | major | Source pagination says "add it with airk" with no command | Open | `55b767a9a` | Built in SCR-01; the proving test is still to be named |
