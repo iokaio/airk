@@ -15,8 +15,8 @@ Questions use the public project munarium at commit `9306838d3c6b50b84d5a0ff1557
 | F1 | How does the Server choose the Matrix checkout for its consumer export pin? | `pin_matrix_root` in `server/tools/matrix_pin.py`. If `MUNARIUM_MATRIX_PIN_ROOT` is set, only that folder is used. Otherwise `matrix_root()` decides. |
 | F2 | What happens if `MUNARIUM_MATRIX_PIN_ROOT` names a folder that is not a Matrix checkout? | It raises `FileNotFoundError` and does not fall back. `test_configured_pin_root_never_falls_back` in `server/tools/test_gate_catalog.py` tests this. |
 | F3 | Where is `pin_matrix_root` used? | Called in `server/tools/matrix_pin.py`. Imported and called in `server/tools/test_gate_catalog.py`. |
-| F4 | Does `links_in` in `scripts/docs_linkcheck.py` read a link to a file with parentheses in its name? | No. `[a](foo(bar).md)` gives `foo(bar`. The checker would report a broken link for a file that exists. |
-| F5 | Does `links_in` find a link whose title is in single quotes? | No. `[b](x.md 'title')` is skipped, so a broken target there goes unnoticed. A title in double quotes works. |
+| F4 | Does `links_in` in `scripts/docs_linkcheck.py` read a link to a file with parentheses in its name? | No. For a link to `foo(bar).md` it returns `foo(bar`. The checker would report a broken link for a file that exists. |
+| F5 | Does `links_in` find a link whose title is in single quotes? | No. A link to `x.md` with the title `'title'` is skipped, so a broken target there goes unnoticed. A title in double quotes works. |
 | F6 | Do citations always give an exact line number? | No. Exact positions need `exact@1` chunking. With it, code has line ranges, but plain text has only text offsets. `server/docs/citation-locators.md` |
 | F7 | Which Server versions do the client libraries support? | Each 1.5.1 client supports Server 1.5 and 1.4. `clients/compatibility.json` |
 | F8 | Where is `zrqqnxvplksuite`? | Nowhere. The word is invented. |
