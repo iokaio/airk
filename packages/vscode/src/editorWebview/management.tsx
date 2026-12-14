@@ -14,7 +14,7 @@ import { JobsAndLogs } from '../../../admin/src/jobsAndLogs';
 import { Usage } from '../../../admin/src/usage';
 import { presentationComponents } from '../../../ui/src/presentation';
 import type { AdminUiRequest } from '../adminUiContract';
-import { PROJECT_FILES } from '../airkctl/agents/recognizer';
+import { PROJECT_FILES } from '../airkctl/agents/locations';
 import { createManagementPort } from './managementPort';
 import { RecordSettings, SavedRunActivity, type RecordPolicyChange } from '../../../admin/src/recordSettings';
 import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate, SettingsDocument, SkillChange } from '../../../contracts-gen/i3';

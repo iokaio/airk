@@ -8,8 +8,9 @@
 //! every edit.
 import * as jsonc from './jsonc';
 import * as toml from './toml';
+import type { Agent } from './locations';
 
-export type Agent = 'codex' | 'claude' | 'copilot' | 'gemini' | 'antigravity' | 'cursor' | 'roo' | 'junie';
+export type { Agent } from './locations';
 export type Scope = 'project' | 'user';
 type Json = Record<string, unknown>;
 export interface Declaration { serverKey: string; container: string[]; fields: Json }
@@ -18,12 +19,6 @@ export type Recognized =
     | { kind: 'stdio'; command: string; root?: string; collection?: string }
     | { kind: 'https'; url: string; id?: string; stale: string[][] };
 
-/** Project-relative files, in the native order (locations.rs PROJECT_FILES). */
-export const PROJECT_FILES: readonly (readonly [Agent, readonly string[]])[] = [
-    ['codex', ['.codex', 'config.toml']], ['claude', ['.mcp.json']], ['copilot', ['.vscode', 'mcp.json']],
-    ['gemini', ['.gemini', 'settings.json']], ['antigravity', ['.agents', 'mcp_config.json']], ['cursor', ['.cursor', 'mcp.json']],
-    ['roo', ['.roo', 'mcp.json']], ['junie', ['.junie', 'mcp', 'mcp.json']],
-];
 export const MAX_BYTES = 1_048_576;
 const MAX_DECLARATIONS = 512;
 const HELPER_MIDDLE = ' agents credential --connection-id ';

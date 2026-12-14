@@ -9,7 +9,8 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Entry } from '../../generated/i2';
 import type { WorkspaceDefault } from '../../generated/i3';
-import { PROJECT_FILES, removeAll, MAX_BYTES, type Agent, type Removal } from './recognizer';
+import { removeAll, MAX_BYTES, type Agent, type Removal } from './recognizer';
+import { PROJECT_FILES } from './locations';
 export type Client = 'claude' | 'codex' | 'vscode';
 
 const projectArgs = (projects: readonly string[]) => projects.flatMap(project => ['--project-folder', project]);
