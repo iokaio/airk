@@ -39,7 +39,7 @@ const message = (error: unknown, fallback: string) => error instanceof Error ? e
 const LEVELS = ['ask_before_editing', 'automatic', 'full_access'] as const;
 const MODES = ['ask_before_editing', 'automatic', 'read_only'] as const;
 /** The agents that Workbench can start on this system, for the person who has none. */
-const SUPPORTED_AGENTS = AGENT_CATALOG[navigator.platform.startsWith('Win') ? 'windows' : 'linux']
+const SUPPORTED_AGENTS = AGENT_CATALOG[navigator.platform.startsWith('Win') ? 'windows' : navigator.platform.startsWith('Mac') ? 'macos' : 'linux']
   .filter(agent => agent.launch_workbench).map(agent => agent.display_name).sort().join(', ').replace(/, ([^,]+)$/, ' or $1');
 
 function workbenchRefusal(code: string): string {
