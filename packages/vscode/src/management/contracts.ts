@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { parseAgentManagementMessage } from '../airkctl/agents/management';
 import type { AgentDefaultOffer, CopilotRegistration, LifecycleState, PublicManagementObservation, ScoringChange, ScoringPanelState } from './pageState';
-import type { AgentConnectionClient, AgentConnectionNotice, AgentConnectionReviewScope } from './pageState';
+import type { AgentConnectionClient, AgentConnectionNotice, AgentConnectionWrite as ReviewedAgentAction } from './pageState';
 export type { CopilotRegistration, CopilotRegistrationState, LifecycleState, ManagementReadiness, ScoringChange, ScoringSetting } from './pageState';
 import { nativeScoringStatus } from '../scoringPresentation';
 import type { WorkbenchScoringStatus } from '../generated/i3';
@@ -119,9 +119,9 @@ export const SCORING_KEYS = {
 
 export type ManagementExportFormat = 'json' | 'markdown';
 
+// Register the three reviewed editor requests alongside the other Management actions.
 export type AgentConnectionWrite =
-    | { readonly type: 'agent-connect'; readonly client: AgentConnectionClient; readonly project: string; readonly reviewed: AgentConnectionReviewScope }
-    | { readonly type: 'agent-repair' | 'agent-disconnect'; readonly reviewed: AgentConnectionReviewScope };
+    | { readonly type: 'agent-connect' | 'agent-repair' | 'agent-disconnect' } & ReviewedAgentAction;
 
 export type AgentManagementMessage =
     | AgentConnectionWrite

@@ -28,6 +28,10 @@ export type AgentConnectionReviewScope = {
     readonly installation?: string;
 };
 
+export type AgentConnectionWrite =
+    | { readonly type: 'agent-connect'; readonly client: AgentConnectionClient; readonly project: string; readonly reviewed: AgentConnectionReviewScope }
+    | { readonly type: 'agent-repair' | 'agent-disconnect'; readonly reviewed: AgentConnectionReviewScope };
+
 export type AgentConnectionNotice = {
     readonly client?: AgentConnectionClient;
     readonly kind: 'unchanged' | 'unknown';

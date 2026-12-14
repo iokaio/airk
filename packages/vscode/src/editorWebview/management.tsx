@@ -23,8 +23,7 @@ import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate,
 import { LocalScoring } from '../../../admin/src/localScoring';
 import { nativeScoringStatus } from '../scoringPresentation';
 import { agentConnectionsNeedCheck, focusedIndexIsPaused } from '../managementStatus';
-import type { AgentConnectionWrite } from '../management/contracts';
-import type { CatalogExportRequest, CopilotRegistration, IndexStatusRequest, LifecycleState, ManagementSetupRequest,
+import type { AgentConnectionWrite, CatalogExportRequest, CopilotRegistration, IndexStatusRequest, LifecycleState, ManagementSetupRequest,
   PublicManagementObservation, ScoringChange, ScoringPanelState } from '../management/pageState';
 
 export { DESTINATIONS } from '../../../ui/src/destinations';
