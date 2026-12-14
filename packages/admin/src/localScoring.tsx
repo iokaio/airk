@@ -8,6 +8,10 @@ import { presentResult, type OutcomeDescription } from '../../ui/src/resultPrese
 import { nativeScoringStatus } from '../../vscode/src/scoringPresentation';
 import { observeBrowserScoring } from './api';
 import { currentSession } from './session';
+import { CopyButton } from './agents';
+import { OPS } from './operations';
+import { resultOf, useCall } from './render';
+import { Complete, ProblemLine } from './activity';
 
 const ui = presentationComponents<JSX.Element>(h);
 const settings = [
@@ -49,6 +53,7 @@ const description: OutcomeDescription<WorkbenchScoringStatus> = {
 
 type Props = {
   observation?: LocalScoringObservation;
+  readOnlyInBrowser?: boolean;
   pending: boolean;
   refresh(): void;
   change?(change: LocalScoringChange): void;
@@ -57,7 +62,7 @@ type Props = {
   technical?: Pick<TechnicalDetailsOptions, 'allowDownload' | 'copy' | 'export'>;
 };
 
-export function LocalScoring({ observation, pending, refresh, change, applying, result, technical }: Props): JSX.Element {
+export function LocalScoring({ observation, readOnlyInBrowser, pending, refresh, change, applying, result, technical }: Props): JSX.Element {
   const status = observation?.kind === 'ready' ? observation.status : undefined;
   const [choice, setChoice] = useState<{ setting: Setting; enabled: boolean; revision: string }>();
   const trigger = useRef<HTMLButtonElement>();
@@ -77,7 +82,15 @@ export function LocalScoring({ observation, pending, refresh, change, applying, 
     : observation?.kind === 'failed' ? { phase: 'error', diagnostic: observation.diagnostic,
       context: { action: 'reading local scoring status', dispatch: 'read' } }
       : { phase: 'empty' }, description);
+  const offerScreenContext = !pending && status?.screen_context_enabled === false;
   return <section aria-label="Local scoring">
+    {readOnlyInBrowser && <div class="panel">
+      <p>Read-only in the browser. In VS Code, open AIRK Management, then Local scoring status to change these settings.</p>
+      {offerScreenContext && <>
+        <p>Turn on scoring to select relevant excerpts for the outgoing preview:</p>
+        <div class="row"><code>airk scoring on --screen-context</code><CopyButton text="airk scoring on --screen-context" label="Copy command" /></div>
+      </>}
+    </div>}
     {ui.Toolbar({ label: 'Local scoring actions', items: [
       <button type="button" class="secondary" disabled={pending || applying} onClick={refresh}>Check again</button>,
     ] })}
@@ -88,10 +101,7 @@ export function LocalScoring({ observation, pending, refresh, change, applying, 
       {ui.CompactList({ label: 'Local scoring settings', items: settings.map(setting => ({
         key: setting.id,
         content: <div class="airk-scoring-choice">
-          <label>
-            <input type="checkbox" checked={setting.read(status)} disabled aria-describedby={'scoring-' + setting.id} />
-            {setting.label}
-          </label>
+          <strong>{setting.label} · {setting.read(status) ? 'On' : 'Off'}</strong>
           <span id={'scoring-' + setting.id}>{setting.description}</span>
           {change && <button type="button" class="secondary" disabled={pending || applying} onClick={event => {
             trigger.current = event.currentTarget;
@@ -113,10 +123,6 @@ export function LocalScoring({ observation, pending, refresh, change, applying, 
         </div>,
       })) })}
       {choice && !valid && <p role="alert">The saved settings changed. Review the latest setting before applying a change.</p>}
-      {!change && <details>
-        <summary>How to change this setting</summary>
-        <p>In the VS Code Command Palette, open AIRK Management and choose Local scoring status. Review either setting there.</p>
-      </details>}
       {result && ui.Outcome(presentResult(result.confirmed ? { phase: 'success', value: result.label }
         : { phase: 'error', diagnostic: result.diagnostic ?? {}, context: { action: 'saving ' + result.label.toLowerCase(), dispatch: result.dispatch ?? 'not-sent' } }, {
         title: 'Local scoring setting', pending: 'Saving the setting…',
@@ -125,6 +131,20 @@ export function LocalScoring({ observation, pending, refresh, change, applying, 
         ...technical, filename: 'airk-scoring-change.json', value: result.publicResult,
       })}
     </section>}
+  </section>;
+}
+
+function LocalModels(): JSX.Element {
+  const [catalog, run] = useCall();
+  const pending = catalog.phase === 'pending';
+  const result = resultOf(catalog) as { document?: { bundled_model?: { manifest?: { name?: unknown } } } } | undefined;
+  const model = result?.document?.bundled_model?.manifest?.name;
+  return <section class="panel" aria-label="Local models">
+    <h2>Local models</h2>
+    <button type="button" disabled={pending} onClick={() => void run(OPS.modelsCatalog, { model_catalog: {} })}>Check local models</button>
+    {pending && <p role="status">Checking local models…</p>}
+    {catalog.phase === 'done' && catalog.result.kind === 'ok' && <p role="status">Local model information is available.{typeof model === 'string' ? ' Bundled model: ' + model + '.' : ''}</p>}
+    <ProblemLine state={catalog} /><Complete state={catalog} />
   </section>;
 }
 
@@ -150,5 +170,8 @@ export function BrowserScoringStatus({ allowDownload = true }: { allowDownload?:
     void read();
     return () => { ticket.current++; };
   }, [session]);
-  return <LocalScoring observation={observation} pending={pending} refresh={() => void read()} technical={{ allowDownload }} />;
+  return <>
+    <LocalScoring observation={observation} pending={pending} refresh={() => void read()} technical={{ allowDownload }} readOnlyInBrowser />
+    {session && <LocalModels />}
+  </>;
 }
