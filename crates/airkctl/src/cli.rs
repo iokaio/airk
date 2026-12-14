@@ -249,7 +249,7 @@ enum Command {
         #[command(subcommand)]
         action: JobsCommand,
     },
-    /// The index library: list, show and set up indexes (the admin pages' Index library).
+    /// List, show, and set up indexes in the Index library (AIRK Management).
     Library {
         #[command(subcommand)]
         action: library::LibraryCommand,

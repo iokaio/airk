@@ -205,7 +205,7 @@ Commands:
   inspect        Queue an inspection of the project's configuration and index
   progress       Print the project's live indexing progress: the running job's phase and counts, pending and queued jobs, and pause state
   jobs           Read, retry or cancel one job by its ID
-  library        The index library: list, show and set up indexes (the admin pages' Index library)
+  library        List, show, and set up indexes in the Index library (AIRK Management)
   folders        List the folders in PATH (folders only, links never followed), or the starting list without one (M24: AIRK Admin's Browse dialog)
   projects       List the projects registered with the service (same fields as the MCP `projects` tool)
   service        The AIRK service: start, stop, status, logs, requests and management
@@ -2550,7 +2550,7 @@ Options:
 ## airk library
 
 ```text
-The index library: list, show and set up indexes (the admin pages' Index library)
+List, show, and set up indexes in the Index library (AIRK Management)
 
 Usage: airk library [OPTIONS] <COMMAND>
 
