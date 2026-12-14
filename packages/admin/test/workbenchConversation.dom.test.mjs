@@ -126,6 +126,104 @@ test('delayed capabilities, three menus, Refresh agents keeping the choice, evid
   }
 });
 
+test('agents that arrive late keep the agent and permission that the person chose meanwhile', options, async () => {
+  let gate, newer = false, clients = [CODEX_READY, CLAUDE_READY];
+  const agent = PANE_MENU('Agent'), permission = PANE_MENU('Permission'), refresh = PANE_BUTTON('Refresh agents');
+  const version = () => newer ? '2.0' : '1.0';
+  try {
+    await withWorkbench(searchPage, async ({ browser, user }) => {
+      await user.see(`${agent}?.value === 'codex'`);
+      for (const changed of [false, true]) {
+        // Another agent is chosen while the list is on its way. The reply can bring new facts or the same ones.
+        await user.choose(agent, 'codex');
+        newer = changed;
+        gate = Promise.withResolvers();
+        await user.press(refresh);
+        await user.see(`${refresh}.disabled`);
+        await user.choose(agent, 'claude');
+        await user.choose(permission, 'read_only');
+        gate.resolve();
+        await user.see(`!${refresh}.disabled`);
+        assert.deepEqual(await browser.evaluate(`[${agent}.value, ${permission}.value]`), ['claude', 'read_only'], changed ? 'new facts' : 'the same facts');
+      }
+
+      // A check that failed does not change them either.
+      gate = Promise.withResolvers();
+      await user.press(refresh);
+      gate.resolve('workbench_route_unavailable');
+      await user.see(PANE_SAYS('Press Refresh agents to check again.'));
+      gate = undefined;
+      await user.press(refresh);
+      await user.see(`${agent}.value === 'claude' && !${refresh}.disabled`);
+      assert.equal(await browser.evaluate(`${permission}.value`), 'read_only');
+
+      // The chosen agent is gone. The page says so and chooses no other one, however often it looks.
+      await user.type(MESSAGE_BOX, draftMessage);
+      clients = [CODEX_READY];
+      for (let time = 0; time < 2; time++) {
+        gate = Promise.withResolvers();
+        await user.press(refresh);
+        await user.see(`${refresh}.disabled`);
+        gate.resolve();
+        await user.see(`!${refresh}.disabled && ${PANE_SAYS('Claude Code is no longer available. Choose an agent.')}`);
+        assert.equal(await browser.evaluate(`${agent}.value`), '');
+        assert.equal(await browser.evaluate(`${agent}.selectedOptions[0].textContent`), 'Choose an agent');
+        assert.equal(await browser.evaluate(`${PANE_BUTTON('Preview outgoing turn')}.disabled && ${PANE_BUTTON('Send')}.disabled`), true);
+      }
+      await user.choose(agent, 'codex');
+      await user.see(`${PANE_SAYS('Preview this turn before sending.')} && !${PANE_SAYS('no longer available')}`);
+      assert.equal(await browser.evaluate(`[...${agent}.options].some(row => row.value === '')`), false);
+      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), draftMessage);
+    }, operation => operation === 'workbench.capabilities'
+      ? { status: 'capabilities', owner_generation: 'aa'.repeat(16), clients: clients.map(row => ({ ...row, adapter_version: version() })) } : undefined,
+    async ({ operation }) => {
+      if (operation !== 'workbench.capabilities') return undefined;
+      const code = await gate?.promise;
+      return code ? { status: 409, envelope: { ok: false, error: { class: 'conflict', code, retryable: false } } } : undefined;
+    });
+  } finally { gate?.resolve(); }
+});
+
+test('a permission that is saved while the agents are checked stays saved', options, async () => {
+  const review = (revision, saved) => ({
+    policy: { agent: 'codex', saved_level: saved, full_access_acknowledged: true, settings_revision: revision },
+    requested: { level: 'full_access', source: saved ? 'saved' : 'factory' }, effective: 'full_access',
+    acknowledgement_required: false, warning: 'Full access lets the agent edit files and run commands without asking.', action_token: revision + '-token' });
+  const updates = [], refresh = PANE_BUTTON('Refresh agents');
+  let gate, current = review('first', null);
+  const codex = permission => ({ ...CODEX_READY, edit_modes: ['full_access'], permission });
+  try {
+    await withWorkbench(searchPage, async ({ browser, user }) => {
+      await user.see(PANE_SAYS('Type a message.'));
+      await user.open(`document.querySelector('.wk-conversation-options')`);
+      // The list was read before the save and arrives after it.
+      gate = Promise.withResolvers();
+      await user.press(refresh);
+      await user.see(`${refresh}.disabled`);
+      await user.press(PANE_BUTTON('Save for this agent'));
+      await user.see(PANE_SAYS('Saved setting: Full access.'));
+      gate.resolve();
+      await user.see(`!${refresh}.disabled`);
+      assert.equal(await browser.evaluate(PANE_SAYS('Saved setting: Full access.')), true);
+      await user.press(PANE_BUTTON('Clear saved level'));
+      await user.see(PANE_SAYS('Default setting: Full access.'));
+      assert.deepEqual(updates.map(row => [row.change.action, row.expected_revision, row.action_token]),
+        [['save', 'first', 'first-token'], ['clear', 'second', 'second-token']]);
+    }, async (operation, body) => {
+      if (operation === 'workbench.capabilities') {
+        const reply = { status: 'capabilities', owner_generation: 'aa'.repeat(16), clients: [codex(current)] };
+        await gate?.promise;
+        return reply;
+      }
+      if (operation === 'workbench.permission.review') return current;
+      if (operation !== 'workbench.permission.update') return undefined;
+      updates.push(body);
+      current = body.change.action === 'save' ? review('second', 'full_access') : review('third', null);
+      return current;
+    });
+  } finally { gate?.resolve(); }
+});
+
 test('no agent installed names supported agents without Gemini CLI and keeps the draft after Refresh agents', options, async () => {
   let installed = false;
   await withWorkbench(searchPage, async ({ browser, user }) => {

@@ -108,8 +108,12 @@ export function BrowserComposer(props: {
   const historyScope = useRef<string>();
   const selectedScope = props.scopeKey ?? JSON.stringify([project.id,project.namespace,project.revision,project.state,project.members,project.truncated]);
   const liveScope = useRef(selectedScope);
-  const livePlace = useRef(props.place);
-  livePlace.current = props.place;
+  // A person who leaves a page and comes back is on another visit, also when the address is the same.
+  const livePlace = useRef(props.place), visit = useRef(0);
+  if (livePlace.current !== props.place) {
+    livePlace.current = props.place;
+    visit.current++;
+  }
   const scopeEpoch = useRef(0);
   liveScope.current = selectedScope;
   const editor = useRef<HTMLDetailsElement>(null);
@@ -137,7 +141,9 @@ export function BrowserComposer(props: {
   const [clientId, setClientId] = useState('');
   const [edit, setEdit] = useState<EditMode>('ask_before_editing');
   const [permission, setPermission] = useState<PermissionReview>();
-  const permissionTicket = useRef(0);
+  const permissionTicket = useRef(0), checkTicket = useRef(0);
+  /** The agents whose permission was changed here, in order. */
+  const permissionChanges = useRef<string[]>([]);
   const effectiveEdit = helpChat ? 'read_only' : edit;
   const [problem, setProblem] = useState('');
   const [hint, setHint] = useState('');
@@ -162,6 +168,12 @@ export function BrowserComposer(props: {
   // The helper also lists the agents that are not installed. Those have no program to start.
   const agents = helper?.clients.filter(candidate => candidate.executable) ?? [];
   const client = agents.find(candidate => candidate.id === clientId);
+  // A reply can arrive after the person chose something else, so it is compared with the choice of that moment.
+  const known = useRef<ComposerClient>();
+  if (client || known.current?.id !== clientId) known.current = client;
+  const live = useRef({ helper, clientId, permission, edit });
+  live.current = { helper, clientId, permission, edit };
+  const goneAgent = helper && agents.length && clientId && !client ? agentDisplayName(clientId) : '';
   const phase = transcript.turn?.phase;
   const failure = transcript.turn?.agent_failure;
   const inFlight = Boolean(address && (failure ? !turnSettled(transcript.turn) : phase !== 'terminal'));
@@ -230,6 +242,7 @@ export function BrowserComposer(props: {
   useLayoutEffect(() => () => { mounted.current = false; revision.current++; }, []);
 
   function choose(next?: ComposerClient) {
+    const { clientId, permission, edit } = live.current, client = known.current;
     invalidate();
     permissionTicket.current++;
     setClientId(next?.id ?? '');
@@ -244,6 +257,7 @@ export function BrowserComposer(props: {
   function changePermission(draft?: PermissionLevel, change?: PermissionChange) {
     if (!permission || locked.current || inFlight) return;
     const ticket = ++permissionTicket.current;
+    permissionChanges.current.push(permission.policy.agent);
     invalidate();
     void action(async () => {
       const saved = change ? await api.updatePermission(permission, change) : undefined;
@@ -260,24 +274,32 @@ export function BrowserComposer(props: {
 
   /** Looks for the agents again. The chosen agent and the draft stay, and so does a preview that still holds. */
   async function checkClients() {
-    const current = () => mounted.current && selectedScope === liveScope.current;
+    const ticket = ++checkTicket.current, changes = permissionChanges.current.length;
+    const current = () => mounted.current && ticket === checkTicket.current && selectedScope === liveScope.current;
     keepFocus();
     setCheckingClients(true);
     setCheckFailed(false);
     setCopied('');
     setProblem('');
     try {
-      const value = await api.capabilities();
+      const reply = await api.capabilities();
       if (!current()) return;
+      const { helper: shown, clientId: chosen } = live.current, before = known.current;
+      // A permission that was changed during the check is newer than the one in the reply.
+      const changed = new Set(permissionChanges.current.slice(changes));
+      const value = reply && { ...reply, clients: reply.clients.map(row => changed.has(row.id)
+        ? { ...row, permission: shown?.clients.find(old => old.id === row.id)?.permission ?? row.permission } : row) };
       const installed = value?.clients.filter(candidate => candidate.executable) ?? [];
-      const next = installed.find(candidate => candidate.id === clientId)
-        ?? installed.find(candidate => candidate.modes.length > 0) ?? installed[0];
+      // Only a person without an agent gets one. Another choice is never replaced, also when its agent is gone.
+      const next = chosen ? installed.find(candidate => candidate.id === chosen)
+        : installed.find(candidate => candidate.modes.length > 0) ?? installed[0];
       const revisionOf = (row?: ComposerClient) => row?.permission?.policy.settings_revision;
-      const unchanged = value && client && next?.id === client.id && next.version === client.version && value.generation === helper?.generation
-        && next.modes.join() === client.modes.join() && revisionOf(next) === revisionOf(client);
+      const unchanged = value && shown && before && next?.id === before.id && next.version === before.version && value.generation === shown.generation
+        && next.modes.join() === before.modes.join() && revisionOf(next) === revisionOf(before);
       setHelper(value);
-      if (!value) invalidate(true);
-      else if (unchanged) setPermission(shown => shown && { ...shown, action_token: next.permission?.action_token });
+      if (!value || !next) invalidate(true);
+      else if (changed.has(next.id)) { if (!unchanged) invalidate(); }
+      else if (unchanged) setPermission(held => held && { ...held, action_token: next.permission?.action_token });
       else choose(next);
     } catch (error) {
       if (!current()) return;
@@ -384,7 +406,7 @@ export function BrowserComposer(props: {
     const ticket = revision.current;
     const check = () => { if (!mounted.current || ticket !== revision.current) throw Error('The draft changed. Prepare a new preview.'); };
     const draftPrompt = prompt, draftHistory = keptHistory, draftInstruction = instruction;
-    const draftItems = [...items], from = props.place;
+    const draftItems = [...items], from = visit.current;
     void action(async () => {
       try {
         const selection = projectSelection(project, indexes.map(index => index.id).sort());
@@ -395,7 +417,7 @@ export function BrowserComposer(props: {
           setProblem(blockedPreviewMessage(next.outcome));
           return;
         }
-        if (livePlace.current !== from) {
+        if (visit.current !== from) {
           // Send stays off until the person has seen what goes out.
           props.onReview?.(undefined);
           setProblem('You left the page before the preview was ready. Preview this turn again.');
@@ -481,7 +503,7 @@ export function BrowserComposer(props: {
   const sourceBytes = included.reduce((sum, item) => sum + textBytes(evidenceText(item.evidence)), 0);
   const readOnly = effectiveEdit === 'read_only' && (!!client || helpChat);
   const signIn = client && !client.modes.length ? signInCommand(client.statusLabel) : undefined;
-  const acknowledge = !helpChat && permission?.acknowledgement_required;
+  const acknowledge = client && !helpChat && permission?.acknowledgement_required;
   const tooLong = textBytes(prompt) > 8192 ? 'The message exceeds 8,192 bytes.'
     : historyBytes > 16_384 ? 'The kept messages exceed 16,384 bytes. Keep fewer of them.' : '';
   const found = composerReadiness({
@@ -493,7 +515,8 @@ export function BrowserComposer(props: {
     preview: publishedBytes !== undefined ? 'ready' : stale ? 'stale' : 'none',
   });
   const stopped = (reason: string): typeof found => ({ ...found, message: reason, preview: false, send: false });
-  const readiness = checkFailed && !inFlight ? stopped('Press Refresh agents to check again.')
+  const readiness = goneAgent && !inFlight ? stopped(goneAgent + ' is no longer available. Choose an agent.')
+    : checkFailed && !inFlight ? stopped('Press Refresh agents to check again.')
     : tooLong && found.preview ? stopped('Shorten the message or keep fewer earlier messages.')
     : found.preview && !helpChat && !client?.modes.includes(effectiveEdit) ? stopped('Choose a permission.') : found;
 
@@ -622,10 +645,10 @@ export function BrowserComposer(props: {
       command: copyCommand(helperCommand(project.id)) } : undefined,
     reviewed: reviewedRows,
     agent: { value: client?.id ?? '', disabled: off || !agents.length,
-      rows: agents.length ? agents.map(row => {
+      rows: agents.length ? [...client ? [] : [{ id: '', label: 'Choose an agent' }], ...agents.map(row => {
         const state = agentState({ available: row.modes.length > 0, statusLabel: row.statusLabel });
         return { id: row.id, label: agentDisplayName(row.id) + ' · ' + state, disabled: state === 'Not available' && row.id !== clientId };
-      }) : [{ id: '', label: helper ? 'No agent found' : checkFailed ? 'Not checked' : 'Checking agents…' }],
+      })] : [{ id: '', label: helper ? 'No agent found' : checkFailed ? 'Not checked' : 'Checking agents…' }],
       choose: id => choose(agents.find(row => row.id === id)) },
     refresh: { run: () => void checkClients(), disabled: busy || checkingClients },
     folder: { value: folders.includes(folder) ? folder : '', disabled: recipientOff,

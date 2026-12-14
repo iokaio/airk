@@ -92,6 +92,22 @@ test('a delayed workbench.prepare_turn keeps Search usable, drops its review if 
       assert.equal(await browser.evaluate(`${PANE_BUTTON('Send')}.disabled`), true, 'nothing goes out that nobody reviewed');
       assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
 
+      // Coming back before the reply arrives is another visit. The person saw another page meanwhile.
+      await user.press(MENU_ENTRY('Search'));
+      await user.see(`${MAIN_HEADING} === 'Search'`);
+      held = Promise.withResolvers();
+      await user.press(PANE_BUTTON('Preview outgoing turn'));
+      await user.see(`!!${PANE_BUTTON('Preparing preview…')}`);
+      await user.press(MENU_ENTRY('Records'));
+      await user.see(`${MAIN_HEADING} === 'Records'`);
+      await user.press(MENU_ENTRY('Search'));
+      await user.see(`${MAIN_HEADING} === 'Search'`);
+      held.resolve();
+      await user.see(`!${PANE_BUTTON('Preparing preview…')}`);
+      await user.see(PANE_SAYS('You left the page before the preview was ready. Preview this turn again.'));
+      assert.equal(await browser.evaluate(MAIN_HEADING), 'Search');
+      assert.equal(await browser.evaluate(`!${REVIEW} && ${PANE_BUTTON('Send')}.disabled`), true);
+
       // Returning to Search and staying settles into the review once the delayed reply arrives.
       await user.press(MENU_ENTRY('Search'));
       await user.see(`${MAIN_HEADING} === 'Search'`);
