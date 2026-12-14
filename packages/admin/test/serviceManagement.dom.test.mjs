@@ -185,17 +185,21 @@ test('browser Service and recovery keeps the original Stop or Restart with its f
         await contains('Edit ' + folder);
         assert.equal(await browser.evaluate('document.querySelector("nav [aria-current=page]").textContent.trim()'), 'Workspace switching');
       }
-      if (view === 'agents') await contains('Codex');
+      if (view === 'agents') {
+        await click('Find installed agents');
+        await contains('1 installed agent found.');
+      }
       await capture(scene);
       if (view === 'agents') {
-        await click('Check installed agents');
+        await click('Find installed agents');
         const table = 'document.querySelector(\'table[aria-label="Detected agents"]\')';
         await browser.observed(table + '?.innerText.includes("Claude Code")');
         await contains('2 installed agents found.');
         assert.equal(inventoryReads, 2);
-        assert.match(await browser.evaluate(table + '.innerText'), /Not checked/);
+        assert.match(await browser.evaluate(table + '.innerText'), /Not found/);
+        assert.doesNotMatch(await browser.evaluate(table + '.innerText'), /Not checked/);
         await capture('browser-agents-installed');
-        await click('Check installed agents');
+        await click('Find installed agents');
         await contains('No supported agents found');
         assert.equal(inventoryReads, 3);
         await capture('browser-agents-no-installation');

@@ -15,9 +15,10 @@ import { presentResult, type OutcomeSummary } from '../../ui/src/resultPresenter
 import type { PublicManagementObservation } from '../../vscode/src/management/pageState';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { body, OPS } from './operations';
-import type { AgentCatalogRow, AgentCli, AgentManualEntry, WorkbenchClientInstallation } from '../../contracts-gen/i3';
+import type { AgentCatalogRow, AgentCli, AgentManualEntry, SearchSkipReason, WorkbenchClientInstallation } from '../../contracts-gen/i3';
 import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
 import { CLIENT_INVENTORY_OPERATION, observeBrowserClientInventory } from './api';
+import { browserPath } from './browserRoutes';
 import { folderLabels, readableFolderPath } from './folderPicker';
 import { Panel, Text, type CallState, useCall, useNamedCall } from './render';
 
@@ -307,13 +308,77 @@ export const agentName = (id: string): string => agentDefinition(id)?.display_na
 const geminiWorkbenchReason = agentDefinition('gemini')?.workbench_unavailable_reason;
 
 function publicInstalledAgentReport(value: unknown): unknown {
-  const result = obj(value);
-  const envelope = result?.kind === 'ok' ? obj(result.envelope) : undefined;
-  const native = obj(envelope?.result);
-  if (!result || !envelope || !native || !Object.hasOwn(native, 'searched')) return value;
-  const publicNative = { ...native };
-  delete publicNative.searched;
-  return { ...result, envelope: { ...envelope, result: publicNative } };
+  if (Array.isArray(value)) return value.map(publicInstalledAgentReport);
+  const record = obj(value);
+  return record ? Object.fromEntries(Object.entries(record).filter(([key]) => key !== 'searched')
+    .map(([key, child]) => [key, publicInstalledAgentReport(child)])) : value;
+}
+
+const inventorySkipReasons: Record<SearchSkipReason, string> = {
+  invalid_folder: 'The folder could not be checked.',
+  current_directory: 'AIRK does not search the current folder.',
+  non_local_folder: 'AIRK searches local folders only.',
+  folder_limit: 'The search reached its folder limit.',
+  lookup_timed_out: 'The file search took too long.',
+  saved_user_path_unavailable: 'AIRK could not read the saved user PATH.',
+  shell_unsupported: 'AIRK could not use this login shell to find folders.',
+  shell_not_trusted: 'AIRK could not verify the login shell.',
+  shell_terminal_present: 'AIRK skipped the login shell because it needs a terminal.',
+  shell_timed_out: 'The login shell took too long to answer.',
+  shell_failed: 'The login shell could not report its search folders.',
+  shell_output_not_usable: 'AIRK could not read the folders the login shell returned.',
+};
+
+function FoldersSearched({ search }: { search: Obj }): JSX.Element {
+  const folders = Array.isArray(search.folders) ? search.folders.filter(folder => typeof folder === 'string') : [];
+  const skips = Array.isArray(search.skipped) ? search.skipped.map(obj) : [];
+  return <details>
+    <summary>Folders searched</summary>
+    {folders.length > 0 ? <ul>{folders.map(folder => <li key={folder}>{folder}</li>)}</ul>
+      : <p>No searched folders were reported.</p>}
+    {skips.length > 0 && <ul>{skips.map((skip, index) => {
+      const reason = str(skip?.reason);
+      const detail = reason && Object.hasOwn(inventorySkipReasons, reason)
+        ? inventorySkipReasons[reason as SearchSkipReason] : 'AIRK skipped part of the search.';
+      const folder = str(skip?.folder);
+      return <li key={index}>{folder && <div>{folder}</div>}{detail}</li>;
+    })}</ul>}
+  </details>;
+}
+
+function BrowserAgentDiscovery(): JSX.Element {
+  const [state, run] = useNamedCall<typeof CLIENT_INVENTORY_OPERATION>(observeBrowserClientInventory);
+  const installed = installationsOf(state);
+  const result = state.phase === 'done' ? state.result : undefined;
+  const search = result?.kind === 'ok' ? obj(obj(result.envelope.result)?.searched) : undefined;
+  const locations = new Map(installed?.map(row => [row.adapter_id, row.executable]));
+  const absent = agentCatalog.filter(agent => agent.detect_installed && agent.id !== 'gemini' && !locations.has(agent.id));
+  const clients = installed ? [...locations.keys(), ...absent.map(agent => agent.id)] : [];
+  const problem = !installed && result
+    ? presentError({ code: result.kind === 'failed' ? result.envelope.error.code : undefined },
+      { action: 'finding installed agents', dispatch: 'read' }).message
+    : undefined;
+  return <Panel title="Installed agents">
+    <div aria-label="Agent discovery">
+      <button type="button" class="secondary" disabled={state.phase === 'pending'}
+        onClick={() => void run(CLIENT_INVENTORY_OPERATION, {})}>Find installed agents</button>
+      {state.phase === 'pending' && ui.LoadingState({ message: 'Checking installed agents…' })}
+      {problem && <div role="alert" class="au-problem">
+        <p>{problem}</p>
+        <a href={browserPath({ space: 'service', area: 'manage', view: 'service' })}>Service and recovery</a>
+      </div>}
+      {installed && <p role="status">{installed.length === 0 ? 'No supported agents found.'
+        : installed.length === 1 ? '1 installed agent found.' : installed.length + ' installed agents found.'}</p>}
+    </div>
+    {clients.length > 0 && ui.CompactTable({ label: 'Detected agents', rows: clients, key: id => id, columns: [
+      { label: 'Client', cell: (id: string) => id === 'gemini'
+        ? <>{agentName(id)}<div class="muted">{geminiWorkbenchReason}</div></> : agentName(id) },
+      { label: 'Location', cell: (id: string) => locations.get(id) ?? 'Not found' },
+    ] })}
+    {search && <FoldersSearched search={search} />}
+    {result && ui.TechnicalDetails({ filename: 'airk-installed-agents.json', value: publicInstalledAgentReport(result),
+      description: 'Searched folders are left out because they can include directories from your PATH.' })}
+  </Panel>;
 }
 
 function installationsOf(state: CallState<string>): WorkbenchClientInstallation[] | undefined {
@@ -518,12 +583,8 @@ function AgentCheck({ editor }: { editor: AgentConnectionView }): JSX.Element {
   </div>;
 }
 
-function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element {
-  const [state, run] = useNamedCall<typeof CLIENT_INVENTORY_OPERATION>(observeBrowserClientInventory);
-  const [checkedInstalled, setCheckedInstalled] = useState(false);
-  const read = () => { if (editor) editor.check(); else void run(CLIENT_INVENTORY_OPERATION, {}); };
-  useEffect(() => { if (!editor) read(); }, []);
-  const installed = editor?.installed ?? installationsOf(state);
+function Connections({ editor }: { editor: AgentConnectionView }): JSX.Element {
+  const installed = editor.installed;
   const geminiObserved = !!installed?.some(row => row.adapter_id === 'gemini' && row.executable)
     || !!editor?.checks?.some(row => row.adapter_id === 'gemini' && row.executable)
     || !!editor?.connections?.some(row => row.agent === 'gemini')
@@ -564,10 +625,7 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
   const reviewLabels = { connect: 'Review connection', repair: 'Review repairs', disconnect: 'Review disconnection' };
   const settingsAgent = (id: string) => id === 'vscode' ? 'copilot' : id;
   return <Panel title="Agent connections">
-    {!editor && checkedInstalled && !!installed?.length && <p role="status">
-      {installed.length} installed {installed.length === 1 ? 'agent' : 'agents'} found.
-    </p>}
-    {editor && <AgentCheck editor={editor} />}
+    <AgentCheck editor={editor} />
     {missingAgentDirections && <p role="status">{missingAgentDirections}</p>}
     {editor?.previousConnections && <p>Last checked connections. Check status to see the current configuration.</p>}
     {clients.length ? ui.CompactTable({
@@ -584,19 +642,11 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
               onClick={() => editor.openSettings(agent)}>Agent settings</button>;
         } }] : []),
       ],
-    }) : installed ? ui.EmptyState({ title: 'No supported agents found', description: 'Open setup help or check again after installing an agent.' })
-      : state.phase === 'done' ? <p role="alert">AIRK could not check installed agents.</p> : null}
-    {!editor && <button type="button" class="secondary" disabled={state.phase === 'pending'} onClick={() => { setCheckedInstalled(true); read(); }}>
-      Check installed agents
-    </button>}
+    }) : null}
     {editor?.readFailed && <p role="alert">AIRK could not check the current connections. <button type="button"
       class="secondary" disabled={editor.pending} onClick={editor.readConnections}>Check connections again</button></p>}
-    {state.phase === 'pending' && ui.LoadingState({ message: 'Checking installed agents…' })}
-    {editor?.results?.length ? ui.TechnicalDetails({ filename: 'airk-agent-connections.json', value: editor.results,
-      description: 'Connection and sign-in checks.' })
-      : state.phase === 'done' && ui.TechnicalDetails({ filename: 'airk-installed-agents.json',
-        value: publicInstalledAgentReport(state.result),
-        description: 'Searched folders are left out because they can include directories from your PATH.' })}
+    {!!editor.results?.length && ui.TechnicalDetails({ filename: 'airk-agent-connections.json', value: editor.results,
+      description: 'Connection and sign-in checks.' })}
     {editor && (editor.folders.length ? <>
       <div class="row">
         <label class="field">Client <select value={client} onChange={event => setClient(event.currentTarget.value as typeof client)}>
@@ -750,7 +800,7 @@ export function Agents({ showInventory = false, editor, personal }: { showInvent
   const e = endpointOf(endpoint);
   return (
     <>
-      {(showInventory || editor) && <Connections editor={editor} />}
+      {editor ? <Connections editor={editor} /> : showInventory && <BrowserAgentDiscovery />}
       {!editor && <ConnectCard />}
       <EndpointCard endpoint={endpoint} onReload={reload} />
       {personal}

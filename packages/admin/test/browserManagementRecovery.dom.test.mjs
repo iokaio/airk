@@ -228,17 +228,51 @@ test('browser Admin Agents shows every installed CLI in native roster order', ed
     { adapter_id: 'codex', executable: 'C:\\fixture\\Codex\\codex.exe' },
   ];
   const names = ['Claude Code', 'GitHub Copilot', 'Grok', 'Google Antigravity', 'Codex'];
-  const searched = [{ id: 'codex', folders: ['C:/fixture/fictional-owner-path-folder'] }];
-  const future_result = { nested: ['must', 'be', 'preserved'] };
-  await withPage(t, 'agents', operation => {
-    if (operation === 'workbench.client_inventory') return { clients, future_result, searched };
+  const searched = { folders: ['C:/fixture/fictional-owner-path-folder'],
+    skipped: [{ folder: null, reason: 'non_local_folder' }, { folder: null, reason: 'future_skip' }] };
+  const future_result = { nested: ['must', { label: 'be', searched: { folders: ['C:/fixture/fictional-hidden-nested-folder'] } }, 'preserved'] };
+  let attempts = 0;
+  let releaseInventory;
+  const released = new Promise(resolve => { releaseInventory = resolve; });
+  await withPage(t, 'agents', async operation => {
+    if (operation === 'workbench.client_inventory') {
+      attempts += 1;
+      if (attempts === 2) return new Refusal(409, 'registry_busy', 'refused');
+      if (attempts === 3) return { clients: [clients[4], { adapter_id: 'gemini', executable: 'C:/Fixture/Gemini.exe' }], searched };
+      await released;
+      return { clients, future_result, searched };
+    }
     if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
     return {};
   }, async (browser, calls) => {
+    const { press, see } = person(browser);
+    const find = '[...document.querySelectorAll("main button")].find(button => button.textContent.trim() === "Find installed agents")';
+    const discovery = 'document.querySelector(' + JSON.stringify('[aria-label="Agent discovery"]') + ')';
+    try {
+      await see(find + '?.disabled === false');
+      assert.equal(calls.some(call => call.operation === 'workbench.client_inventory'), false);
+      await press(find);
+      await see(discovery + '?.innerText.includes("Checking installed agents")');
+      assert.equal(await browser.evaluate(find + '.disabled'), true);
+      const manualSetup = '[...document.querySelectorAll("main summary")].find(node => node.textContent === "Manual setup")';
+      await press(manualSetup);
+      await see(manualSetup + '.parentElement.open === true');
+    } finally {
+      releaseInventory();
+    }
     const roster = 'document.querySelector(\'table[aria-label="Detected agents"] tbody\')';
     await browser.observed(roster + '?.rows.length === ' + clients.length);
-    const rows = await browser.evaluate('[...(' + roster + ').rows].map(row => [...row.cells].map(cell => cell.textContent))');
-    assert.deepEqual(rows, names.map(name => [name, 'Not checked', 'Not checked']));
+    assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(\'table[aria-label="Detected agents"] thead th\')]'
+      + '.map(cell => cell.textContent)'), ['Client', 'Location']);
+    assert.deepEqual(await browser.evaluate('[...(' + roster + ').rows].map(row => [...row.cells].map(cell => cell.textContent))'),
+      names.map((name, index) => [name, clients[index].executable]));
+    await see(find + '?.disabled === false');
+    assert.equal(await browser.evaluate(discovery + '.innerText.includes("Checking installed agents")'), false);
+    const folders = '[...document.querySelectorAll("main summary")].find(node => node.textContent === "Folders searched")';
+    await press(folders);
+    await see(folders + '.parentElement.innerText.includes("fictional-owner-path-folder")');
+    await see(folders + '.parentElement.innerText.includes("AIRK searches local folders only.")');
+    await see(folders + '.parentElement.innerText.includes("AIRK skipped part of the search.")');
     const details = '[...document.querySelectorAll("main .airk-technical-details")].find(node => node.querySelector("pre")?.textContent.includes("workbench.client_inventory"))';
     await browser.observed(details);
     assert.equal(await browser.evaluate('(' + details + ').open'), false);
@@ -261,13 +295,26 @@ test('browser Admin Agents shows every installed CLI in native roster order', ed
       ];
       for (const projection of projections) {
         assert.ok(!projection.includes('fictional-owner-path-folder'));
-        assert.deepEqual(JSON.parse(projection).envelope.result, { clients, future_result });
+        assert.ok(!projection.includes('fictional-hidden-nested-folder'));
+        assert.deepEqual(JSON.parse(projection).envelope.result, {
+          clients, future_result: { nested: ['must', { label: 'be' }, 'preserved'] },
+        });
       }
       assert.match(await browser.evaluate('(' + details + ').textContent'), /searched folders are left out/i);
     } finally {
       await rmdir(directory);
     }
+    await press(find);
+    await see(discovery + '?.innerText.includes("AIRK is already handling other work.")');
+    await see(discovery + '?.querySelector("a")?.textContent === "Service and recovery"');
+    await press(find);
+    await see(roster + '?.innerText.includes("Workbench does not support starting Gemini CLI. Use Google Antigravity (agy).")');
+    await see(roster + '?.innerText.includes("C:/Fixture/Gemini.exe")');
+    await see(roster + '?.innerText.includes("Not found")');
+    assert.equal(await browser.evaluate(roster + '.querySelectorAll("button, select").length'), 0);
     assert.deepEqual(calls.filter(call => call.operation.startsWith('workbench.')), [
+      { operation: 'workbench.client_inventory', body: {}, method: 'POST', intent: '1' },
+      { operation: 'workbench.client_inventory', body: {}, method: 'POST', intent: '1' },
       { operation: 'workbench.client_inventory', body: {}, method: 'POST', intent: '1' },
     ]);
   });

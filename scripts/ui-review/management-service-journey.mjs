@@ -1040,7 +1040,7 @@ async function exercise(port, fixture, host, results) {
   await run('Agents / installed client inventory', browserHost ? 'workbench.client_inventory' : 'airk agents list', async () => {
     await port.goto('agents');
     await port.text('Agent connections');
-    if (browserHost) return operation(port, 'workbench.client_inventory', () => port.click('Check installed agents'),
+    if (browserHost) return operation(port, 'workbench.client_inventory', () => port.click('Find installed agents'),
       async native => { assert.ok(Array.isArray(native.clients)); });
     return port.ownerObservation('agents.list');
   });
