@@ -197,6 +197,8 @@ function VerificationReads({ selected, allowExecute }: { selected: SelectedVerif
   const unknown = execution.phase === 'done' && isUnconfirmedChange(execution.result);
   const executing = execution.phase === 'pending';
   const accepted = execution.phase === 'done' && execution.result.kind === 'ok' && !unknown;
+  const progressUnavailable = (accepted || phase === 'running') && items.phase === 'done'
+    && (items.result.kind !== 'ok' || !listing);
   const ready = allowExecute && rows.length > 0 && listing?.next === null && phase === 'ready'
     && field(listing.plan, 'operation') === 'verify' && field(listing.plan, 'paused') === false
     && rows.every(row => field(row, 'explicit_fallback_required') === false)
@@ -221,14 +223,17 @@ function VerificationReads({ selected, allowExecute }: { selected: SelectedVerif
     <h3>{selected.label}</h3>
     <div class="actions">
       <button type="button" class="secondary" disabled={plan.phase === 'pending'} onClick={check}>Check plan</button>
-      <button type="button" class="secondary" disabled={items.phase === 'pending'} onClick={() => void readItems(null)}>View planned checks</button>
+      <button type="button" class="secondary" disabled={items.phase === 'pending'} onClick={() => void readItems(null)}>
+        {progressUnavailable ? 'Check planned items again' : 'View planned checks'}
+      </button>
     </div>
     {plan.phase === 'pending' && <p role="status">Checking the verification plan…</p>}
     {plan.phase === 'done' && plan.result.kind === 'ok' && <p role="status">The verification plan is available. Check the planned items before taking action.</p>}
     <ProblemLine state={plan} /><Complete state={plan} />
     {items.phase === 'pending' && <p role="status">Reading planned checks…</p>}
     {executing && <p role="status">Starting verification…</p>}
-    {phase === 'running' && <p role="status">Running verification…</p>}
+    {phase === 'running' && !progressUnavailable && <p role="status">Running verification…</p>}
+    {progressUnavailable && <p role="alert">AIRK could not check verification progress.</p>}
     {phase === 'finished' && <p role="status">Verification finished. Check the result for each index.</p>}
     {unknown && <p role="alert">AIRK could not confirm that verification started. Check the plan and its results before preparing another request.</p>}
     {listing && <p role="status">{rows.length ? rows.length + (rows.length === 1 ? ' check shown.' : ' checks shown.')
@@ -251,12 +256,13 @@ function VerificationReads({ selected, allowExecute }: { selected: SelectedVerif
     {review !== undefined && <section class="panel" ref={reviewPanel}>
       <h4>Run verification for {selected.label}</h4>
       {ready && review === preview
-        ? <Confirm phrase={selected.id.slice(0, 12)} action="Run verification" onConfirm={() => void execute()} onCancel={closeReview} />
+        ? <><p>Verification checks the saved index without changing source files and may take time.</p>
+          <Confirm phrase={selected.id.slice(0, 12)} action="Run verification" onConfirm={() => void execute()} onCancel={closeReview} /></>
         : <><p>The plan has changed. Check the planned items again before running verification.</p>
           <button type="button" class="secondary" onClick={closeReview}>Close review</button></>}
     </section>}
     <ProblemLine state={execution} /><Complete state={execution} />
-    <ProblemLine state={items} />
+    {!progressUnavailable && <ProblemLine state={items} />}
     {listing && ui.TechnicalDetails({ filename: 'airk-verification-checks.json', value: listing.receipts })}
     {items.phase === 'done' && items.result.kind !== 'ok' && <Complete state={items} />}
   </section>;

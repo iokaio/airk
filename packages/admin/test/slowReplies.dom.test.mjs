@@ -13,7 +13,6 @@ import { indexLibrary, projectsPage, projectShellFixture } from './projectShellF
 const files = await adminBundle();
 const options = { skip: browserSkip, timeout: 60_000 };
 const scoring = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/cpu-scoring.json', import.meta.url), 'utf8')).status;
-let verificationRunning = false;
 const namespace = '13'.repeat(16), binding = 'c7'.repeat(32);
 const indexId = 'idx_' + '47'.repeat(16), sourceId = 'src_' + '18'.repeat(16), projectId = 'prj_' + '2a'.repeat(16);
 const source = 'C:\\Projects\\Field Notes';
@@ -32,7 +31,7 @@ const status = { version: '1.9.1', health: 'unknown', index_state: 'available', 
   semantic_readiness: { state: 'ready', completed_artifacts: 12, selected_artifacts: 12 }, freshness: { state: 'unavailable', live_source_verified: false } };
 
 /** What the service answers when it is not slow. */
-function answer(operation, body) {
+function answer(operation, body, state) {
   switch (operation) {
     case 'catalog.page': return { status: 'catalog_page', page: { namespace, revision: 13, items: catalog[body.catalog_page.request.kind] ?? [], continuation: null } };
     case 'catalog.detail': return { detail: { namespace, revision: 13, item: { kind: 'index', value: index } } };
@@ -56,10 +55,10 @@ function answer(operation, body) {
       if (body.acknowledged) return { acknowledged: planPreparation };
       return body.prepared ? { status: 'plan', plan: planResult } : { preparation: planPreparation, receipt_operation: null };
     case 'recovery.plan': return { status: 'plan', plan: planResult };
-    case 'recovery.plan_items': return { status: 'plan_items', page: { plan: verificationRunning ? { ...planResult, phase: 'running' } : planResult,
+    case 'recovery.plan_items': return { status: 'plan_items', page: { plan: state.verificationRunning ? { ...planResult, phase: 'running' } : planResult,
       items: [{ project: binding, explicit_fallback_required: false, phase: 'ready', action: 'verify', availability: 'read_only' }], after: null } };
     case 'recovery.plan_execute':
-      verificationRunning = true;
+      state.verificationRunning = true;
       return { status: 'plan', plan: { ...planResult, phase: 'running' } };
     case 'files.browse': if (body.folder_browse.path !== undefined) return { status: 'folders', listing: { schema: 1, path: body.folder_browse.path, parent: 'C:\\Projects',
       breadcrumb: [{ name: 'C:', path: 'C:\\' }, { name: 'Projects', path: 'C:\\Projects' }], truncated: false, marks_complete: true,
@@ -79,12 +78,19 @@ const setting = name => `(() => { const row = [...document.querySelectorAll('.se
   return row && [row.children[1].textContent, ...[...row.querySelectorAll('button')].map(node => node.textContent)].join(' | '); })()`;
 
 /** Opens a page on which every reply that `slow` names is held until `reply` is called. */
-async function slowly(page, slow, exercise) {
+async function slowly(page, slow, exercise, heldResponse) {
   let reply, held = 0;
   const gate = new Promise(resolve => { reply = resolve; });
+  const state = { verificationRunning: false };
   const fixture = await projectShellFixture(files, {
-    async exchange({ operation, body }) { if (slow(operation, body)) { held++; await gate; } },
-    scopedResult: ({ operation, body }) => answer(operation, body),
+    async exchange({ operation, body }) {
+      if (slow(operation, body)) {
+        held++;
+        await gate;
+        return heldResponse;
+      }
+    },
+    scopedResult: ({ operation, body }) => answer(operation, body, state),
   });
   let browser;
   try {
@@ -286,6 +292,8 @@ test('Folder defaults: a slow reading says so, and the menu still works', option
 const manage = '/admin/spaces/service/manage/';
 const planId = 'a9'.repeat(32), planPreview = '4b'.repeat(32), planPreparation = 'b2'.repeat(16);
 const planResult = { id: planId, preview_digest: planPreview, phase: 'ready', operation: 'verify', paused: false };
+const verificationFolder = `[...document.querySelectorAll('main label.field')].find(node => node.textContent.startsWith('Folder'))?.querySelector('select')`;
+const verificationConfirm = `[...document.querySelectorAll('main form.confirm')].find(node => node.innerText.includes('${planId.slice(0, 12)}'))`;
 
 
 test('Service: slow resources leave the stop review usable', options, () =>
@@ -302,8 +310,7 @@ test('Service: slow resources leave the stop review usable', options, () =>
 
 test('Verification: waits for the plan items and runs only after the exact prefix', options, () =>
   slowly(manage + 'recovery', read('recovery.plan_items'), async ({ see, press, choose, type, click, reply, fixture, capture }) => {
-    const folder = `[...document.querySelectorAll('main label.field')].find(node => node.textContent.startsWith('Folder'))?.querySelector('select')`;
-    await choose(folder, binding);
+    await choose(verificationFolder, binding);
     await click('Review verification plan');
     await click('Prepare plan');
     await click('View planned checks');
@@ -314,7 +321,7 @@ test('Verification: waits for the plan items and runs only after the exact prefi
     reply();
     await see(shows('Verify index'));
     await click('Run verification');
-    const confirm = `[...document.querySelectorAll('main form.confirm')].find(node => node.innerText.includes('${planId.slice(0, 12)}'))`;
+    const confirm = verificationConfirm;
     await see(`(${confirm})?.querySelector('button[type=submit]').disabled`);
     await capture('verification-confirmation');
     await type(`(${confirm}).querySelector('input')`, 'a9a9a9a9a9a0');
@@ -329,6 +336,32 @@ test('Verification: waits for the plan items and runs only after the exact prefi
       confirm_text: planId.slice(0, 12),
     }]);
   }));
+
+test('Verification: a failed progress read offers another check without executing again', options, () => {
+  let readCount = 0;
+  return slowly(manage + 'recovery', operation => operation === 'recovery.plan_items' && ++readCount === 3,
+    async ({ see, press, choose, type, click, reply, fixture, capture }) => {
+      await choose(verificationFolder, binding);
+      await click('Review verification plan');
+      await click('Prepare plan');
+      await click('View planned checks');
+      await see(shows('Verify index'));
+      await click('Run verification');
+      await see(shows('Verification checks the saved index without changing source files and may take time.'));
+      await type(verificationConfirm + '?.querySelector("input")', 'a9a9a9a9a9a9');
+      await press(verificationConfirm + '?.querySelector("button[type=submit]")');
+      await see(shows('Running verification…'));
+      await see(shows('Reading planned checks…'));
+      await see(button('Check plan'));
+      reply();
+      await see(shows('AIRK could not check verification progress.'));
+      await capture('verification-progress-unavailable');
+      await click('Check planned items again');
+      await see(shows('Running verification…') + ' && !' + shows('AIRK could not check verification progress.'));
+      assert.equal(fixture.requests.filter(call => call.operation === 'recovery.plan_execute').length, 1);
+      assert.ok(readCount >= 4);
+    }, { status: 503, envelope: { ok: false, error: { class: 'temporary', code: 'service_unavailable', retryable: true } } });
+});
 
 test('Local scoring: a slow catalog read leaves the scoring check usable', options, () =>
   slowly(manage + 'scoring', read('models.catalog'), async ({ see, click, reply, fixture, capture }) => {

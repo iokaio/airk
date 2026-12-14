@@ -101,11 +101,14 @@ export function LocalScoring({ observation, readOnlyInBrowser, pending, refresh,
       {ui.CompactList({ label: 'Local scoring settings', items: settings.map(setting => ({
         key: setting.id,
         content: <div class="airk-scoring-choice">
-          <label>
-            <input type="checkbox" checked={setting.read(status)} disabled aria-describedby={'scoring-' + setting.id} />
-            {setting.label}
-          </label>
-          <span id={'scoring-' + setting.id}>{setting.description}</span>
+          <div>
+            <label>
+              <input type="checkbox" checked={setting.read(status)} disabled aria-describedby={'scoring-' + setting.id} />
+              {setting.label}
+            </label>
+            <p><strong>{setting.read(status) ? 'On' : 'Off'}</strong></p>
+            <p id={'scoring-' + setting.id}>{setting.description}</p>
+          </div>
           {change && <button type="button" class="secondary" disabled={pending || applying} onClick={event => {
             trigger.current = event.currentTarget;
             setChoice({ setting, enabled: !setting.read(status), revision: status.configuration_revision });
@@ -144,7 +147,7 @@ function LocalModels(): JSX.Element {
   const model = result?.document?.bundled_model?.manifest?.name;
   return <section class="panel" aria-label="Local models">
     <h2>Local models</h2>
-    <button type="button" disabled={pending} onClick={() => void run(OPS.modelsCatalog, { model_catalog: {} })}>Check local models</button>
+    <button type="button" class="secondary" disabled={pending} onClick={() => void run(OPS.modelsCatalog, { model_catalog: {} })}>Check local models</button>
     {pending && <p role="status">Checking local models…</p>}
     {catalog.phase === 'done' && catalog.result.kind === 'ok' && <p role="status">Local model information is available.{typeof model === 'string' ? ' Bundled model: ' + model + '.' : ''}</p>}
     <ProblemLine state={catalog} /><Complete state={catalog} />

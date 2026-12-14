@@ -211,9 +211,32 @@ pub(super) fn is_bookmark(target: &str) -> bool {
     )
 }
 
-const LOCKED_STYLE: &str = ":root{color-scheme:dark;--surface:#172234;--panel:#1d293b;--ink:#edf1fa;--edge:#43546c;--action:#c7beff}:root[data-airk-appearance=light]{color-scheme:light;--surface:#f2f5fb;--panel:#fff;--ink:#172638;--edge:#becade;--action:#493497}*{box-sizing:border-box}body{margin:0;background:var(--surface);color:var(--ink);font:15px/1.5 system-ui,sans-serif}header{display:flex;justify-content:space-between;align-items:center;padding:8px 16px;border-bottom:1px solid var(--edge);background:var(--panel);font-weight:650}main{max-width:720px;margin:32px auto;padding:0 16px}section{border:1px solid var(--edge);border-radius:6px;background:var(--panel);padding:16px 20px}h1{margin:0;font-size:20px}button{font:inherit;color:var(--action);background:var(--panel);border:1px solid var(--edge);border-radius:4px;padding:4px 8px}code{overflow-wrap:anywhere}.command{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}button:focus-visible{outline:2px solid var(--action);outline-offset:2px}";
-const LOCKED_SCRIPT: &str = "const theme=document.querySelector('#appearance');const key='airk.appearance';let mode='dark';try{if(localStorage.getItem(key)==='light')mode='light'}catch{}function showTheme(){document.documentElement.dataset.airkAppearance=mode;theme.setAttribute('aria-checked',String(mode==='dark'));theme.textContent=mode==='dark'?'Dark':'Light'}showTheme();theme.addEventListener('click',()=>{mode=mode==='dark'?'light':'dark';try{localStorage.setItem(key,mode)}catch{}showTheme()});const command=document.querySelector('#open-command');const status=document.querySelector('#copy-status');document.querySelector('#copy-open').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(command.textContent);status.textContent='Copied'}catch{const range=document.createRange();range.selectNodeContents(command);const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);status.textContent=status.dataset.copyFallback}});";
-const LOCKED_CSP: &str = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-+CcpfRPgCeOveW/eIHhje5ipxmjNL6ozZecMh23cu6g='; script-src 'sha256-fNSMpR7uEt09RdiYNpt+/0c2vFZJArQ6Gn8PhQ4pIEE='";
+const LOCKED_STYLE: &str = concat!(
+    ":root{color-scheme:dark;--surface:#172234;--panel:#1d293b;--ink:#edf1fa;--edge:#43546c;--action:#c7beff}",
+    ":root[data-airk-appearance=light]{color-scheme:light;--surface:#f2f5fb;--panel:#fff;--ink:#172638;--edge:#becade;--action:#493497}",
+    "*{box-sizing:border-box}",
+    "body{margin:0;background:var(--surface);color:var(--ink);font:15px/1.5 system-ui,sans-serif}",
+    "main{max-width:720px;margin:32px auto;padding:0 16px}",
+    "section{border:1px solid var(--edge);border-radius:6px;background:var(--panel);padding:16px 20px}",
+    "h1{margin:0;font-size:20px}",
+    "button{font:inherit;color:var(--action);background:var(--panel);border:1px solid var(--edge);border-radius:4px;padding:4px 8px}",
+    "code{overflow-wrap:anywhere}",
+    ".command{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}",
+    "button:focus-visible{outline:2px solid var(--action);outline-offset:2px}",
+    "header{display:flex;justify-content:space-between;align-items:center;gap:12px;height:42px;padding:0 14px;background:#111a28;color:#fff;border-bottom:1px solid #39485c;font:600 14px/1.4 'Segoe UI',system-ui,sans-serif}",
+    ":root[data-airk-appearance=light] header{background:#18273a}",
+    ".wk-brand{display:flex;align-items:center;gap:9px;min-width:0}",
+    ".wk-brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+    ".wk-brand i{flex:none;width:24px;height:17px;background:linear-gradient(#acb4ff,#acb4ff) 0 7px/10px 10px no-repeat,linear-gradient(#acb4ff,#acb4ff) 7px 0/10px 11px no-repeat,linear-gradient(#acb4ff,#acb4ff) 14px 7px/10px 10px no-repeat}",
+    ".airk-appearance-toggle{display:inline-flex;align-items:center;gap:6px;height:28px;padding:2px 6px;border:1px solid transparent;background:transparent;color:inherit;font-weight:500;white-space:nowrap;cursor:pointer}",
+    ".airk-appearance-toggle:hover{border-color:#8174e3}",
+    ".airk-appearance-track{position:relative;display:inline-block;width:26px;height:15px;border:1px solid currentColor;border-radius:10px}",
+    ".airk-appearance-track::before{content:'';position:absolute;inset-block-start:2px;inset-inline-start:2px;width:9px;height:9px;border-radius:50%;background:currentColor}",
+    ".airk-appearance-toggle[aria-checked=true] .airk-appearance-track{background:#acb4ff;color:#111a28}",
+    ".airk-appearance-toggle[aria-checked=true] .airk-appearance-track::before{inset-inline-start:auto;inset-inline-end:2px}",
+);
+const LOCKED_SCRIPT: &str = "const theme=document.querySelector('#appearance');const key='airk.appearance';let mode='dark';try{if(localStorage.getItem(key)==='light')mode='light'}catch{}function showTheme(){document.documentElement.dataset.airkAppearance=mode;theme.setAttribute('aria-checked',String(mode==='dark'))}showTheme();theme.addEventListener('click',()=>{mode=mode==='dark'?'light':'dark';try{localStorage.setItem(key,mode)}catch{}showTheme()});const command=document.querySelector('#open-command');const status=document.querySelector('#copy-status');document.querySelector('#copy-open').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(command.textContent);status.textContent='Copied'}catch{const range=document.createRange();range.selectNodeContents(command);const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);status.textContent=status.dataset.copyFallback}});";
+const LOCKED_CSP: &str = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-Rw9YLFchkiWCydLbbUjJYTl3N7lGfxrMLi0PVFxUJj8='; script-src 'sha256-amc/WsqHmI7WT3RqhKq9+SbCH+XPXwiVuKDLXgFVTzc='";
 
 pub(super) fn locked(target: &str) -> HttpResponse {
     // Only router-validated ASCII shell paths can reach this page.
@@ -235,8 +258,10 @@ pub(super) fn locked(target: &str) -> HttpResponse {
     let body = format!(
         "<!doctype html><html lang=en data-airk-appearance=dark><meta charset=utf-8>\
          <meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Open AIRK Management</title>\
-         <style>{LOCKED_STYLE}</style><body><header>AIRK Management\
-         <button id=appearance type=button role=switch aria-label=\"Dark appearance\" aria-checked=true>Dark</button></header>\
+         <style>{LOCKED_STYLE}</style><body><header>\
+         <div class=wk-brand><i aria-hidden=true></i><span>AIRK Management</span></div>\
+         <button id=appearance class=airk-appearance-toggle type=button role=switch aria-label=\"Dark appearance\" aria-checked=true>\
+         <span class=airk-appearance-track aria-hidden=true></span>Dark</button></header>\
          <main><section><h1>Open AIRK Management</h1><p>{entry}</p>\
          <p class=command><code id=open-command>{command}</code><button id=copy-open type=button>Copy command</button></p>\
          <p id=copy-status role=status data-copy-fallback=\"Could not copy the command. Press {shortcut} to copy the selected text.\"></p>\

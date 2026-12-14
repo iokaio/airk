@@ -147,7 +147,7 @@ export function RecordSettings(props: Props): JSX.Element {
         </div>
       </section>}
     </section>}
-    {!props.save && <details><summary>How to change these settings</summary>
+    {!props.save && !props.readOnlyInBrowser && <details><summary>How to change these settings</summary>
       <p>In the VS Code Command Palette, open AIRK Management and choose Record settings. Review capture, retention or access there.</p>
     </details>}
     {props.activity}

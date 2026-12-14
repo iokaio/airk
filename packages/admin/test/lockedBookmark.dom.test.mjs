@@ -39,6 +39,8 @@ test('the native bookmark switches appearance and reports both copy outcomes', {
     const displayed = await browser.evaluate('document.getElementById("open-command").textContent');
     assert.equal(displayed, 'airk open --path /admin/spaces/service/manage/index-library');
     await user.see('document.documentElement.dataset.airkAppearance === "dark"');
+    await user.see('document.querySelector(".wk-brand i")?.getBoundingClientRect().width === 24');
+    await user.see('document.querySelector("#appearance .airk-appearance-track")?.getBoundingClientRect().width === 26');
     await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
       async writeText(text) { if (window.refuseClipboard) throw Error('permission denied'); window.fixtureCopied = text; }
     } })`);
@@ -53,6 +55,7 @@ test('the native bookmark switches appearance and reports both copy outcomes', {
     for (const theme of ['dark', 'light']) {
       if (theme === 'light') await user.press('document.getElementById("appearance")');
       await user.see('getComputedStyle(document.documentElement).colorScheme === ' + JSON.stringify(theme));
+      assert.equal(await browser.evaluate('document.getElementById("appearance").getAttribute("aria-checked")'), String(theme === 'dark'));
       if (directory) {
         await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });
         const screenshot = await browser.call('Page.captureScreenshot', { format: 'png' });
