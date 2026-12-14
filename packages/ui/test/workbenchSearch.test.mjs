@@ -272,3 +272,83 @@ test('the header search counts available indexes and links only hits from the di
   ]);
   assert.equal(owner.selectionCoverage('date',coverage,[first],selected).members[0].hit,'first');
 });
+
+
+test('a search has three types, Passages first, each with one line that says what it finds', () => {
+  assert.deepEqual(owner.SEARCH_KINDS.map(kind => [kind.id, kind.label, kind.description]), [
+    ['passages', 'Passages', 'Passages find code and text by words or meaning.'],
+    ['code', 'Code', 'Code finds a function, type or other name in source code.'],
+    ['documents', 'Document facts by name', 'Document facts find a named heading, table or definition in a document.'],
+  ]);
+});
+
+test('one line says what a search found and how much it covered', () => {
+  const line = (matches, searched, indexes, rest) => owner.searchStatusLine({ matches, searched, indexes, ...rest });
+  assert.equal(line(0, 0, 3, { busy: true }), 'Searching 3 indexes…');
+  assert.equal(line(0, 0, 1, { busy: true }), 'Searching 1 index…');
+  assert.equal(line(5, 3, 3), '5 matches · 3 of 3 indexes searched');
+  assert.equal(line(1, 1, 1), '1 match · 1 of 1 index searched');
+  assert.equal(line(0, 3, 3), 'No matches · 3 of 3 indexes searched');
+  assert.equal(line(4, 2, 3), '4 matches · 2 of 3 indexes searched');
+  assert.equal(line(1200, 3, 3), '1,200 matches · 3 of 3 indexes searched');
+  assert.equal(line(5, 3, 3, { rest: 'more' }), '5 matches shown · more available · 3 of 3 indexes searched');
+  assert.equal(line(5, 3, 3, { rest: 'cut' }), '5 matches shown · cut short · 3 of 3 indexes searched');
+  assert.equal(line(1, 3, 3, { rest: 'more' }), '1 match shown · more available · 3 of 3 indexes searched');
+});
+
+test('outline notes form two counted groups with each file once', () => {
+  const partial = Array.from({ length: 25 }, (_, n) => 'src/part' + (n + 1) + '.ts');
+  const notes = [...partial.map(path => 'Partial source outline · ' + path), 'Partial source outline · src/part1.ts',
+    'Source outline unavailable · src/old.ts', 'Source outline unavailable · guides/a · b.md',
+    'Some sources were left with their original passage titles.'];
+  assert.deepEqual(owner.searchNoteGroups(notes), {
+    groups: [{ title: 'Partial source outlines (25)', files: partial },
+      { title: 'Source outlines unavailable (2)', files: ['src/old.ts', 'guides/a · b.md'] }],
+    other: ['Some sources were left with their original passage titles.'],
+  });
+  assert.deepEqual(owner.searchNoteGroups([]), { groups: [], other: [] });
+});
+
+test('the closed Details line counts only what a person may want to open it for', () => {
+  const closed = facts => owner.searchDetailsLabel({ indexes: 3, searched: 3, indexing: 0, notes: [], ...facts });
+  assert.equal(closed(), 'Details');
+  assert.equal(closed({ searched: 2, indexing: 1 }), 'Details · 2 indexes searched · 1 still indexing');
+  assert.equal(closed({ searched: 1, indexing: 1 }), 'Details · 1 index searched · 1 still indexing · 1 not searched');
+  assert.equal(closed({ searched: 2 }), 'Details · 2 indexes searched · 1 not searched');
+  assert.equal(closed({ notes: ['Partial source outline · a.ts', 'Partial source outline · b.ts'] }), 'Details · 3 indexes · 2 partial source outlines');
+  assert.equal(closed({ notes: ['Partial source outline · a.ts', 'Source outline unavailable · b.ts'] }), 'Details · 3 indexes · 1 partial source outline · 1 source outline unavailable');
+});
+
+test('the line for an index that was not searched names it and gives the reason that the service gave', () => {
+  const row = (name, state, reasons, indexId = name) => ({ indexId, name, kind: 'Scope', state, reasons });
+  const docs = row('payments-docs', 'unqueried', ['unpublished']), web = row('payments-web', 'unavailable', ['root_unavailable']);
+  const ready = row('payments-api', 'complete', []);
+  assert.equal(owner.partialCoverageLine([ready], new Set()), '');
+  assert.equal(owner.partialCoverageLine([ready, docs], new Set(['payments-docs'])), 'Partial coverage · payments-docs is still indexing.');
+  assert.equal(owner.partialCoverageLine([ready, docs], new Set()), 'Partial coverage · payments-docs was not searched: it has no published index yet.');
+  assert.equal(owner.partialCoverageLine([ready, web], new Set()), 'Partial coverage · payments-web was not searched: a source folder was unavailable.');
+  assert.equal(owner.partialCoverageLine([ready, docs, web], new Set(['payments-docs'])),
+    'Partial coverage · payments-docs is still indexing. payments-web was not searched: a source folder was unavailable.');
+  // An index that was only partly searched has results, so it is named with its reason too.
+  assert.equal(owner.partialCoverageLine([row('payments-api', 'partial', ['deadline'])], new Set()), 'Partial coverage · payments-api was partly searched: time limit reached.');
+  // The service's own sentence keeps one full stop.
+  assert.equal(owner.partialCoverageLine([row('payments-api', 'unavailable', ['The folder could not be read.'])], new Set()),
+    'Partial coverage · payments-api was not searched: The folder could not be read.');
+});
+
+test('a failed search gives its reason in plain words and keeps the code for Details', () => {
+  // The service's own sentence says where to look, so it is the one shown.
+  assert.deepEqual(owner.searchFailure({ code: 'worker_start_exhausted', message: 'The search process could not start. Read the startup log, then restart the project.' }), {
+    title: 'Search failed.', message: 'The search process could not start. Read the startup log, then restart the project.', code: 'worker_start_exhausted',
+  });
+  assert.deepEqual(owner.searchFailure({ transport: true }), {
+    title: 'Search failed.', message: 'AIRK could not reach its local service.', command: 'airk service start',
+  });
+  // A busy service is described in the same words on every screen.
+  assert.equal(owner.searchFailure({ code: 'registry_busy', message: 'Another change holds the registry lock.' }).message,
+    'AIRK is already handling other work. Wait for the current work to finish, then try again.');
+  // A reply that gives only a code never shows that code as the message.
+  const bare = owner.searchFailure({ code: 'deadline', message: 'deadline' });
+  assert.equal(bare.code, 'deadline');
+  assert.doesNotMatch(bare.message, /deadline|_/);
+});

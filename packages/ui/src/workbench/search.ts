@@ -694,3 +694,99 @@ export function citedText(body: Fields, citation: Pick<SearchCitation,'indexId'|
     truncated: body.partial === true || body.truncated === true || packet.truncated === true
       || matching.some(hit => hit.truncated === true) || fields(matching.at(-1)?.citation).end_line !== citation.range.end };
 }
+
+export const SEARCH_KINDS = [
+  { id: 'passages', label: 'Passages', description: 'Passages find code and text by words or meaning.' },
+  { id: 'code', label: 'Code', description: 'Code finds a function, type or other name in source code.' },
+  { id: 'documents', label: 'Document facts by name', description: 'Document facts find a named heading, table or definition in a document.' },
+] as const;
+export type SearchKind = (typeof SEARCH_KINDS)[number]['id'];
+
+/** One status line above Search results: match count, continuation state and index coverage. */
+export function searchStatusLine(facts: {
+  matches: number;
+  searched: number;
+  indexes: number;
+  busy?: boolean;
+  rest?: 'more' | 'cut';
+}): string {
+  const noun = (count: number, one: string, many: string) =>
+    count.toLocaleString('en-US') + ' ' + (count === 1 ? one : many);
+  if (facts.busy) return 'Searching ' + noun(facts.indexes, 'index', 'indexes') + '…';
+  const scope = facts.searched.toLocaleString('en-US') + ' of ' + noun(facts.indexes, 'index', 'indexes') + ' searched';
+  if (!facts.matches) return 'No matches · ' + scope;
+  const found = noun(facts.matches, 'match', 'matches');
+  if (facts.rest === 'more') return found + ' shown · more available · ' + scope;
+  if (facts.rest === 'cut') return found + ' shown · cut short · ' + scope;
+  return found + ' · ' + scope;
+}
+
+export type SearchNoteGroup = { title: string; files: string[] };
+
+const PARTIAL_OUTLINE = 'Partial source outline · ', NO_OUTLINE = 'Source outline unavailable · ';
+const outlineFiles = (notes: readonly string[], prefix: string): string[] =>
+  [...new Set(notes.filter(note => note.startsWith(prefix)).map(note => note.slice(prefix.length)))];
+
+/** Group repeated source-outline notes with each file listed once, keeping other notes intact. */
+export function searchNoteGroups(notes: readonly string[]): { groups: SearchNoteGroup[]; other: string[] } {
+  const groups = ([['Partial source outlines', PARTIAL_OUTLINE], ['Source outlines unavailable', NO_OUTLINE]] as const)
+    .map(([title, prefix]) => ({ title, files: outlineFiles(notes, prefix) })).filter(group => group.files.length)
+    .map(({ title, files }) => ({ title: title + ' (' + files.length + ')', files }));
+  return { groups, other: notes.filter(note => !note.startsWith(PARTIAL_OUTLINE) && !note.startsWith(NO_OUTLINE)) };
+}
+
+/** Label for the closed Details disclosure under Search results. */
+export function searchDetailsLabel(facts: {
+  indexes: number;
+  searched: number;
+  indexing: number;
+  notes: readonly string[];
+}): string {
+  const partial = outlineFiles(facts.notes, PARTIAL_OUTLINE).length, unavailable = outlineFiles(facts.notes, NO_OUTLINE).length;
+  const missing = Math.max(0, facts.indexes - facts.searched);
+  const unsearched = Math.max(0, missing - facts.indexing);
+  if (!missing && !partial && !unavailable) return 'Details';
+  const parts = ['Details'];
+  if (missing) {
+    parts.push(facts.searched + (facts.searched === 1 ? ' index searched' : ' indexes searched'));
+    if (facts.indexing) parts.push(facts.indexing + ' still indexing');
+    if (unsearched) parts.push(unsearched + ' not searched');
+  } else {
+    parts.push(facts.indexes + (facts.indexes === 1 ? ' index' : ' indexes'));
+  }
+  if (partial) parts.push(partial + (partial === 1 ? ' partial source outline' : ' partial source outlines'));
+  if (unavailable) parts.push(unavailable + (unavailable === 1 ? ' source outline unavailable' : ' source outlines unavailable'));
+  return parts.join(' · ');
+}
+
+/** One line naming each index that was not fully searched and the service's reason. */
+export function partialCoverageLine(coverage: readonly SearchCoverage[], indexing: ReadonlySet<string>): string {
+  const sentences: string[] = [];
+  for (const row of coverage) {
+    if (row.state === 'complete') continue;
+    if (indexing.has(row.indexId)) {
+      sentences.push(row.name + ' is still indexing.');
+      continue;
+    }
+    const reasons = [...new Set(row.reasons.map(reason =>
+      reason === 'unpublished' ? 'it has no published index yet' : coverageReason(reason)).filter(Boolean))].join(', ');
+    const verb = row.state === 'partial' ? ' was partly searched' : ' was not searched';
+    sentences.push(row.name + verb + (reasons ? ': ' + reasons.replace(/\.$/, '') : '') + '.');
+  }
+  return sentences.length ? 'Partial coverage · ' + sentences.join(' ') : '';
+}
+
+export type SearchFailureView = { title: string; message: string; code?: string; command?: string };
+
+/** Plain-language summary for a failed search, keeping the native code for Details only. */
+export function searchFailure(input: { code?: string; message?: string; transport?: boolean }): SearchFailureView {
+  if (input.transport) {
+    return { title: 'Search failed.', message: 'AIRK could not reach its local service.', command: 'airk service start' };
+  }
+  // A busy service has one wording on every screen.
+  const own = input.code === 'registry_busy' ? '' : memberMessage(input.message);
+  const presented = own ? undefined
+    : presentError(input.code ? { code: input.code } : {}, { action: 'searching this project', dispatch: 'read' });
+  const message = own || (presented!.message + ' ' + presented!.nextStep);
+  return { title: 'Search failed.', message, ...(input.code ? { code: input.code } : {}) };
+}
