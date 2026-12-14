@@ -10,7 +10,7 @@ import { h, type JSX } from 'preact';
 import { presentationComponents } from '../../ui/src/presentation';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { isUnconfirmedChange, isUnknownOutcome, preparationOf, recoverPreparedResult, reviewedCall } from './api';
-import { body, isDigest, OPS } from './operations';
+import { body, isDigest, MAX_INDEX_LIST_LIMIT, OPS } from './operations';
 import {
   Confirm,
   Field,
@@ -526,7 +526,7 @@ export function IndexWorkers(): JSX.Element {
   const workerNames = useRef(names.nameOf);
   const checkWorkers = () => {
     workerNames.current = names.nameOf;
-    void runWorkers(OPS.workers, body.workers(selectFromPage));
+    if (selectFromPage.length <= MAX_INDEX_LIST_LIMIT) void runWorkers(OPS.workers, body.workers(selectFromPage));
   };
   useEffect(() => { void names.reload(); }, []);
   return <Panel title="Index workers">
@@ -550,7 +550,10 @@ export function IndexWorkers(): JSX.Element {
         </fieldset>
         <div class="actions">
           <button type="button" class="secondary" onClick={() => setSelected(rows.map(row => row.binding))}>Select all shown</button>
-          <button type="button" disabled={!selectFromPage.length || workers.phase === 'pending'} onClick={checkWorkers}>Check index workers</button>
+          <button type="button" disabled={!selectFromPage.length || selectFromPage.length > MAX_INDEX_LIST_LIMIT || workers.phase === 'pending'}
+            onClick={checkWorkers}>Check index workers</button>
+          {!selectFromPage.length && <p class="muted">Choose the indexes to check.</p>}
+          {selectFromPage.length > MAX_INDEX_LIST_LIMIT && <p role="status">Choose up to {MAX_INDEX_LIST_LIMIT} indexes per check.</p>}
         </div>
       </>}
       {workers.phase === 'pending' && ui.LoadingState({ message: 'Checking index workers…' })}
