@@ -30,6 +30,9 @@ export const MAX_INVOKE_ARGS = 64;
 export const MAX_INVOKE_ARG_BYTES = 32 * 1024;
 export const MAX_RESPONSE_FRAME_BYTES = 16 * 1024 * 1024;
 export const MAX_IN_FLIGHT = 8;
+/** The native service runs two Admin calls at once and refuses a third before it starts (`admin_native_busy`
+ * in crates/airk-https/src/admin_plane/native.rs). Later calls of this window wait for a place instead. */
+export const MAX_ADMIN_CALLS = 2;
 export const MAX_INVOKE_DEADLINE_MS = READ_TRANSPORT_DEADLINE_MS;
 const HEALTHY_MS = 60_000;
 const ID = /^[0-9a-f]{32}$/;
@@ -69,6 +72,8 @@ export interface Greeting {
 }
 /** Host-local identity only; the native session keeps all Admin credentials. */
 export type AdminIdentity = Readonly<{ serviceInstance: string }>;
+/** An Admin call that waits for a place. Nothing of it has been sent. */
+type AdminTurn = { start(): void; fail(code: string): void };
 type AdminOwner = { child: SessionChild; greeting: Greeting; closed: boolean; ended: boolean; confirmed: boolean; closing: Promise<void> | null };
 export interface SessionOptions {
     readonly clientVersion: string;
@@ -306,6 +311,8 @@ export class AirkctlSession {
     private greeting?: Greeting;
     private readonly adminOwners = new WeakMap<AdminIdentity, AdminOwner>();
     private currentAdmin?: AdminIdentity;
+    private adminPlaces = 0;
+    private readonly adminTurns: AdminTurn[] = [];
     private workbenchEpoch = 0;
     private readonly workbenchSent = new Map<string, WorkbenchExchange>();
     private readonly workbenchQueue: WorkbenchExchange[] = [];
@@ -401,9 +408,57 @@ export class AirkctlSession {
         deadlineMs?: number; signal?: AbortSignal; onStatus?: (status: number) => void; admit?: () => boolean;
     } = {}): Promise<{ httpStatus: number; body: string }> {
         if (!this.adminCurrent(identity)) throw new SessionError('admin_context_changed', false);
+        const deadlineAt = this.timers.now() + Math.max(1, Math.min(options.deadlineMs ?? 60_000, MAX_INVOKE_DEADLINE_MS));
+        const turn = this.adminTurn(deadlineAt, options.signal);
+        if (turn) await turn;
+        // The place is held until the last chunk, a failure or a cancellation.
+        try {
+            if (turn) {
+                // The wait can outlast the reason for the call. It has not been sent, so each of these is a definite failure.
+                if (options.signal?.aborted) throw new SessionError('session_aborted', false);
+                let admitted = false;
+                try { admitted = this.adminCurrent(identity) && options.admit?.() !== false; } catch { /* Not admitted. */ }
+                if (!admitted) throw new SessionError('admin_context_changed', false);
+                if (deadlineAt - this.timers.now() < 1) throw new SessionError('session_deadline_exceeded', false);
+            }
+            return await this.sendAdminCall(identity, operation, body, options, deadlineAt);
+        } finally {
+            this.adminPlaces--;
+            this.startAdminTurns();
+        }
+    }
+    /** Take a place at once, or wait in order of arrival for at most the call's own time. */
+    private adminTurn(deadlineAt: number, signal?: AbortSignal): Promise<void> | undefined {
+        if (this.adminPlaces < MAX_ADMIN_CALLS && !this.adminTurns.length) { this.adminPlaces++; return undefined; }
+        if (this.adminTurns.length >= (this.options.maxQueued ?? 64)) return Promise.reject(new SessionError('session_queue_full', false));
+        if (signal?.aborted) return Promise.reject(new SessionError('session_aborted', false));
+        return new Promise((resolve, reject) => {
+            const leave = (): void => {
+                this.timers.clear(timer); signal?.removeEventListener('abort', aborted);
+                const at = this.adminTurns.indexOf(turn);
+                if (at >= 0) this.adminTurns.splice(at, 1);
+            };
+            const turn: AdminTurn = {
+                start: () => { leave(); this.adminPlaces++; resolve(); },
+                fail: code => { leave(); reject(new SessionError(code, false)); },
+            };
+            const aborted = () => turn.fail('session_aborted');
+            const timer = this.timers.set(() => turn.fail('session_deadline_exceeded'), Math.max(1, deadlineAt - this.timers.now()));
+            signal?.addEventListener('abort', aborted, { once: true });
+            this.adminTurns.push(turn);
+        });
+    }
+    private startAdminTurns(): void {
+        while (this.adminPlaces < MAX_ADMIN_CALLS && this.adminTurns.length) this.adminTurns[0].start();
+    }
+    private failAdminTurns(code: string): void {
+        while (this.adminTurns.length) this.adminTurns[0].fail(code);
+    }
+    private async sendAdminCall(identity: AdminIdentity, operation: string, body: unknown, options: {
+        signal?: AbortSignal; onStatus?: (status: number) => void; admit?: () => boolean;
+    }, deadlineAt: number): Promise<{ httpStatus: number; body: string }> {
         const owner = this.adminOwners.get(identity)!, child = owner.child, target = newId();
-        const deadline = Math.max(1, Math.min(options.deadlineMs ?? 60_000, MAX_INVOKE_DEADLINE_MS));
-        const deadlineAt = this.timers.now() + deadline;
+        const deadline = Math.max(1, Math.floor(deadlineAt - this.timers.now()));
         const chunks = createAdminChunks(status => {
             if (status === 401) { owner.closed = true; owner.ended = true; }
             options.onStatus?.(status);
@@ -593,6 +648,7 @@ export class AirkctlSession {
         if (this.startTimer !== undefined) { this.timers.clear(this.startTimer); this.startTimer = undefined; }
         for (const entry of [...this.live]) { const sent = entry.state === 'sent'; this.settle(entry); entry.reject(new SessionError('session_disposed', sent)); }
         this.queue.splice(0);
+        this.failAdminTurns('session_disposed');
         this.failWorkbenchQueued('session_disposed');
         if (this.child) { this.retire(this.child, 'session_disposed'); }
         this.listeners.clear();
@@ -761,6 +817,7 @@ export class AirkctlSession {
         for (const entry of [...this.live]) if (entry.state === 'queued' && entry.owner === child) {
             this.settle(entry); entry.reject(new SessionError('admin_context_changed', false));
         }
+        this.failAdminTurns('admin_context_changed');
         for (const entry of this.sent.values()) {
             if (entry.cancelTimer !== undefined) { this.timers.clear(entry.cancelTimer); entry.cancelTimer = undefined; }
             if (entry.state === 'sent') { this.settle(entry); entry.reject(new SessionError(code, true)); }

@@ -286,6 +286,169 @@ test('queued Invoke and Admin deadlines floor fractional time without a minimum 
     }
 });
 
+// The native service runs two Admin calls at once and refuses a third before it starts.
+// Each test answers the fake child itself and moves the clock itself.
+async function adminFixture() {
+    const alarms = new Map<number, { at: number; run(): void }>();
+    const clock = {
+        now: 0, next: 1,
+        advance(ms: number) {
+            clock.now += ms;
+            for (const [id, alarm] of [...alarms]) if (alarm.at <= clock.now && alarms.delete(id)) alarm.run();
+        },
+    };
+    const children: FakeChild[] = [];
+    const session = new AirkctlSession({ clientVersion: '1.9.0',
+        timers: { now: () => clock.now, set: (run, ms) => { alarms.set(clock.next, { at: clock.now + ms, run }); return clock.next++; }, clear: id => { alarms.delete(id as number); } },
+        launch: () => {
+            const child = new FakeChild((request, me) => {
+                if (request.request.hello) me.send(hello(request, { capabilities: ['session/2', 'tools/1', 'admin-management/1'] }));
+                if (request.request.invoke) me.send({ id: request.id, outcome: { status: 'invoked', exit_code: 0, class: 'success', stdout: '{}', stderr: '' } });
+                if (request.request.admin_close) me.send({ id: request.id, outcome: { status: 'admin_closed' } });
+            });
+            children.push(child);
+            return child;
+        } });
+    session.bind(IMAGE);
+    await session.invoke(['version']);
+    const identity = session.captureAdmin();
+    const ended: Record<string, string> = {};
+    return {
+        session, identity, clock, children, ended,
+        turn: () => new Promise(resolve => setImmediate(resolve)),
+        call(name: string, options: Parameters<AirkctlSession['adminCall']>[3] = {}, by = identity) {
+            void session.adminCall(by, name, {}, options).then(reply => { ended[name] = reply.body; },
+                (error: SessionError) => { ended[name] = `${error.code}, ${error.sent ? 'sent' : 'not sent'}, ${error.outcomeUnknown ? 'unknown' : 'definite'}`; });
+        },
+        /** The operations that reached this child, in order. */
+        sent: (child = children[0]) => child.requests.flatMap(frame => frame.request.admin_call ? [frame.request.admin_call.operation] : []),
+        frame: (name: string, child = children[0]) => child.requests.find(frame => frame.request.admin_call?.operation === name)!,
+        chunk(id: string, text: string, offset = 0, total = text.length, child = children[0]) {
+            child.send({ id, outcome: { status: 'admin_chunk', chunk: { http_status: 200, total_bytes: total, offset,
+                data: [...Buffer.from(text)], done: offset + text.length === total } } });
+        },
+    };
+}
+
+test('a third Admin call waits for a place, in order of arrival, and is sent once with its remaining time', async () => {
+    const at = await adminFixture();
+    try {
+        for (const name of ['first', 'second', 'third', 'fourth']) at.call(name, { deadlineMs: 1000 });
+        assert.deepEqual(at.sent(), ['first', 'second']);
+        at.clock.advance(250);
+        at.chunk(at.frame('second').id, '{"a":2}');
+        await at.turn();
+        assert.deepEqual(at.sent(), ['first', 'second', 'third']);
+        assert.equal(at.frame('first').request.admin_call.deadline_ms, 1000);
+        assert.equal(at.frame('third').request.admin_call.deadline_ms, 750);
+        at.chunk(at.frame('third').id, '{"a":3}');
+        await at.turn();
+        at.chunk(at.frame('first').id, '{"a":1}');
+        at.chunk(at.frame('fourth').id, '{"a":4}');
+        await at.turn();
+        assert.deepEqual(at.sent(), ['first', 'second', 'third', 'fourth']);
+        assert.deepEqual(at.ended, { first: '{"a":1}', second: '{"a":2}', third: '{"a":3}', fourth: '{"a":4}' });
+    } finally { at.session.dispose(); }
+});
+
+test('an Admin call that ends while it waits was never sent and fails definitely', async () => {
+    const at = await adminFixture();
+    try {
+        const stop = new AbortController();
+        let admitted = true;
+        at.call('first');
+        at.call('second');
+        at.call('expires', { deadlineMs: 100 });
+        at.call('stopped', { signal: stop.signal });
+        at.call('refused', { admit: () => admitted });
+        at.clock.advance(100);
+        stop.abort();
+        await at.turn();
+        assert.deepEqual({ ...at.ended }, { expires: 'session_deadline_exceeded, not sent, definite', stopped: 'session_aborted, not sent, definite' });
+        // Whether a call is still wanted is asked again when its turn comes.
+        admitted = false;
+        at.chunk(at.frame('first').id, '{}');
+        await at.turn();
+        assert.equal(at.ended.refused, 'admin_context_changed, not sent, definite');
+        at.call('last');
+        await at.turn();
+        assert.deepEqual(at.sent(), ['first', 'second', 'last']);
+        assert.deepEqual(at.children[0].requests.filter(frame => frame.request.admin_cancel), []);
+    } finally { at.session.dispose(); }
+});
+
+test('an Admin reply in several parts keeps its place until the last part', async () => {
+    const at = await adminFixture();
+    try {
+        for (const name of ['long', 'second', 'third']) at.call(name);
+        const { id } = at.frame('long');
+        at.chunk(id, '{"a"', 0, 7);
+        await at.turn();
+        const read = at.children[0].requests.at(-1)!;
+        assert.deepEqual(read.request, { admin_read: { target: id, offset: 4 } });
+        assert.deepEqual(at.sent(), ['long', 'second']);
+        at.chunk(read.id, ':1}', 4, 7);
+        await at.turn();
+        assert.deepEqual(at.sent(), ['long', 'second', 'third']);
+        assert.deepEqual(at.ended, { long: '{"a":1}' });
+    } finally { at.session.dispose(); }
+});
+
+test('a failed, expired or stopped Admin call gives its place to the next one', async () => {
+    const at = await adminFixture();
+    try {
+        const stop = new AbortController();
+        at.call('failed');
+        at.call('expires', { deadlineMs: 100 });
+        for (const name of ['third', 'fourth', 'fifth']) at.call(name, name === 'third' ? { signal: stop.signal } : {});
+        at.children[0].send({ id: at.frame('failed').id, outcome: { status: 'failed', code: 'admin_outcome_unknown', retryable: false } });
+        await at.turn();
+        assert.deepEqual(at.sent(), ['failed', 'expires', 'third']);
+        at.clock.advance(100);
+        await at.turn();
+        assert.deepEqual(at.sent(), ['failed', 'expires', 'third', 'fourth']);
+        stop.abort();
+        await at.turn();
+        assert.deepEqual(at.sent(), ['failed', 'expires', 'third', 'fourth', 'fifth']);
+        assert.deepEqual(at.ended, { failed: 'admin_outcome_unknown, sent, unknown', expires: 'session_deadline_exceeded, sent, unknown',
+            third: 'session_aborted, sent, unknown' });
+    } finally { at.session.dispose(); }
+});
+
+test('closing Admin does not wait for a place, and the waiting calls are not sent', async () => {
+    const at = await adminFixture();
+    try {
+        for (const name of ['first', 'second', 'third']) at.call(name);
+        await at.session.adminClose(at.identity);
+        assert.ok(at.children[0].requests.some(frame => frame.request.admin_close));
+        at.chunk(at.frame('first').id, '{}');
+        await at.turn();
+        assert.deepEqual(at.sent(), ['first', 'second']);
+        assert.equal(at.ended.third, 'admin_context_changed, not sent, definite');
+    } finally { at.session.dispose(); }
+});
+
+test('a lost child and a disposed session end every Admin call and free both places', async () => {
+    const at = await adminFixture();
+    try {
+        for (const name of ['first', 'second', 'third']) at.call(name);
+        at.children[0].kill();
+        await at.turn();
+        assert.deepEqual({ ...at.ended }, { first: 'session_closed, sent, unknown', second: 'session_closed, sent, unknown',
+            third: 'admin_context_changed, not sent, definite' });
+        const restarted = at.session.invoke(['version']);
+        at.clock.advance(500);
+        await restarted;
+        const identity = at.session.captureAdmin();
+        for (const name of ['fourth', 'fifth', 'sixth']) at.call(name, {}, identity);
+        assert.deepEqual(at.sent(at.children[1]), ['fourth', 'fifth']);
+        at.session.dispose();
+        await at.turn();
+        assert.equal(at.ended.fifth, 'session_disposed, sent, unknown');
+        assert.equal(at.ended.sixth, 'session_disposed, not sent, definite');
+    } finally { at.session.dispose(); }
+});
+
 test('project disposition uses the verified editor window and delivers the Rust reopen receipt', async () => {
     const cases = JSON.parse(fs.readFileSync(path.join(repo, 'fixtures/split/i3/project_disposition_cases.json'), 'utf8'));
     const requests: unknown[] = [];
