@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WindowScopeSelection } from '../../contracts-gen/i3';
+import type { NativeDiagnostic } from '../../ui/src/errorCatalog';
 import { call, callProject, type CallResult } from './api';
 import { body, isCatalogId, isIncarnation, OPS } from './operations';
 import { TERMS } from '../../ui/src/terms';
@@ -19,9 +20,15 @@ export function holdsFolder(project: Exclude<ProjectSpace, { state: 'not_found' 
     && member.roots.some(root => !root.missing && root.id === folder));
 }
 
+export class BrowserReadFailure extends Error {
+  constructor(readonly diagnostic: NativeDiagnostic) {
+    super(diagnostic.code ?? 'The browser read failed.');
+  }
+}
+
 export function browserResult(reply: CallResult): unknown {
   if (reply.kind === 'ok') return reply.envelope.result;
-  if (reply.kind === 'failed') throw Error(reply.envelope.error.code);
+  if (reply.kind === 'failed') throw new BrowserReadFailure(reply.envelope.error);
   if (reply.kind === 'transport') throw Error(reply.message);
   throw Error('The project view has changed.');
 }
