@@ -94,7 +94,7 @@ impl AgentDefinition {
         let launch_workbench = !workbench_modes.is_empty();
         let workbench_unavailable_reason = (!launch_workbench).then(|| {
             match self.id {
-                AgentId::Gemini => "Gemini CLI is awaiting Workbench qualification.",
+                AgentId::Gemini => "Workbench does not support starting Gemini CLI. Use Google Antigravity (agy).",
                 _ => "Workbench cannot start this agent.",
             }
             .into()
@@ -332,7 +332,7 @@ mod tests {
             assert!(!row("gemini").launch_workbench);
             assert_eq!(
                 row("gemini").workbench_unavailable_reason.as_deref(),
-                Some("Gemini CLI is awaiting Workbench qualification.")
+                Some("Workbench does not support starting Gemini CLI. Use Google Antigravity (agy).")
             );
             assert!(row("codex").launch_workbench);
             assert_eq!(row("codex").workbench_unavailable_reason, None);

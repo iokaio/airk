@@ -19,8 +19,11 @@ sign_in_command is a command the user can type, or null.
 
 Each menu applies the capability for its action and gives a reason for an
 omission. Workbench prefers the row's workbench_unavailable_reason, when
-present. Gemini's current reason is "Gemini CLI is awaiting Workbench
-qualification." WP-08a owns that qualification.
+present. Decision 135 preserves passive Gemini CLI discovery and its saved
+settings. Agents shows Gemini CLI only when the program or a settings file is
+observed. The reason is "Workbench does not support starting Gemini CLI. Use
+Google Antigravity (agy)." Workbench does not offer Gemini CLI for launch,
+sign-in or a permission change.
 
 | Action | Omission condition | Sentence |
 | --- | --- | --- |

@@ -129,7 +129,7 @@ export const AGENT_CATALOG = {
             "sign_in_check": false,
             "sign_in_command": null,
             "workbench_modes": [],
-            "workbench_unavailable_reason": "Gemini CLI is awaiting Workbench qualification."
+            "workbench_unavailable_reason": "Workbench does not support starting Gemini CLI. Use Google Antigravity (agy)."
         },
         {
             "aliases": [],
@@ -305,7 +305,7 @@ export const AGENT_CATALOG = {
             "sign_in_check": false,
             "sign_in_command": null,
             "workbench_modes": [],
-            "workbench_unavailable_reason": "Gemini CLI is awaiting Workbench qualification."
+            "workbench_unavailable_reason": "Workbench does not support starting Gemini CLI. Use Google Antigravity (agy)."
         },
         {
             "aliases": [],
@@ -483,7 +483,7 @@ export const AGENT_CATALOG = {
             "sign_in_check": false,
             "sign_in_command": null,
             "workbench_modes": [],
-            "workbench_unavailable_reason": "Gemini CLI is awaiting Workbench qualification."
+            "workbench_unavailable_reason": "Workbench does not support starting Gemini CLI. Use Google Antigravity (agy)."
         },
         {
             "aliases": [],

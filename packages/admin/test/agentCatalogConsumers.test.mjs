@@ -51,7 +51,7 @@ test('the generated inventory, connection, recording and sign-in menus have the 
     assert.deepEqual(rows.filter(row => row.workbench_unavailable_reason)
       .map(row => [row.id, row.workbench_unavailable_reason]), [
       ...(platform === 'windows' ? [] : [['grok', cannotStart], ['agy', cannotStart]]),
-      ['gemini', 'Gemini CLI is awaiting Workbench qualification.'],
+      ['gemini', 'Workbench does not support starting Gemini CLI. Use Google Antigravity (agy).'],
       ['cursor', cannotStart],
       ['roo', cannotStart],
       ['junie', cannotStart],
