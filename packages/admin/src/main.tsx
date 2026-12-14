@@ -28,7 +28,9 @@ async function start(): Promise<void> {
   }
   const searchAnchor = route.area === 'workbench'
     && (route.view === 'search' && hash === LOCAL_SCORING_ANCHOR
-      || (route.view === 'search' || route.view === 'activity') && hash === WORKBENCH_REVIEW_ANCHOR);
+      || route.view === 'search' && hash === WORKBENCH_REVIEW_ANCHOR
+      || route.view === 'activity' && (hash === WORKBENCH_REVIEW_ANCHOR || hash === '#review/impact' || hash === '#review/tests')
+      || route.view === 'evidence' && isBrowserEvidenceRoute(hash.slice(1)) && !hash.startsWith('#review/'));
   const evidenceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'search'
     && isBrowserEvidenceRoute(hash.slice(1));
   const workspaceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'agents'

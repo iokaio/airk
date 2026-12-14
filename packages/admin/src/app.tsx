@@ -507,7 +507,8 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
         />)}
         {browser && page === 'records' && <div key={settingsRead}><BrowserRecordSettings /><BrowserProjects purpose="records" /></div>}
         {browser && page === 'scoring' && <div key={settingsRead}><BrowserScoringStatus allowDownload={false} /></div>}
-        {view('search', browser ? <BrowserProjects purpose={isBrowserReviewRoute(pageRoute('search').params.get('tool')) ? 'review' : 'search'} />
+        {view('search', browser ? <BrowserProjects purpose={isBrowserReviewRoute(pageRoute('search').params.get('tool')) ? 'review' : 'search'}
+          tool={pageRoute('search').params.get('tool')} />
           : <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}
         {view('help', <>
           {browser ? <BrowserServiceHelp params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp}

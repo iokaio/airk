@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, type ComponentChildren } from 'preact';
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { checkEvidenceCitations, continuationOf, evidenceTaskRequest, type EvidenceRequest } from '../../vscode/src/workbench/evidenceReads';
+import { checkEvidenceCitations, continuationOf, evidenceTaskRequest, type EvidenceRequest, type EvidenceTask } from '../../vscode/src/workbench/evidenceReads';
 import { evidenceDeskComponents, initialEvidenceDraft, projectEvidenceRows, type EvidenceBatch, type EvidenceRow } from '../../vscode/src/editorWebview/evidenceDesk';
 import { createNameResolver } from '../../ui/src/nameResolver';
 import { presentError } from '../../ui/src/errorCatalog';
@@ -24,10 +24,13 @@ type Port = ReturnType<typeof browserWorkbenchSearch>;
 type Capture = Awaited<ReturnType<Port['captureEvidence']>>;
 const desk = evidenceDeskComponents<ComponentChildren>((tag, props, ...children) => h(tag, props, ...children));
 
-export function WorkbenchEvidenceScreen({ port, project, passages, showHeading = true }: {
+export function WorkbenchEvidenceScreen({ port, project, passages, showHeading = true, initialTask, documentFacts, checkCitations }: {
   port: Port; project: string; passages: readonly SearchCitation[]; showHeading?: boolean;
+  initialTask?: EvidenceTask; documentFacts?: boolean; checkCitations?: boolean;
 }) {
-  const [draft, setDraft] = useState(initialEvidenceDraft);
+  const [draft, setDraft] = useState(() => ({ ...initialEvidenceDraft, task: initialTask ?? initialEvidenceDraft.task }));
+  const [documentName, setDocumentName] = useState('');
+  const citationPanel = useRef<HTMLDivElement>(null);
   const [capture, setCapture] = useState<Capture>();
   const [observations, setObservations] = useState<NativePacket[]>([]);
   const [rows, setRows] = useState<EvidenceRow[]>([]);
@@ -93,6 +96,12 @@ export function WorkbenchEvidenceScreen({ port, project, passages, showHeading =
     return () => { epoch.current++; liveCapture.current = undefined; };
   }, [port, project, index]);
 
+  useLayoutEffect(() => {
+    if (checkCitations && !scopeLoading && !busy && document.activeElement?.matches('body, main')) {
+      citationPanel.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
+    }
+  }, [scopeLoading]);
+
   const names = createNameResolver((capture?.indexes ?? []).map(row => ({ ...row, kind: 'index' })));
   const name = (id: string) => names.resolve('index', id).label;
   async function run(action: 'read' | 'continue' | 'check', input?: EvidenceRequest, report?: string, folder?: string) {
@@ -137,14 +146,22 @@ export function WorkbenchEvidenceScreen({ port, project, passages, showHeading =
 
   return <section aria-label="Project evidence">
     {showHeading && <h2>Evidence desk</h2>}
-    {desk.Form({
+    {documentFacts && <form aria-label="Find document facts" onSubmit={event => {
+      event.preventDefault();
+      if (!capture || busy) return;
+      void run('read', { tool: 'airk_document_facts', arguments: { limit: 50, ...(documentName.trim() && { name: documentName.trim() }) } });
+    }}>
+      <label>Document fact name <input value={documentName} onInput={event => setDocumentName(event.currentTarget.value)}/></label>
+      <button type="submit" disabled={busy || !capture}>Find document facts</button>
+    </form>}
+    <div ref={citationPanel}>{desk.Form({
       draft, change(value) { if (value.index !== index) clearScope(); setRetry(undefined); setDraft(value); },
       indexes: capture?.indexes ?? [], disabled: busy || !capture,
       passages: passages.map(hit => ({ key: hit.key, title: hit.title, path: hit.path, start: hit.range.start,
         end: hit.range.end, index: hit.indexId, revision: hit.revision, hash: hit.hash })),
       request: evidenceTaskRequest, invalid: setError, read: input => void run('read', input),
       check: (report, folder) => void run('check', undefined, report, folder),
-    })}
+    })}</div>
     {scopeLoading || busy ? workbenchPresentation.LoadingState({ message: scopeLoading ? 'Checking available folders…' : 'Reading evidence…' }) : null}
     {error ? <p role="alert">{error}</p> : null}
     {!scopeLoading && !busy && !error ? desk.Results({ rows, batch, name, observed: observations.length > 0,
