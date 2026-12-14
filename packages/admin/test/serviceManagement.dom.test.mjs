@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { browserSkip, browserHarness, closeFixtureServer } from '../../ui/test/browserHarness.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
+import { person } from './person.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manage = '/admin/spaces/service/manage/';
@@ -16,7 +17,7 @@ const bookmark = manage + 'service';
 const instance = '21'.repeat(16);
 const preparation = '32'.repeat(16);
 
-test('browser Service and recovery keeps the original Stop or Restart with its full navigation', {
+test('browser Service and recovery keeps the original Stop with its full navigation', {
   skip: browserSkip,
 }, async t => {
   const bundle = await build({ absWorkingDir: root, entryPoints: ['src/main.tsx', 'src/browser.css'],
@@ -222,40 +223,35 @@ test('browser Service and recovery keeps the original Stop or Restart with its f
     }
   }
 
-  for (const [action, state, notice] of [
-    ['stop', 'accepted', 'Stop accepted.'],
-    ['restart', 'accepted', 'Stop for restart accepted.'],
-    ['stop', 'unknown', 'Check original request'],
-    ['restart', 'refused', 'Stop for restart refused.'],
-    ['stop', 'unavailable', 'Service unavailable at this address.'],
+  const user = person(browser);
+  for (const [state, notice] of [
+    ['accepted', 'Stop accepted.'],
+    ['unknown', 'Check original request'],
+    ['refused', 'Stop refused.'],
+    ['unavailable', 'Service unavailable at this address.'],
   ]) {
     scenario = state;
     observedUnavailable = false;
     const previous = calls.length;
     await browser.call('Page.navigate', { url: origin + bookmark });
     await contains('The service is running');
-    await click('Review ' + action);
-    const phrase = action + ' service';
+    assert.equal(await browser.evaluate('!!' + button('Review restart')), false);
+    await user.press(button('Stop the service…'));
     const field = 'document.querySelector("form.confirm input")';
-    await browser.observed(field + ' !== null');
+    await user.see(field);
+    await contains('This page will disconnect.');
     assert.equal(calls.length, previous, 'review never submits');
-    if (state === 'accepted') await capture('browser-service-' + action + '-review');
-    await browser.evaluate('(() => { const field = ' + field + '; field.value = ' + JSON.stringify(phrase)
-      + '; field.dispatchEvent(new Event("input", { bubbles: true })); })()');
-    await click(action === 'stop' ? 'Stop AIRK Service' : 'Stop for restart', 'main form.confirm button');
+    if (state === 'accepted') await capture('browser-service-stop-review');
+    await user.type(field, 'stop service');
+    await user.press(button('Stop AIRK Service', 'main form.confirm button'));
     await contains(notice);
-    if (action === 'restart' && state === 'accepted') {
-      await contains('airk service start locally and reload this bookmark');
-      await contains('If the endpoint changed, run airk open to reconnect.');
-      assert.doesNotMatch(await browser.evaluate('document.querySelector("main").innerText'), /When it is back|service is restarting/);
-    }
     if (parity && state === 'unavailable') {
       await contains('Last seen running');
       assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes("The service is running")'), false);
     }
-    assert.deepEqual(calls[previous + 1], { operation: 'service.' + action, body: { prepared: preparation } });
-    assert.equal(await browser.evaluate(button('Review restart') + '.disabled'), state !== 'refused');
-    await capture('browser-service-' + action + '-' + state);
+    assert.deepEqual(calls[previous + 1], { operation: 'service.stop', body: { prepared: preparation } });
+    assert.equal(await browser.evaluate(button('Stop the service…') + '.disabled'), state !== 'refused');
+    await capture('browser-service-stop-' + state);
     if (state === 'unknown') {
       await click('Check original request');
       await contains('Stop accepted.');

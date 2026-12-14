@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ServiceLifecycleAction } from '../../vscode/src/serviceLifecycle';
 import { VerificationPlan } from './verificationPlan';
-import { Complete, ProblemLine } from './activity';
+import { Complete, ProblemLine, useIndexes } from './activity';
+import { fields, string } from '../../ui/src/workbench/search';
+import { presentError } from '../../ui/src/errorCatalog';
+import { CatalogObservation, useCatalogCall } from './CatalogObservation';
 // Service and recovery controls shared by browser and editor Management.
 import { h, type JSX } from 'preact';
 import { presentationComponents } from '../../ui/src/presentation';
@@ -12,6 +15,7 @@ import {
   Confirm,
   Field,
   Panel,
+  Text,
   resultOf,
   useCall,
   type CallState,
@@ -20,6 +24,7 @@ import { generatedAction } from './generatedActions';
 import { currentSession, onSessionChange } from './session';
 import { useContext } from 'preact/hooks';
 import { PageVisible } from './pageVisibility';
+import { CopyButton } from './agents';
 import type { CallResult } from './api';
 import type { PreviousServiceExit } from '../../contracts-gen/i3';
 
@@ -499,8 +504,74 @@ type LifecycleProps = {
   openVerification?(): void;
 };
 
+function workerState(value: unknown): string {
+  const worker = fields(value);
+  if (worker.restarting === true) return 'Restarting';
+  if (worker.automatic_start_blocked === true) return 'Starting is blocked';
+  if (fields(worker.waiting).reason === 'memory_budget') {
+    return presentError({ code: 'memory_budget' }, { dispatch: 'read' }).title;
+  }
+  if (worker.waiting != null) return 'Waiting for resources';
+  if (worker.identity === null) return 'No worker observed';
+  return worker.identity ? 'Running' : 'Status unavailable';
+}
+
+export function IndexWorkers(): JSX.Element {
+  const names = useIndexes();
+  const [workers, runWorkers, workersInput] = useCatalogCall();
+  const [selected, setSelected] = useState<string[]>([]);
+  const rows = names.indexes.filter(row => row.registered && !row.retired);
+  const selectFromPage = selected.filter(binding => rows.some(row => row.binding === binding));
+  const workerResult = fields(resultOf(workers));
+  const workerNames = useRef(names.nameOf);
+  const checkWorkers = () => {
+    workerNames.current = names.nameOf;
+    void runWorkers(OPS.workers, body.workers(selectFromPage));
+  };
+  useEffect(() => { void names.reload(); }, []);
+  return <Panel title="Index workers">
+    {names.problem && <p role="alert">AIRK could not load index names. <button type="button" class="secondary"
+      onClick={() => void names.reload()}>Check indexes again</button></p>}
+    {!names.registryKnown && !names.problem && <p role="status">Checking indexes…</p>}
+    {names.registryKnown && rows.length === 0 && <p>No indexes to check.</p>}
+      {rows.length > 0 && <>
+        <fieldset>
+          <legend>Folders to check</legend>
+          {ui.CompactList({ label: 'Folders', items: rows.map(row => ({
+            key: row.binding,
+            content: <label>
+              <input type="checkbox" checked={selectFromPage.includes(row.binding)} onChange={event => {
+                const checked = event.currentTarget.checked;
+                setSelected(current => checked ? [...current, row.binding] : current.filter(value => value !== row.binding));
+              }} />
+              <Text value={names.nameOf(row.binding)} />{row.folder && <span class="muted"> · <Text value={row.folder} /></span>}
+            </label>,
+          })) })}
+        </fieldset>
+        <div class="actions">
+          <button type="button" class="secondary" onClick={() => setSelected(rows.map(row => row.binding))}>Select all shown</button>
+          <button type="button" disabled={!selectFromPage.length || workers.phase === 'pending'} onClick={checkWorkers}>Check index workers</button>
+        </div>
+      </>}
+      {workers.phase === 'pending' && ui.LoadingState({ message: 'Checking index workers…' })}
+      {workers.phase === 'done' && !Array.isArray(workerResult.observations) && <p role="alert">AIRK couldn’t check the selected workers.</p>}
+      {Array.isArray(workerResult.observations) && ui.CompactTable({
+        label: 'Observed workers', rows: workerResult.observations, key: row => string(fields(row).project),
+        columns: [
+          { label: 'Index', cell: row => <Text value={workerNames.current(string(fields(row).project))} /> },
+          { label: 'Status', cell: workerState },
+        ],
+      })}
+      <CatalogObservation state={workers} input={workersInput} label="Worker check" />
+  </Panel>;
+}
+
 function PreviousServiceExitNotice({ exit }: { exit: PreviousServiceExit }): JSX.Element {
   return <p role="status">The previous service session ended without a recorded stop. Its last log was at {new Date(exit.last_log_unix_ms).toLocaleString()}.</p>;
+}
+
+export function ServiceCommand({ command }: { command: string }): JSX.Element {
+  return <div class="row"><code class="command">{command}</code><CopyButton text={command} label={'Copy ' + command} /></div>;
 }
 
 export function Service(props: LifecycleProps): JSX.Element {
@@ -509,6 +580,7 @@ export function Service(props: LifecycleProps): JSX.Element {
   const health = checkedHealth.phase === 'idle' && props.openingHealth ? props.openingHealth : checkedHealth;
   const reusedOpeningHealth = useRef<LifecycleProps['openingHealth']>();
   const [resources, runResources] = useCall();
+  const [showWorkers, setShowWorkers] = useState(false);
   const refreshResources = async () => {
     await runResources(OPS.resources, body.resources());
   };
@@ -596,10 +668,10 @@ export function Service(props: LifecycleProps): JSX.Element {
         {props.reconnect && <p role="status">AIRK could not open the management session. Reconnect before reviewing another service action.</p>}
         {props.reconnect && <button type="button" onClick={props.reconnect}>Reconnect</button>}
         <div class="actions">
-          {(['restart', 'stop'] as const).map(action => <button key={action} type="button" class="secondary"
+          {(props.editor ? ['restart', 'stop'] as const : ['stop'] as const).map(action => <button key={action} type="button" class="secondary"
             disabled={blocked || props.stopped || health.phase !== 'done' || health.result.kind !== 'ok'}
             onClick={event => { initiatingControl.current = event.currentTarget; setReview(action); }}>
-            {action === 'restart' ? 'Review restart' : 'Review stop'}
+            {action === 'restart' ? 'Review restart' : props.editor ? 'Review stop' : 'Stop the service…'}
           </button>)}
           {props.openVerification && <button type="button" class="secondary" onClick={props.openVerification}>Review recovery options</button>}
         </div>
@@ -608,9 +680,12 @@ export function Service(props: LifecycleProps): JSX.Element {
       {previous && <PreviousServiceExitNotice exit={previous} />}
       {review && <section class="panel" ref={confirmation}>
         <h2>{review === 'restart' ? 'Stop AIRK Service for restart' : 'Stop AIRK Service'}</h2>
-        <p>Stopping ends the service connection. {review === 'restart' && (props.editor
-          ? 'Use Start AIRK Service in the VS Code Command Palette, then reconnect.'
-          : <>Run <code>airk service start</code> and <code>airk open</code> to reconnect.</>)}</p>
+        {props.editor ? <p>Stopping ends the service connection. {review === 'restart' &&
+          'Use Start AIRK Service in the VS Code Command Palette, then reconnect.'}</p> : <>
+          <p>This page will disconnect. Start the service again in a terminal or use Start AIRK Service in VS Code, then reopen Management.</p>
+          <ServiceCommand command="airk service start" />
+          <ServiceCommand command="airk open" />
+        </>}
         <div class="actions">
           <Confirm key={review} phrase={review === 'restart' ? 'restart service' : 'stop service'}
             action={review === 'restart' ? 'Stop for restart' : 'Stop AIRK Service'} danger disabled={blocked}
@@ -639,6 +714,10 @@ export function Service(props: LifecycleProps): JSX.Element {
         <ResourceSummary state={resources} />
         <Complete state={resources} />
       </Panel>
+      {!props.editor && <details class="panel" onToggle={event => setShowWorkers(event.currentTarget.open)}>
+        <summary>Check index workers</summary>
+        {showWorkers && <IndexWorkers />}
+      </details>}
       <details><summary>Start AIRK when I sign in</summary>
       <LoginStartup />
       </details>
