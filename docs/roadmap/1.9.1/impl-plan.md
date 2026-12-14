@@ -347,7 +347,7 @@ A screen delivery meets every acceptance item and closes every finding its packa
 | SCR-09 Terminal | drawing | WP-19; the terminal parts of WP-05, WP-07, WP-15 and WP-18 (`airk index status`) | none | C | C-110 |
 | SCR-10 Installers | drawing | WP-03 | none | C | SCR-09, WP-08 hook command |
 
-**Progress, 13 December 2026.** SCR-09 landed at `7d791281a`; its F4 key and `airk open` messages wait for SCR-01. SCR-10 is being built from approved drawings. SCR-01 is being finished for handoff. SCR-06 has approved drawings and waits for SCR-01.
+**Progress, 13 December 2026.** SCR-09 landed at `7d791281a` and its follow-up at `054f213a0`; its F4 key and `airk open` messages wait for SCR-01. SCR-10 is being built from approved drawings. SCR-01 is being finished for handoff. SCR-06 has approved drawings and waits for SCR-01.
 
 **Added on 13 December 2026: upgrade in place on Linux and macOS** (decision 131). Lane B builds it (decision 132). SCR-06 moves to lane C, after SCR-10 and SCR-01, so that the Agents screens do not wait. A person on the published 1.9.0 can install 1.9.1 over it and keep the indexes, settings and records. The proof starts from the real 1.9.0 packages and covers interruption and resume, a service that does not start, a refused downgrade, and foreign files. SCR-10 adds the matching text for both platforms after the native change is approved.
 
