@@ -81,17 +81,4 @@ Use `/review new approval|patch|hold|wording [evidence number]` to draft a recom
 
 The `/worksheet` command compares expected literals with two selected excerpts from one published output. It reports a found excluded literal as a failed check. A missing match in these excerpts stays unverified. Use the native case witness for qualification and acceptance.
 
-If the owner or service disconnects, keep the console open while it reconnects to the same project. It keeps the query, selected evidence, draft and text in the input line. After reconnection, press F5 to review the draft again. If a turn was interrupted during Send, check its outcome before starting another. After three unsuccessful connection attempts, R tries again and Ctrl+C quits.
-
-### Offline console Stop fixture
-
-Compile the stand-in with the pinned Rust compiler using
-`rustc --edition=2024 fixtures/held_claude.rs -o <private-profile>/.local/bin/claude.exe`
-from this directory. In a Windows debug `test-support` client, set
-`AIRK_TEST_WORKBENCH_KNOWN_FOLDERS` to the private temporary child
-`airk-workbench-known-folders-stop`. Its `profile`, `local` and `roaming`
-directories are fixture-owned. Set `CLAUDE_CONFIG_DIR` to its `profile`
-directory and pass `--adapter claude --edit-mode read-only` in a private
-indexed project. Start one reviewed turn, wait for the prompt, then press
-Ctrl+C once. The stand-in records the prompt and the matching interrupt in
-`held-claude-events.txt`. It opens no network connection.
+If the owner or service disconnects, keep the console open while it reconnects to the same project. It keeps the query, selected evidence, draft and text in the input line. After reconnection, press F5 to review the draft again. If a turn was interrupted during Send, check its outcome before starting another. After three unsuccessful connection attempts, R tries again and Ctrl+Q quits.
