@@ -672,6 +672,17 @@ async fn native_admin_serves_200_finished_reads_inside_one_deadline() {
                 .as_ref()
                 .is_some_and(|context| context.lifetime_guard().is_none())
     }));
+    drop(requests);
+    // A cancel that arrives before its call is remembered here too, and stops that call.
+    assert!(matches!(
+        plane.native_cancel(session.clone(), numbered(200)),
+        ControlResponse::AdminNativeCancelled {}
+    ));
+    assert_failure(
+        health(&plane, &session, numbered(200), shared_deadline, &count).await,
+        "admin_native_outcome_unknown",
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 200);
 }
 
 #[tokio::test]
