@@ -38,12 +38,11 @@ function nativeExecutionSetting(): boolean {
     return nativeExecutionFromInspection(vscode.workspace.getConfiguration('airk').inspect<boolean>('runtime.nativeExecution'));
 }
 const REMOVED_ENTRIES_KEY = 'airk.agents.removedWithoutService';
-const INSTALL_DEFERRED_KEY = 'airk.installation.deferred';
 const INSTALL_PENDING_KEY = 'airk.installation.pending';
 /** (U110) Whether this workspace asked the extension to provide AIRK to VS Code (opt-in, as the earlier per-connection choice was). */
 const VSCODE_PROVIDE_KEY = 'airk.vscodeMcp.provide';
 const guidanceLabels = { ...ACTION_LABELS, 'airk.management2.agents': 'Open Agents',
-    'airk.reviewSetupAttempt': 'Review setup attempt' } as const;
+    'airk.reviewSetupAttempt': 'Review setup attempt', 'airk.showSetup': 'Show Setup' } as const;
 type HostAction = keyof typeof guidanceLabels;
 const serviceActions = ['airk.management2.service', 'airk.checkAgain'] as const;
 const agentActions = ['airk.management2.agents'] as const;
@@ -126,6 +125,7 @@ export class SplitExtension implements vscode.Disposable {
     readonly bootstrap: InstallerBootstrap;
     readonly definitions = new vscode.EventEmitter<void>();
     private lastNotified?: string;
+    private installDeferred = false;
     private setupAttemptId?: string;
     private disposed = false;
     private bootstrapProgress?: vscode.Progress<{message?:string}>;
@@ -246,6 +246,10 @@ export class SplitExtension implements vscode.Disposable {
     }
     async reviewSetupAttempt(): Promise<void> {
         if (this.disposed) return;
+        if (!this.hasPendingSetup()) {
+            this.notify('info', 'There is no setup attempt to review in this window.', ['airk.showSetup']);
+            return;
+        }
         const panel = vscode.window.createWebviewPanel('airk.setupAttempt', 'Last AIRK setup attempt', vscode.ViewColumn.Active,
             { enableScripts: true, localResourceRoots: [] });
         const nonce = Buffer.from(randomUUID()).toString('base64');
@@ -327,7 +331,7 @@ export class SplitExtension implements vscode.Disposable {
         this.lastNotified = key;
         if (state.kind === 'not_installed' && setupPending) {
             this.notify('warning', 'Review the previous AIRK setup attempt before trying again.', setupRecovery);
-        } else if (state.kind === 'not_installed' && this.context.globalState.get<boolean>(INSTALL_DEFERRED_KEY, false)) { return; }
+        } else if (state.kind === 'not_installed' && this.installDeferred) { return; }
         else if (state.kind === 'not_installed' && targetOf(process.platform, process.arch) && !vscode.env.remoteName) {
             void vscode.window.showInformationMessage('AIRK Service is not installed. Choose how to install it.',
                 'Download and install automatically','Install manually','Not now').then(choice => {
@@ -357,9 +361,9 @@ export class SplitExtension implements vscode.Disposable {
             {label:'Install manually',value:'manual' as BootstrapChoice},
             {label:'Not now',value:'defer' as BootstrapChoice},
         ],{title:`AIRK Service installation on ${os.hostname()}`,placeHolder:automatic?'Choose how to install AIRK. Nothing downloads until you choose automatic installation.':'Automatic installation is unavailable on this host or a previous attempt needs recovery. Use manual instructions or defer.'});
-        if (choice?.value==='defer') {await this.context.globalState.update(INSTALL_DEFERRED_KEY,true);}
+        if (choice?.value==='defer') {this.installDeferred=true;}
         if (choice?.value === 'automatic') {
-            await this.context.globalState.update(INSTALL_DEFERRED_KEY,false);
+            this.installDeferred=false;
             await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:'AIRK: Installing service',cancellable:true},async (_progress,token) => {
                 this.bootstrapProgress=_progress;
                 const subscription=token.onCancellationRequested(()=>{this.bootstrap.cancel();this.bootstrapProgress?.report({message:'Cancellation requested. Setup already running may continue; check status before retrying.'});});

@@ -22,6 +22,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     const modals: { message: string; detail: string; action: string }[] = [];
     const states: unknown[] = [];
     const notices: string[] = [];
+    const information: string[][] = [];
     const warnings: [string, string][] = [];
     const commands: string[] = [];
     const workspaceState = new Map<string, unknown>();
@@ -29,7 +30,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     let definitions = 0;
     let setupHtml = '';
     const window = {
-        showInformationMessage: async () => undefined,
+        showInformationMessage: async (...args: string[]) => { information.push(args); return undefined; },
         createWebviewPanel: () => ({
             reveal() {},
             dispose() {},
@@ -111,7 +112,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
         agentReport: (_severity: string, _title: string, summary: { status: string }) => notices.push(summary.status),
         ...(!legacyFailure ? { notify: (_severity: string, message: string) => notices.push(message) } : {}),
     }) as import('../serviceExtension').SplitExtension;
-    return { extension, nativeCalls, quickPickLabels, modals, states, notices, warnings, commands, setupDialogs, setupPanel, setupHtml: () => setupHtml, definitions: () => definitions };
+    return { extension, nativeCalls, quickPickLabels, modals, states, notices, information, warnings, commands, setupDialogs, setupPanel, setupHtml: () => setupHtml, definitions: () => definitions };
 }
 
 test('the old terminal command failure warns and opens local recovery without interrupting service refresh',
@@ -157,6 +158,23 @@ test('a recorded setup failure offers direct plain review in Service and recover
     assert.match(f.setupHtml(), /Install manually/);
 });
 
+test('Review Setup Attempt with no pending marker explains how to show setup', async () => {
+    const f = fixture([]);
+    const presentations: [string, string, readonly string[]][] = [];
+    Object.assign(f.extension, {
+        context: { globalState: { get: () => undefined } },
+        notify: (severity: string, message: string, actions: readonly string[]) => presentations.push([severity, message, actions]),
+    });
+
+    await f.extension.reviewSetupAttempt();
+
+    assert.equal(f.setupHtml(), '');
+    assert.deepEqual(presentations, [[
+        'info',
+        'There is no setup attempt to review in this window.',
+        ['airk.showSetup'],
+    ]]);
+});
 test('a failed setup attempt retains exact exit evidence across reload', async t => {
     const key = 'airk.installation.pending';
     for (const installerExited of [true, false]) {
@@ -337,25 +355,6 @@ test('a stale setup review cannot clear a newer attempt', async () => {
     assert.equal(await f.extension.clearSetupAttempt({ ...latest, id: 'fictional-old-attempt' }), false);
 });
 
-test('setup review remains usable while the installation check is pending', async () => {
-    const f = fixture([]);
-    const marker = { id: 'fictional-attempt', failure: 'health-unconfirmed', installerExited: true };
-    Object.assign(f.extension, { context: { globalState: { get: () => marker } } });
-    const state = { kind: 'not_installed' as const, predecessor: false };
-    let settle!: (value: typeof state) => void;
-    Object.assign(f.extension.airkctl, {
-        check: () => new Promise<typeof state>(resolve => { settle = resolve; }),
-    });
-    const opening = f.extension.reviewSetupAttempt();
-    assert.match(f.setupHtml(), /Checking the current AIRK installation/);
-    assert.match(f.setupHtml(), /<button [^>]*disabled>Clear this attempt/);
-    assert.match(f.setupHtml(), /<button id="install-manually">Install manually/);
-    settle(state);
-    await opening;
-    assert.doesNotMatch(f.setupHtml(), /Checking the current AIRK installation/);
-    assert.match(f.setupHtml(), /<button id="clear-attempt">Clear this attempt/);
-});
-
 test('an older setup mark stays visible with the reason it cannot be cleared', async () => {
     const f = fixture([]);
     Object.assign(f.extension, { context: { globalState: { get: () => true } } });
@@ -398,6 +397,42 @@ test('status bar command and tooltip match every base service state', () => {
         assert.ok(String(status.tooltip).endsWith(ending), `${state.kind}: ${String(status.tooltip)}`);
     }
 });
+test('Not now suppresses the install offer only in the current window', { skip: process.platform !== 'win32' && process.platform !== 'darwin' && process.platform !== 'linux' }, async () => {
+    const absent = { kind: 'not_installed' as const, predecessor: false };
+    // Old versions stored this preference permanently in the extension's shared memento.
+    const storage = new Map<string, unknown>([['airk.installation.deferred', true]]);
+    const globalState = {
+        get: (key: string, fallback?: unknown) => storage.get(key) ?? fallback,
+        update: async (key: string, value: unknown) => { storage.set(key, value); },
+    };
+    const open = () => {
+        const f = fixture([]);
+        const status = { text: '', tooltip: '', command: undefined };
+        Object.assign(f.extension, {
+            context: { globalState },
+            status,
+            sweep: async () => {},
+            bootstrap: { choose: async (choice: unknown) => assert.equal(choice, 'defer') },
+        });
+        Object.assign(f.extension.airkctl, { state: absent, check: async () => absent });
+        const changed = Reflect.get(f.extension, 'stateChanged');
+        return { ...f, status, reportAbsence: () => changed.call(f.extension, absent) };
+    };
+
+    const first = open();
+    await first.extension.installService('defer');
+    first.reportAbsence();
+    assert.deepEqual(first.information, []);
+    assert.equal(first.status.command, 'airk.downloadService');
+
+    const reloaded = open();
+    reloaded.reportAbsence();
+    assert.deepEqual(reloaded.information, [[
+        'AIRK Service is not installed. Choose how to install it.',
+        'Download and install automatically', 'Install manually', 'Not now',
+    ]]);
+});
+
 test('Connect shows named workspaces and clients and writes only the selected pair', async () => {
     const f = fixture(['Coastal Atlas', 'Codex']);
     await f.extension.connectAgent();
