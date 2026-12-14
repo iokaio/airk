@@ -191,9 +191,10 @@ lease_wrapper() {
         *) fail 'invalid native wrapper lease observation.' ;;
     esac
 }
-placement_required=true completion_required=true
+placement_required=true completion_required=true setup_kind=install
 if [ -n "$resume" ]; then
     recovery_kind=$(recovery_field kind) || fail 'original operation kind was refused.'
+    setup_kind=$recovery_kind
     recovery_requester=$(recovery_field requested-by) || fail 'original operation requester was refused.'
     case $recovery_kind in
         install|repair|upgrade) [ "$recovery_requester" = "install-sh" ] || fail 'this request belongs to a different installer.' ;;
@@ -357,8 +358,16 @@ plan=$(cat -- "$folder/plan.json")
 tr -d '\r' < "$folder/plan.txt"
 case $plan in *'"location_problems":[]'*) ;; *) fail 'choose other locations (see above).' ;; esac
 case $plan in *'"blockers":[]'*) ;; *) fail 'resolve the native setup blockers before installation (see above).' ;; esac
-choose_cli_alias
-case $plan in *'"removed":true'*) needs_acknowledgement=true ;; *) needs_acknowledgement=false ;; esac
+setup_kind=$(field kind "$plan")
+needs_acknowledgement=false
+case $setup_kind in
+    install)
+        choose_cli_alias
+        case $plan in *'"removed":true'*) needs_acknowledgement=true ;; esac
+        ;;
+    repair|upgrade) acknowledged=false; login=false ;;
+    *) fail 'native setup did not return a recognized installation kind.' ;;
+esac
 printf 'AIRK Service %s will be installed in %s\n  index data %s\n  state %s\n  cache %s\n  logs %s\n' \
     "$version" "$program" "$data" "$state" "$cache" "$logs"
 if [ "$needs_acknowledgement" = true ] && [ "$acknowledged" = false ]; then
@@ -375,8 +384,12 @@ elif [ "$interactive" = true ]; then
 fi
 
 # Retirement and the drain run before any file is replaced (section 9.6).
-write_operation install "$acknowledged" "$login" "$start"
-lease_wrapper "$operation" fresh
+write_operation "$setup_kind" "$acknowledged" "$login" "$start"
+if [ "$setup_kind" = install ]; then
+    lease_wrapper "$operation" fresh
+else
+    lease_wrapper "$operation"
+fi
 run_setup "$image" --prepare || { setup_failure; fail 'setup did not prepare the installation; nothing was placed.'; }
 
 fi
@@ -396,7 +409,7 @@ place() {
             || { rm -f -- "$temporary"; return 1; }
     done < payload.sha256
 }
-if [ "$placement_required" = true ]; then
+if [ "$setup_kind" = install ] && [ "$placement_required" = true ]; then
 place || fail "files could not be placed in $program; preserve the reported recovery folder and check service status before recovery."
 printf '%s  %s\n' "$airk_sha256" "$program/service/airksvc" | sha256sum --check --strict --status \
     || fail 'the installed service image changed; its files were preserved.'
@@ -409,6 +422,9 @@ fi
 if [ "$completion_required" = true ]; then
 if ! run_setup "$image"; then
     setup_failure
+    if [ "$setup_kind" != install ]; then
+        fail 'AIRK could not finish the replacement. Keep the reported recovery folder and follow the message above.'
+    fi
     fail 'AIRK Service files are installed, but setup did not complete. Run "airk service status"; preserve the reported recovery folder and check service status before recovery.'
 fi
 fi
@@ -416,6 +432,10 @@ show_completion "$folder" "$completion_required"
 
 # ---------- airk on PATH: one receipt-owned link, no shell startup edits ----------
 airkctl="$program/bin/airk"
+if [ "$setup_kind" != install ]; then
+    airk_finish "$version" "$airkctl" "" "$invoking_path" "$start" "$setup_kind"
+    exit 0
+fi
 bin="$home/.local/bin"
 link="$bin/airk"
 receipt="$program/airkctl-link-owner.txt"

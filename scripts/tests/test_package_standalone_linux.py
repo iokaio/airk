@@ -181,7 +181,7 @@ fi
 printf '%s\\n' "$mode" >> "$AIRK_FAKE_LOG"
 cp "$operation" "$AIRK_FAKE_LOG.${mode#--}.json"
 if [ "$mode" = --plan ]; then
-    printf '{"predecessors":[{"removed":%s}],"location_problems":[%s],"blockers":[]}\\n' "$AIRK_FAKE_REMOVED" "$AIRK_FAKE_PROBLEM" > "$(dirname "$operation")/plan.json"
+    printf '{"kind":"install","predecessors":[{"removed":%s}],"location_problems":[%s],"blockers":[]}\\n' "$AIRK_FAKE_REMOVED" "$AIRK_FAKE_PROBLEM" > "$(dirname "$operation")/plan.json"
     printf 'fictional plan\\r\\n' > "$(dirname "$operation")/plan.txt"
 fi
 printf '{"schema":"airk-setup-result/1","status":"fixture"}\\n'

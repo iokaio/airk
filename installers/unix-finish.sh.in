@@ -11,6 +11,17 @@ airk_finish() (
     finish_version=$1 finish_cli=$2 finish_link=$3 finish_path=$4 finish_start=$5
     finish_found=$(PATH="$finish_path" command -v airk) || finish_found=''
     printf 'AIRK Service %s is installed.\n' "$finish_version"
+    finish_kind=install
+    if [ "$#" -ge 6 ]; then finish_kind=$6; fi
+    if [ "$finish_kind" = repair ] || [ "$finish_kind" = upgrade ]; then
+        printf '%s\n' 'Your indexes and settings were kept.'
+        if [ -n "$finish_found" ] && [ "$finish_found" -ef "$finish_cli" ]; then
+            printf '%s\n' 'Next: run airk open to open AIRK Management.'
+        else
+            printf 'Next: run %s open to open AIRK Management.\n' "$(airk_shell_quote "$finish_cli")"
+        fi
+        exit 0
+    fi
     if [ -n "$finish_link" ]; then
         printf 'Command link: %s\n' "$finish_link"
     elif [ -n "$finish_found" ] && [ "$finish_found" -ef "$finish_cli" ]; then

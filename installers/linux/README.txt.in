@@ -25,6 +25,11 @@ Install (no sudo):
   cd @DIRECTORY_NAME@
   ./install.sh            # or ./install.sh --help for the options
 
+Run a newer Linux installer over a current AIRK installation made with
+install.sh to upgrade in place. Setup keeps the indexes and settings. If
+setup was interrupted, rerun the same package and follow any recovery
+command it prints to finish the original operation.
+
 install.sh asks for the program folder and the index data, cache and log
 locations (defaults below), then shows the installation plan. If setup
 finds an earlier installation to remove, the plan shows what it will remove,
