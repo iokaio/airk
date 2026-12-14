@@ -349,6 +349,8 @@ A screen delivery meets every acceptance item and closes every finding its packa
 
 **Progress, 13 December 2026.** SCR-09 landed at `7d791281a`; its F4 key and `airk open` messages wait for SCR-01. SCR-10 is being built from approved drawings. SCR-01 is being finished for handoff. SCR-06 has approved drawings and waits for SCR-01.
 
+**Added on 13 December 2026: upgrade in place on Linux and macOS** (decision 131). Lane B, before SCR-06 stage 2. A person on the published 1.9.0 can install 1.9.1 over it and keep the indexes, settings and records. The proof starts from the real 1.9.0 packages and covers interruption and resume, a service that does not start, a refused downgrade, and foreign files. SCR-10 adds the matching text for both platforms after the native change is approved.
+
 Native work with no screen of its own: C-109, C-110 and C-111 (landed), the WP-18 kernel progress events (landed), the WP-08 discovery, catalog contract, settings edits and hook command (landed), and WP-08a (Gemini CLI).
 
 **Rules.**
