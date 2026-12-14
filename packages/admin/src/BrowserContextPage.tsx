@@ -19,7 +19,7 @@ export function BrowserContextPage({ items, sourceName, update, search, compare 
   const [inspect, setInspect] = useState(false);
   const held = items.filter(item => !item.evidence.removed);
   const claim = held.find(item => item.key === claims[role]);
-  const pin = (item: ContextItem) => <button type="button" onClick={() =>
+  const pin = (item: ContextItem) => <button type="button" data-help-action="pin-to-brief" onClick={() =>
     update({ ...item, evidence: { ...item.evidence, pinned: !item.evidence.pinned } })}>
     {item.evidence.pinned ? 'Unpin from brief' : 'Pin to brief'}</button>;
   return <>
@@ -27,7 +27,7 @@ export function BrowserContextPage({ items, sourceName, update, search, compare 
       <h3>{item.title}</h3>
       <p class="wb-locator">{sourceName(item) + ' · ' + indexedSourceLabel(item)}{item.evidence.pinned ? ' · Pinned to brief' : ''}</p>
       <pre>{evidenceText(item.evidence)}</pre>
-      <div class="row-actions">{pin(item)}<button type="button" onClick={() =>
+      <div class="row-actions">{pin(item)}<button type="button" data-help-action="remove-from-context" onClick={() =>
         update({ ...item, evidence: { ...item.evidence, removed: true } })}>Remove from context</button></div>
     </li>)}</ul> : <div class="empty"><p>No evidence is selected.</p>
       <button type="button" onClick={search}>Search the project</button></div>)}

@@ -26,9 +26,9 @@ class WorkbenchHelpCoverageTests(unittest.TestCase):
                                       "# Search\n\n### Search and open a source"}]}
         self.anchors = {"workbench-search": ["search", "search-and-open-a-source"]}
 
-    def check(self, pending=()):
+    def check(self, pending=(), gaps=()):
         return GATE.compare_coverage(self.expected, pending, self.production,
-                                     self.published, self.native, self.anchors)
+                                     self.published, self.native, self.anchors, gaps)
 
     def test_valid_registered_action_with_exact_citation(self):
         self.assertEqual(self.check(), [])
@@ -50,6 +50,71 @@ class WorkbenchHelpCoverageTests(unittest.TestCase):
         self.assertEqual(self.check(pending), [])
         self.production["cli_command"] = ["workbench"]
         self.assertEqual(self.check(pending), ["Uncovered shipped cli_command: workbench"])
+
+    def test_mapping_to_a_topic_that_does_not_exist_fails(self):
+        self.expected[0]["topic"] = "workbench-no-such-topic"
+        self.assertEqual(self.check(), [
+            f"Missing or inconsistent Help mapping: vscode_command: {self.identity}"])
+
+    def test_gap_names_a_shipped_control_whose_topic_is_out_of_date(self):
+        gap = {"kind": "browser_action", "id": "choose-project", "topic": "workbench-search",
+               "owner": "WP-21", "reason": "The Project menu is not described"}
+        self.assertEqual(self.check(gaps=[gap]),
+                         ["Expected registration is missing: browser_action: choose-project"])
+        self.production["browser_action"] = ["choose-project"]
+        self.assertEqual(self.check(), ["Uncovered shipped browser_action: choose-project"])
+        self.assertEqual(self.check(gaps=[gap]), [])
+        for change in ({"owner": ""}, {"reason": ""}, {"topic": "workbench-no-such-topic"}):
+            with self.subTest(change=change):
+                self.assertEqual(self.check(gaps=[{**gap, **change}]), [
+                    "Help gap lacks owner, reason or an existing topic: browser_action: choose-project"])
+
+    def test_control_cannot_be_both_described_and_a_gap(self):
+        gap = {"kind": "vscode_command", "id": self.identity, "topic": "workbench-search",
+               "owner": "WP-21", "reason": "Old name"}
+        self.assertEqual(self.check(gaps=[gap]), [f"Duplicate expectation vscode_command: {self.identity}"])
+
+
+class WorkbenchControlMarkTests(unittest.TestCase):
+    def test_every_way_of_naming_a_control_is_read(self):
+        for source, name in (
+            ('<button type="button" data-help-action="add-lines" onClick={add}>', "add-lines"),
+            ("h('button', { type: 'submit', 'data-help-action': 'search' }, 'Search')", "search"),
+            ("action('Stop', stop, { primary: true, help: 'stop-turn' })", "stop-turn"),
+            ("field('Working folder', 'working-folder', options.folder)", "working-folder"),
+            ("menu('Type', 'search-type', options.kind)", "search-type"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(GATE.re.findall(GATE.CONTROL_MARK, source), [name])
+
+    def roster(self, path, replace):
+        read = Path.read_text
+
+        def read_text(self, *args, **kwargs):
+            text = read(self, *args, **kwargs)
+            return replace(text) if self == ROOT / path else text
+
+        with patch.object(Path, "read_text", read_text):
+            return GATE.production_roster(ROOT, GATE.read_json(ROOT, GATE.NATIVE))
+
+    def test_file_without_any_named_control_fails(self):
+        for path in GATE.BROWSER_CONTROLS:
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(ValueError, "Cannot identify Workbench registrations in " + path):
+                    self.roster(path, lambda _text: "export {};\n")
+
+    def test_menu_without_any_page_fails(self):
+        with self.assertRaisesRegex(ValueError, "Cannot identify the pages in the Workbench side menu"):
+            self.roster("packages/ui/src/destinations.ts",
+                        lambda text: text.replace("label: '", "name: '"))
+
+    def test_shipped_pages_and_search_controls(self):
+        roster = GATE.production_roster(ROOT, GATE.read_json(ROOT, GATE.NATIVE))
+        self.assertEqual(roster["browser_menu"], [
+            "search", "evidence", "context", "activity", "records", "management", "help"])
+        self.assertLessEqual({"search", "search-type", "search-scope", "open-citation", "add-to-context",
+                              "pin-to-brief", "choose-project", "client", "permission-level",
+                              "prepare-turn", "send-turn", "stop-turn"}, set(roster["browser_action"]))
 
 
 
@@ -88,6 +153,20 @@ class WorkbenchRouteCoverageTests(unittest.TestCase):
 
 
 class WorkbenchHelpBuildGateTests(unittest.TestCase):
+    def test_build_gate_rejects_a_new_page_and_a_removed_control(self):
+        native = GATE.read_json(ROOT, GATE.NATIVE)
+        production = GATE.production_roster(ROOT, native)
+        production["browser_menu"].append("planner")
+        production["browser_action"].remove("add-to-context")
+        with (patch.object(GATE, "production_roster", return_value=production),
+              redirect_stdout(StringIO()), redirect_stderr(StringIO()) as diagnostics):
+            outcome = GATE.run_check(ROOT)
+        self.assertEqual(outcome, 1)
+        self.assertEqual(diagnostics.getvalue().splitlines(), [
+            "Uncovered shipped browser_menu: planner",
+            "Expected registration is missing: browser_action: add-to-context",
+        ])
+
     def check_candidate(self, remove_from_production):
         read_json = GATE.read_json
         fixture = read_json(ROOT, GATE.FIXTURE)

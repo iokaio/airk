@@ -272,6 +272,10 @@ another release resolves there or reports its revision unavailable.
    unexpected or duplicate identities and unmapped shipped actions.
    An operation missing from both discovery and the Help map must still
    fail. Record exclusions only with a reviewed deferred or retired row.
+   When a shipped page or control has no topic that describes it under its
+   present name, record it under `gaps` with the topic, the owner and what is
+   missing. Do not map it to text about something else. The check lists every
+   gap, and `--require-complete` fails while one remains.
    Include removed UI, Answer, obsolete hook context and retired Help
    selectors in negative checks. For the build proof, run the same
    checker on a candidate fixture with `workbench` still in the

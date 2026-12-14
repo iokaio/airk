@@ -547,7 +547,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         ? workbench.Notice(
             <>1 folder is not indexed · <code>{unindexed.missing[0].path}</code>{unindexed.partial ? ' · Some folders could not be checked.' : ''}</>,
             <span class="row-actions">
-              <button type="button" onClick={() => props.showIndexes(unindexed.missing![0].path)}>Index this folder</button>
+              <button type="button" data-help-action="index-folder" onClick={() => props.showIndexes(unindexed.missing![0].path)}>Index this folder</button>
               <button type="button" class="wk-link" onClick={closeUnindexed}>Close</button>
             </span>,
           )
@@ -557,7 +557,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
             <ul class="wk-unindexed-list">
               {unindexed.missing.map(folder => <li key={folder.path}>
                 <code>{folder.path}</code>
-                <button type="button" onClick={() => props.showIndexes(folder.path)}>Index this folder</button>
+                <button type="button" data-help-action="index-folder" onClick={() => props.showIndexes(folder.path)}>Index this folder</button>
               </li>)}
             </ul>
           </div>
@@ -576,7 +576,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       <div class="wk-file-head">
         <h2 tabIndex={-1} ref={fileHeadingRef}>{fileView.file.path}</h2>
         <div class="row-actions">
-          <button type="button" onClick={() => toSearch({ label: fileView.file.path, index: fileView.file.origin.index_id, root: fileView.file.origin.source_root_id, file: fileView.file })}>Search inside this file</button>
+          <button type="button" data-help-action="search-inside-file" onClick={() => toSearch({ label: fileView.file.path, index: fileView.file.origin.index_id, root: fileView.file.origin.source_root_id, file: fileView.file })}>Search inside this file</button>
           <button type="button" class="wk-link" onClick={closeFile}>Close</button>
         </div>
       </div>
@@ -607,7 +607,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
               <div class="row-actions"><button type="button" onClick={() => void loadMoreLines()}>Try again</button></div>
             </div>
           : <div class="row-actions">
-              <button type="button" disabled={fileView.loadingMore} onClick={() => void loadMoreLines()}>
+              <button type="button" data-help-action="show-more-lines" disabled={fileView.loadingMore} onClick={() => void loadMoreLines()}>
                 {fileView.loadingMore ? 'Loading more lines…' : 'Show more lines'}
               </button>
             </div>)}
@@ -622,7 +622,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
               const value = event.currentTarget.value;
               setFileView(prev => prev ? { ...prev, to: value, addMessage: undefined, addError: undefined } : prev);
             }} /></label>
-          <button type="button" disabled={!rangeValid || fileView.adding} onClick={() => void addSelectedLines(fromMatch, toMatch)}>
+          <button type="button" data-help-action="add-lines" disabled={!rangeValid || fileView.adding} onClick={() => void addSelectedLines(fromMatch, toMatch)}>
             {fileView.adding ? 'Adding lines…' : '+ Add lines to context'}
           </button>
         </div>
@@ -726,9 +726,9 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     counts: { context: props.items.filter(item=>!item.evidence.removed).length },
     link: id => workbenchPath(project.id, id),
     navigate: id => { setOutgoing(undefined); props.navigate(id); },
-    files: <><button type="button" aria-expanded={filesOpen} onClick={()=>openFiles(!filesOpen)}>{filesOpen ? 'Hide files' : 'Browse files'}</button>
+    files: <><button type="button" data-help-action="browse-files" aria-expanded={filesOpen} onClick={()=>openFiles(!filesOpen)}>{filesOpen ? 'Hide files' : 'Browse files'}</button>
       {filesOpen && workbench.Tree(tree)}
-      {filesOpen && <button type="button" class="wk-find-folders" onClick={() => setFindingFolders(true)}>Find unindexed folders…</button>}
+      {filesOpen && <button type="button" class="wk-find-folders" data-help-action="find-unindexed-folders" onClick={() => setFindingFolders(true)}>Find unindexed folders…</button>}
       {filesOpen && watchError && <p role="status" data-tree-watch-problem>{watchError}</p>}</>,
     work, beside,
     collapsed: beside && collapsed ? <span class="chat-closed"><button type="button" ref={chat} onClick={() => collapse(false)}>

@@ -302,6 +302,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       <select
         ref={projectSelect}
         aria-label="Project"
+        data-help-action="choose-project"
         value={space}
         onKeyDown={event => {
           const select = event.currentTarget;

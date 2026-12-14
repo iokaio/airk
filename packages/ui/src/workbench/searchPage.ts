@@ -162,8 +162,8 @@ export function searchPageComponents<N>(h: View<N>) {
     const off = options.unavailable !== undefined;
     const locked = off || options.scopeLocked === true;
     const kind = SEARCH_KINDS.find(item => item.id === options.kind)!;
-    const menu = (label: string, value: string, rows: readonly { id: string; label: string }[], choose: (id: string) => void) =>
-      h('label', null, label + ' ', h('select', { 'aria-label': label, value, disabled: locked,
+    const menu = (label: string, help: string, value: string, rows: readonly { id: string; label: string }[], choose: (id: string) => void) =>
+      h('label', null, label + ' ', h('select', { 'aria-label': label, 'data-help-action': help, value, disabled: locked,
         onChange: (event: Event) => choose((event.currentTarget as HTMLSelectElement).value) },
         ...rows.map(row => h('option', { key: row.id, value: row.id, selected: row.id === value }, row.label))));
     return h('form', { class: 'wk-card query', role: 'search', onSubmit: (event: Event) => {
@@ -173,10 +173,10 @@ export function searchPageComponents<N>(h: View<N>) {
       h('input', { type: 'search', 'aria-label': 'Search this project', value: options.query, disabled: off, ref: options.inputRef,
         placeholder: options.unavailable ?? 'Search this project',
         onInput: (event: Event) => options.type((event.currentTarget as HTMLInputElement).value) }),
-      h('button', { type: 'submit', class: 'wk-primary', disabled: off || options.busy }, options.busy ? 'Searching…' : 'Search'),
+      h('button', { type: 'submit', class: 'wk-primary', 'data-help-action': 'search', disabled: off || options.busy }, options.busy ? 'Searching…' : 'Search'),
       h('kbd', null, 'Ctrl+K'),
-      h('div', null, menu('Type', options.kind, SEARCH_KINDS, id => options.chooseKind(id as SearchKind)),
-        menu('Scope', options.scope, options.scopes, options.chooseScope), h('span', null, kind.description)));
+      h('div', null, menu('Type', 'search-type', options.kind, SEARCH_KINDS, id => options.chooseKind(id as SearchKind)),
+        menu('Scope', 'search-scope', options.scope, options.scopes, options.chooseScope), h('span', null, kind.description)));
   }
 
   function Result(row: ResultRow<N>): N {
@@ -184,11 +184,11 @@ export function searchPageComponents<N>(h: View<N>) {
     return h('li', { key: row.key, class: ['wb-citation wk-result', row.added && 'wk-in-context', (open || row.problem) && 'open'].filter(Boolean).join(' '),
       onKeyDown: open && row.close ? (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); row.close!(); } } : undefined },
       h('span', { class: 'wk-file-kind' }, row.tag),
-      h('button', { type: 'button', class: 'wk-result-title', 'aria-expanded': String(open), 'aria-busy': row.opening ? 'true' : undefined,
+      h('button', { type: 'button', class: 'wk-result-title', 'data-help-action': 'open-citation', 'aria-expanded': String(open), 'aria-busy': row.opening ? 'true' : undefined,
         disabled: row.opening, ref: row.titleRef, onClick: row.open }, row.title),
       h('code', { class: 'wb-locator' }, row.locator),
       row.score ? h('span', { class: 'wk-score', title: row.score.title }, row.score.label) : null,
-      h('button', { type: 'button', class: 'wk-result-add', 'aria-pressed': row.added ? 'true' : undefined,
+      h('button', { type: 'button', class: 'wk-result-add', 'data-help-action': 'add-to-context', 'aria-pressed': row.added ? 'true' : undefined,
         'aria-busy': row.adding ? 'true' : undefined, disabled: row.adding, onClick: row.toggle },
         row.adding ? 'Adding…' : row.added ? '✓ In context · Remove' : '+ Add to context'),
       row.excerpt && !open ? h('span', { class: 'wk-result-excerpt' }, row.excerpt) : null,
@@ -246,12 +246,12 @@ export function searchPageComponents<N>(h: View<N>) {
             item.source || item.path ? ' ' : null,
             h('span', { class: 'removed' }, item.reason),
             item.restore ? ' ' : null,
-            item.restore ? h('button', { type: 'button', class: 'wk-link', onClick: item.restore }, 'Restore') : null))
+            item.restore ? h('button', { type: 'button', class: 'wk-link', 'data-help-action': 'restore-item', onClick: item.restore }, 'Restore') : null))
         : [h('p', null, 'Nothing was left out.')]),
       options.details ?? null,
       h('div', { class: 'row-actions' },
-        h('button', { type: 'button', onClick: options.editSelection }, 'Edit selection'),
-        h('button', { type: 'button', onClick: options.back }, 'Back to search')));
+        h('button', { type: 'button', 'data-help-action': 'edit-selection', onClick: options.editSelection }, 'Edit selection'),
+        h('button', { type: 'button', 'data-help-action': 'back-to-search', onClick: options.back }, 'Back to search')));
   }
 
   return { Page, SearchForm, Results, Notice, Review };

@@ -149,7 +149,7 @@ export function conversationComponents<N>(h: View<N>) {
 
   function Conversation(options: ConversationOptions<N>): N {
     const heading = h('div', { class: 'wk-agent-heading' }, h('h2', null, 'Agent conversation'),
-      options.collapse ? action('› Collapse', options.collapse) : null);
+      options.collapse ? action('› Collapse', options.collapse, { help: 'collapse-conversation' }) : null);
     const pane = (...children: Child<N>[]) => h('section', { class: 'wk-card wk-agent', 'aria-label': 'Agent conversation' }, heading, ...children);
     const { helper, message } = options;
     if (helper) return pane(h('div', { class: 'wk-agent-tabs' }), h('p', null, helper.message),

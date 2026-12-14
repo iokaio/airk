@@ -13,6 +13,17 @@ FIXTURE = "fixtures/split/workbench_help/coverage.json"
 MANIFEST = "packages/ui/generated/help-manifest.json"
 NATIVE = "crates/airk-mcp/src/help/content.json"
 I3_SCHEMA = "packages/contracts-gen/i3.schema.json"
+# Every file that draws a control of the browser Workbench. A file that moves or loses its marks fails the check.
+BROWSER_CONTROLS = (
+    "packages/admin/src/BrowserProjectPage.tsx", "packages/admin/src/BrowserWorkbench.tsx",
+    "packages/admin/src/BrowserSearch.tsx", "packages/admin/src/BrowserContextPage.tsx",
+    "packages/admin/src/BrowserComposer.tsx", "packages/admin/src/ComposerContext.tsx",
+    "packages/admin/src/ProjectRecords.tsx",
+    "packages/ui/src/workbench/searchPage.ts", "packages/ui/src/workbench/conversation.ts",
+)
+# A control names itself in markup or in an element's properties. The conversation also takes
+# the name as the `help` option of a button, and a labelled menu as its second argument.
+CONTROL_MARK = r"""(?:data-help-action['"]?[=:] ?|\bhelp: |\b(?:field|menu)\('[^']+', )['"]([a-z-]+)['"]"""
 
 
 def read_json(root, relative):
@@ -119,10 +130,14 @@ def production_roster(root, native):
     browser_ops += source_matches(root, "crates/airk-https/src/admin_plane/local.rs",
                                   r'^            "(project\.describe|search\.call)" => \{')
     browser_actions = []
-    for component in ("BrowserProjectPage", "WorkbenchSearchScreen", "BrowserComposer", "ComposerContext", "ProjectRecords"):
-        browser_actions += source_matches(root, f"packages/admin/src/{component}.tsx", r'data-help-action="([a-z-]+)"')
-    activities, = source_matches(root, "packages/admin/src/WorkbenchSearchScreen.tsx", r"^type Activity = ([^;]+);$")
-    browser_activity = re.findall(r"'([^']+)'", activities)
+    for source in BROWSER_CONTROLS:
+        browser_actions += source_matches(root, source, CONTROL_MARK)
+    # The side menu has one entry for each Workbench page.
+    menu, = source_matches(root, "packages/ui/src/destinations.ts",
+                           r"^export const WORKBENCH_DESTINATIONS = \[\n([\s\S]+?)^\] as const")
+    browser_menu = re.findall(r"\bid: '([a-z]+)', label: '", menu)
+    if not browser_menu:
+        raise ValueError("Cannot identify the pages in the Workbench side menu")
     host = rust_variants(root, "crates/airk-core/src/workbench_owner.rs", "WorkbenchOwnerRequest")
     records = rust_variants(root, "crates/airk-core/src/workbench_records/record.rs", "RecordClass")
     record_owner = rust_variants(root, "crates/airk-core/src/workbench_records/transfer/owner.rs", "Request")
@@ -150,7 +165,7 @@ def production_roster(root, native):
         "host_request": host, "record_class": records, "record_read": read_schemas,
         "record_owner": record_owner, "browser_route": event_routes, "browser_event": browser_events,
         "browser_screen": browser_screens, "browser_management": browser_manage,
-        "browser_action": browser_actions, "browser_activity": browser_activity,
+        "browser_action": sorted(set(browser_actions)), "browser_menu": browser_menu,
         "browser_operation": sorted(set(browser_ops)), "mcp_tool": public_mcp, "cli_command": cli,
     }
 
@@ -162,10 +177,13 @@ def site_renderer(root):
     return module
 
 
-def compare_coverage(expected, pending, production, manifest, native, anchors):
-    """Return failures and outstanding work. A real registration cannot be pending."""
+def compare_coverage(expected, pending, production, manifest, native, anchors, gaps=()):
+    """Return failures and outstanding work. A real registration cannot be pending.
+
+    A gap is a shipped page or control that no topic describes under its present name.
+    """
     errors = []
-    rows = [*expected, *pending]
+    rows = [*expected, *pending, *gaps]
     keys = [(row["kind"], row["id"]) for row in rows]
     for key, count in Counter(keys).items():
         if count != 1:
@@ -175,7 +193,7 @@ def compare_coverage(expected, pending, production, manifest, native, anchors):
         if count != 1:
             errors.append(f"Duplicate registration {key[0]}: {key[1]}")
     shipped = set(shipped)
-    current = {(row["kind"], row["id"]) for row in expected}
+    current = {(row["kind"], row["id"]) for row in (*expected, *gaps)}
     for kind, identity in sorted(shipped - current):
         errors.append(f"Uncovered shipped {kind}: {identity}")
     for kind, identity in sorted(current - shipped):
@@ -194,6 +212,9 @@ def compare_coverage(expected, pending, production, manifest, native, anchors):
     for row in pending:
         if not row.get("owner") or not row.get("reason"):
             errors.append(f"Pending identity lacks owner or reason: {row['kind']}: {row['id']}")
+    for row in gaps:
+        if not row.get("owner") or not row.get("reason") or row.get("topic") not in canonical:
+            errors.append(f"Help gap lacks owner, reason or an existing topic: {row['kind']}: {row['id']}")
     return errors
 
 
@@ -210,7 +231,7 @@ def run_check(root, require_complete=False):
     errors = browser_route_errors(admitted_browser_views(root), production["browser_screen"],
                                   fixture["pending"])
     errors += compare_coverage(fixture["expected"], fixture["pending"], production,
-                               manifest, native, anchors)
+                               manifest, native, anchors, fixture["gaps"])
     for topic, expected in fixture["instruction_sections"].items():
         # The first heading is the exact article title added by the shared projection.
         if Counter(anchors.get(topic, ())[1:]) != Counter(expected):
@@ -223,11 +244,13 @@ def run_check(root, require_complete=False):
             errors.append(f'Missing or duplicate activity instruction: {topic}')
     for row in fixture["pending"]:
         print(f"PENDING {row['kind']}: {row['id']} ({row['owner']}) {row['reason']}")
-    print(f"Workbench Help checked {len(fixture['expected'])} mappings, "
+    for row in fixture["gaps"]:
+        print(f"GAP {row['kind']}: {row['id']} in {row['topic']} ({row['owner']}) {row['reason']}")
+    print(f"Workbench Help checked {len(fixture['expected'])} mappings, {len(fixture['gaps'])} Help gaps, "
           f"{len(fixture['pending'])} pending, {len(errors)} errors")
     for error in errors:
         print(error, file=sys.stderr)
-    return int(bool(errors or (require_complete and fixture["pending"])))
+    return int(bool(errors or (require_complete and (fixture["pending"] or fixture["gaps"]))))
 
 
 def main():

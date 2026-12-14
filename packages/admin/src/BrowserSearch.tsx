@@ -612,7 +612,7 @@ export function BrowserSearch(props: {
       {state.open.truncated && <p class="muted">Only part of the cited span fits the response budget.</p>}
       <pre>{state.open.text}</pre>
       <div class="row-actions">
-        {state.open.origin && <button type="button" onClick={() => togglePin(citation, state.open!)}>
+        {state.open.origin && <button type="button" data-help-action="pin-to-brief" onClick={() => togglePin(citation, state.open!)}>
           {pinned ? 'Unpin from brief' : 'Pin to brief'}
         </button>}
         <span class="muted">Read from the indexed version.</span>
@@ -713,7 +713,7 @@ export function BrowserSearch(props: {
     ? <>
       {!ordinaryOrder && firstOrder.scores.size > 0 ? ' · Locally scored' : ''}
       {' · '}
-      <button type="button" class="wk-link" aria-pressed={ordinaryOrder} onClick={() => setOrdinaryOrder(!ordinaryOrder)}>
+      <button type="button" class="wk-link" data-help-action="show-order" aria-pressed={ordinaryOrder} onClick={() => setOrdinaryOrder(!ordinaryOrder)}>
         {ordinaryOrder ? 'Show scored order' : 'Show ordinary order'}
       </button>
     </>
@@ -726,7 +726,7 @@ export function BrowserSearch(props: {
       : 'Try fewer words, or change Type to Passages to search by words or meaning.'}</p>
   </div> : null;
 
-  const moreButton = result?.rest === 'more' ? <button type="button" disabled={loadingMore} onClick={() => void loadMore()}>
+  const moreButton = result?.rest === 'more' ? <button type="button" data-help-action="load-more-results" disabled={loadingMore} onClick={() => void loadMore()}>
     {loadingMore ? 'Loading more…' : 'Load more results'}
   </button> : null;
 
