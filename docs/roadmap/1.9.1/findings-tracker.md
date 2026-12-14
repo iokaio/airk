@@ -71,23 +71,23 @@ Remedy: [installer-first-run-fix.md](installer-first-run-fix.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| COP-B01 | blocker | Windows setup ends at "installed" with no first useful action | Open | | |
-| AGY-IN-01 | blocker | None of the three installers gives first-run guidance; Linux line lacks a full stop | Open | | |
-| grok-002 | blocker | Only an "AIRK Admin" Start-menu shortcut; no Workbench, extension or next-step guidance | Open | | |
-| ASTRA-045 | major | Each platform's install handoff differs and none leads to a first index | Open | | |
-| SOL-044 | major | Windows finish logic handles only the recovery label; no first-run launch | Open | | |
-| fable-INS-01 | major | No `[Run]` section; finish text changed only on failure; one shortcut, no Workbench | Open | | |
-| OPUS-046 | major | One "AIRK Admin" shortcut, no finish-page next steps, no launch after install | Open | | |
-| grok-023 | major | Wizard pages reviewed; finish needs next steps; uninstall file-in-use is a known issue | Open | | |
-| AGY-IN-02 | major | "Earlier AIRK installations" page shown on a fresh install | Open | | |
-| AGY-IN-03 | major | `~/.local/bin` link made only if the folder exists, yet PATH advice always names it | Open | | |
-| AGY-IN-04 | major | The new-terminal PATH caveat is only in the README, not on the finish page | Open | | |
-| ASTRA-015 | major | Package READMEs say indexes are removed, then that reinstall keeps them | Open | | |
-| grok-035 | major | Unix installers print no next steps; macOS consent message does not name the settings pane | Open | | |
-| SOL-045 | minor | Unix finish commands vary and give generic `~/.local/bin` advice even when no link was made | Open | | |
-| AGY-IN-05 | minor | Uninstaller hook list is hand-written (its claim that other agents' hooks are left behind is wrong) | Open | `d60b79618` | `agents hooks remove-all` landed; the installers call it in SCR-10 |
-| fable-INS-02 | minor | "AIRK Admin" in the shortcut, a VS Code command, the walkthrough and CLI errors | Open | | |
-| AGY-IN-07 | cosmetic | Mojibake dash on line 1 of both `README.txt.in` templates | Open | | |
+| COP-B01 | blocker | Windows setup ends at "installed" with no first useful action | Open | `1babc4b06` | Landed; installed proof pending |
+| AGY-IN-01 | blocker | None of the three installers gives first-run guidance; Linux line lacks a full stop | Open | `1babc4b06` | Landed; installed proof pending |
+| grok-002 | blocker | Only an "AIRK Admin" Start-menu shortcut; no Workbench, extension or next-step guidance | Open | `1babc4b06` | Landed; installed proof pending |
+| ASTRA-045 | major | Each platform's install handoff differs and none leads to a first index | Open | `1babc4b06` | Landed; installed proof pending |
+| SOL-044 | major | Windows finish logic handles only the recovery label; no first-run launch | Open | `1babc4b06` | Landed; installed proof pending |
+| fable-INS-01 | major | No `[Run]` section; finish text changed only on failure; one shortcut, no Workbench | Open | `1babc4b06` | Landed; installed proof pending |
+| OPUS-046 | major | One "AIRK Admin" shortcut, no finish-page next steps, no launch after install | Open | `1babc4b06` | Landed; installed proof pending |
+| grok-023 | major | Wizard pages reviewed; finish needs next steps; uninstall file-in-use is a known issue | Open | `1babc4b06` | Next steps landed; installed proof pending; file-in-use stays a known issue (decision 128) |
+| AGY-IN-02 | major | "Earlier AIRK installations" page shown on a fresh install | Open | `1babc4b06` | Landed; installed proof pending |
+| AGY-IN-03 | major | `~/.local/bin` link made only if the folder exists, yet PATH advice always names it | Open | `1babc4b06` | Landed; installed proof pending |
+| AGY-IN-04 | major | The new-terminal PATH caveat is only in the README, not on the finish page | Open | `1babc4b06` | Landed; installed proof pending |
+| ASTRA-015 | major | Package READMEs say indexes are removed, then that reinstall keeps them | Open | `1babc4b06` | README sentences corrected; upgrade in place and its text follow in the Linux and macOS upgrade |
+| grok-035 | major | Unix installers print no next steps; macOS consent message does not name the settings pane | Open | `1babc4b06` | Text landed; the macOS settings pane name and consent step need a Mac |
+| SOL-045 | minor | Unix finish commands vary and give generic `~/.local/bin` advice even when no link was made | Open | `1babc4b06` | Landed; installed proof pending |
+| AGY-IN-05 | minor | Uninstaller hook list is hand-written (its claim that other agents' hooks are left behind is wrong) | Open | `d60b79618`, `1babc4b06` | Installer now calls `agents hooks remove-all`; installed proof pending |
+| fable-INS-02 | minor | "AIRK Admin" in the shortcut, a VS Code command, the walkthrough and CLI errors | Open | `1babc4b06` | Shortcut, installers, Help and release text landed; VS Code command and CLI errors stay with their screens |
+| AGY-IN-07 | cosmetic | Mojibake dash on line 1 of both `README.txt.in` templates | Open | `1babc4b06` | Landed; installed proof pending |
 
 ## WP-04 · VS Code entry points
 
@@ -242,7 +242,7 @@ Remedy: [agent-discovery-fix.md](agent-discovery-fix.md).
 | OPUS-039 | minor | Activity recording has its own agent menu; browser omits connect actions without saying why | Open | | |
 | AGY-VS-07 | major | `airk agents connect` and its VS Code wrapper support only three clients | Open | `d60b79618` | The native list says which clients connect; the menu reason remains for SCR-06 |
 | fable-VSX-10 | minor | Connect quick pick is hand-written; success message gives no next step | Open | | |
-| AGY-IN-05 | minor | Uninstaller hard-codes three hook clients (complete today, but a duplicate list) | Open | `d60b79618` | `agents hooks remove-all` landed; the installers call it in SCR-10 |
+| AGY-IN-05 | minor | Uninstaller hard-codes three hook clients (complete today, but a duplicate list) | Open | `d60b79618`, `1babc4b06` | Installer now calls `agents hooks remove-all`; installed proof pending |
 | grok-011 | blocker | Connected MCP agents get `scope_required` until a default scope is saved | Open | | |
 | ASTRA-038 | major | Copilot MCP choice can yield no definitions with no explanation | Open | | |
 | SOL-024 | major | Per-window Copilot opt-in invisible; provider gates silent | Open | | |
