@@ -46,6 +46,7 @@ type Props = {
   publicResult?: unknown;
   fullText?: boolean;
   accessUnavailable?: boolean;
+  readOnlyInBrowser?: boolean;
   refresh(): void;
   save?(change: RecordPolicyChange): void;
   disclose?(enabled: boolean): void;
@@ -71,6 +72,9 @@ export function RecordSettings(props: Props): JSX.Element {
   function close() { setReview(undefined); trigger.current?.focus(); }
 
   return <section aria-label="Record settings">
+    {props.readOnlyInBrowser && <div class="panel">
+      <p>Read-only in the browser. In VS Code, open AIRK Management, then Record settings to change capture, retention or access.</p>
+    </div>}
     {ui.Toolbar({ label: 'Record settings actions', items: [
       <button type="button" class="secondary" disabled={props.pending} onClick={props.refresh}>Check again</button>,
       props.recipes ? <button type="button" class="secondary" onClick={props.recipes}>Saved searches and workflow guides</button> : '',
@@ -92,7 +96,10 @@ export function RecordSettings(props: Props): JSX.Element {
           setReview(undefined);
         }}>{classes.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
       </label>
-      <div class="row">
+      {props.readOnlyInBrowser ? <dl class="summary">
+        {capture && <div><dt>Capture</dt><dd>{captures[capture]}</dd></div>}
+        {retention && <div><dt>Retention</dt><dd>{retentions[retention]}</dd></div>}
+      </dl> : <div class="row">
         {capture && <label class="field">Capture
           <select value={draft.capture ?? capture} disabled={!props.save || props.pending} onChange={event => {
             setDraft(previous => ({ ...previous, capture: allowed(captures, event.currentTarget.value) }));
@@ -105,7 +112,7 @@ export function RecordSettings(props: Props): JSX.Element {
             setReview(undefined);
           }}>{Object.entries(retentions).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
         </label>}
-      </div>
+      </div>}
       {props.save && <button type="button" disabled={!revision || !(nextCapture || nextRetention) || props.pending} onClick={event => {
         trigger.current = event.currentTarget;
         if (revision) setReview({ kind: 'settings', revision });
@@ -315,7 +322,7 @@ export function BrowserRecordSettings(): JSX.Element {
   const reply = state.phase === 'done' ? state.result : undefined;
   const document = reply ? settingsDocumentOf(reply) ?? undefined : undefined;
   const error = reply?.kind === 'failed' ? reply.envelope.error : undefined;
-  return <RecordSettings document={document} pending={state.phase === 'pending'} refresh={refresh}
+  return <RecordSettings document={document} pending={state.phase === 'pending'} refresh={refresh} readOnlyInBrowser
     diagnostic={reply && !document ? { code: error?.code, class: error?.class, retryable: error?.retryable,
       retry_after_ms: error?.retry_after_ms ?? undefined } : undefined}
     publicResult={reply?.kind === 'ok' || reply?.kind === 'failed' ? reply.envelope : undefined} />;
