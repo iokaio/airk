@@ -320,9 +320,12 @@ test('a change AIRK could not confirm can be checked, and leads on once it is co
     await see(shows('Change could not be confirmed'));
     await see(button('Check original request'));
     assert.equal(await browser.evaluate(`Boolean(${button('Cancel')})`), false);
+    // The change may have been made, so it can only be checked.
+    assert.equal(await browser.evaluate(`Boolean(${button('Create project')} && ${named('main .apply button', 'Create project')})`), false);
 
     await click('Check original request');
     await see(shows('AIRK found no receipt that confirms this change.'));
+    await see(button('Cancel'));
     await see(shows('Create Month-end close'));
 
     receipt = { operation_id: review, entity: { kind: 'project', id: payments } };
@@ -331,6 +334,88 @@ test('a change AIRK could not confirm can be checked, and leads on once it is co
     assert.deepEqual(sent('catalog.receipt'), Array(2).fill({ review, method: { catalog_receipt: {} } }));
     assert.equal(sent('catalog.apply').length, 1);
   }, projectsPage));
+
+test('a confirmed change is sent once, while it is slow and after its reply was lost', options, () =>
+  withCatalog(twoProjects, async ({ browser, fixture, state, see, click, press, type }) => {
+    const review = '05'.repeat(16);
+    let lose;
+    const lost = new Promise(resolve => { lose = resolve; });
+    state.respond = async (operation) => {
+      if (operation === 'catalog.preview') return { envelope: { review, result: { status: 'catalog_preview', preview_digest: 'd4'.repeat(32),
+        preview: { before: [], after: [] } } } };
+      if (operation === 'catalog.apply') { await lost; return { status: 409, envelope: { ok: false, operation: undefined, error: {
+        code: 'registry_response_unknown_retry_with_key', class: 'refused', retryable: false,
+        native: { status: 'failure', code: 'registry_response_unknown_retry_with_key' } } } }; }
+      if (operation === 'catalog.receipt') return { envelope: { result: { status: 'catalog_receipt', receipt: null } } };
+      return undefined;
+    };
+    const phrase = `[...document.querySelectorAll('form.confirm input')].find(node => node.checkVisibility())`;
+    await click('Remove Field Notes…');
+    await see(phrase);
+    const project = await browser.evaluate(`document.querySelector('form.confirm code').textContent`);
+    await type(phrase, project);
+    await click('Remove index');
+    await see(shows('Submitting the reviewed change…'));
+    // Typing the name again while the change is under way does not arm the button.
+    await type(phrase, project);
+    assert.equal(await browser.evaluate(`(${button('Remove index')}).disabled`), true);
+    lose();
+    await see(shows('Change could not be confirmed'));
+    await see(`!${phrase} && !${button('Remove index')}`);
+    await click('Check original request');
+    await see(shows('AIRK found no receipt that confirms this change.'));
+    // Nothing was recorded, so the change can be given up and reviewed again.
+    await click('Cancel');
+    await see(`!${shows('Change could not be confirmed')}`);
+    assert.equal(fixture.requests.filter(call => call.operation === 'catalog.apply').length, 1);
+  }, projectsPage));
+
+test('a folder that may have been added keeps its original request when the page is left', options, () =>
+  withCatalog(noFolders, async ({ browser, fixture, state, see, press, click, fill }) => {
+    const review = '06'.repeat(16);
+    let receipt = null;
+    state.respond = (operation, body) => {
+      if (operation === 'catalog.index_setup_draft') {
+        const { selection } = body.catalog_index_setup_draft;
+        return { envelope: { review, result: { status: 'catalog_index_setup_draft', draft: { schema: 1, storage_action: 'create_missing_leaf',
+          review_digest: 'b3'.repeat(32), request: { caller: '42'.repeat(16), key: { namespace, epoch: 1, nonce: review }, expected_catalog_revision: 12,
+            name: selection.name, setup_watch: selection.setup_watch,
+            registration: { root: source, data_root: selection.data_root, collection: selection.collection, binding: 'c7'.repeat(32) },
+            sources: [{ canonical_path: source, aliases: [], owner: true }] } } } } };
+      }
+      if (operation === 'catalog.index_setup_apply') return { status: 409, envelope: { ok: false, operation: undefined, error: {
+        code: 'registry_response_unknown_retry_with_key', class: 'refused', retryable: false,
+        native: { status: 'failure', code: 'registry_response_unknown_retry_with_key' } } } };
+      if (operation === 'catalog.index_setup_receipt') return { envelope: { result: { status: 'catalog_index_setup_receipt', receipt } } };
+      return undefined;
+    };
+    const unknown = `${shows('Change could not be confirmed')} && ${button('Check original request')}`;
+    await click('Add a folder');
+    await fill('Folder to index', source);
+    await click('Review setup');
+    await click('Add folder');
+    await see(unknown);
+    await click('Back to Indexes and sources');
+    await see(shows('Add your first folder'));
+    // The list, and another page, can be read before the request is checked.
+    await press(menu('Projects'));
+    await see(shows('No projects yet'));
+    await press(menu('Indexes and sources'));
+    await click('Add a folder');
+    await see(unknown);
+    assert.equal(await browser.evaluate(`Boolean(${button('Review setup')} || ${button('Add folder')} || ${button('Change the setup')})`), false);
+    receipt = { schema: 1, operation_id: review, stage: 'prepared' };
+    await click('Check original request');
+    await see(shows('AIRK prepared setup for Field Notes. The folder is not in the list yet.'));
+    assert.equal(await browser.evaluate(`Boolean(${button('Change the setup')})`), false);
+    receipt = null;
+    await click('Check original request');
+    await see(shows('AIRK found no record that Field Notes was added.'));
+    await click('Change the setup');
+    await see(button('Review setup'));
+    assert.equal(await browser.evaluate(`[...document.querySelectorAll('label.field')].find(node => node.checkVisibility() && node.textContent.trim() === 'Folder to index').querySelector('input').value`), source);
+    assert.equal(fixture.requests.filter(call => call.operation === 'catalog.index_setup_apply').length, 1);
+  }));
 
 test('Sign out ends the browser session', options, () =>
   withCatalog(twoProjects, async ({ see, press }) => {

@@ -10,7 +10,7 @@ import { body, isCatalogId, OPS } from './operations';
 import { browse, FolderPicker, joinPath, readableFolderPath } from './folderPicker';
 import { dataLocationOf, dataRootChoice, dataRootShown } from './dataRootDefault';
 import { Field, Outcome, Panel, useCall, type CallState } from './render';
-import { Rec, rec, str, arr, describe, okResult, reviewIn, text, unknownIn, historicalReply, collectionFrom, folderName, parseAdditional, aliasFor, ReviewHint, ReceiptHint } from './catalogChange';
+import { Rec, rec, str, arr, describe, okResult, reviewIn, text, unknownIn, noRecord, historicalReply, collectionFrom, folderName, parseAdditional, aliasFor, ReviewHint, ReceiptHint } from './catalogChange';
 import { useIndexStatuses, useKeptPages } from './catalogList';
 import { indexActivity } from './indexStatus';
 import { IndexingLine } from './indexPage';
@@ -96,6 +96,8 @@ type Ways = {
 
 function ApplySetup(props: Ways & {
   token: string; draft: Rec; onReviewAgain(): void;
+  /** Leave a request that was refused, so that the form is open the next time. */
+  onLeave(): void;
   /** Return to the filled form, with the folder picker open when the folder was the problem. */
   onEdit(choose: boolean): void;
 }): JSX.Element {
@@ -122,7 +124,7 @@ function ApplySetup(props: Ways & {
   const pendingStage = (stage: unknown) => stage === 'reserved' ? `AIRK reserved a place for ${name}. Setup has not finished.`
     : stage === 'prepared' ? `AIRK prepared setup for ${name}. The folder is not in the list yet.`
     : `AIRK found no record that ${name} was added.`;
-  const back = { label: 'Back to Indexes and sources', run: props.onBack };
+  const back = { label: 'Back to Indexes and sources', run: uncertain ? props.onBack : props.onLeave };
   return <>
     {!sent && <Panel title={`Review ${name}`}>
       <ReviewSummary request={request} />
@@ -154,6 +156,9 @@ function ApplySetup(props: Ways & {
       success: value => ({ title: 'Original request for ' + name, status: pendingStage(rec(rec(value)?.receipt)?.stage) }),
     }} />
     <ReceiptHint state={receipt} />
+    {uncertain && noRecord(receipt) && <div class="actions">
+      <button type="button" class="secondary" onClick={() => props.onEdit(false)}>Change the setup</button>
+    </div>}
   </>;
 }
 
@@ -201,6 +206,7 @@ export function SetupIndex(props: Ways & {
   const extraValid = extra.every((entry) => entry !== null);
   const collectionValid = /^[A-Za-z0-9._-]{1,128}$/.test(collection) && collection !== '.' && collection !== '..';
   const [lookupError, setLookupError] = useState<string | null>(null);
+  const [looking, setLooking] = useState(false);
   // The installation's data location, from the native starting list. A
   // failed or early lookup (before the session is ready) is retried when the
   // catalog loads, from Try again, and by Review itself.
@@ -238,12 +244,14 @@ export function SetupIndex(props: Ways & {
     collectionValid &&
     extraValid;
   const review = async (): Promise<void> => {
-    if (!ready || props.revision === null) return;
+    if (!ready || props.revision === null || looking) return;
     setCancelled(false);
     let root = 'root' in choice ? choice.root : null;
     if (root === null) {
       // The default was not known yet: look the data location up now.
+      setLooking(true);
       const base = await lookupDataBase();
+      setLooking(false);
       if (base === null) return;
       root = joinPath(base, collection);
     }
@@ -308,7 +316,7 @@ export function SetupIndex(props: Ways & {
           <button type="button" class="link" onClick={() => void lookupDataBase()}>Try again</button></p>}
         {need && <p class="need">{need}</p>}
         <div class="actions">
-          <button ref={reviewControl} type="submit" disabled={!ready || draft.phase === 'pending'}>Review setup</button>
+          <button ref={reviewControl} type="submit" disabled={!ready || looking || draft.phase === 'pending'}>Review setup</button>
           <button type="button" class="secondary" onClick={props.onBack}>Cancel</button>
         </div>
       </form>
@@ -345,6 +353,6 @@ export function SetupIndex(props: Ways & {
     {reviewing && <ApplySetup key={token} token={token} draft={draftValue} onReviewAgain={review}
       onEdit={choose => { setCancelled(true); if (choose) setPicking('primary'); }}
       workbench={props.workbench} readIndexStatus={props.readIndexStatus} onAdded={props.onAdded} onOpenIndex={props.onOpenIndex}
-      onBack={() => { setCancelled(true); props.onBack(); }} />}
+      onBack={props.onBack} onLeave={() => { setCancelled(true); props.onBack(); }} />}
   </>;
 }

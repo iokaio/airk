@@ -158,6 +158,13 @@ test('a refused status follows the change that is waiting or being applied, and 
   assert.deepEqual(state('scoped_read_unavailable', jobs(true)), other);
   assert.deepEqual(state('scoped_read_unavailable', jobs(false, 'verify', 'pending')), other);
   assert.deepEqual(state('scoped_read_unavailable'), other);
+  // A refusal with another cause is never explained by a job that happens to wait or run.
+  for (const code of ['admin_session_invalid', 'admin_operation_unknown', 'service_draining', 'admin_native_busy', 'memory_budget']) {
+    for (const progress of [jobs(true, 'configure', 'pending'), jobs(false, 'index', 'running')]) {
+      assert.deepEqual(state(code, progress), state(code), code);
+      assert.equal(state(code, progress)[0], 'unavailable', code);
+    }
+  }
 });
 
 test('an index without a publication is indexing while its first jobs wait or run', () => {

@@ -846,7 +846,7 @@ export function IndexDetail(props: {
   const activity = entry?.phase === 'done' ? indexActivity(entry.result, entry.progress) : null;
   useEffect(() => {
     if (entry?.phase !== 'done') return;
-    const now = entry.result.kind !== 'ok' || status?.readiness === 'indexing';
+    const now = entry.result.kind !== 'ok' || status?.readiness === 'indexing' || activity?.work != null;
     if (changing.current && !now) setFinished(value => value + 1);
     changing.current = now;
   }, [entry]);

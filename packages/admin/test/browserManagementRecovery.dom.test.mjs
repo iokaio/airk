@@ -8,6 +8,7 @@ import { mkdtemp, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { download } from './catalogExports.mjs';
+import { person } from './person.mjs';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
@@ -252,7 +253,7 @@ test('browser Admin Agents shows every installed CLI in native roster order', ed
     const directory = await mkdtemp(join(tmpdir(), 'airk-agent-inventory-export-'));
     try {
       await browser.call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
-      const downloaded = await download(browser, button('Download JSON'), 'airk-installed-agents.json', directory);
+      const downloaded = await download(person(browser).press, button('Download JSON'), 'airk-installed-agents.json', directory);
       const projections = [
         await browser.evaluate('(' + details + ').querySelector("pre").textContent'),
         await browser.evaluate('window.copiedAgentReport'),

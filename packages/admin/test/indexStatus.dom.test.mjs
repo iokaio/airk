@@ -379,10 +379,10 @@ test('a source folder change shows as indexing, and its folder as included once 
       case 'catalog.page': { const { kind } = input.catalog_page.request;
         return { page: { namespace, revision: 7, continuation: null, items: kind === 'indexes' ? [rows[0]] : kind === 'sources' ? [source('1a', true), source('2b', false)] : [] } }; }
       case 'catalog.detail': return { detail: { namespace, revision: 7, item: rows[0] } };
-      case 'indexes.status': return step === 'done' ? tool(observed)
+      case 'indexes.status': return step === 'done' ? tool(observed) : step === 'failed before' ? tool({ ...observed, freshness: { state: 'failed' } })
         : { refusal: { status: 409, error: { code: 'scoped_read_unavailable', class: 'refused', retryable: false } } };
       case 'indexes.progress': return { status: 'progress', project, project_paused: step === 'paused', queued_jobs: [], observation: null,
-        pending_job: step === 'done' ? null : jobOf('index', 'pending') };
+        pending_job: step === 'done' ? null : jobOf('index', step === 'failed before' ? 'running' : 'pending') };
       default: return {};
     }
   };
@@ -396,6 +396,9 @@ test('a source folder change shows as indexing, and its folder as included once 
     step = 'applying';
     await clickButton(browser, 'Refresh');
     await until(browser, `(${shown(READY)})?.readiness === 'Indexing'`, 'the change being applied');
+    // A job can also run on an index whose last update failed. Its end is followed too.
+    step = 'failed before';
+    await until(browser, `(${shown(READY)})?.readiness === 'Needs attention'`, 'the failed update');
     step = 'done';
     await until(browser, `(${shown(READY)})?.readiness === 'Ready' && ${folders} === 'Included,Included'`, 'the folders once the change is applied');
   });

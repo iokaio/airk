@@ -31,6 +31,9 @@ export const reviewIn = (state: CallState): string | null => (state.phase === 'd
 export const unknownIn = (state: CallState): boolean => state.phase === 'done' && isUnconfirmedChange(state.result);
 const failedCode = (state: CallState): string | null =>
   state.phase === 'done' && state.result.kind === 'failed' ? state.result.envelope.error.code : null;
+/** A finished check that found no trace of the original request. */
+export const noRecord = (receipt: CallState): boolean => failedCode(receipt) === 'admin_review_unknown'
+  || okResult(receipt) !== null && rec(okResult(receipt)?.receipt) === null && rec(okResult(receipt)?.fence)?.state !== 'pending';
 export const text = (value: unknown): string => typeof value === 'string' && value.trim() ? value : 'Name unavailable';
 
 export function historicalReply(state: CallState) {
@@ -441,15 +444,18 @@ function ApplyCatalog(props: {
     if (unknownIn(apply) && rec(saved?.receipt) && rec(saved?.fence)?.state !== 'pending') props.onApplied?.(saved!);
   };
   const applied = apply.phase === 'done' && apply.result.kind === 'ok';
-  // A sent change keeps its result in view, so there is nothing left to cancel.
-  const cancel = apply.phase === 'idle' || apply.phase === 'done' && !applied && !unknownIn(apply) ? props.onCancel : undefined;
+  // A change that was made, or may have been, is never sent again. Its original request is checked instead.
+  const sent = applied || unknownIn(apply);
+  // A sent change keeps its result in view, so there is nothing to cancel until AIRK finds no record of it.
+  const cancel = apply.phase === 'pending' || sent && !(unknownIn(apply) && noRecord(receipt)) ? undefined : props.onCancel;
   const previous = props.resolvedSource !== undefined && props.resolvedSource === rec(okResult(apply)?.receipt)?.operation_id;
   if (previous) return <>{ui.TechnicalDetails({ filename: 'airk-source-request-history.json',
     description: 'Earlier source change responses.', value: { apply: historicalReply(apply), receipt: historicalReply(receipt) } })}</>;
   return (
     <div class="apply">
-      {props.confirm !== null ? (
-        <Confirm phrase={props.confirm} action={props.label} danger={props.danger ?? true} onConfirm={() => void go()} onCancel={cancel} />
+      {sent ? null : props.confirm !== null ? (
+        <Confirm phrase={props.confirm} action={props.label} danger={props.danger ?? true} disabled={apply.phase === 'pending'}
+          onConfirm={() => void go()} onCancel={cancel} />
       ) : (
         <div class="actions">
           <button type="button" disabled={apply.phase === 'pending'} onClick={() => void go()}>
@@ -465,7 +471,7 @@ function ApplyCatalog(props: {
         success: result => catalogChangeResult(result, review, false),
       }} />
       <ReviewHint state={apply} confirm={props.confirm} onReviewAgain={props.onReviewAgain} />
-      {applied || unknownIn(apply) ? (
+      {sent ? (
         <div class="row">
           <button
             type="button"
@@ -474,6 +480,7 @@ function ApplyCatalog(props: {
           >
             Check original request
           </button>
+          {cancel && <button type="button" class="secondary" onClick={cancel}>Cancel</button>}
         </div>
       ) : null}
       <Outcome state={receipt} receiptOnly description={{

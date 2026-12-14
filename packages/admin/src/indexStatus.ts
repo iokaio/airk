@@ -110,13 +110,13 @@ function jobsOf(payload: Rec): { job: Rec | null; waiting: boolean; last: Rec | 
   return { job, waiting: job !== null && job.state !== 'running', last };
 }
 
-/**
- * The service refuses to read an index while a change to its folders waits or
- * is applied. Its jobs then say what is happening; any other refusal stands.
- */
+/** What the service answers when it cannot read an index while a change to its folders waits or is applied. */
+const CHANGE_REFUSALS: ReadonlySet<string> = new Set(['scoped_read_unavailable', 'index_read_unavailable', 'catalog_clock_pending']);
+
+/** The jobs of the index explain such a refusal. Any other refusal, such as an ended session, stands as it is. */
 function refusedStatus(reply: CallResult, progress: CallResult | undefined): IndexStatusView {
   const refused = refusalReason(reply);
-  if (reply.kind !== 'failed' || refused.reindexRequired) return refused;
+  if (reply.kind !== 'failed' || refused.reindexRequired || !CHANGE_REFUSALS.has(reply.envelope.error.code)) return refused;
   const body = withWork({}, progress);
   const { job, waiting } = jobsOf(body);
   const changing = job !== null && !READ_ONLY_JOBS.has(job.kind);
