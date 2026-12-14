@@ -1186,14 +1186,14 @@ window.adminReply = function(message) {
   await click('Prepare plan');
   await contains('The verification plan is available');
   await click('View planned checks');
-  await contains('1 check shown.');
-  const checks = 'document.querySelector(\'table[aria-label="Verification plan checks"] tbody\')';
+  await contains('Showing the last planned checks AIRK read.');
+  const checks = 'document.querySelector(\'table[aria-label="Last planned checks read"] tbody\')';
   await see(checks + '?.rows.length === 1');
   assert.deepEqual(await browser.evaluate('[...(' + checks + ').rows[0].cells].map(cell => cell.textContent)'),
     ['Coastal Atlas', 'Inspection queued', 'Not proposed yet', 'Not reported', 'Not recorded']);
   await capture('editor-service-verification-checks');
   await click('Load more');
-  await contains('2 checks shown.');
+  await see(checks + '?.rows.length === 2');
   assert.deepEqual(await browser.evaluate('[...(' + checks + ').rows].map(row => [...row.cells].map(cell => cell.textContent))'), [
     ['Coastal Atlas', 'Inspection queued', 'Not proposed yet', 'Not reported', 'Not recorded'],
     ['Unavailable index (refresh)', 'Completed', 'Verify index', 'Read-only check', 'Succeeded'],
