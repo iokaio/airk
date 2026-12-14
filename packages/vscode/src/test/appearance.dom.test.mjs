@@ -253,6 +253,11 @@ test('Focused index keeps navigation while checking and shows live vector progre
     await user.see('document.querySelector("#navigation button[aria-label=\'Back to Workbench\']")?.checkVisibility()');
     assert.equal(await browser.evaluate(hasResume), false);
 
+    await show(false, [status, progress({ ...working, pending_job: {
+        kind: 'vectors', state: 'running', id: 'fixture-pending-vector-job',
+    }, observation: null })]);
+    await seeText('Building vectors · started not yet reported · last activity not yet reported');
+    assert.equal(await browser.evaluate(hasResume), false);
     await show(false, [status, progress(working)]);
     await seeText('Building vectors · started ');
     await seeText(' · last activity ');

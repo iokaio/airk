@@ -416,8 +416,10 @@ function FocusedIndex({ state, send }: { state: SharedState; send(message: Focus
   const progress = rec(progressObservation?.progress);
   const jobObservation = rec(progressObservation?.job);
   const canResume = focusedIndexIsPaused(state.observations);
-  const vectorBuild = !job && progressRead?.ok === true
-    && jobObservation?.kind === 'vectors' && jobObservation.state === 'running';
+  const observedVectorBuild = jobObservation?.kind === 'vectors' && jobObservation.state === 'running';
+  const pendingJob = rec(progressResult?.pending_job);
+  const pendingVectorBuild = pendingJob?.kind === 'vectors' && pendingJob.state === 'running';
+  const vectorBuild = !job && progressRead?.ok === true && (observedVectorBuild || pendingVectorBuild);
   const time = (elapsed: unknown) => {
     const observed = progressObservation?.observed_unix_ms;
     const value = typeof observed === 'number' && typeof elapsed === 'number' && elapsed >= 0 && observed >= elapsed
@@ -426,7 +428,7 @@ function FocusedIndex({ state, send }: { state: SharedState; send(message: Focus
   };
   const vectorCounts = rec(progressResult?.vector_counts);
   const done = vectorCounts?.vector_completed_files, total = vectorCounts?.vector_selected_files;
-  const hasVectorCounts = typeof done === 'number' && typeof total === 'number'
+  const hasVectorCounts = observedVectorBuild && typeof done === 'number' && typeof total === 'number'
     && Number.isSafeInteger(done) && Number.isSafeInteger(total)
     && done >= 0 && total > 0 && done <= total;
   const count = job && observation?.ok && Array.isArray(value?.result?.page?.records) ? value.result.page.records.length : undefined;
@@ -457,7 +459,8 @@ function FocusedIndex({ state, send }: { state: SharedState; send(message: Focus
       {status.files === null ? '' : ' · ' + status.files.toLocaleString() + ' indexed files'}</p>}
     {status?.reason && <p role="alert">{status.reason}</p>}
     {vectorBuild && <p role="status">{hasVectorCounts ? 'Vectors: ' + done + ' of ' + total + ' files'
-      : 'Building vectors · started ' + time(progress?.elapsed_ms) + ' · last activity ' + time(progress?.last_advance_age_ms)}</p>}
+      : 'Building vectors · started ' + time(observedVectorBuild ? progress?.elapsed_ms : undefined)
+        + ' · last activity ' + time(observedVectorBuild ? progress?.last_advance_age_ms : undefined)}</p>}
     {count !== undefined && <p role="status">{count} recent log entries for this folder.</p>}
     {job && observation?.ok === false && <p role="alert">AIRK could not read folder logs. Check again or return to Workbench.</p>}
     {progressRead?.ok === false && !change && !status?.reason
