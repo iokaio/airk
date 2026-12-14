@@ -96,10 +96,7 @@ export function RecordSettings(props: Props): JSX.Element {
           setReview(undefined);
         }}>{classes.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
       </label>
-      {props.readOnlyInBrowser ? <dl class="summary">
-        {capture && <div><dt>Capture</dt><dd>{captures[capture]}</dd></div>}
-        {retention && <div><dt>Retention</dt><dd>{retentions[retention]}</dd></div>}
-      </dl> : <div class="row">
+      <div class="row">
         {capture && <label class="field">Capture
           <select value={draft.capture ?? capture} disabled={!props.save || props.pending} onChange={event => {
             setDraft(previous => ({ ...previous, capture: allowed(captures, event.currentTarget.value) }));
@@ -112,7 +109,7 @@ export function RecordSettings(props: Props): JSX.Element {
             setReview(undefined);
           }}>{Object.entries(retentions).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
         </label>}
-      </div>}
+      </div>
       {props.save && <button type="button" disabled={!revision || !(nextCapture || nextRetention) || props.pending} onClick={event => {
         trigger.current = event.currentTarget;
         if (revision) setReview({ kind: 'settings', revision });

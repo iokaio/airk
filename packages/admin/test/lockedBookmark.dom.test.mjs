@@ -68,4 +68,3 @@ test('the native bookmark switches appearance and reports both copy outcomes', {
     } finally { await closeFixtureServer(server); }
   }
 });
-
