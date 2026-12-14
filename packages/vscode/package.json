@@ -30,7 +30,7 @@
     "model context protocol",
     "claude code",
     "codex",
-    "gemini cli",
+    "google antigravity",
     "copilot",
     "grok",
     "antigravity",
@@ -135,54 +135,66 @@
       {
         "id": "airk.gettingStarted",
         "title": "Get Started with AIRK",
-        "description": "Install AIRK Service, create an index in AIRK Admin and search it from VS Code or your coding agent.",
+        "description": "Set up AIRK Service, add a folder in AIRK Management and search it from VS Code.",
         "steps": [
           {
             "id": "airk.installServiceStep",
-            "title": "Install AIRK Service",
-            "description": "This extension needs the separately installed AIRK Service; installing the extension never installs it.\n[Check AIRK Service setup](command:airk.checkAgain) to see installation or recovery options.",
+            "title": "Install and start AIRK Service",
+            "description": "AIRK Service keeps the indexes on this computer. [Install AIRK Service](command:airk.downloadService) if it is missing, or [Start AIRK Service](command:airk.serviceStart) if it is stopped.",
             "media": {
               "image": "images/index-to-context.png",
               "altText": "AIRK Service indexes saved files on this computer."
             },
             "completionEvents": [
-              "onCommand:airk.checkAgain"
+              "onContext:airk.serviceState == ready"
+            ]
+          },
+          {
+            "id": "airk.trustWorkspaceStep",
+            "title": "Trust this workspace",
+            "description": "Trust the workspace and allow AIRK to run on this computer. [Manage Workspace Trust](command:airk.manageWorkspaceTrust) or [Enable Native Execution](command:airk.enableNativeExecution) in your user settings.",
+            "media": {
+              "image": "images/index-to-context.png",
+              "altText": "AIRK works with saved files in a trusted workspace."
+            },
+            "completionEvents": [
+              "onContext:isWorkspaceTrusted && config.airk.runtime.nativeExecution"
             ]
           },
           {
             "id": "airk.indexStep",
-            "title": "Create an index",
-            "description": "Open Indexes in the Workbench to manage sources and watching.\n[Open Workbench](command:airk.workbench2.open)",
+            "title": "Add a folder",
+            "description": "[Open Indexes and Sources](command:airk.management2.indexes) and add the folder. Wait until text search is ready.",
             "media": {
               "image": "images/index-to-context.png",
-              "altText": "Saved files become a published index before an agent retrieves evidence."
+              "altText": "AIRK makes saved files searchable in a local index."
             },
             "completionEvents": [
-              "onCommand:airk.workbench2.open"
+              "onContext:airk.setup.indexed"
             ]
           },
           {
             "id": "airk.searchStep",
-            "title": "Search from VS Code",
-            "description": "[Open Workbench](command:airk.workbench2.open) to search and inspect cited evidence.",
+            "title": "Search it",
+            "description": "[Open Workbench](command:airk.workbench2.open) and search the folder. Each result points back to its source.",
             "media": {
               "image": "images/local-evidence.png",
-              "altText": "An agent retrieves bounded evidence from a published local collection."
+              "altText": "Search uses local files and points back to the source."
             },
             "completionEvents": [
-              "onCommand:airk.workbench2.open"
+              "onContext:airk.setup.searched"
             ]
           },
           {
             "id": "airk.setupAgentStep",
-            "title": "Connect a coding agent",
-            "description": "Write an AIRK entry (the endpoint URL only; no token) for Claude Code, Codex or VS Code in this folder.\n[Connect Coding Agent](command:airk.setupAgent)",
+            "title": "Connect an agent (optional)",
+            "description": "[Connect Coding Agent](command:airk.setupAgent) to use AIRK with Claude Code, Codex or Copilot Chat. [Open Agents](command:airk.management2.agents) for Google Antigravity and other agents or to check a connection.",
             "media": {
               "image": "images/local-evidence.png",
-              "altText": "Several coding agents connect to the same AIRK Service."
+              "altText": "Coding agents can use the same local AIRK Service."
             },
             "completionEvents": [
-              "onCommand:airk.setupAgent"
+              "onContext:airk.setup.agentConnected"
             ]
           }
         ]
@@ -191,81 +203,29 @@
     "menus": {
       "commandPalette": [
         {
-          "command": "airk.downloadService",
-          "when": "airk.freshSetupAvailable"
-        },
-        {
-          "command": "airk.setupAgent",
-          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
-        },
-        {
-          "command": "airk.reconnectAgents",
-          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
-        },
-        {
-          "command": "airk.serviceConnect",
-          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution"
-        },
-        {
-          "command": "airk.serviceStart",
-          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution"
-        },
-        {
-          "command": "airk.workbench2.open"
-        },
-        {
           "command": "airk.workbench2.runRecordRequest",
           "when": "false"
-        },
-        {
-          "command": "airk.management2.open"
-        },
-        {
-          "command": "airk.management2.indexes"
-        },
-        {
-          "command": "airk.management2.jobs"
-        },
-        {
-          "command": "airk.management2.service"
-        },
-        {
-          "command": "airk.management2.workspace"
-        },
-        {
-          "command": "airk.management2.agents"
-        },
-        {
-          "command": "airk.management2.records"
-        },
-        {
-          "command": "airk.management2.scoring"
-        },
-        {
-          "command": "airk.management2.help"
-        },
+        }
+      ],
+      "editor/context": [
         {
           "command": "airk.workbench2.searchSelection",
-          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
-        },
-        {
-          "command": "airk.manageVscodeMcp",
-          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+          "when": "editorHasSelection",
+          "group": "navigation"
         }
       ]
     },
     "commands": [
       {
         "command": "airk.openAdmin",
-        "title": "Open AIRK Admin",
+        "title": "Open Management in Browser",
         "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution",
         "category": "AIRK"
       },
       {
         "command": "airk.serviceStart",
         "category": "AIRK",
-        "title": "Start AIRK Service",
-        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution"
+        "title": "Start AIRK Service"
       },
       {
         "command": "airk.downloadService",
@@ -275,6 +235,16 @@
       {
         "command": "airk.installationInstructions",
         "title": "AIRK Service Installation Instructions",
+        "category": "AIRK"
+      },
+      {
+        "command": "airk.reviewSetupAttempt",
+        "title": "Review Setup Attempt",
+        "category": "AIRK"
+      },
+      {
+        "command": "airk.showSetup",
+        "title": "Show Setup",
         "category": "AIRK"
       },
       {
@@ -311,8 +281,7 @@
       {
         "command": "airk.reconnectAgents",
         "category": "AIRK",
-        "title": "Reconnect Coding Agents…",
-        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+        "title": "Repair Agent Connections…"
       },
       {
         "command": "airk.manageVscodeMcp",
@@ -321,87 +290,88 @@
         "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
       },
       {
+        "category": "AIRK",
         "command": "airk.workbench2.runRecordRequest",
-        "title": "AIRK: Run Workbench Record Request",
+        "title": "Run Workbench Record Request",
         "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
       },
       {
         "command": "airk.workbench2.exportRecords",
-        "title": "AIRK: Read and Export Workbench Records",
+        "title": "Read and Export Workbench Records",
         "category": "AIRK"
       },
       {
+        "category": "AIRK",
         "command": "airk.workbench2.open",
-        "title": "AIRK: Open Workbench"
+        "title": "Open Workbench"
       },
       {
+        "category": "AIRK",
         "command": "airk.feedback",
-        "title": "AIRK: Feedback and Issue Reporting"
+        "title": "Feedback and Issue Reporting"
       },
       {
+        "category": "AIRK",
         "command": "airk.management2.open",
-        "title": "AIRK: Open Management"
+        "title": "Open Management"
       },
       {
+        "category": "AIRK",
         "command": "airk.management2.impact",
-        "title": "AIRK: Review Changes and Agent Facts"
+        "title": "Review Changes and Agent Facts"
       },
       {
+        "category": "AIRK",
         "command": "airk.management2.indexes",
-        "title": "AIRK: Manage Indexes and Sources"
+        "title": "Manage Indexes and Sources"
       },
       {
+        "category": "AIRK",
         "command": "airk.management2.jobs",
-        "title": "AIRK: Manage Jobs and Logs"
+        "title": "Manage Jobs and Logs"
       },
       {
+        "category": "AIRK",
         "command": "airk.management2.service",
-        "title": "AIRK: Manage Service and Recovery"
+        "title": "Manage Service and Recovery"
       },
       {
+        "category": "AIRK",
         "command": "airk.management2.workspace",
-        "title": "AIRK: Switch Workspace Scope"
+        "title": "Choose Folders for This Window"
       },
       {
+        "category": "AIRK",
         "command": "airk.management2.agents",
-        "title": "AIRK: Connect and Repair Agents"
+        "title": "Open Agents"
       },
       {
+        "category": "AIRK",
         "command": "airk.management2.records",
-        "title": "AIRK: Manage Record Settings"
+        "title": "Manage Record Settings"
       },
       {
+        "category": "AIRK",
         "command": "airk.management2.scoring",
-        "title": "AIRK: Local Scoring Status"
+        "title": "Local Scoring Status"
       },
       {
+        "category": "AIRK",
         "command": "airk.management2.help",
-        "title": "AIRK: Open Help"
+        "title": "Open Help"
       },
       {
+        "category": "AIRK",
         "command": "airk.workbench2.searchSelection",
-        "title": "AIRK: Search selection in Workbench",
+        "title": "Search Selection in Workbench",
+        "shortTitle": "Search Selection in AIRK Workbench",
         "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
       }
     ],
     "configuration": [
       {
-        "title": "AIRK: Command Line",
+        "title": "AIRK",
         "properties": {
-          "airk.mcp.responseMode": {
-            "type": "string",
-            "enum": [
-              "terse",
-              "full"
-            ],
-            "enumDescriptions": [
-              "Compact evidence for routine discovery and navigation.",
-              "Detailed provenance, coverage limitations and readiness for investigation."
-            ],
-            "default": "terse",
-            "scope": "machine",
-            "markdownDescription": "MCP response detail. Terse is the default. Choose Full for provenance audits, parser/coverage limitations or missing/surprising results. Reload the MCP connection after changing this setting. Agents can override a single call with `response_mode`."
-          },
           "airk.runtime.nativeExecution": {
             "type": "boolean",
             "default": true,
@@ -424,6 +394,20 @@
         "title": "AIRK: Agent connections",
         "order": 1,
         "properties": {
+          "airk.mcp.responseMode": {
+            "type": "string",
+            "enum": [
+              "terse",
+              "full"
+            ],
+            "enumDescriptions": [
+              "Compact evidence for routine discovery and navigation.",
+              "Detailed provenance, coverage limitations and readiness for investigation."
+            ],
+            "default": "terse",
+            "scope": "machine",
+            "markdownDescription": "MCP response detail. Terse is the default. Choose Full for provenance audits, parser/coverage limitations or missing/surprising results. Reload the MCP connection after changing this setting. Agents can override a single call with `response_mode`."
+          },
           "airk.mcp.registrationEnabled": {
             "type": "boolean",
             "default": true,

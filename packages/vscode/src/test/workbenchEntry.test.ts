@@ -5,6 +5,23 @@ import path from 'node:path';
 import Module from 'node:module';
 import test from 'node:test';
 
+test('the walkthrough completes on setup facts and Search Selection is editor-context only', () => {
+    const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
+    const steps = manifest.contributes.walkthroughs[0].steps as { completionEvents: string[]; description: string }[];
+    assert.deepEqual(steps.map(step => step.completionEvents[0]), [
+        'onContext:airk.serviceState == ready',
+        'onContext:isWorkspaceTrusted && config.airk.runtime.nativeExecution',
+        'onContext:airk.setup.indexed',
+        'onContext:airk.setup.searched',
+        'onContext:airk.setup.agentConnected',
+    ]);
+    assert.ok(steps.every(step => step.completionEvents.every(event => !event.startsWith('onCommand:'))));
+    assert.ok((manifest.contributes.menus['editor/context'] as { command: string; when?: string }[])
+        .some(item => item.command === 'airk.workbench2.searchSelection' && item.when === 'editorHasSelection'));
+    assert.ok(!(manifest.contributes.keybindings ?? []).some(
+        (item: { command: string }) => item.command === 'airk.workbench2.searchSelection'));
+});
+
 test('the AIRK entry opens the editor and reports a corrective action for the launcher failure', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
     const { viewsContainers, views, walkthroughs, viewsWelcome } = manifest.contributes;

@@ -84,7 +84,7 @@ The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `
 
 ## Manage AIRK from VS Code
 
-The **AIRK Management** editor panel brings together indexes and sources, jobs and logs, service status, agent connections, Records and local scoring. **Open AIRK Admin** opens browser management.
+The **AIRK Management** editor panel brings together indexes and sources, jobs and logs, service status, agent connections, Records and local scoring. **Open Management in Browser** opens AIRK Management in your browser.
 
 Use **Records** to find saved evidence, recommendations, holds and accepted wording. Read across the indexes in a selected index set, or narrow the read to specific member indexes. Reopen a record to see its saved evidence and citations.
 

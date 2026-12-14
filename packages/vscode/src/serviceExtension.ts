@@ -742,6 +742,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         downloadService: () => extension.installService(),
         installationInstructions: () => vscode.env.openExternal(vscode.Uri.parse(DOWNLOAD_URL)),
         reviewSetupAttempt: () => extension.reviewSetupAttempt(),
+        showSetup: () => vscode.commands.executeCommand('airk.workbenchLauncher.focus'),
         checkAgain: () => extension.start(),
         serviceConnect: () => extension.start(),
         enableNativeExecution: async () => { await vscode.workspace.getConfiguration('airk').update('runtime.nativeExecution', true, vscode.ConfigurationTarget.Global); await extension.start(); },
