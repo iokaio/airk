@@ -32,10 +32,14 @@ ${MANAGEMENT_PAGE_STYLE}
   align-items: baseline; gap: var(--airk-gap, 6px); border-block-start: 1px solid var(--wk-edge); padding-block: var(--airk-gap, 6px);
 }
 .airk-management .agent-line > :is(p, .agent-feedback, .agent-connection-result) { grid-column: 1 / -1; }
-.airk-management .agent-line > .actions { justify-content: end; }
+.airk-management .agent-state p { margin: 0; }
+.airk-management .agent-connected { color: var(--wk-green); }
+.airk-management .agent-actions { justify-content: end; }
+.airk-management .agent-feedback.actions { justify-content: start; }
 @media (max-width: 650px) {
   .airk-management .agent-line { display: flex; flex-wrap: wrap; align-items: baseline; }
   .airk-management .agent-line > :is(p, .agent-feedback, .agent-connection-result) { flex-basis: 100%; }
+  .airk-management .agent-actions { margin-inline-start: auto; }
 }
 @media (max-width: 850px) {
   .wk-shell.airk-management { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
@@ -51,6 +55,7 @@ ${MANAGEMENT_PAGE_STYLE}
   margin-block: var(--airk-gap, 6px); padding: var(--airk-gap, 6px);
   border: 1px solid var(--wk-edge); background: var(--wk-white);
 }
+.airk-management .agent-connection-result > .airk-outcome { border: 0; margin: 0; padding: 0; background: transparent; }
 .airk-management :is(h2,h3,h4) { font-size: var(--airk-panel-heading-size, 14px); margin-block: var(--airk-gap, 6px); }
 .airk-management p { margin-block: var(--airk-gap, 6px); }
 .airk-management button { min-height: var(--airk-control-height, 26px); padding-block: 0; }
@@ -62,7 +67,8 @@ ${MANAGEMENT_PAGE_STYLE}
 .airk-management input[type="checkbox"] { accent-color: var(--wk-action); }
 .airk-management .field { display: grid; gap: .2rem; }
 .airk-management .agent-workspace-folder { min-width: 0; max-width: 100%; }
-.airk-management .agent-workspace-folder select { min-width: 0; width: 100%; }
+.airk-management .agent-workspace-folder .field { width: fit-content; max-width: 100%; }
+.airk-management .agent-workspace-folder select { min-width: 0; }
 .airk-management .agent-workspace-folder p { overflow-wrap: anywhere; }
 .airk-management table { width: 100%; border-collapse: collapse; }
 .airk-management :is(th,td) { text-align: start; padding: 2px var(--airk-gap, 6px); border-bottom: 1px solid var(--wk-edge); height: var(--airk-row-height, 26px); overflow-wrap: anywhere; }

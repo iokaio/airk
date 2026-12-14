@@ -138,7 +138,10 @@ export function AgentProfiles({ project, editor, selectedAgent }: {
       {[permissionReviewCommand(agent), skillsReviewCommand(agent)].map(command =>
         <div class="row" key={command}><code>{command}</code><CopyButton text={command} label="Copy command" /></div>)}
     </div>}
-    {selectedAgent && <h3>Policy</h3>}
+    {selectedAgent && <>
+      <h3>Policy</h3>
+      {!permission && <p>Check skills and permissions to see this agent's policy.</p>}
+    </>}
     {permission && <fieldset disabled={blocked}><legend>Saved permission</legend>
       <p>{sources[permission.requested.source]}. Effective permission is {permission.effective ? labels[permission.effective] : 'unavailable'}.</p>
       {browserReadOnly && <p>{'Saved permission is ' + labels[permission.requested.level] + '.'}</p>}

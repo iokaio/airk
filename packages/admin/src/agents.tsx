@@ -518,7 +518,7 @@ function ConnectionOutcome({ editor, observation }: {
   const config = str(output?.file);
   const target = connect && client ? agentName(client) : 'the workspace agent connections';
   const hook = obj(output?.hooks);
-  const check = editor.pending ? undefined : { label: 'Check status', run: editor.readConnections };
+  const check = editor.pending ? undefined : { label: 'Check connections again', run: editor.readConnections };
   const summary: OutcomeSummary = connect ? {
     title: output?.changed === true ? 'Connection added' : 'Connections checked',
     status: output?.changed === true ? 'AIRK saved the workspace connection.' : 'The workspace connection was already configured.',
@@ -588,9 +588,9 @@ function ConnectionOutcome({ editor, observation }: {
   for (const blocker of blocked) {
     const file = str(blocker?.file) ?? str(blocker?.path);
     cells.push({ client: 'Workspace configuration', file, status: 'Could not inspect',
-      next: 'Check that AIRK can read this configuration, then check status.', error: undefined });
+      next: 'Check that AIRK can read this configuration, then check connections again.', error: undefined });
   }
-  return <section aria-label="Connection result" class="agent-connection-result">
+  return <section aria-label="Connection result" class="panel agent-connection-result">
     {ui.Outcome(view)}
     {!unknown && manual && <>
       {connectRecoveryRefused && <p>Add the AIRK entry to this file and keep the other entries.</p>}
@@ -642,12 +642,12 @@ function FolderDefaultOffer({ editor, receipt }: { editor: AgentConnectionView; 
     onClick={editor.openProjects}>Open Projects</button></p>;
 }
 
-function AgentCheck({ editor }: { editor: AgentConnectionView }): JSX.Element {
+function AgentCheck({ editor, reviewing }: { editor: AgentConnectionView; reviewing: boolean }): JSX.Element {
   const problem = editor.checkResult?.ok === false ? editor.checkResult : undefined;
   const reason = editor.unavailableReason ?? (editor.pending && !editor.checkPending ? 'Wait for the current action to finish.' : undefined);
   return <div role="group" aria-label="Agent check">
     <div class="actions">
-      <button type="button" class="secondary" disabled={!editor.ready || editor.pending} onClick={editor.check}>
+      <button type="button" class={reviewing ? "secondary" : "wk-primary"} disabled={!editor.ready || editor.pending} onClick={editor.check}>
         Check installed agents and sign-in
       </button>
       {reason && <span>{reason}</span>}
@@ -675,7 +675,7 @@ function CopilotRegistration({ editor }: { editor: AgentConnectionView }): JSX.E
     : state === 'service_not_ready' ? 'AIRK Service must be ready before it can be offered to Copilot.'
     : state === 'installation_changed' ? 'The AIRK installation changed. Enable Copilot again for this window.'
     : state === 'endpoint_unavailable' ? 'AIRK could not verify the Copilot endpoint.'
-    : state === 'not_enabled' ? 'Off. Make AIRK available to Copilot in this window first.'
+    : state === 'not_enabled' ? 'Off. Turn this on to make AIRK available to Copilot Chat.'
     : 'AIRK has not checked Copilot registration in this window.';
   return <section class="panel" aria-label="Copilot in this window">
     <h3>GitHub Copilot in this window</h3>
@@ -766,7 +766,7 @@ function Connections({ editor, endpoint, manualSetup }: {
         : 'Remove the matching AIRK connections from these workspace folders.'}</p>
       {connect && <p>AIRK also tries to install user-level activity recording hooks.</p>}
       <div class="actions">
-        <button ref={confirm} type="button" disabled={!!blocked} onClick={() => {
+        <button ref={confirm} type="button" class="wk-primary" disabled={!!blocked} onClick={() => {
           if (active.kind === 'connect') editor.connect(active.client, active.folder);
           else if (active.kind === 'repair') editor.repair();
           else editor.disconnect();
@@ -777,8 +777,9 @@ function Connections({ editor, endpoint, manualSetup }: {
       </div>
     </section>;
   }
-  return <Panel title="Agent connections">
-    <AgentCheck editor={editor} />
+  return <>
+  <Panel title="Agent connections">
+    <AgentCheck editor={editor} reviewing={!!currentReview} />
     {editor.folders.length
       ? <WorkspaceFolderSelect folders={editor.folders} selected={currentFolder} onSelect={changeFolder} />
       : ui.EmptyState({ title: 'Open a workspace folder to connect an agent', action: { label: 'Open folder', run: editor.openFolder } })}
@@ -797,18 +798,27 @@ function Connections({ editor, endpoint, manualSetup }: {
           : check?.status_label?.toLowerCase().includes('sign in') ? 'Sign-in needed'
           : check?.available ? 'Signed in' : check ? 'Needs attention' : 'Not checked';
         const client = agent.connect_client;
+        const connectResult = result.client && agentDefinition(result.client)?.id === agent.id ? editor.action : undefined;
+        const existingConnection = connection === 'Connected' && connectResult?.ok === false && result.folder === currentFolder;
         const blocked = reason ?? (agent.id === 'copilot' && editor.copilotRegistration !== 'ready'
           ? 'Make AIRK available to Copilot in this window first.' : undefined);
         return <li class="agent-line" key={agent.id} aria-label={agent.display_name}>
           <strong>{agent.display_name}</strong>
-          <span>{agent.id === 'gemini' ? (geminiObserved && (check?.executable || editor.installed?.some(row => row.adapter_id === 'gemini')
-            ) ? 'Found' : 'Settings found') : [connection, signIn].filter(Boolean).join(' · ')}</span>
-          {client && <div class="actions">
+          <div class="agent-state">
+            {agent.id === 'gemini' ? (check?.executable || editor.installed?.some(row => row.adapter_id === 'gemini')
+              ? 'Found' : 'Settings found') : <>
+              <span class={connection === 'Connected' ? 'agent-connected' : undefined}>
+                {existingConnection ? 'Existing connection' : connection}
+              </span>{signIn && ' · ' + signIn}
+            </>}
+            {agent.id === 'copilot' && <p class="muted">AIRK cannot check this agent's sign-in.</p>}
+            {client && connection !== 'Connected' && blocked && <p class="muted">{blocked}</p>}
+          </div>
+          {client && <div class="actions agent-actions">
             {connection !== 'Connected' && <button type="button" disabled={!!blocked}
               onClick={event => openReview(event, { kind: 'connect', client, folder: currentFolder })}>Connect</button>}
             <button type="button" class="secondary" aria-label={'Agent settings for ' + agent.display_name}
               onClick={() => editor.openSettings(agent.id as AgentCli)}>Agent settings</button>
-            {connection !== 'Connected' && blocked && <span>{blocked}</span>}
           </div>}
           {agent.id === 'gemini' && <p>{agent.workbench_unavailable_reason}</p>}
           {signIn === 'Not found' && <p>{missingAgentDirections}</p>}
@@ -817,8 +827,7 @@ function Connections({ editor, endpoint, manualSetup }: {
             <CopyButton text={agent.sign_in_command} label="Copy command" />
           </div>}
           {client && currentReview?.kind === 'connect' && currentReview.client === client && reviewPanel(currentReview, blocked)}
-          {editor.action?.operation === 'agents.connect' && result.client && agentDefinition(result.client)?.id === agent.id
-            && <ConnectionOutcome editor={editor} observation={editor.action} />}
+          {connectResult && <ConnectionOutcome editor={editor} observation={connectResult} />}
         </li>;
       })}
     </ul>
@@ -840,13 +849,14 @@ function Connections({ editor, endpoint, manualSetup }: {
           : !agent.sign_in_check ? 'AIRK cannot check this agent’s sign-in.' : null}</dd></Fragment>;
     })}</dl></details>
     {manualSetup}
-    <details><summary>Details</summary>
+    <details><summary>Connection details</summary>
       {endpoint}
       {!!editor.results?.length && ui.TechnicalDetails({ filename: 'airk-agent-connections.json', value: editor.results,
         label: 'Connection and sign-in checks', description: 'The downloaded result includes local paths.' })}
     </details>
-    <CopilotRegistration editor={editor} />
-  </Panel>;
+  </Panel>
+  <CopilotRegistration editor={editor} />
+  </>;
 }
 
 type HookClient = Exclude<import('../../contracts-gen/i3').HookClient, 'claude-code'> | 'claude';

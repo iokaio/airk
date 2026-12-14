@@ -1029,6 +1029,15 @@ window.adminReply = function(message) {
   };
   await show('agents', multiAgentState);
   await see(checkButton + '?.disabled === false');
+  assert.equal(await browser.evaluate(checkButton + '.classList.contains("wk-primary")'), true);
+  await contains("AIRK cannot check this agent's sign-in.");
+  await contains('Off. Turn this on to make AIRK available to Copilot Chat.');
+  const copilotState = 'document.querySelector(' + JSON.stringify(copilotRow + ' .agent-state') + ')';
+  const copilotActions = 'document.querySelector(' + JSON.stringify(copilotRow + ' .agent-actions') + ')';
+  await see(copilotState + '?.textContent.includes("Make AIRK available to Copilot in this window first.")');
+  assert.equal(await browser.evaluate(copilotActions + '.textContent.includes("Make AIRK available")'), false);
+  const connectionsPanel = '(' + checkButton + ').closest("section.panel")';
+  assert.equal(await browser.evaluate(connectionsPanel + '.nextElementSibling?.getAttribute("aria-label")'), 'Copilot in this window');
   await press(checkButton);
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-clients' });
   await show('agents', { ...multiAgentState, agentCheckPending: true });
@@ -1075,6 +1084,7 @@ window.adminReply = function(message) {
   await contains('Skills');
   await contains('Activity recording');
   await contains('Policy');
+  await contains("Check skills and permissions to see this agent's policy.");
   assert.equal(await browser.evaluate(panel + '.innerText.includes("Agent connections")'), false);
   await capture('editor-agents-codex-settings');
   await click('Check skills and permissions', '#shared-management button');
@@ -1168,7 +1178,7 @@ window.adminReply = function(message) {
   const copilotSwitch = copilotRegistration + ' input[role="switch"]';
   await show('agents', { ...multiAgentState, copilotRegistration: undefined });
   await contains('AIRK has not checked Copilot registration in this window.');
-  assert.equal(await browser.evaluate(panel + '.innerText.includes("Off. Make AIRK available")'), false);
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Off. Turn this on")'), false);
   await capture('editor-agents-copilot-unobserved');
   await show('agents', { ...multiAgentState, copilotRegistration: undefined, copilotRegistrationPending: true });
   await browser.observed('document.querySelector(' + JSON.stringify(copilotSwitch) + ')?.disabled === true');
@@ -1359,6 +1369,21 @@ window.adminReply = function(message) {
   await see('document.querySelector(\'li[aria-label="GitHub Copilot"] [aria-label="Connection result"]\')?.checkVisibility()');
   const connectionOutcome = 'document.querySelector("[aria-label=\\"Connection result\\"]")';
   await see(connectionOutcome + '?.querySelector("details")?.open === false');
+  assert.deepEqual(await browser.evaluate(`(() => {
+    const frame = ${connectionOutcome};
+    const message = frame.querySelector(':scope > .airk-outcome');
+    return {
+      frameBorder: getComputedStyle(frame).borderTopWidth,
+      messageBorder: getComputedStyle(message).borderTopWidth,
+      message: message.querySelector('h3').textContent,
+      recoveryAction: [...frame.querySelectorAll('button')].some(button => button.textContent === 'Copy recovery path'),
+      scopeOffer: [...frame.querySelectorAll('button')].some(button => button.textContent === 'Save this folder as the default scope'),
+      details: [...frame.querySelectorAll('summary')].map(summary => summary.textContent),
+    };
+  })()`), {
+    frameBorder: '1px', messageBorder: '0px', message: 'Connection added',
+    recoveryAction: true, scopeOffer: true, details: ['Details'],
+  });
   assert.deepEqual(JSON.parse(await browser.evaluate(connectionOutcome + '.querySelector(".airk-technical-details pre").textContent')).output.recovery, recovery);
   await capture('editor-agents-connection-confirmed');
   await capture('editor-agents-default-scope');
@@ -1389,7 +1414,14 @@ window.adminReply = function(message) {
     ok: false, error: manualRequired.message, nativeError: manualRequired,
     input: { argv: ['agents', 'connect', '--client', 'vscode', '--project-folder', folder] },
   };
-  await show('agents', { ...multiAgentState, observations: [...multiAgentState.observations, connectionList, connectRefused] });
+  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' },
+    observations: [...multiAgentState.observations, connectRefused, connectionList] });
+  await see(copilotState + '?.textContent.includes("Existing connection")');
+  await contains(automaticPolicy.detail);
+
+  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' },
+    observations: [checkedAgents(), connectRefused, agentsList] });
+  await see(copilotState + '?.textContent.includes("Not connected")');
   await contains(automaticPolicy.detail);
   await contains(manual.file);
   await contains(manual.text);
@@ -1476,10 +1508,10 @@ window.adminReply = function(message) {
   await show('agents', { observations: [connectionList, uncertain] });
   await contains('Change could not be confirmed');
   await contains('Showing connections from the last successful check.');
-  await see('document.querySelector("[aria-label=\\"Connection result\\"] button").textContent === "Check status"');
+  await see('document.querySelector("[aria-label=\\"Connection result\\"] button").textContent === "Check connections again"');
   assert.equal(await browser.evaluate('[...document.querySelectorAll("#shared-management button")].find(button => button.textContent === "Review repairs").disabled'), true);
   await capture('editor-agents-connection-unknown');
-  await click('Check status', '[aria-label="Connection result"] button');
+  await click('Check connections again', '[aria-label="Connection result"] button');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'refresh' });
   await show('agents', { observations: [uncertain, { ...connectionList, capturedAt: new Date(timestamp + 10).toISOString() }] });
   await contains('Review the connection table before trying another change.');
