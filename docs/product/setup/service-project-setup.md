@@ -23,7 +23,7 @@ complete review under `draft` and the apply reply under `outcome`. If the
 CLI loses the apply reply, `outcome` is null and the original draft is still
 available.
 
-If Apply reports an unknown outcome, use **Read receipt** in Index Library.
+If Apply reports an unknown outcome, choose **Check original request** on the Add a folder page.
 For a CLI request, send `catalog_index_setup_receipt` through
 `airk service rpc --stdin` with the original caller and key from the review's
 `draft.request`. Use `airk library list --all` to check whether the index is present.

@@ -1337,7 +1337,9 @@ words: workspaces, choose the project space and intended operation folder
 
 ### Select and verify the project
 
-Choose a project in the browser picker or open the editor panel in the intended workspace. Inspect missing roots and the client's effective restrictions before Preview.
+Open **Projects** in AIRK Management to see each project and the indexes it searches. You can create, rename or delete a project there, and add or remove indexes. In VS Code, open **Projects** from **Indexes and sources**.
+
+To work in a project, choose **Open Workbench** in the browser or open the editor panel in the intended workspace. Check for missing folders and the client's effective restrictions before Preview.
 
 The current project, scope and intended destination are visible before Send.
 
@@ -1351,9 +1353,11 @@ words: manage indexes, set up and maintain indexes for Workbench
 
 ### Manage the selected indexes
 
-Open Index Library to add a folder. Check its readiness and return to Workbench to repeat the query. Use the index row to review Pause, Resume and Watch actions when available.
+Open **Indexes and sources** in AIRK Management and choose **Add a folder**. The Status column shows when the index is ready. Then return to Workbench and repeat the query.
 
-Index Library reports readiness and Workbench shows updated coverage.
+Choose an index to open its page. The top of the page shows its status and whether AIRK watches the folder for file changes. Under **Settings** you can pause or resume indexing, and start or stop watching.
+
+The Status column shows **Ready**, and Workbench shows the updated coverage.
 
 ### Activity instruction
 
