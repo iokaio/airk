@@ -26,6 +26,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     const information: string[][] = [];
     const warnings: [string, string][] = [];
     const commands: string[] = [];
+    let informationChoice: string | (() => string | undefined) | undefined;
     const workspaceState = new Map<string, unknown>();
     const readyState = { kind: 'ready', capabilities: ['agents-entry-remove/1'], version: '1.9.1', disabled: [], signature: 'signed' };
     let serviceState: { kind: string } = readyState;
@@ -37,8 +38,12 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     let setupHtml = '';
     const reviewTabs: string[] = [];
     let reveals = 0;
+    let savedDefault: { folder: string; index_ids: string[]; index_set_ids: string[]; applied_unix_ms: number } | undefined;
     const window = {
-        showInformationMessage: async (...args: string[]) => { information.push(args); return undefined; },
+        showInformationMessage: async (...args: string[]) => {
+            information.push(args);
+            return typeof informationChoice === 'function' ? informationChoice() : informationChoice;
+        },
         createWebviewPanel: (_type: string, title: string) => {
             reviewTabs.push(title);
             return {
@@ -98,6 +103,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     } finally { loader._load = original; }
 
     const extension = Object.assign(Object.create(ctor.prototype), {
+        host: { windowScope: { managementSelection: () => undefined } },
         airkctl: {
             get state() { return serviceState; },
             checkForCommand: async () => serviceState,
@@ -120,6 +126,11 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
                         return { schema: 1, blockers: [], actions: [] };
                     case 'endpoint':
                         return endpointReply();
+                    case 'default':
+                        savedDefault = { folder: argv[3], index_ids: [argv[5]], index_set_ids: [argv[7]], applied_unix_ms: 10 };
+                        return { schema: 1, entries: [savedDefault] };
+                    case 'defaults':
+                        return { schema: 1, entries: savedDefault ? [savedDefault] : [] };
                     default:
                         assert.fail('Unexpected native operation ' + argv[1]);
                 }
@@ -136,6 +147,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     }) as import('../serviceExtension').SplitExtension;
     return { extension, nativeCalls, quickPickLabels, openAgentsDescriptions, modals, states, notices, information, warnings, commands,
         setupDialogs, setupPanel, setupHtml: () => setupHtml, reviewTabs, reveals: () => reveals, definitions: () => definitions,
+        setInformationChoice: (choice: string | (() => string | undefined)) => { informationChoice = choice; },
         copilot: { setTrust: (value: boolean) => { editor.workspace.isTrusted = value; },
             setRegistration: (value: boolean) => { registrationEnabled = value; },
             setRunning: (value: boolean) => { serviceState = value ? readyState : { kind: 'stopped' }; },
@@ -499,6 +511,41 @@ test('Connect shows named workspaces and clients and writes only the selected pa
     const canceled = fixture(['Coastal Atlas']);
     await canceled.extension.connectAgent();
     assert.deepEqual(canceled.nativeCalls, []);
+});
+
+test('Connect can save only the reviewed folder and unchanged window scope', async () => {
+    const selection = {
+        index_ids: ['idx_' + '11'.repeat(16)],
+        project_ids: ['prj_' + '22'.repeat(16)],
+        expected_catalog_revision: 7,
+        namespace: '33'.repeat(16),
+    };
+    for (const changed of [false, true]) {
+        const f = fixture(['Coastal Atlas', 'Codex']);
+        let current = structuredClone(selection);
+        Object.assign(f.extension, { host: { windowScope: {
+            managementSelection: () => current,
+        } } });
+        f.setInformationChoice(() => {
+            if (changed) current = { ...selection, index_ids: ['idx_' + '44'.repeat(16)] };
+            return 'Save this folder as the default scope';
+        });
+        await f.extension.connectAgent();
+        assert.equal(f.information.at(-1)?.[0].includes(folder), true);
+        assert.deepEqual(f.information.at(-1)?.slice(1), [
+            'Save this folder as the default scope', 'Not now',
+        ]);
+        const defaults = f.nativeCalls.filter(argv => argv[0] === 'scope' && argv[1] === 'default');
+        assert.deepEqual(defaults, changed ? [] : [[
+            'scope', 'default', '--workspace', folder,
+            '--index', selection.index_ids[0], '--set', selection.project_ids[0],
+        ]]);
+        assert.deepEqual(f.nativeCalls.filter(argv => argv[0] === 'scope' && argv[1] === 'defaults'),
+            changed ? [] : [['scope', 'defaults']]);
+        assert.equal(f.notices.at(-1), changed
+            ? 'The folder, installation or window scope changed. Review the default scope in Projects.'
+            : 'The default search scope was saved for this folder.');
+    }
 });
 
 test('Copilot changes only the chosen window setting and cancel emits no update', async () => {

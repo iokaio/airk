@@ -5,6 +5,7 @@
 //! the verified official installer; management lives in the admin
 //! pages (`airk open`).
 import * as vscode from 'vscode';
+import { isDeepStrictEqual } from 'node:util';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -26,8 +27,10 @@ import { ACTION_LABELS, guidance } from './airkctl/status/guidance';
 import {
     agentEndpoint, connectAgent, connectionUrl, listAgents, repairAgents,
     agentEntries, agentActionErrors, sameAgentEntry, removeAgentEntries, requireEntryRemoval,
-    retiredStdioWithoutIndex, sweepWithoutService, type Client, type RemovedEntry,
+    retiredStdioWithoutIndex, sweepWithoutService, setWorkspaceDefault, workspaceDefaults, workspaceDefaultEntries,
+    type Client, type RemovedEntry,
 } from './airkctl/agents/index';
+import { samePath } from './airkctl/agents/recognizer';
 import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
 import { registerWorkbenchVscode } from './workbench/index';
 import { registerManagementVscode } from './management/index';
@@ -44,11 +47,12 @@ const REMOVED_ENTRIES_KEY = 'airk.agents.removedWithoutService';
 const INSTALL_PENDING_KEY = 'airk.installation.pending';
 /** (U110) Whether this workspace asked the extension to provide AIRK to VS Code (opt-in, as the earlier per-connection choice was). */
 const VSCODE_PROVIDE_KEY = 'airk.vscodeMcp.provide';
-const guidanceLabels = { ...ACTION_LABELS, 'airk.management2.agents': 'Open Agents',
+const guidanceLabels = { ...ACTION_LABELS, 'airk.management2.agents': 'Open Agents', 'airk.management2.workspace': 'Open Projects',
     'airk.reviewSetupAttempt': 'Review setup attempt', 'airk.showSetup': 'Show Setup' } as const;
 type HostAction = keyof typeof guidanceLabels;
 const serviceActions = ['airk.management2.service', 'airk.checkAgain'] as const;
 const agentActions = ['airk.management2.agents'] as const;
+const scopeActions = ['airk.management2.workspace'] as const;
 const setupRecovery = ['airk.reviewSetupAttempt', 'airk.installationInstructions'] as const;
 type SetupAttemptMarker = { id: string; failure?: SetupFailure; installerExited: boolean };
 function setupAttemptMarker(value: unknown): SetupAttemptMarker | undefined {
@@ -1239,9 +1243,46 @@ export class SplitExtension implements vscode.Disposable {
             this.notify('warning', 'The selected folder or workspace trust changed. Choose the folder again.', agentActions);
             return;
         }
-        await connectAgent(this.airkctl, client.client, folder);
-        this.notify('info', `${client.label} is configured for ${picked.folder.name}.`, agentActions);
+        try {
+            await connectAgent(this.airkctl, client.client, folder);
+        } catch (error) {
+            if (errorOf(error).code !== 'scope_required') throw error;
+            this.notify('warning', 'Choose what the folder can search in Projects, then try connecting again.', scopeActions);
+            return;
+        }
         this.refreshSetup(true);
+
+        const selection = this.host.windowScope.managementSelection();
+        const connected = `${client.label} is configured for ${folder}. Restart the agent to connect.`;
+        if (!selection || !(selection.index_ids.length || selection.project_ids.length)) {
+            this.notify('info', connected + ' Open Projects to review a default search scope for this folder.', scopeActions);
+            return;
+        }
+        const reviewed = structuredClone(selection);
+        const installation = this.airkctl.installation?.pointer.install_id;
+        const accept = 'Save this folder as the default scope';
+        const pickedDefault = await vscode.window.showInformationMessage(
+            connected + ' Save this window’s search selection for this folder?', accept, 'Not now');
+        if (pickedDefault !== accept) return;
+        if (!vscode.workspace.isTrusted || this.disposed || !this.folders().includes(folder)
+            || this.airkctl.state.kind !== 'ready' || this.airkctl.installation?.pointer.install_id !== installation
+            || !isDeepStrictEqual(reviewed, this.host.windowScope.managementSelection())) {
+            this.notify('warning', 'The folder, installation or window scope changed. Review the default scope in Projects.', scopeActions);
+            return;
+        }
+        try {
+            await setWorkspaceDefault(this.airkctl, [folder], reviewed);
+            const receipt = workspaceDefaultEntries(await workspaceDefaults(this.airkctl));
+            const stored = receipt.find(entry => samePath(entry.folder, folder, process.platform === 'win32'));
+            if (stored && isDeepStrictEqual([...stored.index_ids].sort(), [...reviewed.index_ids].sort())
+                && isDeepStrictEqual([...stored.index_set_ids].sort(), [...reviewed.project_ids].sort())) {
+                this.notify('info', 'The default search scope was saved for this folder.', scopeActions);
+                return;
+            }
+        } catch (error) {
+            this.output.appendLine('AIRK default search scope: ' + errorOf(error).code);
+        }
+        this.notify('warning', 'AIRK could not confirm the default search scope. Check the saved scope in Projects.', scopeActions);
     }
 
     private copilotBlocker(requireOptIn = true): CopilotRegistration | undefined {
