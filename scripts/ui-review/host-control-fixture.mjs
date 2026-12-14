@@ -487,7 +487,7 @@ export async function runHostControlFixture({ project, client, control, folder, 
             const path = join(dirname(evidence), 'terminal-controls.json');
             const script = 'scripts/ui-review/host-console-controls.py';
             const terminal = await spawnBounded(python, ['-B', script, client, control, workspace, project, index, recordedSession, path], {
-                env: environment, cwd: process.cwd(), timeoutMs: 95_000, maxStdout: 32 * 1024, maxStderr: 128 * 1024,
+                env: environment, cwd: process.cwd(), timeoutMs: 220_000, maxStdout: 32 * 1024, maxStderr: 128 * 1024,
             });
             assert.equal(terminal.exitCode, 0, terminal.stderr.toString('utf8'));
             console.log('Win32 console control receipt: ' + path);

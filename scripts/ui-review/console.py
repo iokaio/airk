@@ -15,6 +15,10 @@ import win32con
 import win32file
 
 
+KEY_INTERVAL_SECONDS = 0.1
+_next_key_at = 0.0
+
+
 def fixture_client_image(client, fixture_root):
     """Require the portable client in the same resolved I4 root as the caller's state."""
     image = Path(client).resolve(strict=True)
@@ -80,6 +84,16 @@ def public_scope(raw, source, catalog_root, width, expected_name):
         screen.Close()
 
 
+def composer_echo(frame):
+    for row in reversed(frame.splitlines()):
+        entry = row.strip().removeprefix("▌ ")
+        if entry == ">":
+            return ""
+        if entry.startswith("> "):
+            return entry[2:]
+    return None
+
+
 def wait_for(child, width, marker, *, heading=None, empty_composer=False):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
@@ -91,7 +105,7 @@ def wait_for(child, width, marker, *, heading=None, empty_composer=False):
                 or rows[0].strip().endswith(" / " + heading)
             )
         )
-        cleared = not empty_composer or any("▌ > Type a prompt or / for commands" in row for row in rows)
+        cleared = not empty_composer or composer_echo(frame) in ("", "Type a prompt or / for commands")
         observed = marker(frame) if callable(marker) else marker is None or marker in frame
         if title_matches and observed and cleared:
             return frame
@@ -101,30 +115,61 @@ def wait_for(child, width, marker, *, heading=None, empty_composer=False):
     raise TimeoutError(f"Expected {marker!r} in {frame!r}")
 
 
-def key(code, character="\0", control_state=0):
-    record = win32console.PyINPUT_RECORDType(win32console.KEY_EVENT)
-    record.KeyDown = True
-    record.RepeatCount = 1
+def key_records(code, character, control_state):
     if character.isprintable():
         mapping = ctypes.windll.user32.VkKeyScanW(ord(character))
         if mapping & 0xff != 0xff:
             code = mapping & 0xff
-    record.VirtualKeyCode = code
-    record.VirtualScanCode = ctypes.windll.user32.MapVirtualKeyW(code, 0)
-    record.Char = character
-    record.ControlKeyState = control_state
+    scan = ctypes.windll.user32.MapVirtualKeyW(code, 0)
+    for down in (True, False):
+        record = win32console.PyINPUT_RECORDType(win32console.KEY_EVENT)
+        record.KeyDown = down
+        record.RepeatCount = 1
+        record.VirtualKeyCode = code
+        record.VirtualScanCode = scan
+        record.Char = character
+        record.ControlKeyState = control_state
+        yield record
+
+
+def write_input(records):
+    global _next_key_at
+    remaining = _next_key_at - time.monotonic()
+    if remaining > 0:
+        time.sleep(remaining)
     stream = win32console.GetStdHandle(win32console.STD_INPUT_HANDLE)
-    stream.WriteConsoleInput([record])
-    record.KeyDown = False
-    stream.WriteConsoleInput([record])
+    stream.WriteConsoleInput(records)
+    _next_key_at = time.monotonic() + KEY_INTERVAL_SECONDS
 
 
-def type_and_observe(child, width, text):
-    """Send short key bursts and observe each non-space character being rendered."""
+def key(code, character="\0", control_state=0):
+    write_input(list(key_records(code, character, control_state)))
+
+
+def paste_input(text):
+    """Send a single input burst for an explicit paste test."""
+    write_input([record for character in text for record in key_records(0, character, 0)])
+
+
+def type_and_observe(child, width, text, *, prefix=""):
+    """Type into the displayed composer and wait for each printable edit."""
     for length, letter in enumerate(text, 1):
         key(0, letter)
-        if letter != " ":
-            wait_for(child, width, "> " + text[:length])
+        if not letter.isspace():
+            entered = prefix + text[:length]
+
+            def visible(frame):
+                composer = composer_echo(frame) or ""
+                if len(entered) <= 32:
+                    return composer == entered
+                return composer.endswith(entered[-32:])
+
+            wait_for(child, width, visible)
+
+
+def submit_typed(child, width, text):
+    type_and_observe(child, width, text)
+    key(win32con.VK_RETURN if text.startswith("/") else win32con.VK_F2)
 
 
 def capture(client, control, source, output, catalog_root, width, explicit):
@@ -136,7 +181,9 @@ def capture(client, control, source, output, catalog_root, width, explicit):
     if explicit:
         launch.append("--console")
     label = f"console-{'explicit' if explicit else 'default'}-{width}"
-    child = subprocess.Popen(launch)
+    evidence_lane = output / "raw" / f"{label}-events.jsonl"
+    with evidence_lane.open("xb") as events:
+        child = subprocess.Popen([*launch, "--output", "json"], stdout=events)
     try:
         def save(name, marker, *, heading=None):
             text = wait_for(child, width, marker, heading=heading)
@@ -145,20 +192,26 @@ def capture(client, control, source, output, catalog_root, width, explicit):
             if name == "scope":
                 text = public_scope(text, source, catalog_root, width, "combined2")
             (output / filename).write_text(text, encoding="utf-8")
+            return text
+
         save("picker", "Fictional Project", heading="Project picker")
-        key(ord("3"), "3")
-        key(win32con.VK_F2)
+        type_and_observe(child, width, "3")
+        key(win32con.VK_RETURN)
         save("scope", "Intended write folder", heading="Projects and scope")
         key(win32con.VK_F1)
         save("commands", "Type to filter commands", heading="Commands")
         key(win32con.VK_ESCAPE)
-        type_and_observe(child, width, "/search settlement")
-        key(win32con.VK_RETURN)
+        wait_for(child, width, "Intended write folder", heading="Projects and scope")
+        submit_typed(child, width, "/search settlement")
         save("search", "Indexed passages", heading="Search")
-        for ch in "/excerpt 1":
-            key(ord(ch.upper()), ch)
-        key(win32con.VK_F2)
-        save("excerpt", '"hit":')
+        submit_typed(child, width, "/excerpt 1")
+        excerpt = save("excerpt", "Lines 1–1", heading="Evidence")
+        rows = map(json.loads, evidence_lane.read_bytes().split(b"\n")[:-1])
+        readback = next(row for row in rows if isinstance(row, dict) and "hit" in row and "origin" in row)
+        if ("api/relationship.ts" not in excerpt
+                or readback["origin"]["source_relative_path"] != "api/relationship.ts"
+                or "ledger.lookup('settlement')" not in readback["hit"]["text"]):
+            raise AssertionError("The visible excerpt and native receipt did not retain the indexed relationship")
         key(win32con.VK_F10)
         if child.wait(timeout=12):
             raise RuntimeError("console exited unsuccessfully")
@@ -183,11 +236,8 @@ def capture_held_stop(client, control, source, output, project, width):
             print(f"{label} · {width} columns\n{text}", file=receipt)
 
     def slash(text, marker):
-        for letter in text:
-            key(0, letter)
-        wait_for(child, width, text[-min(24, len(text)):])
-        key(win32con.VK_F2)
-        return wait_for(child, width, marker)
+        submit_typed(child, width, text)
+        return wait_for(child, width, marker, empty_composer=True)
 
     def read_turn():
         lines = events_path.read_bytes().split(b"\n")[:-1]
@@ -200,17 +250,14 @@ def capture_held_stop(client, control, source, output, project, width):
         child = subprocess.Popen(args, cwd=source, stdout=events)
     try:
         wait_for(child, width, "Getting started")
-        type_and_observe(child, width, "/search boundaryneedle")
-        key(win32con.VK_RETURN)
-        frame("Search submitted by typed Enter", wait_for(child, width, "Indexed passages"))
+        frame("Search submitted by typed Enter", slash("/search boundaryneedle", "Indexed passages"))
         slash("/draft Check the indexed policy.", "Outgoing preview")
         slash("/evidence add 1", "Included evidence: 1")
         review = slash("/send", "Type SEND")
         challenge = re.search(r"Type SEND ([0-9a-f]{8})", review)
         if not challenge:
             raise AssertionError("No live Send challenge in the verified I4 fixture")
-        type_and_observe(child, width, "SEND " + challenge[1])
-        key(win32con.VK_F2)
+        submit_typed(child, width, "SEND " + challenge[1])
         agent_receipt = profile / "held-console-agent.json"
 
         def vendor_running(_):

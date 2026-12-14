@@ -15,7 +15,7 @@ import time
 import win32con
 import win32console
 
-from console import cells, fixture_client_image, key, public_scope, type_and_observe, wait_for
+from console import cells, composer_echo, fixture_client_image, key, paste_input, public_scope, submit_typed, type_and_observe, wait_for
 from console_theme import capture_width
 from console_case import review_case
 from console_turns import NAMES as TURN_BOARDS, exporter_checks, role_turn
@@ -53,21 +53,14 @@ class Journey:
         self.lane = lane
 
     def command(self, command, marker, *, heading=None):
-        if command.startswith("SEND "):
-            type_and_observe(self.child, self.width, command)
-        else:
-            for ch in command:
-                key(0, ch)
-            wait_for(self.child, self.width, "> " + command if len(command) <= 32 else command[-32:])
-        key(win32con.VK_F2)
+        submit_typed(self.child, self.width, command)
         return wait_for(self.child, self.width, marker, heading=heading, empty_composer=True)
 
     def confirm_management(self, action, marker):
         # Windows paste supplies a text-bearing Return. The following character
         # witnesses that the console consumed it before a separate physical F2.
         type_and_observe(self.child, self.width, action)
-        key(0, "\r")
-        key(win32con.VK_F3)
+        paste_input("\r")
         key(0, "x")
         view = wait_for(self.child, self.width, "> " + action + "x", heading="Index management")
         if marker in view:
@@ -265,11 +258,11 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
                 elif board == "T07":
                     key(win32con.VK_F1)
                     wait_for(child,width,"Type to filter",heading="Commands")
-                    for ch in "search":
-                        key(0,ch)
-                    frame=wait_for(child,width,"> search",heading="Commands")
-                    assert "/search" in frame
-                    save(frame,width,directory,"terminal-07-command-palette")
+                    type_and_observe(child, width, "search")
+                    frame = wait_for(child, width, "Search indexed passages", heading="Commands")
+                    save(frame, width, directory, "terminal-07-command-palette")
+                    key(win32con.VK_RETURN)
+                    wait_for(child, width, lambda frame: composer_echo(frame) == "/search")
                 key(win32con.VK_F10)
                 if child.wait(timeout=12):
                     raise RuntimeError("Console exited unsuccessfully")
@@ -335,8 +328,7 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
                 save(search, width, directory, "terminal-02-search")
                 key(win32con.VK_F1)
                 wait_for(child, width, "Type to filter", heading="Commands")
-                for ch in "feedback":
-                    key(0, ch)
+                type_and_observe(child, width, "feedback")
                 wait_for(child, width, "Showing 1")
                 key(win32con.VK_RETURN)
                 wait_for(child, width, "> /feedback")

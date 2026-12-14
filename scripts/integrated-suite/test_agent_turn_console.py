@@ -8,6 +8,33 @@ from unittest.mock import patch
 
 
 @unittest.skipUnless(sys.platform == "win32", "requires the Windows console harness")
+class ConsoleComposerTests(unittest.TestCase):
+    def test_paced_typing_waits_for_plain_picker_and_rich_composer_echoes(self):
+        from agent_turn_console import type_and_observe
+
+        child = SimpleNamespace(poll=lambda: None)
+        for echo in ("> 3", "  ▌ > 3"):
+            with self.subTest(echo=echo), patch("console.key") as press, patch(
+                "console.cells", side_effect=["│ > 3 Fictional Project │\n>\nEnter", f"{echo}\nEnter"],
+            ) as read, patch("console.time.sleep"):
+                type_and_observe(child, 120, "3")
+                press.assert_called_once_with(0, "3")
+                self.assertEqual(read.call_count, 2)
+
+    def test_paste_witness_writes_the_line_break_and_text_in_one_burst(self):
+        import agent_turn_console  # Registers the shared UI review helper path.
+        from console import paste_input
+
+        with patch("console.write_input") as write:
+            paste_input("\rx")
+        write.assert_called_once()
+        self.assertEqual(
+            [(record.Char, record.KeyDown) for record in write.call_args.args[0]],
+            [("\r", True), ("\r", False), ("x", True), ("x", False)],
+        )
+
+
+@unittest.skipUnless(sys.platform == "win32", "requires the Windows console harness")
 class ProcessWitnessTests(unittest.TestCase):
     def test_counts_direct_selected_identity_and_tracks_its_descendants(self):
         from agent_turn_console import ProcessWitness, normalized

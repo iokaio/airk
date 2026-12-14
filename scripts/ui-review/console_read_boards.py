@@ -57,7 +57,7 @@ def run_board(run, board):
                 ("write_payout_row", "src/csv.rs")])
     for query, path in sources:
         run.attach(query, path)
-    frame = run.command("/evidence", "3 items", heading="Draft evidence")
+    frame = run.command("/evidence", "3 in context · 0 removed (restorable)", heading="Draft evidence")
     if board != "06":
         return choose(run, 3, "> 3  Selected")
 

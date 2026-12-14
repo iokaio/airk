@@ -4,7 +4,7 @@ import json
 import re
 
 import win32con
-from console import key, wait_for
+from console import key, paste_input, wait_for
 
 NAMES = {
     "02": "02-architect-compare-remedies",
@@ -136,14 +136,16 @@ def role_turn(run, board, save):
         frame = wait_for(run.child,run.width,"F2 confirms this save.")
         assert pending["decision_id"][:8] in frame
         save(frame, NAMES[board])
-        key(0, "\r")
-        key(0, "x")
+        paste_input("\rx")
         wait_for(run.child, run.width,
                  lambda frame: any(row.strip() == "x" for row in frame.splitlines()))
         assert not any(isinstance(row,dict) and row.get("status") == "saved" and row.get("id") == pending["decision_id"] for row in run.documents())
         key(win32con.VK_BACK)
+        wait_for(run.child, run.width,
+                 lambda frame: "(2 lines, F5 to review)" in frame
+                 and all(row.strip() != "x" for row in frame.splitlines()))
         key(win32con.VK_BACK)
-        wait_for(run.child,run.width,"Type a prompt or / for commands")
+        wait_for(run.child, run.width, None, empty_composer=True)
         key(win32con.VK_F2)
         wait_for(run.child,run.width,"Saved decision")
         full = next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and doc.get("status") == "saved")

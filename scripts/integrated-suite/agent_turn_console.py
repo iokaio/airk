@@ -240,15 +240,10 @@ class Console:
         raise TimeoutError("Timed out observing Workbench console")
 
     def command(self, command):
-        if command.startswith("SEND "):
-            # Confirmations must be typed. A bulk text burst cannot authorize Send.
-            type_and_observe(self.child, self.width, command)
-        else:
-            for character in command:
-                key(0, character)
-            wait_for(self.child, self.width, command[-min(32, len(command)):])
+        type_and_observe(self.child, self.width, command)
         submitted_at_ms = time.time_ns() // 1_000_000
-        key(win32con.VK_F2)
+        key(win32con.VK_RETURN if command.startswith("/") else win32con.VK_F2)
+        wait_for(self.child, self.width, None, empty_composer=True)
         return submitted_at_ms
 
     def capture(self, name, frame=None):

@@ -13,7 +13,7 @@ import psutil
 import win32con
 import win32console
 
-from console import cells, fixture_client_image, key, type_and_observe, wait_for
+from console import cells, fixture_client_image, key, submit_typed, type_and_observe, wait_for
 
 
 def wait_for_composer(child, line):
@@ -48,22 +48,13 @@ def exercise(client, control, source, rendezvous):
             env=environment,
         )
     try:
-        def type_text(text):
-            if text.startswith("SEND "):
-                type_and_observe(child, 120, text)
-            else:
-                for ch in text:
-                    key(ord(ch.upper()), ch)
-
         def run(line, expected):
             verb = line.split(maxsplit=1)[0]
             assert verb in {"/search", "/draft", "/evidence", "/send", "SEND", "/preview", "/excerpt", "/more"}
             (rendezvous / "driver-step.txt").write_text(verb, encoding="ascii")
-            type_text(line)
-            wait_for(child, 120, "> " + line)
-            key(win32con.VK_F2)
+            submit_typed(child, 120, line)
             if expected:
-                return wait_for(child, 120, expected)
+                return wait_for(child, 120, expected, empty_composer=True)
 
         def documents():
             return [json.loads(line) for line in lane_path.read_bytes().split(b"\n")[:-1] if line]
@@ -100,8 +91,8 @@ def exercise(client, control, source, rendezvous):
             return "SEND " + challenge[1]
 
         wait_for(child, 120, "Fictional Project")
-        key(ord("3"), "3")
-        key(win32con.VK_F2)
+        type_and_observe(child, 120, "3")
+        key(win32con.VK_RETURN)
         wait_for(child, 120, "Intended write folder")
         run("/search settlement", "Indexed passages")
         run("/draft Inspect the settlement evidence.", "Outgoing preview")
@@ -110,7 +101,8 @@ def exercise(client, control, source, rendezvous):
         key(ord("X"), "x")
         wait_for(child, 120, "> x")
         key(win32con.VK_F1)
-        type_text("exc")
+        wait_for(child, 120, "Type to filter", heading="Commands")
+        type_and_observe(child, 120, "exc")
         wait_for_composer(child, "exc")
         # Only terminate the isolated owner under this driver’s own foreground client.
         image = fixture_client_image(client, Path(control).resolve(strict=True).parent)
@@ -125,6 +117,7 @@ def exercise(client, control, source, rendezvous):
         frame = wait_for(child, 120, "> x")
         assert "> x" in frame
         key(win32con.VK_BACK)
+        wait_for(child, 120, None, empty_composer=True)
         run("/send", "Review a native preview before Send.")
         assert any(r.get("code") == "workbench_preview_required" for r in documents())
         assert not any(r.get("status") == "turn" for r in documents())
@@ -217,14 +210,14 @@ def exercise(client, control, source, rendezvous):
 
         # The prefix is already painted when the fixture revokes this grant.
         (rendezvous / "driver-step.txt").write_text("/excerpt", encoding="ascii")
-        type_text("/exc")
+        type_and_observe(child, 120, "/exc")
         wait_for_composer(child, "/exc")
         observe(child, rendezvous, "scope")
         expected = ["workbench_preview_required", "scoped_read_unavailable"]
         await_receipt(lambda rows: refusals(rows) == expected, "Missing idle scope refusal")
         wait_for(child, 120, "Run /search to refresh this query.")
         wait_for_composer(child, "/exc")
-        type_text("erpt 1")
+        type_and_observe(child, 120, "erpt 1", prefix="/exc")
         wait_for_composer(child, "/excerpt 1")
         assert refusals(documents()) == expected, "The partial command ran without F2"
         key(win32con.VK_F2)

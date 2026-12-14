@@ -7,7 +7,7 @@ import uuid
 
 import win32con
 
-from console import key, wait_for
+from console import composer_echo, key, paste_input, type_and_observe, wait_for
 
 def review_case(run, capture):
     fixture = json.loads(os.environ["AIRK_UI_REVIEW_CASE"])
@@ -45,17 +45,24 @@ def review_case(run, capture):
     key(0, "A")
     form = wait_for(run.child, run.width, "Confirm acceptance", heading="Accept this case")
     decision = re.search(r"Decision ([0-9a-f]{32})", form).group(1)
-    for ch in note:
-        key(0, ch)
-    key(0, "\r")
-    key(0, "x")
+    type_and_observe(run.child, run.width, note)
+    # A synthetic Return in this paste witness must stay in the note.
+    paste_input("\rx")
     wait_for(run.child, run.width,
              lambda frame: any(row.strip() == "x" for row in frame.splitlines()),
              heading="Accept this case")
     if any(isinstance(row, dict) and row.get("status") == "case_accepted" for row in run.documents()):
         raise AssertionError("Text-bearing Return saved a case")
     key(win32con.VK_BACK)
+    wait_for(run.child, run.width,
+             lambda frame: "(2 lines, F5 to review)" in frame
+             and all(row.strip() != "x" for row in frame.splitlines()),
+             heading="Accept this case")
     key(win32con.VK_BACK)
+    wait_for(run.child, run.width,
+             lambda frame: "(2 lines, F5 to review)" not in frame
+             and (composer_echo(frame) or "").endswith(note[-32:]),
+             heading="Accept this case")
     key(win32con.VK_F2)
     wait_for(run.child, run.width, "Case accepted")
     # The documented typed alternative reuses this stable decision ID and exact note.

@@ -10,7 +10,7 @@ import time
 import win32con
 import win32console
 
-from console import fixture_client_image, key, wait_for
+from console import fixture_client_image, key, submit_typed, type_and_observe, wait_for
 
 
 def verify(client, control, source, project, index, recorded_session, output):
@@ -33,21 +33,16 @@ def verify(client, control, source, project, index, recorded_session, output):
             observations.append({"name": name, "frame": frame})
             return frame
 
-        def type_text(text):
-            for character in text:
-                key(0, character)
-
         def submit(command):
-            type_text(command)
-            wait_for(child, width, "> " + command)
-            key(win32con.VK_F2)
+            submit_typed(child, width, command)
 
         observe("Open the scoped console", "Intended write folder")
         key(win32con.VK_F1)
         observe("Open the grouped task chooser", "Type to filter commands.", "Commands")
-        type_text("witnessed")
+        type_and_observe(child, width, "witnessed")
         observe("Filter the task chooser", "Browse or open a witnessed QA run", "Commands")
         key(win32con.VK_ESCAPE)
+        wait_for(child, width, "Intended write folder", heading="Projects and scope")
         submit("/case open")
         observe("Open empty witnessed-run chooser", "No witnessed runs are available in this session")
         submit("/trail")
@@ -56,10 +51,11 @@ def verify(client, control, source, project, index, recorded_session, output):
         activity = observe("Explain recorded commands and limited capture", "Recording reached its size limit", empty_composer=True)
         assert "Command completed successfully" in activity and recorded_session not in activity
         submit("/help commands")
-        observe("Open optional command reference", "Workbench command reference")
+        reference = observe("Open optional command reference", "Workbench command reference")
         key(win32con.VK_NEXT)
-        observe("Page command reference", "PgUp/PgDn")
+        observe("Page command reference", lambda frame: frame != reference and "PgUp/PgDn" in frame)
         key(win32con.VK_PRIOR)
+        wait_for(child, width, lambda frame: frame == reference)
         submit("/help index a folder")
         observe("Ask Help in plain words", "Search results")
         submit("/help 1")
@@ -75,9 +71,7 @@ def verify(client, control, source, project, index, recorded_session, output):
         observe("Show real indexed passages", "Indexed passages")
         observe("Label the scoped indexed version", "Indexed version")
         export = Path(source) / "probe-export.json"
-        type_text("/export " + str(export))
-        wait_for(child, width, export.name)
-        key(win32con.VK_F2)
+        submit("/export " + str(export))
         observe("Export exact search result", "Saved the complete result to")
         with export.open(encoding="utf-8") as retained:
             assert "wb_probe" in json.dumps(json.load(retained))
@@ -112,16 +106,12 @@ def verify(client, control, source, project, index, recorded_session, output):
         submit("/transfer export 6")
         observe("Review the available note for transfer", "1. Review note", empty_composer=True)
         bundle = Path(source) / "probe-records.json"
-        type_text("/transfer save 1 | " + str(bundle))
-        wait_for(child, width, bundle.name)
-        key(win32con.VK_F2)
+        submit("/transfer save 1 | " + str(bundle))
         transfer = observe("Save the reviewed note", "Exported record", empty_composer=True)
         assert "Exported record · Review note" in transfer
         with bundle.open(encoding="utf-8") as retained:
             assert "Probe API sign-off" in json.dumps(json.load(retained))
-        type_text("/transfer import 6 | " + str(bundle))
-        wait_for(child, width, bundle.name)
-        key(win32con.VK_F2)
+        submit("/transfer import 6 | " + str(bundle))
         imported = observe("Review the note in the import preview", "Record 1", empty_composer=True)
         assert "Record 1 · Review note · Eligible to import" in imported
         submit("/transfer cancel")
@@ -156,5 +146,6 @@ if __name__ == "__main__":
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = 0
+        # This watchdog covers the entire paced session. Each action still waits for its visible result.
         subprocess.run([sys.executable, "-B", __file__, *arguments, "--terminal"],
-                       creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup, check=True, timeout=85)
+                       creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup, check=True, timeout=210)
