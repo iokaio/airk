@@ -156,6 +156,27 @@ for (const [name, title, render] of rows) {
     });
 }
 
+test('Workbench offers a retry when the host does not answer its initial read', { skip: browserSkip }, async () => {
+    await load(() => workbenchHtml(nonce, 'dark'));
+    const user = person(browser);
+    const shell = 'document.querySelector("#editorShell")';
+    const readyPosts = 'posts.filter(message => message.type === "ready")';
+    const retry = '[...document.querySelectorAll("#editorShell button")].find(button => button.textContent.trim() === "Try again")';
+    await user.see(shell + '.innerText.includes("Connecting to the Workbench…") && ' + readyPosts + '.length === 1');
+    await browser.call('Emulation.setVirtualTimePolicy', { policy: 'pauseIfNetworkFetchesPending', budget: 16000 });
+    try {
+        await user.see(retry + '?.checkVisibility() && ' + retry + '?.disabled === false');
+        await user.see(shell + '.innerText.includes("AIRK Workbench did not respond.")');
+        assert.equal(await browser.evaluate(shell + '.innerText.includes("Connecting to the Workbench…")'), false);
+        await user.press(retry);
+        await user.see(readyPosts + '.length === 2 && ' + shell + '.innerText.includes("Connecting to the Workbench…")');
+        await emit({ type: 'state', state: initialState() });
+        await user.see('!(' + retry + ') && !' + shell + '.innerText.includes("Connecting to the Workbench…")');
+    } finally {
+        await browser.call('Emulation.setVirtualTimePolicy', { policy: 'advance' });
+    }
+});
+
 test('Management export menu preserves all eight exact complete and selected actions', { skip: browserSkip }, async () => {
     await load(management);
     const observation = { id: 'payout-fixture', operation: 'service.health', ok: true, input: { health: {} }, output: { field_added_later: ['keep'] },

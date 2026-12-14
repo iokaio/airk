@@ -542,9 +542,17 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
   </>;
 }
 
-export function presentLoading(send: Send) {
+const INITIAL_WORKBENCH_READ_TIMEOUT_MS = 15000;
+
+function InitialWorkbench({ send }: { send: Send }) {
+  const [waiting, setWaiting] = useState(true);
+  useLayoutEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setWaiting(false), INITIAL_WORKBENCH_READ_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [waiting]);
   const workspaces = () => send({ type: 'management.open', screen: 'workspace' });
-  render(Shell({
+  return Shell({
     project: 'Select a workspace', destination: 'Search', destinations: ['Search', 'Workspaces', 'Workbench Help'],
     title: 'Search the project', tree: [], hostTitleBar: true,
     onNavigate: destination => {
@@ -552,9 +560,17 @@ export function presentLoading(send: Send) {
       else if (destination === 'Workspaces') workspaces();
       else send({ type: 'ready' });
     },
-    content: ui.LoadingState({ message: 'Connecting to the Workbench…' }),
+    content: waiting ? ui.LoadingState({ message: 'Connecting to the Workbench…' }) : <div role="alert">
+      <p>AIRK Workbench did not respond.</p>
+      <p>Try again, or open Workbench Help for setup and readiness guidance.</p>
+      <button type="button" onClick={() => { setWaiting(true); send({ type: 'ready' }); }}>Try again</button>
+    </div>,
     switchProject: <button type="button" onClick={workspaces}>Switch project</button>,
-  }), lookup('editorShell'));
+  });
+}
+
+export function presentLoading(send: Send) {
+  render(<InitialWorkbench send={send} />, lookup('editorShell'));
 }
 
 export function present(state:SearchState, send:Send, order:ReturnType<typeof resultOrder>) {
