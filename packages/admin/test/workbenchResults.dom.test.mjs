@@ -106,6 +106,31 @@ test('Search starts with one box and asks for passages, and the page stays usabl
   }, answer);
 });
 
+test('a new question takes the place of the search that is still running', options, async () => {
+  let reply;
+  const gate = new Promise(resolve => { reply = resolve; });
+  const { asked, answer } = service({ search: async (request, time) => {
+    if (request.method.tools_call.arguments.query === question) { await gate; return passages(request, { from: 40, count: 1 }); }
+    return passages(request);
+  } });
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    await user.type(SEARCH_BOX, question);
+    await user.key('Enter');
+    await user.see(SAYS('Searching 2 indexes…'));
+    // The same question is being asked already. Another one can be sent at once.
+    assert.equal(await browser.evaluate(`${BUTTON('Searching…')}.disabled`), true);
+    await user.type(SEARCH_BOX, 'another question');
+    await user.see(`${BUTTON('Search')}?.disabled === false`);
+    await user.key('Enter');
+    await user.see(SAYS('32 matches · 2 of 2 indexes searched'));
+    assert.deepEqual(asked.map(call => call.args.query), [question, 'another question']);
+    reply();
+    await user.press(IN_ROW(5, file(5)));
+    await user.see(`${ROW_TEXT(5)}.includes('Indexed passage')`);
+    assert.equal(await browser.evaluate(`${ROWS}.length`), 32, 'the late answer to the first question is not shown');
+  }, answer);
+});
+
 test('a passage opens under its row, and one that fails says so there and can be tried again', options, async () => {
   const { answer } = service({ read: (args, reply, time) =>
     args.path === 'src/' + file(20) && time === 1 ? refused('not_found', 'The passage is gone.') : reply });

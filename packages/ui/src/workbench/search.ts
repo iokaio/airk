@@ -188,7 +188,7 @@ export type SearchCoverage = {
 // Code scores carry a verified location ID. Passage scores refer directly to
 // the ordinary native ranking. Both graphical hosts retain that original list.
 export function searchResultOrder<T>(rows: readonly T[], keyOf: (row: T) => string,
-  scoring: WorkbenchSearchScoring | undefined, codeIds: readonly string[] | undefined, ordinary: boolean) {
+  scoring: WorkbenchSearchScoring | undefined, codeIds: readonly (string | undefined)[] | undefined, ordinary: boolean) {
   const original = { ordered: rows, scores: new Map<string, ScoredSearchPosition>(), canToggle: false };
   if (scoring?.state !== 'scored' || !scoring.scored.length) return original;
   if (codeIds ? codeIds.length !== scoring.scored.length : rows.length !== scoring.ordinary_count) return original;
@@ -196,11 +196,15 @@ export function searchResultOrder<T>(rows: readonly T[], keyOf: (row: T) => stri
   const byId = new Map(rows.map(row => [keyOf(row), row]));
   const prefix: T[] = [];
   for (const [offset, position] of scoring.scored.entries()) {
-    const row = codeIds ? byId.get(codeIds[offset]) : rows[position.ordinary_rank - 1];
+    const id = codeIds?.[offset];
+    // A scored code result without a row of its own leaves the other scores in place.
+    if (codeIds && id === undefined) continue;
+    const row = id !== undefined ? byId.get(id) : rows[position.ordinary_rank - 1];
     if (row === undefined || scores.has(keyOf(row))) return original;
     scores.set(keyOf(row), position);
     prefix.push(row);
   }
+  if (!prefix.length) return original;
   if (ordinary) return { ...original, canToggle: true };
   return { ordered: [...prefix, ...rows.filter(row => !scores.has(keyOf(row)))], scores, canToggle: true };
 }

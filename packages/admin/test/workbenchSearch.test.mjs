@@ -7,9 +7,9 @@ import { describe, indexes, namespace, project, query, respond, revision, scopeI
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const compiled = await build({ absWorkingDir: root,
-  stdin: { contents: "export {browserWorkbenchSearch, completeLines} from './src/workbenchSearch'; export {projectObservation} from './src/projectSpace';", resolveDir: root },
+  stdin: { contents: "export {browserWorkbenchSearch, completeLines} from './src/workbenchSearch'; export {projectObservation} from './src/projectSpace'; export {searchResultOrder} from '../ui/src/workbench/search';", resolveDir: root },
   bundle: true, write: false, platform: 'node', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact' });
-const { browserWorkbenchSearch, completeLines, projectObservation } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'));
+const { browserWorkbenchSearch, completeLines, projectObservation, searchResultOrder } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'));
 const unchanged = () => {};
 const ok = (operation, result) => ({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', operation, ok: true, result } });
 
@@ -83,6 +83,41 @@ test('Code search binds scores to their native locations and discloses ordinary 
   assert.deepEqual(fallback.scoring, annotation);
   assert.deepEqual(fallback.citations, rated.citations);
   assert.equal(fallback.scoredCodeIds, undefined);
+});
+
+test('a definition and its use in the same lines are one Code result, and the other scores stay', async () => {
+  const scope = { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision };
+  // The service scores four rows: the definition, its use, a row that the page cannot verify, and the other file.
+  const scoring = { state: 'scored', scope, availability: 'verified', profile_sha256: '09'.repeat(32), ordinary_count: 4, eligible_count: 4,
+    scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 3, score: 0.8 }, { ordinary_rank: 4, score: 0.7 }, { ordinary_rank: 1, score: 0.4 }] };
+  const port = browserWorkbenchSearch(projectObservation(describe(), project),
+    async (operation, request) => ok(operation, respond(operation, request)),
+    async (_id, operation, request) => {
+      const value = respond(operation, request), body = value.result.structuredContent;
+      const rows = body.members[1].result.structuredContent.results, locations = body.agent_evidence.members[1].locations;
+      rows.push({ ...rows[0], kind: 'uses', signature: undefined }, { ...rows[0], kind: 'text' });
+      rows[0].signature = 'fn reads_v1_payout()';
+      locations.push({ ...locations[0], result_pointer: '/members/1/result/structuredContent/results/1' });
+      indexes.slice(0, 2).forEach((index, position) => {
+        const member = body.members[position].result.structuredContent.scope_observation.members[0];
+        member.source_root_ids = [index.rootId];
+        member.memberships = [{ project_id: project }];
+      });
+      body.ranking = [[0, 0], [1, 0], [1, 1], [1, 2]].map(([position, row]) => ({ index_id: indexes[position].id,
+        result_pointer: '/members/' + position + '/result/structuredContent/results/' + row,
+        origin: { index_id: indexes[position].id, project_ids: [project], source_root_id: indexes[position].rootId,
+          source_relative_path: ['src/csv.rs', 'tests/payout.rs'][position], publication: indexes[position].publication } }));
+      value.result._meta = { 'airk.workbench.search-scoring/1': scoring };
+      return ok(operation, value);
+    });
+  const result = await port.search(query, unchanged);
+  const payout = result.citations.filter(row => row.relative === 'tests/payout.rs');
+  assert.deepEqual(payout.map(row => row.excerpt), ['fn reads_v1_payout()'], 'the definition is the row that stays');
+  assert.deepEqual(result.scoredCodeIds.map(id => result.citations.find(row => row.key === id)?.relative),
+    ['tests/payout.rs', undefined, undefined, 'src/csv.rs']);
+  const { ordered, scores, canToggle } = searchResultOrder(result.citations, row => row.key, result.scoring, result.scoredCodeIds, false);
+  assert.equal(canToggle, true);
+  assert.deepEqual(ordered.slice(0, 2).map(row => [row.relative, scores.get(row.key).score]), [['tests/payout.rs', 0.9], ['src/csv.rs', 0.4]]);
 });
 
 test('an unrelated project reply cannot surface in the bookmark or dispatch a stale follow-up', async () => {

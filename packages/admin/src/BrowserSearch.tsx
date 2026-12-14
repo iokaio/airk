@@ -127,6 +127,8 @@ export function BrowserSearch(props: {
   const [treeFilter, setTreeFilter] = useState<TreeSearch>();
   const [busy, setBusy] = useState(false);
   const [busyCount, setBusyCount] = useState(0);
+  // The question that is being asked. Another question can be asked before its answer comes.
+  const [asking, setAsking] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<string>();
   const [validation, setValidation] = useState('');
@@ -266,6 +268,7 @@ export function BrowserSearch(props: {
     rowSerial.current.clear();
     setValidation('');
     setBusy(true);
+    setAsking(requested);
     setBusyCount(effectiveScope ? 1 : readable.length || props.project.members.length || 1);
     setLoadingMore(false);
     setMoreError(undefined);
@@ -508,7 +511,7 @@ export function BrowserSearch(props: {
     kind: treeFilter ? 'passages' : kind,
     scope: treeFilter?.index ?? scope,
     scopes,
-    busy,
+    busy: busy && (searchQuery(query) ?? asking) === asking,
     unavailable,
     scopeLocked: !!treeFilter,
     inputRef: node => { inputRef.current = node; },

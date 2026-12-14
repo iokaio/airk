@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Browser Workbench reads use explicit per-request scope for the bookmarked project.
 import type { QualifiedOrigin, WorkbenchSearchScoring } from '../../contracts-gen/i3';
-import { combinedRows, projectScoredCode, scoredSearch, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
+import { combinedRows, scoredSearch, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
 import { citationRead, continuationOf, defaultCodeSearch, selectedEvidenceIndexes, type EvidenceRequest, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
 import { watchLabel, type TreeFile, type TreeSearch } from './browserProjectTree';
 import { call, callProject, type CallResult } from './api';
@@ -245,9 +245,23 @@ export type WorkbenchSearchResult = {
   native: NativePacket[];
   selection?: Selection;
   scoring?: WorkbenchSearchScoring;
-  scoredCodeIds?: readonly string[];
+  /** The row of each scored result, in the order of the scores. A result without a row of its own has none. */
+  scoredCodeIds?: readonly (string | undefined)[];
   scoredCount?: number;
 };
+
+/** Finds the row of each scored result. The best score of a row counts, and a result that is not on view has no row. */
+function scoredRows(body: Record<string, unknown>, citations: readonly SearchCitation[], scored: readonly { ordinary_rank: number }[]) {
+  const byPointer = new Map(citations.map(citation => [citation.resultPointer, citation]));
+  const taken = new Set<string>();
+  return scored.map(({ ordinary_rank }) => {
+    const item = fields((Array.isArray(body.ranking) ? body.ranking : [])[ordinary_rank - 1]);
+    const row = byPointer.get(string(item.result_pointer));
+    if (!row || row.indexId !== item.index_id || taken.has(row.key)) return undefined;
+    taken.add(row.key);
+    return row.key;
+  });
+}
 
 type SearchContinuation = {
   tool: string;
@@ -538,10 +552,12 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         return enriched;
       }
       const projected = kind === 'code' ? projectCode(raw, scope.indexes) : projectDocuments(raw, scope.indexes);
-      const citations = [...new Map(projected.citations.map(citation => [citation.key, citation])).values()];
+      // The service lists a definition and its uses one by one. Those with the same lines are one row here, the first of them.
+      const rows = new Map<string, SearchCitation>();
+      for (const citation of projected.citations) if (!rows.has(citation.key)) rows.set(citation.key, citation);
+      const citations = [...rows.values()];
       if (annotation) {
-        const mapped = projectScoredCode(raw, citations.map(row => ({ id: row.key, indexId: row.indexId, resultPointer: row.resultPointer })), annotation);
-        result.scoredCodeIds = mapped.scoredCodeIds;
+        if (annotation.state === 'scored') result.scoredCodeIds = scoredRows(raw, projected.citations, annotation.scored);
         result.scoring = annotation;
         result.scoredCount = citations.length;
       }

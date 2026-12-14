@@ -124,6 +124,16 @@ export function person(browser, { between = async () => {} } = {}) {
     }
   }
 
+  /** Opens a list that acts at once on a choice, moves to the option with the arrow keys and takes it with Enter. */
+  async function pick(list, value, options) {
+    await see(`[...((${list})?.options ?? [])].some(option => option.value === ${JSON.stringify(value)} && !option.disabled)`, options);
+    await press(list, options);
+    const steps = await browser.evaluate(`(() => { const node = (${list}), open = [...node.options].filter(option => !option.disabled);
+      return open.findIndex(option => option.value === ${JSON.stringify(value)}) - open.indexOf(node.selectedOptions[0]); })()`);
+    for (let at = 0; at < Math.abs(steps); at++) await key(steps > 0 ? 'ArrowDown' : 'ArrowUp');
+    await key('Enter');
+  }
+
   /** Sets a check box, pressing it only when it has the other state. */
   async function check(box, wanted = true, options) {
     await see(`(${box})?.checkVisibility()`, options);
@@ -138,5 +148,5 @@ export function person(browser, { between = async () => {} } = {}) {
     await see(`(${section}).open`, options);
   }
 
-  return { see, press, key, type, choose, check, open };
+  return { see, press, key, type, choose, pick, check, open };
 }
