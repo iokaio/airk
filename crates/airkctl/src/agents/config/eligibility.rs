@@ -195,7 +195,10 @@ fn git(
     invocation.input = input;
     invocation.remove_env = IGNORED_GIT_VARIABLES.to_vec();
     execute_with_stdout(&invocation, Duration::from_secs(5))
-        .map_err(|_| format!("Git {} did not complete within the archive proof", args[0]))
+        .map_err(|_| {
+            "AIRK could not finish checking this folder with Git. Run git status in the folder, then try again."
+                .into()
+        })
 }
 
 fn git_stdout(

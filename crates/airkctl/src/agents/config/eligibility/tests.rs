@@ -24,6 +24,22 @@ fn config_retained_eligibility_actual_git_and_literal_package_controls() {
 }
 
 #[test]
+fn config_retained_eligibility_git_failure_explains_how_to_check_the_folder() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let program = scratch.path().join("missing-git");
+    let failure = git(&program, scratch.path(), &["check-ignore", "--", ".airk"], None)
+        .err()
+        .expect("the absent Git executable cannot run");
+    assert_eq!(
+        failure,
+        "AIRK could not finish checking this folder with Git. Run git status in the folder, then try again."
+    );
+}
+
+#[test]
 fn config_retained_eligibility_tracked_but_ignored_archive_is_refused() {
     if !airk_ipc::test_support::enter_isolated_git_test() {
         return;
