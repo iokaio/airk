@@ -29,3 +29,10 @@ The index status cases cover the Indexes page. `indexStatus.test.mjs` checks
 what one `indexes.status` reply shows. `indexStatus.dom.test.mjs` runs the
 production shell against a loopback fixture with ready, indexing, failed,
 service-starting and refused indexes, and checks the rendered fields.
+
+Run `node --test packages/admin/test/agentCatalogConsumers.test.mjs` for the
+agent catalog contract and source guard. The test compares the generated rows
+with hand-written capability tables for Windows, macOS and Linux. It also
+checks production package and crate source for new literal agent rosters.
+The reviewed list of existing occurrences can shrink as consumers adopt the
+catalog. The test uses local source only and writes no artifacts.
