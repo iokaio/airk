@@ -211,6 +211,10 @@ pub(super) fn is_bookmark(target: &str) -> bool {
     )
 }
 
+const LOCKED_STYLE: &str = ":root{color-scheme:dark;--surface:#172234;--panel:#1d293b;--ink:#edf1fa;--edge:#43546c;--action:#c7beff}:root[data-airk-appearance=light]{color-scheme:light;--surface:#f2f5fb;--panel:#fff;--ink:#172638;--edge:#becade;--action:#493497}*{box-sizing:border-box}body{margin:0;background:var(--surface);color:var(--ink);font:15px/1.5 system-ui,sans-serif}header{display:flex;justify-content:space-between;align-items:center;padding:8px 16px;border-bottom:1px solid var(--edge);background:var(--panel);font-weight:650}main{max-width:720px;margin:32px auto;padding:0 16px}section{border:1px solid var(--edge);border-radius:6px;background:var(--panel);padding:16px 20px}h1{margin:0;font-size:20px}button{font:inherit;color:var(--action);background:var(--panel);border:1px solid var(--edge);border-radius:4px;padding:4px 8px}code{overflow-wrap:anywhere}.command{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}button:focus-visible{outline:2px solid var(--action);outline-offset:2px}";
+const LOCKED_SCRIPT: &str = "const theme=document.querySelector('#appearance');const key='airk.appearance';let mode='dark';try{if(localStorage.getItem(key)==='light')mode='light'}catch{}function showTheme(){document.documentElement.dataset.airkAppearance=mode;theme.setAttribute('aria-checked',String(mode==='dark'));theme.textContent=mode==='dark'?'Dark':'Light'}showTheme();theme.addEventListener('click',()=>{mode=mode==='dark'?'light':'dark';try{localStorage.setItem(key,mode)}catch{}showTheme()});const command=document.querySelector('#open-command');const status=document.querySelector('#copy-status');document.querySelector('#copy-open').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(command.textContent);status.textContent='Copied'}catch{const range=document.createRange();range.selectNodeContents(command);const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);status.textContent=status.dataset.copyFallback}});";
+const LOCKED_CSP: &str = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-+CcpfRPgCeOveW/eIHhje5ipxmjNL6ozZecMh23cu6g='; script-src 'sha256-fNSMpR7uEt09RdiYNpt+/0c2vFZJArQ6Gn8PhQ4pIEE='";
+
 pub(super) fn locked(target: &str) -> HttpResponse {
     // Only router-validated ASCII shell paths can reach this page.
     let command = if target == "/admin" || target == "/admin/" {
@@ -218,16 +222,31 @@ pub(super) fn locked(target: &str) -> HttpResponse {
     } else {
         format!("airk open --path {target}")
     };
+    let entry = if cfg!(windows) {
+        "Open AIRK Management from the Start menu, use AIRK: Open Management in Browser in VS Code, or run this command."
+    } else {
+        "Use AIRK: Open Management in Browser in VS Code, or run this command in a terminal."
+    };
+    let shortcut = if cfg!(target_os = "macos") {
+        "Command+C"
+    } else {
+        "Ctrl+C"
+    };
     let body = format!(
-        "<!doctype html><html lang=en><meta charset=utf-8><title>Open AIRK</title><main>\
-         <h1>Open AIRK</h1><p>Run this command or choose Open in browser in VS Code.</p>\
-         <p><code>{command}</code> <button type=button>Copy</button></p></main>\
-         <script>document.querySelector('button').onclick=()=>navigator.clipboard.writeText(document.querySelector('code').textContent);</script></html>"
+        "<!doctype html><html lang=en data-airk-appearance=dark><meta charset=utf-8>\
+         <meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Open AIRK Management</title>\
+         <style>{LOCKED_STYLE}</style><body><header>AIRK Management\
+         <button id=appearance type=button role=switch aria-label=\"Dark appearance\" aria-checked=true>Dark</button></header>\
+         <main><section><h1>Open AIRK Management</h1><p>{entry}</p>\
+         <p class=command><code id=open-command>{command}</code><button id=copy-open type=button>Copy command</button></p>\
+         <p id=copy-status role=status data-copy-fallback=\"Could not copy the command. Press {shortcut} to copy the selected text.\"></p>\
+         </section></main><script>{LOCKED_SCRIPT}</script></body></html>"
     );
     let mut response = respond(401, ResponseKind::Shell, None, Bytes::from(body));
-    response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
-        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-w0xJSBz6VHBR61IhgeCL/+XuCKO8e4+riugIUjX8CyY='"
-    ));
+    response.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(LOCKED_CSP),
+    );
     response
 }
 

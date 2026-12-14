@@ -11,6 +11,44 @@ const HOST: &str = "127.0.0.1:41234";
 const ORIGIN: &str = "http://127.0.0.1:41234";
 
 #[tokio::test]
+async fn locked_bookmark_keeps_copy_recovery_and_exact_csp() -> anyhow::Result<()> {
+    let response = locked(PROJECT_PICKER);
+    assert_eq!(response.status(), 401);
+    let policy = response.headers()[header::CONTENT_SECURITY_POLICY]
+        .to_str()?
+        .to_owned();
+    let page = response.into_body().collect().await?.to_bytes();
+    let html = std::str::from_utf8(&page)?;
+    assert!(html.contains(&format!(
+        "id=open-command>airk open --path {PROJECT_PICKER}</code>"
+    )));
+    assert!(html.contains("role=switch aria-label=\"Dark appearance\""));
+    assert!(html.contains("id=copy-status role=status"));
+    assert_eq!(html.contains("from the Start menu"), cfg!(windows));
+    assert!(html.contains(if cfg!(target_os = "macos") {
+        "Press Command+C"
+    } else {
+        "Press Ctrl+C"
+    }));
+    let mut expected =
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+            .to_owned();
+    for (element, directive) in [("style", "style-src"), ("script", "script-src")] {
+        let opening = format!("<{element}>");
+        let closing = format!("</{element}>");
+        let (_, contents) = html.split_once(&opening).unwrap();
+        let (source, _) = contents.split_once(&closing).unwrap();
+        let digest: [u8; 32] = Sha256::digest(source.as_bytes()).into();
+        let encoded = super::super::secrets::secret_text(&digest)
+            .replace('-', "+")
+            .replace('_', "/");
+        expected.push_str(&format!("; {directive} 'sha256-{encoded}='"));
+    }
+    assert_eq!(policy, expected);
+    Ok(())
+}
+
+#[tokio::test]
 async fn browser_access_semantics() -> anyhow::Result<()> {
     let plane = AdminPlane::new(
         Arc::new(|_| Box::pin(async { panic!("unexpected dispatch") })),
