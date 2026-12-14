@@ -143,16 +143,30 @@ impl Peer {
         airk_ipc::endpoint::require_owner_private(&file)?;
         let folders: [PathBuf; 2] = serde_json::from_slice(&std::fs::read(&file)?)?;
         let cwd = std::env::current_dir()?.canonicalize()?;
-        let outer = root
-            .parent()
-            .and_then(Path::parent)
-            .context("fixture TEMP")?
-            .canonicalize()?;
+        let installation = root.parent().context("I4 owner")?.canonicalize()?;
+        let temporary = installation.parent().context("fixture TEMP")?;
         let catalog = cwd.parent().context("fixture catalog")?;
+        let container = catalog.parent().context("fixture source container")?;
+        let fixture_name = container
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("airk-private-fixture-"));
         ensure!(
-            catalog.parent() == Some(outer.as_path()) && folders.iter().any(|dir| dir == &cwd),
-            "expected a registered role folder"
+            !container.starts_with(&installation)
+                && container
+                    .parent()
+                    .is_some_and(|parent| parent.starts_with(temporary))
+                && catalog.ends_with("private")
+                && fixture_name.is_some_and(|name| {
+                    name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+                && folders.iter().any(|dir| dir == &cwd),
+            "expected a registered role folder in the private source fixture"
         );
+        let _catalog = airk_process::directory::OpenedDirectory::open(catalog)?;
+        let _source = airk_process::directory::OpenedDirectory::open(&cwd)?;
+        airk_ipc::endpoint::require_owner_private(catalog)?;
+        airk_ipc::endpoint::require_owner_private(&cwd)?;
         let mut input = std::io::stdin().lock();
         let mut out = std::io::stdout().lock();
         let session = "local-role-session";
