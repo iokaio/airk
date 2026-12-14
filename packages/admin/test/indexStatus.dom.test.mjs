@@ -270,6 +270,72 @@ test('index settings show each reported state and read it again after a change',
   });
 });
 
+test('a settings read that AIRK dropped is made again while its row says so, and not after leaving', edge, async t => {
+  let dropping = false;
+  const reads = [];
+  const dropped = { refusal: { status: 409, error: { class: 'refused', code: 'usage_read_failed', retryable: false,
+    native: { message: 'native project read failed; see the complete result', status: 'usage_read_failed',
+      native: { code: 'service_request_outcome_unknown', status: 'failure' } } } } };
+  const answer = (operation, input) => {
+    switch (operation) {
+      case 'service.health': return { observation: { instance: '11'.repeat(16) } };
+      case 'catalog.page': return { page: { namespace, revision: 7, continuation: null, items: input.catalog_page.request.kind === 'indexes' ? [rows[0]] : [] } };
+      case 'catalog.detail': return { detail: { namespace, revision: 7, item: rows[0] } };
+      case 'indexes.status': return tool(observed);
+      case 'indexes.progress': return { status: 'progress', project: '5c'.repeat(32), project_paused: false, pending_job: null, queued_jobs: [], observation: null };
+      case 'indexes.watch_state': return { status: 'watch', project: '5c'.repeat(32), observation: { enabled: true } };
+      case 'usage.document': reads.push(input.usage_document.read.settings.view);
+        return dropping ? dropped : { status: 'usage_document', document: { enabled: true } };
+      default: return {};
+    }
+  };
+  await withStatusPage(t, answer, async browser => {
+    const state = expected => until(browser, `${setting('Meaning-based search')} === ${JSON.stringify(expected)}`, 'meaning-based search as ' + expected);
+    const pauses = expected => until(browser, `JSON.stringify(window.pauses.map(pause => pause.state)) === ${JSON.stringify(JSON.stringify(expected))}`, 'pauses ' + expected);
+    const refresh = () => clickButton(browser, 'Refresh', '.page-head button, header button');
+    const view = name => clickButton(browser, name, '[aria-label="Index views"] button');
+    await openStatus(browser, READY, 'ready-index');
+    await view('Settings');
+    await state('On | Turn off\u2026');
+    // Only the pause before a repeated read lasts 500 ms, and the test decides when it ends.
+    await browser.evaluate(`{ const later = window.setTimeout.bind(window), cancel = window.clearTimeout.bind(window);
+      window.pauses = [];
+      window.setTimeout = (run, ms, ...rest) => ms === 500 ? -window.pauses.push({ state: 'waiting', end() { this.state = 'ended'; run(); } }) : later(run, ms, ...rest);
+      window.clearTimeout = id => { if (id < 0) { const pause = window.pauses[-id - 1]; if (pause.state === 'waiting') pause.state = 'cancelled'; } else cancel(id); }; }`);
+
+    dropping = true;
+    await refresh();
+    await pauses(['waiting']);
+    await state('Checking\u2026 | Turn off\u2026');
+    await browser.evaluate('window.pauses[0].end()');
+    await pauses(['ended', 'waiting']);
+    dropping = false;
+    await browser.evaluate('window.pauses[1].end()');
+    await state('On | Turn off\u2026');
+    assert.equal(reads.length, 4);
+
+    // Another view of the index ends the read. Coming back starts a new one.
+    dropping = true;
+    await refresh();
+    await pauses(['ended', 'ended', 'waiting']);
+    await view('Overview');
+    await pauses(['ended', 'ended', 'cancelled']);
+    dropping = false;
+    await view('Settings');
+    await state('On | Turn off\u2026');
+    assert.equal(reads.length, 6);
+
+    // So does leaving the index.
+    dropping = true;
+    await refresh();
+    await pauses(['ended', 'ended', 'cancelled', 'waiting']);
+    await backToList(browser);
+    await pauses(['ended', 'ended', 'cancelled', 'cancelled']);
+    assert.equal(reads.length, 7);
+    assert.deepEqual([...new Set(reads)], ['vector_status']);
+  });
+});
+
 test('a folder added a moment ago reads as indexing until its first index is ready', edge, async t => {
   const project = '5c'.repeat(32);
   let step = 'waiting';

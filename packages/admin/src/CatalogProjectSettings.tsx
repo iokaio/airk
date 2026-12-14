@@ -24,6 +24,48 @@ const views: Record<typeof PROJECT_SETTING_VIEWS[number], string> = {
   quota_status: 'Storage use',
 };
 
+/** Runs `run` after `ms`; the returned function cancels it. */
+export type After = (ms: number, run: () => void) => () => void;
+const afterTimeout: After = (ms, run) => { const timer = window.setTimeout(run, ms); return () => window.clearTimeout(timer); };
+const DROPPED_READ_PAUSE_MS = 500;
+const DROPPED_READ_REPEATS = 2;
+
+/** Whether AIRK dropped the read because its list of indexes changed meanwhile. No other reply reads like this. */
+function droppedRead(result: CallResult): boolean {
+  if (result.kind !== 'failed' || result.envelope.error.code !== 'usage_read_failed') return false;
+  const native = record(result.envelope.error.native);
+  return native?.status === 'usage_read_failed' && record(native.native)?.code === 'service_request_outcome_unknown';
+}
+
+/**
+ * Makes one settings read, and makes it again after a dropped one. Only for reads: a change is never sent twice.
+ * `done` gets the last answer. The returned function ends the read, and then nothing more is asked or reported.
+ */
+export function readSetting(read: () => Promise<CallResult>, done: (result: CallResult) => void, repeating = () => {},
+  after: After = afterTimeout): () => void {
+  let live = true;
+  let cancelPause = () => {};
+  const attempt = async (repeats: number): Promise<void> => {
+    const result = await read();
+    if (!live) return;
+    if (repeats === 0 || !droppedRead(result)) { done(result); return; }
+    repeating();
+    cancelPause = after(DROPPED_READ_PAUSE_MS, () => void attempt(repeats - 1));
+  };
+  void attempt(DROPPED_READ_REPEATS);
+  return () => { live = false; cancelPause(); };
+}
+
+/** `call` for settings reads made by a button. A later read, or leaving the page, ends the earlier one. */
+function useSettingCall(): typeof call {
+  const stop = useRef(() => {});
+  useEffect(() => () => stop.current(), []);
+  return (operation, method) => new Promise(done => {
+    stop.current();
+    stop.current = readSetting(() => call(operation, method), done);
+  });
+}
+
 export type SettingView = typeof PROJECT_SETTING_VIEWS[number];
 type SettingFact = readonly [string, string];
 
@@ -135,7 +177,7 @@ function configuredRules(view: SettingView, document: unknown): RuleRow[] | unde
 export function ProjectSettingObservation({ project, name, view, label = 'Check settings' }: {
   project: string; name: string; view: SettingView; label?: string;
 }) {
-  const [state, run, input] = useCatalogCall();
+  const [state, run, input] = useCatalogCall(useSettingCall());
   const result = record(resultOf(state));
   const facts = result?.status === 'usage_document' ? settingFacts(view, result.document) : [];
   const rules = result?.status === 'usage_document' ? configuredRules(view, result.document) : undefined;
@@ -296,19 +338,20 @@ export type SettingState = { on: boolean | null; checking: boolean };
  */
 function useSetting(project: string, reload: number, inView: boolean, report: unknown, operation: Operation, method: unknown,
   pick: (result: Record<string, unknown>) => unknown): SettingState {
-  const [state, run] = useCall();
-  const asked = useRef<{ reload: number; report: unknown } | null>(null);
-  const answer = useRef<{ reload: number; on: boolean | null } | null>(null);
+  const [answer, setAnswer] = useState<{ project: string; reload: number; report: unknown; on: boolean | null } | null>(null);
+  const [repeating, setRepeating] = useState(false);
+  const current = answer?.project === project ? answer : null;
+  const wanted = inView && isDigest(project) && !(current?.reload === reload && current.report === report);
   useEffect(() => {
-    if (!inView || !isDigest(project) || asked.current?.reload === reload && asked.current.report === report) return;
-    asked.current = { reload, report };
-    void run(operation, method);
-  }, [inView, project, reload, report]);
-  if (state.phase === 'done' && asked.current) {
-    const value = pick(record(resultOf(state)) ?? {});
-    answer.current = { reload: asked.current.reload, on: typeof value === 'boolean' ? value : null };
-  }
-  return { on: answer.current?.on ?? null, checking: answer.current?.reload !== reload };
+    if (!wanted) return;
+    const stop = readSetting(() => call(operation, method), result => {
+      const value = pick((result.kind === 'ok' ? record(result.envelope.result) : undefined) ?? {});
+      setRepeating(false);
+      setAnswer({ project, reload, report, on: typeof value === 'boolean' ? value : null });
+    }, () => setRepeating(true));
+    return () => { stop(); setRepeating(false); };
+  }, [wanted, project, reload, report]);
+  return { on: current?.on ?? null, checking: repeating || current?.reload !== reload };
 }
 
 /** Whether AIRK watches this folder for changes. */

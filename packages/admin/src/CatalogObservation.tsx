@@ -19,8 +19,8 @@ export function useObservedInput(run: ReturnType<typeof useCall>[1]) {
   return [observe, input.current] as const;
 }
 
-export function useCatalogCall() {
-  const [state, run] = useCall();
+export function useCatalogCall(invoke?: Parameters<typeof useCall>[0]) {
+  const [state, run] = useCall(invoke);
   return [state, ...useObservedInput(run)] as const;
 }
 
