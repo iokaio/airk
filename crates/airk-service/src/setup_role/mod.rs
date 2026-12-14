@@ -515,7 +515,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             effects::require_no_service(&setup.state()).await?;
         }
         let placement = setup.placement_kind()?;
-        if in_place::is_replacement(&setup.operation) || setup.existing.is_some() {
+        if in_place::is_replacement_request(&setup.operation) || setup.existing.is_some() {
             ensure!(
                 placement == setup.operation.kind && request.mode == SetupMode::Prepare,
                 "in_place_prepare_required: prepare the verified {placement:?} before replacing installed files"
@@ -1191,6 +1191,95 @@ impl Setup {
         Ok(())
     }
 
+    fn unix_setup_refusal(
+        &self,
+        installed: &Installed,
+        reason: &str,
+        next: Option<&str>,
+        code: Option<&str>,
+        verified_open: bool,
+    ) -> String {
+        let record = &installed.record;
+        let installed_as = match record.installed_by.installer {
+            Installer::Portable => "as a portable copy",
+            Installer::AppFirstLaunch => "by opening the AIRK app",
+            Installer::InstallSh => "with install.sh",
+            Installer::Dmg => "from an AIRK disk image",
+            Installer::Inno => "with Windows Setup",
+        };
+        let relative = record.executables.airkctl.path.replace('\\', "/");
+        let client = if record.locations.program.ends_with('/') {
+            format!("{}{relative}", record.locations.program)
+        } else {
+            format!("{}/{relative}", record.locations.program)
+        };
+        let quoted = Self::posix_quote(&client);
+        let mut text = if record.installed_by.installer == Installer::AppFirstLaunch {
+            format!(
+                "AIRK Service {} was installed {} in {}. {reason} Your indexes and settings are unchanged.",
+                record.version, installed_as, record.locations.program,
+            )
+        } else {
+            format!(
+                "AIRK Service {} is installed {} in {}. {reason} Your indexes and settings are unchanged.",
+                record.version, installed_as, record.locations.program,
+            )
+        };
+        if verified_open {
+            text.push_str(&format!("\n{quoted} open"));
+        }
+        if let Some(next) = next {
+            text.push('\n');
+            text.push_str(next);
+        }
+        if let Some(code) = code {
+            text.push('\n');
+            text.push_str(code);
+        }
+        text
+    }
+
+    fn posix_quote(text: &str) -> String {
+        format!("'{}'", text.replace('\'', "'\"'\"'"))
+    }
+
+    fn unix_package_reason(&self) -> &'static str {
+        match self.host {
+            Host::Linux => "This Linux installer can only replace AIRK installed with install.sh.",
+            Host::Macos => {
+                "This disk image can only replace AIRK installed from an AIRK disk image."
+            }
+            Host::Windows => "This installer can only replace its matching AIRK package.",
+        }
+    }
+
+    fn unix_error_code(error: &anyhow::Error) -> Option<String> {
+        let text = error.to_string();
+        let code = text.split_once(':')?.0;
+        (!code.is_empty()
+            && code
+                .bytes()
+                .all(|byte| byte == b'_' || byte.is_ascii_lowercase() || byte.is_ascii_digit()))
+        .then(|| code.to_owned())
+    }
+
+    fn unix_proof_diagnostic(installed: &Installed, code: &str) -> Option<String> {
+        matches!(
+            code,
+            "in_place_payload_unverified"
+                | "in_place_state_incompatible"
+                | "in_place_version_unverified"
+                | "installation_unverified"
+                | "removal_ownership_unproven"
+        )
+        .then(|| {
+            format!(
+                "ls -la {}",
+                Self::posix_quote(&installed.record.locations.program)
+            )
+        })
+    }
+
     fn clean_break_blocker(&self) -> Option<String> {
         self.existing.as_ref().map(|installed| format!(
             "clean_break_uninstall_required: complete the installed AIRK Service's owned uninstall before installing again. Review its index and local state removal. For AIRK Service {} in {} the state is {}, the default index storage is {}, the cache is {}, and the logs are {}. A new catalog starts empty and needs explicit indexing.",
@@ -1204,18 +1293,17 @@ impl Setup {
     }
 
     fn owns_in_place_locations(&self) -> bool {
-        self.operation.requested_by == "inno"
-            && self.existing.as_ref().is_some_and(|installed| {
-                installed.record.schema == RECORD_SCHEMA
-                    && installed.record.installed_by.installer == Installer::Inno
-                    && installed.record.locations == self.operation.locations
-            })
+        self.existing.as_ref().is_some_and(|installed| {
+            installed.record.schema == RECORD_SCHEMA
+                && in_place::same_package(self.host, &self.operation, &installed.record)
+                && installed.record.locations == self.operation.locations
+        })
     }
 
     fn placement_kind(&self) -> Result<airk_core::install_record::OperationKind> {
         let Some(installed) = &self.existing else {
             ensure!(
-                !in_place::is_replacement(&self.operation),
+                !in_place::is_replacement_request(&self.operation),
                 "in_place_installation_missing: no current AIRK Service to upgrade or repair"
             );
             return Ok(self.operation.kind);
@@ -1227,19 +1315,151 @@ impl Setup {
         {
             bail!("{}", uninstall_first(installed));
         }
-        if (self.operation.requested_by != "inno"
-            || installed.record.schema != RECORD_SCHEMA
-            || installed.record.installed_by.installer != Installer::Inno)
-            && let Some(blocker) = self.clean_break_blocker()
-        {
-            bail!("{blocker}");
+        let unix_installer_request =
+            in_place::is_unix_installer_request(self.host, &self.operation);
+        if !in_place::same_package(self.host, &self.operation, &installed.record) {
+            if unix_installer_request {
+                bail!(
+                    "{}",
+                    self.unix_setup_refusal(
+                        installed,
+                        self.unix_package_reason(),
+                        None,
+                        Some("clean_break_uninstall_required"),
+                        true,
+                    )
+                );
+            }
+            if let Some(blocker) = self.clean_break_blocker() {
+                bail!("{blocker}");
+            }
         }
-        let kind = in_place::replacement_kind(
+        if installed.record.schema != RECORD_SCHEMA {
+            if unix_installer_request {
+                let next = format!(
+                    "ls -la {}",
+                    Self::posix_quote(&installed.record.locations.program)
+                );
+                bail!(
+                    "{}",
+                    self.unix_setup_refusal(
+                        installed,
+                        "This installation uses an older AIRK installation record.",
+                        Some(&next),
+                        Some("clean_break_uninstall_required"),
+                        false,
+                    )
+                );
+            }
+            if let Some(blocker) = self.clean_break_blocker() {
+                bail!("{blocker}");
+            }
+        }
+        let kind = match in_place::replacement_kind(
+            self.host,
             &installed.record,
             &self.operation,
             &self.inventory.version,
-        )?;
-        in_place::verify_installation(self, installed)?;
+        ) {
+            Ok(kind) => kind,
+            Err(error) if in_place::is_unix_installer_request(self.host, &self.operation) => {
+                let Some(code) = Self::unix_error_code(&error) else {
+                    return Err(error);
+                };
+                let reason = match code.as_str() {
+                    "in_place_downgrade_refused" => format!(
+                        "This package contains {}, which is older than the installed version.",
+                        self.inventory.version
+                    ),
+                    "in_place_locations_mismatch" => {
+                        "An in-place setup must use the five installed folders.".into()
+                    }
+                    "in_place_reset_refused" => {
+                        "An in-place upgrade or repair must keep the installed data.".into()
+                    }
+                    "in_place_state_incompatible" => {
+                        let detail = error
+                            .chain()
+                            .skip(1)
+                            .map(ToString::to_string)
+                            .filter(|reason| !reason.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(": ");
+                        if detail.is_empty() {
+                            "The retained AIRK state cannot be read by this version.".into()
+                        } else {
+                            detail
+                        }
+                    }
+                    "in_place_version_unverified" => {
+                        "The installed AIRK version cannot be verified.".into()
+                    }
+                    _ => error.to_string(),
+                };
+                let next = match code.as_str() {
+                    "in_place_downgrade_refused" => Some(format!(
+                        "Use a matching installer for {} or newer to update.",
+                        installed.record.version
+                    )),
+                    "in_place_locations_mismatch" => {
+                        let locations = &installed.record.locations;
+                        let installer = match self.host {
+                            Host::Linux => "./install.sh",
+                            Host::Macos => "./Install\\ AIRK.command",
+                            Host::Windows => return Err(error),
+                        };
+                        Some(format!(
+                            "{installer} --program-dir {} --data-dir {} --state-dir {} --cache-dir {} --logs-dir {}",
+                            Self::posix_quote(&locations.program),
+                            Self::posix_quote(&locations.data),
+                            Self::posix_quote(&locations.state),
+                            Self::posix_quote(&locations.cache),
+                            Self::posix_quote(&locations.logs),
+                        ))
+                    }
+                    _ => None,
+                };
+                let diagnostic = Self::unix_proof_diagnostic(installed, &code);
+                let next = next.or(diagnostic);
+                let verified_open = matches!(
+                    code.as_str(),
+                    "in_place_downgrade_refused"
+                        | "in_place_locations_mismatch"
+                        | "in_place_reset_refused"
+                );
+                bail!(
+                    "{}",
+                    self.unix_setup_refusal(
+                        installed,
+                        &reason,
+                        next.as_deref(),
+                        Some(&code),
+                        verified_open,
+                    )
+                );
+            }
+            Err(error) => return Err(error),
+        };
+        if let Err(error) = in_place::verify_installation(self, installed) {
+            if in_place::is_unix_installer_request(self.host, &self.operation) {
+                let Some(code) = Self::unix_error_code(&error) else {
+                    return Err(error);
+                };
+                let reason = error.to_string();
+                let diagnostic = Self::unix_proof_diagnostic(installed, &code);
+                bail!(
+                    "{}",
+                    self.unix_setup_refusal(
+                        installed,
+                        &reason,
+                        diagnostic.as_deref(),
+                        Some(&code),
+                        false,
+                    )
+                );
+            }
+            return Err(error);
+        }
         Ok(kind)
     }
 
@@ -1269,7 +1489,7 @@ impl Setup {
     }
 
     fn retire(&mut self) -> Result<()> {
-        if in_place::is_replacement(&self.operation) {
+        if in_place::is_replacement_request(&self.operation) {
             return self.record(
                 SetupPhase::PredecessorsRetired,
                 "skipped",
@@ -1392,7 +1612,7 @@ impl Setup {
                 effects::checkpoint_stopped_registry(control)?;
             }
         }
-        if self.mode == Mode::Prepare && in_place::is_replacement(&self.operation) {
+        if self.mode == Mode::Prepare && in_place::is_replacement_request(&self.operation) {
             in_place::verify_state(&self.state())?;
             // The wrapper will replace the on-disk inventory during placement.
             in_place::retain_prior_inventory(self)?;
@@ -1485,7 +1705,7 @@ impl Setup {
 
     fn verify_placement(&mut self) -> Result<()> {
         let signatures = self.verify_payload()?;
-        let (files, folders) = if in_place::is_replacement(&self.operation) {
+        let (files, folders) = if in_place::is_replacement_request(&self.operation) {
             in_place::retire_prior_payload(self)?
         } else {
             (0, 0)
@@ -1508,7 +1728,7 @@ impl Setup {
 
     /// Keep the original identity for in-place placement and its login integration.
     fn install_id(&self) -> Incarnation {
-        if in_place::is_replacement(&self.operation)
+        if in_place::is_replacement_request(&self.operation)
             && let Some(installed) = &self.existing
         {
             return installed.record.install_id;
@@ -1831,7 +2051,7 @@ impl Setup {
     /// retire. A failure leaves the CA and its receipt for review and is
     /// recorded, never fatal.
     fn retire_legacy_trust(&mut self) -> Result<()> {
-        if in_place::is_replacement(&self.operation) {
+        if in_place::is_replacement_request(&self.operation) {
             return self.record(
                 SetupPhase::LegacyTrustRetired,
                 "skipped",
@@ -2514,8 +2734,10 @@ impl Setup {
             self.placement_kind()
         };
         let kind = placement.as_ref().copied().unwrap_or(self.operation.kind);
+        let refused_unix_installer =
+            placement.is_err() && in_place::is_unix_installer_request(self.host, &self.operation);
         let replacing = self.owns_in_place_locations();
-        let (predecessors, mut unretired) = if replacing {
+        let (predecessors, mut unretired) = if replacing || refused_unix_installer {
             (Vec::new(), Vec::new())
         } else {
             (
@@ -2526,11 +2748,15 @@ impl Setup {
         if let Some(reset) = reset {
             reset.verify(&files::pointer_path()?)?;
         }
-        let (problems, set_aside) = self.review_locations(
-            reset.map(predecessor_reset::Predecessor::locations),
-            reusable_program,
-            adopting_kept_data,
-        )?;
+        let (problems, set_aside) = if refused_unix_installer {
+            (Vec::new(), Vec::new())
+        } else {
+            self.review_locations(
+                reset.map(predecessor_reset::Predecessor::locations),
+                reusable_program,
+                adopting_kept_data,
+            )?
+        };
         let mut blockers: Vec<String> = if plan::removes(self.operation.kind) {
             Vec::new()
         } else {
@@ -2582,10 +2808,17 @@ impl Setup {
                 kind if plan::removes(kind) => "removes it and keeps its owned local data",
                 _ => "requires its owned uninstall before a fresh installation",
             };
-            text.push_str(&format!(
-                "AIRK Service {} is installed in {}. This setup {action}.\r\n",
-                installed.record.version, installed.record.locations.program,
-            ));
+            if refused_unix_installer {
+                text.push_str(&format!(
+                    "AIRK Service {} is installed in {}. The existing installation and its data remain unchanged.\r\n",
+                    installed.record.version, installed.record.locations.program,
+                ));
+            } else {
+                text.push_str(&format!(
+                    "AIRK Service {} is installed in {}. This setup {action}.\r\n",
+                    installed.record.version, installed.record.locations.program,
+                ));
+            }
         }
         if let Some(reset) = reset {
             text.push_str(&reset.disclosure());
@@ -2627,7 +2860,7 @@ impl Setup {
         if let Some(notice) = leftovers::leftover_notice(&unretired, &folder.join("plan.json")) {
             text.push_str(&notice.replace('\n', "\r\n"));
         }
-        if let Some(found) = &self.takeover {
+        if !refused_unix_installer && let Some(found) = &self.takeover {
             text.push_str(&format!(
                 "The {}. It cannot finish, so this setup will take over; its record is kept in the setup history.\r\n",
                 found.describe()

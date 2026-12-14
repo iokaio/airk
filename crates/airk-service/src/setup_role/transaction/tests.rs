@@ -911,6 +911,44 @@ fn failed_receipt(operation: &SetupOperation) -> SetupReceipt {
 }
 
 #[test]
+fn failed_prepared_unix_replacement_refuses_foreign_operation_takeover() -> Result<()> {
+    for (requester, installer) in [
+        ("install-sh", Installer::InstallSh),
+        ("dmg", Installer::Dmg),
+    ] {
+        let mut f = fixture(false)?;
+        f.operation.kind = OperationKind::Upgrade;
+        f.operation.requested_by = requester.into();
+        for image in [&mut f.original, &mut f.candidate] {
+            image.record.installed_by.installer = installer;
+            image.pointer.record_sha256 = files::digest_bytes(&canonical(&image.record));
+            image.validate().map_err(refusal)?;
+        }
+        write(&f.pointer, &canonical(&f.original.pointer))?;
+        write(
+            &Path::new(&f.original.record.locations.program).join(RECORD_FILE),
+            &canonical(&f.original.record),
+        )?;
+        let mut owner = admit(&f, false)?;
+        owner.ensure_roots()?;
+        owner.advance(Stage::Prepared)?;
+        drop(owner);
+        files::write_receipt(
+            &OpenedDirectory::open(Path::new(&f.operation.locations.state))?,
+            &failed_receipt(&f.operation),
+        )?;
+        let mut next = f.operation.clone();
+        next.operation_id = Incarnation::from_bytes([0x0f; 16]);
+        assert!(
+            abandoned_owner(&f.pointer, &next, f.operation.created_unix_ms)?.is_none(),
+            "{requester} replacement failure must resume the exact operation"
+        );
+        assert!(supersede_abandoned(&f.pointer, &next, f.operation.created_unix_ms)?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn a_failed_owner_of_another_operation_is_archived_and_released_under_takeover() -> Result<()> {
     // 1.8.202: a failed setup left its owner unsettled; only its own broken
     // image could resume it. Decision 15 Nov 2026: another verified operation
@@ -1752,6 +1790,7 @@ fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<
 
     fixture.operation.options.delete_indexes = IndexDeletion::Keep;
     fixture.operation.kind = super::super::in_place::replacement_kind(
+        plan::Host::Windows,
         &fixture.original.record,
         &fixture.operation,
         &fixture.candidate.record.version,
@@ -1792,12 +1831,118 @@ fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<
 }
 
 #[test]
+fn unix_proof_failures_offer_only_read_only_folder_inspection() -> Result<()> {
+    let mut f = fixture(false)?;
+    f.original.record.locations.program = "/home/arya/AIRK service".into();
+    let installed = Installed {
+        pointer: f.original.pointer.clone(),
+        record: f.original.record.clone(),
+    };
+    let diagnostic =
+        super::super::Setup::unix_proof_diagnostic(&installed, "in_place_payload_unverified")
+            .context("known proof failure should have a diagnostic")?;
+    assert_eq!(diagnostic, "ls -la '/home/arya/AIRK service'");
+    assert!(!diagnostic.contains(" open"));
+    assert!(super::super::Setup::unix_proof_diagnostic(&installed, "unrelated_refusal").is_none());
+    Ok(())
+}
+
+#[test]
+fn unix_package_payload_modes_match_published_packages() {
+    let owner = 1000;
+    assert!(super::super::in_place::unix_package_metadata_allowed(
+        true, owner, owner, 0o755, 1
+    ));
+    assert!(super::super::in_place::unix_package_metadata_allowed(
+        true, owner, owner, 0o644, 1
+    ));
+    assert!(!super::super::in_place::unix_package_metadata_allowed(
+        true, owner, owner, 0o664, 1
+    ));
+    assert!(!super::super::in_place::unix_package_metadata_allowed(
+        true,
+        owner + 1,
+        owner,
+        0o644,
+        1
+    ));
+    assert!(!super::super::in_place::unix_package_metadata_allowed(
+        true, owner, owner, 0o644, 2
+    ));
+}
+
+#[test]
+fn replacement_request_refuses_missing_predecessor_on_any_host() -> Result<()> {
+    let mut f = fixture(false)?;
+    for (host, requester, installer) in [
+        (plan::Host::Linux, "dmg", Installer::Dmg),
+        (plan::Host::Macos, "install-sh", Installer::InstallSh),
+        (plan::Host::Windows, "install-sh", Installer::InstallSh),
+    ] {
+        f.operation.kind = OperationKind::Upgrade;
+        f.operation.requested_by = requester.into();
+        f.original.record.installed_by.installer = installer;
+        assert!(super::super::in_place::is_replacement_request(&f.operation));
+        assert!(!super::super::in_place::same_package(
+            host,
+            &f.operation,
+            &f.original.record,
+        ));
+    }
+    f.operation.requested_by = "airkctl-portable".into();
+    assert!(!super::super::in_place::is_replacement_request(
+        &f.operation
+    ));
+    Ok(())
+}
+
+#[test]
+fn unix_setup_classifies_same_installer_repair_and_upgrade() -> Result<()> {
+    let mut f = fixture(false)?;
+    set_versions(&mut f, "1.9.0", "1.9.1")?;
+    f.operation.options.delete_indexes = IndexDeletion::Keep;
+    for (host, requester, installer) in [
+        (plan::Host::Linux, "install-sh", Installer::InstallSh),
+        (plan::Host::Macos, "dmg", Installer::Dmg),
+    ] {
+        f.operation.requested_by = requester.into();
+        f.original.record.installed_by.installer = installer;
+        assert_eq!(
+            super::super::in_place::replacement_kind(
+                host,
+                &f.original.record,
+                &f.operation,
+                "1.9.1",
+            )
+            .with_context(|| requester.to_owned())?,
+            OperationKind::Upgrade
+        );
+        assert_eq!(
+            super::super::in_place::replacement_kind(
+                host,
+                &f.original.record,
+                &f.operation,
+                "1.9.0",
+            )
+            .with_context(|| requester.to_owned())?,
+            OperationKind::Repair
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn in_place_repair_and_downgrade_follow_the_installed_release() -> Result<()> {
     let mut f = fixture(false)?;
     set_versions(&mut f, "1.8.217", "1.8.217")?;
     f.operation.options.delete_indexes = IndexDeletion::Keep;
     let kind = |candidate| {
-        super::super::in_place::replacement_kind(&f.original.record, &f.operation, candidate)
+        super::super::in_place::replacement_kind(
+            plan::Host::Windows,
+            &f.original.record,
+            &f.operation,
+            candidate,
+        )
     };
     assert_eq!(kind("1.8.217")?, OperationKind::Repair);
     assert_eq!(kind("1.9.0")?, OperationKind::Upgrade);
@@ -1810,10 +1955,15 @@ fn in_place_repair_and_downgrade_follow_the_installed_release() -> Result<()> {
     let mut incompatible = f.original.record;
     incompatible.contracts.state = "airk-state/2".into();
     assert!(
-        super::super::in_place::replacement_kind(&incompatible, &f.operation, "1.9.0")
-            .unwrap_err()
-            .to_string()
-            .starts_with("in_place_state_incompatible:")
+        super::super::in_place::replacement_kind(
+            plan::Host::Windows,
+            &incompatible,
+            &f.operation,
+            "1.9.0"
+        )
+        .unwrap_err()
+        .to_string()
+        .starts_with("in_place_state_incompatible:")
     );
     Ok(())
 }

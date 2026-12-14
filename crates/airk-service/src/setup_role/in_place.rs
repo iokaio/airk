@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Admission for a verified current-format Inno replacement in the same roots.
+//! Admission for a verified same-package replacement at the same roots.
 use super::*;
 use airk_core::install_record::{
     IndexDeletion, OperationKind,
@@ -9,23 +9,60 @@ use airk_installer::runtime_install::state_contract::release_version;
 use airk_store::service::registry::{catalog, checkpoint, runtime_contract};
 use std::{collections::HashSet, io::ErrorKind};
 
-pub(super) fn is_replacement(operation: &SetupOperation) -> bool {
-    operation.requested_by == "inno"
-        && matches!(
-            operation.kind,
-            OperationKind::Repair | OperationKind::Upgrade
-        )
+fn replacement_package(requester: &str) -> Option<(plan::Host, Installer)> {
+    match requester {
+        "inno" => Some((plan::Host::Windows, Installer::Inno)),
+        "install-sh" => Some((plan::Host::Linux, Installer::InstallSh)),
+        "dmg" => Some((plan::Host::Macos, Installer::Dmg)),
+        _ => None,
+    }
+}
+
+fn requested_replacement(operation: &SetupOperation) -> Option<(plan::Host, Installer)> {
+    match operation.kind {
+        OperationKind::Repair | OperationKind::Upgrade => {
+            replacement_package(&operation.requested_by)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn is_unix_installer_request(host: plan::Host, operation: &SetupOperation) -> bool {
+    matches!(
+        replacement_package(&operation.requested_by),
+        Some((plan::Host::Linux, Installer::InstallSh)) if host == plan::Host::Linux
+    ) || matches!(
+        replacement_package(&operation.requested_by),
+        Some((plan::Host::Macos, Installer::Dmg)) if host == plan::Host::Macos
+    )
+}
+
+pub(super) fn same_package(
+    host: plan::Host,
+    operation: &SetupOperation,
+    installed: &InstallRecord,
+) -> bool {
+    replacement_package(&operation.requested_by) == Some((host, installed.installed_by.installer))
+}
+
+pub(super) fn is_replacement_request(operation: &SetupOperation) -> bool {
+    requested_replacement(operation).is_some()
+}
+
+pub(super) fn is_unix_replacement(operation: &SetupOperation, installed: &InstallRecord) -> bool {
+    requested_replacement(operation).is_some_and(|(host, installer)| {
+        host != plan::Host::Windows && installer == installed.installed_by.installer
+    })
 }
 
 pub(super) fn replacement_kind(
+    host: plan::Host,
     installed: &InstallRecord,
     operation: &SetupOperation,
     version: &str,
 ) -> Result<OperationKind> {
     ensure!(
-        operation.requested_by == "inno"
-            && installed.installed_by.installer == Installer::Inno
-            && installed.schema == RECORD_SCHEMA,
+        same_package(host, operation, installed) && installed.schema == RECORD_SCHEMA,
         "clean_break_uninstall_required: complete the original owned uninstall before replacing this installation"
     );
     ensure!(
@@ -72,6 +109,41 @@ pub(super) fn verify_kept_state(control: &Path) -> Result<()> {
         .context("kept_data_format_unsupported: cannot read the airk-state/1 service registry, catalog or index format")
 }
 
+#[cfg(any(unix, test))]
+pub(super) fn unix_package_metadata_allowed(
+    is_file: bool,
+    uid: u32,
+    effective_uid: u32,
+    mode: u32,
+    links: u64,
+) -> bool {
+    is_file && uid == effective_uid && links == 1 && mode & 0o022 == 0
+}
+
+fn require_replacement_payload(path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        airk_ipc::endpoint::require_owner_private(path)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::symlink_metadata(path)?;
+        ensure!(
+            unix_package_metadata_allowed(
+                metadata.is_file(),
+                metadata.uid(),
+                // SAFETY: geteuid has no pointer arguments or failure mode.
+                unsafe { libc::geteuid() },
+                metadata.mode(),
+                metadata.nlink(),
+            ),
+            "file is not an owned, single-link package payload"
+        );
+        Ok(())
+    }
+}
+
 pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Result<()> {
     let pointer_path = files::pointer_path()?;
     let program = Path::new(&installed.record.locations.program);
@@ -88,7 +160,7 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
     };
     inno::require_start_custody(&image)?;
     let digest = transaction::approved_inventory(&pointer_path, installed)?
-        .context("in_place_payload_unverified: the original Inno payload inventory has no completed setup proof")?;
+        .context("in_place_payload_unverified: the original package payload inventory has no completed setup proof")?;
     let original = files::read_inventory(&program.join(INVENTORY_FILE), digest)?;
     let record = &installed.record;
     ensure!(
@@ -121,7 +193,7 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
         let known = original.files.get(relative).with_context(|| {
             format!("in_place_payload_unverified: {relative} belongs to no verified payload")
         })?;
-        airk_ipc::endpoint::require_owner_private(&path)?;
+        require_replacement_payload(&path)?;
         ensure!(
             files::digest_file(&path)? == (known.sha256, known.bytes),
             "in_place_payload_unverified: {relative} changed since installation"
@@ -147,7 +219,7 @@ fn retained_prior_inventory(
     );
     let pointer = files::pointer_path()?;
     let digest = airk_ipc::install_reader::completed_inventory(&pointer, prior)?
-        .context("in_place_payload_unverified: the original Inno payload inventory has no completed setup proof")?;
+        .context("in_place_payload_unverified: the original package payload inventory has no completed setup proof")?;
     let program = owner
         .pinned_root("program")?
         .context("program root not pinned")?;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native custody for the reviewed private setup owner. Ordinary I4 readers
 //! remain strict; only this exact-operation path classifies interrupted bytes.
-use super::{Installed, files, plan};
+use super::{Installed, files, in_place, plan};
 use airk_core::{
     identity::Incarnation,
     install_record::{
@@ -112,6 +112,17 @@ pub(super) fn abandoned_owner(
     if active.operation == *operation
         || active.stage == Stage::Settled
         || plan::removes(active.operation.kind)
+    {
+        return Ok(None);
+    }
+    // Unix placement can already have changed the program after Prepare.
+    // An expired operation or a failed start must keep its original owner.
+    if matches!(active.stage, Stage::Prepared | Stage::PairPublished)
+        && let Target::Place { publication } = &active.target
+        && publication
+            .prior
+            .as_ref()
+            .is_some_and(|prior| in_place::is_unix_replacement(&active.operation, &prior.record))
     {
         return Ok(None);
     }

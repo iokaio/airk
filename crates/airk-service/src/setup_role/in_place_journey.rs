@@ -1971,6 +1971,139 @@ async fn partial_same_location_upgrade_resumes_original_operation() -> Result<()
     Ok(())
 }
 
+#[test]
+fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> {
+    let fixture = fixture(false)?;
+    let _scope = scoped_platform(&fixture, std::env::current_exe()?);
+    let payload = fixture.pointer.with_file_name("candidate-wrapper");
+    let old = &fixture.original.record;
+    let (operation, operation_path) = stage_candidate(
+        &fixture,
+        old,
+        &payload,
+        "1.9.0",
+        fixture.operation.operation_id,
+        OperationKind::Install,
+        &[],
+    )?;
+    let inventory = files::read_inventory(
+        &payload.join(INVENTORY_FILE),
+        operation.payload_inventory_sha256,
+    )?;
+    let mut setup = Setup {
+        receipt: new_receipt(&operation),
+        operation,
+        operation_path,
+        mode: Mode::Prepare,
+        inventory,
+        existing: Some(Installed {
+            pointer: fixture.original.pointer.clone(),
+            record: old.clone(),
+        }),
+        clock,
+        host: Host::Linux,
+        readiness: None,
+        owner: None,
+        purge_control: None,
+        takeover: None,
+    };
+    for (host, requester, installer, program, executable, reason, code) in [
+        (
+            Host::Linux,
+            "install-sh",
+            Installer::Portable,
+            "/home/arya/AIRK portable",
+            "runtime/airk",
+            "This Linux installer can only replace AIRK installed with install.sh.",
+            "clean_break_uninstall_required",
+        ),
+        (
+            Host::Macos,
+            "dmg",
+            Installer::AppFirstLaunch,
+            "/Users/arya/Applications/AIRK Service",
+            "AIRK.app/Contents/MacOS/airk",
+            "This disk image can only replace AIRK installed from an AIRK disk image.",
+            "clean_break_uninstall_required",
+        ),
+        (
+            Host::Linux,
+            "install-sh",
+            Installer::InstallSh,
+            "/home/arya/.local/lib/airk-service",
+            "bin/airk",
+            "This package contains 1.9.0, which is older than the installed version.",
+            "in_place_downgrade_refused",
+        ),
+    ] {
+        setup.host = host;
+        setup.operation.requested_by = requester.into();
+        setup.operation.options.delete_indexes = IndexDeletion::Keep;
+        setup.operation.locations.program = program.into();
+        let installed = &mut setup.existing.as_mut().unwrap().record;
+        installed.version = "1.9.1".into();
+        installed.locations.program = program.into();
+        installed.executables.airkctl.path = executable.into();
+        installed.installed_by.installer = installer;
+        let refusal = setup.placement_kind().unwrap_err().to_string();
+        assert!(refusal.contains("AIRK Service 1.9.1"));
+        if installer == Installer::Portable {
+            assert!(
+                refusal.contains("installed as a portable copy"),
+                "{refusal}"
+            );
+        }
+        assert!(refusal.contains(program));
+        assert!(refusal.contains(reason), "{refusal}");
+        assert!(refusal.contains("Your indexes and settings are unchanged."));
+        assert!(refusal.contains(&format!("'{program}/{executable}' open")));
+        assert!(refusal.ends_with(code), "{refusal}");
+    }
+
+    let installed = &mut setup.existing.as_mut().unwrap().record;
+    installed.schema = "airk-install-record/1".into();
+    let refusal = setup.placement_kind().unwrap_err().to_string();
+    assert!(
+        refusal.contains("This installation uses an older AIRK installation record."),
+        "{refusal}",
+    );
+    assert!(refusal.contains("Your indexes and settings are unchanged."));
+    assert!(
+        refusal.ends_with("clean_break_uninstall_required"),
+        "{refusal}"
+    );
+    setup.operation.locations = old.locations.clone();
+    setup.existing.as_mut().unwrap().record.locations = old.locations.clone();
+    setup.plan_report(None, false, false, false)?;
+    let report: Value = serde_json::from_slice(&fs::read(payload.join("plan.json"))?)?;
+    for field in [
+        "location_problems",
+        "predecessors",
+        "leftovers",
+        "set_aside",
+    ] {
+        assert_eq!(report[field], json!([]), "{field}");
+    }
+    assert!(
+        report["blockers"][0]
+            .as_str()
+            .unwrap()
+            .ends_with("clean_break_uninstall_required"),
+        "{report}",
+    );
+    let text = fs::read_to_string(payload.join("plan.txt"))?;
+    assert!(
+        !text.contains("requires its owned uninstall"),
+        "The native plan must not tell the user to remove the retained install: {text}",
+    );
+    let command = format!("ls -la '{}'", old.locations.program);
+    assert!(
+        text.lines().any(|line| line.trim() == command),
+        "The complete diagnostic command must be directly copyable: {text}",
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn in_place_upgrade_refuses_unlisted_notice_at_candidate_destination() -> Result<()> {
     let relative = "notices/dependencies/previous-runtime/support/LICENSE-new.txt";

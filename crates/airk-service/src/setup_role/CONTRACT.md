@@ -176,16 +176,24 @@ The state root may contain setup receipts. An admitted placing operation
 resumes under its original custody and exact inventory. The inventory version
 must equal the setup executable's build.
 
-### Current-format Windows replacement
+### Current-format in-place replacement
 
-A Windows Inno plan classifies a verified `airk-install-record/2` at the same
-five locations as `upgrade` for a newer release or `repair` for the installed
-release. It refuses an older candidate, a change of roots, or a reset request.
-The existing installation must have a verified pair, finalized Inno custody
-and a completed payload inventory. Existing candidate destinations and
-predecessor-only payload files must be regular private files that match the
-original approved inventory. Other files do not authorize replacement or
-removal.
+Native setup matches Windows Inno, Linux shell and macOS disk image requests
+to installations of the same type on their own host. A verified
+`airk-install-record/2` at the same five locations classifies as `upgrade`
+for a newer release or `repair` for the installed release. Setup refuses an
+older candidate, a change of roots, or a reset request before draining the
+service. The existing installation must have a verified pair and completed
+payload inventory. A replacement request without that installation cannot
+create a fresh installation.
+
+Windows Inno also requires finalized Inno custody. Its existing candidate
+destinations and predecessor-only payload files must be regular private
+files matching the original approved inventory. Installed Unix payload
+files may be readable by other users. They must be regular, owned by the
+setup user, single-linked, and writable only by the owner. Setup compares
+their length and digest with the approved inventory. Requests, receipts
+and private installation records still require owner-only access.
 
 Prepare saves the original inventory under the admitted operation in the
 private setup receipts before Inno can replace it. Completion verifies the
@@ -270,6 +278,10 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   published candidate becomes the existing installation. A settled owner, the
   same operation, an unfinished removal and a live owner are unchanged. `--plan` only reports it
   (`takeover`). The new receipt records a `superseded:` leftover.
+  A Linux shell or macOS disk image replacement keeps its owner once the
+  owner is prepared. Placement may already have changed the program by then.
+  Expiry and a failed receipt still require the exact original operation,
+  including after publication if the new service does not start.
 - **Current-format Windows reinstall.** Plan can reuse the original private
   program root of a settled Inno removal when its remaining entries are
   empty payload directories or the sealed `airk-inno-handoff/1` for the
