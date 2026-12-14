@@ -101,8 +101,10 @@ export function createProjectDispositions<N, Project extends {
         list?(index: string, cursor?: string): Promise<ChoicePage>;
         newDecision?: boolean;
     }): N {
-        const members = composerIndexes(project);
-        const [index, setIndex] = useState(members[0]?.id ?? '');
+        const members = composerIndexes(project), first = members[0]?.id ?? '';
+        const [index, setIndex] = useState(first);
+        // The folders of a VS Code window can arrive after this screen opened.
+        useLayoutEffect(() => { if (!index) setIndex(first); }, [first]);
         const [kind, setKind] = useState<Disposition>('request_owner_approval');
         const [author, setAuthor] = useState('');
         const [note, setNote] = useState('');

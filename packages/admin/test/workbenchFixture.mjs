@@ -4,79 +4,15 @@
 import assert from 'node:assert/strict';
 import { pageEvents } from '../../ui/test/browserCdp.mjs';
 import { browserHarness } from '../../ui/test/browserHarness.mjs';
-import { indexes, project, respond, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { passages, project, respond, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { adminBundle } from './adminBundle.mjs';
 import { person } from './person.mjs';
 import { projectShellFixture } from './projectShellFixture.mjs';
 
 const files = await adminBundle();
 
-/** Accessible name of a control without relying on CSS classes. */
-export const NAME_OF = `(node => {
-  const aria = node.getAttribute('aria-label')?.trim();
-  if (aria) return aria;
-  const labelledBy = node.getAttribute('aria-labelledby');
-  if (labelledBy) return labelledBy.trim().split(/\\s+/).map(id => document.getElementById(id)?.textContent?.trim() ?? '').join(' ').trim();
-  const labels = [...(node.labels ?? [])];
-  if (labels.length) return labels.map(label => {
-    const copy = label.cloneNode(true);
-    copy.querySelectorAll('input, textarea, select, button').forEach(el => el.remove());
-    return copy.textContent.replace(/\\s+/g, ' ').trim();
-  }).join(' ').trim();
-  return (node.innerText || node.textContent || '').replace(/\\s+/g, ' ').trim();
-})`;
-
-export const TITLE_BAR = `([...document.querySelectorAll('header')].find(node => !node.closest('main') && node.checkVisibility()))`;
-export const SIDE_NAV = `([...document.querySelectorAll('nav')].find(node => !node.closest('main') && node.checkVisibility()))`;
-export const NAV_ITEMS = `((() => { const nav = ${SIDE_NAV}; return nav ? [...nav.querySelectorAll('a, button')].filter(node => node.checkVisibility()) : []; })())`;
-export const MENU_ENTRY = name => `(${NAV_ITEMS}.find(node => {
-  const label = ${NAME_OF}(node);
-  const text = (node.innerText || '').replace(/\\s+/g, ' ').trim();
-  return label === ${JSON.stringify(name)} || text.replace(/\\s*\\d+$/, '') === ${JSON.stringify(name)};
-}))`;
-export const CURRENT_ENTRIES = `(${NAV_ITEMS}.filter(node => node.getAttribute('aria-current') === 'page').map(node => {
-  const text = (node.innerText || '').replace(/\\s+/g, ' ').trim();
-  return text.replace(/\\s*\\d+$/, '') || ${NAME_OF}(node);
-}))`;
-export const MAIN_HEADING = `([...document.querySelectorAll('main h1')].find(node => node.checkVisibility())?.textContent?.trim() ?? null)`;
-export const DARK_SWITCH = `((() => { const bar = ${TITLE_BAR}; return bar ? [...bar.querySelectorAll('[role="switch"]')].find(node => node.checkVisibility() && /^Dark(\\s+appearance)?$/.test(${NAME_OF}(node))) : null; })())`;
-export const SEARCH_BOXES = `([...document.querySelectorAll('input[type="search"], [role="searchbox"]')].filter(node => node.checkVisibility()))`;
-export const SEARCH_BOX = `(${SEARCH_BOXES}[0])`;
-export const MAIN_BUTTON = name => `([...document.querySelectorAll('main button')].find(node => node.checkVisibility() && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
-const PANE = `document.querySelector('[aria-label="Agent conversation"]')`;
-const IN_PANE = `[...(${PANE}?.querySelectorAll('*') ?? [])].filter(node => node.checkVisibility())`;
-/** Controls and text of the conversation beside the page. */
-export const PANE_BUTTON = name => `(${IN_PANE}.find(node => node.matches('button') && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
-export const PANE_MENU = name => `(${IN_PANE}.find(node => node.matches('select') && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
-export const PANE_CHECKBOX = prefix => `(${IN_PANE}.find(node => node.matches('input[type="checkbox"]') && ${NAME_OF}(node).startsWith(${JSON.stringify(prefix)})))`;
-export const PANE_TEXT = `(${PANE}?.innerText?.replace(/\\s+/g, ' ').trim() ?? '')`;
-export const PANE_SAYS = text => `${PANE_TEXT}.includes(${JSON.stringify(text)})`;
-export const MESSAGE_BOX = `([...document.querySelectorAll('textarea')].find(node => node.checkVisibility() && ${NAME_OF}(node) === 'Message'))`;
-
-/** Passages for the selected indexes, with an origin that the project's grant accepts. */
-export function passages(operation, request) {
-  const value = respond(operation, request);
-  const body = value.result.structuredContent;
-  body.ranking = request.selection.index_ids.map((id, position) => {
-    const index = indexes.find(row => row.id === id);
-    const member = body.members[position].result.structuredContent;
-    member.scope_observation.members[0].source_root_ids = [index.rootId];
-    member.scope_observation.members[0].memberships = [{ project_id: project }];
-    return {
-      index_id: id,
-      result_pointer: '/members/' + position + '/result/structuredContent/hits/0',
-      origin: {
-        index_id: id,
-        source_root_id: index.rootId,
-        project_ids: [project],
-        source_relative_path: member.hits[0].citation.path,
-        publication_ref: { member: position },
-      },
-    };
-  });
-  value.result.content = [{ type: 'text', text: JSON.stringify(body) }];
-  return value;
-}
+export { passages } from '../../ui/test/fixtures/workbenchSearch.mjs';
+export * from '../../ui/test/pageControls.mjs';
 
 /** `exchange` sees every request first. It can refuse one or answer it with a live view. */
 export async function withWorkbench(path, exercise, answer = () => undefined, exchange) {

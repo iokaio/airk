@@ -27,6 +27,7 @@ import { indexedRelativePath, parseWebviewMessage, type ComposerState, type Cont
 
 import { evidencePayload } from './evidenceReads';
 import { ScopedReviewOperations } from './reviewOperations';
+import { savedDecisions } from './savedDecisions';
 import type { ReviewListMessage, ReviewListResult } from './reviewIntents';
 import { freshNonce, workbenchHtml } from './webview';
 import { searchScoringSummary } from '../scoringPresentation';
@@ -638,40 +639,17 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             deliver(scopeChanged);
             return;
         }
-        const transport = new AirkctlToolSession(this.deps.session, { window: true, requireWindowScope: selection }, {
-            windowReadScope: () => owner.retryScope(), windowReadFailed: code => owner.refused(code),
+        const readable = this.tree.reviewProjects().find(project => project.id === message.project)!.members.map(member => member.id)
+            .filter(id => selection.index_ids.includes(id));
+        // A list of several folders can be refused for one of them. Only the chosen folder's own refusal says that the window is out of date.
+        const transport = (indexes: readonly string[]) => new AirkctlToolSession(this.deps.session, { window: true, requireWindowScope: selection }, {
+            windowReadScope: () => owner.retryScope(),
+            windowReadFailed: code => { if (indexes.length === 1) owner.refused(code); },
         });
         try {
-            const input = { view: 'project_list', project_id: message.project, classes: ['review_note'], cursor: message.cursor };
-            const request = { name: 'read_work', arguments: {
-                ...input, index_ids: [message.index], project_ids: [message.project], response_mode: 'full',
-            } };
-            const response = await transport.request('tools/call', request, 30000);
-            if (!current()) { deliver(scopeChanged); return; }
-            const packet = evidencePayload(response) ?? {}, page = record(packet.result);
-            const next = page.next_cursor;
-            if (packet.schema !== 'airk.workbench.read-work-list/2' || page.project_id !== message.project
-                || page.disclosure !== 'titles_only' || !Array.isArray(page.records) || page.records.length > 50
-                || (next !== null && (typeof next !== 'string' || !next || next === message.cursor || Buffer.byteLength(next) > 4096))) {
-                throw Error('The service returned an invalid saved-decision list.');
-            }
-            let omitted = 0;
-            const rows = page.records.flatMap(raw => {
-                const item = record(raw), ref = record(item.ref), note = record(item.record);
-                if (item.status === 'omitted' && (item.reason === 'outside_scope' || item.reason === 'scope_unverifiable')) {
-                    omitted++;
-                    return [];
-                }
-                if (item.status !== 'found' || item.index_id !== message.index || ref.class !== 'review_note'
-                    || typeof ref.id !== 'string' || !/^[0-9a-f]{32}$/.test(ref.id) || !/[1-9a-f]/.test(ref.id)
-                    || typeof note.title !== 'string' || !note.title || note.full_text !== null) throw Error('Saved decisions returned from another selection.');
-                return [{ id: ref.id, title: note.title }];
-            });
-            deliver({ result: { rows, next, omitted, technical: { request, response } } });
+            deliver({ result: await savedDecisions(transport, message.project, message.index, readable, message.cursor) });
         } catch {
             deliver({ error: 'Saved decisions could not be read in the selected folder.' });
-        } finally {
-            transport.close();
         }
     }
 

@@ -152,3 +152,28 @@ export function respond(operation, request, indexed = false) {
   }
   return {};
 }
+
+/** Passages for the selected indexes, with an origin that the project's grant accepts. */
+export function passages(operation, request) {
+  const value = respond(operation, request);
+  const body = value.result.structuredContent;
+  body.ranking = request.selection.index_ids.map((id, position) => {
+    const index = indexes.find(row => row.id === id);
+    const member = body.members[position].result.structuredContent;
+    member.scope_observation.members[0].source_root_ids = [index.rootId];
+    member.scope_observation.members[0].memberships = [{ project_id: project }];
+    return {
+      index_id: id,
+      result_pointer: '/members/' + position + '/result/structuredContent/hits/0',
+      origin: {
+        index_id: id,
+        source_root_id: index.rootId,
+        project_ids: [project],
+        source_relative_path: member.hits[0].citation.path,
+        publication_ref: { member: position },
+      },
+    };
+  });
+  value.result.content = [{ type: 'text', text: JSON.stringify(body) }];
+  return value;
+}
