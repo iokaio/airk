@@ -30,9 +30,14 @@ fn config_retained_eligibility_git_failure_explains_how_to_check_the_folder() {
     }
     let scratch = tempfile::tempdir().unwrap();
     let program = scratch.path().join("missing-git");
-    let failure = git(&program, scratch.path(), &["check-ignore", "--", ".airk"], None)
-        .err()
-        .expect("the absent Git executable cannot run");
+    let failure = git(
+        &program,
+        scratch.path(),
+        &["check-ignore", "--", ".airk"],
+        None,
+    )
+    .err()
+    .expect("the absent Git executable cannot run");
     assert_eq!(
         failure,
         "AIRK could not finish checking this folder with Git. Run git status in the folder, then try again."
