@@ -227,19 +227,26 @@ public static class BrowserProfileJob
     private static void WaitForProfileRelease(string path, string relative, Stopwatch time)
     {
         if (!WaitForProfileEntryRelease(path, relative, time)) return;
-        var attributes = File.GetAttributes(path);
-        var directory = (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
-        if (relative == "." && !directory)
-            throw new InvalidOperationException("Refusing a replaced browser profile");
-        if (!directory) return;
-
-        // Only the owned profile tree is traversed. Every entry, including
-        // directories with open handles, spends the same job drain budget.
-        foreach (var child in Directory.EnumerateFileSystemEntries(path))
+        try
         {
-            var name = Path.GetFileName(child);
-            WaitForProfileRelease(child, relative == "." ? name : relative + "/" + name, time);
+            var attributes = File.GetAttributes(path);
+            var directory = (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
+            if (relative == "." && !directory)
+                throw new InvalidOperationException("Refusing a replaced browser profile");
+            if (!directory) return;
+
+            // Only the owned profile tree is traversed. Every entry, including
+            // directories with open handles, spends the same job drain budget.
+            foreach (var child in Directory.EnumerateFileSystemEntries(path))
+            {
+                var name = Path.GetFileName(child);
+                WaitForProfileRelease(child, relative == "." ? name : relative + "/" + name, time);
+            }
         }
+        // An entry can disappear after the probe, including while the
+        // directory enumerator advances. Its handles no longer block cleanup.
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
     }
 
 

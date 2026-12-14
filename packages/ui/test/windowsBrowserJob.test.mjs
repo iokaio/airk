@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { on, once } from 'node:events';
-import { lstat, mkdir, mkdtemp, readFile, rm, rmdir, symlink, unlink } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, rmdir, symlink, unlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -162,6 +162,132 @@ $reader = [Func[int,BrowserProfileJob+ProfileProcess[]]] {
       'wait 502 0', 'edge-profile-holder 502 msedge.exe utility',
       'wait 503 0', 'edge-profile-holder 503 msedge.exe crashpad-handler',
     ]);
+  });
+
+const profileReleaseRace = String.raw`
+$ErrorActionPreference = 'Stop'
+$helper = [IO.File]::ReadAllText($env:AIRK_TEST_JOB_SOURCE)
+$definition = [regex]::Match($helper, "(?s)-TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
+if (!$definition.Success) { throw 'Could not locate the browser job C# source.' }
+$fixture = @'
+public static class ProfileReleaseFixture
+{
+    public static string Target, Scenario;
+    public static bool Reached, VisitedChild;
+
+    public static string Probe(string profile)
+    {
+        var method = typeof(BrowserProfileJob).GetMethod("WaitForProfileRelease",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        try
+        {
+            method.Invoke(null, new object[] { profile, ".", Stopwatch.StartNew() });
+            return "released";
+        }
+        catch (System.Reflection.TargetInvocationException error)
+        {
+            return error.InnerException.GetType().Name;
+        }
+    }
+
+    private static bool SamePath(string left, string right)
+    {
+        return String.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static FileAttributes GetAttributes(string path)
+    {
+        if (SamePath(path, Path.Combine(Target, "listed"))) VisitedChild = true;
+        if (SamePath(path, Target) && Scenario == "file-attributes")
+        {
+            System.IO.File.Delete(path);
+            Reached = true;
+        }
+        return System.IO.File.GetAttributes(path);
+    }
+
+    public static IEnumerable<string> EnumerateFileSystemEntries(string path)
+    {
+        if (SamePath(path, Target) && Scenario == "folder-listing")
+        {
+            System.IO.Directory.Delete(path);
+            Reached = true;
+        }
+        if (SamePath(path, Target) && Scenario == "folder-continuation") return ContinueAfterDeletion(path);
+        if (SamePath(path, Target) && Scenario == "denied-listing")
+        {
+            Reached = true;
+            throw new UnauthorizedAccessException("Fixture denied listing.");
+        }
+        return System.IO.Directory.EnumerateFileSystemEntries(path);
+    }
+
+    private static IEnumerable<string> ContinueAfterDeletion(string path)
+    {
+        var child = Path.Combine(path, "listed");
+        yield return child;
+        if (!VisitedChild) throw new InvalidOperationException("The first entry was not probed.");
+        System.IO.File.Delete(child);
+        System.IO.Directory.Delete(path);
+        Reached = true;
+        foreach (var remaining in System.IO.Directory.EnumerateFileSystemEntries(path)) yield return remaining;
+    }
+}
+'@
+$aliases = 'using File = ProfileReleaseFixture; using Directory = ProfileReleaseFixture;'
+$lf = [string][char]10
+Add-Type -ReferencedAssemblies 'System.Management.dll' -TypeDefinition ($aliases + $lf + $definition.Groups['code'].Value + $lf + $fixture)
+foreach ($scenario in @('file-attributes','folder-listing','folder-continuation','denied-listing','replaced-root')) {
+    $profile = Join-Path $env:AIRK_TEST_PROFILE_ROOT $scenario
+    if ($scenario -eq 'replaced-root') {
+        [IO.File]::WriteAllText($profile, 'replacement')
+        $target = $profile
+    } else {
+        [void][IO.Directory]::CreateDirectory($profile)
+        $target = Join-Path $profile 'entry'
+        if ($scenario -eq 'file-attributes') { [IO.File]::WriteAllText($target,'cache') }
+        else {
+            [void][IO.Directory]::CreateDirectory($target)
+            if ($scenario -eq 'folder-continuation') { [IO.File]::WriteAllText((Join-Path $target 'listed'),'cache') }
+        }
+    }
+
+    [ProfileReleaseFixture]::Target = $target
+    [ProfileReleaseFixture]::Scenario = $scenario
+    [ProfileReleaseFixture]::Reached = $false
+    [ProfileReleaseFixture]::VisitedChild = $false
+    $outcome = [ProfileReleaseFixture]::Probe($profile)
+    if ($scenario -ne 'replaced-root' -and ![ProfileReleaseFixture]::Reached) { throw "Did not exercise $scenario ($outcome)." }
+    [Console]::WriteLine("$scenario $outcome")
+}
+`;
+
+test('profile release accepts entries lost after probing or during enumeration',
+  { skip: process.platform !== 'win32', timeout: 20000 }, async () => {
+    // Compile the real traversal with test-only I/O aliases. The native probe
+    // runs first, and the aliases remove fixtures at the exact vulnerable steps.
+    const scratch = await realpath(tmpdir());
+    const directory = await mkdtemp(join(scratch, 'airk-profile-release-race-'));
+    assert.equal(dirname(directory), scratch);
+    try {
+      const { stdout } = await promisify(execFile)(
+        join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+        ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(profileReleaseRace, 'utf16le').toString('base64')],
+        { windowsHide: true, timeout: 15000, env: {
+          ...process.env, AIRK_TEST_PROFILE_ROOT: directory,
+          AIRK_TEST_JOB_SOURCE: fileURLToPath(new URL('./windowsBrowserJob.ps1', import.meta.url)),
+        } },
+      ).catch(error => { throw new Error(error.stderr?.trim() || error.message); });
+      assert.deepEqual(stdout.trim().split(/\r?\n/), [
+        'file-attributes released',
+        'folder-listing released',
+        'folder-continuation released',
+        'denied-listing UnauthorizedAccessException',
+        'replaced-root InvalidOperationException',
+      ]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
 const holdPendingDelete = `
