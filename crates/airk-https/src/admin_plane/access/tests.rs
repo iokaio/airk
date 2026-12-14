@@ -45,6 +45,10 @@ async fn locked_bookmark_keeps_copy_recovery_and_exact_csp() -> anyhow::Result<(
         expected.push_str(&format!("; {directive} 'sha256-{encoded}='"));
     }
     assert_eq!(policy, expected);
+    if std::env::var_os("AIRK_TEST_EMIT_LOCKED_BOOKMARK").is_some() {
+        println!("LOCKED_BOOKMARK_CSP {policy}");
+        println!("LOCKED_BOOKMARK_HTML {html}");
+    }
     Ok(())
 }
 
