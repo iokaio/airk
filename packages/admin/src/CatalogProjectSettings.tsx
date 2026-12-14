@@ -253,11 +253,17 @@ export function ReindexAction({ project, name = 'this folder', onActivity }: { p
   </>;
 }
 
+/** The meaning-based search value that a configuration request saves. */
+const savedMeaning = (method: unknown): boolean | null => {
+  const enabled = record(record(record(record(method)?.configure_project)?.request)?.configuration)?.enabled;
+  return typeof enabled === 'boolean' ? enabled : null;
+};
+
 function indexActionLabel(intent: { operation: Operation; method: unknown } | null | undefined): string {
   const method = record(intent?.method);
   switch (intent?.operation) {
     case OPS.indexesConfigure:
-      return record(record(record(method?.configure_project)?.request)?.configuration)?.enabled === true
+      return savedMeaning(method) === true
         ? 'Turn on meaning-based search' : 'Turn off meaning-based search';
     case OPS.indexesPause:
       return record(method?.pause)?.paused === true ? 'Pause indexing' : 'Resume indexing';
@@ -284,34 +290,53 @@ export function SettingCheck({ project, name }: { project: string; name: string 
 /** One setting as the service last reported it; `on` is null when a finished read did not report it. */
 export type SettingState = { on: boolean | null; checking: boolean };
 
-/** Reads a setting once for each `stamp` while it is in view. The last value stays until the next one arrives. */
-function useSetting(project: string, stamp: string, inView: boolean, operation: Operation, method: unknown,
+/**
+ * Reads a setting while it is in view: once for each `reload` of the page, and again when `report` changes.
+ * The last value stays in place for the second kind, so a row does not flicker while AIRK works.
+ */
+function useSetting(project: string, reload: number, inView: boolean, report: unknown, operation: Operation, method: unknown,
   pick: (result: Record<string, unknown>) => unknown): SettingState {
   const [state, run] = useCall();
-  const done = useRef<string>();
-  const known = useRef<boolean | null>(null);
-  const wanted = project + ' ' + stamp;
+  const asked = useRef<{ reload: number; report: unknown } | null>(null);
+  const answer = useRef<{ reload: number; on: boolean | null } | null>(null);
   useEffect(() => {
-    if (!inView || !isDigest(project) || done.current === wanted) return;
-    done.current = wanted;
+    if (!inView || !isDigest(project) || asked.current?.reload === reload && asked.current.report === report) return;
+    asked.current = { reload, report };
     void run(operation, method);
-  }, [inView, wanted]);
-  if (state.phase === 'done') {
+  }, [inView, project, reload, report]);
+  if (state.phase === 'done' && asked.current) {
     const value = pick(record(resultOf(state)) ?? {});
-    known.current = typeof value === 'boolean' ? value : null;
+    answer.current = { reload: asked.current.reload, on: typeof value === 'boolean' ? value : null };
   }
-  return { on: known.current, checking: state.phase !== 'done' || done.current !== wanted };
+  return { on: answer.current?.on ?? null, checking: answer.current?.reload !== reload };
 }
 
 /** Whether AIRK watches this folder for changes. */
-export const useWatchSetting = (project: string, stamp: string, inView: boolean): SettingState =>
-  useSetting(project, stamp, inView, OPS.indexesWatchState, body.indexesWatchState(project),
+export const useWatchSetting = (project: string, reload: number, inView: boolean): SettingState =>
+  useSetting(project, reload, inView, null, OPS.indexesWatchState, body.indexesWatchState(project),
     result => result.status === 'watch' && result.project === project ? record(result.observation)?.enabled : undefined);
 
-/** The saved meaning-based search setting. */
-export const useMeaningSetting = (project: string, stamp: string, inView: boolean): SettingState =>
-  useSetting(project, stamp, inView, OPS.usageDocument, projectSettingsBody(project, 'vector_status'),
+/** How long a saved setting waits for its job before it is read again, and how often at most. */
+const SAVED_RECHECK_MS = 3_000;
+const SAVED_RECHECKS = 20;
+
+/**
+ * The saved meaning-based search setting. A change takes effect when its job ends, and AIRK reports
+ * that job only while it waits. So the setting is read again until it has the value that was `wanted`.
+ */
+function useMeaningSetting(project: string, reload: number, inView: boolean, accepted: unknown, wanted: boolean | null): SettingState {
+  const [again, setAgain] = useState<{ of: unknown; reads: number }>({ of: undefined, reads: 0 });
+  const reads = again.of === accepted ? again.reads : 0;
+  const setting = useSetting(project, reload, inView, reads, OPS.usageDocument, projectSettingsBody(project, 'vector_status'),
     result => result.status === 'usage_document' ? record(result.document)?.enabled : undefined);
+  const waiting = inView && wanted !== null && !setting.checking && setting.on !== wanted && reads < SAVED_RECHECKS;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setAgain({ of: accepted, reads: reads + 1 }), SAVED_RECHECK_MS);
+    return () => window.clearTimeout(timer);
+  }, [waiting, accepted, reads]);
+  return setting;
+}
 
 type Change = 'pause' | 'resume' | 'watch' | 'stop-watch' | 'reindex' | 'meaning-on' | 'meaning-off';
 const CHANGES: Readonly<Record<Change, { row: string; title: string; effect: string; apply: string }>> = {
@@ -330,8 +355,8 @@ const SAVED_CHANGES: Readonly<Record<string, string>> = {
 };
 
 /** Each setting with its current state and only the action that applies to it. */
-export function IndexSettings({ project, name, indexing, watching, meaning: meaningState, changes, onActivity, onChanged }: {
-  project: string; name: string; indexing: SettingState; watching: SettingState; meaning: SettingState;
+export function IndexSettings({ project, name, reload, inView, indexing, watching, changes, onActivity, onChanged }: {
+  project: string; name: string; reload: number; inView: boolean; indexing: SettingState; watching: SettingState;
   /** What happened to the latest saved source changes; null until it is known. */
   changes: string | null; onActivity?(job?: string): void; onChanged(): void;
 }): JSX.Element {
@@ -346,6 +371,8 @@ export function IndexSettings({ project, name, indexing, watching, meaning: mean
   useLayoutEffect(() => { if (open && (!meaning || prepared !== undefined)) confirm.current?.focus(); }, [open, prepared]);
   // The rows repeat what the service reports, so a confirmed change reads them again.
   const settled = held?.result?.kind === 'ok' ? held.result : undefined;
+  const saved = held?.intent?.operation === OPS.indexesConfigure ? settled : undefined;
+  const meaningState = useMeaningSetting(project, reload, inView, saved, saved ? savedMeaning(held?.intent?.method) : null);
   const seen = useRef(settled);
   useLayoutEffect(() => {
     if (settled === seen.current) return;

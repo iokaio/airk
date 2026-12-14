@@ -10,7 +10,7 @@ import { body, isCatalogId, isDigest, isIncarnation, newProjectId, OPS, type Sco
 import { FolderPicker, joinPath, readableFolderPath } from './folderPicker';
 import { ProgressPanel } from './progress';
 import { JOB_STATE } from './activity';
-import { IndexSettings, ReindexAction, SettingCheck, useMeaningSetting, useWatchSetting } from './CatalogProjectSettings';
+import { IndexSettings, ReindexAction, SettingCheck, useWatchSetting } from './CatalogProjectSettings';
 import { indexActivity, indexStatusView, type IndexActivity } from './indexStatus';
 import { BackLink, FolderPath, LoadFailure, MoreDetails, PageHead, PageTabs } from './pageParts';
 import { PageVisible } from './pageVisibility';
@@ -840,10 +840,7 @@ export function IndexDetail(props: {
   const entry = retired ? undefined : known.current;
   const status = entry?.phase === 'done' ? indexStatusView(entry.result, entry.progress) : null;
   const activity = entry?.phase === 'done' ? indexActivity(entry.result, entry.progress) : null;
-  const watching = useWatchSetting(binding, String(props.reload), pageVisible && index !== null && !retired);
-  // A saved change takes effect when its job ends, so the end of work reads the setting again.
-  const meaning = useMeaningSetting(binding, `${props.reload} ${activity?.work ? 'working' : 'idle'}`,
-    pageVisible && !retired && tab === 'settings' && activity !== null);
+  const watching = useWatchSetting(binding, props.reload, pageVisible && index !== null && !retired);
   const indexing = { on: activity?.paused == null ? null : !activity.paused, checking: latest?.phase !== 'done' };
   const searchableIn = memberships.rows?.map(row => {
     const id = text(row.value.project_id);
@@ -925,11 +922,12 @@ export function IndexDetail(props: {
           }} />
       </Panel>}
       {sourceChange && <Panel title="Source change">
-        <PendingSource indexId={props.id} name={name} original={sourceChange} onResolved={setResolvedSource} />
+        <PendingSource key={sourceChange} indexId={props.id} name={name} original={sourceChange} onResolved={setResolvedSource} />
       </Panel>}
     </section>
     <section hidden={retired || tab !== 'settings'}>
-      <IndexSettings project={binding} name={name} indexing={indexing} watching={watching} meaning={meaning} changes={activity?.changes ?? null}
+      <IndexSettings project={binding} name={name} reload={props.reload} inView={pageVisible && !retired && tab === 'settings'}
+        indexing={indexing} watching={watching} changes={activity?.changes ?? null}
         onActivity={props.onActivity} onChanged={props.onChanged} />
       <Panel title="Rename">
         <div class="form">

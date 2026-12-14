@@ -710,6 +710,24 @@ window.adminReply = function(message) {
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.source_resolve").payload.body'),
         { catalog_source_change_resolve: { begin_operation: operationId } });
       await capture('editor-audit-source-resolution', false, 'AIRK confirmed the folder update.');
+      // A second change is followed under its own identity, not the first one's.
+      const secondOperation = '8c'.repeat(16);
+      await browser.evaluate('window.managementFixture.replies["catalog.apply"].receipt.operation_id = ' + JSON.stringify(secondOperation));
+      await setField('Folder name in this index', 'archive');
+      await setField('Folder path', additional);
+      await click('Review source change');
+      await browser.observed('!!document.querySelector("#shared-management form.confirm input")');
+      await browser.evaluate(`{
+        const input = document.querySelector('#shared-management form.confirm input');
+        input.value = 'Coastal Atlas';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }`);
+      await click('Apply source change');
+      await browser.observed('!document.body.innerText.includes("AIRK confirmed the folder update.")');
+      await click('Check original source change');
+      await contains('The configuration job finished. The folder update has yet to be confirmed.');
+      assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.source_observation").payload.body'),
+        { catalog_source_change_observation: { begin_operation: secondOperation } });
       await openFold('Details');
       await click('Check source policy');
       await contains('Source policy for Coastal Atlas');

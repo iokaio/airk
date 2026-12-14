@@ -8,7 +8,7 @@ import { browserPath } from './browserRoutes';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { TERMS } from '../../ui/src/terms';
 import { call, type CallResult } from './api';
-import { indexStatusView, READINESS_LABEL, type IndexReadiness } from './indexStatus';
+import { indexActivity, indexStatusView, READINESS_LABEL, type IndexReadiness } from './indexStatus';
 import { currentSession } from './session';
 import { body, isDigest, OPS, type CatalogKind } from './operations';
 import { readableFolderPath } from './folderPicker';
@@ -113,7 +113,9 @@ export function useIndexStatuses(targets: readonly IndexTarget[], session: unkno
       const view = indexStatusView(entry.result, entry.progress);
       const soon = view.readiness === 'starting' || view.readiness === 'waiting_memory';
       starting ||= view.retryable && soon;
-      return view.retryable && (soon || view.readiness === 'indexing') ? [id] : [];
+      // Some jobs, such as a saved setting, run while indexing is paused.
+      return view.retryable && (soon || view.readiness === 'indexing')
+        || indexActivity(entry.result, entry.progress).work !== null ? [id] : [];
     });
     if (waiting.length === 0) return;
     const timer = window.setTimeout(() => waiting.forEach(enqueue), starting ? STARTING_RECHECK_MS : ids.length === 1 ? ONE_INDEX_RECHECK_MS : INDEXING_RECHECK_MS);
@@ -201,10 +203,12 @@ export function useCatalogPages(props: PagesRequest) {
     if (!props.skip) void load(null);
   }, [context, props.skip]);
   const failed = visibleState.phase === 'done' && visibleState.result.kind !== 'ok';
-  const settled = visibleState.phase === 'done' && !failed && problem === null;
+  // A reply can be drawn before its page is accepted. The list has ended only with an accepted page.
+  const settled = visibleState.phase === 'done' && !failed && problem === null && header !== null;
   const more = props.all === true && settled && cursor !== null && capturedPages.length < MAX_PAGES;
   useEffect(() => {
-    if (more) void load(cursor);
+    // Between a reply and its redraw, `cursor` can still name the page that has just arrived.
+    if (more && requests.view(context).cursor === cursor) void load(cursor);
   }, [more, cursor]);
   return { items, cursor, header, problem, failed, state: visibleState, exportPages, load,
     /** The last read succeeded, and no further page follows by itself. */

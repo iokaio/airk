@@ -216,6 +216,8 @@ test('index settings show each reported state and read it again after a change',
       // The reply claims the opposite of the state, so a page that trusted it would be wrong.
       case 'indexes.watch': sent.push(input); service.watching = input.configure_watch.enabled; return { status: 'watch', project, observation: { enabled: !service.watching } };
       case 'indexes.pause': sent.push(input); service.paused = input.pause.paused; return { status: 'project', project: { paused: !service.paused } };
+      case 'indexes.prepare_configuration': return { status: 'configuration_prepared', request: { configuration: input.prepare_configuration.draft } };
+      case 'indexes.configure': return { status: 'job', job: jobOf('configure', 'running') };
       default: return {};
     }
   };
@@ -246,6 +248,14 @@ test('index settings show each reported state and read it again after a change',
       { configure_watch: { project, enabled: false } }, { configure_watch: { project, enabled: true } }, { pause: { project, paused: true } },
     ]);
 
+    // A saved setting changes when its job ends. The service reports no running job of this kind, and the page shows it without a reload.
+    await clickButton(browser, 'Turn off\u2026');
+    await clickButton(browser, 'Apply setting');
+    await until(browser, "document.querySelector('main').innerText.includes('Configuration job: Running.')", 'the accepted change');
+    await state('Meaning-based search', 'On | Turn off\u2026');
+    service.meaning = false;
+    await state('Meaning-based search', 'Off | Turn on\u2026');
+
     service.refuse = true;
     await clickButton(browser, 'Refresh', '.page-head button, header button');
     await state('Watch for file changes', 'Not reported | Stop watching… | Start watching… | Refresh');
@@ -253,9 +263,9 @@ test('index settings show each reported state and read it again after a change',
     await state('Meaning-based search', 'Not reported | Turn off… | Turn on… | Refresh');
     assert.deepEqual(await browser.evaluate("[...document.querySelectorAll('main [role=alert]')].filter(node => node.checkVisibility()).map(node => node.textContent)"), []);
     service.refuse = false;
-    service.meaning = false;
+    service.meaning = true;
     await clickButton(browser, 'Refresh', '.setting button');
-    await state('Meaning-based search', 'Off | Turn on…');
+    await state('Meaning-based search', 'On | Turn off…');
     await state('Indexing', 'Paused | Resume indexing…');
   });
 });

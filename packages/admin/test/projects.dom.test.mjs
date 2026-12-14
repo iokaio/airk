@@ -46,7 +46,7 @@ const noFolders = { page: () => ({ status: 'catalog_page', page: { namespace, re
 async function withCatalog(catalog, exercise, page = indexLibrary) {
   const state = { catalog };
   const fixture = await projectShellFixture(files, { exchange: ({ operation, body }) => state.respond?.(operation, body), scopedResult: ({ operation, body }) => {
-    if (operation === 'catalog.page') return state.catalog.page(body.catalog_page.request.kind);
+    if (operation === 'catalog.page') return state.catalog.page(body.catalog_page.request.kind, body.catalog_page.request);
     if (operation === 'catalog.detail') return state.catalog.detail;
     if (operation === 'files.browse') return { status: 'folders', listing: { schema: 1, breadcrumb: [], truncated: false, marks_complete: true,
       entries: [{ name: 'Indexes', path: 'C:\\AIRK\\Indexes', kind: 'folder', start: 'airk_location', airk_location: 'data' }] } };
@@ -180,6 +180,31 @@ test('a project list that could not be read is not called empty and can be read 
 
 const twoProjects = catalogOf([[notes, 'Field Notes'], [payments, 'Payments']], 13);
 const chosen = id => `document.querySelector('main select[aria-label="Project"]')?.value === '${id}'`;
+
+test('a project list of several pages is read to its end', options, () => {
+  const all = Array.from({ length: 70 }, (_, at) => ({ kind: 'project', value: { id: 'prj_' + String(at).padStart(32, '0'), name: 'Project ' + String(at).padStart(2, '0') } }));
+  const many = { ...noFolders, page: (kind, request) => {
+    if (kind !== 'projects') return noFolders.page(kind);
+    const from = Number(request.after?.after ?? 0), next = from + 32;
+    return { status: 'catalog_page', page: { namespace, revision: 12, items: all.slice(from, next),
+      continuation: next < all.length ? { namespace, revision: 12, after: String(next) } : null } };
+  } };
+  return withCatalog(many, async ({ browser, fixture, see, click }) => {
+    const listed = `document.querySelectorAll('main select[aria-label="Project"] option').length`;
+    const pages = () => fixture.requests.filter(call => call.operation === 'catalog.page' && call.body.catalog_page.request.kind === 'projects')
+      .map(call => call.body.catalog_page.request.after?.after ?? null);
+    // The order of a reply and a redraw varies, so the list is read many times.
+    for (let round = 1; round <= 12; round++) {
+      await see(`${listed} === 70`);
+      assert.deepEqual(pages(), Array.from({ length: round }, () => [null, '32', '64']).flat());
+      assert.equal(await browser.evaluate("document.querySelectorAll('main [role=alert]').length"), 0);
+      const before = pages().length;
+      await click('Refresh');
+      const until = Date.now() + 5000;
+      while (pages().length < before + 3) { assert.ok(Date.now() < until, 'pages read: ' + JSON.stringify(pages().slice(before))); await browser.evaluate('true'); }
+    }
+  }, projectsPage);
+});
 
 test('the project selector changes what the page shows and which Workbench opens', options, () =>
   withCatalog(twoProjects, async ({ browser, see, set, click }) => {
