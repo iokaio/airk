@@ -3525,7 +3525,23 @@ fn exercise_reviewed_activation_replay(inject_stale_instance: bool) -> Result<()
             }
         })
     };
-    let candidate_image = &inventory.files[airk_cli::install_files::main_name()];
+    let cargo_service = Path::new(env!("CARGO_BIN_EXE_airksvc"));
+    let cargo_service_hash = airk_cli::runtime_pair::digest_file(cargo_service)?;
+    let candidate_image = &cargo_service_hash;
+    let service_entry =
+        common::reviewed::payload_service_name(&retained_payload, inventory.schema)?;
+    ensure!(
+        inventory.files.get(service_entry) == Some(candidate_image),
+        "reviewed candidate inventory does not bind the exact Cargo service image"
+    );
+    if inventory.schema == airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA {
+        let cli_entry = airk_cli::install_files::main_name();
+        let cli_hash = airk_cli::runtime_pair::digest_file(&retained_payload.join(cli_entry))?;
+        ensure!(
+            inventory.files.get(cli_entry) == Some(&cli_hash) && &cli_hash != candidate_image,
+            "split fixture must inventory different CLI and Cargo service images"
+        );
+    }
     let observed_pid = std::cell::Cell::new(None);
     let stop_attempted = std::cell::Cell::new(false);
     let stop = |health: &ServiceHealth, namespace: Incarnation, epoch: u64| -> Result<()> {

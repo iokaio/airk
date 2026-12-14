@@ -417,7 +417,7 @@ fn payload_manifest(root: &Path) -> Result<airk_cli::runtime_install::InstallMan
     Ok(manifest)
 }
 
-fn payload_service_name(root: &Path, schema: u32) -> Result<&'static str> {
+pub(crate) fn payload_service_name(root: &Path, schema: u32) -> Result<&'static str> {
     if schema == 1 {
         return Ok(airk_cli::install_files::main_name());
     }
