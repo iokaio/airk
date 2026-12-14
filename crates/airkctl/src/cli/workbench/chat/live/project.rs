@@ -44,6 +44,8 @@ pub(super) fn select(
     explicit: Option<QueryProjectId>,
 ) -> Result<Option<QueryProject>, ErrorLine> {
     if let Some(id) = explicit {
+        let screen = Screen::new("Project picker", "", "Projects", "Opening project…");
+        terminal.paint(&screen, "", 0)?;
         return selected(control, id, None).map(Some);
     }
 
@@ -57,6 +59,8 @@ pub(super) fn select(
         max_bytes: MAX_PAGE_BYTES,
     };
     loop {
+        let screen = Screen::new("Project picker", "", "Projects", "Loading projects…");
+        terminal.paint(&screen, "", 0)?;
         let response = crate::service::request(
             control,
             ControlMethod::CatalogPage {

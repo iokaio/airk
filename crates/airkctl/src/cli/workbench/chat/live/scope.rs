@@ -569,8 +569,10 @@ fn scope_unavailable() -> ErrorLine {
 
 #[cfg(all(test, windows))]
 #[tokio::test]
-async fn live_chat_and_console_send_w2_during_their_window_search() -> anyhow::Result<()> {
-    use std::sync::Arc;
+async fn console_paints_search_notice_and_sends_w2_before_the_held_read_replies()
+-> anyhow::Result<()> {
+    use super::terminal::{Screen, before_read, plain_test_frame};
+    use std::sync::{Arc, mpsc};
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("control");
     let mut scope = Scope::fixture(root.clone(), Instant::now());
@@ -579,10 +581,35 @@ async fn live_chat_and_console_send_w2_during_their_window_search() -> anyhow::R
     );
     let scope = Arc::new(scope);
     let call = scope.clone();
+    let tick = scope.renewal.as_ref().unwrap().tick_handle();
+    let (painted, notice) = mpsc::channel();
     crate::workbench::window::renewal_test::while_reading(
         &root,
-        scope.renewal.as_ref().unwrap().tick_handle(),
-        move || call.search("probe", None),
+        || {
+            // The service has received the real request and still holds its reply.
+            let frame: String = notice.try_recv().expect("notice painted before IPC");
+            assert!(frame.contains("Searching…"));
+            assert!(!frame.contains("Indexed passages"));
+            tick();
+        },
+        move || {
+            let pending = Screen::new(
+                "Search",
+                "Field notes",
+                "Workbench",
+                super::command_notice("/search relay"),
+            );
+            before_read(
+                &pending,
+                |screen| {
+                    painted
+                        .send(plain_test_frame(screen, "/search relay"))
+                        .unwrap();
+                    Ok(())
+                },
+                || call.search("relay", None),
+            )?
+        },
         move || drop(scope),
     )
     .await

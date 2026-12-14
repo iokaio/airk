@@ -215,6 +215,21 @@ pub(super) fn open(
                         continue;
                     }
                 };
+                let pending = if action == "resume" {
+                    "Resuming indexing…"
+                } else {
+                    "Queueing index build…"
+                };
+                terminal.paint(
+                    &management_screen(
+                        chat.terminal_status(),
+                        &target.name,
+                        &chat.search.query,
+                        pending,
+                    ),
+                    &input,
+                    0,
+                )?;
                 let checked = chat.management_target(number).and_then(|observed| {
                     if observed == target {
                         operation(&control, &target, args)

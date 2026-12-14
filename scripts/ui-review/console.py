@@ -172,6 +172,32 @@ def submit_typed(child, width, text):
     key(win32con.VK_RETURN if text.startswith("/") else win32con.VK_F2)
 
 
+def search_while_service_is_held(child, client, control, width, command, service_id):
+    """Observe Search progress while the exact disposable service cannot reply."""
+    root = Path(control).resolve(strict=True).parent
+    image = fixture_client_image(client, root)
+    console = psutil.Process(child.pid)
+    service = psutil.Process(int(service_id))
+    args = service.cmdline()[1:]
+    if (console.ppid() != os.getpid() or not Path(console.exe()).samefile(image)
+            or not Path(service.exe()).samefile(image.parent / "airksvc.exe")
+            or "--fixture-i4-root" not in args
+            or Path(args[args.index("--fixture-i4-root") + 1]).resolve(strict=True) != root
+            or "--runtime-dir" not in args
+            or Path(args[args.index("--runtime-dir") + 1]).resolve(strict=True) != root / "state"):
+        raise ValueError("Expected this console and the verified disposable I4 service")
+    type_and_observe(child, width, command)
+    service.suspend()
+    try:
+        key(win32con.VK_RETURN)
+        frame = wait_for(child, width, "Searching…")
+        if "Indexed passages" in frame:
+            raise AssertionError("Search showed its result while the reply was held")
+        return frame
+    finally:
+        service.resume()
+
+
 def capture(client, control, source, output, catalog_root, width, explicit):
     handle = win32console.GetStdHandle(win32console.STD_ERROR_HANDLE)
     handle.SetConsoleWindowInfo(True, win32console.PySMALL_RECTType(0, 0, 39, 15))
@@ -202,8 +228,16 @@ def capture(client, control, source, output, catalog_root, width, explicit):
         save("commands", "Type to filter commands", heading="Commands")
         key(win32con.VK_ESCAPE)
         wait_for(child, width, "Intended write folder", heading="Projects and scope")
-        submit_typed(child, width, "/search settlement")
-        save("search", "Indexed passages", heading="Search")
+        held_service = os.environ.get("AIRK_TEST_UI_HELD_SEARCH_SERVICE")
+        if held_service:
+            pending = search_while_service_is_held(
+                child, client, control, width, "/search settlement", held_service)
+            (output / f"{label}-search-pending.txt").write_text(pending, encoding="utf-8")
+        else:
+            submit_typed(child, width, "/search settlement")
+        result = save("search", "Indexed passages", heading="Search")
+        if "Query: settlement" not in result or "Searching…" in result:
+            raise AssertionError("Search progress did not settle to the submitted query")
         submit_typed(child, width, "/excerpt 1")
         excerpt = save("excerpt", "Lines 1–1", heading="Evidence")
         rows = map(json.loads, evidence_lane.read_bytes().split(b"\n")[:-1])

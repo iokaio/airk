@@ -207,6 +207,8 @@ For board 07, set `AIRK_TEST_UI_PYTHON` to the absolute Python interpreter used 
 
 The Windows console drivers use `fixture_client_image` in `console.py` to bind the resolved client to `i4/program/runtime/airk.exe` in the fixture that owns the control state.
 
+The delayed Search console check uses the private I4 client and service. It types the command at the shared pace, holds only the attested fixture service, observes `Searching…` on the console before releasing the service, and then verifies the Search results and native excerpt. The check runs at 80 and 120 columns with both console entry points.
+
 The installed stale-passage journey uses psutil to locate the single owner-stdio child of its disposable I4 console and checks its executable against that installation before terminating it. The journey verifies that the active palette filter, underlying composer and selected evidence survive reconnection. It also checks a fresh preview before Send, exact packet delivery and terminal mode restoration.
 
 The installed reconnect and publication test keeps its command transcript in the disposable install's `passage-observations/` directory. Successful shutdown removes it. A failed run retains the exact commands' native responses, viewport and content-free admission timings for the owner and foreground client. The private owner journal records hashes and generated claim coordinates. The normal test requires the post-publication Send to settle with the same previewed attachment.

@@ -288,6 +288,8 @@ pub(super) fn run(cx: &mut Context, selection: Selection, options: ConsoleOption
         let Some(project) = project::select(&control, &mut terminal, options.project)? else {
             return Ok(());
         };
+        let opening = Screen::new("Workbench", &project.name, "Project", "Opening Workbench…");
+        terminal.paint(&opening, "", 0)?;
         let initial_mode = options.edit_mode;
         let project_id = project.id;
         let mut chat = match Chat::open(control.clone(), &selection, project, options.clone(), None)
@@ -473,7 +475,8 @@ impl Chat {
     ) -> Result<(), ErrorLine> {
         let mut view = "Projects and scope";
         let mut detail = self.introduction(false);
-        let initial_binding = self.scope.search_binding()?;
+        let initial_binding =
+            self.scope_with_notice(terminal, view, "Checking project scope…", editor.visible())??;
         let mut panels = Panels {
             label: "Project and client",
             body: self.introduction(terminal::color_mode()),
@@ -570,8 +573,12 @@ impl Chat {
                 .or(observed_panels.as_ref())
                 .unwrap_or(&panels);
             selected = selected.min(display.choices.len().saturating_sub(1));
+            let full_case;
             let rows;
-            let body = if palette.is_some() || (!raw && !display.label.is_empty()) {
+            let body = if palette.is_none() && raw && view == "QA case review" {
+                full_case = self.cases.full_result(&detail);
+                full_case.as_ref()
+            } else if palette.is_some() || (!raw && !display.label.is_empty()) {
                 rows = display.list(selected);
                 &rows
             } else if view == "Activity" {
@@ -650,7 +657,41 @@ impl Chat {
                 (filter.is_none() && !*pasted && case_note.is_none()).then_some(&mut *input);
             let event = terminal::Event::poll(refresh, composer, || terminal.read())?;
             if event.checks_scope() {
-                let current = self.scope.search_binding();
+                let notice = match &event {
+                    terminal::Event::Run(line) => Some(command_notice(line)),
+                    terminal::Event::Key(_) if filter.is_some() => Some("Checking project scope…"),
+                    terminal::Event::Key(Input::Preview) if self.confirmation.is_none() => {
+                        Some("Preparing preview…")
+                    }
+                    terminal::Event::Key(Input::Command) if case_note.is_some() => {
+                        Some("Saving case decision…")
+                    }
+                    terminal::Event::Key(Input::Command) => Some(command_notice(input)),
+                    terminal::Event::Key(Input::Enter) if self.confirmation.is_some() => {
+                        Some("Checking project scope…")
+                    }
+                    terminal::Event::Key(Input::Enter)
+                        if view == "Search"
+                            && input.is_empty()
+                            && !raw
+                            && !panels.choices.is_empty() =>
+                    {
+                        Some("Reading passage…")
+                    }
+                    terminal::Event::Key(Input::Enter) => Some("Preparing preview…"),
+                    terminal::Event::Key(_) => Some("Checking project scope…"),
+                    // Periodic lease and scope maintenance leaves the current view in place.
+                    terminal::Event::Refresh | terminal::Event::Idle => None,
+                };
+                let current = if let Some(notice) = notice {
+                    let text = match &event {
+                        terminal::Event::Run(line) => line,
+                        _ => filter.as_deref().unwrap_or(input),
+                    };
+                    self.scope_with_notice(terminal, view, notice, text)?
+                } else {
+                    self.scope.search_binding()
+                };
                 if let Err(error) = &current
                     && reconnect::drop_class(error).is_some()
                 {
@@ -952,11 +993,31 @@ impl Chat {
                             let result = index_setup::open(self, terminal, line, cx);
                             match result {
                                 Ok(true) => {
+                                    terminal.paint(
+                                        &Screen::new(
+                                            "Search",
+                                            &self.project.name,
+                                            "Project",
+                                            "Reopening project…",
+                                        ),
+                                        input,
+                                        0,
+                                    )?;
                                     self.reacquire_after_management(selection, initial_mode)?;
                                     activity.clear();
                                     observed_binding = Some(self.scope.search_binding()?);
                                     self.search.query = query;
                                     command = "/search".into();
+                                    terminal.paint(
+                                        &Screen::new(
+                                            "Search",
+                                            &self.project.name,
+                                            "Workbench",
+                                            "Searching…",
+                                        ),
+                                        input,
+                                        0,
+                                    )?;
                                 }
                                 Ok(false) => return Ok(()),
                                 Err(error) => {
@@ -981,6 +1042,13 @@ impl Chat {
                             continue;
                         }
                         _ => {}
+                    }
+                    if matches!(key, Input::Stop) && self.active.is_some() {
+                        terminal.paint(
+                            &Screen::new(view, &self.project.name, "Workbench", "Requesting Stop…"),
+                            input,
+                            0,
+                        )?;
                     }
                     let permission_list = command.trim() == "/permission";
                     let children_list = command.trim() == "/subagents";
@@ -1132,6 +1200,21 @@ impl Chat {
         } else {
             format!("Intended write folder: {name}\nThis client can write elsewhere.")
         }
+    }
+
+    fn scope_with_notice(
+        &self,
+        terminal: &mut Terminal,
+        view: &str,
+        notice: &str,
+        input: &str,
+    ) -> Result<Result<search::SearchBinding, ErrorLine>, ErrorLine> {
+        let screen = Screen::new(view, &self.project.name, "Workbench", notice);
+        terminal::before_read(
+            &screen,
+            |screen| terminal.paint(screen, input, 0).map(|_| ()),
+            || self.scope.search_binding(),
+        )
     }
 
     fn terminal_status(&self) -> terminal::Status<'_> {
@@ -2650,6 +2733,49 @@ fn evidence_usage() -> ErrorLine {
         "usage",
         "Open /evidence and use the attachment number to select an action.",
     )
+}
+
+fn command_notice(line: &str) -> &'static str {
+    let mut words = line.split_whitespace();
+    match (words.next(), words.next()) {
+        (Some("/search" | "/more"), _) => "Searching…",
+        (Some("/excerpt"), _) => "Reading passage…",
+        (Some("/find"), _) => "Finding code…",
+        (Some("/read-document"), _) => "Reading document…",
+        (Some("/related"), _) => "Finding related code…",
+        (Some("/impact"), _) => "Checking impact…",
+        (Some("/map"), _) => "Reading session map…",
+        (Some("/tests"), _) => "Finding covering tests…",
+        (Some("/records" | "/record"), _) => "Reading records…",
+        (Some("/record-action"), _) => "Updating record…",
+        (Some("/trail"), _) => "Reading trail…",
+        (Some("/turn-activity"), _) => "Reading turn activity…",
+        (Some("/worksheet" | "/review"), _) => "Opening decision review…",
+        (Some("/case"), Some("accept")) => "Saving case decision…",
+        (Some("/case"), Some("check")) => "Checking case evidence…",
+        (Some("/case"), _) => "Reading case evidence…",
+        (Some("/transfer"), _) => "Preparing record transfer…",
+        (Some("/clients" | "/client"), _) => "Checking agents…",
+        (Some("/help"), arg) if arg != Some("commands") => "Loading Help…",
+        (Some("/skills"), _) => "Checking agent skills…",
+        (Some("/scoring"), _) => "Checking scoring settings…",
+        (Some("/index-setup"), _) => "Opening index setup…",
+        (Some("/evidence"), Some(_)) => "Updating draft evidence…",
+        (Some("/draft" | "/context" | "/history" | "/skill"), Some("show") | None) => {
+            "Checking project scope…"
+        }
+        (
+            Some(
+                "/preview" | "/retry" | "/draft" | "/context" | "/history" | "/skill"
+                | "/help-chat",
+            ),
+            _,
+        ) => "Preparing preview…",
+        (Some("/mode" | "/permission" | "/subagents"), _) => "Checking agent settings…",
+        (Some("SEND"), _) => "Sending reviewed message…",
+        (Some("/stop"), _) => "Requesting Stop…",
+        _ => "Checking project scope…",
+    }
 }
 
 fn capture<R>(cx: &mut Context, action: impl FnOnce(&mut Context) -> R) -> (String, R) {

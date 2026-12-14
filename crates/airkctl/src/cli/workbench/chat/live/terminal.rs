@@ -39,6 +39,20 @@ pub(super) struct Editor {
 
 pub(super) const EXIT_NOTICE: &str = "Press Ctrl+C again within two seconds to exit.";
 
+pub(super) fn before_read<R>(
+    screen: &Screen<'_>,
+    paint: impl FnOnce(&Screen<'_>) -> Result<(), ErrorLine>,
+    read: impl FnOnce() -> R,
+) -> Result<R, ErrorLine> {
+    paint(screen)?;
+    Ok(read())
+}
+
+#[cfg(all(test, windows))]
+pub(super) fn plain_test_frame(screen: &Screen<'_>, input: &str) -> String {
+    layout::frame(screen, input, 0, 80, 24, true, None).0
+}
+
 #[derive(Default)]
 pub(super) struct IdleExit(Option<std::time::Instant>);
 

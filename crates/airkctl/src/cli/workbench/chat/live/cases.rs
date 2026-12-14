@@ -13,7 +13,7 @@ use airk_core::{
         transfer::owner::{DispositionWindow, Request},
     },
 };
-use std::fmt::Write as _;
+use std::{borrow::Cow, fmt::Write as _};
 
 #[derive(Default)]
 pub(super) struct CaseReview {
@@ -23,6 +23,7 @@ pub(super) struct CaseReview {
     runs: Vec<RunChoice>,
     body: String,
     detail: String,
+    full_output: Option<(WorkbenchId, String)>,
 }
 
 struct RunChoice {
@@ -75,6 +76,25 @@ impl CaseReview {
         self.qualified
             .as_ref()
             .map(|q| (self.body.as_str(), &q.literals))
+    }
+
+    fn describe_output(&mut self, run: WorkbenchId, locator: &str, exit_code: u32) {
+        let filename = locator
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|name| !matches!(*name, "" | "." | ".."))
+            .unwrap_or(locator);
+        self.detail = format!("Output inspected\nFile: {filename}\nExit code: {exit_code}");
+        self.full_output = Some((run, locator.to_owned()));
+    }
+
+    pub(super) fn full_result<'a>(&self, overview: &'a str) -> Cow<'a, str> {
+        match &self.full_output {
+            Some((run, locator)) => Cow::Owned(format!(
+                "{overview}\n\nRun ID: {run}\nFull output locator: {locator}"
+            )),
+            None => Cow::Borrowed(overview),
+        }
     }
 
     pub fn panel(&self) -> Panels {
@@ -314,16 +334,16 @@ impl Chat {
             }
         };
         self.cases.detail.clear();
+        self.cases.full_output = None;
         self.cases.body = match &result {
             Row::CaseRunDetail {
+                run_id,
                 receipt,
                 availability,
                 ..
             } => {
-                self.cases.detail = format!(
-                    "Output inspected\nFile: {}\nExit code: {}",
-                    receipt.output.locator, receipt.exit_code
-                );
+                self.cases
+                    .describe_output(*run_id, &receipt.output.locator, receipt.exit_code);
                 format!(
                     "Witnessed run\nBuild: {}\nFixture: {}\nFormat: Manuscript DOCX\n{}",
                     receipt.build.relative_path,
@@ -350,6 +370,7 @@ impl Chat {
     fn qualify_case(&mut self, cx: &mut Context, arg: &str) -> Result<(), ErrorLine> {
         self.cases.qualified = None;
         self.cases.detail.clear();
+        self.cases.full_output = None;
         let (index, run, witness) = self
             .cases
             .opened
@@ -445,7 +466,7 @@ impl Chat {
                 case: Box::new(case.clone()),
             },
         )?;
-        if let Row::CaseQualified {
+        let retained = if let Row::CaseQualified {
             run_id, case_id, ..
         } = &result
         {
@@ -465,26 +486,31 @@ impl Chat {
                 "Build: {}\nFixture: {}\nFormat: Manuscript DOCX",
                 case.build.relative_path, case.fixture.source_relative_path
             );
-            self.cases.detail = format!(
-                "Output inspected\nFile: {}\nExit code: {}\nScope: this build, fixture and format",
-                witness.output.locator, witness.exit_code
-            );
+            let locator = witness.output.locator.clone();
+            let exit_code = witness.exit_code;
+            let retained = serde_json::json!({"result": &result, "receipt": witness});
+            self.cases.describe_output(*run_id, &locator, exit_code);
+            self.cases
+                .detail
+                .push_str("\nScope: this build, fixture and format");
             self.cases.qualified = Some(Qualification {
                 case,
                 binding,
                 literals: [present.into(), absent.into()],
             });
+            Some(retained)
         } else {
             self.cases.body = result_message(&result);
-        }
+            None
+        };
         if let Some(notice) = fixture_notice(&result) {
             self.cases.body.push_str("\nWitnessed fixture · ");
             self.cases.body.push_str(notice);
         }
         let summary = self.cases.panel().summary();
         show_value(cx, &mut self.retained_result, &result, &summary)?;
-        if matches!(result, Row::CaseQualified { .. }) {
-            self.retained_result = Some(serde_json::json!({"result": result, "receipt": witness}));
+        if retained.is_some() {
+            self.retained_result = retained;
         }
         Ok(())
     }
@@ -555,4 +581,27 @@ fn result_message(row: &Row) -> String {
         Row::RecordingOff => "Recording off · No decision saved".into(),
         _ => "Export the result to inspect the complete case receipt.".into(),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn case_overview_shows_the_filename_and_full_result_keeps_the_locator() {
+    let mut review = CaseReview::default();
+    let run = "0123456789abcdef0123456789abcdef".parse().unwrap();
+    for locator in [
+        r"case-outputs\release/check.docx",
+        r"case-outputs/release\check.docx",
+    ] {
+        review.describe_output(run, locator, 0);
+        let overview = review.panel().summary();
+        assert!(overview.contains("Output inspected\nFile: check.docx\nExit code: 0"));
+        assert!(!overview.contains("case-outputs"));
+        assert!(!overview.contains("01234567"));
+        let full = review.full_result(&overview);
+        assert!(full.contains("Run ID: 0123456789abcdef0123456789abcdef"));
+        assert!(full.ends_with(locator));
+    }
+
+    review.describe_output(run, "case-outputs/", 0);
+    assert!(review.panel().summary().contains("File: case-outputs/"));
 }

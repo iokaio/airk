@@ -73,6 +73,55 @@ fn capture_ui_review() -> Result<()> {
     capture
 }
 
+#[test]
+#[ignore = "requires a private Windows console and the review Python dependencies"]
+fn console_shows_progress_before_a_delayed_search_reply() -> Result<()> {
+    let (install, fixture) = review_fixture(None)?;
+    let service = install.start()?;
+    let result = (|| -> Result<()> {
+        let installed = service.installation();
+        let output = fixture.owner.path().join("delayed-search");
+        fs::create_dir(&output)?;
+        fs::create_dir(output.join("raw"))?;
+        let status = fixture_child_command("python")
+            .creation_flags(0x0800_0000)
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .args(["-B", "scripts/ui-review/console.py"])
+            .arg(&installed.airkctl)
+            .arg(&installed.control)
+            .arg(&fixture.registrations[2].root)
+            .arg(&output)
+            .arg(fixture.owner.path())
+            .env(
+                "AIRK_TEST_UI_HELD_SEARCH_SERVICE",
+                service.process_id().to_string(),
+            )
+            .status()?;
+        ensure!(
+            status.success(),
+            "Held Search console fixture exited with {status}"
+        );
+        for label in [
+            "console-default-120",
+            "console-explicit-120",
+            "console-default-80",
+            "console-explicit-80",
+        ] {
+            assert!(
+                fs::read_to_string(output.join(format!("{label}-search-pending.txt")))?
+                    .contains("Searching…")
+            );
+            assert!(
+                fs::read_to_string(output.join(format!("{label}-search.txt")))?
+                    .contains("Indexed passages")
+            );
+        }
+        Ok(())
+    })();
+    service.shutdown()?;
+    result
+}
+
 #[tokio::test]
 async fn browser_code_search_preserves_the_review_fixture_citation() -> Result<()> {
     let (install, fixture) = review_fixture(None)?;
