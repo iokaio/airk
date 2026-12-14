@@ -4,6 +4,8 @@ import type { BrowserFeedbackRequest, BrowserFeedbackResult, WorkbenchFeedbackKi
 import { callProject } from './api';
 import { browserResult } from './projectSpace';
 import { isIncarnation } from './operations';
+import { helperCommand } from '../../ui/src/workbench/composeDraft';
+import { CopyButton } from './agents';
 
 type Form = Extract<BrowserFeedbackResult, { status: 'form' }>;
 type Preview = Extract<BrowserFeedbackResult, { status: 'prepared' }>;
@@ -15,7 +17,7 @@ const messages: Record<string, string> = {
   feedback_review_stale: 'This review expired or was replaced. Open the form again.',
   feedback_review_busy: 'Another confirmation is in progress in the helper console.',
   feedback_interactive_required: 'Reopen the local Workbench for this project and confirm the issue in its terminal.',
-  feedback_outcome_unknown: 'Check the tracker for the issue before trying again.',
+  feedback_outcome_unknown: 'AIRK could not confirm that the request reached the helper. Check the status before trying again.',
   feedback_cancelled: 'You cancelled submission in the helper console.',
   gh_signed_out: 'Sign in to GitHub CLI in your terminal before preparing another review.',
   gh_missing: 'GitHub CLI was unavailable in the project helper.',
@@ -87,7 +89,10 @@ export function BrowserFeedback({ project }: { project: string }) {
         if (reply.status === 'finished') setReceipt(reply);
       } else throw Error('Unexpected feedback response.');
     } catch (error) {
-      if (sequence.current === token) setProblem(error instanceof Error ? error.message : 'Feedback is unavailable.');
+      if (sequence.current === token) {
+        setProblem(request.action === 'request_review' && sent.current &&
+          !(error instanceof Error && messages[error.message]) ? 'feedback_outcome_unknown' : error instanceof Error ? error.message : 'Feedback is unavailable.');
+      }
     } finally {
       if (sequence.current === token) { inFlight.current = false; setBusy(false); }
     }
@@ -102,7 +107,11 @@ export function BrowserFeedback({ project }: { project: string }) {
   const valid = report && !!title.trim() && report.fields.every((field, i) => !field.required || !!values[i]?.trim());
   return <section class="panel" aria-labelledby="feedback-heading">
     <h2 id="feedback-heading">Feedback and issue reporting</h2>
-    {!form ? <button type="button" disabled={busy} onClick={open}>Open feedback form</button> : <>
+    {!form ? <>
+      <p>The project’s Workbench helper prepares the issue and asks for confirmation in its terminal before posting it.</p>
+      <div class="row"><code>{helperCommand(project)}</code><CopyButton text={helperCommand(project)} label="Copy command" /></div>
+      <button type="button" disabled={busy} onClick={open}>Open feedback form</button>
+    </> : <>
       <p>Use fictional examples. Leave out private paths, prompts, source text and secrets.</p>
       <fieldset disabled={submitted}>
         <label>Report type <select value={kind} onChange={e => {
@@ -153,7 +162,7 @@ export function BrowserFeedback({ project }: { project: string }) {
         {receipt ? <p role="status">{messages[receipt.outcome] ?? 'Check the issue tracker to confirm the submission outcome.'} {receipt.issue_url?.startsWith(preview.destination + '/issues/') ?
           <a href={receipt.issue_url} target="_blank" rel="noreferrer">View issue</a> : null}</p> : null}
       </section> : null}
-      {(receipt || problem) && !busy ? <button type="button" onClick={open}>Open a new feedback form</button> : null}
+      {(receipt || problem && !submitted) && !busy ? <button type="button" onClick={open}>Open a new feedback form</button> : null}
     </>}
     {busy ? <p role="status">{submitted ? 'Checking issue submission…' : form ? 'Preparing your issue…' : 'Opening the feedback form…'}</p> : null}
     {problem ? <p role="alert">{messages[problem] ?? 'AIRK could not complete this feedback step. Keep your draft and try again.'}</p> : null}

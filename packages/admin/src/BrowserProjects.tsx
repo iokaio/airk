@@ -9,12 +9,13 @@ import { browserReviewAction, isBrowserReviewRoute } from './ReviewScreen';
 import { guidedEvidenceAction } from './EvidenceToolsScreen';
 import { currentSession } from './session';
 import { listProjects, rememberedProject, type KnownProject } from './projectSpace';
+import { workbenchReadProblem } from './WorkbenchPresentation';
 
 const pickerTitles = {
   search: 'Choose a project to search its folders',
   review: 'Choose a project to review changed files',
   feedback: 'Choose a project for feedback',
-  records: 'Choose a project to review its records',
+  records: 'Open a project’s records in Workbench',
 } as const;
 type PickerPurpose = keyof typeof pickerTitles;
 
@@ -30,10 +31,14 @@ function ProjectLinks({ project, purpose, task }: { project: KnownProject; purpo
       return <a class="admin-action" aria-label={'Review project ' + project.name} href={task && task !== 'review/changes'
         ? browserPath({ space, area: 'workbench', view: 'activity' }) + '#' + task : search + WORKBENCH_REVIEW_ANCHOR}>{task && isBrowserReviewRoute(task) ? browserReviewAction(task) : 'Open Review'}</a>;
     case 'records':
-      return <a class="admin-action" aria-label={project.name + ' records'} href={browserPath({ space, area: 'workbench', view: 'records' })}>View records</a>;
+      return <a class="admin-action secondary" aria-label={project.name + ' records'} href={browserPath({ space, area: 'workbench', view: 'records' })}>View records</a>;
     case 'feedback':
-      return <a class="admin-action" aria-label={'Continue with this project, ' + project.name} href={browserPath({ space, area: 'manage', view: 'help' })}>Continue with this project</a>;
+      return <a class="admin-action" aria-label={'Continue with this project, ' + project.name} href={browserPath({ space, area: 'manage', view: 'help' }) + '?report=1'}>Continue with this project</a>;
   }
+}
+
+export function ProjectScoringLink({ project }: { project: string }): JSX.Element {
+  return <a class="admin-action secondary" href={browserPath({ space: 'service', area: 'manage', view: 'scoring' }) + '?from=' + project}>Scoring options</a>;
 }
 
 export function BrowserProjects({ purpose, tool }: { purpose: PickerPurpose; tool?: string | null }): JSX.Element {
@@ -51,7 +56,7 @@ export function BrowserProjects({ purpose, tool }: { purpose: PickerPurpose; too
     void listProjects(check).then(items => {
       if (current()) setProjects(items);
     }, error => {
-      if (current()) setProblem(error instanceof Error ? error.message : 'Projects are unavailable.');
+      if (current()) setProblem(workbenchReadProblem(error, 'opening Projects'));
     });
     return () => { live = false; };
   }, [reload]);
