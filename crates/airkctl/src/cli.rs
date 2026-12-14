@@ -1671,6 +1671,61 @@ fn configuration_inspection_job(
     }
 }
 
+/// Wait on one inspection the service has already accepted. Only repeat its
+/// read, and only use the service's delay when the reply is a typed Retry.
+fn wait_configuration_inspection(
+    control: &Path,
+    id: airk_core::identity::Sha256Digest,
+    deadline: std::time::Instant,
+) -> Result<airk_core::service::JobOutcome, ErrorLine> {
+    use std::time::{Duration, Instant};
+
+    let mut pending_reply = None;
+    while Instant::now() < deadline {
+        let response = match crate::service::request_fenced_until(
+            control,
+            ControlMethod::Job { id },
+            VERSION,
+            None,
+            Some(deadline),
+        ) {
+            Ok(response) => response,
+            Err(_) if Instant::now() >= deadline => break,
+            Err(line) => return Err(line),
+        };
+        let delay = match &response {
+            ControlResponse::Retry(retry) if retry.code == "registry_busy" => {
+                let delay = Duration::from_millis(retry.retry_after_ms.get());
+                pending_reply = serde_json::to_value(response).ok();
+                delay
+            }
+            _ => {
+                let job = configuration_inspection_job(response)?;
+                if let Some(outcome) = job.outcome {
+                    return Ok(outcome);
+                }
+                pending_reply = None;
+                Duration::from_millis(50)
+            }
+        };
+        if deadline.saturating_duration_since(Instant::now()) <= delay {
+            break;
+        }
+        std::thread::sleep(delay);
+    }
+
+    let mut line = ErrorLine::new(
+        ExitClass::OutcomeUnknown,
+        "service_request_outcome_unknown",
+        false,
+        &format!(
+            "AIRK accepted inspection job {id}. The requested setting change has not started. Run airk jobs get {id} with the same service runtime directory to check the inspection. When the inspection has finished, run the same command again."
+        ),
+    );
+    line.native = pending_reply;
+    Err(line)
+}
+
 /// `configure` and the `usage` mutations (step 3c.5b), as `airk configure`
 /// ran them: a journaled inspection that must succeed within 90 s, then M9 and
 /// the journaled `ConfigureProject`, submitted, printed and forgotten.
@@ -1703,26 +1758,10 @@ fn configure(
         return fail(cx, &line);
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
-    loop {
-        let job = match crate::service::request(control, ControlMethod::Job { id: job.id }, VERSION)
-            .and_then(configuration_inspection_job)
-        {
-            Ok(job) => job,
-            Err(line) => return fail(cx, &line),
-        };
-        if let Some(outcome) = job.outcome {
-            if !matches!(outcome, JobOutcome::Succeeded { .. }) {
-                return failed(cx, &format!("configuration inspection failed: {outcome:?}"));
-            }
-            break;
-        }
-        if std::time::Instant::now() >= deadline {
-            return failed(
-                cx,
-                &format!("configuration inspection is still pending: {}", job.id),
-            );
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+    match wait_configuration_inspection(control, job.id, deadline) {
+        Ok(JobOutcome::Succeeded { .. }) => {}
+        Ok(outcome) => return failed(cx, &format!("configuration inspection failed: {outcome:?}")),
+        Err(line) => return fail(cx, &line),
     }
     let nonce = match crate::journal::prepare_configuration(control, VERSION, project, draft) {
         Ok(nonce) => nonce,

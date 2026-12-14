@@ -2142,7 +2142,18 @@ mod tests {
         let busy =
             serde_json::json!({"status":"retry","code":"registry_busy","retry_after_ms":100});
         let blocked = management.request(ControlMethod::Job { id }).await;
-        assert_eq!(serde_json::to_value(blocked)?, busy);
+        assert_eq!(serde_json::to_value(&blocked)?, busy);
+        // Usage writes have already admitted an inspection when their CLI
+        // polls Job. The actual busy error from that read maps to the same
+        // operator message as a refusal before a write starts.
+        let line = airkctl::service::refusal(&blocked);
+        assert_eq!(line.code, "registry_busy");
+        assert_eq!(line.retry_after_ms, Some(100));
+        assert_eq!(line.native.as_ref(), Some(&busy));
+        assert_eq!(
+            line.message,
+            "AIRK is already handling other work. Wait for the current work to finish, then try again."
+        );
         let page = management
             .request(ControlMethod::CatalogPage {
                 request: airk_core::catalog_management::CatalogPageRequest {

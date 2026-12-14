@@ -920,6 +920,123 @@ mod library_json {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn usage_busy_poll_waits_on_the_accepted_inspection_without_resubmitting()
+    -> anyhow::Result<()> {
+        let binding = "05".repeat(32);
+        let job = "06".repeat(32);
+        for delay in [100, 90_000] {
+            let busy = json!({"status":"retry","code":"registry_busy","retry_after_ms":delay});
+            let mut nonce = String::new();
+            let mut stages = Vec::new();
+            let ((code, stdout, stderr), _) = exchange(
+                &["--service-project", &binding, "usage", "configure", "--mode", "diagnostic_events"],
+                |method| {
+                    if method.get("resolve_project").is_some() {
+                        return json!({"status":"resolved","registration":registration()});
+                    }
+                    if method == "request_epoch" {
+                        return epoch();
+                    }
+                    if let Some(prepared) = method.get("client_request_prepare") {
+                        assert_eq!(prepared["request"]["enqueue"]["kind"], "inspect");
+                        nonce = prepared["key"]["nonce"].as_str().unwrap().to_owned();
+                        stages.push("prepare");
+                        return json!({"status":"client_request_prepared","nonce":nonce,
+                            "project":binding,"kind":"inspect","duplicate":false});
+                    }
+                    if let Some(submit) = method.get("client_request_submit") {
+                        assert_eq!(submit["nonce"], nonce);
+                        stages.push("submit");
+                        return json!({"status":"job","job":{"id":job,"project":binding,"kind":"inspect",
+                            "state":"running","fencing_generation":1,"attempts":1,"outcome":null}});
+                    }
+                    if let Some(forget) = method.get("client_request_forget") {
+                        assert_eq!(forget["nonce"], nonce);
+                        stages.push("forget");
+                        return json!({"status":"client_request_forgotten","nonce":nonce,"existed":true});
+                    }
+                    if method.get("prepare_configuration").is_some() {
+                        stages.push("prepare configuration");
+                        return json!({"status":"configuration_refused","message":"Fixture stops before writing settings."});
+                    }
+                    assert_eq!(method, &json!({"job":{"id":job}}));
+                    if stages.last() == Some(&"poll busy") {
+                        stages.push("poll settled");
+                        return json!({"status":"job","job":{"id":job,"project":binding,"kind":"inspect",
+                            "state":"succeeded","fencing_generation":1,"attempts":1,
+                            "outcome":{"state":"succeeded","revision":null}}});
+                    }
+                    stages.push("poll busy");
+                    busy.clone()
+                },
+            )
+            .await?;
+            assert!(stdout.is_empty(), "{stdout}");
+            let error: Value = serde_json::from_str(&stderr)?;
+            if delay == 100 {
+                assert_eq!(code, 1);
+                assert_eq!(
+                    stages,
+                    [
+                        "prepare",
+                        "submit",
+                        "forget",
+                        "poll busy",
+                        "poll settled",
+                        "prepare configuration"
+                    ]
+                );
+                assert_eq!(error["message"], "Fixture stops before writing settings.");
+            } else {
+                assert_eq!(code, 6);
+                assert_eq!(stages, ["prepare", "submit", "forget", "poll busy"]);
+                assert_eq!(error["class"], "outcome_unknown");
+                assert_eq!(error["code"], "service_request_outcome_unknown");
+                assert_eq!(error["retryable"], false);
+                assert_eq!(error["native"], busy);
+                assert_eq!(
+                    error["message"],
+                    format!(
+                        "AIRK accepted inspection job {job}. The requested setting change has not started. Run airk jobs get {job} with the same service runtime directory to check the inspection. When the inspection has finished, run the same command again."
+                    )
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn register_admission_busy_has_distinct_text_from_the_usage_observation()
+    -> anyhow::Result<()> {
+        let binding = "05".repeat(32);
+        let mut registers = 0;
+        let ((code, _, stderr), _) = exchange_format(
+            "text",
+            &[
+                "--data-dir",
+                ".",
+                "service",
+                "register",
+                "--runtime-dir",
+                "<control>",
+            ],
+            |method| {
+                if method.get("plan_registration").is_some() {
+                    return json!({"status":"registration_plan","registration":registration()});
+                }
+                assert_eq!(method["register"]["project"]["binding"], binding);
+                registers += 1;
+                json!({"status":"failure","code":"registry_busy"})
+            },
+        )
+        .await?;
+        assert_eq!(code, 1);
+        assert_eq!(registers, 1);
+        assert_eq!(stderr.trim(), "airk: native request refused: registry_busy");
+        Ok(())
+    }
+
     fn fixture_health() -> anyhow::Result<Value> {
         let instance = "03".repeat(16);
         Ok(json!({

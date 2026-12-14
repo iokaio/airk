@@ -27,7 +27,10 @@ fn airk() -> Command {
 
 /// An in-process `airk` run (split Phase 4) for a command `airk` serves.
 fn ctl_run(args: &[&str]) -> Result<Output> {
-    Ok(common::ctl::Ctl::new().args(args).output()?)
+    common::ctl::Ctl::new()
+        .args(args)
+        .output()
+        .with_context(|| format!("airk {}", args.join(" ")))
 }
 
 fn ctl_json_ok(args: &[&str]) -> Result<Value> {
@@ -37,10 +40,9 @@ fn ctl_json_ok(args: &[&str]) -> Result<Value> {
 fn ctl_json_observation(args: &[&str]) -> Result<Value> {
     let mut command = common::ctl::Ctl::new();
     command.args(args).env("AIRK_ERROR_FORMAT", "json");
-    decode_cli_json(
-        args,
-        common::read_retry::registry_observation(&mut command)?,
-    )
+    let output = common::read_retry::registry_observation(&mut command)
+        .with_context(|| format!("airk {}", args.join(" ")))?;
+    decode_cli_json(args, output)
 }
 
 fn decode_cli_json(args: &[&str], output: Output) -> Result<Value> {
@@ -465,7 +467,8 @@ fn headless_read(root: &Path, data: &Path, args: &[&str]) -> Result<Value> {
         .args(args)
         .env_remove("AIRK_USAGE_MODE")
         .env("AIRK_ERROR_FORMAT", "json");
-    let output = common::read_retry::registry_observation(&mut command)?;
+    let output = common::read_retry::registry_observation(&mut command)
+        .with_context(|| format!("airk {}", args.join(" ")))?;
     ensure!(
         output.status.success(),
         "airk {} failed: {}{}",
@@ -483,8 +486,13 @@ fn headless_read(root: &Path, data: &Path, args: &[&str]) -> Result<Value> {
 fn headless_owner_read(root: &Path, data: &Path, args: &[&str]) -> Result<Value> {
     let mut command = common::command(root, data, "demo");
     command.args(args).env("AIRK_ERROR_FORMAT", "json");
-    let output = common::read_retry::registry_observation(&mut command)?;
+    let output = common::read_retry::registry_observation(&mut command)
+        .with_context(|| format!("airk {}", args.join(" ")))?;
     decode_cli_json(args, output)
+}
+
+fn headless_write(root: &Path, data: &Path, args: &[&str]) -> Result<Value> {
+    common::call(root, data, "demo", args).with_context(|| format!("airk {}", args.join(" ")))
 }
 
 /// `init` acknowledges compatibility registration; it cannot create a catalog
@@ -880,10 +888,9 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     assert_eq!(prepared["binding"], binding);
     // Compatibility registration acknowledges the existing exact mapping; the
     // fixture already created its Index through the actual reviewed setup path.
-    common::call(
+    headless_write(
         &source,
         &data,
-        "demo",
         &["service", "register", "--runtime-dir", &control_text],
     )?;
     let projects = ctl_json_observation(&["projects", "--runtime-dir", &control_text])?;
@@ -895,8 +902,10 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     // Submit one real CLI index request and observe its exact accepted job;
     // a read failure never authorizes replaying the mutation.
-    let accepted = common::call(&source, &data, "demo", &["index"])?;
-    let job = service.wait(serde_json::from_value(accepted["job"]["id"].clone())?);
+    let accepted = headless_write(&source, &data, &["index"])?;
+    let job_id = serde_json::from_value(accepted["job"]["id"].clone())
+        .context("airk index did not report its job ID")?;
+    let job = service.wait(job_id);
     assert_eq!(job.state, airk_core::service::JobState::Succeeded);
     let search = headless_read(
         &source,
@@ -923,7 +932,7 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         &["tools", "list", "--output", "json"],
         &["tools", "call", "airk_status", "--args", "{}"],
     ] {
-        headless_read(&source, &data, args).with_context(|| format!("airk {}", args.join(" ")))?;
+        headless_read(&source, &data, args)?;
     }
     // Settings are a per-project Usage document, read through the project
     // binding (the session route has no project to name).
@@ -937,14 +946,14 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         headless_owner_read(&source, &data, args)?;
     }
     for args in [&["index", "pause"][..], &["index", "resume"]] {
-        common::call(&source, &data, "demo", args)
-            .with_context(|| format!("owner command airk {}", args.join(" ")))?;
+        headless_write(&source, &data, args)?;
     }
     for (mode, enabled) in [("on", true), ("off", false)] {
         let mut watch = common::command(&source, &data, "demo");
         watch.args(["--output", "json", "index", "watch", mode]);
         let output =
-            common::read_retry::once_until(&watch, Instant::now() + Duration::from_secs(60))?;
+            common::read_retry::once_until(&watch, Instant::now() + Duration::from_secs(60))
+                .with_context(|| format!("airk index watch {mode}"))?;
         ensure!(
             output.status.success() || common::registry_reply_unknown(&output).is_some(),
             "airk index watch {mode}: {}",
@@ -964,7 +973,9 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
                 until,
             )
             else {
-                anyhow::bail!("watch observation unavailable");
+                anyhow::bail!(
+                    "airk index watch status: observation unavailable after setting {mode}"
+                );
             };
             assert_eq!(project, service.project.binding);
             if observation.enabled == enabled
@@ -989,10 +1000,9 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     ])?;
     ctl_json_observation(&["--service-runtime-dir", &control_text, "model-catalog"])?;
     // Usage feedback needs a recorded request ID from a real response.
-    common::call(
+    headless_write(
         &source,
         &data,
-        "demo",
         &["usage", "configure", "--mode", "diagnostic_events"],
     )?;
     let found = headless_read(
@@ -1003,13 +1013,12 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     let request_id = found["request_id"]
         .as_str()
         .with_context(|| format!("recorded search omitted its request_id: {found}"))?;
-    common::call(
+    headless_write(
         &source,
         &data,
-        "demo",
         &["usage", "feedback", request_id, "--usefulness", "useful"],
     )?;
-    common::call(&source, &data, "demo", &["usage", "clear"])?;
+    headless_write(&source, &data, &["usage", "clear"])?;
     // Durable client requests: prepare saves without submitting; list, forget and retry act on it.
     let requests = ["service", "requests", "--runtime-dir", &control_text];
     let request = |args: &[&str]| ctl_json_ok(&[&requests[..], args].concat());
@@ -1026,21 +1035,29 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     let saved = prepare()?;
     let nonce = saved["prepared"]
         .as_str()
-        .context("prepared nonce")?
+        .context("airk service requests prepare omitted its nonce")?
         .to_owned();
     ensure!(saved["submitted"] == false, "{saved}");
     ensure!(list()?.to_string().contains(&nonce));
     request(&["forget", &nonce])?;
     ensure!(!list()?.to_string().contains(&nonce));
     let again = prepare()?;
-    request(&["retry", again["prepared"].as_str().context("nonce")?])?;
-    service.settle_reviewed_index(&source, &data, Instant::now() + Duration::from_secs(90))?;
+    request(&[
+        "retry",
+        again["prepared"]
+            .as_str()
+            .context("airk service requests prepare omitted the nonce for retry")?,
+    ])?;
+    service
+        .settle_reviewed_index(&source, &data, Instant::now() + Duration::from_secs(90))
+        .context("observing indexing after airk service requests retry")?;
     // A legacy unregister request cannot bypass the current catalog's source
     // review/fence. Submit it once and retain its saved CLI key on refusal.
     let refused = common::command(&source, &data, "demo")
         .args(["configure", "--stdin"])
         .input(br#"{"operation":"unregister"}"#.to_vec())
-        .output()?;
+        .output()
+        .context("airk configure --stdin with unregister")?;
     ensure!(
         !refused.status.success()
             && String::from_utf8_lossy(&refused.stderr).contains("source_change_review_required"),
@@ -1064,7 +1081,8 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         .context("reviewed native Index retirement")?;
     let retired = common::evidence_command(&source, &data, "demo")
         .args(["tools", "call", "airk_status"])
-        .output()?;
+        .output()
+        .context("airk tools call airk_status after retirement")?;
     ensure!(
         !retired.status.success(),
         "retired Index still admitted its old scoped reader"
@@ -1077,7 +1095,8 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
             "airk: scoped_read_unavailable"
         );
     } else {
-        let retired_reply: Value = serde_json::from_slice(&retired.stdout)?;
+        let retired_reply: Value = serde_json::from_slice(&retired.stdout)
+            .context("airk tools call airk_status after retirement printed no JSON")?;
         ensure!(
             retired_reply["isError"] == true
                 && retired_reply["structuredContent"]["error"]["code"]

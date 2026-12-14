@@ -216,7 +216,14 @@ installed-process startup journey; that qualification uses the matched pair.
   The error retains the complete native reply and sets `retryable: false`.
   For journaled jobs, the message gives the original saved nonce and the
   explicit `service requests retry` command, including when the pending job
-  is the inspection that precedes configuration. For unjournaled native
+  is the inspection that precedes configuration. After the inspection is
+  accepted, configuration commands wait on that exact Job when a typed
+  `registry_busy` reply supplies a delay, under the original 90-second
+  inspection deadline. If it does not settle in time, the command reports
+  `service_request_outcome_unknown` (exit 6) and names the inspection and
+  `airk jobs get` command. It has yet to submit the setting change. After the
+  inspection finishes, the operator can run the original command again.
+  For unjournaled native
   changes, the message points to an observation on the original target.
   Watch, pause and resume use `index watch status` or `index status` with
   the same scope. Job retry and cancellation use `jobs get` with the
