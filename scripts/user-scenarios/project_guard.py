@@ -19,12 +19,13 @@ from project_guard_git import (  # noqa: E402
 )
 
 
-VERSION = 1
+VERSION = 2
 EVIDENCE = Path(__file__).resolve().parents[2] / "artifacts" / "user-scenarios"
 FILE_KINDS = {"index", "staged", "unstaged", "tracked files", "untracked files", "ignored files"}
 EDIT_KINDS = {"tracked files", "untracked files", "unstaged"}
 STATE_KINDS = FILE_KINDS | {"HEAD", "branches", "tags", "remote refs", "other refs", "stash",
-                           "configuration", "hooks", "worktrees", "Git history", "index storage"}
+                           "configuration", "hooks", "worktrees", "Git history", "Git storage",
+                           "index storage"}
 SAFE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -166,11 +167,11 @@ def capture(project, protected=()):
     for name, stages in index.items():
         live = before["tracked files"].get(name)
         indexed = stages.get("0")
-        if live is None or indexed is None or live["blob"] != indexed[1]:
+        if live is None or indexed is None or live["blob"] != indexed["object"]:
             before["unstaged"][name] = live
-        elif (live["type"] == "symlink" and indexed[0] != "120000") or (
-                os.name != "nt" and indexed[0] != "120000"
-                and live.get("executable") != (indexed[0] == "100755")):
+        elif (live["type"] == "symlink" and indexed["mode"] != "120000") or (
+                os.name != "nt" and indexed["mode"] != "120000"
+                and live.get("executable") != (indexed["mode"] == "100755")):
             before["unstaged"][name] = live
     if inventory_stamps(entries) != inventory_stamps(inventory(project, index, protected)):
         raise GuardError("The worktree changed during the record. Stop the writer and record again.")
@@ -186,10 +187,17 @@ def file_content(item):
     return item
 
 
+def index_refreshed(before, after):
+    return before["index storage"] != after["index storage"] and before["index"] == after["index"]
+
+
 def differences(before, after, allowed):
     if before.keys() != STATE_KINDS or after.keys() != STATE_KINDS:
         raise GuardError("The records do not contain the same complete evidence kinds.")
+    refreshed = index_refreshed(before, after)
     for kind in before:
+        if kind == "index storage" and refreshed:
+            continue
         old, new = before[kind], after[kind]
         if kind in FILE_KINDS:
             if not isinstance(old, dict) or not isinstance(new, dict):
@@ -362,7 +370,9 @@ def run(args):
                 for name in paths:
                     if name_key(name) in tracked or name_key(name) in allowed:
                         print("  " + json.dumps(name, ensure_ascii=True))
-        if not unexpected:
+        if index_refreshed(baseline["data"], result["data"]):
+            print("Index file refreshed, staged content unchanged.")
+        elif not unexpected:
             print("No unexpected differences.")
         return int(unexpected)
 

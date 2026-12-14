@@ -4,6 +4,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 
@@ -111,6 +112,58 @@ def nul(data):
     return data.rstrip(b"\0").split(b"\0") if data else []
 
 
+# git ls-files --stage --debug -z prints NUL-terminated paths followed by
+# unsigned stat fields and hexadecimal flags. Reject an unfamiliar layout
+# instead of treating unread flags as unset.
+INDEX_DEBUG_ENTRY = re.compile(
+    rb"([0-7]{6}) ([0-9a-f]{40}|[0-9a-f]{64}) ([0-3])\t([^\0]+)\0"
+    rb"  ctime: [0-9]+:[0-9]+\n"
+    rb"  mtime: [0-9]+:[0-9]+\n"
+    rb"  dev: [0-9]+\tino: [0-9]+\n"
+    rb"  uid: [0-9]+\tgid: [0-9]+\n"
+    rb"  size: [0-9]+\tflags: ([0-9a-fA-F]+)\n"
+)
+
+# Git's CE_VALID, CE_SKIP_WORKTREE and CE_INTENT_TO_ADD.
+INDEX_FLAGS = ((0x00008000, "assume-unchanged"), (0x40000000, "skip-worktree"),
+               (0x20000000, "intent-to-add"))
+
+
+def logical_index(output):
+    index = {}
+    offset = 0
+    while offset < len(output):
+        match = INDEX_DEBUG_ENTRY.match(output, offset)
+        if match is None:
+            raise GuardError("Git did not report index entry flags in the expected format.")
+        mode, oid, stage, name, flags = match.groups()
+        flag_bits = int(flags, 16)
+        entries = index.setdefault(os.fsdecode(name), {})
+        key = stage.decode("ascii")
+        if key in entries:
+            raise GuardError("Git reported a duplicate index entry.")
+        entries[key] = {
+            "mode": mode.decode("ascii"), "object": oid.decode("ascii"),
+            "flags": [label for mask, label in INDEX_FLAGS if flag_bits & mask],
+        }
+        offset = match.end()
+    return index
+
+
+def object_packs(common):
+    objects = common / "objects"
+    directory(objects)
+    packs = objects / "pack"
+    if optional_info(packs) is None:
+        return {}
+    directory(packs)
+    entries = {}
+    for path in packs.iterdir():
+        info = path.lstat()
+        entries[path.name] = [info.st_size, info.st_mtime_ns]
+    return entries
+
+
 class GitProject:
     def __init__(self, root, evidence_root):
         self.root = root
@@ -189,11 +242,7 @@ class GitProject:
         for line in self.call("for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)").splitlines():
             name, oid, target = line.split(b"\0")
             refs[os.fsdecode(name)] = [oid.decode("ascii"), os.fsdecode(target)]
-        index = {}
-        for item in nul(self.call("ls-files", "--stage", "-z")):
-            header, name = item.split(b"\t", 1)
-            mode, oid, stage = header.decode("ascii").split()
-            index.setdefault(os.fsdecode(name), {})[stage] = [mode, oid]
+        index = logical_index(self.call("ls-files", "--stage", "--debug", "-z"))
         tree = {}
         if head:
             for item in nul(self.call("ls-tree", "-r", "-z", "--full-tree", head.decode("ascii"))):
@@ -207,7 +256,7 @@ class GitProject:
         if (hooks_path.is_relative_to(self.root) and
                 not hooks_path.is_relative_to(self.gitdir) and not hooks_path.is_relative_to(self.common)):
             raise GuardError("The configured Git hooks directory is inside the project worktree.")
-        if any(entry[0] == "160000" for stages in index.values() for entry in stages.values()):
+        if any(entry["mode"] == "160000" for stages in index.values() for entry in stages.values()):
             raise GuardError("Submodules require a separately protected test project.")
         stash = []
         if "refs/stash" in refs:
@@ -219,6 +268,12 @@ class GitProject:
             groups[section] = {name: entry for name, entry in refs.items() if name.startswith(prefix)}
         known = set(groups["branches"]) | set(groups["tags"]) | set(groups["remote refs"]) | {"refs/stash"}
         groups["other refs"] = {name: entry for name, entry in refs.items() if name not in known}
+        staged = {}
+        for name in index.keys() | tree.keys():
+            content = {stage: [entry["mode"], entry["object"]]
+                       for stage, entry in index.get(name, {}).items()}
+            if content != {"0": tree.get(name)}:
+                staged[name] = content
         state = {
             "HEAD": [os.fsdecode(symbolic), head.decode("ascii")],
             **groups,
@@ -234,10 +289,12 @@ class GitProject:
             "Git history": {"common": private_metadata(self.common, ["logs"]),
                             "worktree": private_metadata(self.gitdir, ["logs", "ORIG_HEAD", "MERGE_HEAD",
                                                                       "REBASE_HEAD", "CHERRY_PICK_HEAD",
-                                                                      "REVERT_HEAD", "BISECT_LOG"])},
+                                                                      "REVERT_HEAD", "BISECT_LOG",
+                                                                      "FETCH_HEAD"])},
+            "Git storage": {"packed refs": private_metadata(self.common, ["packed-refs"]),
+                            "object packs": object_packs(self.common)},
             "index": index,
             "index storage": private_metadata(self.gitdir, ["index"]),
-            "staged": {name: index.get(name, {}) for name in index.keys() | tree.keys()
-                       if index.get(name, {}) != {"0": tree.get(name)}},
+            "staged": staged,
         }
         return state

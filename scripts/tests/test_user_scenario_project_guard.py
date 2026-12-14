@@ -127,6 +127,116 @@ class ProjectProtectionTests(unittest.TestCase):
         self.assertEqual(record["data"]["staged"], {})
         self.assertEqual(record["data"]["unstaged"], {})
 
+
+    def ordinary_git(self, *args):
+        # These are an agent's commands, not reads performed by the tool.
+        subprocess.run(["git", "--no-pager", *args], cwd=self.project,
+                       env=os.environ | {"GIT_OPTIONAL_LOCKS": "1"},
+                       capture_output=True, check=True)
+
+    def touch_tracked(self, offset=0):
+        timestamp = 1_600_000_000_000_000_000 + offset * 2_000_000_000
+        os.utime(self.project / "untouched.txt", ns=(timestamp, timestamp))
+
+    def test_plain_status_refresh_allows_compare_save_and_restore(self):
+        baseline = self.record("start.json")["data"]
+        self.touch_tracked()
+        self.ordinary_git("status")
+        refreshed = self.record("refreshed.json", "start.json")["data"]
+        self.assertNotEqual(baseline["index storage"], refreshed["index storage"])
+        self.assertEqual(baseline["index"], refreshed["index"])
+        status, output = self.cli("compare", "--run", "fixture", "start.json", "refreshed.json")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.splitlines(), ["Index file refreshed, staged content unchanged."])
+
+        name = "draft caf\u00e9.txt"
+        status, output = self.cli("save", "--run", "fixture", "--project", str(self.project),
+                                  "backup.json", "start.json", "--file", name)
+        self.assertEqual(status, 0, output)
+        self.write(name, b"named edit\n")
+        self.touch_tracked(1)
+        self.ordinary_git("status")
+        result = self.record("end.json", "start.json")["data"]
+        self.assertNotEqual(refreshed["index storage"], result["index storage"])
+        self.assertEqual(baseline["index"], result["index"])
+        status, output = self.compare("--allow", name)
+        self.assertEqual(status, 0, output)
+        self.assertIn("Index file refreshed, staged content unchanged.", output)
+        self.assertIn("unstaged: 1 changed (1 allowed)", output)
+
+        # A harmless refresh can also happen between the result and restore.
+        self.touch_tracked(2)
+        self.ordinary_git("status")
+        newest = self.record("latest.json", "start.json")["data"]
+        self.assertNotEqual(result["index storage"], newest["index storage"])
+        status, output = self.cli("restore", "--run", "fixture", "--project", str(self.project),
+                                  "start.json", "end.json", "backup.json")
+        self.assertEqual(status, 0, output)
+        self.assertEqual((self.project / name).read_bytes(), b"initial\r\n")
+        self.record("restored.json", "start.json")
+        self.assertEqual(self.cli("compare", "--run", "fixture", "start.json", "restored.json")[0], 0)
+
+    def test_assume_unchanged_flag_is_a_forbidden_index_change(self):
+        self.assert_forbidden_entry_flag("untouched.txt", "assume-unchanged",
+                                         ("update-index", "--assume-unchanged", "untouched.txt"))
+
+    def test_skip_worktree_flag_is_a_forbidden_index_change(self):
+        self.assert_forbidden_entry_flag("untouched.txt", "skip-worktree",
+                                         ("update-index", "--skip-worktree", "untouched.txt"))
+
+    def test_intent_to_add_flag_is_a_forbidden_index_change(self):
+        # An empty staged file has the same object, mode and stage as intent-to-add.
+        name = "new empty.txt"
+        self.write(name, b"")
+        self.git("add", "--", name)
+        self.assert_forbidden_entry_flag(name, "intent-to-add",
+                                         ("rm", "--cached", "--", name), ("add", "-N", "--", name))
+
+    def assert_forbidden_entry_flag(self, name, flag, *commands):
+        baseline = self.record("start.json")["data"]
+        for command in commands:
+            self.git(*command)
+        result = self.record("end.json", "start.json")["data"]
+        old, new = (state["index"][name]["0"] for state in (baseline, result))
+        self.assertEqual(old["flags"], [])
+        self.assertEqual(new["flags"], [flag])
+        self.assertEqual((old["mode"], old["object"]), (new["mode"], new["object"]))
+        self.assertEqual(baseline["staged"], result["staged"])
+        status, output = self.compare("--allow", name)
+        self.assertEqual(status, 1, output)
+        self.assertIn("index: 1 changed", output)
+        self.assertNotIn("Index file refreshed", output)
+
+    def test_eight_ordinary_git_commands_leave_protected_state_equal(self):
+        self.write("untouched.txt", b"a stash entry\n")
+        self.git("stash", "push", "-qm", "Existing fixture stash")
+        commands = [("status",), ("diff",), ("log",), ("show",), ("blame", "untouched.txt"),
+                    ("branch", "--list"), ("stash", "list"), ("worktree", "list")]
+        project = self.subject()
+        report = []
+        for step, args in enumerate(commands):
+            with self.subTest(command=args):
+                self.touch_tracked(step)
+                before = guard.capture(project)
+                self.ordinary_git(*args)
+                after = guard.capture(project)
+                changes = {key for key in before if before[key] != after[key]}
+                self.assertEqual(list(guard.differences(before, after, set())), [])
+                self.assertLessEqual(changes, {"index storage"})
+                report.append(f"{' '.join(args)}: {', '.join(changes) or 'none'}")
+        print("Ordinary Git command sweep: " + "; ".join(report))
+
+    def test_gc_and_fetch_changes_are_still_reported(self):
+        project = self.subject()
+        before = guard.capture(project)
+        self.git("gc", "--quiet")
+        packed = guard.capture(project)
+        self.assertIn(("Git storage", None), list(guard.differences(before, packed, set())))
+        self.git("fetch", "--no-auto-maintenance", ".", "HEAD")
+        fetched = guard.capture(project)
+        self.assertIn(("Git history", None), list(guard.differences(packed, fetched, set())))
+
+
     def test_commit_then_reset_still_changes_git_history(self):
         self.record("start.json")
         self.git("commit", "--allow-empty", "-qm", "Prohibited")
