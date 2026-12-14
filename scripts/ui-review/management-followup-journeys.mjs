@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, realpath, rmdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { TERMS } from '../../packages/ui/src/terms.ts';
 
 const q = JSON.stringify;
 const statusBody = packet => packet.transport === 'cli' ? packet.output.structuredContent : packet.output.result?.result?.structuredContent;
@@ -14,6 +15,7 @@ const noWire = async (port, operation, action) => {
   assert.equal((await port.wire()).filter(row => row.operation === operation).length, count);
 };
 const matchIndex = (fixture, input) => input?.index_id === fixture.indexId;
+const readable = path => path.replace(/^\\\\\?\\/, '');
 const canonical = path => path?.replace(/^\\\\\?\\/, '').replaceAll('\\', '/').toLowerCase();
 
 export async function managementFollowUp(port, fixture, host, checks, api) {
@@ -22,8 +24,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
   const result = (name, action, matches) => api.operation(port, name, action, undefined, matches);
   const receipt = (name, action, matches) => api.received(port, name, action, matches);
   const selectors = {
-    index: '[aria-label="Index library views"] button',
-    detail: '[aria-label="Index details views"] button',
+    detail: '[aria-label="Index views"] button',
     jobs: '[aria-label="Jobs and logs views"] button',
     service: '[aria-label="Service and recovery views"] button',
   };
@@ -34,13 +35,108 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
   const detail = scoped(port, selectors.detail);
   const jobs = scoped(port, selectors.jobs);
   const service = scoped(port, selectors.service);
-  const open = async () => {
+  const named = (scope, name) => '[...document.querySelectorAll(' + q(scope) + ')].find(node => node.checkVisibility()'
+    + ' && (node.getAttribute("aria-label") ?? node.textContent.trim()) === ' + q(name) + ')';
+  // An open form or index keeps its place, so its link leads back to the list.
+  const list = async () => {
     await go('indexes');
-    await port.click('Indexes', selectors.index);
+    const table = 'document.querySelector(\'table[aria-label="Indexes"]\')?.checkVisibility()';
+    const back = named('main .back-link button', '← Indexes and sources');
+    await screen.observed(table + ' || !!' + back);
+    if (!await screen.evaluate(table)) await port.click('← Indexes and sources', 'main .back-link button');
+    await screen.observed(table);
+  };
+  const unfold = async name => {
+    const summary = named('main summary', name);
+    await screen.observed(summary);
+    if (!await screen.evaluate(summary + '.parentElement.open')) await port.disclose(name);
+  };
+  const projectsPage = async () => {
+    if (editor) { await list(); await port.click('Projects'); } else await go('projects');
+    await screen.observed('document.querySelector(\'select[aria-label="Project"]\')?.checkVisibility()');
+  };
+  const addFolder = async (folder, storage, name) => {
+    await list();
+    await port.click('Add a folder');
+    await port.fill('Folder to index', folder);
+    await unfold('Advanced');
+    await port.fill('Index storage folder', storage);
+    await port.fill('Name', name);
+  };
+  // The registry can answer after its deadline. A person then checks the original request.
+  const addReviewed = async () => {
+    const applied = await receipt('catalog.index_setup_apply', () => port.click('Add folder'));
+    if (applied.output.ok) return applied.output.result.receipt;
+    assert.equal(applied.output.error?.code, 'registry_response_unknown_retry_with_key', JSON.stringify(applied.output.error));
+    console.log(host + ' checked the original request after a late registry reply');
+    await port.text('Change could not be confirmed');
+    return (await result('catalog.index_setup_receipt', () => port.click('Check original request'))).output.result.receipt;
+  };
+  // What a status reply says when it describes no readable index.
+  const unread = row => {
+    const body = row.operation === 'indexes.status' ? (row.output?.result?.result ?? row.output)?.structuredContent : undefined;
+    return body && body.index_state !== 'available' ? { state: body.index_state, refusal: body.index_error ?? body.error ?? body } : {};
+  };
+  // AIRK takes a new change to an index once its jobs have finished.
+  const settled = async () => {
+    const ready = '[...document.querySelectorAll("main .page-facts [data-index-status]")].some(node => node.checkVisibility() && node.dataset.indexStatus === "ready")';
+    const deadline = performance.now() + 120_000;
+    for (;;) {
+      const { pending_job: next, observation } = await fixture.invoke(['progress', '--service-project', fixture.binding]);
+      if (!next && !['pending', 'running'].includes(observation?.job?.state) && await screen.evaluate(ready)) return;
+      if (performance.now() >= deadline) {
+        const status = (await port.wire()).filter(row => matchIndex(fixture, row.input)).at(-1);
+        assert.fail(fixture.indexName + ' did not settle: ' + JSON.stringify({ next, job: observation?.job, ...unread(status ?? {}) }) + ' ' + (await port.snapshot()).slice(0, 600));
+      }
+      await look();
+    }
+  };
+  // The editor's messages are carried at each look at its traffic.
+  const look = async () => { await port.wire(); await new Promise(resolve => setTimeout(resolve, 100)); };
+  // The Sources table follows the indexing by itself. That can take longer than one reply.
+  const sourceShows = async (name, state) => {
+    const row = '[...document.querySelectorAll("main tr")].some(row => row.checkVisibility() && row.cells[0]?.innerText.includes('
+      + q(name) + ') && row.cells[1].innerText.startsWith(' + q(state) + '))';
+    const deadline = performance.now() + 120_000;
+    while (!await screen.evaluate(row)) {
+      if (performance.now() >= deadline) {
+        const status = (await port.wire()).filter(row => matchIndex(fixture, row.input)).at(-1);
+        assert.fail(name + ' is not shown as ' + state + ': ' + JSON.stringify(status?.output).slice(0, 900) + ' ' + (await port.snapshot()).slice(0, 900));
+      }
+      await look();
+    }
+  };
+  const setting = name => '[...document.querySelectorAll("main .setting")].find(node => node.checkVisibility()'
+    + ' && node.querySelector("strong")?.textContent === ' + q(name) + ')';
+  // Opens the index from the list, which must be showing.
+  const openRow = async () => {
     const packet = await result('catalog.detail', () => port.click(fixture.indexName,
       'main tr:has([data-index-id=' + q(fixture.indexId) + ']) button'), input => input.catalog_detail?.entity?.id === fixture.indexId);
     assert.equal(packet.output.result.detail.item.value.id, fixture.indexId);
     return packet;
+  };
+  const open = async () => {
+    await list();
+    return openRow();
+  };
+  const finished = async original => {
+    const deadline = performance.now() + 30_000;
+    let job = original;
+    while (['pending', 'running'].includes(job.state) && performance.now() < deadline) {
+      const observed = await fixture.invoke(['jobs', 'get', original.id]);
+      job = observed.job ?? observed;
+    }
+    assert.equal(job.state, 'succeeded', 'The private ' + original.kind + ' job did not finish');
+    return job;
+  };
+  // The fixture publishes its indexes without the job that records an
+  // inspection, and the service prepares a configuration only after one.
+  const inspect = async () => {
+    const inspection = await fixture.invoke(['inspect', '--service-project', fixture.binding]);
+    const original = inspection.job ?? inspection;
+    assert.match(original.id, /^[0-9a-f]{64}$/);
+    assert.equal(original.project, fixture.binding);
+    return finished(original);
   };
   const check = async (controls, verify) => {
     const start = performance.now();
@@ -53,7 +149,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     try { await verify(prove); }
     catch (error) { diagnostic = { message: error.message, visible: await port.snapshot().catch(() => undefined),
       recent: (await port.wire().catch(() => [])).slice(-6).map(row => ({ operation: row.operation,
-        status: row.status, code: row.output?.error?.code, diagnostic: row.diagnostic })) }; }
+        status: row.status, code: row.output?.error?.code, diagnostic: row.diagnostic, ...unread(row) })) }; }
     const outstanding = controls.filter(name => !outcomes.some(outcome => outcome.name === name));
     for (const name of outstanding) outcomes.push({ name, diagnostic: diagnostic ?? 'The fixture did not expose this state.' });
     for (const row of outcomes) {
@@ -65,37 +161,29 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
 
   if (process.env.AIRK_MANAGEMENT_AUDIT_PRESENTATION === '1') {
     const semanticReview = () => check(['Observed semantic setting review', 'Observed configuration job phase'], async prove => {
-      // The service requires a cached inspection before preparing configuration.
-      const inspection = await fixture.invoke(['inspect', '--service-project', fixture.binding]);
-      const originalJob = inspection.job ?? inspection;
-      assert.match(originalJob.id, /^[0-9a-f]{64}$/);
-      assert.equal(originalJob.project, fixture.binding);
-      const deadline = performance.now() + 30_000;
-      let inspectionJob = originalJob;
-      while (['pending', 'running'].includes(inspectionJob.state) && performance.now() < deadline) {
-        const observed = await fixture.invoke(['jobs', 'get', originalJob.id]);
-        inspectionJob = observed.job ?? observed;
-      }
-      assert.equal(inspectionJob.state, 'succeeded', 'Private fixture inspection did not finish');
-
+      const inspectionJob = await inspect();
       await open();
       await detail.click('Settings');
-      await port.select(['Setting to check'], 'vector_status', 'Semantic index status');
+      await unfold('Details');
+      await port.select(['Setting to check'], 'vector_status', 'Meaning-based search');
       const status = await result('usage.document', () => port.click('Check settings'));
       const current = status.output.result.document.enabled;
       assert.equal(typeof current, 'boolean');
-      await port.select(['New setting'], String(!current), current ? 'Off' : 'On');
-      const prepared = await result('indexes.prepare_configuration', () => port.click('Review change'));
-      const comparison = await screen.evaluate('[...document.querySelectorAll("dl.summary")].find(node => node.getClientRects().length && node.innerText.includes("Proposed setting"))?.innerText');
-      assert.match(comparison, new RegExp('Current setting\\s+' + (current ? 'On' : 'Off') + '\\s+Proposed setting\\s+' + (current ? 'Off' : 'On')));
-      prove('Observed semantic setting review', { inspectionJob, status, prepared, comparison });
+      const row = setting('Meaning-based search');
+      await screen.observed('(' + row + ')?.querySelector("button")?.textContent === ' + q(current ? 'Turn off…' : 'Turn on…'));
+      const shown = await screen.evaluate(row + '.innerText');
+      assert.match(shown, new RegExp('^Meaning-based search\\s+' + (current ? 'On' : 'Off') + '\\s'));
+      const prepared = await result('indexes.prepare_configuration', () => port.click(current ? 'Turn off…' : 'Turn on…'));
+      const comparison = await screen.evaluate('document.querySelector(\'[aria-label="Turn ' + (current ? 'off' : 'on') + ' meaning-based search"]\')?.innerText');
+      assert.match(comparison, /This applies the next time AIRK indexes this folder\./);
+      prove('Observed semantic setting review', { inspectionJob, status, shown, prepared, comparison });
       const configured = await result('indexes.configure', () => port.click('Apply setting'));
       const job = configured.output.result.job;
       assert.equal(job.project, fixture.binding);
       assert.equal(job.kind, 'configure');
       const label = { pending: 'Queued', running: 'Running', succeeded: 'Completed', failed: 'Failed', canceled: 'Canceled' }[job.state];
       assert.ok(label, 'Missing observed job phase');
-      await port.text('Turn ' + (current ? 'off' : 'on') + ' semantic indexing for ' + fixture.indexName);
+      await port.text('Turn ' + (current ? 'off' : 'on') + ' meaning-based search for ' + fixture.indexName);
       await port.text('Configuration job: ' + label);
       prove('Observed configuration job phase', { configured, label });
     });
@@ -104,7 +192,8 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
       await go('workspace');
       const defaultPanel = '[aria-labelledby="workspace-defaults-heading"]';
       const dialog = 'main [role=dialog]';
-      await result('files.browse', () => port.click('Browse for folder…', defaultPanel + ' button'));
+      await result('files.browse', () => port.click('Browse…', defaultPanel + ' button'));
+      await screen.observed('document.querySelector(\'main [role="dialog"] button[title]\')');
       await port.fill('Path', fixture.folder);
       const listing = await result('files.browse', () => port.click('Go', dialog + ' button'),
         input => canonical(input.folder_browse?.path) === canonical(fixture.folder));
@@ -130,54 +219,62 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
       await mkdir(root);
       await mkdir(storage);
       await writeFile(join(root, 'notes.txt'), 'Fictional field notes for checking the original request.\n', { flag: 'wx' });
-      await go('indexes');
-      await port.click('Add a folder', selectors.index);
-      await port.fill('Folder to index', root);
-      await port.fill('Index storage folder', storage);
-      await port.fill('Name', name);
+      await addFolder(root, storage, name);
       const review = await result('catalog.index_setup_draft', () => port.click('Review setup'));
       assert.equal(review.output.result.draft.request.name, name);
-      const applied = await result('catalog.index_setup_apply', () => port.click('Add folder', '.apply button'));
-      const read = await result('catalog.index_setup_receipt', () => port.click('Check original request', '.apply button'));
-      assert.equal(read.output.result.receipt.index_id, applied.output.result.receipt.index_id);
-      await port.text('Original folder request for ' + name);
-      const stage = read.output.result.receipt.stage;
-      if (stage === 'ready') await port.text(name + ' was added.');
-      else if (stage === 'reserved') await port.text('Setup is still pending.');
-      else if (stage === 'prepared') await port.text('The folder registration has yet to complete.');
-      else assert.fail('Unknown native setup stage ' + stage);
+      const applied = await result('catalog.index_setup_apply', () => port.click('Add folder'));
+      let read = applied;
+      let stage = applied.output.result.receipt.stage;
+      // The original request is offered only while the outcome is unconfirmed.
+      if (stage === 'ready') assert.equal(await screen.evaluate('!!(' + named('main button', 'Check original request') + ')'), false);
+      else {
+        read = await result('catalog.index_setup_receipt', () => port.click('Check original request'));
+        assert.equal(read.output.result.receipt.index_id, applied.output.result.receipt.index_id);
+        stage = read.output.result.receipt.stage;
+      }
+      if (stage === 'ready') {
+        await port.text('Folder added');
+        await port.text(name + ' was added to the project “' + name + '”.');
+      } else {
+        await port.text('Original request for ' + name);
+        if (stage === 'reserved') await port.text('AIRK reserved a place for ' + name + '. Setup has not finished.');
+        else if (stage === 'prepared') await port.text('AIRK prepared setup for ' + name + '. The folder is not in the list yet.');
+        else assert.fail('Unknown native setup stage ' + stage);
+      }
       prove('Named original folder setup receipt', { read, stage, visible: await port.snapshot() });
     });
     if (!editor) await check(['Named enabled folders in a membership review'], async prove => {
-      await go('indexes');
-      const sets = await result('catalog.page', () => port.click('Index sets', selectors.index),
+      await projectsPage();
+      const sets = await result('catalog.page', () => port.click('Refresh'),
         input => input.catalog_page?.request?.kind === 'projects');
       const other = sets.output.result.page.items.find(item => item.value.id !== fixture.project);
       assert.ok(other && typeof other.value.name === 'string');
-      const button = '[...document.querySelectorAll(".catalog-list .items li")].find(node => node.getClientRects().length && node.innerText.includes('
-        + q(other.value.name) + '))?.querySelector("button")';
-      await screen.observed(button);
-      await screen.evaluate(button + '.click()');
-      await port.text('Index set · ' + other.value.name);
-      await port.select(['Index to add'], fixture.indexId, fixture.indexName);
-      const sources = await result('catalog.page', () => port.click('Read its sources'),
+      const picker = 'document.querySelector(\'select[aria-label="Project"]\')';
+      const option = '[...(' + picker + '?.options ?? [])].find(option => option.value === ' + q(other.value.id) + ')';
+      await screen.observed(option);
+      const shown = await screen.evaluate(option + '.text');
+      assert.ok(shown === other.value.name || shown.startsWith(other.value.name + ' · '), shown);
+      await port.choose(picker, other.value.id);
+      await port.click('Add index');
+      await port.text('Add an index to ' + other.value.name);
+      const sources = await result('catalog.page', () => port.select(['Index to add'], fixture.indexId, fixture.indexName),
         input => input.catalog_page?.request?.kind === 'sources');
       const enabled = sources.output.result.page.items.filter(item => item.value.enabled).map(item => canonical(item.value.canonical_path));
       assert.ok(enabled.length);
-      const listed = 'Array.from(document.querySelectorAll(\'ul[aria-label="Folders this index set can search"] li\'), node => node.innerText)';
+      const listed = 'Array.from(document.querySelectorAll(".page-panel .form .folder-path"), node => node.innerText)';
       await screen.observed(listed + '.length > 0');
       assert.deepEqual((await screen.evaluate(listed)).map(canonical), enabled);
       prove('Named enabled folders in a membership review', { sources, enabled, visible: await port.snapshot() });
     });
     await check(['Named retirement evidence'], async prove => {
       await open();
-      await detail.click('Maintenance');
+      await detail.click('Settings');
+      await unfold('Advanced');
       const evidence = await result('catalog.retirement_evidence', () => port.click('Check what will change'));
       assert.equal(evidence.output.result.index_id, fixture.indexId);
       assert.equal(evidence.output.result.evidence, null);
-      await port.text('Retirement check for ' + fixture.indexName);
-      await port.text('No prior retirement was reported for this index.');
-      await port.text('removes it from every index set and keeps its history');
+      await port.text('No earlier retirement was reported for this index.');
+      await port.text('removes it from every project and keeps its history');
       prove('Named retirement evidence', { evidence, visible: await port.snapshot() });
     });
     const sourceActions = ['Apply a reviewed source change', 'Read the original source receipt', 'Observe the original source change', 'Resolve the original source change'];
@@ -185,6 +282,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
       ...(!editor ? sourceActions : [])], async prove => {
       await open();
       await detail.click('Sources');
+      await unfold('Details');
       const pending = await result('catalog.pending_source', () => port.click('Check for a pending source change'));
       assert.equal(pending.output.result.index_id, fixture.indexId);
       assert.equal(pending.output.result.observation, null);
@@ -198,6 +296,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
 
       const addedFolder = join(fixture.scratch, 'Audit source ' + host);
       await mkdir(addedFolder);
+      await port.click('Edit sources');
       await port.fill('Folder name in this index', 'audit');
       await port.fill('Folder path', addedFolder);
       const draft = await receipt('catalog.source_draft', () => port.click('Review source change'));
@@ -285,104 +384,89 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
   });
 
   await check(['Readiness', 'Indexed files', 'Selected index status and semantic readiness', 'Check status on the selected index'], async prove => {
-    await go('indexes');
+    await list();
     const initial = await receipt('indexes.status', undefined, input => matchIndex(fixture, input));
+    const work = await receipt('indexes.progress', undefined, input => JSON.stringify(input).includes(fixture.binding));
+    const paused = work.output.result.project_paused;
+    assert.equal(typeof paused, 'boolean');
     const packet = statusBody(initial);
     assert.ok(packet && typeof packet.index_state === 'string');
-    const table = 'document.querySelector(' + q('table[aria-label="Index library"] tr:has([data-index-id="' + fixture.indexId + '"])') + ')';
+    const table = 'document.querySelector(' + q('table[aria-label="Indexes"] tr:has([data-index-id="' + fixture.indexId + '"])') + ')';
     const indexing = ['running', 'pending'].includes(packet.freshness?.state);
-    const label = indexing ? 'Indexing' : { available: 'Ready', indexing: 'Indexing', warming: 'Service starting' }[packet.index_state];
+    const label = paused ? 'Paused' : indexing ? 'Indexing' : { available: 'Ready', indexing: 'Indexing', warming: 'Service starting' }[packet.index_state];
     assert.ok(label, 'unhandled observed state ' + packet.index_state);
     await screen.observed(table + '?.cells[2].innerText.includes(' + q(label) + ')');
-    prove('Readiness', { packet, label });
+    prove('Readiness', { packet, paused, label });
     if (Number.isSafeInteger(packet.files)) {
       const count = packet.files.toLocaleString('en-US');
       await screen.observed(table + '?.innerText.includes(' + q(count) + ')');
       prove('Indexed files', { count, native: packet.files });
     }
     await open();
-    const again = await receipt('indexes.status', () => port.click('Check status'), input => matchIndex(fixture, input));
+    const again = await receipt('indexes.status', () => port.click('Refresh'), input => matchIndex(fixture, input));
     const observed = statusBody(again);
     await port.text(label);
-    if (Number.isSafeInteger(observed.files)) await port.text('Files: ' + observed.files.toLocaleString('en-US'));
+    if (Number.isSafeInteger(observed.files)) {
+      const files = 'document.querySelector("main .page-facts [data-field=files]")';
+      await screen.observed(files + '?.innerText === ' + q(observed.files.toLocaleString('en-US') + (observed.files === 1 ? ' file' : ' files')));
+    }
     prove('Check status on the selected index', again);
     if (observed.semantic_readiness) {
-      const facts = await screen.evaluate('document.querySelector(".index-status [data-field=semantic]")?.innerText');
-      if (observed.semantic_readiness.state === 'disabled') assert.match(facts, /Semantic: Not available in this publication/);
-      else assert.match(facts, /Semantic: (?!\s*$).+/);
+      await unfold('Details');
+      const facts = await screen.evaluate('document.querySelector("main [data-field=semantic]")?.innerText');
+      if (observed.semantic_readiness.state === 'disabled') assert.match(facts, /Meaning-based search: Not available in this publication/);
+      else assert.match(facts, /Meaning-based search: (?!\s*$).+/);
       prove('Selected index status and semantic readiness', { facts, native: observed.semantic_readiness });
     }
   });
 
   if (process.env.AIRK_MANAGEMENT_FOLLOW_UP_STATUS_ONLY === '1') return;
 
-  await check(['Index sets tab', 'Access tab', 'Index sets containing it', 'Progress tab', 'Indexing progress', 'Maintenance tab', 'Check what will change'], async prove => {
-    await go('indexes');
-    await port.click('Index sets', selectors.index);
-    const sets = await result('catalog.page', () => port.click('Reload'),
+  await check(['Projects page', 'Projects using this index', 'Indexing progress', 'Retire this index', 'Check what will change'], async prove => {
+    await projectsPage();
+    const sets = await result('catalog.page', () => port.click('Refresh'),
       input => input.catalog_page?.request?.kind === 'projects');
     assert.ok(Array.isArray(sets.output.result.page.items));
-    await port.text('Index sets');
-    prove('Index sets tab', sets);
-    await open();
-    await detail.click('Access');
-    await port.text('Index sets containing it');
-    prove('Access tab', { active: 'Access', index: fixture.indexName });
-    const membership = await result('catalog.page', undefined, input => input.catalog_page?.request?.kind === 'memberships');
-    assert.ok(Array.isArray(membership.output.result.page.items));
-    prove('Index sets containing it', membership);
-    await detail.click('Progress');
-    await port.text('Indexing progress');
-    prove('Progress tab', { active: 'Progress', index: fixture.indexName });
-    const progress = await receipt('indexes.progress', undefined);
+    await screen.observed('document.querySelector(\'select[aria-label="Project"]\')?.options.length === ' + sets.output.result.page.items.length);
+    prove('Projects page', sets);
+    await list();
+    const membership = await result('catalog.page', openRow,
+      input => input.catalog_page?.request?.kind === 'memberships' && input.catalog_page.request.index_id === fixture.indexId);
+    const members = membership.output.result.page.items;
+    assert.ok(Array.isArray(members));
+    const names = members.map(item => sets.output.result.page.items.find(row => row.value.id === item.value.project_id)?.value.name);
+    await port.text(names.length ? 'Projects using this index' : 'Not in a project');
+    for (const name of names) await screen.observed(named('main section button', name));
+    prove('Projects using this index', { membership, names });
+    const progress = await receipt('indexes.progress', async () => {
+      await unfold('Details');
+      await port.text('Indexing progress');
+    });
     assert.equal(progress.output.ok, true);
     prove('Indexing progress', progress);
-    await detail.click('Maintenance');
-    await port.text('Retiring this index removes it from every index set and keeps its history.');
-    prove('Maintenance tab', { active: 'Maintenance', index: fixture.indexName });
+    await detail.click('Settings');
+    await unfold('Advanced');
+    await port.text('Retiring this index removes it from every project and keeps its history.');
+    prove('Retire this index', { under: 'Settings, Advanced', index: fixture.indexName });
     const evidence = await result('catalog.retirement_evidence', () => port.click('Check what will change'));
     assert.ok(evidence.output.result);
     prove('Check what will change', evidence);
   });
 
-  await check(['Semantic indexing new setting', 'Review change', 'Cancel index settings review', 'Apply setting'], async prove => {
-    await open();
-    await detail.click('Settings');
-    await port.select(['Setting to check'], 'vector_status', 'Semantic index status');
-    const status = await result('usage.document', () => port.click('Check settings'),
-      input => input.usage_document?.project === fixture.binding && input.usage_document?.read?.settings?.view === 'vector_status');
-    const current = status.output.result.document.enabled;
-    assert.equal(typeof current, 'boolean');
-    await port.text('Semantic index status for ' + fixture.indexName);
-    const enable = !current;
-    await port.select(['New setting'], String(enable), enable ? 'On' : 'Off');
-    const prepared = await receipt('indexes.prepare_configuration', () => port.click('Review change'));
-    assert.deepEqual(prepared.input.prepare_configuration, { project: fixture.binding, draft: { operation: 'vectors', enabled: enable } });
-    prove('Semantic indexing new setting', prepared.input);
-    assert.equal(prepared.output.ok, true, JSON.stringify(prepared.output.error));
-    await port.text('Turn semantic indexing ' + (enable ? 'on' : 'off'));
-    prove('Review change', prepared);
-    await noWire(port, 'indexes.configure', () => port.click('Cancel'));
-    prove('Cancel index settings review', { cancelled: true, unchanged: true });
-    const fresh = await result('indexes.prepare_configuration', () => port.click('Review change'));
-    const applied = await result('indexes.configure', () => port.click('Apply setting'));
-    assert.deepEqual(applied.input.configure_project, { project: fixture.binding, request: fresh.output.result.request });
-    prove('Apply setting', applied);
-  });
-
   await check(['Source action picker', 'Folder name in this index', 'Source folder picker', 'Folder or path scope',
     'Source observation and draft actions', 'Additional-folder picker', 'Excluded path picker'], async prove => {
-    await open();
-    await detail.click('Sources');
-    const roots = await result('catalog.page', undefined, input => input.catalog_page?.request?.kind === 'sources'
+    await list();
+    const roots = await result('catalog.page', openRow, input => input.catalog_page?.request?.kind === 'sources'
       && input.catalog_page?.request?.index_id === fixture.indexId);
+    await detail.click('Sources');
+    await port.click('Edit sources');
     const primary = roots.output.result.page.items.find(row => row.kind === 'source' && row.value.owner === true).value;
     assert.equal(canonical(primary.canonical_path), canonical(fixture.folder));
     await port.select(['Change'], 'trim_path', 'Exclude a path');
-    await port.select(['Source folder'], primary.id, primary.canonical_path);
+    await port.select(['Source folder'], primary.id, readable(fixture.folder));
     await port.select(['Scope'], 'exact', 'Only this path');
     const leaf = 'fictional-management-followup.txt';
-    await port.fill('Path inside the root', leaf);
+    await port.fill('Path inside this folder', leaf);
     const draft = await result('catalog.source_draft', () => port.click('Review source change'));
     assert.match(JSON.stringify(draft.input), /fictional-management-followup\.txt/);
     assert.match(JSON.stringify(draft.input), /"kind":"exact"/);
@@ -390,6 +474,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     prove('Source action picker', draft.input);
     prove('Source folder picker', { source: primary.canonical_path, draft: draft.input });
     prove('Folder or path scope', draft.input);
+    await unfold('Details');
     const policy = await result('catalog.policy_status', () => port.click('Check source policy'));
     assert.equal(policy.output.result.index_id, fixture.indexId);
     const pending = await result('catalog.pending_source', () => port.click('Check for a pending source change'));
@@ -403,13 +488,68 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     assert.match(JSON.stringify(addDraft.input), /"alias":"follow-up"/);
     prove('Folder name in this index', addDraft.input);
     await port.fill('Type ' + fixture.nativeName + ' to confirm', fixture.nativeName);
-    const apply = await receipt('catalog.apply', () => port.click('Apply source change'));
-    assert.equal(apply.output.ok, true);
+    const apply = () => receipt('catalog.apply', () => port.click('Apply source change'));
+    assert.equal((await apply()).output.ok, true);
+    // A new source is included once AIRK has indexed it, so a paused index is resumed first.
+    await detail.click('Settings');
+    if (await screen.evaluate('!!' + named('main button', 'Resume indexing…'))) {
+      await port.click('Resume indexing…');
+      const resumed = await result('indexes.pause', () => port.click('Resume indexing'));
+      assert.deepEqual(resumed.input, { pause: { project: fixture.binding, paused: false } });
+    }
+    await detail.click('Sources');
+    await sourceShows(basename(added), 'Included');
+    await settled();
     await port.select(['Change'], 'remove_root', 'Remove a source folder');
-    await port.select(['Source folder'], 'follow-up', [added + ' · follow-up', '\\\\?\\' + added + ' · follow-up']);
+    await port.select(['Source folder'], 'follow-up', added + ' · follow-up');
     const removal = await result('catalog.source_draft', () => port.click('Review source change'));
     assert.match(JSON.stringify(removal.input), /"alias":"follow-up"/);
     prove('Additional-folder picker', removal.input);
+    // An exclusion can be removed once the index has applied it.
+    await port.select(['Change'], 'trim_path', 'Exclude a path');
+    await port.select(['Source folder'], primary.id, readable(fixture.folder));
+    await port.select(['Scope'], 'exact', 'Only this path');
+    await port.fill('Path inside this folder', leaf);
+    await result('catalog.source_draft', () => port.click('Review source change'));
+    await port.fill('Type ' + fixture.nativeName + ' to confirm', fixture.nativeName);
+    assert.equal((await apply()).output.ok, true);
+    await sourceShows(leaf, 'Excluded');
+    await settled();
+    const applied = await result('catalog.policy_status', () => port.click('Check source policy'));
+    const [rule] = applied.output.result.snapshot.policy.denies.filter(item => item.path === leaf);
+    assert.match(rule.rule_id, /^deny_[0-9a-f]{32}$/);
+    await port.select(['Change'], 'unblock_path', 'Remove an exclusion');
+    await port.select(['Excluded path'], rule.rule_id, join(readable(fixture.folder), leaf));
+    const exclusion = await result('catalog.source_draft', () => port.click('Review source change'));
+    assert.match(JSON.stringify(exclusion.input), new RegExp(rule.rule_id));
+    prove('Excluded path picker', exclusion.input);
+  });
+
+  await check(['Meaning-based search setting', 'Review change', 'Cancel index settings review', 'Apply setting'], async prove => {
+    await inspect();
+    await open();
+    await detail.click('Settings');
+    await unfold('Details');
+    await port.select(['Setting to check'], 'vector_status', 'Meaning-based search');
+    const status = await result('usage.document', () => port.click('Check settings'),
+      input => input.usage_document?.project === fixture.binding && input.usage_document?.read?.settings?.view === 'vector_status');
+    const current = status.output.result.document.enabled;
+    assert.equal(typeof current, 'boolean');
+    await port.text('Meaning-based search for ' + fixture.indexName);
+    const enable = !current;
+    const change = enable ? 'Turn on…' : 'Turn off…';
+    const prepared = await receipt('indexes.prepare_configuration', () => port.click(change));
+    assert.deepEqual(prepared.input.prepare_configuration, { project: fixture.binding, draft: { operation: 'vectors', enabled: enable } });
+    prove('Meaning-based search setting', prepared.input);
+    assert.equal(prepared.output.ok, true, JSON.stringify(prepared.output.error));
+    await port.text('Turn ' + (enable ? 'on' : 'off') + ' meaning-based search');
+    prove('Review change', prepared);
+    await noWire(port, 'indexes.configure', () => port.click('Cancel', 'main .setting-review button'));
+    prove('Cancel index settings review', { cancelled: true, unchanged: true });
+    const fresh = await result('indexes.prepare_configuration', () => port.click(change));
+    const applied = await result('indexes.configure', () => port.click('Apply setting'));
+    assert.deepEqual(applied.input.configure_project, { project: fixture.binding, request: fresh.output.result.request });
+    prove('Apply setting', applied);
   });
 
   await check(['Jobs tab', 'Reload indexes', 'Pause or resume index picker'], async prove => {
@@ -520,15 +660,15 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
       const section = '[...document.querySelectorAll("main section")].find(node => node.querySelector(":scope > h2")?.textContent === "Clean up closed logs")';
       const button = '(' + section + ')?.querySelector("button")';
       await screen.observed(button + ' && !(' + button + ').disabled');
-      await screen.evaluate('(' + button + ').click(); true');
+      await port.press(button);
     }, input => input.storage_purge_plan?.kind === 'logs');
     assert.equal(logPlan.output.ok, true);
     prove('Review closed logs purge plan', logPlan);
   });
 
 
-  await check(['Cancel and Back to folder setup', 'Choose another folder', 'Check index library',
-    'View index details', 'Retire index review and confirmation'], async prove => {
+  await check(['Cancel and Back to folder setup', 'Choose another folder', 'Added folder in the index list',
+    'Follow progress', 'Retire index review and confirmation'], async prove => {
     const root = join(dirname(fixture.control), 'management-followup-setup-' + host);
     await mkdir(root);
     const original = join(root, 'Test notes');
@@ -538,44 +678,36 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     await writeFile(join(original, 'hello.txt'), 'Fictional private Management notes.\n', { flag: 'wx' });
     let name = 'Follow-up field notes ' + host;
     const begin = async (folder, title = name) => {
-      await go('indexes');
-      await port.click('Add a folder', selectors.index);
-      await port.fill('Folder to index', folder);
-      await port.fill('Index storage folder', data);
-      await port.fill('Name', title);
+      await addFolder(folder, data, title);
       const draft = await result('catalog.index_setup_draft', () => port.click('Review setup'));
       assert.equal(draft.output.result.draft.request.name, title);
       return draft;
     };
     await begin(doomed);
-    await noWire(port, 'catalog.index_setup_apply', () => port.click('Cancel', '.apply button'));
-    await screen.observed('!document.querySelector(".apply") && [...document.querySelectorAll("main input")].some(node=>node.value === ' + q(doomed) + ')');
+    await noWire(port, 'catalog.index_setup_apply', () => port.click('Cancel'));
+    await screen.observed('!(' + named('main button', 'Add folder') + ') && [...document.querySelectorAll("main input")].some(node=>node.value === ' + q(doomed) + ')');
     prove('Cancel and Back to folder setup', { reviewedPathRetained: true });
-    await port.click('Review setup');
-    await screen.observed('!!document.querySelector(".apply")');
     await rmdir(doomed);
-    const refused = await receipt('catalog.index_setup_apply', () => port.click('Add folder', '.apply button'));
-    if (refused.output.error?.code === 'folder_not_readable'
-        || refused.output.error?.code?.startsWith('index_setup_path_')) {
-      await port.click('Choose another folder', '.apply button');
-      await screen.observed('document.activeElement?.matches("input")');
-      prove('Choose another folder', { refusal: refused.output.error.code, focused: true });
-    } else {
-      await go('jobs');
-    }
+    const refused = await receipt('catalog.index_setup_draft', () => port.click('Review setup'));
+    assert.equal(refused.output.error?.code, 'index_setup_path_missing');
+    await port.click('Choose another folder');
+    await screen.observed('document.querySelector("main [role=dialog]")?.contains(document.activeElement)');
+    await port.click('Cancel', 'main [role=dialog] button');
+    prove('Choose another folder', { refusal: refused.output.error.code, focused: true });
     await begin(original, name + ' confirmed');
-    const added = await result('catalog.index_setup_apply', () => port.click('Add folder', '.apply button'));
-    const created = added.output.result.receipt?.index_id;
-    assert.match(created, /^idx_[a-f0-9]{32}$/);
-    const refresh = await result('catalog.page', () => port.click('Check index library', '.apply button'),
-      input => input.catalog_page?.request?.kind === 'indexes');
+    let created;
+    const refresh = await result('catalog.page', async () => {
+      created = (await addReviewed())?.index_id;
+      assert.match(created, /^idx_[a-f0-9]{32}$/);
+    }, input => input.catalog_page?.request?.kind === 'indexes');
     assert.ok(refresh.output.result.page.items.some(item => item.value.id === created));
-    prove('Check index library', { created, listed: true });
-    const view = await result('catalog.detail', () => port.click('View index details', '.apply button'),
+    prove('Added folder in the index list', { created, listed: true });
+    const view = await result('catalog.detail', () => port.click('Follow progress'),
       input => input.catalog_detail?.entity?.id === created);
     assert.equal(view.output.result.detail.item.value.name, name + ' confirmed');
-    prove('View index details', view.input);
-    await detail.click('Maintenance');
+    prove('Follow progress', view.input);
+    await detail.click('Settings');
+    await unfold('Advanced');
     const retireScope = input => JSON.stringify(input).includes(created);
     await result('catalog.retirement_evidence', () => port.click('Check what will change'), retireScope);
     await result('catalog.source_draft', () => port.click('Review retirement'), retireScope);
@@ -589,24 +721,24 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     prove('Retire index review and confirmation', { native: retired, visible: await port.snapshot() });
   });
 
-  await check(['Open Jobs and logs'], async prove => {
+  await check(['View jobs for an added folder'], async prove => {
     const root = join(dirname(fixture.control), 'management-followup-jobs-' + host);
     await mkdir(root);
     const another = join(root, 'Another folder');
     const secondData = join(root, 'Another index');
     await mkdir(another);
     await mkdir(secondData);
-    await go('indexes');
-    await port.click('Add a folder', selectors.index);
-    await port.fill('Folder to index', another);
-    await port.fill('Index storage folder', secondData);
     const name = 'Follow-up job navigation ' + host;
-    await port.fill('Name', name);
+    await addFolder(another, secondData, name);
     await result('catalog.index_setup_draft', () => port.click('Review setup'));
-    const second = await result('catalog.index_setup_apply', () => port.click('Add folder', '.apply button'));
-    await port.click('Open Jobs and logs', '.apply button');
+    const second = await addReviewed();
+    await port.click('Follow progress');
+    // The link names the job while one is running.
+    const jobLink = '(' + named('main .page-facts button', 'View job') + ' ?? ' + named('main .page-facts button', 'View jobs') + ')';
+    await screen.observed(jobLink);
+    await port.press(jobLink);
     await screen.observed('!!document.querySelector("[aria-label=\\"Jobs and logs views\\"]")');
-    prove('Open Jobs and logs', { folder: name, request: second.output.request?.state });
+    prove('View jobs for an added folder', { folder: name, stage: second.stage });
   });
 
   await check(['Copy technical details', 'Download technical details', 'Export named catalog results'], async prove => {
@@ -616,11 +748,11 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
       + q(fixture.instance) + '))';
     await screen.observed(lookup);
     assert.equal(await screen.evaluate('(' + lookup + ').open'), false);
-    await screen.evaluate('(' + lookup + ').querySelector("summary").click(); true');
+    await port.press('(' + lookup + ').querySelector("summary")');
     const technical = await screen.evaluate('(' + lookup + ').querySelector("pre").textContent');
     assert.match(technical, new RegExp(fixture.instance));
     await screen.evaluate('Object.defineProperty(navigator, "clipboard", { configurable:true, value:{ writeText: async text => { window.airkPrivateCopy = text; } } }); true');
-    await screen.evaluate('(' + lookup + ').querySelector("button").click(); true');
+    await port.press('(' + lookup + ').querySelector("button")');
     await screen.observed('typeof window.airkPrivateCopy === "string"');
     assert.deepEqual(JSON.parse(await screen.evaluate('window.airkPrivateCopy')), JSON.parse(technical));
     prove('Copy technical details', { copiedPrivateBytes: technical.length, instance: health.output.result.observation.instance });
@@ -629,15 +761,16 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
       + 'blob.text().then(text => { window.airkPrivateDownload = text; }); return "blob:private-receipt"; } });'
       + 'Object.defineProperty(HTMLAnchorElement.prototype, "click", { configurable:true, value: function(){'
       + 'if (this.getAttribute("download")) window.airkPrivateFilename = this.download; } }); true');
-    await screen.evaluate('[...(' + lookup + ').querySelectorAll("button")].find(button=>button.textContent==="Download JSON").click(); true');
+    await port.press('[...(' + lookup + ').querySelectorAll("button")].find(button=>button.textContent==="Download JSON")');
     await screen.observed('typeof window.airkPrivateDownload === "string"');
     assert.deepEqual(JSON.parse(await screen.evaluate('window.airkPrivateDownload')), JSON.parse(technical));
     assert.match(await screen.evaluate('window.airkPrivateFilename'), /\.json$/);
     prove('Download technical details', { generatedPrivateBytes: technical.length });
 
-    await go('indexes');
-    await port.disclose('Export catalog');
-    await screen.evaluate('Object.defineProperty(navigator, "clipboard", { configurable:true, value:{ writeText: async text => { window.airkPrivateCopy = text; } } }); true');
+    await list();
+    await unfold('Details');
+    await unfold('Export catalog');
+    await screen.evaluate('delete window.airkPrivateCopy; Object.defineProperty(navigator, "clipboard", { configurable:true, value:{ writeText: async text => { window.airkPrivateCopy = text; } } }); true');
     await port.click('Copy complete export');
     await screen.observed('typeof window.airkPrivateCopy === "string"');
     const text = await screen.evaluate('window.airkPrivateCopy');
@@ -649,12 +782,12 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
   const defaults = '[aria-labelledby="workspace-defaults-heading"]';
   await check(['Edit a stored folder', 'Cancel saved default review', ...(!editor ? ['Active project link'] : [])], async prove => {
     await go('workspace');
-    const start = await result('scope.defaults', () => port.click('Check again', defaults + ' button'));
+    const start = await result('scope.defaults', () => editor ? port.click('Check again', defaults + ' button') : port.click('Refresh'));
     const original = start.output.result.entries;
     await port.fill('Folder path', fixture.folder);
     const box = 'document.querySelector(' + q(defaults + ' input[value="' + fixture.indexId + '"]') + ')';
     await screen.observed(box + ' && !(' + box + ').disabled');
-    await screen.evaluate('if (!(' + box + ').checked) (' + box + ').click();');
+    await port.tick(box);
     await port.click('Review folder default', defaults + ' button');
     await noWire(port, 'scope.default', () => port.click('Cancel', defaults + ' button'));
     prove('Cancel saved default review', { opening: original, closed: true });
@@ -662,22 +795,23 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     const saved = await result('scope.default', () => port.click('Apply folder default'));
     const entry = saved.output.result.entries.find(row => canonical(row.folder) === canonical(fixture.folder));
     assert.ok(entry?.index_ids.includes(fixture.indexId));
-    await port.click('Edit ' + entry.folder, defaults + ' button');
+    await port.click('Edit ' + readable(entry.folder), defaults + ' button');
     await screen.observed(box + '?.checked === true');
     prove('Edit a stored folder', { exposed: entry.index_ids, selection: fixture.indexId });
     if (!editor) {
-      const project = 'document.querySelector("main section:has(h2) a[href*=\\"/projects/\\"]")';
-      assert.ok(await screen.evaluate('!!(' + project + ')'), 'The joined browser workspace route supplies no active project to the shared page.');
+      await projectsPage();
+      const project = 'document.querySelector("main .project-pick a.admin-action")';
+      await screen.observed(project);
       const href = await screen.evaluate(project + '.getAttribute("href")');
       const link = await screen.evaluate(project + '.innerText');
       assert.ok(link && href);
-      await screen.evaluate(project + '.click(); true');
+      await port.press(project);
       await screen.observed('location.pathname === ' + q(new URL(href, fixture.origin).pathname));
       prove('Active project link', { link, href });
     }
   });
 
-  if (editor) await check(['This window Check again', 'Cancel this window review', 'Open Workspace switching'], async prove => {
+  if (editor) await check(['This window Check again', 'Cancel this window review', 'Open Folder defaults'], async prove => {
     await go('workspace');
     const windowView = '[aria-label="This window"]';
     await port.click('Check again', windowView + ' button');
@@ -685,7 +819,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     await screen.observed(box + ' && !(' + box + ').disabled');
     prove('This window Check again', { index: fixture.indexId, available: true });
     const before = await screen.evaluate(box + '.checked');
-    await screen.evaluate('(' + box + ').click(); true');
+    await port.tick(box, !before);
     await port.click('Review selection', windowView + ' button');
     await port.click('Cancel', windowView + ' button');
     await screen.observed('![...document.querySelectorAll(' + q(windowView + ' button') + ')].some(button => button.innerText === "Apply to this window")');
@@ -696,8 +830,9 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     const available = await screen.evaluate('[...document.querySelectorAll("main button")].some(button => button.innerText === "Open Workspaces")');
     if (available) {
       await port.click('Open Workspaces');
-      await port.text('Saved folder defaults');
-      prove('Open Workspace switching', { reached: 'Saved folder defaults' });
+      await screen.observed('document.querySelector("#workspace-defaults-heading")?.checkVisibility()');
+      await port.text(TERMS.folderDefaults);
+      prove('Open Folder defaults', { reached: TERMS.folderDefaults });
     }
   });
   if (editor) await check(['Cancel scoring change'], async prove => {

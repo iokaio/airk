@@ -26,22 +26,23 @@ const open = async (c, name) => {
 const show = async (page, pattern) => page.getByText(pattern).filter({visible: true}).first().waitFor({state: 'visible'});
 const panel = (page, title) => page.locator('section.panel:visible')
   .filter({has: page.getByRole('heading', {name: title, exact: true, level: 2})});
-const indexRow = (page, name) => page.getByRole('table', {name: 'Index library', exact: true})
+const indexRow = (page, name) => page.getByRole('table', {name: 'Indexes', exact: true})
   .getByRole('row').filter({has: button(page, name)});
 const field = (page, label) => page.getByLabel(label, {exact: true}).first();
 
 /**
- * The readiness and count fields the Indexes page rendered for one index, read
- * from that index's own status element inside `scope`. Text elsewhere on the
- * page, such as a folder path that contains the same digits, is never read.
+ * The readiness and count fields that the page of one index rendered, read from
+ * the named fields of that page. Text elsewhere on it, such as a folder path
+ * that contains the same digits, is never read.
  */
 export async function renderedIndexStatus(scope, id) {
-  const status = scope.locator('.index-status[data-index-id="' + id + '"]');
+  const status = scope.locator('.page-facts .index-state[data-index-id="' + id + '"]');
   await poll(async () => await status.count() === 1 && await status.getAttribute('data-index-status') !== 'pending',
     'Rendered status of ' + id);
   return status.evaluate(node => {
+    const page = node.closest('.page-facts').parentElement;
     const field = name => {
-      const found = node.querySelector('[data-field="' + name + '"]');
+      const found = page.querySelector('[data-field="' + name + '"]');
       return found ? {text: found.textContent, value: found.getAttribute('data-value')} : null;
     };
     return {state: node.getAttribute('data-index-status'), readiness: field('readiness')?.text ?? null,
@@ -56,7 +57,7 @@ export function checkRenderedIndexStatus(rendered, status) {
   assert.ok(Number.isSafeInteger(status.files) && status.files > 0, 'The CLI status has no file count');
   assert.ok(rendered.files, 'Admin rendered no file count field');
   assert.equal(rendered.files.value, String(status.files), 'Admin and the CLI report different file counts');
-  assert.equal(rendered.files.text, 'Files: ' + status.files.toLocaleString('en-US'));
+  assert.equal(rendered.files.text, status.files.toLocaleString('en-US') + (status.files === 1 ? ' file' : ' files'));
   assert.ok(rendered.semantic, 'Admin rendered no semantic status field');
   assert.equal(rendered.semantic.value, status.semantic_readiness?.state ?? 'unknown', 'Admin and the CLI report different semantic states');
 }
@@ -75,8 +76,7 @@ export function checkStatusParity(observed, status) {
 
 async function compareIndexStatus(c, scope, index, name) {
   // Read the row again first, so the page and the CLI describe the same moment.
-  const live = scope.locator('.index-status[data-index-id="' + index.id + '"]');
-  await button(live, 'Check status').click();
+  await button(scope, 'Refresh').click();
   const status = body(await c.cli(['index', 'status', '--index', index.id], {name: name + '-cli-' + index.id}));
   assert.equal(status.discovery_readiness.state, 'ready');
   const rendered = await renderedIndexStatus(scope, index.id);
@@ -107,6 +107,7 @@ async function review(c, name, root, dataRoot, receipt, refusalCode) {
   const collection = basename(root);
   assert.match(collection, /^[a-z0-9-]+$/, 'Fixture folder must have a canonical collection name');
   if (dataRoot) {
+    await page.locator('summary:visible').filter({hasText: /^Advanced$/}).click();
     const storage = field(page, 'Index storage folder');
     await storage.fill(dataRoot);
     await storage.press('Tab');
@@ -184,7 +185,8 @@ async function retireOwnedFixture(c, name, root, storage) {
     await open(c,'index-library');
     const row = indexRow(page, located.name).filter({has: page.locator('[data-index-id="' + located.id + '"]')});
     await button(row, located.name).click();
-    await button(page,'Maintenance').click();
+    await button(page.getByLabel('Index views', {exact:true}),'Settings').click();
+    await page.locator('main summary:visible').filter({hasText: /^Advanced$/}).click();
     await button(page,'Check what will change').click();
     await button(page,'Review retirement').click();
     const retirement = page.locator('form.confirm').filter({has:page.getByRole('button',{name:'Retire index',exact:true})});
@@ -387,11 +389,13 @@ export const adminCases = {
     for (const index of [second, main]) {
       const row = indexRow(c.page, index.name).filter({has: c.page.locator('[data-index-id="' + index.id + '"]')});
       await row.locator('[data-index-status="ready"]:visible').waitFor();
+      const listed = await row.getByRole('cell').nth(3).innerText();
       await button(row, index.name).click();
-      const status = await compareIndexStatus(c, panel(c.page, 'Selected index · ' + index.name), index, 'detail-status');
-      assert.equal(await row.getByRole('cell').nth(3).innerText(), status.files.toLocaleString('en-US'));
+      await exact(c.page, 'heading', index.name).waitFor();
+      const status = await compareIndexStatus(c, c.page.getByRole('main'), index, 'detail-status');
+      assert.equal(listed, status.files.toLocaleString('en-US'));
       await c.capture(index === main ? 'munarium-detail' : 'second-index-detail');
-      await button(c.page, 'Close index details').click();
+      await button(c.page.locator('main .back-link:visible'), '← Indexes and sources').click();
     }
     await verifyCatalog(c, before, 'catalog-before');
     await c.capture('index-library');

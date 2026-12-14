@@ -10,6 +10,8 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
+import { TERMS } from '../../packages/ui/src/terms.ts';
+import { person } from '../../packages/admin/test/person.mjs';
 
 const require = createRequire(import.meta.url);
 const admin = fileURLToPath(new URL('../../packages/admin/', import.meta.url));
@@ -30,20 +32,22 @@ function inside(root, target) {
 }
 
 const nodeNamed = (scope, label) => '[...document.querySelectorAll(' + quote(scope) + ')]'
-  + '.find(node => node.getClientRects().length && (node.getAttribute("aria-label") ?? node.textContent.trim()) === ' + quote(label) + ')';
+  + '.find(node => node.checkVisibility() && (node.getAttribute("aria-label") ?? node.textContent.trim()) === ' + quote(label) + ')';
 
 export function view(browser) {
   const main = 'document.querySelector("main")';
+  // Every action is a person's: pointer and keys at a human pace, on what the page shows.
+  const user = person(browser, { between: browser.pump });
+  const patience = { patience: deadlineMs };
   return {
-    async click(label, scope = 'main button') {
-      const node = nodeNamed(scope, label);
-      await browser.observed(node + ' && !(' + node + ').disabled');
-      await browser.evaluate('(' + node + ').click()');
-    },
+    async press(node) { await user.press(node, patience); },
+    async choose(list, value) { await user.choose(list, value, patience); },
+    async tick(box, wanted = true) { await user.check(box, wanted, patience); },
+    async click(label, scope = 'main button') { await user.press(nodeNamed(scope, label), patience); },
     async text(text) { await browser.observed(main + '?.innerText.includes(' + quote(text) + ')'); },
     async snapshot() { return browser.evaluate(main + '?.innerText'); },
     async select(labels, value, name) {
-      const field = '[...document.querySelectorAll("main label")].find(node => node.getClientRects().length && '
+      const field = '[...document.querySelectorAll("main label")].find(node => node.checkVisibility() && '
         + quote(labels) + '.includes(node.firstChild?.textContent.trim()))?.querySelector("select")';
       const option = '[...(' + field + ').options].find(option => option.value === ' + quote(value) + ')';
       await browser.observed(field + ' && ' + option + ' && !(' + option + ').disabled');
@@ -54,21 +58,14 @@ export function view(browser) {
       if (/^(?:(?:idx|prj)_)?[0-9a-f]{32,}$/i.test(value)) {
         assert.ok(!shown.includes(value.slice(0, 12)), 'the displayed option exposes the binding');
       }
-      await browser.evaluate('{ const select = ' + field + '; select.value = ' + quote(value)
-        + '; select.dispatchEvent(new Event("change", { bubbles: true })); }');
+      await user.choose(field, value, patience);
     },
     async fill(label, value) {
-      const field = '[...document.querySelectorAll("main label")].find(node => node.getClientRects().length && '
+      const field = '[...document.querySelectorAll("main label")].find(node => node.checkVisibility() && '
         + 'node.textContent.trim() === ' + quote(label) + ')?.querySelector("input")';
-      await browser.observed(field);
-      await browser.evaluate('{ const field = ' + field + '; field.value = ' + quote(value)
-        + '; field.dispatchEvent(new Event("input", { bubbles: true })); }');
+      await user.type(field, value, patience);
     },
-    async disclose(label) {
-      const node = nodeNamed('main summary', label);
-      await browser.observed(node);
-      await browser.evaluate('(' + node + ').click()');
-    },
+    async disclose(label) { await user.open(nodeNamed('main summary', label) + '?.parentElement', patience); },
   };
 }
 
@@ -204,8 +201,17 @@ async function editorPage(fixture) {
   const args = ['--service-runtime-dir', fixture.control];
   const cwd = fixture.folder;
   const env = { ...process.env, ...fixture.agentHomes };
-  async function oneShotJson(argv, { input } = {}) {
-    const command = [...args, ...argv, '--output', 'json'];
+  async function oneShotJson(argv, options) {
+    const output = JSON.parse(await command([...argv, '--output', 'json'], options));
+    commandWire.push({ argv, output });
+    return output;
+  }
+  // The extension exports a retained list through this command.
+  async function oneShot(argv, options) {
+    return { class: 'success', stdout: await command(argv, options) };
+  }
+  async function command(argv, { input } = {}) {
+    const command = [...args, ...argv];
     const options = { cwd, env, windowsHide: true, timeout: deadlineMs, maxBuffer: 8 * 1024 * 1024 };
     const { stdout } = input === undefined ? await readProcess(fixture.cli, command, options)
       : await new Promise((resolve, reject) => {
@@ -216,9 +222,7 @@ async function editorPage(fixture) {
         child.stdin.once('error', reject);
         child.stdin.end(input);
       });
-    const output = JSON.parse(stdout);
-    commandWire.push({ argv, output });
-    return output;
+    return stdout;
   }
   const session = new AirkctlSession({ clientVersion: fixture.version, launch(image) {
     const child = spawn(image.path, [...args, 'session'], { cwd, env, stdio: 'pipe', windowsHide: true });
@@ -241,6 +245,11 @@ async function editorPage(fixture) {
     () => ({ command: fixture.cli, installDir: dirname(dirname(fixture.cli)), root: fixture.folder }),
     () => {}, libraryCommands(session));
   let browser, controller, receive, state, connected = false, delivery = Promise.resolve();
+  // What crossed between the page and the extension, so a failed check can show what it waited for.
+  const trace = [];
+  const traced = (direction, { type, requestId, operation, epoch, screen, state, result, response = result }) => trace.push(
+    [new Date().toISOString().slice(14, 23), direction, type, requestId, operation, epoch, screen ?? state?.screen, state && 'busy ' + state.busy,
+      response?.current === false && 'not current', response?.refusal, response?.reply?.message].filter(Boolean).join(' '));
   async function close() {
     controller?.dispose();
     session.dispose();
@@ -250,12 +259,13 @@ async function editorPage(fixture) {
   try {
     browser = await browserHarness();
     controller = new Controller({ subscriptions: [] }, { windowScope }, {
-      session, oneShotJson, state: { kind: 'ready', health: { instance: fixture.instance },
+      session, oneShot, oneShotJson, state: { kind: 'ready', health: { instance: fixture.instance },
         get capabilities() { return session.hello?.capabilities; } }, onDidChangeState: subscription,
     }, async () => {});
     const webview = { html: '', onDidReceiveMessage(handler) { receive = handler; return subscription(); },
       postMessage(message) {
         if (message.type === 'state') state = message.state;
+        traced('to page', message);
         if (connected) delivery = delivery.then(() => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data: ' + quote(message) + '}))'));
         return delivery;
       } };
@@ -273,6 +283,7 @@ async function editorPage(fixture) {
           await browser.evaluate('window.dispatchEvent(new MessageEvent("message", {data: ' + quote(appearance) + '}))');
         } else {
           messages.push(message);
+          traced('from page', message);
           receive(message);
         }
       }
@@ -287,7 +298,7 @@ async function editorPage(fixture) {
       } while (performance.now() < deadline);
       assert.fail('Editor Management observation deadline: ' + condition);
     }
-    const page = { ...browser, observed };
+    const page = { ...browser, observed, pump };
     const port = view(page);
     const names = { indexes: 'Indexes and sources', jobs: 'Jobs and logs', service: 'Service and recovery',
       workspace: 'Workspaces', agents: 'Agents', records: 'Record settings', scoring: 'Local scoring status' };
@@ -311,7 +322,7 @@ async function editorPage(fixture) {
       const last = state?.observations.slice(-8).map(row => ({ operation: row.operation, ok: row.ok, error: row.error }));
       assert.fail('No result from the editor owner for ' + operation + ': ' + JSON.stringify({ last, agentReviews }));
     }
-    return { ...port, goto, page, close, messages, commands, commandWire, exports, agentReviews, ownerObservation, windowScope,
+    return { ...port, goto, page, close, messages, trace, commands, commandWire, exports, agentReviews, ownerObservation, windowScope,
       wire: async () => {
         await pump();
         const observations = commandWire.filter(({ argv }) => argv[0] === 'index' && argv[1] === 'status' && argv[2] === '--index')
@@ -363,9 +374,9 @@ async function navigationCheck(port, kind) {
   const slider = 'document.querySelector(".wk-title-bar button[role=switch]")';
   await browser.observed(slider);
   const original = await browser.evaluate('document.body.dataset.airkAppearance');
-  await browser.evaluate(slider + '.click()');
+  await port.press(slider);
   await browser.observed('document.body.dataset.airkAppearance !== ' + quote(original));
-  await browser.evaluate(slider + '.click()');
+  await port.press(slider);
   await browser.observed('document.body.dataset.airkAppearance === ' + quote(original));
   return { destination: target, appearance: original };
 }
@@ -379,9 +390,11 @@ async function exercise(port, fixture, host, results) {
       results.push({ control, nativeOperation, status: 'pass', evidence, elapsedMs: Math.round(performance.now() - started) });
     } catch (error) {
       results.push({ control, nativeOperation, status: 'fail', diagnostic: error.message,
+        refusedReplies: (await port.wire().catch(() => [])).filter(row => row.status !== 200 && !(row.output && !row.output.error)).slice(-4),
+        recentMessages: port.trace?.slice(-40),
         visible: await port.snapshot().catch(() => undefined), elapsedMs: Math.round(performance.now() - started) });
     }
-    console.log(host + ' ' + results.at(-1).status + ' ' + control);
+    console.log([host, results.at(-1).status, control, results.at(-1).diagnostic?.slice(0, 2000)].filter(Boolean).join(' '));
   };
   const browserHost = host === 'browser';
   const captureBrowser = async (scene, reveal) => {
@@ -405,14 +418,18 @@ async function exercise(port, fixture, host, results) {
       + quote('"' + receipt.operation + '"') + '); })';
     await browser.observed(candidate);
     assert.equal(await browser.evaluate('(' + candidate + ').open'), false);
-    await browser.evaluate('(' + candidate + ').querySelector("summary").click()');
-    assert.equal(await browser.evaluate('(' + candidate + ').open'), true);
+    await port.press('(' + candidate + ').querySelector("summary")');
+    await browser.observed('(' + candidate + ').open');
     const value = await browser.evaluate('JSON.parse((' + candidate + ').querySelector("pre").textContent)');
     const envelope = value.output ?? value.result?.envelope ?? value.response?.envelope;
     if (envelope) assert.deepEqual(envelope, receipt.output);
     return { closedInitially: true, exactNativeEnvelope: Boolean(envelope) };
   };
-  await run('Indexes and sources / Reload and named rows', 'catalog.page', async () => {
+  // The folder picker moves its fields down when the places to start from arrive.
+  const starts = 'document.querySelector(\'main [role="dialog"] button[title]\')';
+  const heading = name => browser.observed('[...document.querySelectorAll("main .page-head :is(h1, h2)")]'
+    + '.some(node => node.checkVisibility() && node.textContent === ' + quote(name) + ')');
+  await run('Indexes and sources / Refresh and named rows', 'catalog.page', async () => {
     await port.goto(browserHost ? 'index-library' : 'indexes');
     const named = fixture.indexName ?? 'Add your first folder';
     await port.text(named);
@@ -421,20 +438,16 @@ async function exercise(port, fixture, host, results) {
       assert.deepEqual(packet.output.result.page.items, []);
       return packet;
     }
-    return operation(port, 'catalog.page', () => port.click('Reload'), async native => {
+    return operation(port, 'catalog.page', () => port.click('Refresh'), async native => {
       assert.ok(native.page.items.some(item => item.kind === 'index' && item.value.id === fixture.indexId && item.value.name === fixture.nativeName));
       await port.text(named);
     }, input => input.catalog_page?.request?.kind === 'indexes');
   });
   if (fixture.indexName) {
-    await run('Indexes / compact long source paths and exact disclosure', 'Local presentation of the native catalog folder', async () => {
-      const row = 'document.querySelector(' + quote('table[aria-label="Index library"] tr:has([data-index-id="' + fixture.indexId + '"])') + ')';
-      const details = '(' + row + ')?.querySelector(".airk-source-path")';
-      await browser.observed(details);
-      assert.equal(await browser.evaluate(details + '.open'), false);
-      const short = await browser.evaluate(details + '.querySelector("summary").textContent');
-      assert.equal(short, fixture.folder.split(/[\\/]/).at(-1));
-      assert.equal(await browser.evaluate(details + '.innerText.trim()'), short);
+    await run('Indexes / whole source path in a narrow window', 'Local presentation of the native catalog folder', async () => {
+      const row = 'document.querySelector(' + quote('table[aria-label="Indexes"] tr:has([data-index-id="' + fixture.indexId + '"])') + ')';
+      const folder = '(' + row + ')?.querySelector(".folder-path")';
+      await browser.observed(folder);
       await browser.call('Emulation.setDeviceMetricsOverride', { width: 600, height: 800, deviceScaleFactor: 1, mobile: false });
       let measured;
       try {
@@ -443,16 +456,14 @@ async function exercise(port, fixture, host, results) {
           + 'status: state.innerText.trim()}; })()');
         assert.equal(measured.wordWrap, 'normal');
         assert.ok(measured.width >= 65, 'the status should retain room for a complete word');
-        await browser.evaluate(details + '.querySelector("summary").click()');
-        const shown = await browser.evaluate(details + '.querySelector("p").textContent');
+        assert.ok(await browser.evaluate(folder + '.checkVisibility()'));
+        const shown = await browser.evaluate(folder + '.innerText');
         assert.equal(comparableFolder(shown), comparableFolder(fixture.folder));
-        assert.equal(await browser.evaluate(details + '.open'), true);
-        await browser.evaluate(details + '.querySelector("summary").click()');
       } finally { await browser.call('Emulation.clearDeviceMetricsOverride'); }
-      return { name: short, exactFolderAvailable: true, measured };
+      return { exactFolderShown: true, measured };
     });
     await run('Indexes / filter loaded rows and clear', 'Local filter of native catalog rows', async () => {
-      await port.fill('Filter loaded indexes', 'ZZ-no-index-with-this-name-zz');
+      await port.fill('Filter', 'ZZ-no-index-with-this-name-zz');
       await port.click('Clear filter');
       await port.text(fixture.indexName);
       const named = await browser.evaluate('[...document.querySelectorAll("main table tbody tr")].some(row => row.cells[0]?.textContent === '
@@ -460,31 +471,34 @@ async function exercise(port, fixture, host, results) {
       assert.equal(named, true);
       return { index: fixture.indexName, cleared: true };
     });
-    await run('Open details / selected index and source', 'catalog.detail', () =>
-      operation(port, 'catalog.detail', () => port.click('Open details',
+    await run('Open an index by its name', 'catalog.detail', () =>
+      operation(port, 'catalog.detail', () => port.click(fixture.indexName,
         'main tr:has([data-index-id="' + fixture.indexId + '"]) button'), async native => {
         assert.equal(native.detail.item.value.id, fixture.indexId);
         assert.equal(native.detail.item.value.name, fixture.nativeName);
-        await port.text('Selected index · ' + fixture.indexName);
+        await heading(fixture.indexName);
       }, input => input.catalog_detail?.entity?.id === fixture.indexId));
-    await run('Index detail / Reload details', 'catalog.detail', () =>
-      operation(port, 'catalog.detail', () => port.click('Reload details'), async native => {
+    await run('Index page / Refresh', 'catalog.detail', () =>
+      operation(port, 'catalog.detail', () => port.click('Refresh'), async native => {
         assert.equal(native.detail.item.value.name, fixture.nativeName);
         assert.equal(comparableFolder(native.detail.item.value.backing.root), comparableFolder(fixture.folder));
-        await port.text('Selected index · ' + fixture.indexName);
+        await heading(fixture.indexName);
       }, input => input.catalog_detail?.entity?.id === fixture.indexId));
     await run('Index Sources / configured primary folder', 'catalog.page', async () => {
       await port.click('Sources');
-      return operation(port, 'catalog.page', () => port.click('Reload', 'section:has(> h3) button'), async native => {
+      return operation(port, 'catalog.page', () => port.click('Refresh'), async native => {
         const original = native.page.items.find(item => item.kind === 'source' && item.value.owner === true);
         assert.ok(original);
         assert.equal(comparableFolder(original.value.canonical_path), comparableFolder(fixture.folder));
-        await port.text('Primary folder');
-        await port.text(original.value.canonical_path);
+        const rows = '[...document.querySelectorAll(\'table[aria-label="Sources"] tbody tr\')]';
+        await browser.observed(rows + '.length');
+        const shown = await browser.evaluate(rows + '.map(row => [row.cells[0].innerText, row.cells[1].innerText])');
+        assert.ok(shown.some(([path, state]) => comparableFolder(path) === comparableFolder(fixture.folder) && state === 'Included'));
       }, input => input.catalog_page?.request?.kind === 'sources' && input.catalog_page?.request?.index_id === fixture.indexId);
     });
     await run('Index settings / Check settings', 'usage.document', async () => {
-      await port.click('Settings');
+      await port.click('Settings', '[aria-label="Index views"] button');
+      await port.disclose('Details');
       await port.select(['Setting to check'], 'roots', 'Source folders');
       return operation(port, 'usage.document', () => port.click('Check settings'), async (native, input) => {
         assert.deepEqual(input, { usage_document: { project: fixture.binding, read: { settings: { view: 'roots' } } } });
@@ -499,7 +513,7 @@ async function exercise(port, fixture, host, results) {
     });
     await run('Index settings / check extraction and semantic rules', 'usage.document', async () => {
       const receipts = [];
-      for (const [view, name] of [['extraction_policy', 'File extraction'], ['vector_selection', 'Semantic indexing']]) {
+      for (const [view, name] of [['extraction_policy', 'File extraction'], ['vector_selection', 'Meaning-based search rules']]) {
         await port.select(['Setting to check'], view, name);
         receipts.push(await operation(port, 'usage.document', () => port.click('Check settings'), async native => {
           if (view === 'extraction_policy') assert.deepEqual(native.document.policy.rules, []);
@@ -517,24 +531,31 @@ async function exercise(port, fixture, host, results) {
     });
     await run('Pause and resume the selected index', 'indexes.pause', async () => {
       const replies = [];
-      for (const [label, paused] of [['Pause indexing', true], ['Resume indexing', false]]) {
+      // The page offers only the action that applies, so start from the fixture's own state.
+      const changes = [['Pause indexing', true], ['Resume indexing', false]];
+      const offered = changes.map(([label]) => nodeNamed('main button', label + '…'));
+      await browser.observed(offered.join(' || '));
+      if (!await browser.evaluate('!!(' + offered[0] + ')')) changes.reverse();
+      for (const [label, paused] of changes) {
         await port.click(label + '…');
         replies.push(await operation(port, 'indexes.pause', () => port.click(label), async (native, input) => {
           assert.deepEqual(input, { pause: { project: fixture.binding, paused } });
           assert.equal(native.project.paused, paused);
-          await port.text('Index change accepted');
+          await port.text('Indexing ' + (paused ? 'paused' : 'resumed') + ' for ' + fixture.indexName);
+          await browser.observed(nodeNamed('main button', (paused ? 'Resume' : 'Pause') + ' indexing…'));
         }));
       }
       return replies;
     });
     await run('Watch and stop watching the selected index', 'indexes.watch', async () => {
       const replies = [];
-      for (const [name, enabled] of [['Watch for source changes', true], ['Stop watching for source changes', false]]) {
+      for (const [name, enabled] of [['Start watching', true], ['Stop watching', false]]) {
         await port.click(name + '…');
         replies.push(await operation(port, 'indexes.watch', () => port.click(name), async (native, input) => {
           assert.deepEqual(input, { configure_watch: { project: fixture.binding, enabled } });
           assert.equal(native.observation.enabled, enabled);
-          await port.text('Index change accepted');
+          await port.text('Watching for file changes is ' + (enabled ? 'on' : 'off') + ' for ' + fixture.indexName);
+          await browser.observed(nodeNamed('main button', (enabled ? 'Stop' : 'Start') + ' watching…'));
         }));
       }
       return replies;
@@ -543,30 +564,21 @@ async function exercise(port, fixture, host, results) {
       await port.click('Update the index…');
       return operation(port, 'jobs.enqueue', () => port.click('Update the index'), async (_native, input) => {
         assert.deepEqual(input, { enqueue: { project: fixture.binding, kind: 'index' } });
-        await port.text('Index change accepted');
+        const shown = '[...document.querySelectorAll("main .airk-outcome h3")].find(node => node.checkVisibility() && node.textContent.startsWith("Index update "))?.textContent';
+        await browser.observed(shown);
+        assert.match(await browser.evaluate(shown), /^Index update (queued|running|completed) for /);
+        assert.ok((await browser.evaluate(shown)).endsWith(' for ' + fixture.indexName));
       });
     });
-    await run('Close index details', 'Local navigation', async () => {
-      await port.click('Close index details');
-      await browser.observed('!(' + nodeNamed('main button', 'Close index details') + ')');
+    await run('Return to the index list', 'Local navigation', async () => {
+      await port.click('← Indexes and sources');
+      await browser.observed('document.querySelector(\'table[aria-label="Indexes"]\')?.checkVisibility()');
+      await browser.observed('!(' + nodeNamed('main button', '← Indexes and sources') + ')');
     });
   }
   await run('Add folder / refusal, review, completion and original receipt', 'catalog.index_setup_draft, catalog.index_setup_apply, catalog.index_setup_receipt', async () => {
     await port.goto(browserHost ? 'index-library' : 'indexes');
-    await port.click('Add a folder', '[aria-label="Index library views"] button');
-    await run('Add folder / read the local model catalog', 'models.catalog', async () => {
-      await port.disclose('Check local models');
-      const read = await operation(port, 'models.catalog', () => port.click('Read model catalog'), async native => {
-        assert.equal(native.status, 'model_catalog');
-        const name = native.document.bundled_model.manifest.name;
-        assert.ok(typeof name === 'string' && name.length);
-        await port.text('Bundled model');
-        await port.text(name);
-      });
-      await captureBrowser('browser-indexes-bundled-model');
-      await port.disclose('Check local models');
-      return read;
-    });
+    await port.click('Add a folder');
     const staging = join(dirname(fixture.control), 'management-setup-' + host);
     const missing = join(staging, 'Missing notes');
     const title = browserHost ? 'Browser Management field notes' : 'Editor Management field notes';
@@ -579,6 +591,7 @@ async function exercise(port, fixture, host, results) {
     await mkdir(related);
     await writeFile(join(folder, 'notes.txt'), 'Fictional management test notes.\n', { flag: 'wx' });
     await port.fill('Folder to index', folder);
+    await port.disclose('Advanced');
     await port.fill('Index storage folder', data);
     await port.fill('Name', title);
     await run('Add folder / browse primary, storage and additional folders', 'files.browse', async () => {
@@ -589,28 +602,31 @@ async function exercise(port, fixture, host, results) {
         const open = () => {
           const control = '[...document.querySelectorAll("main form .row")].find(row => row.querySelector("label")?.textContent.trim() === '
             + quote(label) + ')?.querySelector("button")';
-          return browser.evaluate('(' + control + ').click()');
+          return port.press(control);
         };
         const expected = input => comparableFolder(input.folder_browse?.path) === comparableFolder(path);
         const current = label === 'Add another source folder' ? await (async () => {
           await port.click(label);
+          await browser.observed(starts);
           await port.fill('Path', path);
           return operation(port, 'files.browse', () => port.click('Go', dialog + ' button'), undefined, expected);
         })() : await operation(port, 'files.browse', open, undefined, expected);
         assert.equal(comparableFolder(current.output.result.listing.path), comparableFolder(path));
-        await browser.observed(show + '?.innerText.includes(' + quote(current.output.result.listing.path) + ')');
+        const selected = '[...(' + show + '?.querySelectorAll("p") ?? [])].find(node => node.textContent.startsWith("Selected:"))?.querySelector("strong")?.title';
+        await browser.observed(selected);
+        assert.equal(comparableFolder(await browser.evaluate(selected)), comparableFolder(current.output.result.listing.path));
         await port.click('Use this folder', dialog + ' button');
         await browser.observed('!' + show);
         paths.push(current);
       }
       await port.text('Related notes');
-      await port.click('Remove', '[aria-label="Additional folders"] button');
-      assert.equal(await browser.evaluate('!!document.querySelector(\'[aria-label="Additional folders"]\')'), false);
+      await port.click('Remove ' + related, '[aria-label="Other source folders"] button');
+      assert.equal(await browser.evaluate('!!document.querySelector(\'[aria-label="Other source folders"]\')'), false);
       return paths;
     });
-    const watch = '[...document.querySelectorAll("main form label")].find(node => node.textContent.includes("watch sources"))?.querySelector("input")';
+    const watch = '[...document.querySelectorAll("main form label")].find(node => node.textContent.trim() === "Watch for file changes and keep the index current")?.querySelector("input")';
     await browser.observed(watch);
-    await browser.evaluate('if (!(' + watch + ').checked) (' + watch + ').click();');
+    await port.tick(watch);
     await port.fill('Folder to index', missing);
     const refused = await received(port, 'catalog.index_setup_draft', () => port.click('Review setup'));
     assert.equal(refused.output.ok, false);
@@ -618,7 +634,15 @@ async function exercise(port, fixture, host, results) {
     await port.text('This source folder could not be found.');
     assert.doesNotMatch(await port.snapshot(), /index_setup_path_missing/);
 
-    await port.fill('Folder to index', folder);
+    // The refusal keeps the form as it was filled in, and opens the folder picker over it.
+    await port.click('Choose another folder');
+    const picker = 'document.querySelector(\'main [role="dialog"][aria-modal="true"]\')';
+    await browser.observed(starts);
+    await port.fill('Path', folder);
+    await port.click('Go', 'main [role="dialog"] button');
+    await browser.observed('[...(' + picker + '?.querySelectorAll("p") ?? [])].some(node => node.textContent.startsWith("Selected:") && node.querySelector("strong")?.title.endsWith(' + quote(title) + '))');
+    await port.click('Use this folder', 'main [role="dialog"] button');
+    await browser.observed('!' + picker);
     const draft = await operation(port, 'catalog.index_setup_draft', () => port.click('Review setup'), async result => {
       assert.equal(result.draft.request.name, title);
       assert.equal(result.draft.request.setup_watch, true);
@@ -626,26 +650,27 @@ async function exercise(port, fixture, host, results) {
       await port.text('Review ' + title);
     });
     const applied = await operation(port, 'catalog.index_setup_apply', () => port.click('Add folder'));
-    const state = applied.output.request?.state;
-    if (state === 'completed') await port.text('Folder added');
-    else {
-      assert.equal(state, 'accepted');
-      await port.text('Indexing request accepted');
-    }
-    const disclosure = 'document.querySelector(".apply > .airk-outcome details.airk-technical-details")';
+    const created = applied.output.result.receipt.index_id;
+    assert.equal(applied.output.request?.state, 'completed');
+    assert.equal(applied.output.result.receipt.stage, 'ready');
+    await port.text('Folder added');
+    const outcome = '[...document.querySelectorAll("main .airk-outcome-success")].find(node => node.checkVisibility() && node.querySelector("h3")?.textContent === "Folder added")';
+    const disclosure = '(' + outcome + ')?.querySelector("details.airk-technical-details")';
     await browser.observed(disclosure);
     assert.equal(await browser.evaluate(disclosure + '.open'), false);
-    await browser.evaluate(disclosure + '.querySelector("summary").click()');
-    const publicResult = await browser.evaluate('JSON.parse(' + disclosure + '.querySelector("pre").textContent)');
+    await port.press(disclosure + '.querySelector("summary")');
+    const publicResult = await browser.evaluate('JSON.parse(' + disclosure + '.querySelector("pre").textContent).apply');
     const expectedReply = { ...applied.output };
     delete expectedReply.review;
     assert.deepEqual(publicResult.input, applied.input.method);
     assert.deepEqual(publicResult.response.envelope, expectedReply);
     assert.equal(Object.hasOwn(publicResult.input, 'review'), false);
-    const after = await operation(port, 'catalog.index_setup_receipt', () => port.click('Check original request'));
-    assert.equal(after.output.result.receipt.index_id, applied.output.result.receipt.index_id);
+    // A confirmed folder offers its index, not a check of the original request.
+    const opened = await operation(port, 'catalog.detail', () => port.click('Follow progress'), () => heading(title),
+      input => input.catalog_detail?.entity?.id === created);
+    assert.equal(opened.output.result.detail.item.value.id, created);
     return { refused, draft: { operation: draft.operation, output: draft.output.result }, applied: {
-      operation: applied.operation, status: applied.status, publicResult }, receipt: after.output };
+      operation: applied.operation, status: applied.status, publicResult }, opened: opened.output };
   });
   await run('Jobs and logs / recent events', 'events.page', async () => {
     await port.goto(browserHost ? 'activity' : 'jobs');
@@ -656,7 +681,7 @@ async function exercise(port, fixture, host, results) {
     const row = '[...document.querySelectorAll(\'table[aria-label="Recent jobs"] tbody tr\')].find(row => '
       + 'row.cells[1].textContent === ' + quote(fixture.indexName) + ')';
     await browser.observed(row);
-    const selected = await operation(port, 'jobs.get', () => browser.evaluate('(' + row + ').querySelector("button").click()'),
+    const selected = await operation(port, 'jobs.get', () => port.press('(' + row + ').querySelector("button")'),
       async native => {
         assert.equal(native.job.project, fixture.binding);
         const facts = 'document.querySelector(".job-card dl")';
@@ -689,6 +714,8 @@ async function exercise(port, fixture, host, results) {
   let logsReceipt;
   await run('Logs / Check recent service logs', 'logs.recent', async () => {
     await port.click('Logs', jobs);
+    // The folder list comes after the page and moves the button beside it.
+    await port.text(fixture.indexName ? fixture.indexName : 'All service logs');
     const packet = await operation(port, 'logs.recent', () => port.click('Check recent service logs'), async native => {
       assert.ok(Array.isArray(native.page.records));
       if (native.page.records.some(record => record.kind === 'service_started')) await port.text('Service started');
@@ -706,7 +733,7 @@ async function exercise(port, fixture, host, results) {
       + '.findLast(node => node.parentElement.textContent.startsWith("Service logs ·"))';
     await port.click('Copy or save observations', opener);
     await browser.observed(selection);
-    await browser.evaluate('(' + selection + ').click()');
+    await port.tick(selection);
     const proofs = [];
     for (const selected of [false, true]) for (const markdown of [false, true]) for (const kind of ['copy', 'save']) {
       const label = (kind === 'copy' ? 'Copy' : 'Save') + (selected ? ' selected' : ' all') + (markdown ? ' as Markdown' : '');
@@ -836,9 +863,10 @@ async function exercise(port, fixture, host, results) {
     });
     return { plan, items };
   });
-  await run('Workspace switching / saved folder defaults', 'scope.defaults', async () => {
+  await run('Folder defaults / saved folder defaults', 'scope.defaults', async () => {
     await port.goto(browserHost ? 'agents#agents?view=workspaces' : 'workspace');
-    await port.text('Saved folder defaults');
+    await browser.observed('document.querySelector("#workspace-defaults-heading")?.checkVisibility()');
+    await port.text(TERMS.folderDefaults);
     if (browserHost) return operation(port, 'scope.defaults');
     return port.ownerObservation('scope.defaults');
   });
@@ -847,7 +875,7 @@ async function exercise(port, fixture, host, results) {
     const control = '[...document.querySelectorAll(\'main [aria-label="This window"] input[type=checkbox]\')].find(node => !node.disabled && node.value === ' +
       quote(fixture.indexId) + ')';
     await browser.observed(control);
-    if (await browser.evaluate('!(' + control + ').checked')) await browser.evaluate('(' + control + ').click()');
+    await port.tick(control);
     await port.click('Review selection');
     await port.click('Apply to this window');
     await port.text('The search selection for this window was updated.');
@@ -867,6 +895,7 @@ async function exercise(port, fixture, host, results) {
     });
     await run('Record settings / check saved sessions for the selected folder', 'airk agents sessions', async () => {
       await port.goto('records');
+      await port.text('Conversation records');
       await port.disclose('Browse saved run activity');
       await port.select(['Recording folder'], fixture.indexId, fixture.indexName);
       await port.click('Check saved sessions');
@@ -878,7 +907,7 @@ async function exercise(port, fixture, host, results) {
     });
     await port.goto('workspace');
     await port.page.observed(control + ' && (' + control + ').checked');
-    await browser.evaluate('(' + control + ').click()');
+    await port.tick(control, false);
     await port.click('Review selection');
     await port.click('Apply to this window');
     const deadline = performance.now() + deadlineMs;
@@ -893,19 +922,21 @@ async function exercise(port, fixture, host, results) {
   });
   await run('Saved folder defaults / apply and remove', 'scope.default and scope.defaults', async () => {
     const panel = '[aria-labelledby="workspace-defaults-heading"]';
+    // The browser's settings pages share one Refresh beside their title.
+    const reread = () => browserHost ? port.click('Refresh', '.page-head button') : port.click('Check again', panel + ' button');
     await port.fill('Folder path', fixture.folder);
     const checkbox = 'document.querySelector(' + quote(panel + ' input[value="' + fixture.indexId + '"]') + ')';
     await browser.observed(checkbox + ' && !' + checkbox + '.disabled');
-    if (await browser.evaluate('!' + checkbox + '.checked')) await browser.evaluate(checkbox + '.click()');
+    await port.tick(checkbox);
     await port.click('Review folder default', panel + ' button');
     const applied = await operation(port, 'scope.default', () => port.click('Apply folder default', panel + ' button'));
     await browser.observed(nodeNamed(panel + ' button', 'Review removal') + ' && !(' + nodeNamed(panel + ' button', 'Review removal') + ').disabled');
-    const saved = await operation(port, 'scope.defaults', () => port.click('Check again', panel + ' button'));
+    const saved = await operation(port, 'scope.defaults', reread);
     const sameFolder = path => comparableFolder(path) === comparableFolder(fixture.folder);
     assert.ok(saved.output.result.entries.some(entry => sameFolder(entry.folder) && entry.index_ids.includes(fixture.indexId)));
     await port.click('Review removal', panel + ' button');
     const removed = await operation(port, 'scope.default', () => port.click('Apply folder default', panel + ' button'));
-    const cleared = await operation(port, 'scope.defaults', () => port.click('Check again', panel + ' button'));
+    const cleared = await operation(port, 'scope.defaults', reread);
     assert.ok(!cleared.output.result.entries.some(entry => sameFolder(entry.folder)));
     return { applied, saved, removed, cleared };
   });

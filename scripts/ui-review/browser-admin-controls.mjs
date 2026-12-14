@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { buildAdminAssets } from '../../packages/admin/build.mjs';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
+import { pageName } from '../../packages/ui/src/destinations.ts';
 import { body, command } from '../integrated-suite/browser-common.mjs';
 import { isEntry, withoutEntry } from '../integrated-suite/browser-signin.mjs';
 import { observeBrowserControls } from './browser-control-inventory.mjs';
@@ -208,7 +209,7 @@ async function overview(browser, output, checks) {
     assert.deepEqual(JSON.parse(retained), raw);
     assert.equal(await waitForDownload(browser, action(disclosure, 'Download JSON'), output, 'airk-service.health.json'), retained);
     await browser.evaluate('delete window.copiedOverview');
-    for (const label of ['Technical details', 'Copy JSON', 'Download JSON']) checks.push({ scope: 'Public response disclosure', label,
+    for (const label of ['Details', 'Copy JSON', 'Download JSON']) checks.push({ scope: 'Public response disclosure', label,
       witness: 'Opened the common disclosure and compared the copied and downloaded bytes with the live health result' });
     await browser.evaluate(action(disclosure, 'Copy Markdown') + '.click()');
     await browser.observed('typeof window.copiedOverview === "string"');
@@ -313,7 +314,16 @@ async function overview(browser, output, checks) {
   await browser.observed(`!!document.querySelector('.admin-overview') &&
     ${toggle}.getAttribute('aria-checked')==='false' && document.body.dataset.airkAppearance==='light'`);
 
-  for (const [name, route] of [['Search and evidence', 'search'], ['Review', 'search#review/changes'], ['Overview', 'overview']]) {
+  // These two pages keep their addresses. The menu has no entry for them.
+  for (const [id, route] of [['search', 'search'], ['review', 'search#review/changes']]) {
+    const name = pageName(id);
+    assert.equal(await browser.evaluate('!!' + nav(name)), false);
+    await browser.call('Page.navigate', { url: new URL(adminRoot + route, await browser.evaluate('location.origin')).href });
+    await browser.observed(`location.pathname+location.hash===${JSON.stringify(adminRoot + route)} &&
+      [...document.querySelectorAll('h1')].some(heading => heading.checkVisibility() && heading.textContent===${JSON.stringify(name)})`);
+  }
+  for (const [id, route] of [['projects', 'projects'], ['overview', 'overview']]) {
+    const name = pageName(id);
     await browser.observed(nav(name));
     await browser.evaluate(nav(name) + '.click()');
     await browser.observed(`location.pathname+location.hash===${JSON.stringify(adminRoot + route)} &&
@@ -618,7 +628,8 @@ async function usage(browser, output, native, checks) {
   const settingReply = await waitFor('usage.document', beforeSettings);
   assert.equal(settingReply.status, 200);
   assert.equal(settingReply.input.usage_document.read.settings.view, checks ? 'vector_status' : 'roots');
-  await browser.observed(controls + '.innerText.includes("Index settings are available in Technical details.")');
+  const viewed = checks ? 'Meaning-based search for ' : 'Source folders for ';
+  await browser.observed('[...' + controls + '.querySelectorAll("section[aria-label]")].some(node => node.getAttribute("aria-label").startsWith(' + JSON.stringify(viewed) + ') && node.querySelector("dl"))');
   const observed = await observeBrowserControls(browser);
   if (checks) {
     for (const key of ['Index settings', 'Read settings']) prove(key, 'Selected semantic search status and confirmed the same view in the native request');
@@ -680,7 +691,7 @@ async function quietUsage(browser, origin, { cli, fixture, control, binding }, c
 
 async function workbenchSearch(browser, project) {
   const path = '/admin/spaces/' + project + '/workbench/search';
-  await browser.evaluate(nav('Search and evidence') + '.click()');
+  await browser.call('Page.navigate', { url: new URL(adminRoot + 'search', await browser.evaluate('location.origin')).href });
   const target = `document.querySelector(${JSON.stringify('main a[href="' + path + '"]')})`;
   await browser.observed(target);
   assert.ok((await browser.evaluate(target + '.innerText')).trim(), 'The named Workbench link needs visible text');
@@ -835,7 +846,7 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
         const partial = mode === 'related' ? response.more > 0 || response.dropped > 0 || response.limit_reached || response.locations?.some(row => row.live === 'unchecked')
           : mode === 'map' ? response.cuts?.length > 0 : mode === 'covering' ? response.examination_truncated || response.more_links > 0 : false;
         if (partial) {
-          const label = 'Some evidence was omitted or could not be checked. See Technical details for the limits of this result.';
+          const label = 'Some evidence was omitted or could not be checked. See Details for the limits of this result.';
           await browser.observed(panel + '?.innerText.includes(' + JSON.stringify(label) + ')');
           checks.push({ scope: 'Evidence task ' + mode, label, witness: 'Matched the visible coverage warning to the native narrowed evidence' });
         }
@@ -1012,7 +1023,11 @@ async function emptyIndexJourney(browser, origin, { cli, fixture, control }, che
   const target = action(area('Indexes'), 'Open Indexes and sources');
   await browser.observed(target);
   await browser.evaluate(target + '.click()');
-  await browser.observed('location.pathname.endsWith("/index-library") && document.querySelector("#browser-projects")');
+  // The list keeps retired indexes, so it does not become empty.
+  await browser.observed(`(() => {
+    const states = [...document.querySelectorAll('main table[aria-label="Indexes"] [data-index-id]')];
+    return location.pathname.endsWith('/index-library') && states.length === ${entries.length} && states.every(state => state.textContent === 'Retired');
+  })()`);
   checks.push({ scope: 'Overview', label: 'Open Indexes and sources', witness: 'Activated the empty-state action after retiring all explicitly named indexes in the private catalog' });
 }
 
@@ -1452,7 +1467,8 @@ export async function run({ entry, project, client, control: state, folder, cata
   assert.ok(isEntry(entry.href, entry.origin), 'The maintained native capture did not issue its entry');
   const temporary = await realpath(new URL('../../temp/', import.meta.url));
   const lease = await realpath(tmpdir());
-  const approvedParent = await realpath(new URL('../../../wb-ui-foundation-source-scratch/', import.meta.url));
+  const checkout = fileURLToPath(new URL('../..', import.meta.url)).replace(/[\\/]+$/, '');
+  const approvedParent = await realpath(checkout + '-source-scratch');
   assert.equal(dirname(lease), approvedParent, 'Use a dedicated child of the approved source scratch');
   assert.match(basename(lease), /^browser-admin-[a-z0-9-]+$/i);
   const fixture = await privatePath(lease, dirname(state), 'Owned native capture fixture');

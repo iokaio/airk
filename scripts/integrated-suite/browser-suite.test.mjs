@@ -521,7 +521,7 @@ test('the native JSON and structured copies must agree', () => {
 
 const cliStatus = {index_state:'available', files:1441, chunks:20250, indexed_vectors:20250, publication:{token:'p-17'},
   discovery_readiness:{state:'ready'}, semantic_readiness:{state:'ready', completed_artifacts:1441, selected_artifacts:1441}};
-const renderedReady = {state:'ready', readiness:'Ready', files:{text:'Files: 1,441', value:'1441'},
+const renderedReady = {state:'ready', readiness:'Ready', files:{text:'1,441 files', value:'1441'},
   semantic:{text:'Semantic: Semantic coverage ready', value:'ready'}, reason:null};
 
 test('case 5.2 accepts only the rendered readiness and count fields of a ready index', () => {
@@ -530,7 +530,7 @@ test('case 5.2 accepts only the rendered readiness and count fields of a ready i
   assert.throws(() => checkRenderedIndexStatus({state:'unavailable', readiness:'Status unavailable', files:null, semantic:null,
     reason:'The status read was refused: scoped_read_unavailable.'}, cliStatus), /Admin rendered unavailable/);
   assert.throws(() => checkRenderedIndexStatus({...renderedReady, files:null}, cliStatus), /no file count field/);
-  assert.throws(() => checkRenderedIndexStatus({...renderedReady, files:{text:'Files: 1,440', value:'1440'}}, cliStatus), /different file counts/);
+  assert.throws(() => checkRenderedIndexStatus({...renderedReady, files:{text:'1,440 files', value:'1440'}}, cliStatus), /different file counts/);
   assert.throws(() => checkRenderedIndexStatus({...renderedReady, files:{text:'C:/fixture/1441', value:'1441'}}, cliStatus));
   assert.throws(() => checkRenderedIndexStatus({...renderedReady, semantic:{text:'Semantic: Semantic indexing pending', value:'pending'}}, cliStatus), /different semantic states/);
   assert.throws(() => checkRenderedIndexStatus({...renderedReady, state:'starting', readiness:'Service starting'}, cliStatus), /Admin rendered starting/);
@@ -549,14 +549,15 @@ test('case 5.2 compares the I3 status with the CLI status field by field', () =>
 
 test('the rendered status is read from the one status element of the named index', async () => {
   const selectors = [];
+  const page = {querySelector:selector => ({'[data-field="readiness"]':{textContent:'Ready', getAttribute:() => null},
+    '[data-field="files"]':{textContent:'58 files', getAttribute:() => '58'}})[selector] ?? null};
   const element = {dataset:{}, getAttribute:name => ({'data-index-status':'ready'})[name],
-    querySelector:selector => ({'[data-field="readiness"]':{textContent:'Ready', getAttribute:() => null},
-      '[data-field="files"]':{textContent:'Files: 58', getAttribute:() => '58'}})[selector] ?? null};
+    closest:selector => selector === '.page-facts' ? {parentElement:page} : null};
   const scope = {locator:selector => { selectors.push(selector); return {count:async () => 1,
     getAttribute:async name => element.getAttribute(name), evaluate:async read => read(element)}; }};
   assert.deepEqual(await renderedIndexStatus(scope, 'idx_' + 'ab'.repeat(16)), {state:'ready', readiness:'Ready',
-    files:{text:'Files: 58', value:'58'}, semantic:null, reason:null});
-  assert.deepEqual(selectors, ['.index-status[data-index-id="idx_' + 'ab'.repeat(16) + '"]']);
+    files:{text:'58 files', value:'58'}, semantic:null, reason:null});
+  assert.deepEqual(selectors, ['.page-facts .index-state[data-index-id="idx_' + 'ab'.repeat(16) + '"]']);
 });
 
 test('poll bounds a hung observation and reports its label and elapsed time', async () => {

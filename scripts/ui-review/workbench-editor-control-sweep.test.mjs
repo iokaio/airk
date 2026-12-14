@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { browserAvailable, browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { waitForEditorProject } from './workbench-editor-control-sweep.mjs';
+import { person } from '../../packages/admin/test/person.mjs';
 import helpers from '../editor-ui.cjs';
 
 test('Code sweep waits through the placeholder for the admitted project breadcrumb', { skip: !browserAvailable }, async () => {
@@ -43,8 +44,11 @@ test('Checking the guide folder sends the existing project and reviewed revision
       workspaceFolders: [], workspaceRevision: reviewed, observations: [] };
     await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:'
       + JSON.stringify({ type: 'state', state }) + '})); true');
-    await browser.evaluate('document.querySelector("input[data-scope=index]").click();'
-      + '[...document.querySelectorAll("button")].find(button => button.textContent === "Review and apply workspace scope").click(); true');
+    const user = person(browser);
+    const named = (selector, name) => `[...document.querySelectorAll('${selector}')].find(node => node.checkVisibility() && node.textContent.trim().startsWith(${JSON.stringify(name)}))`;
+    await user.press(named('label', 'Guide sources'));
+    await user.press(named('button', 'Review selection'));
+    await user.press(named('button', 'Apply to this window'));
     assert.deepEqual(await browser.evaluate('posts.filter(post => post.type === "workspace")'),
       [{ type: 'workspace', indexIds: [folder], projectIds: [project], reviewed }]);
   } finally { await browser.close(); }

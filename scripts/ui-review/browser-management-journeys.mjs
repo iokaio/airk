@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Grouped product navigation checks against the authenticated private fixture.
 import assert from 'node:assert/strict';
+import { person } from '../../packages/admin/test/person.mjs';
+import { pageName } from '../../packages/ui/src/destinations.ts';
+import { TERMS } from '../../packages/ui/src/terms.ts';
 
 const serviceRoot = '/admin/spaces/service/manage/';
 const element = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
@@ -8,14 +11,14 @@ const panel = title => '[...document.querySelectorAll("main .panel")].find(node 
 const byText = (scope, selector, label) => '[...(' + scope + ')?.querySelectorAll(' + JSON.stringify(selector) +
   ') ?? []].find(node => node.getClientRects().length && !node.matches(":disabled") && (node.getAttribute("aria-label") || node.innerText).replace(/\\s+/g, " ").trim() === ' + JSON.stringify(label) + ')';
 
+const projectsOpen = 'location.pathname.endsWith("/manage/projects") && document.querySelector(\'select[aria-label="Project"]:enabled\')';
+
 export async function managementJourneys({ browser, origin, project, observations, waitFor, checks, failures }) {
+  const user = person(browser);
   const main = element('main');
   const rail = name => element('#console-navigation [aria-label="' + name + '"]');
   const query = (selector, title) => byText(main, selector, title);
-  const click = async target => {
-    await browser.observed('(() => {const node=' + target +
-      ';if(!node || node.matches(":disabled"))return false;node.click();return true})()');
-  };
+  const click = target => user.press(target);
   const sent = async (operation, target, expected) => {
     const start = observations.length;
     await click(target);
@@ -33,10 +36,25 @@ export async function managementJourneys({ browser, origin, project, observation
     record(target === rail(name) ? 'Management rail' : 'Overview panel', name, 'Activated and reached ' + route);
   };
 
+  // Folder defaults, Record settings and Local scoring status are the tabs of Settings.
+  const settings = async (id, route) => {
+    const name = pageName(id);
+    await click(rail(pageName('settings')));
+    await click(byText(element('[aria-label="Settings views"]'), 'button', name));
+    await browser.observed('location.pathname+location.hash===' + JSON.stringify(serviceRoot + route) +
+      ' && document.querySelector("#console-navigation [aria-current=page]")?.getAttribute("aria-label")===' + JSON.stringify(pageName('settings')));
+    record('Settings views', name, 'Activated and reached ' + route);
+  };
+
   const overview = async () => {
     await browser.call('Page.navigate', { url: origin + serviceRoot + 'overview' });
     await browser.observed('document.querySelector(".admin-overview")');
   };
+  // The link loads a new page, which ends a watch that started on the old one.
+  const arrived = condition => browser.observed(condition).catch(error => {
+    if (!/navigated or closed/.test(error.message)) throw error;
+    return browser.observed(condition);
+  });
   const step = async (name, check) => {
     try { await check(); }
     catch (error) { failures.push({ name, message: error.message, path: await browser.evaluate('location.pathname').catch(() => '') }); }
@@ -45,30 +63,36 @@ export async function managementJourneys({ browser, origin, project, observation
   await step('Indexes and named project', async () => {
     await overview();
     await go('Indexes and sources', 'index-library', byText(panel('Indexes'), 'button', 'Indexes and sources'));
-    await browser.observed('document.querySelector("#browser-projects")');
-    const projectManagement = '/admin/spaces/' + project + '/manage/overview';
-    const settings = element('a[href="' + projectManagement + '"]');
+    await browser.observed('document.querySelector(\'table[aria-label="Indexes"]\')');
+    await go(pageName('projects'), 'projects');
+    await browser.observed(projectsOpen);
+    await user.choose(element('select[aria-label="Project"]'), project);
+    const workbench = '/admin/spaces/' + project + '/workbench/search';
     const beforeProject = observations.length;
-    await click(settings);
+    await click(byText(main, 'a', pageName('workbench')));
     assert.equal((await waitFor('project.describe', beforeProject)).envelope.result.project_id, project);
-    await browser.observed('location.pathname===' + JSON.stringify(projectManagement) + ' && !!document.querySelector(".wk-rail")');
-    record('Project picker', 'Manage project', 'Opened the named project and received its matching project.describe');
+    await browser.observed('location.pathname===' + JSON.stringify(workbench) + ' && !!document.querySelector(".wk-rail")');
+    record(pageName('projects'), pageName('workbench'), 'Opened the named project and received its matching project.describe');
   });
   await step('Jobs and logs', async () => {
     await overview();
     await go('Jobs and logs', 'activity', byText(panel('Indexing activity'), 'button', 'Jobs and logs'));
-    for (const [title, operation] of [['Recent activity', 'events.page'], ['Saved requests', 'requests.list']]) {
-      const read = await sent(operation, byText(panel(title), 'button', 'Refresh'));
-      record(title, 'Refresh', operation + ' returned ' + read.envelope.result.status);
+    for (const [tab, title, label, operation] of [[undefined, 'Recent jobs', 'Check again', 'events.page'],
+      ['Events', 'Recent events', 'Refresh', 'events.page'], ['Requests', 'Saved requests', 'Refresh', 'requests.list']]) {
+      if (tab) await click(query('button', tab));
+      const read = await sent(operation, byText(panel(title), 'button', label));
+      record(title, label, operation + ' returned ' + read.envelope.result.status);
     }
     await click(query('button', 'Logs'));
     await browser.observed('location.pathname.endsWith("/logs")');
     record('Activity views', 'Logs', 'Opened the Logs tab');
-    await sent('logs.recent', byText(panel('Recent service logs'), 'button', 'Load recent logs'));
-    record('Recent service logs', 'Load recent logs', 'Received the service log page');
-    await click(query('button', 'Jobs and logs'));
+    // The folder list comes after the page and moves the button beside it.
+    await browser.observed('[...(' + panel('Recent service logs') + ').querySelectorAll("option")].length > 1');
+    await sent('logs.recent', byText(panel('Recent service logs'), 'button', 'Check recent service logs'));
+    record('Recent service logs', 'Check recent service logs', 'Received the service log page');
+    await click(query('button', 'Jobs'));
     await browser.observed('location.pathname.endsWith("/activity")');
-    record('Activity views', 'Jobs and logs', 'Returned to the Jobs and logs tab');
+    record('Activity views', 'Jobs', 'Returned to the Jobs tab');
     await click(query('button', 'Usage'));
     await browser.observed('location.pathname.endsWith("/usage")');
     record('Activity views', 'Usage', 'Opened the Usage tab');
@@ -87,42 +111,35 @@ export async function managementJourneys({ browser, origin, project, observation
     await click(query('button', 'Storage'));
     await browser.observed('location.pathname.endsWith("/storage")');
     record('Service views', 'Storage', 'Opened the Storage tab');
-    await sent('storage.inventory', byText(panel('Storage inventory'), 'button', 'Load'));
-    record('Storage inventory', 'Load', 'Received native storage inventory');
+    await sent('storage.inventory', byText(panel('Storage inventory'), 'button', 'Check storage'));
+    record('Storage inventory', 'Check storage', 'Received native storage inventory');
     for (const title of ['Clean up the cache', 'Clean up closed logs']) {
       const result = await sent('storage.purge_plan', byText(panel(title), 'button', 'Review purge plan'));
       assert.ok(result.envelope.result.plan);
       await browser.observed('(' + panel(title) + ')?.querySelector("input")');
       record(title, 'Review purge plan', 'Rendered the confirmation for the actual native plan');
     }
-    await click(query('button', 'Recovery'));
+    await click(query('button', 'Verification'));
     await browser.observed('location.pathname.endsWith("/recovery")');
-    record('Service views', 'Recovery', 'Opened the Recovery tab');
-    await click(query('button', 'Service and recovery'));
+    record('Service views', 'Verification', 'Opened the Verification tab');
+    await click(query('button', 'Service'));
     await browser.observed('location.pathname.endsWith("/service")');
-    record('Service views', 'Service and recovery', 'Returned to the service runtime');
-    await click(query('button', 'Models'));
-    await browser.observed('document.querySelector(".admin-scoring")');
-    record('Runtime and models', 'Models', 'Opened live local scoring details');
-    await click(query('button', 'Runtime'));
-    await browser.observed('(' + panel('Resources') + ')?.getClientRects().length');
-    record('Runtime and models', 'Runtime', 'Returned to the runtime details');
-
+    record('Service views', 'Service', 'Returned to the service runtime');
   });
   await step('Agents and workspace defaults', async () => {
     await overview();
     await go('Agents', 'agents');
-    await sent('workbench.client_inventory', query('button', 'Refresh installed agents'));
-    record('Installed agent CLIs', 'Refresh installed agents', 'Received the native installed-client inventory');
+    await sent('workbench.client_inventory', query('button', 'Check installed agents'));
+    record('Installed agent CLIs', 'Check installed agents', 'Received the native installed-client inventory');
     await click(query('button', 'Agent settings'));
     await browser.observed('location.pathname.endsWith("/agent-settings")');
     record('Agents views', 'Agent settings', 'Opened the private owner settings view');
-    await go('Workspace switching', 'agents#agents?view=workspaces');
+    await settings('folder-defaults', 'agents#agents?view=workspaces');
     await browser.observed('document.querySelector("#workspace-defaults-heading")');
   });
   await step('Record settings', async () => {
     await overview();
-    await go('Record settings', 'records');
+    await settings('records', 'records');
     const recordLink = element('a[href="/admin/spaces/' + project + '/workbench/records"]');
     await click(recordLink);
     await browser.observed('location.pathname===' + JSON.stringify('/admin/spaces/' + project + '/workbench/records') + ' && !!document.querySelector(".wk-rail")');
@@ -130,10 +147,10 @@ export async function managementJourneys({ browser, origin, project, observation
   });
   await step('Local scoring status', async () => {
     await overview();
-    await go('Local scoring status', 'scoring');
-    await sent('workbench.scoring_status', query('button', 'Refresh scoring status'));
-    await browser.observed('document.querySelector(".admin-scoring")');
-    record('Local scoring status', 'Refresh scoring status', 'Received and displayed the native scoring settings');
+    await settings('scoring', 'scoring');
+    await sent('workbench.scoring_status', query('button', 'Check again'));
+    await browser.observed('document.querySelector(\'main [aria-label="Local scoring settings"]\')');
+    record('Local scoring status', 'Check again', 'Received and displayed the native scoring settings');
     const scoring = element('a[href="/admin/spaces/' + project + '/workbench/search#local-scoring"]');
     await click(scoring);
     await browser.observed('location.hash==="#local-scoring" && document.querySelector(".wk-rail [aria-current=page][aria-label=\\"Local model\\"]")');
@@ -145,23 +162,24 @@ export async function managementJourneys({ browser, origin, project, observation
     assert.notEqual(absent, project);
     const fallback = '/admin/spaces/' + absent + '/manage/overview';
     await browser.call('Page.navigate', { url: origin + fallback });
-    const picker = byText(main, 'a', 'Choose a project space');
+    const picker = byText(main, 'a', 'Choose a project');
     await browser.observed(picker);
     await click(picker);
-    await browser.observed('location.pathname.endsWith("/index-library") && document.querySelector("#browser-projects")');
-    record('Project fallback', 'Choose a project space', 'The absent project directed back to the real named project picker');
+    await browser.observed(projectsOpen);
+    record('Project fallback', 'Choose a project', 'The absent project directed back to the real Projects page');
     await browser.call('Page.navigate', { url: origin + fallback });
-    await click(byText(element('.wk-header'), 'a', 'Project picker'));
-    await browser.observed('location.pathname.endsWith("/index-library") && document.querySelector("#browser-projects")');
-    record('Project fallback', 'Project picker', 'The unavailable project header opened the real project picker');
+    await click(byText(element('.wk-header'), 'a', TERMS.switchProject));
+    await browser.observed(projectsOpen);
+    record('Project fallback', TERMS.switchProject, 'The unavailable project header opened the real Projects page');
     await browser.call('Page.navigate', { url: origin + fallback });
     await click(element('a[data-help-action=help]'));
     await browser.observed('location.pathname.endsWith("/manage/help") && document.querySelector(".help-screen")');
     record('Project fallback', 'Help', 'The unavailable project header opened real Browser Help');
     await overview();
-    await click(byText(element('#console-navigation'), 'a', 'Project spaces'));
-    await browser.observed('location.pathname.endsWith("/index-library") && document.querySelector("#browser-projects")');
-    record('Management rail', 'Project spaces', 'Opened and loaded the private installation’s project picker');
+    await click(rail(pageName('workbench')));
+    // It opens the project used last, which the steps above opened.
+    await arrived('location.pathname===' + JSON.stringify('/admin/spaces/' + project + '/workbench/search') + ' && !!document.querySelector(".wk-rail")');
+    record('Management rail', pageName('workbench'), 'Opened the Workbench of the project used last');
   });
   await step('Help', async () => {
     await overview();
@@ -205,8 +223,7 @@ export async function managementJourneys({ browser, origin, project, observation
     await browser.observed(byText(element('.help-rail'), 'button[aria-current=page]', 'Help home'));
     record('Help', 'Help', 'The article breadcrumb returned to Help home');
     const helpInput = element('.help-search input[name=question]');
-    await browser.observed(helpInput);
-    await browser.evaluate('(() => {const input=' + helpInput + ';input.value="index a folder";input.dispatchEvent(new Event("input",{bubbles:true}));})()');
+    await user.type(helpInput, 'index a folder');
     const searched = await sent('search.call', query('button', 'Search'));
     assert.equal(searched.input.tools_call.tool, 'help');
     await browser.observed('document.querySelector(".help-body button[data-guide]")');
@@ -219,19 +236,20 @@ export async function managementJourneys({ browser, origin, project, observation
     record('Help', 'All guides', 'Opened the guide catalog below the topic list');
     const workbench = byText(element('.help-rail'), 'a', 'Workbench');
     await click(workbench);
-    await browser.observed('location.pathname.endsWith("/index-library") && document.querySelector("#browser-projects")');
+    await browser.observed(projectsOpen);
     record('Help', 'Workbench', 'The service Help destination opened the named project picker');
     await overview();
     await go('Help', 'help');
     const management = byText(element('.help-rail'), 'a', 'Management');
     await click(management);
-    await browser.observed('location.pathname.endsWith("/index-library") && document.querySelector("#browser-projects")');
+    await arrived('location.pathname.endsWith("/index-library") && !!document.querySelector(\'table[aria-label="Indexes"]\')');
     record('Help', 'Management', 'The online Help destination opened its Management bookmark');
   });
   await overview();
 }
 
 export async function workbenchRailJourney({ browser, origin, project, observations, waitFor, checks, failures }) {
+  const user = person(browser);
   const base = '/admin/spaces/' + project;
   const search = base + '/workbench/search';
   const button = label => element('.wk-rail [aria-label=' + JSON.stringify(label) + ']');
@@ -239,24 +257,20 @@ export async function workbenchRailJourney({ browser, origin, project, observati
     await browser.call('Page.navigate', { url: origin + search });
     await browser.observed(button('Search') + '?.getAttribute("aria-current")==="page"');
     const global = element('input[aria-label="Global project search"]');
-    await browser.observed(global);
     const before = observations.length;
-    await browser.evaluate('(() => {const input=' + global + ';input.value="wb_probe";input.dispatchEvent(new Event("input",{bubbles:true}));})()');
-    await browser.observed(global + '?.value==="wb_probe"');
-    await browser.evaluate(global + '.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
+    await user.type(global, 'wb_probe');
+    await user.key('Enter');
     const result = await waitFor('search.call', before, row => row.input?.method?.tools_call?.arguments?.query === 'wb_probe');
     assert.equal(result.status, 200);
     await browser.observed('document.querySelector(".wk-work")?.innerText.includes("api/probe.rs")');
     checks.push({ scope: 'Workbench shell', label: 'Global project search', witness: 'The header submitted the scoped native query and rendered its fixture citation' });
     const actions = element('.wk-project-actions summary');
-    await browser.evaluate(actions + '.click()');
+    await user.press(actions);
     await browser.observed(actions + '?.parentElement.open');
     checks.push({ scope: 'Workbench shell', label: 'Project actions', witness: 'Expanded the current project’s available actions' });
-    const change = byText(element('.wk-header'), 'a', 'Switch workspace');
-    await browser.observed(change);
-    await browser.evaluate(change + '.click()');
-    await browser.observed('location.pathname.endsWith("/index-library") && document.querySelector("#browser-projects")');
-    checks.push({ scope: 'Workbench shell', label: 'Switch workspace', witness: 'Returned to the native project picker without mutating project selection' });
+    await user.press(byText(element('.wk-header'), 'a', TERMS.switchProject));
+    await browser.observed(projectsOpen);
+    checks.push({ scope: 'Workbench shell', label: TERMS.switchProject, witness: 'Returned to the Projects page without mutating project selection' });
   } catch (error) { failures.push({ name: 'Workbench header and workspace controls', message: error.message }); }
   const expected = [
     ['Search', search, 'Search'], ['Evidence desk', search, 'Evidence desk'],
@@ -264,7 +278,7 @@ export async function workbenchRailJourney({ browser, origin, project, observati
     ['Conflicts', search, 'Conflicts'], ['Change reports', search, 'Change reports'],
     ['Workflow guide', search, 'Workflow guide'],
     ['Conversation', base + '/workbench/compose', 'Conversation'],
-    ['Query records', base + '/workbench/records', 'Local records'], ['Local records', base + '/workbench/records', 'Local records'],
+    ['Query records', base + '/workbench/records', 'Query records'], ['Local records', base + '/workbench/records', 'Local records'],
     ['Local model', search + '#local-scoring', 'Local model'],
     ['Agents', base + '/manage/agents', 'Agents'], ['Assignments', base + '/manage/agents', 'Agents'],
     ['Policy settings', base + '/manage/agent-settings', 'Policy settings'],
@@ -275,7 +289,7 @@ export async function workbenchRailJourney({ browser, origin, project, observati
   try {
     await browser.call('Page.navigate', { url: origin + search });
     await browser.observed(button('Search') + '?.getAttribute("aria-current")==="page" && !!document.querySelector("#wb-query")');
-    await browser.evaluate(button('Indexes') + '.click()');
+    await user.press(button('Indexes'));
     await browser.observed(element('[data-help-action=return-to-project]'));
     checks.push({ scope: 'Project navigation', label: 'Indexes', witness: 'Opened index setup within the current project' });
   } catch (error) { failures.push({ name: 'Workbench navigation: Indexes', message: error.message }); }
@@ -284,8 +298,7 @@ export async function workbenchRailJourney({ browser, origin, project, observati
       await browser.call('Page.navigate', { url: origin + search });
       await browser.observed(button('Search') + '?.getAttribute("aria-current")==="page"');
       const control = button(name);
-      await browser.observed(control);
-      await browser.evaluate(control + '.click()');
+      await user.press(control);
       await browser.observed('location.pathname+location.hash===' + JSON.stringify(path) +
         (selected ? ' && ' + button(selected) + '?.getAttribute("aria-current")==="page"' :
           ' && document.querySelector("#console-navigation [aria-current=page]")?.getAttribute("aria-label")==="Service and recovery"'));
@@ -298,11 +311,9 @@ export async function workbenchRailJourney({ browser, origin, project, observati
 }
 
 export async function workbenchContextJourney({ browser, checks, failures }) {
+  const user = person(browser);
   const mark = (scope, label, witness) => checks.push({ scope, label, witness });
-  const click = async selector => {
-    await browser.observed('!!(' + selector + ') && !(' + selector + ').matches(":disabled")');
-    await browser.evaluate('(' + selector + ').click()');
-  };
+  const click = selector => user.press(selector);
   const scope = element('.wk-agent');
   const tab = label => byText(element('.wk-agent-tabs'), 'button', label);
   const agent = label => byText(scope, 'button', label);
@@ -362,13 +373,18 @@ export async function workbenchContextJourney({ browser, checks, failures }) {
     await click(element('.wk-rail [aria-label=Conflicts]'));
     await browser.observed(element('.wk-rail [aria-label=Conflicts]') + '?.getAttribute("aria-current")==="page"');
     const source = '[...document.querySelectorAll(".wk-source-actions")].find(node => node.getClientRects().length)';
+    await click(byText(source, 'button', 'Choose cited source'));
+    await browser.observed(element('.wk-inspector'));
+    const selector = element('select[aria-label="Claim cited source"]');
+    await browser.observed(selector + '?.options.length > 1');
+    await user.choose(selector, await browser.evaluate(selector + '.options[1].value'));
+    await browser.observed('document.querySelector(".wk-inspector")?.innerText.includes("api/probe.rs")');
+    // The same button names the inspector once the claim has its source.
+    await click(byText(source, 'button', 'Inspect source →'));
+    await browser.observed('!' + element('.wk-inspector'));
     await click(byText(source, 'button', 'Inspect source →'));
     await browser.observed(element('.wk-inspector'));
     mark('Workbench task', 'Inspect source →', 'Opened the actual current project’s claim source inspector');
-    const selector = element('select[aria-label="Claim cited source"]');
-    await browser.observed(selector + '?.options.length > 1');
-    await browser.evaluate('(() => {const select=' + selector + '; select.selectedIndex=1;select.dispatchEvent(new Event("change",{bubbles:true}));})()');
-    await browser.observed('document.querySelector(".wk-inspector")?.innerText.includes("api/probe.rs")');
     await click(byText(source, 'button', 'Pin to brief'));
     await browser.observed(byText(source, 'button', 'Unpin from brief'));
     mark('Workbench task', 'Pin to brief', 'Pinned the selected source and observed the resulting unpin action');

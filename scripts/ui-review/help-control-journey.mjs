@@ -253,9 +253,9 @@ test('browser Help controls use the isolated service and installed guides', {
     await home();
 
     for (const [selector, label, route, topic] of [
-      ['.help-rail a', 'Workbench', 'index-library'], ['.help-rail a', 'Management', 'index-library'],
+      ['.help-rail a', 'Workbench', 'projects'], ['.help-rail a', 'Management', 'index-library'],
       ['.help-actions a', 'Open Indexes', 'index-library', 'index-folder'],
-      ['.help-actions a', 'Open Workbench', 'index-library', 'workbench-search'],
+      ['.help-actions a', 'Open Workbench', 'projects', 'workbench-search'],
       ['.help-actions a', 'Open Agents', 'agents', 'connect-agent'],
       ['.help-actions a', 'Open Jobs and logs', 'activity', 'index-progress'],
       ['.help-actions a', 'Open Service and recovery', 'service', 'service-check'],

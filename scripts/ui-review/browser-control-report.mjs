@@ -52,6 +52,7 @@ const tests = {
   gate: fixture + 'sessionGate.dom.test.mjs · the Management shell keeps the four session-end notices and their recovery links',
   impact: fixture + 'browserProjectShell.dom.test.mjs · project Evidence desk retains scoped results and the Workbench navigation',
   activity: 'packages/ui/test/runActivity.test.mjs · saved activity presents individual observed outcomes and labels asserted results',
+  projects: fixture + 'projects.dom.test.mjs · the project selector changes what the page shows and which Workbench opens',
   help: 'packages/ui/test/generatedHelp.dom.test.mjs · actual generated Admin module offers installed guides after a failed native question search',
   details: fixture + 'foundation.dom.test.mjs · shared result states, full disclosure and appearance synchronization use the browser DOM',
 };
@@ -77,7 +78,7 @@ const composerNeedles = {
   Send: 'data-help-action="send-turn"',
 };
 const workbenchChrome = {
-  'Global project search': 'aria-label="Global project search"', 'Switch workspace': 'Switch workspace</a>',
+  'Global project search': 'aria-label="Global project search"', 'Switch project': '{TERMS.switchProject}</a>',
   'Project actions': "'wk-project-actions'", 'Impact and agent facts': 'Impact and agent facts',
 };
 const evidenceCases = {
@@ -113,9 +114,9 @@ function owner({ screen, surface, state, node }) {
     return use(admin + 'BrowserWorkbench.tsx', claimNeedles[label], 'Inspect or curate the indexed source selected for the claim', tests.impact);
   }
   if (label === 'Dark appearance') return use(ui + 'appearance.ts', 'export function bindAppearanceControl', 'Toggle and persist appearance in the current host', tests.settings, 'overview');
-  if (label === 'Technical details' || label === 'Copy JSON' || label === 'Download JSON') {
+  if (label === 'Details' || label === 'Copy JSON' || label === 'Download JSON') {
     return use(ui + 'presentation.ts', 'function TechnicalDetails', 'Open, copy or download the retained public result', tests.details,
-      label === 'Technical details' && region === 'Local service' ? 'overview' : copied);
+      label === 'Details' && region === 'Local service' ? 'overview' : copied);
   }
   if (['Manage', 'Investigate', 'Open'].includes(region) && !surface.startsWith('Browser Workbench')) {
     return shell('aria-current={id === currentDestination', 'Navigate or retain the selected Management bookmark', tests.settings,
@@ -188,6 +189,9 @@ function owner({ screen, surface, state, node }) {
     if (bindings[label]) return bindings[label];
     if (['Summary', 'Recording', 'Breakdown'].includes(label)) return usage('onClick={() => setTab(id)}', 'Select a local tab for the same retained usage report', 'usage');
     if (element === 'dt' || element === 'th' || node.role) return usage('function ReportView(', 'Display native usage measurements or derived estimates with disclosure of omissions');
+  }
+  if (screen === 'Projects' && label === 'Open Workbench') {
+    return use(admin + 'projectsPage.tsx', 'export function OpenWorkbench', 'Open the chosen project in the Workbench', tests.projects);
   }
   if (['Search and evidence', 'Review', 'Project Management', 'Project Help'].includes(screen)) {
     if (label === 'Reload project') return use(admin + 'BrowserProjectPage.tsx', 'Reload project', 'Read project.describe again', tests.settings);
@@ -303,13 +307,13 @@ function matchingJourney({ screen, surface, state, node }, check) {
     return projectSurface(surface) && check.scope === 'Evidence task ' + evidenceCases[screen];
   }
   if (check.label !== node.label) return false;
-  if (check.scope === 'Public response disclosure') return ['Technical details', 'Copy JSON', 'Download JSON'].includes(node.label);
+  if (check.scope === 'Public response disclosure') return ['Details', 'Copy JSON', 'Download JSON'].includes(node.label);
   if (screen === 'Overview' && check.scope === 'Overview panel' && node.element === 'button' && !['Manage', 'Open', 'Investigate'].includes(node.region)) {
     return ['Indexes and sources', 'Jobs and logs', 'Service and recovery'].includes(node.label);
   }
   if (check.scope === node.region) return true;
   if (check.scope === 'Overview') return screen === 'Overview';
-  if (check.scope === 'Project fallback') return screen === 'Project Management' && ['Choose a project space', 'Project picker', 'Help'].includes(node.label);
+  if (check.scope === 'Project fallback') return screen === 'Project Management' && ['Choose a project', 'Switch project', 'Help'].includes(node.label);
   if (check.scope === 'Usage') return screen === 'Usage';
   if (check.scope === 'Activity views') return screen === 'Usage' && ['Jobs and logs', 'Logs', 'Usage'].includes(node.label)
     && !['Manage', 'Open', 'Investigate'].includes(node.region);
@@ -323,9 +327,9 @@ function matchingJourney({ screen, surface, state, node }, check) {
   if (check.scope === 'Management rail') return surface === 'Browser Management' && ['Manage', 'Investigate', 'Open', 'Help'].includes(node.region);
   if (check.scope === 'Agent conversation') return projectSurface(surface) && Object.hasOwn(composerNeedles, node.label);
   if (check.scope === 'Workbench task') return projectSurface(surface) && Object.hasOwn(claimNeedles, node.label);
+  if (check.scope === 'Projects') return screen === 'Projects' && node.label === 'Open Workbench';
   if (check.scope === 'Project picker') {
-    return screen === 'Project Management' && node.label === 'Manage project'
-      || screen === 'Record settings' && node.label === 'View records'
+    return screen === 'Record settings' && node.label === 'View records'
       || screen === 'Local scoring status' && node.label === 'Scoring options';
   }
   return false;

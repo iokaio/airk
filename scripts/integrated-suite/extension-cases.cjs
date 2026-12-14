@@ -371,7 +371,7 @@ async function writeRetainedRecords(c, file) {
 
 async function selectRecordProject(c, fixture, eventName) {
     const project = JSON.stringify(fixture.project);
-    const choices = 'section[aria-label="This window"] ul[aria-label="Available folders and index sets"] input';
+    const choices = 'section[aria-label="This window"] ul[aria-label="Projects and indexes"] input';
     const selector = choices + '[value="' + fixture.project + '"]';
     await readView(c, MANAGEMENT, '!!document.querySelector(' + JSON.stringify(selector + ':not(:disabled)') + ')',
         'available fixture index set');

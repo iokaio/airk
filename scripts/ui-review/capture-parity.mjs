@@ -186,28 +186,27 @@ async function searchSelection() {
   assert.ok(await read('document.querySelector(".wk-result .wb-locator") && [...document.querySelectorAll(".wb-locator")].some(x=>x.textContent.includes("Payments.xlsx"))'));
 }
 async function publishFixtureIndex(name) {
-  const panel='[...document.querySelectorAll("h2,h3")].find(x=>x.textContent==='+q('Index '+name)+')?.closest(".panel")';
-  await until(panel);
-  await read('[...'+panel+'.querySelectorAll("button")].find(x=>x.textContent==="Settings").click()');
-  const receipt='[...'+panel+'.querySelectorAll("details")].find(x=>x.querySelector(":scope>summary")?.textContent==="Original request and response")';
-  const resume='[...'+panel+'.querySelectorAll("button")].find(x=>x.textContent==="Resume indexing" && x.offsetWidth && !x.disabled)';
-  await until(resume);
-  await read(resume+'.click()');
-  await until(receipt+'?.querySelector("pre")?.textContent.includes("indexes.pause")');
-  const resumed=JSON.parse(await read(receipt+'.querySelector("pre").textContent'));
-  assert.equal(resumed.output.kind,'ok');
+  const setup='document.querySelector(\'[aria-label="Index setup"]\')';
+  await until('[...('+setup+'?.querySelectorAll(".page-head h2") ?? [])].some(x=>x.textContent==='+q(name)+')');
+  const button=label=>'[...'+setup+'.querySelectorAll("button")].find(x=>x.textContent==='+q(label)+' && x.offsetWidth && !x.disabled)';
+  const press=async label=>{ await until(button(label)); await read(button(label)+'.click()'); };
+  const receipt='[...'+setup+'.querySelectorAll(".airk-outcome pre")].map(x=>x.textContent).find(x=>x.includes(';
+  const answered=async request=>{ await until(receipt+q(request)+'))'); return JSON.parse(await read(receipt+q(request)+'))')); };
+  await press('Settings');
+  await press('Resume indexing…');
+  await press('Resume indexing');
+  const resumed=await answered('"paused"');
+  assert.equal(resumed.result.kind,'ok');
   assert.equal(resumed.input.pause.paused,false);
-  const enqueue='[...'+panel+'.querySelectorAll("button")].find(x=>x.textContent==="Queue reindex" && x.offsetWidth && !x.disabled)';
-  await until(enqueue);
-  await read(enqueue+'.click()');
-  await until(receipt+'?.querySelector("pre")?.textContent.includes("jobs.enqueue")');
-  const response=JSON.parse(await read(receipt+'.querySelector("pre").textContent'));
-  assert.equal(response.output.kind,'ok',JSON.stringify(response.output));
+  await press('Update the index…');
+  await press('Update the index');
+  const response=await answered('"enqueue"');
+  assert.equal(response.result.kind,'ok',JSON.stringify(response.result));
   assert.equal(response.input.enqueue.kind,'index');
-  await read('[...'+panel+'.querySelectorAll("button")].find(x=>x.textContent==="Progress").click()');
-  const job=response.output.envelope.result.job;
+  const job=response.result.envelope.result.job;
   assert.ok(job?.id,'Expected the submitted index job');
-  await until(panel+'?.querySelector(".progress-panel [role=status]")?.textContent.includes("No job is running or waiting")');
+  await press('Overview');
+  await until('[...'+setup+'.querySelectorAll(".page-facts [role=status]")].some(x=>x.offsetWidth && x.textContent==="Idle. No indexing work is waiting.")');
   // Progress can already show a later verification. Read the submitted job from the same disposable service.
   const runtime=await realpath(path.join(installation,'state'));
   const relative=path.relative(await realpath(tmpdir()),runtime);
@@ -249,9 +248,9 @@ const { editorialBoard, runEvidenceBoard, qaCase } = reviewBoardJourneys({
   selector,reviewSource,refreshWitnessedActivity,capture:(name,recorded)=>capture(name+'-web',recorded),confirmSave:async()=>{},
   publishExporter:async()=>{
     await navigation('Indexes');
-    const row='[...document.querySelectorAll("[aria-label=\\"Index setup\\"] li")].find(row=>row.querySelector("strong")?.textContent==="Exporter")';
+    const row='[...document.querySelectorAll("[aria-label=\\"Index setup\\"] table[aria-label=\\"Indexes\\"] tbody button")].find(x=>x.textContent==="Exporter")';
     await until(row);
-    await read('[...'+row+'.querySelectorAll("button")].find(x=>x.textContent.trim()==="Open").click()');
+    await read(row+'.click()');
     await publishFixtureIndex('Exporter');
   },
 });

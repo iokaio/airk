@@ -6,6 +6,7 @@ import { isAbsolute, join, dirname } from 'node:path';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { download as browserDownload } from '../../packages/admin/test/catalogExports.mjs';
 import { catalogControls } from '../../packages/admin/test/catalogSetup.mjs';
+import { TERMS } from '../../packages/ui/src/terms.ts';
 import { branchAdminAssets } from './branch-admin-assets.mjs';
 
 const modeSwitch = 'document.querySelector(".wk-title-bar button[role=switch]")';
@@ -88,10 +89,11 @@ export async function run({ entry, project, client, control, catalogRoot }) {
     await mkdir(scratch);
     await mkdir(goodFolder);
     await writeFile(join(goodFolder, 'notes.txt'), 'Fictional field notes for a private AIRK test.\n', { flag: 'wx' });
-    await ui.click('Create an index');
-    const primary = 'Primary root (the folder to index)';
+    await ui.click(TERMS.addFolder);
+    const primary = 'Folder to index';
     await ui.fill(primary, join(scratch, 'Missing notes'));
-    await ui.fill('Data root', join(scratch, 'index-cache'));
+    await ui.open('[...document.querySelectorAll("main form summary")].find(node => node.textContent === "Advanced")?.parentElement');
+    await ui.fill('Index storage folder', join(scratch, 'index-cache'));
     await ui.click('Review setup');
     await includes(pageText, 'This source folder could not be found.');
     const denied = await reply('catalog.index_setup_draft');
@@ -102,14 +104,23 @@ export async function run({ entry, project, client, control, catalogRoot }) {
     report.checks.push({ control: 'Error catalog guidance', operation: denied.operation, status: denied.status, code: denied.body.error.code });
 
     report.stage = 'reviewed change';
-    await ui.fill(primary, goodFolder);
+    // The refusal keeps the form as it was filled in, and opens the folder picker over it.
+    await ui.click('Choose another folder');
+    await ui.see('document.querySelector("main [role=dialog] button[title]")');
+    await ui.type('[...document.querySelectorAll("main [role=dialog] label")].find(node => node.textContent.trim() === "Path")?.querySelector("input")', goodFolder);
+    await ui.click('Go');
+    await ui.see('document.querySelector("main [role=dialog] p strong")?.title.endsWith("Field Notes")');
+    await ui.click('Use this folder');
+    await ui.see('!document.querySelector("main [role=dialog]")');
     await browser.evaluate('window.foundationPending = []; new MutationObserver(() => {' +
       ' for (const node of document.querySelectorAll("main .airk-loading-state[role=status]")) {' +
       ' if (node.checkVisibility()) window.foundationPending.push(node.textContent); }' +
       ' }).observe(document.body, { childList: true, subtree: true }); true');
     await ui.click('Review setup');
-    await ui.click('Create index');
-    const details = 'document.querySelector(".apply > .airk-outcome .airk-technical-details")';
+    await ui.click('Add folder');
+    const added = 'document.querySelector("main .airk-outcome-success")';
+    const more = added + '?.querySelector(":scope > .airk-technical-details")';
+    const details = more + '?.querySelector(".airk-technical-details")';
     await browser.observed(details);
     const draft = await reply('catalog.index_setup_draft');
     const applied = await reply('catalog.index_setup_apply');
@@ -119,17 +130,20 @@ export async function run({ entry, project, client, control, catalogRoot }) {
     assert.equal(request.name, 'Field Notes');
     assert.equal(await realpath(request.registration.root), await realpath(goodFolder));
     const pending = await browser.evaluate('window.foundationPending');
-    assert.ok(pending.includes('Reviewing the source folder…') || pending.includes('Adding the folder…'));
+    assert.ok(pending.includes('Checking the folder…') || pending.includes('Adding Field Notes…'));
     report.checks.push({ control: 'Loading state', announcements: [...new Set(pending)] });
     assert.equal(applied.body.request.state, 'completed');
-    await includes('document.querySelector(".apply > .airk-outcome h3")?.innerText', 'Request completed');
+    await includes(added + '?.querySelector("h3")?.innerText', 'Folder added');
     report.checks.push({ control: 'Outcome', operation: applied.operation, status: applied.status });
 
     report.stage = 'technical details';
+    assert.equal(await browser.evaluate(more + '.open'), false);
+    await ui.open(more);
     assert.equal(await browser.evaluate(details + '.open'), false);
-    await browser.evaluate(details + '.querySelector("summary").click()');
+    await ui.open(details);
     assert.ok(await browser.evaluate(details + '.querySelector("pre").checkVisibility()'));
-    const observed = JSON.parse(await browser.evaluate(details + '.querySelector("pre").textContent'));
+    const shown = JSON.parse(await browser.evaluate(details + '.querySelector("pre").textContent'));
+    const observed = shown.apply;
     const publicReply = { ...applied.body };
     delete publicReply.review;
     assert.equal(observed.operation, applied.operation);
@@ -138,29 +152,31 @@ export async function run({ entry, project, client, control, catalogRoot }) {
     const downloadDir = join(scratch, 'downloads');
     await mkdir(downloadDir);
     await browser.call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloadDir });
-    const filename = 'airk-result-' + observed.observedAt.replace(/[:.]/g, '-') + '.json';
-    const text = JSON.stringify(observed, null, 2) + '\n';
+    const filename = 'airk-folder-added.json';
+    const text = JSON.stringify(shown, null, 2) + '\n';
     const button = label => '[...' + details + '.querySelectorAll("button")].find(item => item.textContent === ' +
       JSON.stringify(label) + ')';
-    const saved = await browserDownload(browser, button('Download JSON'), filename, downloadDir);
+    const saved = await browserDownload(ui.press, button('Download JSON'), filename, downloadDir);
     assert.equal(saved.toString('utf8'), text);
     report.checks.push({ control: 'Technical details Download JSON', matchesPublicResult: true });
     await browser.call('Browser.grantPermissions', {
       origin: entry.origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
     });
     await browser.call('Emulation.setFocusEmulationEnabled', { enabled: true });
-    await browser.evaluate(button('Copy JSON') + '.click()');
-    await includes(details + '.querySelector(".airk-technical-status").textContent', 'Technical details copied.');
+    await ui.press(button('Copy JSON'));
+    await includes(details + '.querySelector(".airk-technical-status").textContent', 'Details copied.');
     const copied = await browser.evaluate('navigator.clipboard.readText()');
     // Windows clipboard text uses CRLF. The downloaded JSON stays byte-exact.
     assert.equal(copied.replaceAll('\r\n', '\n'), text);
     report.checks.push({ control: 'Technical details Copy JSON', matchesPublicResult: true });
-    await ui.click('Read receipt');
-    await browser.observed('document.querySelectorAll(".apply > .airk-outcome .airk-technical-details").length >= 2');
-    const readback = await reply('catalog.index_setup_receipt');
+    // The page closes the form after a confirmed add, so the original receipt has no button there.
+    const readback = await browser.evaluate(`fetch('/admin/api/v1/call/catalog.index_setup_receipt', { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-AIRK-Request': '1' },
+      body: ${JSON.stringify(JSON.stringify({ review: draft.body.review, method: { catalog_index_setup_receipt: {} } }))} })
+      .then(async response => ({ status: response.status, body: await response.json() }))`);
     assert.equal(readback.body.ok, true);
     assert.equal(readback.body.result.receipt.index_id, applied.body.result.receipt.index_id);
-    report.checks.push({ control: 'Read original receipt', operation: readback.operation, status: readback.status });
+    report.checks.push({ control: 'Original receipt still answers after the add', operation: 'catalog.index_setup_receipt', status: readback.status });
     report.stage = 'evidence names and list';
     await visit(entry.origin + '/admin/spaces/' + project + '/workbench/search', 'AIRK Workbench');
     const evidence = 'document.querySelector(\'nav[aria-label="Project navigation"] [aria-label="Evidence desk"]\')';
@@ -171,11 +187,11 @@ export async function run({ entry, project, client, control, catalogRoot }) {
     const folderId = await browser.evaluate(folderChoice + '.options[1].value');
     assert.equal(await browser.evaluate(folderChoice + '.options[1].textContent'), 'combined2');
     assert.match(folderId, /^idx_[a-f0-9]{32}$/);
-    await ui.set(folderChoice, folderId, 'change');
+    await ui.choose(folderChoice, folderId);
     const evidenceTask = 'document.querySelector(\'[aria-label="Project evidence"] form select\')';
-    await ui.set(evidenceTask, 'airk_symbols', 'change');
+    await ui.choose(evidenceTask, 'airk_symbols');
     const evidenceInput = 'document.querySelector(\'[aria-label="Project evidence"] input\')';
-    await ui.set(evidenceInput, 'wb_probe');
+    await ui.type(evidenceInput, 'wb_probe');
     await ui.click('Find a symbol');
     const list = 'document.querySelector(\'ul.airk-compact-list[aria-label="Evidence results"]\')';
     const error = 'document.querySelector(\'[aria-label="Project evidence"] [role=alert]\')';

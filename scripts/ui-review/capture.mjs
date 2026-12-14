@@ -98,7 +98,7 @@ async function captureAdminDestinations() {
 }
 
 async function captureAdminLibraryAndHelp() {
-  await capture('admin-index-library', "document.querySelector('a[href*=\"/workbench/search\"]')");
+  await capture('admin-index-library', "document.querySelector('table[aria-label=\"Indexes\"]')?.checkVisibility()");
   await visit('/admin/spaces/service/manage/help', 'admin-help', 'document.querySelector(".help-search input[type=search]")');
 }
 
@@ -113,7 +113,7 @@ async function searchFixture(query = 'wb_probe') {
 }
 
 async function captureScoring() {
-  await browser.observed("document.querySelector('a[href*=\"/workbench/search\"]')");
+  await browser.observed("document.querySelector('table[aria-label=\"Indexes\"]')?.checkVisibility()");
   const search = '/admin/spaces/' + project + '/workbench/search';
   await browser.call('Page.navigate', { url: entry.origin + search });
   await browser.observed('document.querySelector("#wb-query")');

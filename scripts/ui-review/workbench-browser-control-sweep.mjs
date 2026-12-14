@@ -8,6 +8,7 @@ import { watch } from 'node:fs';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { TERMS } from '../../packages/ui/src/terms.ts';
 
 const run = promisify(execFile);
 const q = JSON.stringify;
@@ -94,6 +95,16 @@ export async function verifyBrowserControls(modes, ctx) {
     await wait(active('Search') + ' && !!document.querySelector("#wb-query")');
   };
   const projectTitle = element('.wk-breadcrumb strong');
+  const projectList = element('main select[aria-label="Project"]');
+  // The Projects page opens the Workbench of the project chosen in its list.
+  async function openProject(label) {
+    await choose(browser, wait, projectList, label);
+    const open = named('main a', 'Open Workbench');
+    await wait('(' + open + ')?.pathname.includes(' + projectList + '.value)');
+    const link = { path: await browser.evaluate('(' + open + ').pathname'), name: label.replace(/ · [^·]+$/, '') };
+    await click(open);
+    return link;
+  }
   if (modes.has('conflicts')) {
     await check('Browser compares only selected native citations', async () => {
       await reset();
@@ -166,19 +177,17 @@ export async function verifyBrowserControls(modes, ctx) {
       }
       publicCase('Browser opens ' + name, { heading: title, project: nameShown, path });
     });
-    await check('Browser Switch workspace changes the admitted project', async () => {
+    await check('Browser Switch project changes the admitted project', async () => {
       await reset();
-      await click(named('a', 'Switch workspace'));
-      await wait(element('#browser-projects'));
-      await wait('document.querySelectorAll(".admin-project-actions a").length > 3');
-      const alternate = '[...document.querySelectorAll(".admin-project-actions a")].find(node => node.getAttribute("aria-label")?.startsWith("Open Workbench for ") && !node.pathname.includes(' + q(project) + '))';
-      const link = await browser.evaluate('({ path: (' + alternate + ')?.pathname, label: (' + alternate + ')?.getAttribute("aria-label") })');
-      assert.ok(link.path && link.label);
-      await click(alternate);
+      await click(named('a', TERMS.switchProject));
+      await wait(projectList + '?.options.length > 1');
+      const label = await browser.evaluate('[...' + projectList + '.options].find(option => option.value !== ' + q(project) + ').text');
+      const link = await openProject(label);
+      assert.ok(!link.path.includes(project));
       await wait(active('Search'));
       await wait('location.pathname === ' + q(link.path));
-      await wait(projectTitle + '?.innerText === ' + q(link.label.replace('Open Workbench for ', '')));
-      publicCase('Switch workspace opens the selected native catalog project', link);
+      await wait(projectTitle + '?.innerText === ' + q(link.name));
+      publicCase('Switch project opens the selected native catalog project', link);
       await reset();
     });
   }
@@ -475,8 +484,9 @@ export async function verifyBrowserControls(modes, ctx) {
     });
     await check('Browser explicitly scoped multi-folder search', async () => {
       await reset();
-      await click(named('a', 'Switch workspace'));
-      await click(named('.admin-project-actions a', 'Open Workbench for Fictional Project 0'));
+      await click(named('a', TERMS.switchProject));
+      await wait('[...(' + projectList + '?.options ?? [])].some(option => option.text.startsWith("Fictional Project 0 · "))');
+      await openProject(await browser.evaluate('[...' + projectList + '.options].find(option => option.text.startsWith("Fictional Project 0 · ")).text'));
       await wait(active('Search'));
       const options = element('.wk-search-options');
       await click(options + '?.querySelector("summary")');
