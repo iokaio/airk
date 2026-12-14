@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { WorkbenchDestinationId } from '../../ui/src/destinations';
 import type { Destination } from '../../ui/src/workbench/shell';
-import { browserPath, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, type ManageView } from './browserRoutes';
+import { browserPath, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, type BrowserRoute, type ManageView } from './browserRoutes';
 
 // Role activities without their own URL stay in the Workbench search screen.
 export const projectPageDestinations = [
@@ -31,4 +32,20 @@ export function projectDestinationPath(space: string, item: Destination): string
     case 'Conversation': return browserPath({ space, area: 'workbench', view: 'compose' });
     default: return browserPath({ space, area: 'workbench', view: 'search' });
   }
+}
+
+export function workbenchPath(space: string, id: WorkbenchDestinationId): string {
+  switch (id) {
+    case 'management': return browserPath({ space, area: 'manage', view: 'overview' });
+    case 'help': return browserPath({ space, area: 'manage', view: 'help' });
+    default: return browserPath({ space, area: 'workbench', view: id });
+  }
+}
+
+export function workbenchDestination(route: BrowserRoute | undefined): WorkbenchDestinationId {
+  if (!route) return 'search';
+  if (route.area === 'workbench') return route.view === 'compose' ? 'search' : route.view;
+  if (route.view === 'help') return 'help';
+  if (route.view === 'agents') return 'activity';
+  return 'management';
 }

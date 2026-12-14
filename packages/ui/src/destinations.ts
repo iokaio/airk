@@ -53,3 +53,22 @@ export type DestinationId = (typeof DESTINATIONS)[number]['id'];
 export function pageName(id: DestinationId): string {
   return DESTINATIONS.find(entry => entry.id === id)!.label;
 }
+
+type WorkbenchDestinationEntry = {
+  readonly id: string;
+  readonly label: string;
+  /** An SVG path drawn on a 20 by 20 grid. */
+  readonly icon: string;
+};
+
+/** The seven entries in the Workbench side menu. */
+export const WORKBENCH_DESTINATIONS = [
+  { id: 'search', label: 'Search', icon: 'M14 14l4 4 M15 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0' },
+  { id: 'evidence', label: 'Evidence', icon: 'M6 2h11v13H6z M3 6v12h10' },
+  { id: 'context', label: 'Context', icon: 'M4 2h9l3 4v12H4z M7 9h6m-6 4h6' },
+  { id: 'activity', label: 'Activity', icon: 'M1 10h4l3-7 4 14 3-9 3 2' },
+  { id: 'records', label: 'Records', icon: 'M4 2h12v16H4z M7 6h6m-6 4h6m-6 4h6' },
+  { id: 'management', label: 'Management', icon: 'M3 5h14M3 10h14M3 15h14M7 3v4m6 1v4m-6 1v4' },
+  { id: 'help', label: 'Help', icon: 'M10 1a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M7 7q0-4 4-3 5 2 0 6l-1 2m0 2v1' },
+] as const satisfies readonly WorkbenchDestinationEntry[];
+export type WorkbenchDestinationId = (typeof WORKBENCH_DESTINATIONS)[number]['id'];

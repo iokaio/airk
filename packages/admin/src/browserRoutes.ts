@@ -10,7 +10,7 @@ export const MANAGE_VIEWS = [
 export type ManageView = typeof MANAGE_VIEWS[number];
 export type BrowserRoute =
   | { space: string; area: 'manage'; view: ManageView }
-  | { space: string; area: 'workbench'; view: 'search' }
+  | { space: string; area: 'workbench'; view: 'search' | 'evidence' | 'context' | 'activity' }
   | { space: string; area: 'workbench'; view: 'compose' | 'records'; record?: string };
 
 export const LOCAL_SCORING_ANCHOR = '#local-scoring';
@@ -31,7 +31,7 @@ export function parseBrowserPath(path: string): BrowserRoute | undefined {
     return { space, area, view: view as ManageView };
   }
   if (!projectId(space) || area !== 'workbench') return undefined;
-  if (view === 'search' && !record) return { space, area, view };
+  if ((view === 'search' || view === 'evidence' || view === 'context' || view === 'activity') && !record) return { space, area, view };
   if ((view === 'compose' || view === 'records') && (record === undefined || recordId(record))) {
     return { space, area, view, ...(record ? { record } : {}) };
   }
