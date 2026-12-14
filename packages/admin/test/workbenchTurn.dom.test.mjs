@@ -7,7 +7,7 @@ import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { projectBase } from './projectShellFixture.mjs';
 import { MESSAGE_BOX, PANE_BUTTON, PANE_MENU, PANE_SAYS, PANE_TEXT } from './workbenchFixture.mjs';
-import { addPassages, owner, permissionId, project, turnService, withTurns } from './workbenchTurnFixture.mjs';
+import { addPassages, owner, permissionId, project, scopeIdentity, turnService, withTurns } from './workbenchTurnFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 120_000 };
 const question = 'Which date does the payout writer use?';
@@ -45,6 +45,7 @@ test('Send starts one turn, its request is answered once, and Stop works while t
       const { conversation_id } = service.prepared(), click_id = service.state.click;
       assert.deepEqual(started, [{ conversation_id, click_id }]);
 
+      await user.see(PANE_SAYS('You ' + question));
       // The reply is text. A break in the live view is told, and the page does not connect again on its own.
       await user.see(`${REPLY}?.textContent === ${JSON.stringify('The writer uses the submitted date. ' + markup)}`);
       assert.equal(await browser.evaluate(`Boolean(${REPLY}.querySelector('img') || window.injected)`), false);
@@ -66,6 +67,7 @@ test('Send starts one turn, its request is answered once, and Stop works while t
       await user.see(`[...${ASK}.querySelectorAll('button')].every(node => node.disabled)`);
       await user.press(PANE_BUTTON('Stop'));
       await user.see(PANE_SAYS('Codex · Stopped'));
+      await user.see(`${MESSAGE_BOX}?.value === ${JSON.stringify(question)}`);
       answered.resolve();
       await user.see(`${ALERT}.includes('The permission request changed or expired.')`);
       assert.equal(await browser.evaluate(`${PANE_TEXT}.includes('workbench_permission_stale')`), false);
@@ -117,7 +119,7 @@ test('earlier messages go with the next turn only when they are kept', options, 
     event({ kind: 'output', text: 'It uses the submitted date.' });
     Object.assign(service.state, { phase: 'terminal', terminal: 'completed', stop: 'stopped' });
     event({ kind: 'turn', turn: { phase: 'terminal', terminal_kind: 'completed', stop_status: 'stopped',
-      receipt: { owner_id: owner, adapter_id: 'codex', read_scope_id: '78'.repeat(32), conversation_id: service.prepared().conversation_id, click_id: service.state.click } } });
+      receipt: { owner_id: owner, adapter_id: 'codex', read_scope_id: scopeIdentity, conversation_id: service.prepared().conversation_id, click_id: service.state.click } } });
   } });
   await withTurns(service, async ({ browser, user }) => {
     await user.see(PANE_SAYS('Type a message.'));
@@ -125,6 +127,8 @@ test('earlier messages go with the next turn only when they are kept', options, 
     await send(user);
     await user.see(PANE_SAYS('Codex · Completed'));
     assert.deepEqual(service.prepared().draft.history, []);
+    await user.see(`${MESSAGE_BOX}?.value === ''`);
+    await user.see(PANE_SAYS('Type a message.'));
 
     await user.press(PANE_BUTTON('Curate messages'));
     const rows = `[...document.querySelectorAll('[aria-label="Curate messages"] input')]`;
@@ -132,6 +136,7 @@ test('earlier messages go with the next turn only when they are kept', options, 
     await user.check(rows + '[0]');
     await user.check(rows + '[1]');
     await user.see(PANE_SAYS('Curated history · 2 messages'));
+    await user.type(MESSAGE_BOX, 'And the settlement date?');
     await user.press(PANE_BUTTON('Preview outgoing turn'));
     await user.see(`${PANE_BUTTON('Send')}?.disabled === false`);
     assert.deepEqual(service.prepared().draft.history.map(row => row.entry),

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { CURRENT_ENTRIES, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, NAME_OF, PANE_BUTTON, PANE_CHECKBOX, PANE_MENU, PANE_SAYS, PANE_TEXT, SEARCH_BOX } from './workbenchFixture.mjs';
-import { addPassages, attachmentOf, codex, digestOf, exporterText, owner, turnService, withTurns } from './workbenchTurnFixture.mjs';
+import { addPassages, attachmentOf, codex, digestOf, exporterText, owner, scopeIdentity, turnService, withTurns } from './workbenchTurnFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 120_000 };
 const question = 'Which date does the payout writer use?';
@@ -205,7 +205,7 @@ test('the review keeps scoring lines, stale excerpt warnings, earlier messages, 
       event({ kind: 'output', text: 'Earlier reply text.' });
       Object.assign(service.state, { phase: 'terminal', terminal: 'completed', stop: 'stopped' });
       event({ kind: 'turn', turn: { phase: 'terminal', terminal_kind: 'completed', stop_status: 'stopped',
-        receipt: { owner_id: owner, adapter_id: 'codex', read_scope_id: '78'.repeat(32),
+        receipt: { owner_id: owner, adapter_id: 'codex', read_scope_id: scopeIdentity,
           conversation_id: service.prepared().conversation_id, click_id: service.state.click } } });
     },
   });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // A Workbench helper with one agent: it prepares the message it is given, takes it once, and reports the turn.
 import { createHash } from 'node:crypto';
-import { exporterText, indexes, project, query } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { exporterText, indexes, project, query, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
 import { MAIN_BUTTON, MENU_ENTRY, SEARCH_BOX, withWorkbench } from './workbenchFixture.mjs';
 
@@ -35,7 +35,7 @@ export function turnService({ clients = [codex], alter = reply => reply, refuse 
   const of = operation => calls.filter(call => call.operation === operation).map(call => call.body);
   const address = () => ({ conversation_id: prepared.conversation_id, click_id: state.click });
   const turn = () => ({ phase: state.phase, terminal_kind: state.terminal, stop_status: state.stop, agent_failure: state.failure,
-    receipt: { owner_id: owner, adapter_id: 'codex', read_scope_id: '78'.repeat(32), ...address() } });
+    receipt: { owner_id: owner, adapter_id: 'codex', read_scope_id: scopeIdentity, ...address() } });
 
   function answer(operation, body) {
     switch (operation) {
@@ -94,4 +94,4 @@ export async function addPassages(user, names = ['Exporter']) {
     await user.see(`/\\b${at + 1}$/.test(${MENU_ENTRY('Context')}?.innerText.trim() ?? '')`);
   }
 }
-export { exporterText, indexes, MAIN_BUTTON, project };
+export { exporterText, indexes, MAIN_BUTTON, project, scopeIdentity };

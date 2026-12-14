@@ -3,6 +3,8 @@
 // what stops it and the turn in progress. Presentation only: each host keeps the draft and starts the turns.
 import { digestText } from './digestText';
 import { evidenceBytesLine, type ComposerReadiness } from './composeDraft';
+import { indexedVersion } from './search';
+import { activityProblems, type ActivityRow } from './turnActivity';
 
 type Child<N> = N | string | null;
 type View<N> = (tag: string, attributes: Record<string, unknown> | null, ...children: Child<N>[]) => N;
@@ -18,6 +20,23 @@ export type ConversationMenu = {
 
 /** A command that the person runs in a terminal. */
 export type ConversationCommand = { text: string; copy(): void; /** What came of the copy. */ copied: string };
+
+/** The recorded events of the turn on view. */
+export type ConversationActivity = {
+  /** Not there until the first read ends. */
+  rows?: readonly ActivityRow[];
+  /** More events exist than `rows` holds. */
+  more?: boolean;
+  notices: readonly string[];
+  /** Why there are no events to expect. */
+  notice?: string;
+  /** Why the last read failed. The events of an earlier read stay. */
+  failure?: string;
+  /** The evidence that went with the message, as its receipt says. */
+  sent?: string;
+  reading: boolean;
+  read(): void;
+};
 
 export type ConversationOptions<N> = {
   collapse?(): void;
@@ -36,8 +55,8 @@ export type ConversationOptions<N> = {
   tab: ConversationTab;
   selectTab(tab: ConversationTab): void;
   selected: number;
-  /** The host has tool activity to show. */
-  activity: boolean;
+  /** The host has tool activity to show, and how many events when it knows. */
+  activity?: { count?: number };
   curate?: N | null;
   /** What keeps the agent from starting, with the way out. */
   setup?: N | null;
@@ -118,7 +137,7 @@ export function conversationComponents<N>(h: View<N>) {
   function Send(options: ConversationOptions<N>): N[] {
     const { send, running } = options, { readiness } = send;
     const why = readiness.message && !send.preparing ? h('p', { class: 'why', role: 'status' }, readiness.message) : null;
-    const row = running ? [action('Stop', running.stop, { primary: true, help: 'stop-turn' }),
+    const row = running ? [action('Stop', running.stop, { primary: !options.ask, help: 'stop-turn' }),
       action('Check turn status', running.check, { disabled: running.checking, help: 'check-turn' })]
       : [action(send.preparing ? 'Preparing preview…' : send.changedSources ? 'Refresh preview' : 'Preview outgoing turn', send.prepare,
           { primary: send.preparing || !readiness.send, disabled: !readiness.preview || send.busy, help: 'prepare-turn' }),
@@ -152,7 +171,8 @@ export function conversationComponents<N>(h: View<N>) {
       options.ask ?? null,
       h('div', { class: 'wk-agent-tabs', role: 'group', 'aria-label': 'Agent views' },
         ...tabs.map(tab => h('button', { key: tab, type: 'button', 'aria-pressed': String(options.tab === tab), onClick: () => options.selectTab(tab) },
-          tab === 'Context' && options.selected ? `Context (${options.selected})` : tab)), options.curate ?? null),
+          tab === 'Context' && options.selected ? `Context (${options.selected})`
+            : tab === 'Tool activity' && options.activity?.count ? `Tool activity (${options.activity.count})` : tab)), options.curate ?? null),
       options.setup ?? null,
       h('div', { class: 'wk-agent-body' }, options.body),
       ...(options.evidence ? Evidence(options.evidence) : []),
@@ -166,5 +186,46 @@ export function conversationComponents<N>(h: View<N>) {
       ...Send(options));
   }
 
-  return { Conversation, Setup, Turn };
+  const events = (count: number) => count === 1 ? '1 event' : count.toLocaleString('en-US') + ' events';
+
+  /** What happened in one event, with the files in the code font. */
+  const Summary = (row: ActivityRow): N => h('span', null,
+    ...(row.files && row.summary.endsWith(row.files) ? [row.summary.slice(0, -row.files.length), h('code', null, row.files)] : [row.summary]),
+    ...row.gaps.map(gap => ' · ' + gap));
+
+  /** The latest event of the turn, what was refused or failed, and the way to the one list of them all. */
+  function Latest(activity: ConversationActivity, asking: boolean, show: () => void): N {
+    const { rows = [], failure } = activity, last = rows[rows.length - 1], problems = activityProblems(rows);
+    const text = asking ? 'Permission requested' : activity.more ? 'This turn has more events than this page reads'
+      : last || failure ? '' : activity.notice || (activity.rows ? 'No tool activity yet' : 'Reading tool activity…');
+    const what = text ? h('span', null, text) : last ? Summary(last) : null;
+    return h('div', { class: 'latest', role: 'status', 'aria-label': 'Latest tool activity' },
+      what ? h('span', { class: 'muted' }, 'Latest') : null, what,
+      problems ? h('span', { class: 'refused' }, problems) : null,
+      rows.length ? h('button', { type: 'button', class: 'wk-link', onClick: show },
+        (activity.more ? 'Show the first ' : rows.length === 1 ? 'Show ' : 'Show all ') + events(rows.length)) : null,
+      failure ? h('span', { class: 'refused' }, 'Tool activity could not be read.') : null,
+      failure ? h('button', { type: 'button', class: 'wk-link', disabled: activity.reading, onClick: activity.read }, 'Try again') : null);
+  }
+
+  /** Every event of the turn once, oldest first. Details says who saw each one and the indexed version it used. */
+  function Activity(activity: ConversationActivity, technical: N | null = null): N {
+    const { rows = [], failure, notices } = activity;
+    return h('section', { class: 'activity', 'aria-label': 'Recorded tool activity', 'aria-busy': String(activity.reading) },
+      failure ? h('div', { class: 'coverage', role: 'alert' }, h('span', null, 'Tool activity could not be read. ' + failure),
+        h('button', { type: 'button', disabled: activity.reading, onClick: activity.read }, 'Try again')) : null,
+      activity.more ? h('div', { class: 'coverage' }, h('span', null, `Only the first ${events(rows.length)} of this turn are shown.`)) : null,
+      ...notices.map((text, at) => h('p', { key: 'n-' + at, class: 'muted' }, text)),
+      rows.length ? h('ol', { class: 'events', 'aria-label': 'Recorded events' }, ...rows.map(row => h('li', { key: row.id },
+        Summary(row), row.problem ? h('span', { class: 'refused' }, ' ' + row.problem) : null)))
+        : failure ? null : h('p', { role: 'status' }, activity.notice || (activity.rows ? 'No tool activity yet' : 'Reading tool activity…')),
+      h('details', null, h('summary', null, 'Details'),
+        activity.sent ? h('p', null, activity.sent) : null,
+        rows.length ? h('ol', { class: 'detail-list' }, ...rows.map(row => h('li', { key: row.id },
+          (row.witness === 'Workbench' ? 'Seen by Workbench' : row.witness) + (row.revision ? ' · ' + indexedVersion(row.revision) : '')))) : null,
+        h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'wk-link', disabled: activity.reading, onClick: activity.read }, 'Refresh')),
+        technical));
+  }
+
+  return { Conversation, Setup, Turn, Latest, Activity };
 }

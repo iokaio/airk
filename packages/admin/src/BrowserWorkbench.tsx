@@ -18,6 +18,7 @@ import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
 import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
 import { browserPath, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { workbenchDestination, workbenchPath } from './browserProjectNavigation';
+import { conversationCollapsed, rememberConversation } from './projectSpace';
 import { currentSession, onSessionChange } from './session';
 import { BrowserContextPage } from './BrowserContextPage';
 import { CaseReview } from './CaseReview';
@@ -56,6 +57,15 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   const wasReviewing = useRef(false);
   const [focusAfterReview, setFocusAfterReview] = useState(0);
   const [editSelection,setEditSelection] = useState(0);
+  const [collapsed, setCollapsed] = useState(conversationCollapsed);
+  const [waiting, setWaiting] = useState({ draft: false, permission: false });
+  const pane = useRef<HTMLDivElement>(null), chat = useRef<HTMLButtonElement>(null), moveFocus = useRef(false);
+  /** The person's own choice is remembered. Opening for a permission request or for the selection is not. */
+  function collapse(next: boolean) {
+    rememberConversation(next);
+    moveFocus.current = true;
+    setCollapsed(next);
+  }
   const [command, issue] = useState<SearchCommand>();
   const [result, setResult] = useState<WorkbenchSearchResult>();
   const [review, setReview] = useState<OpenReview>();
@@ -347,7 +357,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         {outgoing.instruction ? <><h3>Outgoing instructions</h3><pre>{outgoing.instruction.text}</pre></> : null}
         {workbenchPresentation.TechnicalDetails({ value: preview, filename: 'airk-outgoing-preview.json', label: 'Prepared message as JSON' })}
       </details>,
-      editSelection: () => { setOutgoing(undefined); setEditSelection(n => n + 1); },
+      editSelection: () => { setOutgoing(undefined); setCollapsed(false); setEditSelection(n => n + 1); },
       back: () => { toSearch(); setFocusAfterReview(n => n + 1); },
     });
   })() : null;
@@ -408,6 +418,17 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     </>}
   </>;
   const beside = inWorkbench && (valid || project.state === 'unindexed');
+  useLayoutEffect(() => {
+    if (!waiting.permission) return;
+    moveFocus.current = document.activeElement === chat.current;
+    setCollapsed(false);
+  }, [waiting.permission]);
+  useLayoutEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    if (collapsed) chat.current?.focus();
+    else pane.current?.querySelector<HTMLElement>('.wk-agent-heading button')?.focus();
+  }, [collapsed]);
   return <>{workbench.Page({
     project: props.projectMenu, folders: props.folders, title, mainRef: props.mainRef, headingRef: node => { headingRef.current = node; }, notice: props.notice,
     current: showingOutgoing ? 'context' : current,
@@ -417,9 +438,12 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     files: <><button type="button" aria-expanded={filesOpen} onClick={()=>openFiles(!filesOpen)}>{filesOpen ? 'Hide files' : 'Browse files'}</button>
       {filesOpen && workbench.Tree(tree)}{filesOpen && watchError && <p role="status" data-tree-watch-problem>{watchError}</p>}</>,
     work, beside,
-    conversation: <div hidden={!beside}><BrowserComposer key={conversation.current ?? 'current'}
+    collapsed: beside && collapsed ? <span class="chat-closed"><button type="button" ref={chat} onClick={() => collapse(false)}>
+      {(waiting.permission || waiting.draft) && <span class="dot" />}{waiting.permission ? 'Chat · permission requested' : waiting.draft ? 'Chat · draft' : 'Chat'}</button></span> : undefined,
+    conversation: <div ref={pane} hidden={!beside || collapsed}><BrowserComposer key={conversation.current ?? 'current'}
       reportTurn={setTurnReport} caseActivity={shown?.kind==='case' ? caseActivity : undefined}
       reviewSummary={owner && shown?.kind === 'editorial' ? (shown.flow==='architecture'?'Decision owner · ':'Evidence note · ')+owner : undefined}
+      collapse={() => collapse(true)} onWaiting={setWaiting}
       editSelection={editSelection} scopeKey={props.scopeKey} project={project} reportAccess={setAccess}
       reviewOpen={showingOutgoing} onReview={setOutgoing} shown={beside}
       openAgents={()=>{window.open(browserPath({space:'service',area:'manage',view:'agents'}),'_blank','noopener');}} openProfiles={()=>props.open({space:project.id,area:'manage',view:'agent-settings'})}

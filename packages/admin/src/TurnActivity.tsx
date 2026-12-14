@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, type ComponentChildren } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+// The recorded events of one turn. The trail holds the oldest events first, in pages, and grows while the agent works.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { BrowserTurnAddress } from '../../contracts-gen/i3';
 import type { TrailPage } from '../../contracts-gen/workbench_reads';
-import { recordedActivity, useActivityViewport, confirmedContext, turnActivityPage, type FrozenContext } from '../../ui/src/workbench/turnActivity';
+import { confirmedContext, joinTrailPages, turnActivityPage, type FrozenContext } from '../../ui/src/workbench/turnActivity';
 import { callProject } from './api';
 import { composerApi } from './composerApi';
 import { body } from './operations';
@@ -12,50 +12,104 @@ import type { KnownSpace } from './recordBrowser';
 import { searchBody } from './SearchScreen';
 import { currentSession } from './session';
 
-export function TurnActivity({project,address,refresh,controls,packet}:{
-  project:KnownSpace; address:BrowserTurnAddress; refresh:string; controls:ComponentChildren; packet?:FrozenContext;
-}){
-  const [sent,setSent] = useState<string>();
-  const [page,setPage]=useState<ReturnType<typeof turnActivityPage>>();
-  const [notice,setNotice]=useState('');
-  const sequence=useRef(0);
-  useEffect(()=>{
-    const ticket=++sequence.current, session=currentSession();
-    const current=()=>sequence.current===ticket && session===currentSession();
-    setPage(undefined);setSent(undefined);setNotice('');
-    void (async()=>{
-      const api=composerApi(project.id,callProject);
-      const {turn}=await api.read(address);
-      if(!current())return;
-      const recording=turn.recording_address;
-      const members=composerIndexes(project);
-      const selection=projectSelection(project,members.map(member=>member.id).sort());
-      const liveScope=await api.scopeIdentity(selection);
-      if(liveScope!==turn.receipt.read_scope_id)throw Error('The turn belongs to a different scope.');
-      if(!current())return;
-      if(!recording){
-        setSent(confirmedContext(packet,address,turn,liveScope));
-        setNotice('Recording is off or unavailable in the current scope.');return;
-      }
-      if(!members.some(member=>member.id===recording.index_id))throw Error('Recording unavailable in the current scope.');
-      const method=body.searchCall('trail_query',{session:recording.session_id,recording_index:recording.index_id,capture:'outline'},'full');
-      const response=searchBody(browserResult(await callProject(project.id,'search.call',{selection,method})));
-      if(!current())return;
-      if(response.schema!=='airk.workbench.trail-query/1')throw Error('The trail read was unavailable.');
-      const projected=turnActivityPage(turn,response.result as TrailPage);
-      if(await api.scopeIdentity(selection)!==turn.receipt.read_scope_id)throw Error('The turn scope changed.');
-      if(!current())return;
-      const latest=(await api.read(address)).turn;
-      if(!current())return;
-      if(latest.receipt.read_scope_id!==turn.receipt.read_scope_id || latest.recording_address?.index_id!==recording.index_id || latest.recording_address?.session_id!==recording.session_id){
-        setNotice('Recording is off or unavailable in the current scope.');return;
-      }
-      setSent(confirmedContext(packet,address,latest,liveScope));
-      setPage(projected);setNotice('');
-    })().catch(error=>{if(current())setNotice(error instanceof Error?error.message:'Recording unavailable.');});
-    return ()=>{sequence.current++;};
-  // The composer mounts a fresh read for each scope, turn and explicit status refresh.
-  },[]);
-  const block=useActivityViewport({useRef,useLayoutEffect},refresh,page,notice);
-  return recordedActivity((tag,attrs,...children)=>h(tag,attrs,...children),{ref:block,refresh,controls,page,notice,sent});
+const PAGE_EVENTS = 100, MAX_PAGES = 10;
+/** The agent can report many times a second. Its events are read again at most this often. */
+const READ_AGAIN_MS = 5_000;
+const NOT_RECORDED = 'Recording is off or unavailable in the current scope.';
+
+type Observed = { page?: ReturnType<typeof turnActivityPage>; more?: boolean; notice?: string; sent?: string };
+export type TurnActivityView = Observed & { reading: boolean; failure?: unknown; read(): void };
+
+async function readTurn(project: KnownSpace, address: BrowserTurnAddress, packet: FrozenContext | undefined, check: () => void): Promise<Observed> {
+  const api = composerApi(project.id, callProject);
+  const { turn } = await api.read(address);
+  check();
+  const recording = turn.recording_address, members = composerIndexes(project);
+  const selection = projectSelection(project, members.map(member => member.id).sort());
+  const liveScope = await api.scopeIdentity(selection);
+  check();
+  if (liveScope !== turn.receipt.read_scope_id) throw Error('The turn belongs to a different scope.');
+  if (!recording) return { sent: confirmedContext(packet, address, turn, liveScope), notice: NOT_RECORDED };
+  if (!members.some(member => member.id === recording.index_id)) throw Error('Recording unavailable in the current scope.');
+  const pages: TrailPage[] = [];
+  let cursor: string | null = null;
+  do {
+    const method = body.searchCall('trail_query', { session: recording.session_id, recording_index: recording.index_id,
+      capture: 'outline', limit: PAGE_EVENTS, ...(cursor ? { cursor } : {}) }, 'full');
+    const response = searchBody(browserResult(await callProject(project.id, 'search.call', { selection, method })));
+    check();
+    if (response.schema !== 'airk.workbench.trail-query/1') throw Error('The trail read was unavailable.');
+    const page = response.result as TrailPage;
+    pages.push(page);
+    cursor = page.next_cursor ?? null;
+  } while (cursor && pages.length < MAX_PAGES);
+  const page = turnActivityPage(turn, joinTrailPages(turn, pages));
+  const scope = await api.scopeIdentity(selection);
+  check();
+  if (scope !== turn.receipt.read_scope_id) throw Error('The turn scope changed.');
+  const latest = (await api.read(address)).turn;
+  check();
+  if (latest.receipt.read_scope_id !== turn.receipt.read_scope_id || latest.recording_address?.index_id !== recording.index_id
+      || latest.recording_address?.session_id !== recording.session_id) return { notice: NOT_RECORDED };
+  return { sent: confirmedContext(packet, address, latest, liveScope), page, more: cursor !== null };
+}
+
+/**
+ * Reads the events when a turn starts, when its state changes (`state`) and while it reports (`progress`).
+ * What was read stays in view during the next read. After a failed read only the person, or a new state, starts another.
+ */
+export function useTurnActivity({ project, address, packet, scope, state, progress, running }: {
+  project: KnownSpace; address: BrowserTurnAddress | undefined; packet: () => FrozenContext | undefined;
+  scope: string; state: string; progress: number; running: boolean;
+}): TurnActivityView {
+  const [observed, setObserved] = useState<Observed>({});
+  const [reading, setReading] = useState(false);
+  const [failure, setFailure] = useState<unknown>();
+  const work = useRef({ ticket: 0, reading: false, failed: false, waiting: false, timer: undefined as ReturnType<typeof setTimeout> | undefined });
+  const inputs = useRef({ project, address, packet, running });
+  inputs.current = { project, address, packet, running };
+  const turn = address ? JSON.stringify([scope, address.owner_generation, address.conversation_id, address.click_id]) : '';
+
+  const read = useCallback(() => {
+    const row = work.current, { project, address, packet } = inputs.current;
+    const ticket = ++row.ticket, session = currentSession();
+    clearTimeout(row.timer);
+    row.timer = undefined;
+    if (!address) return;
+    const current = () => row.ticket === ticket && session === currentSession();
+    Object.assign(row, { reading: true, failed: false, waiting: false });
+    setReading(true);
+    const done = (failed: boolean) => {
+      Object.assign(row, { reading: false, failed });
+      setReading(false);
+      if (!failed && row.waiting) again();
+    };
+    readTurn(project, address, packet(), () => { if (!current()) throw Error('superseded'); }).then(next => {
+      if (!current()) return;
+      setObserved(next);
+      setFailure(undefined);
+      done(false);
+    }, error => {
+      if (!current()) return;
+      setFailure(error);
+      done(true);
+    });
+  }, []);
+  const again = useCallback(() => {
+    const row = work.current;
+    row.timer ??= setTimeout(() => { row.timer = undefined; read(); }, READ_AGAIN_MS);
+  }, []);
+
+  useLayoutEffect(() => { setObserved({}); setFailure(undefined); }, [turn]);
+  useEffect(() => {
+    read();
+    return () => { work.current.ticket++; clearTimeout(work.current.timer); work.current.timer = undefined; };
+  }, [turn, state]);
+  useEffect(() => {
+    const row = work.current;
+    if (!progress || !inputs.current.running || row.failed) return;
+    if (row.reading) row.waiting = true;
+    else again();
+  }, [progress]);
+  return { ...observed, reading, failure, read };
 }

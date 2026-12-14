@@ -3,20 +3,21 @@ import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, VisibleSkill, WorkbenchSnapshotWarning, WorkbenchTurnSnapshot } from '../../contracts-gen/i3';
 import { browserId, composerReadiness, EDIT_LEVEL_LABELS, evidenceText, helperCommand, PERMISSION_SOURCE_LABELS, signInCommand, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
-import { agentState, type ConversationCommand, type ConversationTab } from '../../ui/src/workbench/conversation';
+import { agentState, type ConversationActivity, type ConversationCommand, type ConversationTab } from '../../ui/src/workbench/conversation';
 import type { KnownSpace } from './recordBrowser';
 import { activityInstructions, baseInstruction, visibleInstruction } from '../../ui/src/workbench/instructions';
 import { callProject } from './api';
 import { ComposerContext } from './ComposerContext';
 import { AgentRecovery } from './AgentRecovery';
 import { workbench } from './graphicalWorkbench';
-import { TurnActivity } from './TurnActivity';
+import { useTurnActivity } from './TurnActivity';
 import { freezeContext, turnState, type FrozenContext } from '../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../ui/src/workbench/runReview';
 import { agentDisplayName } from '../../ui/src/workbench/roleSurface';
 import type { WriteAccess } from '../../ui/src/workbench/search';
 import { presentError } from '../../ui/src/errorCatalog';
 import { composerApi, type ComposerClient } from './composerApi';
+import { workbenchPresentation } from './WorkbenchPresentation';
 import { appendEvent, emptyTranscript, streamTurn, turnSettled, WorkbenchStreamGap } from './composeEvents';
 import { composerIndexes, projectSelection } from './projectSpace';
 import { snapshotWarningText } from '../../ui/src/workbench/disposition';
@@ -86,6 +87,9 @@ export function BrowserComposer(props: {
   reviewOpen?: boolean;
   onReview?(update: OutgoingReview | undefined | ((previous: OutgoingReview | undefined) => OutgoingReview | undefined)): void;
   editSelection?: number;
+  collapse?(): void;
+  /** Reports what waits here, for the button that shows the conversation again. */
+  onWaiting?(waiting: { draft: boolean; permission: boolean }): void;
 }): JSX.Element {
   const { project, items } = props;
   const [tab, setTab] = useState<ConversationTab>('Conversation');
@@ -163,6 +167,8 @@ export function BrowserComposer(props: {
     if (sentPrompt.current) entries.push({choice:'exclude',entry:{role:'user',text:sentPrompt.current}});
     if (transcript.text) entries.push({choice:'exclude',entry:{role:'assistant',text:transcript.text}});
     setHistory(prior=>[...prior,...entries].slice(-32));
+    // An answered message is done. After a stop or a failure it stays, to be sent again.
+    if (transcript.turn?.terminal_kind === 'completed') setPrompt(value => value === sentPrompt.current ? '' : value);
   },[address,phase,transcript.text]);
 
   useLayoutEffect(() => {
@@ -409,7 +415,7 @@ export function BrowserComposer(props: {
       sentWork.current = sameScope && !helpChat ? {click:exact.click_id,folder:workingDirectory} : undefined;
       sentPrompt.current = sameScope ? prompt : '';
       sentAgent.current = agentDisplayName(client.id);
-        setTranscript(emptyTranscript);
+      setTranscript(emptyTranscript);
       submittedPermissions.current.clear();
       currentTurn.current = exact;
       setAddress(exact);
@@ -499,6 +505,17 @@ export function BrowserComposer(props: {
     </div>)}
   </section> : null;
 
+  const waitingDraft = !inFlight && (!!prompt.trim() || included.length > 0), waitingPermission = transcript.permissions.length > 0;
+  useLayoutEffect(() => { props.onWaiting?.({ draft: waitingDraft, permission: waitingPermission }); }, [waitingDraft, waitingPermission]);
+
+  const recorded = useTurnActivity({ project, address: address && transcript.turn && sameScope ? address : undefined, packet: () => sentPacket.current,
+    scope: selectedScope, state: observe + '/' + phase, progress: transcript.through, running: inFlight });
+  const toolActivity: ConversationActivity | undefined = address && transcript.turn && sameScope ? {
+    rows: recorded.page?.rows, more: recorded.more, notices: recorded.page?.notices ?? [], notice: recorded.notice, sent: recorded.sent,
+    reading: recorded.reading, read: recorded.read,
+    failure: recorded.failure === undefined ? undefined : problemText(recorded.failure, 'The service did not answer.'),
+  } : undefined;
+
   const turn = !address ? null : <section aria-label="Current turn">
     {sameScope ? <>
       {workbench.Turn('user', '', sentPrompt.current)}
@@ -528,6 +545,7 @@ export function BrowserComposer(props: {
         }} />{row.entry.role} · {row.entry.text}</label>)}</section>}
     {tab === 'Conversation' && reviewingNow && <p>The message and its evidence are ready for your review.</p>}
     {tab === 'Conversation' && turn}
+    {tab === 'Conversation' && toolActivity && workbench.Latest(toolActivity, transcript.permissions.length > 0, () => setTab('Tool activity'))}
     <div hidden={tab !== 'Context'}><h3>Context for the next message</h3>
       <p>{included.length} items you added{included.length && included.every(item => !('screen_context' in item.evidence.origin)) ? ' from search' : ''} · {preview?.outcome.status === 'ready' ? preview.outcome.receipt.attachment_bytes.toLocaleString() + ' of ' + preview.outcome.receipt.attachment_budget_bytes.toLocaleString() + ' bytes' : measured} · <button type="button" class="wk-link" onClick={editContext}>Edit</button></p>
       {workbench.ContextItems(items, editContext, item => {
@@ -537,9 +555,8 @@ export function BrowserComposer(props: {
         {!helpChat ? <ComposerContext enabled={context} disabled={off} items={items}
           onEnabled={attach} onChange={item => { props.onContext(item); invalidate(); }} /> : null}</details></div>
     {tab === 'Tool activity' && props.caseActivity}
-    {tab === 'Tool activity' && address && transcript.turn && sameScope
-      && <TurnActivity key={JSON.stringify([selectedScope, address.owner_generation, address.conversation_id, address.click_id, observe, phase])}
-        project={project} address={address} refresh={String(observe) + '/' + phase} packet={sentPacket.current} controls={null} />}
+    {tab === 'Tool activity' && toolActivity && workbench.Activity(toolActivity, toolActivity.rows?.length
+      ? workbenchPresentation.TechnicalDetails({ value: toolActivity.rows, filename: 'airk-turn-activity.json', label: 'Events as JSON' }) : null)}
     {tab === 'Conversation' && props.reviewSummary && <article class="wk-chat-message"><strong>Workbench · review draft</strong><p>{props.reviewSummary}</p></article>}
   </>;
 
@@ -573,6 +590,7 @@ export function BrowserComposer(props: {
   const levels: readonly EditMode[] = helpChat ? ['read_only'] : permission ? LEVELS : modes;
   const recipientOff = off || !client?.modes.length || !folders.length;
   return <div class="wb-compose" id="project-chat">{workbench.Conversation({
+    collapse: props.collapse,
     helper: helper === null && !inFlight ? { message: found.message, checking: checkingClients, check: () => void checkClients(),
       command: copyCommand(helperCommand(project.id)) } : undefined,
     reviewed: reviewedRows,
@@ -593,7 +611,7 @@ export function BrowserComposer(props: {
         if (permission) { if (level) changePermission(level); } else if (mode) { setEdit(mode); invalidate(); }
       } },
     writesElsewhere: !!client?.modes.length && !client.writeRootEnforced && !readOnly && folders.includes(folder),
-    ask, tab, selected: included.length, activity: !!address || !!props.caseActivity, setup, body,
+    ask, tab, selected: included.length, activity: address || props.caseActivity ? { count: toolActivity?.rows?.length } : undefined, setup, body,
     selectTab: next => { setTab(next); },
     curate: !reviewingNow && history.length ? <button type="button" class="wk-curate" aria-expanded={curating} onClick={() => setCurating(!curating)}>Curate messages</button> : null,
     evidence: !reviewingNow && !inFlight && !helpChat && included.length ? { attached: context, disabled: off, attach,
@@ -601,7 +619,9 @@ export function BrowserComposer(props: {
       sources: included.map(({ title, evidence: { origin, lines } }) => ({
         path: 'screen_context' in origin ? title : origin.source_relative_path,
         lines: lines ? (lines.first === lines.last ? 'line ' + lines.first : 'lines ' + lines.first + '–' + lines.last) : '' })) } : undefined,
-    message: reviewingNow || (inFlight && (ask || tab !== 'Conversation')) ? undefined : { value: prompt, disabled: off, problem: tooLong,
+    message: reviewingNow || (inFlight && (ask || tab !== 'Conversation')) ? undefined : {
+      // A turn that runs shows its message above. Until the turn is certain, the text stays here too.
+      value: inFlight && sameScope && phase && phase !== 'uncertain' ? '' : prompt, disabled: off, problem: tooLong,
       type: value => { setPrompt(value); invalidate(); } },
     options: reviewingNow || inFlight ? null : options,
     notices: [

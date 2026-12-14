@@ -98,8 +98,7 @@ function describe(row:TrailEvent, writeFolder?:string|null):string {
     case 'agent_statement':return 'Agent statement recorded';
     case 'mcp_read': {
       const files = event.citations.map(source => source.source_relative_path);
-      const outcome = event.outcome?.kind === 'refused' ? ' · Refused' : '';
-      return 'AIRK · ' + event.tool + outcome + (files.length ? ' · ' + files.join(', ') : '');
+      return 'AIRK · ' + event.tool + (files.length ? ' · ' + files.join(', ') : '');
     }
     case 'agent_decision': {
       const decision = event.decision;
@@ -115,7 +114,43 @@ function describe(row:TrailEvent, writeFolder?:string|null):string {
   }
 }
 
-export type ActivityRow = {id:string;witness:string;summary:string;gaps:string[];revision?:string};
+function filesOf(event:TrailEvent['event']):string {
+  return event.kind==='mcp_read'?event.citations.map(source=>source.source_relative_path).join(', '):event.kind==='file_action'?event.source.source_relative_path:'';
+}
+
+/** Whether the event itself was refused or failed. */
+function problemOf(event:TrailEvent['event']):ActivityRow['problem'] {
+  switch(event.kind){
+    case 'mcp_read':return event.outcome?.kind==='refused'?'Refused':undefined;
+    case 'command_exit':{
+      const {termination}=event;
+      return termination.kind==='exit'?(termination.code?'Failed':undefined):termination.kind==='signal'||termination.kind==='timeout'?'Failed':undefined;
+    }
+    case 'output_assertion':return event.outcome==='failed'?'Failed':undefined;
+    case 'test_receipt':return event.counts?.failed?'Failed':undefined;
+    default:return undefined;
+  }
+}
+
+export type ActivityRow = {id:string;witness:string;summary:string;gaps:string[];revision?:string;problem?:'Refused'|'Failed';/** The files that end the summary. */files?:string};
+
+/** How many of the events were refused or failed, in words. Empty when none was. */
+export function activityProblems(rows:readonly ActivityRow[]):string {
+  return (['Refused','Failed'] as const).map(problem=>({problem,count:rows.filter(row=>row.problem===problem).length}))
+    .filter(row=>row.count).map(row=>row.count+' '+row.problem.toLowerCase()).join(' · ');
+}
+
+/** One page from the pages of a trail, oldest first. A running turn may have no event yet while earlier turns have some. */
+export function joinTrailPages(turn:WorkbenchTurnSnapshot,pages:readonly TrailPage[]):TrailPage {
+  const last=pages[pages.length-1], gaps=new Map(pages.flatMap(page=>page.gaps ?? []).map(gap=>[JSON.stringify(gap),gap]));
+  if(pages.some(page=>page.index_id!==last.index_id || page.session_id!==last.session_id)) throw Error('Recording unavailable in the current scope.');
+  const events=pages.flatMap(page=>page.events ?? []);
+  return {...last,gaps:[...gaps.values()],unavailable:pages.flatMap(page=>page.unavailable ?? []),next_cursor:null,
+    status:events.length?'found':last.status,
+    write_folder_outside_project:pages.some(page=>page.write_folder_outside_project),
+    events:turn.phase==='terminal'?events:events.filter(item=>item.row?.turn_id===turn.receipt.click_id)};
+}
+
 export function turnActivityPage(turn:WorkbenchTurnSnapshot,page:TrailPage): {rows:ActivityRow[];notices:string[]} {
   const address=turn.recording_address;
   if(!address || page.index_id!==address.index_id || page.session_id!==address.session_id || page.disclosed_capture!=='outline'
@@ -134,7 +169,8 @@ export function turnActivityPage(turn:WorkbenchTurnSnapshot,page:TrailPage): {ro
     const gaps = row.gaps.filter(gap=>gap.kind!=='revision_unavailable').map(gap=>gap.kind.replaceAll('_',' '));
     const snapshot = snapshotNotice(snapshot_status);
     if (snapshot) gaps.push(snapshot);
-    rows.push({id:row.id,witness,summary,...(row.publication ? {revision:row.publication} : {}),gaps});
+    const problem=problemOf(row.event), files=filesOf(row.event);
+    rows.push({id:row.id,witness,summary,...(files ? {files} : {}),...(problem ? {problem} : {}),...(row.publication ? {revision:row.publication} : {}),gaps});
   }
   const notices=page.gaps.filter(gap=>gap.kind!=='revision_unavailable').map(gap=>gap.kind.replaceAll('_',' '));
   if (rows.length && rows.every(row => !row.revision)) notices.unshift('Revision unavailable for this turn');
@@ -206,7 +242,7 @@ export function recordedActivity<N>(h:ActivityElement<N>, options:{
     h('header',null,h('span',{class:'wk-eyebrow'},'Recorded tool activity'),options.controls),
     ...(page?.notices ?? []).map((entry,n)=>h('small',{key:n},entry)),
     page?.rows.length ? h('ul',{'aria-label':'Recorded events'},
-      ...page.rows.map(row=>line(row.id,row.witness,[row.summary,...row.gaps].join(' · '),row.revision)))
+      ...page.rows.map(row=>line(row.id,row.witness,[row.summary,row.problem,...row.gaps].filter(Boolean).join(' · '),row.revision)))
       : page ? h('p',null,'No recorded activity') : null,
     notice || pending?h('p',{role:'status'},notice || 'Reading recorded activity…'):null);
 }

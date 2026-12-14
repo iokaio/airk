@@ -267,7 +267,7 @@ test('an unindexed project keeps the conversation visible and switched off, and 
   });
 
   // 2. Preparing a preview shows Preparing preview…, disables the button and message, and never prepares twice.
-  const holdPrepare = Promise.withResolvers();
+  const holdPrepare = Promise.withResolvers(), asked = Promise.withResolvers();
   let prepareCalls = 0;
   try {
     await withWorkbench(searchPage, async ({ browser, user }) => {
@@ -277,6 +277,9 @@ test('an unindexed project keeps the conversation visible and switched off, and 
       await user.press(PANE_BUTTON('Preview outgoing turn'));
       await user.see(`!!${PANE_BUTTON('Preparing preview…')} && ${PANE_BUTTON('Preparing preview…')}.disabled === true`);
       assert.equal(await browser.evaluate(`${MESSAGE_BOX}.disabled`), true);
+      // The page checks the read scope first, so the request follows the button.
+      await asked.promise;
+      assert.equal(await browser.evaluate(`${PANE_BUTTON('Preparing preview…')}.disabled`), true);
       assert.equal(prepareCalls, 1);
     }, async (operation, body) => {
       if (operation === 'workbench.scope') {
@@ -288,6 +291,7 @@ test('an unindexed project keeps the conversation visible and switched off, and 
       }
       if (operation === 'workbench.prepare_turn') {
         prepareCalls++;
+        asked.resolve();
         await holdPrepare.promise;
         return {};
       }

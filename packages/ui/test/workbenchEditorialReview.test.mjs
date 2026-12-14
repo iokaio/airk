@@ -38,7 +38,7 @@ test('the reply log contains exactly the native output and labels the speaker se
 
 const activityBuild=await build({entryPoints:[fileURLToPath(new URL('../src/workbench/turnActivity.ts',import.meta.url))],
   bundle:true,platform:'node',format:'esm',write:false});
-const {turnState,turnActivityPage,confirmedContext,freezeContext,recordedActivity}=await import('data:text/javascript;base64,'+Buffer.from(activityBuild.outputFiles[0].contents).toString('base64'));
+const {activityProblems,joinTrailPages,turnState,turnActivityPage,confirmedContext,freezeContext,recordedActivity}=await import('data:text/javascript;base64,'+Buffer.from(activityBuild.outputFiles[0].contents).toString('base64'));
 test('turn activity shows only its bound click and keeps the witness separate from the result',()=>{
   const turn={recording_address:{index_id:'index-a',session_id:'session-a'},receipt:{click_id:'click-a'}};
   const row={id:'event-a',index_id:'index-a',session_id:'session-a',turn_id:'click-a',gaps:[],witness:{kind:'typed_receipt'},
@@ -50,17 +50,17 @@ test('turn activity shows only its bound click and keeps the witness separate fr
   const mcp = {...row,witness:{kind:'workbench_host'},event:{kind:'mcp_read',tool:'find_code',
     citations:[{source_relative_path:'docs/contract.md'}]}};
   assert.deepEqual(turnActivityPage(turn,{...page,events:[wrap(mcp)]}).rows,[
-    {id:'event-a',witness:'Workbench',summary:'AIRK · find_code · docs/contract.md',gaps:[]},
+    {id:'event-a',witness:'Workbench',summary:'AIRK · find_code · docs/contract.md',files:'docs/contract.md',gaps:[]},
   ]);
   const refused = {...mcp,event:{kind:'mcp_read',tool:'invented_tool',citations:[],
     outcome:{kind:'refused',reason:'unknown_tool'}}};
   assert.deepEqual(turnActivityPage(turn,{...page,events:[wrap(refused)]}).rows,[
-    {id:'event-a',witness:'Workbench',summary:'AIRK · invented_tool · Refused',gaps:[]},
+    {id:'event-a',witness:'Workbench',summary:'AIRK · invented_tool',gaps:[],problem:'Refused'},
   ]);
   const expired = {...mcp, id:'expired-decision', event:{kind:'agent_decision',decision_id:'decision-a',
     decision:{stage:'resolved',answer:null,outcome:'expired'}}};
   assert.deepEqual(turnActivityPage(turn,{...page,events:[wrap(refused),wrap(expired)]}).rows,[
-    {id:'event-a',witness:'Workbench',summary:'AIRK · invented_tool · Refused',gaps:[]},
+    {id:'event-a',witness:'Workbench',summary:'AIRK · invented_tool',gaps:[],problem:'Refused'},
     {id:'expired-decision',witness:'Workbench',summary:'Agent decision decision-a · No answer · expired',gaps:[]},
   ]);
   const retained = {...page, events:[{...wrap(row), snapshot_status:'changed'}]};
@@ -158,6 +158,33 @@ test('unavailable revisions appear once and known publications remain on their o
   const mixed=turnActivityPage(turn,{...page,events:[event('a','revision-123456'),event('b')]});
   assert.equal(mixed.rows[0].revision,'revision-123456');
   assert.deepEqual(mixed.notices,['Some revisions are unavailable']);
+});
+
+test('joined trail pages keep every event once, and a running turn may have none yet', () => {
+  const address = { index_id: 'index-a', session_id: 'session-a' };
+  const turn = { phase: 'streaming', recording_address: address, receipt: { click_id: 'click-a' } };
+  const event = (id, turn_id, value) => ({ disclosed_capture: 'outline', row: { ...address, id, turn_id, gaps: [], publication: 'revision-1', witness: { kind: 'workbench_host' }, event: value } });
+  const page = (events, gaps = []) => ({ ...address, disclosed_capture: 'outline', status: 'found', recording: 'on', gaps, events, next_cursor: 'more' });
+  const earlier = page([event('a', 'click-0', { kind: 'command_launch' })], [{ kind: 'queue_dropped' }]);
+  assert.deepEqual(turnActivityPage(turn, joinTrailPages(turn, [earlier])), { rows: [], notices: ['queue dropped'] });
+  assert.throws(() => turnActivityPage({ ...turn, phase: 'terminal' }, joinTrailPages({ ...turn, phase: 'terminal' }, [earlier])), /Recording unavailable for this turn/);
+
+  const later = page([
+    event('b', 'click-a', { kind: 'command_exit', termination: { kind: 'exit', code: 0 } }),
+    event('c', 'click-a', { kind: 'command_exit', termination: { kind: 'exit', code: 2 } }),
+    event('d', 'click-a', { kind: 'command_exit', termination: { kind: 'timeout' } }),
+    event('e', 'click-a', { kind: 'command_exit', termination: { kind: 'cancellation' } }),
+    event('f', 'click-a', { kind: 'output_assertion', outcome: 'failed', output: { source_relative_path: 'out.csv' } }),
+    event('g', 'click-a', { kind: 'test_receipt', runner: 'cargo', counts: { passed: 1, failed: 3, ignored: 0 } }),
+    event('h', 'click-a', { kind: 'mcp_read', tool: 'airk_search', citations: [], outcome: { kind: 'refused' } }),
+  ], [{ kind: 'queue_dropped' }]);
+  const joined = turnActivityPage(turn, joinTrailPages(turn, [earlier, later]));
+  assert.deepEqual(joined.notices, ['queue dropped']);
+  assert.deepEqual(joined.rows.map(row => [row.id, row.problem]),
+    [['b', undefined], ['c', 'Failed'], ['d', 'Failed'], ['e', undefined], ['f', 'Failed'], ['g', 'Failed'], ['h', 'Refused']]);
+  assert.equal(activityProblems(joined.rows), '1 refused · 4 failed');
+  assert.equal(activityProblems(joined.rows.slice(0, 1)), '');
+  assert.throws(() => joinTrailPages(turn, [earlier, { ...later, session_id: 'session-b' }]), /Recording unavailable/);
 });
 
 test('turn activity refuses a private case witness attributed to its click', () => {

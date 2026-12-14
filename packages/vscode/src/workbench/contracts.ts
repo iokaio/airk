@@ -132,7 +132,7 @@ export interface TreeState {
     readonly nodes: import('../../../ui/src/workbench/projectTreeTypes').ProjectTreeNode[];
     readonly problem?: string;
 }
-export interface ActivityProjection {rows:{id:string;witness:string;summary:string;gaps:string[];revision?:string}[];notices:string[]}
+export interface ActivityProjection {rows:{id:string;witness:string;summary:string;gaps:string[];revision?:string;problem?:'Refused'|'Failed';files?:string}[];notices:string[]}
 export type WorkbenchResultDestination = 'Search' | 'Evidence desk' | 'Run activity' | 'Local records';
 
 export interface SearchState {
