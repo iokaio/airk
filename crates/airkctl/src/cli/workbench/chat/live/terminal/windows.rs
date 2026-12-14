@@ -98,12 +98,23 @@ fn paste_unit(key: &KEY_EVENT_RECORD) -> Option<u16> {
 }
 
 fn pasted_text(keys: &[KEY_EVENT_RECORD]) -> Option<Input> {
-    // The console does not identify every clipboard event. Treat queued text
-    // bursts and synthetic Unicode records as data, including any Return.
-    let synthetic = keys
+    // Keep short, single-line bursts usable for fast typing and IMEs.
+    // A real standalone Return remains a key. A synthetic Return is data.
+    if let [key] = keys
+        && key.wVirtualKeyCode == VK_RETURN
+        && key.wVirtualScanCode != 0
+    {
+        return None;
+    }
+    let has_line_break = keys
         .iter()
-        .any(|key| matches!(key.wVirtualKeyCode, 0 | VK_PACKET));
-    if keys.len() < 2 && !synthetic {
+        .any(|key| matches!(paste_unit(key), Some(10 | 13)));
+    if !has_line_break
+        && char::decode_utf16(keys.iter().filter_map(paste_unit))
+            .take(4)
+            .count()
+            < 4
+    {
         return None;
     }
     let mut text = String::new();
@@ -138,6 +149,9 @@ fn buffered_windows_text_converts_return_into_literal_newlines() {
         let mut key: KEY_EVENT_RECORD = unsafe { zeroed() };
         key.bKeyDown = 1;
         key.wVirtualKeyCode = code;
+        if code == VK_RETURN {
+            key.wVirtualScanCode = 0x1c;
+        }
         key.uChar.UnicodeChar = unit;
         key
     }
@@ -217,6 +231,81 @@ mod burst_tests {
                 text: "/send\n/search x\nCafé Ω".into(),
                 limited: false,
             }]
+        );
+    }
+
+    #[test]
+    fn three_ime_characters_type_and_four_become_pasted_text() {
+        let input = "éΩ東京";
+        let keys: Vec<_> = input
+            .encode_utf16()
+            .map(|unit| key_pair(VK_PACKET, unit, false)[0])
+            .collect();
+        let mut console = terminal();
+        console.queue_text(&mut keys[..3].to_vec());
+        assert_eq!(console.input_events, ['é', 'Ω', '東'].map(Input::Character));
+        console.input_events.clear();
+        console.queue_text(&mut keys.clone());
+        assert_eq!(
+            console.input_events.pop_front(),
+            Some(Input::Paste {
+                text: input.into(),
+                limited: false,
+            })
+        );
+    }
+
+    #[test]
+    fn overlapping_keys_stay_typed_before_a_separate_enter() {
+        use super::super::Event;
+
+        let mut console = terminal();
+        let mut text = Vec::new();
+        let [x, x_up] = key_pair(u16::from(b'X'), u16::from(b'x'), false);
+        let [y, y_up] = key_pair(u16::from(b'Y'), u16::from(b'y'), false);
+        for key in [x, y, x_up, y_up] {
+            console.queue_key(key, &mut text);
+        }
+        console.queue_text(&mut text);
+        let mut composer = "/search ".to_owned();
+        for event in console.input_events.drain(..) {
+            assert!(matches!(event, Input::Character(_)));
+            super::super::edit_text(&mut composer, &event);
+        }
+        for key in key_pair(VK_RETURN, 13, false) {
+            console.queue_key(key, &mut text);
+        }
+        console.queue_text(&mut text);
+        assert_eq!(
+            Event::poll(false, Some(&mut composer), || Ok(console
+                .input_events
+                .pop_front()))
+            .unwrap(),
+            Event::Run("/search xy".into())
+        );
+    }
+
+    #[test]
+    fn short_burst_with_line_break_and_lone_synthetic_return_are_data() {
+        let a = key_pair(u16::from(b'A'), u16::from(b'a'), false)[0];
+        let physical_return = key_pair(VK_RETURN, 13, false)[0];
+        assert_eq!(
+            pasted_text(&[a, physical_return]),
+            Some(Input::Paste {
+                text: "a\n".into(),
+                limited: false,
+            })
+        );
+        let synthetic_return = KEY_EVENT_RECORD {
+            wVirtualScanCode: 0,
+            ..physical_return
+        };
+        assert_eq!(
+            pasted_text(&[synthetic_return]),
+            Some(Input::Paste {
+                text: "\n".into(),
+                limited: false,
+            })
         );
     }
 
@@ -445,10 +534,12 @@ impl Terminal {
         if let Some(paste) = pasted_text(keys) {
             self.high_surrogate = None;
             self.input_events.push_back(paste);
-        } else if let Some(key) = keys.first()
-            && let Some(event) = self.key(*key)
-        {
-            self.input_events.push_back(event);
+        } else {
+            for key in keys.iter().copied() {
+                if let Some(event) = self.key(key) {
+                    self.input_events.push_back(event);
+                }
+            }
         }
         keys.clear();
     }
