@@ -368,7 +368,7 @@ export function BrowserComposer(props: {
     void (async () => {
       setCheckingTurn(true);
       const unconfirmed = [...unconfirmedAnswers.current];
-      const result = await api.read(address).finally(() => { if (!stop.signal.aborted) setCheckingTurn(false); });
+      const result = await api.read(address, () => stop.signal.throwIfAborted()).finally(() => { if (!stop.signal.aborted) setCheckingTurn(false); });
       if (stop.signal.aborted) return;
       setTranscript(previous => keep(withObservation(previous, result)));
       for (const id of unconfirmed) {
@@ -528,7 +528,7 @@ export function BrowserComposer(props: {
         // The turn knows whether the agent still waits. An answer is never sent again without a press.
         const current = () => mounted.current && currentTurn.current === address && historyScope.current === liveScope.current;
         if (!current()) return;
-        const observed = await api.read(address).catch(() => undefined), code = refusalOf(error);
+        const observed = await api.read(address, () => { if (!current()) throw Error('superseded'); }).catch(() => undefined), code = refusalOf(error);
         if (!current()) return;
         if (!observed) {
           unconfirmedAnswers.current.add(permissionId);

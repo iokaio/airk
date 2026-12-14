@@ -180,3 +180,31 @@ test('reads of a turn go to the helper one at a time, and an action does not wai
   await settled();
   assert.equal(sent.length, 4);
 });
+
+test('a waiting read that nobody wants any more does not go to the helper', async () => {
+  const sent = [], waiting = [];
+  const call = (_, operation, body) => { sent.push(body.click_id); return new Promise(resolve => waiting.push(resolve)); };
+  const turn = digit => ({ owner_generation: '1a'.repeat(16), conversation_id: '2b'.repeat(16), click_id: digit.repeat(32) });
+  const reply = address => ({ kind: 'ok', envelope: { result: { status: 'turn_read', events: [], gap: false,
+    turn: { phase: 'streaming', stop_status: 'running', receipt: { owner_id: '9c'.repeat(16), conversation_id: address.conversation_id, click_id: address.click_id } } } } });
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  const [first, left, last] = ['3', '4', '5'].map(turn);
+  let wanted = true;
+  const check = () => { if (!wanted) throw Error('superseded'); };
+  const read = composerApi(project, call).read(first, check);
+  const abandoned = composerApi(project, call).read(left, check);
+  abandoned.catch(() => {});
+  const next = composerApi(project, call).read(last);
+  await settled();
+  assert.deepEqual(sent, [first.click_id]);
+
+  // The person leaves while the first reply is on its way. That read has gone out and still answers.
+  wanted = false;
+  waiting[0](reply(first));
+  assert.equal((await read).turn.receipt.click_id, first.click_id);
+  await assert.rejects(abandoned, /superseded/);
+  await settled();
+  assert.deepEqual(sent, [first.click_id, last.click_id], 'the next one takes its place');
+  waiting[1](reply(last));
+  assert.equal((await next).turn.phase, 'streaming');
+});

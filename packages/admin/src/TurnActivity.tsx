@@ -22,7 +22,7 @@ export type TurnActivityView = Observed & { reading: boolean; failure?: unknown;
 
 async function readTurn(project: KnownSpace, address: BrowserTurnAddress, packet: FrozenContext | undefined, check: () => void): Promise<Observed> {
   const api = composerApi(project.id, callProject);
-  const { turn } = await api.read(address);
+  const { turn } = await api.read(address, check);
   check();
   const recording = turn.recording_address, members = composerIndexes(project);
   const selection = projectSelection(project, members.map(member => member.id).sort());
@@ -47,7 +47,7 @@ async function readTurn(project: KnownSpace, address: BrowserTurnAddress, packet
   const scope = await api.scopeIdentity(selection);
   check();
   if (scope !== turn.receipt.read_scope_id) throw Error('The turn scope changed.');
-  const latest = (await api.read(address)).turn;
+  const latest = (await api.read(address, check)).turn;
   check();
   if (latest.receipt.read_scope_id !== turn.receipt.read_scope_id || latest.recording_address?.index_id !== recording.index_id
       || latest.recording_address?.session_id !== recording.session_id) return { notice: NOT_RECORDED };
