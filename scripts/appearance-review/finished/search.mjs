@@ -88,6 +88,13 @@ export function retryDelay(attempt: number): number {
 const opened = (file = '', text = PASSAGE) => `<div class="passage-head"><h3>Indexed passage</h3>${button('Close', 'wk-link')}</div>
   <pre>${text}</pre><div class="row-actions">${button('Pin to brief')}${file}<span class="muted">Read from the indexed version.</span></div>${details()}`;
 const failed = `<div class="alert" role="alert"><p><strong>Could not open this passage.</strong> The indexed text for this result is unavailable. Search again to find the current one.</p><div class="row-actions">${button('Try again')}${button('Search again')}${button('Close', 'wk-link')}</div></div>${details()}`;
+/** The review takes the place of the results in both hosts. */
+const summary = `<dl class="reviewed"><dt>Agent</dt><dd>Codex · OpenAI</dd><dt>Working folder</dt><dd>${code(api.path)}</dd><dt>Permission</dt><dd>Ask before editing</dd><dt>Can read</dt><dd>payments-api, payments-web, payments-docs</dd>
+  <dt>Billing</dt><dd>Unknown</dd><dt>Earlier messages</dt><dd>None</dd><dt>Instructions</dt><dd>None</dd><dt>Sub-agents</dt><dd>Off. The terminal Workbench can allow them with ${code('/subagents&nbsp;on')}.</dd></dl>`;
+const packet = (stale = '') => `<section class="wk-card review">${stale}<h2>Message</h2><p>${MESSAGE}</p><h2>Included evidence</h2><p>1 excerpt · 214 of 8,192 bytes</p><p>payments-api · ${code('src/config/retry.ts')} · lines 12–18</p>
+  <pre>${PASSAGE}</pre><h2>Left out of this message</h2><p>payments-api · ${code('src/payments/retry_policy.ts')} · lines 21–29 <span class="removed">You removed it</span>${button('Restore', 'wk-link')}</p>${details()}
+  <div class="row-actions">${button('Edit selection')}${button('Back to search')}</div></section>`;
+const review = { current: 'Context', heading: 'Review outgoing message' };
 const searched = (rows, options_, extra) => ({ work: results(found, list(rows, options_)), chat: ready, ...extra });
 const FOLDER = 'C:\\work\\payments\\reports';
 
@@ -132,9 +139,11 @@ export const groupsOfStates = [
       chat: pane(`<div class="wk-agent-tabs"></div><p>Agent chat in the browser needs the Workbench helper. Run this in a terminal and keep it open.</p><code class="command">airk workbench --web --project ${project.id}</code><div class="row-actions">${primary('Copy command')}${button('Check again')}</div><p class="why">Your message and selected evidence are kept.</p>`) },
     { name: 'preparing', title: 'Preparing the preview', caption: 'The button shows the work and cannot be pressed twice.', ...searched(passages, inContext),
       chat: pane(recipient('Codex · Ready', true) + caution + viewTabs('Conversation') + attached + message(MESSAGE, true) + options + send('', { busy: true })) },
-    { name: 'preview', title: 'Previewing the turn', caption: 'Everything that will be sent is listed before Send becomes available.', ...searched(passages, inContext),
-      chat: pane(recipient('Codex · Ready') + caution + viewTabs('Conversation') + attached + message(MESSAGE) + options
-        + details('Outgoing preview · Ready to send', `<dl><dt>Destination</dt><dd>Codex · OpenAI</dd><dt>Billing</dt><dd>Unknown</dd><dt>Can read</dt><dd>payments-api, payments-web, payments-docs</dd><dt>Working folder</dt><dd>${code(api.path)}</dd><dt>Editing</dt><dd>Ask before editing</dd><dt>Attachment</dt><dd>214 bytes of 8,192</dd><dt>Included</dt><dd>${code('src/config/retry.ts')} · lines 12–18</dd><dt>Omitted</dt><dd>Nothing</dd><dt>Sub-agents</dt><dd>Off. The terminal Workbench can allow them with ${code('/subagents&nbsp;on')}</dd></dl><div class="row-actions">${button('Inspect packet in workspace')}</div>`, true) + send('', { ready: true })) },
+    { name: 'review', title: 'Reviewing the outgoing message', caption: 'One page shows the message, what goes with it and what was left out. Nothing is sent until you press Send.', ...review, work: packet(),
+      chat: pane(summary + caution + viewTabs('Conversation') + `<p>The message and its evidence are ready for your review.</p>` + send('Send this reviewed message and its evidence.', { ready: true })) },
+    { name: 'review-changed', title: 'The draft changed after the preview', caption: 'Send is switched off until you preview again, so you never send something you have not seen.', ...review,
+      work: packet('<div class="coverage"><span>The draft changed after this preview.</span></div>'),
+      chat: pane(recipient('Codex · Ready') + caution + viewTabs('Conversation') + attached + message(MESSAGE + ' List the callers.') + options + send('The draft changed. Preview it again before sending.')) },
     { name: 'running', title: 'A turn is running', caption: 'Stop is always in view. Tool activity appears once there is some, with a count.', ...searched(passages, inContext),
       chat: pane(recipient('Codex · Ready', true) + caution + viewTabs('Conversation', 3) + `<div class="turn"><strong>You</strong><p>${MESSAGE}</p></div><div class="turn"><strong>Codex</strong> <span class="muted">· Responding</span><p>The limit is RETRY_LIMIT in src/config/retry.ts, line 13. It is read in two places: shouldRetry in the API and submitPayment in the web checkout…</p></div>`
         + latest(READ, 3) + message('', true) + `<div class="row-actions send">${button('Stop', 'wk-primary')}${button('Check turn status')}</div><p class="why">You can write the next message when this turn ends.</p>`) },
@@ -159,7 +168,7 @@ export const differences = [
   ['Refresh agents is beside the agent.', 'Today it is inside a closed section, so a new user cannot find it.'],
   ['One closed line holds outgoing instructions and the saved permission.', 'Those controls exist, and the After panel left them out.'],
   ['A turn’s events have one list, under Tool activity. Conversation names the latest one and has a button that opens the list.', 'You chose this. Today both places list the same events. A refused event is named on the Conversation line, and a permission request stays above the tabs.'],
-  ['The line about sub-agents is in the preview.', 'One After panel printed it under every message. It matters when you check what will be sent.'],
+  ['The line about sub-agents is in the review.', 'One After panel printed it under every message. It matters when you check what will be sent.'],
   ['Results have no “Indexed passages” heading.', 'It repeated the Results heading just above it.'],
   ['Each result keeps its file type and its excerpt on one line.', 'This is today’s row, and it shows more results on the page.'],
   ['A result in the context reads “In context · Remove”.', 'The same button takes it out again.'],
@@ -171,10 +180,10 @@ export const question = {
 };
 /** Choices the plan leaves to the owner, drawn the recommended way. */
 export const assumed = [
-  ['The browser has no Allow sub-agents checkbox.', 'Nothing in the browser can turn sub-agents on. The preview says how to do it in the terminal.'],
+  ['The browser has no Allow sub-agents checkbox.', 'Nothing in the browser can turn sub-agents on. The review says how to do it in the terminal.'],
   ['Search starts with the type Passages.', 'It finds code and text from a question or a name.'],
   ['A file in the project tree opens in view, so you choose the lines before you add it to the context.', 'Today it can add only the first line of the file.'],
-  ['The preview shows the size limit for evidence. The browser has no control to change it.', 'The browser uses this fixed limit today, and a control would add a setting to a busy column.'],
+  ['The review shows the size limit for evidence. The browser has no control to change it.', 'The browser uses this fixed limit today, and a control would add a setting to a busy column.'],
   ['The middle permission level is called “Edit automatically” in every place. It is not visible in these drawings.', 'Some places call it “Auto” today. The longer name says what the agent will do.'],
 ];
 

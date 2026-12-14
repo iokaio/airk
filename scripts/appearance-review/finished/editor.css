@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* A plain editor window around the Workbench, and the page that reviews a turn. */
+/* A plain editor window around the Workbench. */
 .vscode { --chrome: #181818; --chrome-edge: #2b2b2b; --chrome-ink: #cccccc; --status: #22344a; display: grid; grid-template: 30px 35px minmax(0, 1fr) 23px / 48px minmax(0, 1fr); min-height: 100vh; background: var(--chrome); color: var(--chrome-ink); font: 13px "Segoe UI", system-ui, sans-serif; }
 .vscode.light { --chrome: #f8f8f8; --chrome-edge: #e0e0e0; --chrome-ink: #3b3b3b; --status: #dfe5ee; }
 .vscode > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 0 12px; border-bottom: 1px solid var(--chrome-edge); background: var(--chrome); color: var(--chrome-ink); }
@@ -16,11 +16,6 @@
 .vscode .wk-rail { position: static !important; height: auto !important; min-height: 100%; }
 .vscode .wk-rail:has(.open-pick) { overflow: visible; }
 .vscode .wk-shell { min-height: 0 !important; height: auto !important; }
-.wk-shell .review h2 { margin: 10px 0 3px; font-size: var(--airk-body-size); }
-.wk-shell .review > h2:first-of-type { margin-top: 0; }
-.wk-shell .review p { margin: 0 0 4px; }
-.wk-shell .review pre { margin: 5px 0; padding: 7px 10px; border: 1px solid var(--wk-edge); background: var(--wk-canvas); font-size: 13px; }
-.wk-shell .review .removed { margin: 0 6px; padding: 1px 7px; border-radius: 4px; color: var(--wk-warn); box-shadow: inset 0 0 0 1px var(--wk-warn); font-size: 12px; }
 .wk-shell .open-pick { position: relative; display: block; }
 .wk-shell .open-pick ul { position: absolute; z-index: 3; inset: calc(100% + 1px) auto auto 0; min-width: 100%; margin: 0; padding: 3px 0; list-style: none; border: 1px solid var(--wk-focus); background: var(--wk-navy); box-shadow: 0 4px 14px #0007; white-space: nowrap; }
 .wk-shell .open-pick li { padding: 4px 9px; color: var(--wk-rail-ink); }

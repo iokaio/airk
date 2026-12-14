@@ -59,13 +59,6 @@ const noProject = '<select aria-label="Project" disabled><option>No project</opt
 const blockedWindow = (name, title, caption, heading, text, action) => ({ name, title, caption, held: 0, folders: 'No folders yet', picker: noProject,
   work: firstStep(heading, text, primary(action)), chat: waiting(heading + '.', 'Not checked yet') });
 
-const summary = `<dl class="reviewed"><dt>Agent</dt><dd>Codex · OpenAI</dd><dt>Working folder</dt><dd>${code(api.path)}</dd><dt>Permission</dt><dd>Ask before editing</dd><dt>Can read</dt><dd>payments-api, payments-web, payments-docs</dd>
-  <dt>Billing</dt><dd>Unknown</dd><dt>Earlier messages</dt><dd>None</dd><dt>Instructions</dt><dd>None</dd><dt>Sub-agents</dt><dd>Off. The terminal Workbench can allow them with ${code('/subagents&nbsp;on')}.</dd></dl>`;
-const packet = (stale = '') => `<section class="wk-card review">${stale}<h2>Message</h2><p>${MESSAGE}</p><h2>Included evidence</h2><p>1 excerpt · 214 of 8,192 bytes</p><p>payments-api · ${code('src/config/retry.ts')} · lines 12–18</p>
-  <pre>${PASSAGE}</pre><h2>Left out of this message</h2><p>payments-api · ${code('src/payments/retry_policy.ts')} · lines 21–29 <span class="removed">You removed it</span>${button('Restore', 'wk-link')}</p>${details()}
-  <div class="row-actions">${button('Edit selection')}${button('Back to search')}</div></section>`;
-const review = { current: 'Context', heading: 'Review outgoing message' };
-
 export const normal = { name: 'results', today: 'results', title: 'Results',
   caption: 'The same search box, list and conversation as in the browser. Selected text in the editor can be searched from here too.', ...searched(passages, inContext) };
 
@@ -112,11 +105,8 @@ export const groupsOfStates = [
     { name: 'no-folder', title: 'No local folder is open', caption: 'The agent needs a folder to work in, and the line under the buttons says so.', ...searched(passages, inContext),
       chat: pane(recipient('Codex · Ready', false, 'No local folder').replace('aria-label="Working folder"', 'aria-label="Working folder" disabled') + viewTabs('Conversation') + attached + message(MESSAGE) + options + send('Open a local workspace folder.', { preview: false })) },
     same('preparing', { caption: 'The button shows the work. Preview no longer needs a search first.' }),
-    { name: 'review', today: 'review', title: 'Reviewing the outgoing message', caption: 'One page shows the message, what goes with it and what was left out. Nothing is sent until you press Send.', ...review, work: packet(),
-      chat: pane(summary + caution + viewTabs('Conversation') + `<p>The message and its evidence are ready for your review.</p>` + send('Send this reviewed message and its evidence.', { ready: true })) },
-    { name: 'review-changed', title: 'The draft changed after the preview', caption: 'Send is switched off until you preview again, so you never send something you have not seen.', ...review,
-      work: packet('<div class="coverage"><span>The draft changed after this preview.</span></div>'),
-      chat: pane(recipient('Codex · Ready') + caution + viewTabs('Conversation') + attached + message(MESSAGE + ' List the callers.') + options + send('The draft changed. Preview it again before sending.')) },
+    same('review', { today: 'review' }),
+    same('review-changed'),
     same('running', { caption: 'Stop is in view while a turn runs. Tool activity appears once there is some, with a count.' }),
     same('permission'),
     { name: 'finished', title: 'The reply', caption: 'The message box is ready for the next turn.', ...searched(passages, inContext),
@@ -133,7 +123,7 @@ export const differences = [
   ['Everything that differs in the browser drawing differs here in the same way.', 'Both hosts use the same list and conversation, so you learn them once.'],
   ['The line about local scoring appears only when the results are scored.', 'An ordinary list has no second order to show.'],
   ['The review page has Back to search and Restore.', 'Edit selection opens the evidence list. Back to search returns to your results, and Restore puts back an item you removed.'],
-  ['The review lists what the agent can read, the earlier messages and the instructions.', 'All three go to the agent or decide what it can see, and the browser preview lists them too.'],
+  ['The review lists what the agent can read, the earlier messages and the instructions.', 'All three go to the agent or decide what it can see, and the browser’s review lists them too.'],
   ['The review has no link named Review included and excluded evidence.', 'This page already shows both lists.'],
   ['The evidence size limit can still be changed in VS Code, in the Context view.', 'It works there today. This page only shows the limit.'],
   ['The project selector also opens the review of this window’s folders.', 'The note beside the After panel says so, and the panel did not draw it.'],
@@ -142,5 +132,5 @@ export const differences = [
 ];
 export const question = {
   text: 'Should the review of an outgoing message fill the page, as drawn?',
-  recommendation: 'We drew it in place of the results, because you can then read the whole message and its evidence at once. The browser would use the same page, in place of its preview section.',
+  recommendation: 'We drew it in place of the results, because you can then read the whole message and its evidence at once. The browser uses the same page.',
 };
