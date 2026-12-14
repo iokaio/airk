@@ -91,6 +91,14 @@ pub struct AgentDefinition {
 impl AgentDefinition {
     fn row(&self, platform: AgentPlatform) -> AgentCatalogRow {
         let workbench_modes = admitted_modes(self.id.as_str(), platform).to_vec();
+        let launch_workbench = !workbench_modes.is_empty();
+        let workbench_unavailable_reason = (!launch_workbench).then(|| {
+            match self.id {
+                AgentId::Gemini => "Gemini CLI is awaiting Workbench qualification.",
+                _ => "Workbench cannot start this agent.",
+            }
+            .into()
+        });
         AgentCatalogRow {
             id: self.id,
             display_name: self.display_name.into(),
@@ -101,7 +109,7 @@ impl AgentDefinition {
                 .map(|&name| name.into())
                 .collect(),
             detect_installed: !self.executable_candidates.is_empty(),
-            launch_workbench: !workbench_modes.is_empty(),
+            launch_workbench,
             manage_permissions: self.manage_permissions,
             manage_skills: self.manage_skills,
             connect_client: self.connect_client,
@@ -109,8 +117,7 @@ impl AgentDefinition {
             sign_in_command: self.sign_in_command.map(Into::into),
             sign_in_check: self.sign_in_check_args.is_some(),
             workbench_modes,
-            workbench_unavailable_reason: (self.id == AgentId::Gemini)
-                .then(|| "Gemini CLI is awaiting Workbench qualification.".into()),
+            workbench_unavailable_reason,
         }
     }
 }
@@ -289,12 +296,46 @@ mod tests {
                 row.as_object_mut().unwrap().remove("modes").unwrap();
                 row["workbench_modes"] = modes;
                 row["launch_workbench"] = launch.into();
+                if !launch && row.get("workbench_unavailable_reason").is_none() {
+                    row["workbench_unavailable_reason"] =
+                        "Workbench cannot start this agent.".into();
+                }
             }
             assert_eq!(
                 serde_json::to_value(rows(platform)).unwrap(),
                 Value::from(expected)
             );
             assert_eq!(rows(platform), static_rows[name]);
+        }
+    }
+
+    #[test]
+    fn workbench_omission_reasons_are_specific_or_generic_and_absent_when_supported() {
+        for platform in [
+            AgentPlatform::Windows,
+            AgentPlatform::Linux,
+            AgentPlatform::Macos,
+        ] {
+            let catalog = rows(platform);
+            let row = |id| {
+                catalog
+                    .iter()
+                    .find(|row| row.id.as_str() == id)
+                    .expect("all checked IDs have catalog rows")
+            };
+
+            assert!(!row("cursor").launch_workbench);
+            assert_eq!(
+                row("cursor").workbench_unavailable_reason.as_deref(),
+                Some("Workbench cannot start this agent.")
+            );
+            assert!(!row("gemini").launch_workbench);
+            assert_eq!(
+                row("gemini").workbench_unavailable_reason.as_deref(),
+                Some("Gemini CLI is awaiting Workbench qualification.")
+            );
+            assert!(row("codex").launch_workbench);
+            assert_eq!(row("codex").workbench_unavailable_reason, None);
         }
     }
 

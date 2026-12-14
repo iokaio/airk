@@ -25,7 +25,7 @@ qualification." WP-08a owns that qualification.
 | Action | Omission condition | Sentence |
 | --- | --- | --- |
 | Check installation | detect_installed is false | AIRK does not check for an executable for this agent. |
-| Launch in Workbench | launch_workbench is false | AIRK cannot launch this agent from Workbench on this operating system. |
+| Launch in Workbench | launch_workbench is false | Workbench cannot start this agent. |
 | Connect | connect_client is null | AIRK cannot edit this client's MCP configuration. |
 | Manage hooks | hook_client is null | AIRK does not manage hooks for this agent. |
 | Manage permissions | manage_permissions is false | AIRK does not manage permissions for this agent. |
