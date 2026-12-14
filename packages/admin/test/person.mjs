@@ -3,6 +3,7 @@
 // controls that are visible and enabled, and waits for what the page shows.
 // A condition or control is a JavaScript expression that is evaluated on the page.
 import assert from 'node:assert/strict';
+import { pageEvents } from '../../ui/test/browserCdp.mjs';
 
 /** How long a person would wait for one result on a local page before calling it stuck. */
 export const PATIENCE_MS = 15_000;
@@ -30,9 +31,10 @@ export function person(browser, { between = async () => {} } = {}) {
       if (Date.now() >= until) break;
       await rest(LOOK_MS);
     }
-    // A page with no text says what it loaded, so that a page that never started can be told from an empty one.
-    const page = await browser.evaluate(`document.querySelector('main')?.innerText.slice(0, 1500) || [location.href, document.readyState, document.title,
-      ...performance.getEntriesByType('resource').slice(0, 20).map(entry => entry.responseStatus + ' ' + entry.name)].join('\\n')`).catch(error => error.message);
+    // A page with no text says what it loaded and what the browser reported, so that a page that never started can be told from an empty one.
+    const text = await browser.evaluate(`document.querySelector('main')?.innerText.slice(0, 1500) ?? ''`).catch(() => '');
+    const page = text || await browser.evaluate(`[location.href, document.readyState, document.title,
+      ...performance.getEntriesByType('resource').slice(0, 20).map(entry => entry.responseStatus + ' ' + entry.name)].join('\\n')`).catch(error => error.message) + '\n' + pageEvents(browser);
     assert.fail(`After ${patience / 1000} s the page does not show: ${expression}\n${last?.error ?? 'It gave ' + JSON.stringify(last?.value)}\nThe page shows: ${page}`);
   }
 

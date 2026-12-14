@@ -10,6 +10,7 @@ export function cdpCall(socket, observation, { page, onProtocolEvent, now = () =
   let navigations = 0;
   const pending = new Map();
   const events = [];
+  if (page) observation.page_events = events;
   const record = (kind, fields) => {
     if (!page) return;
     events.push({ kind, worker_ms: now(), ...fields });
@@ -75,6 +76,9 @@ export function cdpCall(socket, observation, { page, onProtocolEvent, now = () =
     catch (error) { fail(error); }
   });
 }
+
+/** What the browser reported about the page most recently, for the message of a test whose page did not open. */
+export const pageEvents = browser => 'The browser reported: ' + JSON.stringify(browser.observation?.page_events ?? 'nothing recorded');
 
 export async function createFixtureTarget(browserCall, listTargets) {
   const { targetId } = await browserCall('Target.createTarget', { url: 'about:blank' });

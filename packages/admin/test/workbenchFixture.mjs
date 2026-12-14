@@ -2,6 +2,7 @@
 // The browser Workbench of one project with two indexes, and how a person finds its controls.
 // A test passes `answer` for the replies that it changes or holds back.
 import assert from 'node:assert/strict';
+import { pageEvents } from '../../ui/test/browserCdp.mjs';
 import { browserHarness } from '../../ui/test/browserHarness.mjs';
 import { indexes, project, respond, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { adminBundle } from './adminBundle.mjs';
@@ -166,7 +167,7 @@ export async function withWorkbench(path, exercise, answer = () => undefined, ex
     await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     // The browser answers a navigation that it gave up with a reason, and then keeps the empty page.
     const { errorText } = await browser.call('Page.navigate', { url: fixture.origin + path });
-    assert.equal(errorText, undefined, 'the page opens');
+    assert.equal(errorText, undefined, `The page did not open: ${errorText}\n${pageEvents(browser)}`);
     await exercise({ browser, fixture, user: person(browser) });
     assert.deepEqual(violations, [], 'the page stays within its Content Security Policy');
   } finally {

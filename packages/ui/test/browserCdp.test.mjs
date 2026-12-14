@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { attachPageCdp, cdpCall, createFixtureTarget } from './browserCdp.mjs';
+import { attachPageCdp, cdpCall, createFixtureTarget, pageEvents } from './browserCdp.mjs';
 
 class FakeSocket extends EventTarget {
   readyState = WebSocket.OPEN;
@@ -55,6 +55,20 @@ test('the navigation deadline distinguishes a lost reply from a received load ev
     ]);
     return true;
   });
+});
+
+test('a test whose page did not open can say what the browser reported, without the address that was opened', async () => {
+  const socket = new FakeSocket(), observation = {};
+  const call = cdpCall(socket, observation, { page: { id: 'selected' }, now: () => 7 });
+  const navigation = call('Page.navigate', { url: 'http://127.0.0.1:23456/?proof=private' });
+  socket.receive({ id: 1, result: { frameId: 'root', errorText: 'net::ERR_ABORTED' } });
+  await navigation;
+  socket.receive({ method: 'Page.frameStoppedLoading', params: { frameId: 'root' } });
+  assert.equal(pageEvents({ observation }), 'The browser reported: ['
+    + '{"kind":"navigation_send","worker_ms":7,"id":1,"attempt":1,"sent_worker_ms":7,"url_origin":"http://127.0.0.1:23456"},'
+    + '{"kind":"navigation_reply","worker_ms":7,"id":1,"frame_id":"root","error":"net::ERR_ABORTED"},'
+    + '{"kind":"event","worker_ms":7,"method":"Page.frameStoppedLoading","frame_id":"root"}]');
+  assert.equal(pageEvents({}), 'The browser reported: "nothing recorded"');
 });
 
 test('page attachment captures the initial frame and matches the navigation reply without a load event', async () => {
