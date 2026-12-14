@@ -1090,10 +1090,11 @@ async function exercise(port, fixture, host, results) {
     await port.click('Review disconnection');
     await port.click('Disconnect agents');
     const refused = await port.ownerObservation('agents.remove', output =>
-      output?.result?.actions?.some(row => row.error?.includes('cannot safely retain a recovery copy')), { acceptFailure: true });
+      output?.result?.actions?.some(row => row.reason === 'recovery_copy_unavailable' && row.changed === null), { acceptFailure: true });
     assert.equal(refused.ok, false);
     assert.equal(await readFile(configuredAgent, 'utf8'), before);
     await port.text('Could not save a recovery copy');
+    await port.text('Save a copy of the configuration before editing it manually.');
     await port.text('Remove the AIRK entry manually from this configuration.');
     return { refused, configurationUnchanged: true };
   });

@@ -107,7 +107,7 @@ export function manualEntryOf(value: unknown): AgentManualEntry | undefined {
 function refusalOf(error: unknown): AgentConfigRefusal | undefined {
     const native = error instanceof AirkctlCommandError ? error.result.error?.native : undefined;
     const row = native && typeof native === 'object' ? native as Record<string, unknown> : {};
-    if (!['automatic_policy', 'conflict_retained', 'outcome_unknown'].includes(String(row.reason))
+    if (!['automatic_policy', 'recovery_copy_unavailable', 'conflict_retained', 'outcome_unknown'].includes(String(row.reason))
         || typeof row.detail !== 'string' || typeof row.file !== 'string'
         || !(row.manual === null || manualEntryOf(row.manual))) return;
     return native as AgentConfigRefusal;

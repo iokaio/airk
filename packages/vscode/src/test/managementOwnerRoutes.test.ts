@@ -5,6 +5,28 @@ import test from 'node:test';
 import type { Airkctl } from '../airkctl';
 import { runAgentCommand } from '../airkctl/agents/management';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
+import type { ManagementMessage, ManagementState } from '../management/contracts';
+
+const subscription = () => ({ dispose() {} });
+const vscode = {
+    workspace: {
+        isTrusted: true, workspaceFolders: [], onDidChangeConfiguration: subscription,
+        getConfiguration: () => ({ inspect: () => undefined, get: () => undefined }),
+    },
+    Disposable: { from: (...items: ReturnType<typeof subscription>[]) => ({
+        dispose: () => items.forEach(item => item.dispose()),
+    }) },
+};
+
+function withEditor<T>(load: () => T): T {
+    const moduleLoader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
+    const original = moduleLoader._load;
+    moduleLoader._load = function (name, ...args) {
+        return name === 'vscode' ? vscode : original.call(this, name, ...args);
+    };
+    try { return load(); }
+    finally { moduleLoader._load = original; }
+}
 
 function commandRecorder() {
     const calls: { route: 'owner' | 'session'; argv: readonly string[]; input?: string }[] = [];
@@ -45,14 +67,9 @@ test('Agent Management uses handwritten owner and session routes', async () => {
 });
 
 test('Management sends scoring and record policy commands through the native owner', async () => {
-    const moduleLoader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
-    const original = moduleLoader._load;
-    moduleLoader._load = function (name, ...args) {
-        return name === 'vscode' ? { workspace: {} } : original.call(this, name, ...args);
-    };
-    let Native: typeof import('../management/native').ManagementNative;
-    try { ({ ManagementNative: Native } = require('../management/native')); }
-    finally { moduleLoader._load = original; }
+    const { ManagementNative: Native } = withEditor(
+        (): typeof import('../management/native') => require('../management/native'),
+    );
 
     const { calls, airkctl } = commandRecorder();
     const windowScope = { async loadChoices() {}, searchScopeChoices: () => undefined, managementSelection: () => undefined };
@@ -77,5 +94,69 @@ test('Management sends scoring and record policy commands through the native own
         ]);
     } finally {
         native.dispose();
+    }
+});
+
+test('Agents reports a delayed check before the native refusal and allows the same check again', { timeout: 5000 }, async () => {
+    const { ManagementController: Controller } = withEditor(
+        (): typeof import('../management/panel') => require('../management/panel'),
+    );
+    type AgentsState = ManagementState & { readonly agentCheckPending?: boolean };
+    const states: AgentsState[] = [];
+    const calls: string[][] = [];
+    let noteEntered!: () => void;
+    const entered = new Promise<void>(resolve => { noteEntered = resolve; });
+    let rejectOwner!: (error: Error) => void;
+    const held = new Promise<unknown>((_, reject) => { rejectOwner = reject; });
+    const refusal = { airkctl_error: 1, class: 'refused', code: 'fixture_agents_unavailable',
+        message: 'The fixture could not check its agent. Try again.', retryable: false } as const;
+    const result = { schema: 'airk.workbench.clients/1',
+        clients: [{ adapter_id: 'codex', available: true, status_label: null }] };
+    const airkctl = {
+        state: { kind: 'ready' }, onDidChangeState: subscription, session: {},
+        oneShotJson: async (argv: readonly string[]) => {
+            calls.push([...argv]);
+            if (calls.length === 1) {
+                noteEntered();
+                return held;
+            }
+            return result;
+        },
+    };
+    const windowScope = { onDidChange: subscription, async loadChoices() {},
+        searchScopeChoices: () => undefined, managementSelection: () => undefined };
+    const controller = new Controller({ subscriptions: [] } as unknown as import('vscode').ExtensionContext,
+        { windowScope } as unknown as AirkctlExplorerHost, airkctl as unknown as Airkctl, async () => {});
+    const inspect = controller as unknown as {
+        attach(panel: import('vscode').WebviewPanel): void;
+        receive(message: ManagementMessage): Promise<void>;
+    };
+    inspect.attach({ webview: { onDidReceiveMessage: subscription,
+        postMessage: (message: { type: string; state: AgentsState }) => {
+            if (message.type === 'state') states.push(message.state);
+        } }, onDidChangeViewState: subscription, onDidDispose: subscription } as unknown as import('vscode').WebviewPanel);
+    try {
+        await inspect.receive({ type: 'screen', screen: 'agents' });
+        const check = inspect.receive({ type: 'agent-clients' });
+        await entered;
+        try {
+            assert.deepEqual(calls, [['workbench', 'clients']]);
+            assert.equal(states.at(-1)?.agentCheckPending, true, 'publish pending during the held read');
+            await inspect.receive({ type: 'ready' });
+            assert.equal(states.at(-1)?.screen, 'agents');
+            assert.equal(states.at(-1)?.agentCheckPending, true);
+        } finally {
+            rejectOwner(Object.assign(new Error(refusal.message), { code: refusal.code, result: { error: refusal } }));
+            await check;
+        }
+        assert.ok(!states.at(-1)?.agentCheckPending);
+        assert.equal(states.at(-1)?.observations.at(-1)?.operation, 'workbench.clients');
+        assert.deepEqual(states.at(-1)?.observations.at(-1)?.nativeError, refusal);
+        await inspect.receive({ type: 'agent-clients' });
+        assert.deepEqual(calls, [['workbench', 'clients'], ['workbench', 'clients']]);
+        assert.deepEqual(states.at(-1)?.observations.at(-1)?.output, result);
+        assert.ok(!states.at(-1)?.agentCheckPending);
+    } finally {
+        controller.dispose();
     }
 });

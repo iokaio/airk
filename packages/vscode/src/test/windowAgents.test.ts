@@ -123,12 +123,32 @@ test('U110 Remove deletes only this folder\'s project entries for that agent, as
     assert.equal(f.calls.length + empty.calls.length, before);
 });
 
-test('typed automatic refusal keeps the complete original result and native manual entry without storing scope', async () => {
- const manual={client:'claude' as const,scope:'project' as const,file:'/work/app/.mcp.json',format:'json' as const,text:'native exact entry\n'};
- const refusal={reason:'automatic_policy',file:manual.file,detail:'parent grants foreign mutation',manual};
- const original:any={exitCode:1,class:'refused',stdout:'',stderr:'',error:{airkctl_error:1,class:'refused',code:'agent_config_manual_required',message:'Manual edit required',retryable:false,native:refusal}};
- const f=agents({'agents connect':()=>{throw new AirkctlCommandError([],original);}},[folder],{agentDefaultScope:()=>({index_ids:[idx(1)],project_ids:[]})});
- const result=await f.host.connect('claude');assert.equal(result.status,'refused');assert.strictEqual(result.connected,original);assert.strictEqual(result.refusal,refusal);assert.strictEqual(result.manual,manual);assert.deepEqual(f.calls,[['agents','connect','--client','claude','--project-folder',folder]]);
+test('typed automatic and retention refusals keep the exact native manual entry without storing scope', async () => {
+    const manual = { client: 'claude', scope: 'project', file: '/work/app/.mcp.json', format: 'json', text: 'native exact entry\n' };
+    for (const reason of ['automatic_policy', 'recovery_copy_unavailable']) {
+        const refusal = { reason, file: manual.file, detail: 'Parent grants foreign mutation.', manual };
+        const original = { exitCode: 1, class: 'refused' as const, stdout: '', stderr: '',
+            error: { airkctl_error: 1 as const, class: 'refused' as const, code: 'agent_config_edit_refused',
+                message: 'Manual edit required', retryable: false, native: refusal } };
+        const f = agents({ 'agents connect': () => { throw new AirkctlCommandError([], original); } }, [folder],
+            { agentDefaultScope: () => ({ index_ids: [idx(1)], project_ids: [] }) });
+        const result = await f.host.connect('claude');
+        assert.equal(result.status, 'refused');
+        assert.strictEqual(result.connected, original);
+        assert.strictEqual(result.refusal, refusal);
+        assert.strictEqual(result.manual, manual);
+        assert.deepEqual(f.calls, [['agents', 'connect', '--client', 'claude', '--project-folder', folder]]);
+    }
+});
+
+test('unfamiliar native refusal keeps the general error intact', async () => {
+    const diagnostic = { airkctl_error: 1 as const, class: 'refused' as const, code: 'agent_config_edit_refused',
+        message: 'AIRK declined this configuration change.', retryable: false,
+        native: { reason: 'future_agent_reason', file: folder, detail: 'Unfamiliar reason', manual: null } };
+    const original = { exitCode: 1, class: 'refused' as const, stdout: '', stderr: '', error: diagnostic };
+    const failure = new AirkctlCommandError([], original);
+    const f = agents({ 'agents connect': () => { throw failure; } });
+    await assert.rejects(f.host.connect('claude'), error => error === failure && failure.result.error === diagnostic);
 });
 test('malformed typed refusal is not treated as a safe manual fallback',async()=>{
  const original:any={exitCode:1,class:'refused',stdout:'',stderr:'',error:{native:{reason:'automatic_policy',file:folder,detail:'refused',manual:{text:5}},message:'bad'}};

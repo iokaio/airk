@@ -40,8 +40,12 @@ export type EditorAgentProfiles = {
 type ProfileReview = { kind: 'permission'; change: PermissionChange; revision: string }
   | { kind: 'skill'; row: SkillRow; action: SkillAction };
 
-export function AgentProfiles({ project, editor }: { project?: string; editor?: EditorAgentProfiles }) {
-  const [agent,setAgent] = useState<AgentCli>('claude');
+export function AgentProfiles({ project, editor, selectedAgent }: {
+  project?: string;
+  editor?: EditorAgentProfiles;
+  selectedAgent?: AgentCli;
+}) {
+  const [agent,setAgent] = useState<AgentCli>(selectedAgent ?? 'claude');
   const [browserPermission,setPermission] = useState<PermissionReview>();
   const [level,setLevel] = useState<PermissionLevel>('full_access');
   const [browserInventory,setInventory] = useState<AgentSkillInventory>();
@@ -123,9 +127,11 @@ export function AgentProfiles({ project, editor }: { project?: string; editor?: 
   const stagePermission = (event: JSX.TargetedMouseEvent<HTMLButtonElement>, change: PermissionChange) => {
     if (permission) stage(event, { kind: 'permission', change, revision: permission.policy.settings_revision });
   };
-  return <section class="panel" aria-label="Agent profiles"><h2>Agent profiles</h2>
-    <label>Agent<select value={agent} onChange={e => choose(e.currentTarget.value as AgentCli)}>
+  return <section class="panel" aria-label="Agent profiles"><h2>{selectedAgent ? `${agentName(agent)} settings` : 'Agent profiles'}</h2>
+    {!selectedAgent && <label>Agent<select value={agent} onChange={e => choose(e.currentTarget.value as AgentCli)}>
       {agents.map(id => <option key={id} value={id}>{agentName(id)}</option>)}</select></label>
+    }
+    {selectedAgent && <h3>Skills</h3>}
     {(project || editor) && <button type="button" disabled={editor ? !editor.ready : busy} onClick={review}>Check skills and permissions</button>}
     {observed?.failed && <p role="alert">AIRK could not confirm the profile action. Check the agent again before changing settings.</p>}
     {observed?.receipt !== undefined && ui.TechnicalDetails({ filename: 'airk-agent-profile.json', value: observed.receipt })}
@@ -135,6 +141,7 @@ export function AgentProfiles({ project, editor }: { project?: string; editor?: 
       {failure.uncertain && <p>Check the current skill before trying again.</p>}</div>}
     {!editor && offline && <><p>Open the project with its Workbench helper running to review skills and permissions.</p>
       {!project && <a href={PROJECTS}>Open a project</a>}</>}
+    {selectedAgent && <h3>Policy</h3>}
     {permission && <fieldset disabled={blocked}><legend>Saved permission</legend>
       <p>{sources[permission.requested.source]}. Effective permission is {permission.effective ? labels[permission.effective] : 'unavailable'}.</p>
       <select aria-label="Saved permission level" value={level} onChange={e => setLevel(e.currentTarget.value as PermissionLevel)}>

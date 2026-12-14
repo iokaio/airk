@@ -287,6 +287,23 @@ export class ManagementController implements vscode.Disposable {
                         this.sendAll();
                     }
                 }
+            } else if (message.type === 'agent-clients') {
+                if (this.state.busy || this.state.agentCheckPending) return;
+                const generation = this.generation;
+                const current = () => !this.disposed && this.generation === generation && this.state.screen === 'agents';
+                this.state = { ...this.state, agentCheckPending: true, error: undefined };
+                this.sendAll();
+                try {
+                    const observation = await this.native.agent(message);
+                    if (current()) this.recordObservation(observation);
+                } catch (error) {
+                    if (current()) this.state = { ...this.state, error: error instanceof Error ? error.message : String(error) };
+                } finally {
+                    if (current()) {
+                        this.state = { ...this.state, agentCheckPending: false };
+                        this.sendAll();
+                    }
+                }
             } else if (!this.state.busy) await this.append(this.native.agent(message));
             return;
         }
@@ -473,7 +490,8 @@ export class ManagementController implements vscode.Disposable {
 
     private async select(screen: ManagementScreen): Promise<void> {
         this.generation++;
-        this.state = { ...this.state, screen, error: undefined, observations: this.focused ? [] : this.actionObservations.get(screen) ?? [], busy: false };
+        this.state = { ...this.state, screen, error: undefined, observations: this.focused ? [] : this.actionObservations.get(screen) ?? [],
+            busy: false, agentCheckPending: false };
         this.sendAll(); await this.read();
     }
 
@@ -483,7 +501,8 @@ export class ManagementController implements vscode.Disposable {
         const ready = this.native.readiness();
         const readable = ready.service === 'ready'
             || this.state.screen === 'service' && (ready.service === 'stopped' || ready.service === 'refused');
-        this.state = { ...this.state, ready, serviceAdmin: undefined, busy: ready.trusted && ready.nativeEnabled && readable, error: undefined };
+        this.state = { ...this.state, ready, serviceAdmin: undefined, busy: ready.trusted && ready.nativeEnabled && readable,
+            agentCheckPending: false, error: undefined };
         this.sendAll();
         if (!ready.trusted || !ready.nativeEnabled || !readable) {
             this.state = { ...this.state, busy: false, error: 'Native management requires a trusted workspace, enabled native execution and a ready AIRK Service. Existing results are retained; use the lifecycle command or Refresh after recovery.' };

@@ -15,7 +15,7 @@ import { presentResult, type OutcomeSummary } from '../../ui/src/resultPresenter
 import type { PublicManagementObservation } from '../../vscode/src/management/pageState';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { body, OPS } from './operations';
-import type { AgentManualEntry, WorkbenchClientInstallation } from '../../contracts-gen/i3';
+import type { AgentCli, AgentManualEntry, WorkbenchClientInstallation } from '../../contracts-gen/i3';
 import { CLIENT_INVENTORY_OPERATION, observeBrowserClientInventory } from './api';
 import { folderLabels, readableFolderPath } from './folderPicker';
 import { Panel, Text, type CallState, useCall, useNamedCall } from './render';
@@ -107,14 +107,16 @@ function Badge(props: { tone: 'ok' | 'warn' | 'bad' | 'neutral'; children: Compo
 const ui = presentationComponents<JSX.Element>(h);
 const MODE_HEADER = 'X-AIRK-Response-Mode';
 
+function isManualEntry(entry: unknown): entry is AgentManualEntry {
+  const value = obj(entry);
+  return !!value && ['claude', 'codex', 'vscode'].includes(String(value.client))
+    && ['project', 'user'].includes(String(value.scope)) && ['json', 'toml'].includes(String(value.format))
+    && typeof value.file === 'string' && typeof value.text === 'string';
+}
+
 export function manualEntriesOf(state: CallState): AgentManualEntry[] {
   const manual = okResult(state)?.manual;
-  return Array.isArray(manual) ? manual.filter((entry): entry is AgentManualEntry => {
-    const value = obj(entry);
-    return !!value && ['claude', 'codex', 'vscode'].includes(String(value.client))
-      && ['project', 'user'].includes(String(value.scope)) && ['json', 'toml'].includes(String(value.format))
-      && typeof value.file === 'string' && typeof value.text === 'string';
-  }) : [];
+  return Array.isArray(manual) ? manual.filter(isManualEntry) : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -329,7 +331,12 @@ export type AgentConnectionView = {
   folders: readonly string[];
   ready: boolean;
   installed?: readonly WorkbenchClientInstallation[];
-  checks?: readonly { adapter_id: string; available: boolean; status_label?: string | null }[];
+  checks?: readonly {
+    adapter_id: string;
+    executable?: string | null;
+    available: boolean;
+    status_label?: string | null;
+  }[];
   connections?: readonly { agent: string; status: string | null }[];
   results?: readonly unknown[];
   action?: PublicManagementObservation;
@@ -337,7 +344,11 @@ export type AgentConnectionView = {
   previousConnections?: boolean;
   needsCheck?: boolean;
   pending?: boolean;
+  checkPending?: boolean;
+  checkResult?: PublicManagementObservation;
   readConnections(): void;
+  openService(): void;
+  openSettings(agent: string): void;
   openFolder(): void;
   check(): void;
   connect(client: 'claude' | 'codex' | 'vscode', folder: string): void;
@@ -367,16 +378,23 @@ function ConnectionOutcome({ editor, observation }: { editor: AgentConnectionVie
   const reviewed = obj(output?.reviewedList);
   const entries = Array.isArray(reviewed?.entries) ? reviewed.entries.map(obj) : [];
   const result = obj(output?.result) ?? output;
+  const recovery = observation.ok ? obj(result?.recovery) : undefined;
+  const connectRefusal = connect && !observation.ok ? obj(observation.nativeError?.native) : undefined;
+  const connectRecoveryRefused = connectRefusal?.reason === 'recovery_copy_unavailable';
+  const manualRequired = connectRecoveryRefused || connectRefusal?.reason === 'automatic_policy';
+  const manual = manualRequired && isManualEntry(connectRefusal?.manual) ? connectRefusal.manual : undefined;
+  const recoveryMessage = str(recovery?.message);
+  const recoveryPath = str(recovery?.path);
   const changes = Array.isArray(result?.actions) ? result.actions.map(obj) : [];
   const blocked = Array.isArray(result?.blockers) ? result.blockers.map(obj) : [];
   const rows = changes.map(row => {
     const found = entries.find(entry => entry?.file === row?.file && entry?.serverKey === row?.serverKey);
-    return { row, file: str(row?.file), agent: str(found?.agent), changed: row?.changed === true,
-      failed: typeof row?.error === 'string',
-      recoveryRefused: str(row?.error)?.includes('cannot safely retain a recovery copy') === true };
+    const error = str(row?.error);
+    const recoveryRefused = error !== undefined && row?.changed === null && row?.reason === 'recovery_copy_unavailable';
+    return { file: str(row?.file), agent: str(found?.agent), changed: row?.changed === true, error, recoveryRefused };
   });
   const count = rows.filter(row => row.changed).length;
-  const remaining = rows.filter(row => row.failed).length + blocked.length;
+  const remaining = rows.filter(row => row.error !== undefined).length + blocked.length;
   const recoveryRefusal = rows.find(row => row.recoveryRefused);
   const input = obj(observation.input);
   const argv = Array.isArray(input?.argv) ? input.argv : [];
@@ -420,6 +438,15 @@ function ConnectionOutcome({ editor, observation }: { editor: AgentConnectionVie
   if (unknown) view.nextStep = editor.needsCheck ? 'Check which workspace connections are configured before changing them again.'
     : 'AIRK checked the current configurations. Review the connection table before trying another change.';
   if (unknown && !editor.needsCheck) view.action = undefined;
+  if (!unknown && connect && !observation.ok) {
+    view.status = (manualRequired ? str(connectRefusal?.detail) : observation.nativeError?.message) ?? view.status;
+    if (connectRecoveryRefused) {
+      view.title = 'Could not save a recovery copy';
+      view.nextStep = 'Save a copy of the configuration before editing it manually.';
+    } else if (manual) {
+      view.nextStep = 'Add the AIRK entry to this file and keep the other entries.';
+    }
+  }
   if (!unknown && count === 0 && recoveryRefusal?.file) {
     view.title = 'Could not save a recovery copy';
     view.status = readableFolderPath(recoveryRefusal.file);
@@ -429,32 +456,65 @@ function ConnectionOutcome({ editor, observation }: { editor: AgentConnectionVie
   const cells = rows.length ? rows.map(row => ({
     client: row.agent ? agentName(row.agent) : 'Workspace connection',
     file: row.file,
-    status: row.recoveryRefused ? 'Could not save a recovery copy' : row.failed ? 'Could not change' : row.changed ? changedLabel : 'No change needed',
-    next: row.recoveryRefused ? manualChange : row.failed ? 'Check the configuration and review again.' : 'No further action needed.',
+    status: row.recoveryRefused ? 'Could not save a recovery copy' : row.error !== undefined ? 'Could not change' : row.changed ? changedLabel : 'No change needed',
+    next: row.recoveryRefused ? manualChange : row.error !== undefined ? 'Check the configuration and review again.' : 'No further action needed.',
+    error: row.error,
   })) : repair && observation.ok ? entries.map(entry => ({
     client: agentName(str(entry?.agent) ?? ''),
     file: str(entry?.file),
     status: entry?.status === 'ok' ? 'Connected' : 'Configuration inspected',
     next: entry?.status === 'ok' ? 'No further action needed.' : 'Check the connection in the client.',
+    error: undefined,
   })) : [];
   for (const blocker of blocked) {
     const file = str(blocker?.file) ?? str(blocker?.path);
     cells.push({ client: 'Workspace configuration', file, status: 'Could not inspect',
-      next: 'Check that AIRK can read this configuration, then check status.' });
+      next: 'Check that AIRK can read this configuration, then check status.', error: undefined });
   }
   return <section aria-label="Connection result" class="agent-connection-result">
     {ui.Outcome(view)}
+    {!unknown && manual && <>
+      {connectRecoveryRefused && <p>Add the AIRK entry to this file and keep the other entries.</p>}
+      <figure class="au-snippet">
+        <figcaption><span>{manual.file}</span><CopyButton label="Copy entry" text={manual.text} /></figcaption>
+        <pre>{manual.text}</pre>
+      </figure>
+    </>}
+    {recoveryMessage && recoveryPath && <>
+      <p>{recoveryMessage}</p>
+      <CopyButton label="Copy recovery path" text={recoveryPath} />
+    </>}
     {!!cells.length && ui.CompactTable({ label: 'Connection outcomes', rows: cells,
       key: row => [row.file, row.client, row.status].join('|'), columns: [
         { label: 'Client', cell: row => row.client },
         { label: 'Configuration', cell: row => pathText(row.file) },
         { label: 'Outcome', cell: row => row.status },
-        { label: 'Next action', cell: row => row.next },
+        { label: 'Next action', cell: row => <>{row.error && <div>{row.error}</div>}{row.next}</> },
       ] })}
+    <p class="muted">The downloaded result includes local paths.</p>
     {ui.TechnicalDetails({ filename: 'airk-agent-connection-result.json', value: {
       operation: observation.operation, observedAt: observation.capturedAt, input: observation.input, output: observation.output,
     } })}
   </section>;
+}
+
+function AgentCheck({ editor }: { editor: AgentConnectionView }): JSX.Element {
+  const problem = editor.checkResult?.ok === false ? editor.checkResult : undefined;
+  return <div role="group" aria-label="Agent check">
+    <button type="button" class="secondary" disabled={!editor.ready || editor.pending} onClick={editor.check}>
+      Check installed agents and sign-in
+    </button>
+    {editor.checkPending ? ui.LoadingState({ message: 'Checking installed agents and sign-in…' })
+      : problem ? <div role="alert" class="au-problem">
+        <p><strong>The agent check failed.</strong></p>
+        <p>{problem.nativeError?.message ?? 'AIRK could not complete the check.'}</p>
+        <div class="actions">
+          <button type="button" class="secondary" disabled={!editor.ready || editor.pending} onClick={editor.check}>Try again</button>
+          <button type="button" class="secondary" onClick={editor.openService}>Service and recovery</button>
+        </div>
+      </div>
+        : editor.checkResult?.ok ? <p role="status">Check complete.</p> : null}
+  </div>;
 }
 
 function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element {
@@ -475,9 +535,13 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
   const checkLabel = (id: string) => {
     const found = editor?.checks?.find(row => row.adapter_id === id);
     if (!found) return 'Not checked';
+    if (found.executable === null) return 'Not found';
     if (found.status_label?.toLowerCase().includes('sign in')) return 'Sign-in needed';
     return found.available ? 'Ready to use' : 'Needs attention';
   };
+  const missingAgentDirections = editor?.checks?.some(row => row.executable === null)
+    ? 'The agent may still be installed. In AIRK Management in the browser, open Agents, select Find installed agents, then open Folders searched.'
+    : undefined;
   function connectionOf(id: string): string {
     const configured = editor?.connections?.find(row => row.agent === id || (id === 'copilot' && row.agent === 'vscode'));
     if (!configured) return editor?.readFailed ? 'Connection unavailable' : editor ? 'Available to connect' : 'Not checked';
@@ -488,22 +552,31 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
   function close() { setReview(undefined); trigger.current?.focus(); }
   const actions = { connect: 'Connect', repair: 'Repair connections', disconnect: 'Disconnect agents' };
   const reviewLabels = { connect: 'Review connection', repair: 'Review repairs', disconnect: 'Review disconnection' };
+  const settingsAgent = (id: string) => id === 'vscode' ? 'copilot' : id;
   return <Panel title="Agent connections">
     {!editor && checkedInstalled && !!installed?.length && <p role="status">
       {installed.length} installed {installed.length === 1 ? 'agent' : 'agents'} found.
     </p>}
+    {editor && <AgentCheck editor={editor} />}
+    {missingAgentDirections && <p role="status">{missingAgentDirections}</p>}
     {editor?.previousConnections && <p>Last checked connections. Check status to see the current configuration.</p>}
     {clients.length ? ui.CompactTable({
       label: 'Detected agents', rows: clients, key: id => id, columns: [
         { label: 'Client', cell: agentName },
         { label: 'Connection', cell: connectionOf },
         { label: 'Sign-in', cell: checkLabel },
+        ...(editor ? [{ label: 'Settings', cell: (id: string) => {
+          const agent = settingsAgent(id);
+          return agentName(agent) === 'Installed agent' ? null
+            : <button type="button" aria-label={`Agent settings for ${agentName(agent)}`}
+              onClick={() => editor.openSettings(agent)}>Agent settings</button>;
+        } }] : []),
       ],
     }) : installed ? ui.EmptyState({ title: 'No supported agents found', description: 'Open setup help or check again after installing an agent.' })
       : state.phase === 'done' ? <p role="alert">AIRK could not check installed agents.</p> : null}
-    <button type="button" class="secondary" disabled={editor ? !editor.ready : state.phase === 'pending'} onClick={() => { if (!editor) setCheckedInstalled(true); read(); }}>
-      {editor ? 'Check installed agents and sign-in' : 'Check installed agents'}
-    </button>
+    {!editor && <button type="button" class="secondary" disabled={state.phase === 'pending'} onClick={() => { setCheckedInstalled(true); read(); }}>
+      Check installed agents
+    </button>}
     {editor?.readFailed && <p role="alert">AIRK could not check the current connections. <button type="button"
       class="secondary" disabled={editor.pending} onClick={editor.readConnections}>Check connections again</button></p>}
     {state.phase === 'pending' && ui.LoadingState({ message: 'Checking installed agents…' })}
@@ -543,7 +616,7 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
         </div>
       </section>}
     </> : ui.EmptyState({ title: 'Open a workspace folder to connect an agent', action: { label: 'Open folder', run: editor.openFolder } }))}
-    {editor?.pending && ui.LoadingState({ message: 'Checking agent connections…' })}
+    {editor?.pending && !editor.checkPending && ui.LoadingState({ message: 'Checking agent connections…' })}
     {editor?.action && <ConnectionOutcome editor={editor} observation={editor.action} />}
   </Panel>;
 }
@@ -568,8 +641,13 @@ const hookEventNames: Readonly<Record<string, string>> = {
   posttoolusefailure: 'Tool failed', precompact: 'Before context is compacted', sessionend: 'Session ended',
 };
 
-export function AgentActivityHooks({ owner }: { owner: AgentActivityOwner }): JSX.Element {
-  const [client, setClient] = useState<HookClient>('codex');
+export function AgentActivityHooks({ owner, selectedAgent }: {
+  owner: AgentActivityOwner;
+  selectedAgent?: AgentCli;
+}): JSX.Element {
+  const selectedClient: HookClient | undefined = selectedAgent === 'claude' ? 'claude'
+    : selectedAgent === 'codex' ? 'codex' : selectedAgent === 'copilot' ? 'copilot' : undefined;
+  const [client, setClient] = useState<HookClient>(selectedClient ?? 'codex');
   const [folder, setFolder] = useState('');
   const [review, setReview] = useState<'install' | 'repair' | 'remove' | 'silence' | 'resume'>();
   const trigger = useRef<HTMLButtonElement>();
@@ -588,13 +666,17 @@ export function AgentActivityHooks({ owner }: { owner: AgentActivityOwner }): JS
   const routes = Object.entries(actions) as [keyof typeof actions, string][];
   const folderAction = review === 'silence' || review === 'resume';
   const silent = obj(owner.silence?.output)?.silent_folders;
+  if (selectedAgent && !selectedClient) return <details class="panel">
+    <summary>Activity recording</summary>
+    <p>AIRK does not manage hooks for this agent.</p>
+  </details>;
   return <details class="panel">
     <summary>Activity recording</summary>
     <p>Activity hooks let AIRK record supported agent events for later review.</p>
     <div class="row">
-      <label class="field">Agent <select value={client} onChange={event => { setClient(event.currentTarget.value as HookClient); close(); }}>
+      {!selectedAgent && <label class="field">Agent <select value={client} onChange={event => { setClient(event.currentTarget.value as HookClient); close(); }}>
         {(['claude', 'codex', 'copilot'] as const).map(id => <option value={id} key={id}>{agentName(id)}</option>)}
-      </select></label>
+      </select></label>}
       <button type="button" class="secondary" disabled={!owner.ready} onClick={() => owner.read(client, 'status')}>Check recording hooks</button>
     </div>
     {hooks && (hooks.ok

@@ -967,6 +967,58 @@ window.adminReply = function(message) {
   assert.equal(await browser.evaluate(panel + '.querySelector(".airk-outcome details").open'), false);
   assert.deepEqual(JSON.parse(await browser.evaluate(panel + '.querySelector(".airk-outcome pre").textContent')), startError);
   await capture('editor-service-start-failed');
+  const connectionCheck = '[aria-label="Agent check"]';
+  const checkButton = '[...document.querySelectorAll(' + JSON.stringify(connectionCheck + ' button')
+    + ')].find(button => button.textContent.trim() === "Check installed agents and sign-in")';
+  const checkFailure = {
+    ...observation('workbench.clients', null), ok: false,
+    error: 'The fixture could not check its agent. Try again.',
+    nativeError: { airkctl_error: 1, class: 'refused', code: 'fixture_agents_unavailable',
+      message: 'The fixture could not check its agent. Try again.', retryable: false },
+  };
+  await show('agents', {
+    agentCheckPending: true,
+    observations: [observation('agents.list', { entries: [{ agent: 'codex', status: null }] })],
+  });
+  await browser.observed('document.querySelector(' + JSON.stringify(connectionCheck) + ') != null');
+  assert.equal(await browser.evaluate(checkButton + '?.disabled'), true);
+  await contains('Checking installed agents and sign-in…');
+  assert.ok(await browser.evaluate('!!(document.querySelector(' + JSON.stringify(connectionCheck)
+    + ').compareDocumentPosition(document.querySelector(\'[aria-label="Detected agents"]\')) & Node.DOCUMENT_POSITION_FOLLOWING)'));
+  assert.equal(await browser.evaluate('[...document.querySelectorAll("#shared-management button")].find(button => '
+    + 'button.textContent.trim() === "Review connection")?.disabled'), true);
+  await show('agents', { observations: [
+    observation('agents.list', { entries: [{ agent: 'codex', status: null }] }),
+    checkFailure,
+  ] });
+  await contains(checkFailure.nativeError.message);
+  const retry = '[...document.querySelectorAll(' + JSON.stringify(connectionCheck + ' button')
+    + ')].find(button => button.textContent.trim() === "Try again")';
+  await browser.observed(retry + ' != null');
+  await browser.evaluate(retry + '.click()');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-clients' });
+  await show('agents', { observations: [
+    observation('agents.list', { entries: [{ agent: 'codex', status: null }] }),
+    observation('workbench.clients', { clients: [{ adapter_id: 'codex', available: true, status_label: null }] }),
+  ] });
+  await contains('Ready to use');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(checkFailure.nativeError.message) + ')'), false);
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Checking installed agents and sign-in…")'), false);
+
+  const missingAgentDirections = 'The agent may still be installed. In AIRK Management in the browser, open Agents, select Find installed agents, then open Folders searched.';
+  assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(missingAgentDirections) + ')'), false);
+  await show('agents', { observations: [
+    observation('agents.list', { entries: [{ agent: 'codex', status: null }] }),
+    observation('workbench.clients', { clients: [
+      { adapter_id: 'codex', executable: 'C:\\Fixture\\codex.exe', available: true, status_label: null },
+      { adapter_id: 'grok', executable: null, available: false, status_label: 'Client executable unavailable' },
+    ] }),
+  ] });
+  await contains(missingAgentDirections);
+  const agentRows = '[aria-label="Detected agents"] tbody tr';
+  const statuses = await browser.evaluate('[...document.querySelectorAll(' + JSON.stringify(agentRows)
+    + ')].map(row => [row.cells[0].innerText, row.cells[2].innerText])');
+  assert.deepEqual(statuses, [['Codex', 'Ready to use'], ['Grok', 'Not found']]);
   await show('agents', { observations: [
     observation('agents.list', { entries: [{ agent: 'codex', status: null }] }),
     observation('workbench.clients', { clients: [{ adapter_id: 'codex', available: true, status_label: null }] }),
@@ -975,6 +1027,23 @@ window.adminReply = function(message) {
   await contains('Ready to use');
   assert.equal(await browser.evaluate(panel + '.innerText.includes("127.0.0.1")'), false);
   await capture('editor-agents');
+  const codexSettings = 'document.querySelector("#shared-management button[aria-label=\\"Agent settings for Codex\\"]")';
+  await browser.observed(codexSettings + ' != null');
+  await browser.evaluate(codexSettings + '.click()');
+  await contains('Codex settings');
+  await contains('Skills');
+  await contains('Activity recording');
+  await contains('Policy');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Agent connections")'), false);
+  await click('Check skills and permissions', '#shared-management button');
+  const profileRequests = 'window.fixtureMessages.filter(message => message.type === "agent-skills" || message.type === "agent-level")';
+  await browser.observed(profileRequests + '.length >= 2');
+  assert.deepEqual(await browser.evaluate(profileRequests + '.slice(-2)'), [
+    { type: 'agent-skills', agent: 'codex' },
+    { type: 'agent-level', agent: 'codex' },
+  ]);
+  await click('Back to Agents', '#shared-management button');
+  await contains('Agent connections');
   await click('Review connection');
   await contains('Add the AIRK connection to the selected client configuration.');
   await capture('editor-agents-review');
@@ -1095,10 +1164,19 @@ window.adminReply = function(message) {
   const hooks = { ...observation('agents.hooks', { events: [{ event: 'SessionEnd', installed: true, current: true }] }),
     input: { argv: ['agents', 'hooks', 'status', '--client', 'codex'] } };
   const config = folder + '\\.vscode\\mcp.json';
+  const recovery = {
+    path: 'C:\\Fictional AIRK recovery\\.airk\\agent-edits\\v1\\17\\mcp.json.before',
+    message: 'The recovery copy at C:\\Fictional AIRK recovery\\.airk\\agent-edits\\v1\\17\\mcp.json.before holds your earlier settings. '
+      + 'When you no longer need the copy, you can delete its folder at C:\\Fictional AIRK recovery\\.airk\\agent-edits\\v1\\17.',
+  };
   const agentEntry = { agent: 'copilot', scope: 'project', file: config, serverKey: 'airk', status: 'ok' };
   const connectionList = observation('agents.list', { entries: [agentEntry] });
   const connect = { ...observation('agents.connect', { client: 'copilot', file: config, changed: true,
-    hooks: { skipped: 'private diagnostic' } }), input: { argv: ['agents', 'connect', '--client', 'vscode', '--project-folder', folder] } };
+    hooks: { skipped: 'private diagnostic' }, recovery }), input: {
+      argv: ['agents', 'connect', '--client', 'vscode', '--project-folder', folder] } };
+  await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { writeText: async value => { window.copiedAgentRecoveryPath = value; } }
+  }); window.copiedAgentRecoveryPath = undefined;`);
   await show('agents', { observations: [connectionList] });
   const clientChoice = 'document.querySelector("#shared-management select:has(option[value=\\"vscode\\"])")';
   await choose(clientChoice, 'vscode');
@@ -1110,17 +1188,60 @@ window.adminReply = function(message) {
   await contains('Connection added');
   await contains('AIRK could not install the recording hooks');
   await contains('AIRK could not check the current connections.');
+  await contains(recovery.message);
+  await contains('The downloaded result includes local paths.');
   const connectionOutcome = 'document.querySelector("[aria-label=\\"Connection result\\"]")';
   await see(connectionOutcome + '?.querySelector("details")?.open === false');
+  assert.deepEqual(JSON.parse(await browser.evaluate(connectionOutcome + '.querySelector(".airk-technical-details pre").textContent')).output.recovery, recovery);
+  await click('Copy recovery path', '[aria-label="Connection result"] button');
+  await see('window.copiedAgentRecoveryPath === ' + JSON.stringify(recovery.path));
+  assert.equal(await browser.evaluate('window.copiedAgentRecoveryPath'), recovery.path);
   assert.equal(await browser.evaluate(panel + '.innerText.includes("private diagnostic")'), false);
   await capture('editor-agents-connection-confirmed');
   await click('Check connections again');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'refresh' });
 
+  const manual = {
+    client: 'vscode', scope: 'project', file: config, format: 'json',
+    text: '{\n  "servers": {\n    "airk": {\n      "url": "http://127.0.0.1:9898/mcp"\n    }\n  }\n}\n',
+  };
+  const automaticPolicy = {
+    reason: 'automatic_policy', file: config, detail: 'The parent folder has a package policy that requires a manual edit.', manual,
+  };
+  const manualRequired = {
+    airkctl_error: 1, class: 'refused', code: 'agent_config_edit_refused',
+    message: 'AIRK requires a manual connection edit for this configuration.', retryable: false, native: automaticPolicy,
+  };
+  const connectRefused = {
+    ...observation('agents.connect', { code: manualRequired.code, result: { error: manualRequired } }),
+    ok: false, error: manualRequired.message, nativeError: manualRequired,
+    input: { argv: ['agents', 'connect', '--client', 'vscode', '--project-folder', folder] },
+  };
+  await show('agents', { observations: [connectionList, connectRefused] });
+  await contains(automaticPolicy.detail);
+  await contains(manual.file);
+  await contains(manual.text);
+  await click('Copy entry', '[aria-label="Connection result"] button');
+  await see('window.copiedAgentRecoveryPath === ' + JSON.stringify(manual.text));
+
+  const recoveryRequired = { ...manualRequired, native: { ...automaticPolicy, reason: 'recovery_copy_unavailable' } };
+  await show('agents', { observations: [connectionList, { ...connectRefused, nativeError: recoveryRequired }] });
+  await contains('Could not save a recovery copy');
+  await contains('Save a copy of the configuration before editing it manually.');
+  await contains(automaticPolicy.detail);
+  await contains(manual.text);
+
+  const unfamiliar = { ...manualRequired, message: 'AIRK declined this configuration change.',
+    native: { ...automaticPolicy, reason: 'future_agent_reason' } };
+  await show('agents', { observations: [connectionList, { ...connectRefused, nativeError: unfamiliar }] });
+  await contains(unfamiliar.message);
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("future_agent_reason")'), false);
+  assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(manual.text) + ')'), false);
+
   const reviewed = { entries: [agentEntry, { ...agentEntry, agent: 'codex', file: folder + '\\.codex\\config.toml' }] };
   const removalResult = { reviewedList: reviewed, result: { actions: [
     { file: config, serverKey: 'airk', changed: true, error: null },
-    { file: reviewed.entries[1].file, serverKey: 'airk', changed: null, error: 'private refusal' },
+    { file: reviewed.entries[1].file, serverKey: 'airk', changed: null, error: 'The configuration changed during review.' },
   ], blockers: [] } };
   const partial = { ...observation('agents.remove', removalResult), ok: false };
   await show('agents', { observations: [connectionList, partial] });
@@ -1131,17 +1252,27 @@ window.adminReply = function(message) {
   await see(outcomes + '?.rows.length === 3');
   assert.deepEqual(await browser.evaluate('[...(' + outcomes + ').tBodies[0].rows].map(row => [row.cells[0].textContent, row.cells[2].textContent])'),
     [['GitHub Copilot', 'Removed'], ['Codex', 'Could not change']]);
-  assert.equal(await browser.evaluate(panel + '.innerText.includes("private refusal")'), false);
+  await contains('The configuration changed during review.');
   await capture('editor-agents-connection-partial');
 
   const refused = { ...observation('agents.remove', { reviewedList: reviewed, result: { actions: [
-    { file: config, serverKey: 'airk', changed: null, error: 'Automatic editing cannot safely retain a recovery copy here.' },
+    { file: config, serverKey: 'airk', changed: null, reason: 'recovery_copy_unavailable', error: 'The settings folder cannot keep a private copy.' },
   ], blockers: [] } }), ok: false };
   await show('agents', { observations: [connectionList, refused] });
   await contains('Could not save a recovery copy');
   await contains('Save a copy of the configuration before editing it manually.');
   await contains('Remove the AIRK entry manually from this configuration.');
   await capture('editor-agents-connection-refused');
+
+  const unknownRemove = { ...refused, output: { reviewedList: reviewed, result: { actions: [
+    { file: config, serverKey: 'airk', changed: null, reason: 'future_agent_reason',
+      error: 'The agent did not allow this change.' },
+  ], blockers: [] } } };
+  await show('agents', { observations: [connectionList, unknownRemove] });
+  await contains('Could not change');
+  await contains('The agent did not allow this change.');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("future_agent_reason")'), false);
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Could not save a recovery copy")'), false);
 
   const uncertain = { ...connect, ok: false, output: null, error: 'session_outcome_unknown' };
   await show('agents', { observations: [connectionList, uncertain] });
@@ -1155,7 +1286,12 @@ window.adminReply = function(message) {
   await show('agents', { observations: [uncertain, { ...connectionList, capturedAt: new Date(timestamp + 10).toISOString() }] });
   await contains('Review the connection table before trying another change.');
 
-  await show('agents', { ...activityState, observations: [activityList, activityMetadata, hooks] });
+  await show('agents', { ...activityState, observations: [
+    observation('workbench.clients', { clients: [{ adapter_id: 'codex', available: true, status_label: null }] }),
+    activityList, activityMetadata, hooks,
+  ] });
+  await click('Agent settings', '#shared-management button[aria-label="Agent settings for Codex"]');
+  await contains('Codex settings');
   const openDetail = async label => {
     const target = '[...document.querySelectorAll("#shared-management summary")].find(summary => summary.textContent.trim() === '
       + JSON.stringify(label) + ')';
@@ -1171,7 +1307,7 @@ window.adminReply = function(message) {
   await contains('This changes whether AIRK records future hook events');
   await capture('editor-agents-activity-recording-review');
   await click('Cancel');
-  await openDetail('Activity recording');
+  await click('Back to Agents', '#shared-management button');
   await openDetail('Browse saved run activity');
   const agentsSession = 'document.querySelector(' + JSON.stringify('select:has(option[value="' + savedSession + '"])') + ')';
   await choose(agentsSession, savedSession);

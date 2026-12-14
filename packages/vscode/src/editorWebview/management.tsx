@@ -4,7 +4,6 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { presentResult } from '../../../ui/src/resultPresenter';
 import { AgentActivityHooks, Agents, type AgentActivityOwner, type AgentConnectionView } from '../../../admin/src/agents';
 import { AgentProfiles, type EditorAgentProfiles } from '../../../admin/src/AgentProfiles';
-import { AgentSettings } from '../../../admin/src/settings';
 import { ServiceWorkspace } from '../../../admin/src/service';
 import { indexStatusView, READINESS_LABEL } from '../../../admin/src/indexStatus';
 import { IndexLibrary } from '../../../admin/src/indexLibrary';
@@ -107,6 +106,7 @@ type SharedState = WorkspaceWire & { screen: string; serviceInstance?: string; w
   lifecycle?: LifecycleState;
   recordActivityScope?: unknown;
   recordActivityPending?: boolean;
+  agentCheckPending?: boolean;
 };
 type AgentRequest = { type: 'agent-clients' | 'agent-repair' | 'agent-disconnect' | 'open-folder' }
   | { type: 'agent-connect'; client: 'claude' | 'codex' | 'vscode'; project: string }
@@ -117,7 +117,7 @@ type AgentRequest = { type: 'agent-clients' | 'agent-repair' | 'agent-disconnect
   | { type: 'agent-silence'; action: 'list' | 'add' | 'remove'; project?: string }
   | { type: 'agent-sessions'; index: string; after?: string; session?: string; review?: string }
   | { type: 'run-activity'; index: string; session: string; cursor?: string };
-type SharedRequest = CatalogExportRequest | AgentRequest | { type: 'service-command' | 'service-reconnect' } | AdminUiRequest | IndexStatusRequest | WorkspaceMessage | { type: 'refresh' | 'open-workbench' | 'open-guides'; } | { type: 'screen'; screen: 'jobs' | 'workspace' };
+type SharedRequest = CatalogExportRequest | AgentRequest | { type: 'service-command' | 'service-reconnect' } | AdminUiRequest | IndexStatusRequest | WorkspaceMessage | { type: 'refresh' | 'open-workbench' | 'open-guides'; } | { type: 'screen'; screen: 'jobs' | 'workspace' | 'service' };
 type SharedProps = { state: SharedState; send(message: SharedRequest): void };
 
 let sharedPage: { root: HTMLElement; props: SharedProps } | undefined;
@@ -149,8 +149,9 @@ async function indexStatus(id: string, send: SharedProps['send']): Promise<CallR
       retry_after_ms: error?.retry_after_ms, native: observed.output } } };
 }
 
-function agentView(state: SharedState, send: SharedProps['send']): AgentConnectionView {
+function agentView(state: SharedState, send: SharedProps['send'], openSettings: (agent: string) => void): AgentConnectionView {
   const find = (operation: string) => [...state.observations].reverse().find(row => row.operation === operation && row.ok)?.output;
+  const checkResult = [...state.observations].reverse().find(row => row.operation === 'workbench.clients');
   const checks = (find('workbench.clients') as { clients?: AgentConnectionView['checks'] } | undefined)?.clients;
   const latestConnectionRead = state.observations.reduce<PublicManagementObservation | undefined>((latest, row) =>
     row.operation === 'agents.list' && (!latest || row.capturedAt >= latest.capturedAt) ? row : latest, undefined);
@@ -164,12 +165,15 @@ function agentView(state: SharedState, send: SharedProps['send']): AgentConnecti
   return {
     folders: state.workspaceFolders,
     ready: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready',
-    checks, connections, action, needsCheck, pending: state.busy,
+    checks, connections, action, needsCheck,
+    checkResult, checkPending: state.agentCheckPending, pending: state.busy || state.agentCheckPending,
     readFailed: latestConnectionRead?.ok === false,
     previousConnections: !!connections?.length && (latestConnectionRead?.ok === false
       || !!action && !!lastSuccessfulRead && lastSuccessfulRead.capturedAt <= action.capturedAt),
     results: state.observations.filter(row => row.operation === 'agents.list' || row.operation === 'workbench.clients').map(technical),
     readConnections: () => send({ type: 'refresh' }),
+    openService: () => send({ type: 'screen', screen: 'service' }),
+    openSettings,
     openFolder: () => send({ type: 'open-folder' }),
     check: () => send({ type: 'agent-clients' }),
     connect: (client, project) => send({ type: 'agent-connect', client, project }),
@@ -222,29 +226,32 @@ function agentActivity(state: SharedState, send: SharedProps['send']): AgentActi
   };
 }
 
-function AgentPolicy() {
-  const [visited, setVisited] = useState(false);
-  return <details class="panel" onToggle={event => { if (event.currentTarget.open) setVisited(true); }}>
-    <summary>Agent policy settings</summary>
-    {visited && <AgentSettings />}
-  </details>;
+function EditorAgents({ state, send }: SharedProps): JSX.Element {
+  const [selectedAgent, setSelectedAgent] = useState<AgentCli>();
+  const openSettings = (agent: string) => {
+    if (agent === 'claude' || agent === 'codex' || agent === 'copilot'
+      || agent === 'grok' || agent === 'agy' || agent === 'gemini') setSelectedAgent(agent);
+  };
+  if (selectedAgent) return <>
+    <button type="button" class="secondary" onClick={() => setSelectedAgent(undefined)}>Back to Agents</button>
+    <AgentProfiles key={selectedAgent} selectedAgent={selectedAgent} editor={editorProfiles(state, send)} />
+    <AgentActivityHooks key={`hooks-${selectedAgent}`} selectedAgent={selectedAgent} owner={agentActivity(state, send)} />
+  </>;
+  return <Agents editor={agentView(state, send, openSettings)} personal={
+    <SavedRunActivity key={JSON.stringify(state.recordActivityScope) ?? ''}
+      folders={state.recordActivityScope ? state.workspaceChoices : []} pending={state.busy || state.recordActivityPending === true}
+      observations={state.observations} scope={state.recordActivityScope}
+      chooseFolders={() => send({ type: 'screen', screen: 'workspace' })}
+      list={(index, after) => send({ type: 'agent-sessions', index, ...(after ? { after } : {}) })}
+      read={(index, session, cursor) => send({ type: 'run-activity', index, session, ...(cursor ? { cursor } : {}) })}
+      remove={(index, session, review) => send({ type: 'agent-sessions', index, session, ...(review ? { review } : {}) })}
+    />
+  } />;
 }
 
 function showPage(root: HTMLElement, { state, send }: SharedProps) {
   if (state.screen === 'agents') {
-    render(<Agents editor={agentView(state, send)} personal={<>
-      <details class="panel"><summary>Skills and permissions</summary><AgentProfiles editor={editorProfiles(state, send)} /></details>
-      <AgentActivityHooks owner={agentActivity(state, send)} />
-      <SavedRunActivity key={JSON.stringify(state.recordActivityScope) ?? ''}
-        folders={state.recordActivityScope ? state.workspaceChoices : []} pending={state.busy || state.recordActivityPending === true}
-        observations={state.observations} scope={state.recordActivityScope}
-        chooseFolders={() => send({ type: 'screen', screen: 'workspace' })}
-        list={(index, after) => send({ type: 'agent-sessions', index, ...(after ? { after } : {}) })}
-        read={(index, session, cursor) => send({ type: 'run-activity', index, session, ...(cursor ? { cursor } : {}) })}
-        remove={(index, session, review) => send({ type: 'agent-sessions', index, session, ...(review ? { review } : {}) })}
-      />
-      {owner.isOpen() && <AgentPolicy />}
-    </>} />, root);
+    render(<EditorAgents state={state} send={send} />, root);
     return;
   }
   if (state.screen === 'service') {

@@ -100,6 +100,7 @@ export interface ManagementState extends ScoringPanelState {
     readonly workspaceChoices: readonly WorkspaceChoice[];
     readonly workspaceRevision?: ReviewedWorkspace;
     readonly workspaceFolders: readonly string[];
+    readonly agentCheckPending?: boolean;
     readonly recordActivityPending?: boolean;
 }
 export const SCORING_KEYS = {
