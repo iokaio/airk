@@ -10,9 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const src = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
-const bundle = await build({ stdin: { contents: `export { manualEntriesOf } from './agents';`, resolveDir: src, sourcefile: 'u110-snippets.ts' },
+const bundle = await build({ stdin: { contents: `export { agentRecordingClient, manualEntriesOf } from './agents';`, resolveDir: src, sourcefile: 'u110-snippets.ts' },
   bundle: true, write: false, platform: 'node', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact' });
-const { manualEntriesOf } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { agentRecordingClient, manualEntriesOf } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 test('native manual entries preserve exact text, target and format, while malformed rows stay unavailable', () => {
   const entries=[{client:'claude',scope:'project',file:'/work/a & b/.mcp.json',format:'json',text:'{\n  "mcpServers": {}\n}\n'},
@@ -24,6 +24,15 @@ test('native manual entries preserve exact text, target and format, while malfor
   const invalid=[null,{}, {...entries[0],text:42},{...entries[0],format:'xml'},{...entries[0],client:'unknown'}];
   assert.deepEqual(manualEntriesOf({phase:'done',result:{kind:'ok',envelope:{result:{manual:invalid}}}}),[]);
   assert.deepEqual(manualEntriesOf({phase:'idle'}),[]);
+});
+
+test('the recording client preserves the Claude alias and supported CLI values', () => {
+  assert.equal(agentRecordingClient('claude'), 'claude');
+  assert.equal(agentRecordingClient('claude-code'), 'claude');
+  assert.equal(agentRecordingClient('codex'), 'codex');
+  assert.equal(agentRecordingClient('copilot'), 'copilot');
+  assert.equal(agentRecordingClient('gemini'), undefined);
+  assert.equal(agentRecordingClient('cursor'), undefined);
 });
 
 test('U110 and local trust plan C: the Agents page source offers no credential, revoke, connection-id or certificate-trust flow', async () => {

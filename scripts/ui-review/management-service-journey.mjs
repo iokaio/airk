@@ -1091,11 +1091,17 @@ async function exercise(port, fixture, host, results) {
     configuredAgent = config;
     return { preflightHooks, connected, reviews: port.agentReviews.slice() };
   });
-  if (!browserHost && fixture.agentHomes) await run('Agents / check, pause and resume recording for the private folder', 'airk agents silence', async () => {
+  if (!browserHost && fixture.agentHomes) await run('Agents / check hooks, pause and resume recording for the private folder', 'airk agents hooks status, agents silence', async () => {
     assert.ok(inside(fixture.scratch, await realpath(fixture.control)));
     assert.ok(configuredAgent, 'The fixture must connect GitHub Copilot before checking its recording controls');
     await port.click('Agent settings for GitHub Copilot');
     await port.disclose('Activity recording');
+    await port.click('Check recording hooks');
+    const hooks = await port.ownerObservation('agents.hooks');
+    assert.deepEqual(hooks.input.argv, ['agents', 'hooks', 'status', '--client', 'copilot', '--output', 'json']);
+    assert.ok(inside(fixture.agentHomes.COPILOT_HOME, await realpath(hooks.output.file)),
+      'Check must read the hook configuration in the isolated Copilot home');
+    await port.text('installed for GitHub Copilot.');
     await port.click('Check paused folders');
     const before = await port.ownerObservation('agents.silence', value => Array.isArray(value.silent_folders));
     assert.ok(!before.output.silent_folders.some(path => comparableFolder(path) === comparableFolder(fixture.folder)));
@@ -1109,7 +1115,7 @@ async function exercise(port, fixture, host, results) {
     }
     await port.click('Back to Agents');
     await port.text('Agent connections');
-    return { restored: true, folder: fixture.folder, reviews: port.agentReviews.slice() };
+    return { hooks, restored: true, folder: fixture.folder, reviews: port.agentReviews.slice() };
   });
   if (configuredAgent) await run('Agents / check existing project connections', 'airk agents repair', async () => {
     await port.click('Review repairs');
