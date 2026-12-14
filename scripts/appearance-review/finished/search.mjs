@@ -21,9 +21,11 @@ const ICONS = { Search: 'M14 14l4 4 M15 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0', Eviden
   Help: 'M10 1a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M7 7q0-4 4-3 5 2 0 6l-1 2m0 2v1' };
 const entries = current => (name, count) => `<a href="#"${name === current ? ' aria-current="page"' : ''}><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor"
   stroke-width="1.5" stroke-linejoin="round"><path d="${ICONS[name]}"/></svg><span class="wk-nav-label">${name}</span>${count ? `<span class="wk-count">${count}</span>` : ''}</a>`;
-const TREE = `<section class="wk-project-tree"><details class="wk-tree-node wk-named-root" open><summary><span></span><span title="">payments-api</span></summary>
-  ${['src/config/retry.ts', 'src/payments/retry_policy.ts', 'src/server.ts'].map(file => `<button type="button" class="wk-tree-file">${file.replaceAll('/', '/<wbr>')}</button>`).join('')}</details>
-  ${['payments-web', 'payments-docs'].map(name => `<details class="wk-tree-node wk-named-root"><summary><span></span><span title="">${name}</span></summary></details>`).join('')}</section>`;
+const TREE = `<section class="wk-project-tree"><details class="wk-tree-node wk-named-root" open><summary><span></span><span title="">payments-api</span></summary><small class="wk-tree-status">Indexed files · Monitoring updates · Searched</small>
+  ${['src/config/retry.ts', 'src/payments/retry_policy.ts', 'src/server.ts'].map(file => `<button type="button" class="wk-tree-file">${file.replaceAll('/', '/<wbr>')}</button>`).join('')}
+  ${['Search', 'Manage', 'Jobs'].map(name => `<button type="button" class="wk-tree-file wk-tree-action">${name}</button>`).join('')}</details>
+  ${['payments-web', 'payments-docs'].map(name => `<details class="wk-tree-node wk-named-root"><summary><span></span><span title="">${name}</span></summary></details>`).join('')}</section>
+  <button type="button" class="wk-find-folders">Find unindexed folders…</button>`;
 
 /** The whole page: title bar, side menu, search and conversation. */
 export function page(mode, { work, chat, held = 1, folders = '3 indexed folders', tree, closed, heading: title = 'Search', current = 'Search', picker = select('Project', project.name) }) {
@@ -70,7 +72,7 @@ const recipient = (agent, off, folder = api.path, agentOff = off) => `<div class
 const caution = '<p class="caution">This client can write elsewhere.</p>';
 const viewTabs = (current, events) => `<div class="wk-agent-tabs">${['Conversation', 'Context (1)', ...(events ? [`Tool activity (${events})`] : [])].map(name =>
   `<button type="button" aria-pressed="${name.startsWith(current)}">${name}</button>`).join('')}</div>`;
-const attached = `<label class="attach"><input type="checkbox" checked> Attach selected evidence (1 item)</label><p class="attached">${code('src/config/retry.ts')} · lines 12–18 · 214 bytes will be sent</p>`;
+const attached = `<label class="attach"><input type="checkbox" checked> Attach selected evidence (1 item)</label><p class="attached">${code('src/config/retry.ts')} · lines 12–18 · 241 bytes of selected text</p>`;
 const message = (text, off) => `<label class="message"><span>Message</span><textarea${off ? ' disabled' : ''} placeholder="Message the agent about this project…">${text}</textarea></label>`;
 const send = (reason, { preview = true, ready = false, busy, extra = '' } = {}) => `<div class="row-actions send">${busy ? primary('Preparing preview…', true) : button('Preview outgoing turn', ready ? '' : 'wk-primary', !preview)}${button('Send', ready ? 'wk-primary' : '', !ready)}${extra}</div>${reason ? `<p class="why">${reason}</p>` : ''}`;
 const options = details('Instructions and saved permission');
@@ -90,8 +92,8 @@ const opened = (file = '', text = PASSAGE) => `<div class="passage-head"><h3>Ind
 const failed = `<div class="alert" role="alert"><p><strong>Could not open this passage.</strong> The indexed text for this result is unavailable. Search again to find the current one.</p><div class="row-actions">${button('Try again')}${button('Search again')}${button('Close', 'wk-link')}</div></div>${details()}`;
 /** The review takes the place of the results in both hosts. */
 const summary = `<dl class="reviewed"><dt>Agent</dt><dd>Codex · OpenAI</dd><dt>Working folder</dt><dd>${code(api.path)}</dd><dt>Permission</dt><dd>Ask before editing</dd><dt>Can read</dt><dd>payments-api, payments-web, payments-docs</dd>
-  <dt>Billing</dt><dd>Unknown</dd><dt>Earlier messages</dt><dd>None</dd><dt>Instructions</dt><dd>None</dd><dt>Sub-agents</dt><dd>Off. The terminal Workbench can allow them with ${code('/subagents&nbsp;on')}.</dd></dl>`;
-const packet = (stale = '') => `<section class="wk-card review">${stale}<h2>Message</h2><p>${MESSAGE}</p><h2>Included evidence</h2><p>1 excerpt · 214 of 8,192 bytes</p><p>payments-api · ${code('src/config/retry.ts')} · lines 12–18</p>
+  <dt>Billing</dt><dd>Unknown</dd><dt>Earlier messages</dt><dd>None</dd><dt>Instructions</dt><dd>Base instruction</dd><dt>Sub-agents</dt><dd>Off. The terminal Workbench can allow them with ${code('/subagents&nbsp;on')}.</dd></dl>`;
+const packet = (stale = '') => `<section class="wk-card review">${stale}<h2>Message</h2><p>${MESSAGE}</p><h2>Included evidence</h2><p>1 excerpt · 882 of 8,192 bytes</p><p>payments-api · ${code('src/config/retry.ts')} · lines 12–18</p>
   <pre>${PASSAGE}</pre><h2>Left out of this message</h2><p>payments-api · ${code('src/payments/retry_policy.ts')} · lines 21–29 <span class="removed">You removed it</span>${button('Restore', 'wk-link')}</p>${details()}
   <div class="row-actions">${button('Edit selection')}${button('Back to search')}</div></section>`;
 const review = { current: 'Context', heading: 'Review outgoing message' };
@@ -120,19 +122,19 @@ export const groupsOfStates = [
       chat: pane(recipient('Codex · Ready', true, 'No folder yet', false) + viewTabs('Conversation').replace(' (1)', '') + message('') + options + send('Add a folder to this project first.', { preview: false })) },
     { name: 'passage-open', title: 'A passage open in place', caption: 'The passage opens under its own row. Pin to brief is here, not on every row.', ...searched(passages, { 0: { added: true, body: opened() } }) },
     { name: 'passage-failed', title: 'A passage that could not be opened', caption: 'The message appears on the row you pressed, and the other results are not affected.', ...searched(passages, { 0: { added: true }, 1: { body: failed } }) },
-    { name: 'added', title: 'Added to context', caption: 'The row changes, the Context count goes up, and the conversation shows what will be sent.', held: 2,
+    { name: 'added', title: 'Added to context', caption: 'The row changes, the Context count goes up, and the conversation shows what is selected.', held: 2,
       work: results(found, list(passages, { 0: { added: true }, 3: { added: true } })),
-      chat: ready.replace('Context (1)', 'Context (2)').replace('(1 item)', '(2 items)').replace('lines 12–18 · 214 bytes will be sent', `lines 12–18<br>${code('guides/retries.md')} · lines 8–14<br>486 bytes will be sent`) },
+      chat: ready.replace('Context (1)', 'Context (2)').replace('(1 item)', '(2 items)').replace('lines 12–18 · 241 bytes of selected text', `lines 12–18<br>${code('guides/retries.md')} · lines 8–14<br>300 bytes of selected text`) },
     { name: 'more-results', title: 'More results than one page', caption: 'Load more adds to the list. It appears only when there is more to read.', ...searched(passages, inContext),
       work: results('5 matches shown · more available · 3 of 3 indexes searched', list(passages, inContext) + `<div class="more">${button('Load more results')}</div>`) },
     { name: 'cut-short', title: 'Results cut short', caption: 'When the rest cannot be loaded, the page says so and what to do. Details is open here to show what it holds.',
       work: results('5 matches shown · cut short · 3 of 3 indexes searched · ' + scored, list(passages, inContext), '<div class="coverage"><span>Results were cut short; narrow the search.</span></div>',
-        details('Details · 3 indexes · 2 partial source outlines', `<ul class="detail-list"><li>payments-api · 2 matches · searched · revision 12</li><li>payments-web · 2 matches · searched · revision 9</li><li>payments-docs · 1 match · searched · revision 4</li><li>Partial source outlines (2): ${code('src/server.ts')}, ${code('src/legacy/ledger.ts')}</li><li>5 of 5 passages scored</li></ul>${details('Raw result')}<div class="row-actions">${button('Copy')}${button('Export…')}</div>`, true)), chat: ready },
+        details('Details · 3 indexes · 2 partial source outlines', `<ul class="detail-list"><li>payments-api · Indexed version 12 · Couldn’t confirm whether the index is up to date · Searched · Text not checked · 2 matches</li><li>payments-web · Indexed version 9 · Couldn’t confirm whether the index is up to date · Searched · Text not checked · 2 matches</li><li>payments-docs · Indexed version 4 · Couldn’t confirm whether the index is up to date · Searched · Text not checked · 1 match</li><li>Partial source outlines (2): ${code('src/server.ts')}, ${code('src/legacy/ledger.ts')}</li><li>5 of 5 passages scored</li></ul>${details('Raw result')}${details('Export…')}`, true)), chat: ready },
     { name: 'browse-files', title: 'Browsing files', caption: 'Browse files opens the project tree in the side menu. Today the tree is always there, under nineteen entries.', tree: true, ...searched(passages, inContext) },
   ]],
   ['Agent conversation', [
     { name: 'no-agent', title: 'No agent installed', caption: 'The conversation says what is missing and where to set it up. Search works without an agent.', ...searched(passages, inContext),
-      chat: blocked('No agent found', `<div class="coverage"><span>No supported agents were found. Install Claude Code, Codex, GitHub Copilot, Grok, Google Antigravity or Gemini CLI.</span>${button('Open Agents in Management')}</div>`, 'Install an agent, then press Refresh agents.') },
+      chat: blocked('No agent found', `<div class="coverage"><span>No supported agents were found. Install Claude Code, Codex, GitHub Copilot, Grok or Google Antigravity.</span>${button('Open Agents in Management')}</div>`, 'Install an agent, then press Refresh agents.') },
     { name: 'not-signed-in', title: 'The agent is not signed in', caption: 'The chosen agent stays chosen, with its sign-in command beside it.', ...searched(passages, inContext),
       chat: blocked('Codex · Not signed in', `<div class="coverage"><span>Codex is not signed in. Run this in a terminal, then press Refresh agents.</span></div><code class="command">codex login</code><div class="row-actions">${button('Copy command')}</div>`, 'Sign in to Codex to preview this turn.', false) },
     { name: 'helper-missing', title: 'The browser helper is not running', caption: 'The exact command takes the place of controls that cannot work without it. Today you find this only inside a closed section.', ...searched(passages, inContext),
@@ -161,7 +163,7 @@ export const groupsOfStates = [
 ];
 
 export const differences = [
-  ['Selected evidence shows how many bytes will be sent.', 'The count is in the product today, and it should follow the Attach switch. The revision moved from this line to the passage’s Details.'],
+  ['Selected evidence shows how many bytes of text are selected. After a preview it shows how many bytes will be sent.', 'Only the service knows the size it sends, so that number comes from the preview. It follows the Attach switch. The revision moved from this line to the passage’s Details.'],
   ['One line beside Type and Scope says what the chosen type finds.', 'The names alone do not tell a new user which type to choose.'],
   ['The project menu shows how many indexed folders the project has.', 'You can see at once whether there is anything to search.'],
   ['Working folder and Permission are menus.', 'You choose both today. The After panel printed them as text.'],

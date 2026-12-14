@@ -706,7 +706,7 @@ export function BrowserSearch(props: {
       <summary>Raw result</summary>
       <pre>{JSON.stringify({ search: result.native, outlines: result.titleReads ?? [], localScoring: result.scoring }, null, 2)}</pre>
     </details>}
-    {exportPages.length > 0 && <WorkbenchExportControls project={props.project.id} kind="evidence" pages={exportPages} />}
+    {exportPages.length > 0 && <WorkbenchExportControls project={props.project.id} kind="evidence" label="Export…" pages={exportPages} />}
   </details> : null;
 
   const orderControl = result && firstOrder?.canToggle

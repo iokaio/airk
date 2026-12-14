@@ -23,7 +23,7 @@ export async function retainedExportDocument(project: string | undefined, reques
 }
 
 export function WorkbenchExportControls(props: {
-  project?: string; kind: WorkbenchExportKind; pages: WorkbenchExportPage[]; filter?: string;
+  project?: string; kind: WorkbenchExportKind; pages: WorkbenchExportPage[]; filter?: string; label?: string;
 }): JSX.Element {
   const nativeCatalogExport = useContext(NativeCatalogExport);
   const [choices, showChoices] = useState<Choice[]>();
@@ -77,7 +77,7 @@ export function WorkbenchExportControls(props: {
   }
 
   return <details class="wb-export">
-    <summary>Export {props.kind}</summary>
+    <summary>{props.label ?? 'Export ' + props.kind}</summary>
     <label>Format <select value={format} disabled={busy} onChange={event => setFormat(event.currentTarget.value === 'markdown' ? 'markdown' : 'json')}>
       <option value="json">JSON</option><option value="markdown">Markdown</option>
     </select></label>

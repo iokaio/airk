@@ -256,7 +256,8 @@ test('a delayed workbench.turn.read shows checking, keeps Search and Stop usable
   const firstRead = Promise.withResolvers();
   const secondRead = Promise.withResolvers();
   const streamHeld = Promise.withResolvers();
-  let readCalls = 0;
+  // The conversation and its Tool activity both read the turn, in no fixed order. Every read that starts in a stage waits for it.
+  let stage = firstRead;
   const service = turnService({ stream: async () => streamHeld.promise });
   try {
     await withWorkbench(searchPage, async ({ browser, user }) => {
@@ -270,13 +271,16 @@ test('a delayed workbench.turn.read shows checking, keeps Search and Stop usable
       await user.see(`${ROWS}.length === 2`);
       assert.equal(await browser.evaluate(`${PANE_BUTTON('Stop')}.disabled`), false);
 
+      stage = undefined;
       firstRead.resolve();
       await user.see(PANE_SAYS('Responding'));
 
-      // Pressing Check turn status shows that it is checking while the second turn read is pending.
+      // Pressing Check turn status shows that it is checking while that turn read is pending.
+      stage = secondRead;
       await user.press(PANE_BUTTON('Check turn status'));
       await user.see(`(${PANE_BUTTON('Check turn status')}?.disabled === true || !!${PANE_BUTTON('Checking…')} || ${PANE_SAYS('Checking turn status…')})`);
       // Stopping moves on; when the stale running turn read arrives later, the stopped state stays.
+      stage = undefined;
       await user.press(PANE_BUTTON('Stop'));
       await user.see(PANE_SAYS('Stopped'));
       secondRead.resolve();
@@ -285,10 +289,9 @@ test('a delayed workbench.turn.read shows checking, keeps Search and Stop usable
       assert.equal(await browser.evaluate(PANE_SAYS('Responding')), false);
     }, service.answer, async call => {
       if (call.operation === 'workbench.turn.read') {
-        readCalls++;
-        if (readCalls === 1) await firstRead.promise;
-        if (readCalls === 2) {
-          await secondRead.promise;
+        const held = stage;
+        await held?.promise;
+        if (held === secondRead) {
           return { envelope: { result: { turn: { phase: 'running', receipt: { owner_id: 'aa'.repeat(16), conversation_id: call.body.conversation_id, click_id: call.body.click_id } }, events: [], gap: false } } };
         }
       }

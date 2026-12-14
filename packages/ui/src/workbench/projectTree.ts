@@ -14,6 +14,9 @@ export interface ProjectTreeActions {
   manage(id: string, screen: 'indexes' | 'jobs'): void;
 }
 
+/** What is true of every ordinary folder of a project. The browser tree names only what differs from it. */
+const ORDINARY = new Set(['indexed', 'in scope', 'intended folder', 'contains intended folder']);
+
 function railBadge(access: string | undefined, search: ProjectTreeNode['search']): string | undefined {
   if (!search) return access;
   if (search.reasons.includes('unpublished')) return 'not published';
@@ -55,9 +58,11 @@ export function projectTree(nodes: readonly ProjectTreeNode[], access: WriteAcce
       : node.watchLabel === 'Watching' ? 'Monitoring updates'
       : node.watchLabel === 'Not watching' ? 'Update monitoring off'
       : node.watchLabel === 'Reading watch status…' ? 'Checking update monitoring…' : node.watchLabel;
+    const shown = (label: string | undefined) => options?.directFiles && label && ORDINARY.has(label) ? undefined : label;
     const accessLabel = node.path ? rootWriteAccess(node.path, access) : node.status;
-    const state = railBadge(accessLabel, node.search);
-    const separateAccess = state !== accessLabel ? accessLabel : undefined;
+    const badge = railBadge(accessLabel, node.search);
+    const state = shown(badge);
+    const separateAccess = badge !== accessLabel ? shown(accessLabel) : undefined;
     const detail = [status, separateAccess, watch, coverage, readiness].filter(Boolean).join('\u2009·\u2009');
     const title = [node.path ?? label, state, status, separateAccess, watch, coverage, readiness].filter(Boolean).join(' · ');
     return { id: node.id, label, title, detail, checkStatus, fullName: node.kind === 'root' || node.kind === 'index', notice: node.partial && node.path ? node.status : undefined,

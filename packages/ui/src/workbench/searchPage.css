@@ -91,6 +91,7 @@
 .wk-shell dl.reviewed { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 6px 0 8px; }
 .wk-shell dl.reviewed dt { color: var(--wk-muted); }
 .wk-shell dl.reviewed dd { margin: 0; overflow-wrap: anywhere; }
+.wk-shell dl.reviewed dd code { display: inline-block; max-width: 100%; }
 .wk-shell .review pre { margin: 5px 0; padding: 7px 10px; border: 1px solid var(--wk-edge); background: var(--wk-canvas); font-size: 13px; }
 .wk-shell .review .removed { margin: 0 6px; padding: 1px 7px; border-radius: 4px; color: var(--wk-warn); box-shadow: inset 0 0 0 1px var(--wk-warn); font-size: 12px; }
 .wk-page .help-screen { min-height: 0; }

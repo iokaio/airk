@@ -532,7 +532,8 @@ export function BrowserComposer(props: {
   const turn = !address ? null : <section aria-label="Current turn">
     {sameScope ? <>
       {workbench.Turn('user', '', sentPrompt.current)}
-      {workbench.Turn('assistant', sentAgent.current, transcript.text, transcript.turn ? turnState(transcript.turn) : 'Checking turn status…')}
+      {workbench.Turn('assistant', sentAgent.current, transcript.text,
+        !transcript.turn ? 'Checking turn status…' : ask ? 'Waiting for permission' : turnState(transcript.turn))}
     </> : <p role="status">Turn started in a previous scope. Stop is available.</p>}
     {transcript.gap ? <p role="status">Some earlier reply output is unavailable.</p> : null}
     {hint ? <p role="status">{hint}</p> : null}

@@ -182,6 +182,8 @@ test('Browse files lists the files of an index, opens one in view, and adds the 
       await user.see(`${ROWS}.length === 2`);
       await user.press(SIDE('Browse files'));
       await user.see(`${SIDE('Hide files')} && ${SIDE('Exporter')} && ${SIDE('Importer')}`);
+      // An ordinary index has only its name. A badge is kept for an index that needs attention.
+      assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('aside .wk-project-tree .wk-badge')].map(node => node.textContent)`), []);
       // One press on the index shows its files, and a slow list says so.
       await user.press(SIDE('Exporter'));
       await user.see(SIDE_SAYS('Loading…'));

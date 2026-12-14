@@ -181,7 +181,7 @@ export function searchPageComponents<N>(h: View<N>) {
 
   function Result(row: ResultRow<N>): N {
     const open = row.opened !== undefined;
-    return h('li', { key: row.key, class: ['wb-citation wk-result', row.added && 'wk-in-context', open && 'open'].filter(Boolean).join(' '),
+    return h('li', { key: row.key, class: ['wb-citation wk-result', row.added && 'wk-in-context', (open || row.problem) && 'open'].filter(Boolean).join(' '),
       onKeyDown: open && row.close ? (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); row.close!(); } } : undefined },
       h('span', { class: 'wk-file-kind' }, row.tag),
       h('button', { type: 'button', class: 'wk-result-title', 'aria-expanded': String(open), 'aria-busy': row.opening ? 'true' : undefined,

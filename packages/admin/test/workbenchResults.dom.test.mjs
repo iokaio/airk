@@ -398,6 +398,7 @@ test('Code escapes HTML, retained export stays in Details, Document facts open a
     const details = `document.querySelector('main section.wk-task > details')`;
     const exportBox = `${details}.querySelector('details.wb-export')`;
     await user.open(details);
+    assert.equal(await browser.evaluate(`${exportBox}.querySelector('summary').textContent`), 'Export…');
     await user.open(exportBox);
     await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: text => { window.copied = text; } } });
       URL.createObjectURL = blob => { void blob.text().then(text => { window.saved = text; }); return 'blob:fixture'; };

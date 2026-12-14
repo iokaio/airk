@@ -75,7 +75,7 @@ export const groupsOfStates = [
     { name: 'add-failed', title: 'A passage that could not be added', caption: 'The message appears on the row you pressed. The search result and its count do not change.', ...searched(passages, { 0: { added: true }, 1: { body: addFailed } }) },
     { name: 'shortened', title: 'A long passage added in part', caption: 'The row says how much of the passage was kept, so you are not surprised later.',
       ...searched(passages, { 3: { added: true, body: '<p class="muted kept">Truncated to 4,096 bytes. Open the passage to read all of it.</p>' } }),
-      chat: ready.replace('src/config/retry.ts', 'guides/retries.md').replace('lines 12–18 · 214 bytes', 'lines 8–14 · 4,096 bytes') },
+      chat: ready.replace('src/config/retry.ts', 'guides/retries.md').replace('lines 12–18 · 241 bytes', 'lines 8–14 · 4,096 bytes') },
     same('partial'),
     same('no-results'),
     { name: 'search-failed', title: 'Search failed', caption: 'The reason is in view, with a retry. A failure is never shown as no results.', work: results('', searchFailed, '', ''), chat: ready },

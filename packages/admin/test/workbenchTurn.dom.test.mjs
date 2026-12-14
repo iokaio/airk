@@ -63,6 +63,9 @@ test('Send starts one turn, its request is answered once, and Stop works while t
       // The request names its target and offers two answers. Both buttons go off with the first press.
       assert.deepEqual(await browser.evaluate(`[...${ASK}.querySelectorAll('button')].map(node => node.textContent)`), ['Deny', 'Allow once']);
       assert.match(await browser.evaluate(`${ASK}.innerText`), /Permission requested\s+Edit target\s+Target src\/csv\.rs/);
+      // While the request waits, the reply says so, and no line tells the person to write the next message.
+      await user.see(PANE_SAYS('Codex · Waiting for permission'));
+      assert.equal(await browser.evaluate(PANE_SAYS('You can write the next message when this turn ends.')), false);
       await user.press(PANE_BUTTON('Allow once'));
       await user.see(`[...${ASK}.querySelectorAll('button')].every(node => node.disabled)`);
       await user.press(PANE_BUTTON('Stop'));

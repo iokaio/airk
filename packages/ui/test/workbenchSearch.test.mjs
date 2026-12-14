@@ -140,6 +140,17 @@ test('rail badges follow the current publication and preserve independent write 
   const unpublished = badge({state:'unavailable',reasons:['unpublished','read_failed']}, {...mode,folder:'/spec',enforced:true});
   assert.equal(unpublished.state,'not published');
   assert.match(unpublished.detail,/writable/);
+  // The browser names only what is out of the ordinary.
+  const browserBadge = (search, access=mode) => owner.projectTree([{...node,search}],access,{},{directFiles:true})[0];
+  const working = {...mode,folder:'/spec'};
+  for (const [search, access] of [[undefined,mode],[{state:'complete',reasons:[]},mode],[undefined,working],[{state:'complete',reasons:[]},working]]) {
+    assert.equal(browserBadge(search,access).state, undefined);
+    assert.doesNotMatch(browserBadge(search,access).title, /intended|in scope/);
+  }
+  assert.equal(browserBadge({state:'unqueried',reasons:[]},working).state,'not searched');
+  assert.doesNotMatch(browserBadge({state:'unqueried',reasons:[]},working).detail, /intended/);
+  assert.equal(browserBadge({state:'unavailable',reasons:['unpublished']}).state,'not published');
+  assert.equal(browserBadge(undefined,{...mode,readOnly:true}).state,'read-only');
   assert.equal(owner.publicationNotice({index_id:'other',state:'unpublished'},'payments'),'could not verify');
 });
 

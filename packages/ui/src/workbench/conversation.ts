@@ -101,9 +101,9 @@ export function conversationComponents<N>(h: View<N>) {
   }
 
   /** The command, a button that copies it and what came of that. */
-  function Command(command: ConversationCommand, more: N | null = null): N[] {
+  function Command(command: ConversationCommand, more: N | null = null, primary = false): N[] {
     return [h('code', { class: 'command' }, command.text),
-      h('div', { class: 'row-actions' }, action('Copy command', command.copy), more,
+      h('div', { class: 'row-actions' }, action('Copy command', command.copy, { primary }), more,
         h('span', { class: 'muted', role: 'status' }, command.copied))];
   }
 
@@ -136,7 +136,8 @@ export function conversationComponents<N>(h: View<N>) {
 
   function Send(options: ConversationOptions<N>): N[] {
     const { send, running } = options, { readiness } = send;
-    const why = readiness.message && !send.preparing ? h('p', { class: 'why', role: 'status' }, readiness.message) : null;
+    // A permission request hides the message box, and what it asks for comes first.
+    const why = readiness.message && !send.preparing && !(running && options.ask) ? h('p', { class: 'why', role: 'status' }, readiness.message) : null;
     const row = running ? [action('Stop', running.stop, { primary: !options.ask, help: 'stop-turn' }),
       action(running.checking ? 'Checking turn status…' : 'Check turn status', running.check, { disabled: running.checking || running.busy, help: 'check-turn' })]
       : [action(send.preparing ? 'Preparing preview…' : send.changedSources ? 'Refresh preview' : 'Preview outgoing turn', send.prepare,
@@ -152,7 +153,7 @@ export function conversationComponents<N>(h: View<N>) {
     const pane = (...children: Child<N>[]) => h('section', { class: 'wk-card wk-agent', 'aria-label': 'Agent conversation' }, heading, ...children);
     const { helper, message } = options;
     if (helper) return pane(h('div', { class: 'wk-agent-tabs' }), h('p', null, helper.message),
-      ...Command(helper.command, action('Check again', helper.check, { disabled: helper.checking, help: 'check-helper' })),
+      ...Command(helper.command, action('Check again', helper.check, { disabled: helper.checking, help: 'check-helper' }), true),
       h('p', { class: 'why', role: 'status' }, helper.checking ? 'Checking agents…' : 'Your message and selected evidence are kept.'));
     const tabs: ConversationTab[] = ['Conversation', 'Context', ...(options.activity ? ['Tool activity' as const] : [])];
     return pane(
