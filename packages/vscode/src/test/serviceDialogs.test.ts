@@ -544,7 +544,7 @@ test('Connect can save only the reviewed folder and unchanged window scope', asy
             changed ? [] : [['scope', 'defaults']]);
         assert.equal(f.notices.at(-1), changed
             ? 'The folder, installation or window scope changed. Review the default scope in Projects.'
-            : 'The default search scope was saved for this folder.');
+            : 'AIRK saved the default selection for this folder.');
     }
 });
 

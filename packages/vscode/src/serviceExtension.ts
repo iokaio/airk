@@ -1255,7 +1255,7 @@ export class SplitExtension implements vscode.Disposable {
         const selection = this.host.windowScope.managementSelection();
         const connected = `${client.label} is configured for ${folder}. Restart the agent to connect.`;
         if (!selection || !(selection.index_ids.length || selection.project_ids.length)) {
-            this.notify('info', connected + ' Open Projects to review a default search scope for this folder.', scopeActions);
+            this.notify('info', connected + ' Open Projects to choose what AIRK searches by default for this folder.', scopeActions);
             return;
         }
         const reviewed = structuredClone(selection);
@@ -1276,13 +1276,13 @@ export class SplitExtension implements vscode.Disposable {
             const stored = receipt.find(entry => samePath(entry.folder, folder, process.platform === 'win32'));
             if (stored && isDeepStrictEqual([...stored.index_ids].sort(), [...reviewed.index_ids].sort())
                 && isDeepStrictEqual([...stored.index_set_ids].sort(), [...reviewed.project_ids].sort())) {
-                this.notify('info', 'The default search scope was saved for this folder.', scopeActions);
+                this.notify('info', 'AIRK saved the default selection for this folder.', scopeActions);
                 return;
             }
         } catch (error) {
-            this.output.appendLine('AIRK default search scope: ' + errorOf(error).code);
+            this.output.appendLine('AIRK folder default: ' + errorOf(error).code);
         }
-        this.notify('warning', 'AIRK could not confirm the default search scope. Check the saved scope in Projects.', scopeActions);
+        this.notify('warning', 'AIRK could not confirm what to search by default. Check the folder default in Projects.', scopeActions);
     }
 
     private copilotBlocker(requireOptIn = true): CopilotRegistration | undefined {

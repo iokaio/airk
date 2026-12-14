@@ -21,8 +21,7 @@ const packages = fileURLToPath(new URL('../../', import.meta.url));
 // Shown on the extension's pages today.
 const onPages = {
   'SCR-03': ['"select a workspace" in "Select a workspace"'],
-  'SCR-06': ['"workspaces" in "Workspaces"', '"workspaces" in "Open Workspaces"',
-    '"index set" in "Choose this window\'s readable indexes and index sets."'],
+  'SCR-06': ['"workspaces" in "Workspaces"', '"workspaces" in "Open Workspaces"'],
 };
 
 // How many old names each source file still writes.
@@ -32,9 +31,9 @@ const written = {
   'SCR-03': { 'vscode/src/editorWebview/editorShell.tsx': 6, 'vscode/src/explorerErrors.ts': 3, 'vscode/src/explorerSearch.ts': 1,
     'vscode/src/workbench/index.ts': 1, 'vscode/src/workbench/panel.ts': 4, 'vscode/src/workbenchRecipes.ts': 1 },
   'SCR-05': { 'admin/src/recordSettings.tsx': 1, 'ui/src/helpRoute.ts': 1 },
-  'SCR-06': { 'admin/src/AgentProfiles.tsx': 2, 'admin/src/agents.tsx': 1, 'vscode/src/airkctl/features/adminOpener.ts': 2,
+  'SCR-06': { 'vscode/src/airkctl/features/adminOpener.ts': 2,
     'vscode/src/airkctl/features/windowAgents.ts': 1, 'vscode/src/airkctl/features/windowScope.ts': 37, 'vscode/src/airkctl/version.ts': 1,
-    'vscode/src/indexingCatalog.ts': 1, 'vscode/src/management/contracts.ts': 3, 'vscode/src/management/impact/impact.ts': 5,
+    'vscode/src/indexingCatalog.ts': 1, 'vscode/src/management/contracts.ts': 1, 'vscode/src/management/impact/impact.ts': 5,
     'vscode/src/management/native.ts': 2, 'vscode/src/management/panel.ts': 1 },
   'SCR-07': { 'vscode/src/explorerStatus.ts': 1 },
   // A web address, which keeps its spelling so that saved links still open.
