@@ -209,7 +209,6 @@ fn open_prints_a_clean_bookmark_when_the_desktop_is_unavailable() -> Result<()> 
         ),
     ] {
         let mut client = std::process::Command::new(service.install_dir().join("airk.exe"));
-        service.configure_reviewed_foreground(&mut client)?;
         let output = client
             .creation_flags(0x08000000)
             .arg("--service-runtime-dir")

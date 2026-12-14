@@ -473,7 +473,11 @@ fn headless_read(root: &Path, data: &Path, args: &[&str]) -> Result<Value> {
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
-    command.decode_json(&output)
+    let mut reply = command.decode_json(&output)?;
+    if args.first() != Some(&"tools") && reply.get("structuredContent").is_some() {
+        return Ok(reply["structuredContent"].take());
+    }
+    Ok(reply)
 }
 
 fn headless_owner_read(root: &Path, data: &Path, args: &[&str]) -> Result<Value> {

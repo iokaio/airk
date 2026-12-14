@@ -112,7 +112,7 @@ test('import handoff opens the browser Workbench for the selected project only w
 test('import handoff refuses a malformed project before requesting a browser bookmark', async () => {
     const f = dialogFixture('Import saved searches and guides', true, { ...selected,
         window_scope_selection: { ...selected.window_scope_selection, project_ids: ['prj_invalid'] } });
-    await assert.rejects(f.run(), /Apply one project and one index/);
+    await assert.rejects(f.run(), { message: 'In Projects, apply one project and one index to this window, then try again.' });
     assert.deepEqual(f.launches, []);
 });
 
