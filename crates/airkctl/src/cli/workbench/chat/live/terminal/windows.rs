@@ -27,8 +27,8 @@ use windows_sys::Win32::{
         Threading::WaitForSingleObject,
     },
     UI::Input::KeyboardAndMouse::{
-        VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F2, VK_F3, VK_F5, VK_F6, VK_F8, VK_F10,
-        VK_HOME, VK_NEXT, VK_PACKET, VK_PRIOR, VK_RETURN, VK_UP,
+        VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F8,
+        VK_F10, VK_HOME, VK_NEXT, VK_PACKET, VK_PRIOR, VK_RETURN, VK_UP,
     },
 };
 
@@ -359,6 +359,7 @@ impl Terminal {
             // Function keys have no text representation that a pasted prompt
             // could use to invoke commands or approval actions.
             VK_F2 if unit == 0 => Input::Command,
+            VK_F4 if unit == 0 => Input::AddFolder,
             VK_F6 if unit == 0 => Input::Send,
             VK_F8 if unit == 0 => Input::Stop,
             VK_F10 if unit == 0 => Input::Quit,
@@ -545,6 +546,22 @@ mod burst_tests {
                 limited: false,
             }]
         );
+    }
+
+    #[test]
+    fn physical_f4_requests_setup_but_f4_with_text_does_not() {
+        let mut console = terminal();
+        let mut text = Vec::new();
+        for key in key_pair(VK_F4, 0, false) {
+            console.queue_key(key, &mut text);
+        }
+        console.queue_text(&mut text);
+        assert_eq!(console.input_events.pop_front(), Some(Input::AddFolder));
+        for key in key_pair(VK_F4, u16::from(b'x'), false) {
+            console.queue_key(key, &mut text);
+        }
+        console.queue_text(&mut text);
+        assert_eq!(console.input_events, [Input::Character('x')]);
     }
 
     #[test]

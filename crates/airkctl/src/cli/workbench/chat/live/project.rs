@@ -49,6 +49,7 @@ pub(super) fn select(
         return selected(control, id, None).map(Some);
     }
 
+    let folder = std::env::current_dir().ok();
     let mut request = CatalogPageRequest {
         kind: CatalogKind::Projects,
         index_id: None,
@@ -85,12 +86,21 @@ pub(super) fn select(
         let mut notice = String::new();
         let mut exit = super::terminal::IdleExit::default();
         loop {
-            let mut body = project_list(&projects, page.continuation.is_some(), focused);
+            let mut body = project_list(
+                &projects,
+                page.continuation.is_some(),
+                focused,
+                folder.as_deref(),
+            );
             if !notice.is_empty() {
                 let _ = write!(body, "\n\n{notice}");
             }
             let mut screen = Screen::new("Project picker", "", "Projects", &body);
-            screen.footer = "Up/Down select · Enter open or run · F2 run · Ctrl+C twice to exit";
+            screen.footer = if projects.is_empty() {
+                "F4 Add a folder · F2 run · Ctrl+C twice to exit · Ctrl+Q exit · F10 exit"
+            } else {
+                "Up/Down select · Enter open or run · F2 run · Ctrl+C twice to exit"
+            };
             let (page_size, offset) = terminal.paint(&screen, &entry, scroll)?;
             scroll = offset;
             match terminal.read()? {
@@ -118,6 +128,25 @@ pub(super) fn select(
                 }
                 Some(Input::PageUp) => scroll = scroll.saturating_sub(page_size),
                 Some(Input::PageDown) => scroll = scroll.saturating_add(page_size),
+                Some(Input::AddFolder) if projects.is_empty() => {
+                    body.push_str("\n\nOpening Add a folder…");
+                    let opening = Screen::new("Project picker", "", "Projects", &body);
+                    terminal.paint(&opening, &entry, scroll)?;
+                    let opened = folder.as_deref().ok_or_else(|| {
+                        owner_error(
+                            "admin_folder_unavailable",
+                            "AIRK could not read the current folder. Open Indexes and sources and choose Add a folder.",
+                        )
+                    }).and_then(|folder| {
+                        crate::admin::open(
+                            control, VERSION, None, Some("index-library"), Some(folder), None,
+                        )
+                    });
+                    notice = match opened {
+                        Ok(()) => "Opened Add a folder in AIRK Management.".into(),
+                        Err(error) => error.message,
+                    };
+                }
                 Some(Input::Command | Input::Enter) => {
                     let selection = std::mem::take(&mut entry);
                     match picker_entry(
@@ -172,9 +201,25 @@ fn picker_entry(entry: &str, count: usize, more: bool) -> Result<PickerEntry, St
     }
 }
 
-fn project_list(projects: &[QueryProject], more: bool, focused: usize) -> String {
+fn project_list(
+    projects: &[QueryProject],
+    more: bool,
+    focused: usize,
+    folder: Option<&Path>,
+) -> String {
     let mut body = if projects.is_empty() {
-        "Service: Running\nProjects: None\n\nAdd a folder in the browser: airk open --page index-library\nSet up and index from this terminal: airk library setup --root \"<folder>\" --apply\n\nType refresh and press Enter when a project is ready.".to_owned()
+        // Show a literal argument only when double quotes preserve it in both
+        // common Windows shells and POSIX shells.
+        let shown = folder
+            .and_then(Path::to_str)
+            .filter(|path| {
+                path.chars()
+                    .all(|ch| ch.is_alphanumeric() || "/:\\ ._-".contains(ch))
+            })
+            .unwrap_or("<folder>");
+        format!(
+            "Service: Running\nProjects: None\n\nAdd a folder in your browser with F4, or run:\n  airk open --page index-library --for-folder \"{shown}\"\nSet up and index this folder from the terminal:\n  airk library setup --root \"{shown}\" --apply\n\nType refresh and press Enter when a project is ready."
+        )
     } else {
         "Type a project number or refresh and press Enter.".to_owned()
     };
@@ -207,10 +252,14 @@ fn project_list(projects: &[QueryProject], more: bool, focused: usize) -> String
 #[cfg(test)]
 #[test]
 fn empty_catalog_explains_the_same_recovery_command() {
-    let body = project_list(&[], false, 0);
-    assert!(body.contains("airk open --page index-library"));
+    let body = project_list(&[], false, 0, Some(Path::new("C:/Demo/Orchard Notes")));
+    assert_eq!(
+        body,
+        "Service: Running\nProjects: None\n\nAdd a folder in your browser with F4, or run:\n  airk open --page index-library --for-folder \"C:/Demo/Orchard Notes\"\nSet up and index this folder from the terminal:\n  airk library setup --root \"C:/Demo/Orchard Notes\" --apply\n\nType refresh and press Enter when a project is ready."
+    );
+    let body = project_list(&[], false, 0, Some(Path::new("/fixture/$folder")));
     assert!(body.contains("airk library setup --root \"<folder>\" --apply"));
-    assert!(!body.contains("airk service start"));
+    assert!(!body.contains("$folder"));
 }
 
 #[cfg(test)]

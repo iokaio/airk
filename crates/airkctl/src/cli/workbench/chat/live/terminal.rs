@@ -296,6 +296,7 @@ pub(super) enum Input {
     Interrupt,
     Commands,
     Full,
+    AddFolder,
     Up,
     Down,
     PageUp,

@@ -915,6 +915,7 @@ impl Chat {
                     scroll = 0;
                 }
                 Input::Quit => return Ok(()),
+                Input::AddFolder => {}
                 #[cfg(windows)]
                 Input::Resize => {}
                 Input::Character(_) | Input::Backspace | Input::Newline => {

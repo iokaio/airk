@@ -207,6 +207,7 @@ impl Keys {
             b"\x1bOP" | b"\x1b[11~" | b"\x1b[[A" => Some(Input::Commands),
             b"\x1bOQ" | b"\x1b[12~" | b"\x1b[[B" => Some(Input::Command),
             b"\x1bOR" | b"\x1b[13~" | b"\x1b[[C" => Some(Input::Full),
+            b"\x1bOS" | b"\x1b[14~" | b"\x1b[[D" => Some(Input::AddFolder),
             b"\x1b[15~" | b"\x1b[[E" => Some(Input::Preview),
             b"\x1b[17~" => Some(Input::Send),
             b"\x1b[19~" => Some(Input::Stop),
@@ -319,6 +320,10 @@ mod tests {
         );
         assert_eq!(input("é".as_bytes()), [Input::Character('é')]);
         assert_eq!(input(b"\x1b[19~\x1b[21~"), [Input::Stop, Input::Quit]);
+        assert_eq!(
+            input(b"\x1bOS\x1b[14~\x1b[[D"),
+            [Input::AddFolder, Input::AddFolder, Input::AddFolder]
+        );
         assert!(input(b"\x1b[200~").is_empty());
         let text = "draft é\r\u{1b}OQ";
         assert!(input(text.as_bytes()).is_empty());
