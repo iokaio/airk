@@ -85,7 +85,6 @@ const retained = [
   'packages/admin/src/agents.tsx options: claude, codex, vscode',
   'packages/admin/src/recordSettings.tsx map: claude_code, codex, copilot, grok, antigravity',
   'packages/admin/src/usage.tsx map: claude_code, codex, cursor, gemini',
-  'packages/ui/src/workbench/roleSurface.ts map: claude, codex, copilot, grok',
   'packages/vscode/src/airkctl/agents/management.ts array: claude, codex, copilot, grok, agy, gemini',
   'packages/vscode/src/airkctl/agents/managementHost.ts map: claude, codex, vscode, copilot',
   'packages/vscode/src/airkctl/agents/locations.ts array: codex, claude, copilot, gemini, antigravity, cursor, roo, junie',

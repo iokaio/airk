@@ -13,6 +13,7 @@ import { workbench } from './graphicalWorkbench';
 import { useTurnActivity } from './TurnActivity';
 import { freezeContext, turnState, type FrozenContext } from '../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../ui/src/workbench/runReview';
+import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
 import { agentDisplayName } from '../../ui/src/workbench/roleSurface';
 import type { WriteAccess } from '../../ui/src/workbench/search';
 import { presentError } from '../../ui/src/errorCatalog';
@@ -37,7 +38,9 @@ const message = (error: unknown, fallback: string) => error instanceof Error ? e
 /** The levels of the Permission menu, from the most careful one that can edit. */
 const LEVELS = ['ask_before_editing', 'automatic', 'full_access'] as const;
 const MODES = ['ask_before_editing', 'automatic', 'read_only'] as const;
-const SUPPORTED_AGENTS = ['claude', 'codex', 'copilot', 'grok'].map(agentDisplayName).join(', ') + ' or ' + agentDisplayName('agy');
+/** The agents that Workbench can start on this system, for the person who has none. */
+const SUPPORTED_AGENTS = AGENT_CATALOG[navigator.platform.startsWith('Win') ? 'windows' : 'linux']
+  .filter(agent => agent.launch_workbench).map(agent => agent.display_name).sort().join(', ').replace(/, ([^,]+)$/, ' or $1');
 
 function workbenchRefusal(code: string): string {
   switch (code) {

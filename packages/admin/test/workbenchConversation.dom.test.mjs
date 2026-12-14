@@ -134,10 +134,10 @@ test('no agent installed names supported agents without Gemini CLI and keeps the
     assert.equal(await browser.evaluate(`${PANE_BUTTON('Send')}.disabled`), true);
 
     const paneText = await browser.evaluate(PANE_TEXT);
-    assert.ok(paneText.includes('No supported agents were found.'), paneText);
-    for (const name of ['Claude Code', 'Codex', 'GitHub Copilot', 'Grok', 'Google Antigravity']) {
-      assert.ok(paneText.includes(name), `Expected ${name} in no-agent guidance: ${paneText}`);
-    }
+    // Workbench starts Grok and Google Antigravity on Windows only.
+    const names = process.platform === 'win32' ? 'Claude Code, Codex, GitHub Copilot, Google Antigravity or Grok'
+      : 'Claude Code, Codex or GitHub Copilot';
+    assert.ok(paneText.includes(`No supported agents were found. Install ${names}.`), paneText);
     assert.equal(/Gemini/i.test(paneText), false, `Gemini CLI must not be mentioned (decision 135): ${paneText}`);
     assert.ok(await browser.evaluate(`!!${PANE_ACTION('Open Agents in Management')}`), 'offers Open Agents in Management');
     // It opens beside this page, so the draft stays.

@@ -156,18 +156,18 @@
   /* The browser page keeps the name of each entry at every width. */
   .wk-rail .wk-nav-wide-icon {display:none}
   .wk-rail .wk-nav-compact-icon {display:inline}
-  .wk-shell:not(.wk-page) .wk-rail nav section {
+  :where(.wk-shell:not(.wk-page)) .wk-rail nav section {
     position:relative;display:grid;grid-template-columns:repeat(auto-fit,minmax(30px,1fr));gap:2px;
   }
   .wk-rail nav .wk-eyebrow {grid-column:1/-1}
-  .wk-shell:not(.wk-page) .wk-rail nav :is(a,button) {justify-content:center;padding-inline:0}
-  .wk-shell:not(.wk-page) .wk-rail nav .wk-nav-label {display:none}
-  .wk-shell:not(.wk-page) .wk-rail nav :is(a,button):is(:hover,:focus-visible) .wk-nav-label {
+  :where(.wk-shell:not(.wk-page)) .wk-rail nav :is(a,button) {justify-content:center;padding-inline:0}
+  :where(.wk-shell:not(.wk-page)) .wk-rail nav .wk-nav-label {display:none}
+  :where(.wk-shell:not(.wk-page)) .wk-rail nav :is(a,button):is(:hover,:focus-visible) .wk-nav-label {
     display:block;position:absolute;inset-inline:0;top:100%;z-index:2;padding:4px 6px;
     border:1px solid var(--wk-edge);border-radius:3px;background:var(--wk-canvas);color:var(--wk-ink);
     font-weight:600;text-align:center;white-space:normal;pointer-events:none;
   }
-  .wk-shell:not(.wk-page) .wk-rail nav :is(a,button):focus-visible .wk-nav-label {z-index:3}
+  :where(.wk-shell:not(.wk-page)) .wk-rail nav :is(a,button):focus-visible .wk-nav-label {z-index:3}
   .wk-breadcrumb {grid-column:1/-1;flex-wrap:wrap}
   .wk-global-search {grid-column:1/-1;grid-row:3}
 }

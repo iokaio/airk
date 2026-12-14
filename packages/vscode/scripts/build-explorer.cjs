@@ -76,7 +76,7 @@ const EDITOR_INPUTS = {
         'src/editorWebview/evidenceDesk.ts', 'src/workbench/evidenceReads.ts', 'src/explorerContracts.ts', 'src/explorerEvidenceCore.ts',
         'src/explorerErrors.ts', 'src/evidenceRows.ts', 'src/sourceVerification.ts', 'src/savedSourceObservation.ts', 'src/nativeMetadataCodec.js', '../ui/src/nativeMetadataCodec.ts',
         '../ui/src/nameResolver.ts', '../ui/src/errorCatalog.ts', '../ui/src/errorMessages.ts', '../ui/src/additionalErrorMessages.ts', '../ui/src/presentation.ts',
-        '../ui/src/workbench/search.ts', '../ui/src/workbench/roleSurface.ts', '../ui/src/workbench/roleReview.ts',
+        '../ui/src/workbench/search.ts', '../ui/src/workbench/roleSurface.ts', '../contracts-gen/i3.agent-catalog.ts', '../ui/src/workbench/roleReview.ts',
         '../ui/src/workbench/composeDraft.ts', '../ui/src/workbench/projectTree.ts', 'src/editorWebview/editorReviews.tsx',
         ...['reviewHost','disposition','dispositionScreen','caseReview','caseScreen','turnActivity','runReview','runEvidenceScreen','editorialReview','editorialScreen','digestText']
             .map(name=>'../ui/src/workbench/'+name+'.ts'), /^node_modules\/preact\//],

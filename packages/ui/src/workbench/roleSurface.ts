@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Presentation of the graphical Workbench. Hosts retain the controls, native receipts and event routing.
+import { AGENT_CATALOG } from '../../../contracts-gen/i3.agent-catalog';
 import type { TurnRequest } from '../../../contracts-gen/workbench_packet';
 import type { ContextItem } from './composeDraft';
 import { indexedSourceLabel } from './roleReview';
@@ -7,8 +8,7 @@ import { fields, nativeRoot, rootKey, rootWriteAccess, type OutlineHeading, type
 
 export type RoleRoot = { id: string; name: string; path: string };
 export function agentDisplayName(id: string): string {
-  const names: Record<string,string> = {claude:'Claude Code',codex:'Codex',copilot:'GitHub Copilot',grok:'Grok',agy:'Google Antigravity'};
-  return names[id] ?? id;
+  return AGENT_CATALOG.windows.find(agent => agent.id === id)?.display_name ?? id;
 }
 export function agentDestination(agent: string, destination: string): string {
   return [...new Set([agent.trim(), destination.trim()].filter(Boolean))].join(' · ');
