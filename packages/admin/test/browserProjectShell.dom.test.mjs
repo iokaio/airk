@@ -699,6 +699,47 @@ test('the second view of Activity reads agent facts from the chosen index, and R
     }
   });
 
+test('project Overview keeps navigation while reading the last observed indexing completion',
+  { skip: browserSkip, timeout: 30_000 }, async t => {
+    const waiting = Promise.withResolvers();
+    const at = Date.UTC(2026, 11, 14, 16, 42);
+    const namespace = '63'.repeat(16);
+    const fixture = await projectShellFixture(files, { scopedResult: async ({ operation, body }) => {
+      if (operation !== 'events.page') return undefined;
+      assert.equal(body.events.project, logBinding);
+      if (body.events.cursor === null) return { status: 'events', page: { namespace, oldest_sequence: 1, snapshot_through: 39, events: [] } };
+      assert.deepEqual(body.events.cursor, { namespace, project: logBinding, after: 7, through: 39 });
+      await waiting.promise;
+      return { status: 'events', page: { namespace, snapshot_through: 39, events: [
+        { project: logBinding, kind: 'job_succeeded', job_kind: 'index', observed_unix_ms: at },
+        { project: logBinding, kind: 'job_succeeded', job_kind: 'verify', observed_unix_ms: at + 5000 },
+      ] } };
+    } });
+    let browser;
+    try {
+      browser = await browserHarness();
+      const user = person(browser);
+      await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/manage/overview' });
+      const main = 'document.querySelector("main")';
+      await user.see(main + '.innerText.includes("Checking recent jobs")');
+      assert.equal(await browser.evaluate(main + '.innerText.includes("Payout export")'), true);
+      assert.equal(await browser.evaluate(main + '.querySelector("a[href$=\\\"/workbench/search\\\"]")?.textContent'), 'Open Workbench');
+      waiting.resolve();
+      const shown = await browser.evaluate('new Date(' + at + ').toLocaleString()');
+      await user.see(main + '.innerText.includes(' + JSON.stringify(shown) + ')');
+      const reads = fixture.requests.filter(frame => frame.operation === 'events.page');
+      assert.equal(reads.length, 2);
+      const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+      const scenes = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
+      if (directory && (!scenes || scenes.includes('project-overview'))) {
+        (await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-overview' })).forEach(path => t.diagnostic(path));
+      }
+    } finally {
+      waiting.resolve();
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
 test('service logs resolves the selected index to a project under the same catalog revision',
   { skip: browserSkip, timeout: 30_000 }, async t => {
     const waiting = Promise.withResolvers(), arrived = Promise.withResolvers();

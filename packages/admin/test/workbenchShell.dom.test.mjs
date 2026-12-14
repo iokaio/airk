@@ -110,7 +110,9 @@ test('the project Management page lists every installation Management page in a 
     for (const [label, expectedHref] of MANAGEMENT_LINKS) {
       const matches = links.filter(link => link.name === label);
       assert.equal(matches.length, 1, `Expected one link named ${label}, saw: ${JSON.stringify(links)}`);
-      assert.equal(matches[0].href, expectedHref, `${label} points to ${expectedHref}`);
+      const [path, anchor] = expectedHref.split('#');
+      const withOrigin = path + '?from=' + projectBase.split('/').at(-1) + (anchor ? '#' + anchor : '');
+      assert.equal(matches[0].href, withOrigin, `${label} preserves the originating project in ${expectedHref}`);
       assert.equal(matches[0].target, '_blank', `${label} opens in a new tab`);
       assert.ok(matches[0].rel.includes('noopener'), `${label} sets rel=noopener`);
     }

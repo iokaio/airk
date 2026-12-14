@@ -7,7 +7,7 @@ import { BrowserFeedback } from './BrowserFeedback';
 import { ProjectScoringLink } from './BrowserProjects';
 import { BrowserWorkbench } from './BrowserWorkbench';
 import { waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
-import { describeProject, holdsFolder, listProjects, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
+import { describeProject, holdsFolder, lastObservedIndexing, listProjects, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
 import { AgentSettings } from './settings';
 import { AgentProfiles } from './AgentProfiles';
@@ -228,6 +228,23 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
 
   const space = route.space;
   const project = observation?.state !== 'not_found' ? observation : undefined;
+  const [indexing, setIndexing] = useState<{ project: KnownSpace; at?: number; failed?: boolean }>();
+  const [indexingAttempt, checkIndexing] = useState(0);
+  const projectOverview = route.area === 'manage' && route.view === 'overview';
+  useLayoutEffect(() => {
+    if (!project || !projectOverview || setup) return;
+    let live = true;
+    const session = currentSession();
+    const check = () => { if (!live || currentSession() !== session) throw Error('The project page changed.'); };
+    setIndexing(undefined);
+    void lastObservedIndexing(project, check).then(at => {
+      if (live && currentSession() === session) setIndexing({ project, at });
+    }, () => {
+      if (live && currentSession() === session) setIndexing({ project, failed: true });
+    });
+    return () => { live = false; };
+  }, [project, projectOverview, setup, indexingAttempt]);
+  const lastIndexing = indexing?.project === project ? indexing : undefined;
   const chooseIndex = (root?: string) => setSetup({ params: new URLSearchParams(root ? { root } : {}), seq: ++sequence.current });
   const reloadProject = <button type="button" class="secondary" onClick={() => setReload(n => n + 1)}>Reload project</button>;
   const switchHref = switchTarget ? workbenchPath(switchTarget.id, 'search') : '';
@@ -260,7 +277,14 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           <dl class="summary">
             <dt>Coverage</dt><dd>{project.members.filter(member => member.state === 'catalogued').length} of {project.members.length}
               {' '}listed indexes are registered and available to the project.</dd>
-            <dt>Indexing activity</dt><dd><a href={manage('activity') + '?from=' + space}>Check Jobs and logs</a></dd>
+            <dt>Last indexing observed</dt><dd>
+              {!lastIndexing ? <span role="status">Checking recent jobs…</span>
+                : lastIndexing.failed ? <>AIRK could not check recent jobs. <button type="button" class="link"
+                  onClick={() => checkIndexing(n => n + 1)}>Check again</button></>
+                : lastIndexing.at !== undefined ? new Date(lastIndexing.at).toLocaleString()
+                : 'No completed indexing in the recent events read.'}
+              {' '}<a href={manage('activity') + '?from=' + space}>Check Jobs and logs</a>
+            </dd>
           </dl>
           {project.members.length ? <ul>{project.members.map(member => <li key={member.id}>
             {member.name}{member.state !== 'catalogued' ? ' · ' + member.state : ''}

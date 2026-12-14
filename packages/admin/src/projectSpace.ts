@@ -2,7 +2,7 @@
 import type { WindowScopeSelection } from '../../contracts-gen/i3';
 import type { NativeDiagnostic } from '../../ui/src/errorCatalog';
 import { call, callProject, type CallResult } from './api';
-import { body, isCatalogId, isIncarnation, OPS } from './operations';
+import { body, isCatalogId, isDigest, isIncarnation, OPS } from './operations';
 import { TERMS } from '../../ui/src/terms';
 import { array, absoluteRoot, fields, string } from '../../ui/src/workbench/search';
 import { projectId } from './browserRoutes';
@@ -148,6 +148,51 @@ export async function projectsForIndex(indexId: string, check: () => void): Prom
   const matching = names.filter(project => projects.has(project.id));
   if (matching.length !== projects.size) throw Error('Some projects could not be read.');
   return matching;
+}
+
+/** Recent successful indexing activity, scoped to the catalog revision that lists the members. */
+export async function lastObservedIndexing(project: Exclude<ProjectSpace, { state: 'not_found' }>, check: () => void): Promise<number | undefined> {
+  let last: number | undefined;
+  const window = 32;
+  for (const member of project.members.filter(row => row.state === 'catalogued')) {
+    check();
+    const response = await call(OPS.catalogDetail, body.catalogDetail({ kind: 'index', id: member.id }, project.revision));
+    check();
+    const detail = fields(fields(browserResult(response)).detail);
+    const item = fields(detail.item), value = fields(item.value);
+    const binding = fields(value.backing).binding;
+    if (detail.namespace !== project.namespace || detail.revision !== project.revision || item.kind !== 'index'
+        || value.id !== member.id || typeof binding !== 'string' || !isDigest(binding)) {
+      throw Error('The index changed while AIRK checked its recent jobs.');
+    }
+    const probe = fields(fields(browserResult(await call(OPS.eventsPage, body.eventsPage(binding, null, 1)))).page);
+    check();
+    const through = probe.snapshot_through;
+    if (typeof through !== 'number' || !Number.isSafeInteger(through) || through < 0 ||
+        typeof probe.namespace !== 'string' || !isIncarnation(probe.namespace)) {
+      throw Error('AIRK could not identify the recent event window.');
+    }
+    if (through === 0) continue;
+    const oldest = probe.oldest_sequence;
+    const floor = typeof oldest === 'number' && Number.isSafeInteger(oldest) ? oldest - 1 : through;
+    const cursor = { namespace: probe.namespace, project: binding, after: Math.max(0, through - window, floor), through };
+    if (cursor.after >= through) continue;
+    const page = fields(fields(browserResult(await call(OPS.eventsPage, body.eventsPage(binding, cursor, window)))).page);
+    check();
+    if (page.namespace !== probe.namespace || page.snapshot_through !== through || !Array.isArray(page.events)) {
+      throw Error('The index event window changed while AIRK read it.');
+    }
+    for (const raw of page.events) {
+      const event = fields(raw);
+      const time = event.observed_unix_ms;
+      if (event.project === binding && event.kind === 'job_succeeded'
+          && (event.job_kind === 'index' || event.job_kind === 'reconcile' || event.job_kind === 'rebuild')
+          && typeof time === 'number' && time > 0 && Number.isSafeInteger(time) && Number.isFinite(new Date(time).getTime())) {
+        last = Math.max(last ?? time, time);
+      }
+    }
+  }
+  return last;
 }
 
 export function composerIndexes(project: { members: readonly ProjectMember[] }): ProjectMember[] {
