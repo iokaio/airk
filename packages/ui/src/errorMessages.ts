@@ -343,7 +343,7 @@ export const commonDiagnostics: readonly (readonly [codes: string, message: stri
     'Review your workspace selection.'],
   ['NO_PROJECT',
     'This action needs an open project.',
-    'Choose a project space.'],
+    'Choose a project.'],
   ['INDEX_UNAVAILABLE',
     'AIRK cannot search this folder yet.',
     'Check its indexing job.'],

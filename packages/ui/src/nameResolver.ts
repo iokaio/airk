@@ -7,7 +7,7 @@ export type NameResolver = { resolve(kind: NameKind, id: string): DisplayName };
 
 const kinds: Record<NameKind, string> = {
   index: 'index',
-  set: 'index set',
+  set: 'project',
   project: 'project',
   job: 'job',
   session: 'session',

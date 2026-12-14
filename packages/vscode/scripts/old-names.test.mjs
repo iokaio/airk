@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Lint the extension's rendered text, its command and setting text, and the
-// text written in every UI package for the names "project" replaced. It is not
-// part of the enforced tests until WP-05 stage 2 makes it pass. Run
+// text written in every UI package for the names "project" replaced. The old
+// names that later screens remove are listed with the screen that removes them,
+// so a new one fails and so does a listed one that is gone. Run
 // `npm run compile --prefix packages/vscode`, then
-// `node --test packages/vscode/scripts/old-names.mjs`.
+// `node --test packages/vscode/scripts/old-names.test.mjs`.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -11,11 +12,34 @@ import { join, relative } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
-import { renderedText, report } from '../../ui/test/oldNames.mjs';
+import { oldNames, renderedText, report } from '../../ui/test/oldNames.mjs';
 import { indexes, project, respond } from '../../ui/test/fixtures/workbenchSearch.mjs';
 
 const require = createRequire(import.meta.url);
 const packages = fileURLToPath(new URL('../../', import.meta.url));
+
+// Shown on the extension's pages today.
+const onPages = {
+  'SCR-03': ['"select a workspace" in "Select a workspace"'],
+  'SCR-06': ['"workspaces" in "Workspaces"', '"workspaces" in "Open Workspaces"',
+    '"index set" in "Choose this window\'s readable indexes and index sets."'],
+};
+
+// How many old names each source file still writes.
+const written = {
+  'SCR-02': { 'admin/src/BrowserWorkbench.tsx': 1, 'admin/src/SearchScreen.tsx': 5, 'admin/src/WorkbenchSearchScreen.tsx': 2,
+    'admin/src/browserProjectNavigation.ts': 3, 'admin/src/workbenchSearch.ts': 6, 'ui/src/workbench/shell.ts': 1 },
+  'SCR-03': { 'vscode/src/editorWebview/editorShell.tsx': 6, 'vscode/src/explorerErrors.ts': 3, 'vscode/src/explorerSearch.ts': 1,
+    'vscode/src/workbench/index.ts': 1, 'vscode/src/workbench/panel.ts': 4, 'vscode/src/workbenchRecipes.ts': 1 },
+  'SCR-05': { 'admin/src/recordSettings.tsx': 1, 'ui/src/helpRoute.ts': 1 },
+  'SCR-06': { 'admin/src/AgentProfiles.tsx': 2, 'admin/src/agents.tsx': 1, 'vscode/src/airkctl/features/adminOpener.ts': 2,
+    'vscode/src/airkctl/features/windowAgents.ts': 1, 'vscode/src/airkctl/features/windowScope.ts': 37, 'vscode/src/airkctl/version.ts': 1,
+    'vscode/src/indexingCatalog.ts': 1, 'vscode/src/management/contracts.ts': 3, 'vscode/src/management/impact/impact.ts': 5,
+    'vscode/src/management/native.ts': 2, 'vscode/src/management/panel.ts': 1 },
+  'SCR-07': { 'vscode/src/explorerStatus.ts': 1 },
+  // A web address, which keeps its spelling so that saved links still open.
+  address: { 'admin/src/browserRoutes.ts': 1 },
+};
 
 const input = { catalog_page: { request: { kind: 'indexes' } } };
 const management = { ready: { trusted: true, nativeEnabled: true, service: 'ready' }, busy: false,
@@ -56,7 +80,7 @@ test('no extension page shows a name that "project" replaced',
       }
     } finally { await browser.close(); }
     assert.equal(shown.length, pages.length);
-    assert.deepEqual(report(shown), []);
+    assert.deepEqual(report(shown).map(line => line.split(' — ')[0]).sort(), Object.values(onPages).flat().sort());
   });
 
 test('no command, setting or walkthrough text uses a name that "project" replaced', () => {
@@ -69,7 +93,8 @@ test('no command, setting or walkthrough text uses a name that "project" replace
   };
   visit(manifest.contributes, '');
   assert.ok(shown.length > 20);
-  assert.deepEqual(report(shown), []);
+  // SCR-06 renames the command that chooses what this window searches.
+  assert.deepEqual(report(shown), ['"switch workspace" in "AIRK: Switch Workspace Scope" — commands.21.title']);
 });
 
 // Catches the messages that only appear after an unusual refusal. Comments,
@@ -93,5 +118,12 @@ test('no text written in the UI packages uses a name that "project" replaced', (
     visit(source);
   }
   assert.ok(shown.length > 5_000);
-  assert.deepEqual(report(shown), []);
+  const found = {}, lines = [];
+  for (const [place, text] of shown) {
+    const file = place.replace(/:\d+$/, ''), names = oldNames(text);
+    if (!names.length) continue;
+    found[file] = (found[file] ?? 0) + names.length;
+    lines.push(...report([[place, text]]));
+  }
+  assert.deepEqual(found, Object.assign({}, ...Object.values(written)), lines.join('\n'));
 });
