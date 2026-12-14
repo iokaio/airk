@@ -200,6 +200,102 @@ test('adding a passage changes its row and the Context count, and a refusal stay
   }, answer);
 });
 
+/** Document facts in two pages: one cell of the workbook on each. */
+function cells(request) {
+  const reply = respond('search.call', request, true), raw = reply.result.structuredContent;
+  const member = raw.members[2].result.structuredContent, [fact] = member.facts;
+  if (!request.method.tools_call.arguments.cursor) {
+    raw.cursor = 'page-two';
+    member.cursor = 'member-page-two';
+  } else {
+    Object.assign(fact.citation, { start_line: 3, end_line: 3 });
+    fact.citation.location.WorksheetRow.row = 19;
+    fact.document.table.row = 19;
+    fact.document.table.cells[0].address = 'D19';
+  }
+  reply.result.content = [{ type: 'text', text: JSON.stringify(raw) }];
+  return reply;
+}
+
+test('the next page can be loaded after the project was refreshed, and Details then speaks of both pages', options, async () => {
+  const cursors = [];
+  let described = 0, gate;
+  const answer = async (operation, body) => {
+    if (operation === 'project.describe') described++;
+    if (operation === 'search.call' && body.method.tools_call.tool === 'airk_document_facts') {
+      cursors.push(body.method.tools_call.arguments.cursor);
+      if (cursors.length > 1) await gate.promise;
+      return cells(body);
+    }
+    if (['project.describe', 'catalog.detail', 'catalog.page'].includes(operation)) return respond(operation, body, true);
+    return undefined;
+  };
+  gate = Promise.withResolvers();
+  try {
+    await withWorkbench(searchPage, async ({ browser, user }) => {
+      const details = `document.querySelector('main section.wk-task > details')`;
+      await user.choose(MENU('Type'), 'documents');
+      await user.type(SEARCH_BOX, 'settlement date');
+      await user.key('Enter');
+      await user.see(BUTTON('Load more results'));
+      await user.open(details);
+      await user.see(`${details}.innerText.includes('More document results available')`);
+
+      const before = described;
+      await user.press(MENU_ENTRY('Management'));
+      await user.press(BUTTON('Refresh project'));
+      for (const until = Date.now() + 15_000; described === before;) {
+        assert.ok(Date.now() < until, 'the project is read again');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      await user.press(MENU_ENTRY('Search'));
+      await user.press(BUTTON('Load more results'));
+      await user.see(`${WORK}.some(node => node.matches('button:disabled') && /Loading/.test(node.innerText))`);
+      gate.resolve();
+      await user.see(SAYS('2 matches · 3 of 3 indexes searched'));
+      assert.deepEqual(cursors, [undefined, 'page-two']);
+      assert.equal(await browser.evaluate(`${ROWS}.length`), 2);
+      assert.equal(await browser.evaluate(`!!${BUTTON('Load more results')}`), false);
+      await user.open(details);
+      assert.equal(await browser.evaluate(`${details}.innerText.includes('More document results available')`), false, 'nothing more follows the last page');
+    }, answer);
+  } finally { gate.resolve(); }
+});
+
+test('file outlines that arrive beside the next page leave both pages on view', options, async () => {
+  for (const outlinesFirst of [true, false]) {
+    const outlines = Promise.withResolvers(), page = Promise.withResolvers();
+    const base = service({ search: async request => {
+      if (request.method.tools_call.arguments.cursor) { await page.promise; return passages(request, { from: 3, count: 2 }); }
+      return passages(request, { count: 2, change: body => { body.cursor = 'page-two'; } });
+    } });
+    const answer = async (operation, body) => {
+      if (operation === 'search.call' && body.method.tools_call.tool === 'airk_outline') await outlines.promise;
+      return base.answer(operation, body);
+    };
+    const summary = `document.querySelector('main section.wk-task > details > summary').innerText`;
+    const outlined = `${summary}.includes('2 source outlines unavailable')`;
+    try {
+      await withWorkbench(searchPage, async opened => {
+        const { browser, user } = opened;
+        await searched(opened, '2 matches shown · more available');
+        await user.press(BUTTON('Load more results'));
+        if (outlinesFirst) {
+          outlines.resolve();
+          await user.see(outlined);
+          page.resolve();
+        } else {
+          page.resolve();
+          await user.see(`${ROWS}.length === 4`);
+          outlines.resolve();
+        }
+        await user.see(`${outlined} && ${ROWS}.length === 4 && !${BUTTON('Load more results')}`);
+        assert.deepEqual(await browser.evaluate(`${ROWS}.map(node => node.querySelector('.wk-result-title').innerText)`), [1, 2, 3, 4].map(file));
+      }, answer);
+    } finally { outlines.resolve(); page.resolve(); }
+  }
+});
+
 test('a search that cannot reach AIRK says how to start it, and the same question can be tried again', options, async () => {
   const { answer } = service();
   await withWorkbench(searchPage, async ({ browser, user }) => {

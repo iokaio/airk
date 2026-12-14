@@ -14,7 +14,7 @@ import { body, isCatalogId, isDigest, OPS } from './operations';
 import { returnedSearchScopeMatches, sameIds, searchBody, type ReturnedScopeBinding } from './SearchScreen';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import {
-  absoluteRoot, array, browseChild, citedText, directFolderPath, enrichPassageOutlines, fields, outlineHeadings, passageTitle, projectCode, projectDocuments, projectPassages,
+  absoluteRoot, array, browseChild, citedText, directFolderPath, enrichPassageOutlines, fields, joinSearchCoverage, outlineHeadings, passageTitle, projectCode, projectDocuments, projectPassages,
   relativePath, rootContains, rootKey, string, workerStartRefusal,
   type SearchCitation, type SearchCoverage, type SearchIndex, type SourceFolder, type SourceScope,
 } from '../../ui/src/workbench/search';
@@ -248,6 +248,8 @@ export type WorkbenchSearchResult = {
   /** The row of each scored result, in the order of the scores. A result without a row of its own has none. */
   scoredCodeIds?: readonly (string | undefined)[];
   scoredCount?: number;
+  /** How to ask for the next page. It stays with the list on view when the project is read again. */
+  continuation?: SearchContinuation;
 };
 
 /** Finds the row of each scored result. The best score of a row counts, and a result that is not on view has no row. */
@@ -315,23 +317,21 @@ function mergeCoverage(previous: readonly SearchCoverage[], page: readonly Searc
   const byIndex = new Map(page.map(row => [row.indexId, row]));
   const merged = previous.map(row => {
     const next = byIndex.get(row.indexId);
-    if (!next) return row;
     byIndex.delete(row.indexId);
-    const reasons = [...new Set([...row.reasons, ...next.reasons])];
-    if (row.state === 'complete' || row.state === 'partial') {
-      return next.state === 'complete' ? row : { ...row, state: 'partial' as const, reasons };
-    }
-    return next.state === 'complete' || next.state === 'partial'
-      ? { ...next, state: 'partial' as const, reasons }
-      : { ...row, reasons };
+    return next ? joinSearchCoverage(row, next) : row;
   });
-  for (const extra of byIndex.values()) merged.push(extra);
-  return merged;
+  return [...merged, ...byIndex.values()];
+}
+
+/** File outlines and later pages arrive in any order. The list with more pages takes the titles and notes of the other. */
+export function withOutlines(pages: WorkbenchSearchResult, outlined: WorkbenchSearchResult): WorkbenchSearchResult {
+  const titles = new Map(outlined.citations.map(row => [row.key, row.title]));
+  return { ...pages, citations: pages.citations.map(row => ({ ...row, title: titles.get(row.key) ?? row.title })),
+    notices: outlined.notices, titleReads: outlined.titleReads, outlineEntries: outlined.outlineEntries };
 }
 
 export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = call, scoped: typeof callProject = callProject) {
   let metadata: ReturnType<typeof createBrowserNativeMetadataCodec> | undefined;
-  const continuations = new WeakMap<WorkbenchSearchResult, SearchContinuation>();
 
   const read = async (selection: Selection, tool: string, args: Record<string, unknown>,
       check: CheckCurrent, retain: (packet: NativePacket) => void,
@@ -528,7 +528,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
           const cause = firstMemberError(raw);
           throw searchFailureError(string(cause?.message) || string(cause?.code) || 'Search could not be completed.', cause, result);
         }
-        if (continuation) continuations.set(result, continuation);
+        if (continuation) result.continuation = continuation;
         if (result.citations.length === 0) return result;
 
         // The validated passages are usable while optional same-publication titles load.
@@ -546,7 +546,6 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         }, current, ({ titles, outlineEntries, outlineNotes, titleReads }) => {
           enriched = { ...result, citations: result.citations.map((hit, i) => ({ ...hit, title: titles[i] })),
             notices: [...result.notices, ...outlineNotes], titleReads, outlineEntries };
-          if (continuation) continuations.set(enriched, continuation);
           showPassages?.(enriched);
         });
         return enriched;
@@ -568,12 +567,12 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         const cause = firstMemberError(raw);
         throw searchFailureError(string(cause?.message) || string(cause?.code) || 'Search could not be completed.', cause, result);
       }
-      if (continuation) continuations.set(result, continuation);
+      if (continuation) result.continuation = continuation;
       return result;
     },
 
     async more(previous: WorkbenchSearchResult, check: CheckCurrent): Promise<WorkbenchSearchResult> {
-      const next = continuations.get(previous);
+      const next = previous.continuation;
       if (!next || previous.rest !== 'more') throw Error('No more results are available.');
       const packets: NativePacket[] = [];
       const raw = await read(next.selection, next.tool, { ...next.args, cursor: next.cursor }, check,
@@ -595,16 +594,15 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
           key: hit.key.replace(/:\d+$/, ':' + (shown + at + 1)) }))
         : [...new Map(projected.citations.map(citation => [citation.key, citation])).values()]
           .filter(citation => !previous.citations.some(row => row.key === citation.key));
-      const combined: WorkbenchSearchResult = {
+      return {
         ...previous,
         citations: [...previous.citations, ...added],
         coverage: mergeCoverage(previous.coverage, projected.coverage),
         native: [...previous.native, ...packets],
         partial: previous.partial || projected.partial || rest !== undefined,
         rest,
+        continuation: cursor ? { ...next, cursor } : undefined,
       };
-      if (cursor) continuations.set(combined, { ...next, cursor });
-      return combined;
     },
 
     /** Lines of a listed file. With `show`, a range that does not fit gives the whole lines that do, and where they end. */

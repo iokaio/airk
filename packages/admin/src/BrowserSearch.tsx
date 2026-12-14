@@ -22,7 +22,7 @@ import { currentSession, onSessionChange } from './session';
 import { evidenceExportPages } from './WorkbenchEvidenceScreen';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
 import { copyCommand, workbenchReadProblem } from './WorkbenchPresentation';
-import { browserWorkbenchSearch, type NativePacket, type WorkbenchSearchResult } from './workbenchSearch';
+import { browserWorkbenchSearch, withOutlines, type NativePacket, type WorkbenchSearchResult } from './workbenchSearch';
 
 export type SearchCommand = { tree?: TreeSearch; sequence: number };
 
@@ -296,16 +296,19 @@ export function BrowserSearch(props: {
         }).catch(() => { /* Leave the reason that the search gave. */ });
       }
     };
+    // The outlines can arrive after a later page. They do not take that page away.
+    const keepPages = (found: WorkbenchSearchResult) => setResult(shown =>
+      shown && shown.native.length > found.native.length ? withOutlines(shown, found) : found);
     try {
       const next = await port.search(requested, check, effectiveScope, effectiveKind, within, snapshot => {
         if (current(ticket)) {
-          setResult(snapshot);
+          keepPages(snapshot);
           setBusy(false);
           checkUnpublished(snapshot.coverage);
         }
       });
       if (current(ticket)) {
-        setResult(next);
+        keepPages(next);
         setBusy(false);
         checkUnpublished(next.coverage);
       }
@@ -334,7 +337,7 @@ export function BrowserSearch(props: {
     setMoreError(undefined);
     try {
       const next = await port.more(active, check);
-      if (current(ticket)) setResult(next);
+      if (current(ticket)) setResult(shown => shown && shown !== active ? withOutlines(next, shown) : next);
     } catch (error) {
       if (!current(ticket)) return;
       const info = searchFailure(extractFailureCause(error));

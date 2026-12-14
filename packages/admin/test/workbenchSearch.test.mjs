@@ -459,6 +459,38 @@ test('the next page repeats the same question with the cursor and adds to the li
   await assert.rejects(port.more(second, unchanged), /no more results/i);
 });
 
+test('a refreshed project continues the list on view', async () => {
+  const reply = (operation, request, at) => passages(operation, request, body => { if (at === 1) body.cursor = 'page-two'; });
+  const before = searching(reply), after = searching((operation, request) => reply(operation, request, 2));
+  const first = await before.port.search(query, unchanged, undefined, 'passages');
+  const second = await after.port.more(first, unchanged);
+  assert.deepEqual(after.sent.map(read => read.args.cursor), ['page-two']);
+  assert.equal(second.citations.length, 4);
+  assert.equal(second.rest, undefined);
+});
+
+test('Details adds up the pages of one folder and takes only from the last page whether more follows', async () => {
+  const { port } = searching((operation, request, at) => passages(operation, request, body => {
+    const packet = body.members[0].result.structuredContent;
+    packet.total = 3;
+    if (at < 3) { body.cursor = 'page-' + (at + 1); packet.cursor = 'member-' + at; }
+    if (at === 1) packet.warnings = [{ message: 'One file could not be read.' }];
+    if (at === 2) packet.stop = { reason: 'deadline' };
+    packet.freshness = { live_source_verified: at !== 2 };
+  }));
+  const summary = result => result.coverage.find(row => row.name === 'Exporter').summary;
+  const first = await port.search(query, unchanged, undefined, 'passages');
+  assert.equal(summary(first), 'Exporter · Indexed version 1 · Up to date · Searched · Showing 1 of 3 passages · More passages available'
+    + ' · Text not checked · 1 warning · One file could not be read.');
+  const second = await port.more(first, unchanged);
+  assert.equal(summary(second), 'Exporter · Indexed version 1 · Couldn’t confirm whether the index is up to date · Partly searched (time limit reached)'
+    + ' · Showing 2 of 3 passages · More passages available · Text not checked · 1 warning · One file could not be read.');
+  const third = await port.more(second, unchanged);
+  assert.equal(summary(third), 'Exporter · Indexed version 1 · Couldn’t confirm whether the index is up to date · Partly searched (time limit reached)'
+    + ' · Text not checked · 1 warning · One file could not be read.');
+  assert.equal(summary(first).includes('Showing 1 of 3'), true, 'the earlier list does not change');
+});
+
 test('a later page that fails leaves the list, and the same page can be asked for again', async () => {
   let fail = true;
   const { port, sent } = searching((operation, request, at) => {

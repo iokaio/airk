@@ -184,6 +184,8 @@ export type SearchCoverage = {
   state: AgentCoverage;
   reasons: readonly string[];
   summary?: string;
+  /** What the summary says, so that a later page of the same search can be added to it. */
+  facts?: MemberFacts;
 };
 // Code scores carry a verified location ID. Passage scores refer directly to
 // the ordinary native ranking. Both graphical hosts retain that original list.
@@ -286,32 +288,51 @@ export function searchMemberCoverage(member: Fields, packet: Fields, fallback: A
     || !!member.cutoff || !!packet.stop || fallback === 'partial' ? 'partial' : fallback;
 }
 
-/** One wrapping line, in the order of the native evidence: publication, freshness, coverage, completeness, verification and warnings. */
-export function searchMemberSummary(folder: string, member: Fields, packet: Fields, publicationRow: Fields | undefined,
-  { state, reasons = [], more = false, resultNoun = 'passages', returned, total }: MemberSummaryOptions): string {
+/** What the pages read so far say about one folder. */
+export type MemberFacts = {
+  folder: string;
+  version?: string;
+  missingVersion: string;
+  freshness: typeof FRESHNESS[number];
+  state: AgentCoverage;
+  causes: readonly string[];
+  notes: readonly string[];
+  /** Results were left out, and no later page holds them. */
+  cut: boolean;
+  more: boolean;
+  noun: 'passages' | 'document results';
+  returned?: number;
+  total?: number;
+  verification: typeof VERIFICATION[number];
+  assessments: readonly { key: string; text: string }[];
+  warnings: readonly string[];
+};
+
+const OMITTED = 'Some results omitted', MORE_DOCUMENTS = 'more document results';
+// Each list starts with the word that counts when two pages differ.
+const FRESHNESS = ['May be out of date', 'Couldn’t confirm whether the index is up to date', 'Up to date'] as const;
+const VERIFICATION = ['unavailable', 'incomplete', 'not_checked', 'verified'] as const;
+const weaker = <T>(order: readonly T[], left: T, right: T): T => order.find(value => value === left || value === right)!;
+const union = <T>(left: readonly T[], right: readonly T[]): T[] => [...new Set([...left, ...right])];
+
+function memberFacts(folder: string, member: Fields, packet: Fields, publicationRow: Fields | undefined,
+  { state, reasons = [], more = false, resultNoun = 'passages', returned, total }: MemberSummaryOptions): MemberFacts {
   // A combined member may carry only a publication reference. The already
   // matched vector entry names the actual immutable revision for this folder.
   const publication = fields(publicationRow?.publication ?? packet.publication ?? member.publication);
   const version = publication.generation;
   const indexed = Number.isSafeInteger(version) && Number(version) >= 0
     ? 'Indexed version ' + version : indexedVersion(string(publication.token));
-  const versionText = indexed !== 'Indexed copy' ? indexed
-    : publicationRow?.state === 'unpublished' ? 'No indexed version available' : 'Indexed version unavailable';
   const freshness = fields(packet.freshness ?? member.freshness);
-  const freshText = freshness.live_source_verified === true ? 'Up to date'
-    : ['pending', 'running', 'paused', 'blocked', 'failed'].includes(string(freshness.state)) ? 'May be out of date'
-      : 'Couldn’t confirm whether the index is up to date';
   const coverage = fields(packet.coverage ?? member.coverage);
   const stop = packet.stop ?? member.stop ?? member.cutoff;
-  const cause = [stop, coverage.reason, fields(packet.execution).incomplete_reason, ...reasons].map(coverageReason).filter(Boolean);
-  if (stop && !coverageReason(stop)) cause.unshift('stop reason unavailable');
-  const reason = [...new Set(cause)].join(', ');
-  const status = searchFolderStatus(state) + (state !== 'complete' && reason ? ' (' + reason + ')' : '');
+  const causes = [stop, coverage.reason, fields(packet.execution).incomplete_reason, ...reasons].map(coverageReason).filter(Boolean);
+  if (stop && !coverageReason(stop)) causes.unshift('stop reason unavailable');
 
   const completeness = packet.completeness ?? member.completeness;
   const completenessNotes: Record<string, string> = {
-    complete: 'Returned results complete', partial: 'Some results omitted', bounded: 'Some results omitted',
-    unavailable: 'Result completeness unavailable', truncated: 'Some results omitted',
+    complete: 'Returned results complete', partial: OMITTED, bounded: OMITTED,
+    unavailable: 'Result completeness unavailable', truncated: OMITTED,
   };
   const notes = (Array.isArray(completeness) ? completeness : completeness == null ? [] : [completeness]).map(value => {
     const key = string(fields(value).state ?? fields(value).status ?? value);
@@ -319,35 +340,86 @@ export function searchMemberSummary(folder: string, member: Fields, packet: Fiel
       : memberMessage(fields(value).message ?? value) || 'Result completeness unavailable';
   });
   const warnings = [packet.warnings, member.warnings].flatMap(value => Array.isArray(value) ? value : value == null ? [] : [value]);
-  const warningMessages = [...new Set(warnings.map(value => memberMessage(fields(value).message ?? value)
-    || 'The service reported a warning for this folder.'))];
-  const count = positive(total) && typeof returned === 'number' && Number.isSafeInteger(returned) && returned >= 0 && returned < total
-    ? 'Showing ' + returned + ' of ' + total + ' ' + resultNoun : '';
-  const page = [count, more ? 'More ' + resultNoun + ' available' : ''].filter(Boolean).join(' · ');
-  const omittedWarning = warningMessages.some(message => /\b(?:(?:omit|exclud|limit|miss)\w*|cut off|left out|outside (?:this|the) page)\b/i.test(message));
-  const completenessText = [...new Set([
-    ...notes.filter(note => note !== 'Some results omitted' || (!page && !omittedWarning)),
-    ...(!more && !page && !omittedWarning && (packet.truncated === true || member.truncated === true) ? ['Some results omitted'] : []),
-  ])];
 
   const receipt = packet.source_verification ?? member.source_verification;
-  const observation = receipt == null ? 'not_checked' : savedSourceObservation(receipt).state;
-  const verification = {
-    verified: 'Returned text matches the source', incomplete: 'Text verification incomplete',
-    unavailable: 'Text verification unavailable', not_checked: 'Text not checked',
-  }[observation];
   const assessment = packet.assessment ?? member.assessment;
   const assessmentLabel: Record<string, string> = {
     partial: 'Assessment incomplete', unavailable: 'Assessment unavailable', unverified: 'Assessment unverified',
   };
-  const assessmentKey = string(fields(assessment).state ?? fields(assessment).status ?? assessment);
-  const assessmentText = memberMessage(fields(assessment).message ?? assessment)
-    || (Object.hasOwn(assessmentLabel, assessmentKey) ? assessmentLabel[assessmentKey] : '');
-  const duplicateAssessment = assessmentKey === 'unverified' && observation !== 'verified';
-  const warning = warningMessages.length
-    ? [warnings.length + (warnings.length === 1 ? ' warning' : ' warnings'), ...warningMessages].join(' · ') : '';
-  return [...new Set([folder, versionText, freshText, status, page, ...completenessText, verification,
-    duplicateAssessment ? '' : assessmentText, warning].filter(Boolean))].join(' · ');
+  const key = string(fields(assessment).state ?? fields(assessment).status ?? assessment);
+  const text = memberMessage(fields(assessment).message ?? assessment)
+    || (Object.hasOwn(assessmentLabel, key) ? assessmentLabel[key] : '');
+  return {
+    folder, state, causes, more, noun: resultNoun, returned, total,
+    ...(indexed !== 'Indexed copy' && { version: indexed }),
+    missingVersion: publicationRow?.state === 'unpublished' ? 'No indexed version available' : 'Indexed version unavailable',
+    freshness: freshness.live_source_verified === true ? 'Up to date'
+      : ['pending', 'running', 'paused', 'blocked', 'failed'].includes(string(freshness.state)) ? 'May be out of date'
+        : 'Couldn’t confirm whether the index is up to date',
+    // While another page is available, what this one leaves out is on that page.
+    notes: more ? notes.filter(note => note !== OMITTED) : notes,
+    cut: !more && (packet.truncated === true || member.truncated === true),
+    verification: receipt == null ? 'not_checked' : savedSourceObservation(receipt).state,
+    assessments: text ? [{ key, text }] : [],
+    warnings: union(warnings.map(value => memberMessage(fields(value).message ?? value)
+      || 'The service reported a warning for this folder.'), []),
+  };
+}
+
+/** One wrapping line, in the order of the native evidence: publication, freshness, coverage, completeness, verification and warnings. */
+function memberLine(facts: MemberFacts): string {
+  const { state, returned, total, noun, warnings } = facts;
+  const reason = union(facts.causes, []).join(', ');
+  const status = searchFolderStatus(state) + (state !== 'complete' && reason ? ' (' + reason + ')' : '');
+  const count = positive(total) && typeof returned === 'number' && Number.isSafeInteger(returned) && returned >= 0 && returned < total
+    ? 'Showing ' + returned + ' of ' + total + ' ' + noun : '';
+  const page = [count, facts.more ? 'More ' + noun + ' available' : ''].filter(Boolean).join(' · ');
+  const omittedWarning = warnings.some(message => /\b(?:(?:omit|exclud|limit|miss)\w*|cut off|left out|outside (?:this|the) page)\b/i.test(message));
+  const unexplained = !page && !omittedWarning;
+  const completeness = [...facts.notes.filter(note => note !== OMITTED || unexplained), ...(facts.cut && unexplained ? [OMITTED] : [])];
+  const verification = {
+    verified: 'Returned text matches the source', incomplete: 'Text verification incomplete',
+    unavailable: 'Text verification unavailable', not_checked: 'Text not checked',
+  }[facts.verification];
+  const assessments = facts.assessments.filter(row => row.key !== 'unverified' || facts.verification === 'verified').map(row => row.text);
+  const warning = warnings.length
+    ? [warnings.length + (warnings.length === 1 ? ' warning' : ' warnings'), ...warnings].join(' · ') : '';
+  return union([facts.folder, facts.version ?? facts.missingVersion, facts.freshness, status, page, ...completeness, verification,
+    ...assessments, warning].filter(Boolean), []).join(' · ');
+}
+
+export function searchMemberSummary(folder: string, member: Fields, packet: Fields, publicationRow: Fields | undefined,
+  options: MemberSummaryOptions): string {
+  return memberLine(memberFacts(folder, member, packet, publicationRow, options));
+}
+
+const summarized = (...input: Parameters<typeof memberFacts>): Pick<SearchCoverage, 'facts' | 'summary'> => {
+  const facts = memberFacts(...input);
+  return { facts, summary: memberLine(facts) };
+};
+
+/** Adds the next page of the same search to what is known of one folder. Only the last page says whether more follows. */
+export function joinSearchCoverage(row: SearchCoverage, next: SearchCoverage): SearchCoverage {
+  const searched = (state: AgentCoverage) => state === 'complete' || state === 'partial';
+  const state = row.state === next.state ? row.state : searched(row.state) || searched(next.state) ? 'partial' : row.state;
+  const joined = { ...row, state, reasons: union(row.reasons.filter(reason => reason !== MORE_DOCUMENTS), next.reasons) };
+  const left = row.facts, right = next.facts;
+  if (!left || !right) return { ...joined, facts: left ?? right, summary: row.summary ?? next.summary };
+  const facts: MemberFacts = {
+    folder: left.folder, noun: left.noun, state,
+    version: left.version ?? right.version, missingVersion: left.missingVersion,
+    freshness: weaker(FRESHNESS, left.freshness, right.freshness),
+    causes: union(left.causes.filter(cause => cause !== MORE_DOCUMENTS), right.causes),
+    notes: union(left.notes, right.notes),
+    cut: left.cut || right.cut,
+    more: right.more,
+    returned: left.returned === undefined || right.returned === undefined ? undefined : left.returned + right.returned,
+    total: right.total ?? left.total,
+    verification: weaker(VERIFICATION, left.verification, right.verification),
+    assessments: [...left.assessments, ...right.assessments.filter(row => !left.assessments.some(known => known.text === row.text))],
+    warnings: union(left.warnings, right.warnings),
+  };
+  return { ...joined, facts, summary: memberLine(facts) };
 }
 
 /** Disclose what the native member read established about the publication. */
@@ -485,7 +557,7 @@ export function projectCode(body: Fields, indexes: readonly SearchIndex[]): Sear
       notice && member.coverage === 'complete' ? 'unavailable' : invalid && member.coverage === 'complete' ? 'partial' : member.coverage);
     const reasons = [...(notice ? [notice] : []), ...codeCoverageReasons(nativeMember, member.reasons.filter(reason => typeof reason === 'string')), ...(invalid ? ['unverified citation'] : [])];
     coverage.push({ indexId: index.id, name: index.name, kind: 'Code', state, reasons,
-      summary: searchMemberSummary(index.name, nativeMember, packet, publication.index_id === index.id ? publication : undefined, { state, reasons }) });
+      ...summarized(index.name, nativeMember, packet, publication.index_id === index.id ? publication : undefined, { state, reasons }) });
     partial ||= invalid || state !== 'complete';
   }
   return { citations, coverage, partial };
@@ -536,9 +608,9 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
     const state = searchMemberCoverage(member, nativeBody, member.outcome === 'unqueried' ? 'unqueried'
       : member.outcome !== 'complete' || member.is_error === true || notice ? 'unavailable'
         : incomplete ? 'partial' : 'complete', more);
-    const reasons = [notice ?? '', error, cutoff, more ? 'more document results' : '', invalid ? 'unverified citation' : ''].filter(Boolean);
+    const reasons = [notice ?? '', error, cutoff, more ? MORE_DOCUMENTS : '', invalid ? 'unverified citation' : ''].filter(Boolean);
     coverage.push({ indexId: index.id, name: index.name, kind: 'Documents', state, reasons,
-      summary: searchMemberSummary(index.name, member, nativeBody, publication.index_id === index.id ? publication : undefined, { state, reasons, more, resultNoun: 'document results' }) });
+      ...summarized(index.name, member, nativeBody, publication.index_id === index.id ? publication : undefined, { state, reasons, more, resultNoun: 'document results' }) });
   }
   return { citations, coverage, partial: body.partial === true || body.truncated === true || typeof body.cursor === 'string'
     || typeof body.continuation_unavailable === 'string' || coverage.some(row => row.state !== 'complete') };
@@ -565,7 +637,7 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[], q
       : member.outcome !== 'complete' || member.is_error === true || notice ? 'unavailable' : 'complete', more);
     const reasons = [notice ?? '', error].filter(Boolean);
     return { indexId: id, name: index.name, kind: 'Scope' as const, state, reasons,
-      summary: searchMemberSummary(index.name, member, packet, observed, { state, reasons, more,
+      ...summarized(index.name, member, packet, observed, { state, reasons, more,
         returned: ranking.filter(row => row.index_id === id).length, total: positive(packet.total) ? packet.total : undefined }) };
   });
   const citations = ranking.map((row, order) => {
