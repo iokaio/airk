@@ -357,6 +357,29 @@ class SetupFlowTests(unittest.TestCase):
         unknown = {'exit_code': None, 'transport_outcome': 'uncertain'}
         self.assertEqual(self.run_setup(outcome=unknown, apply_config=True)[0]['status'], 'configuration_outcome_unknown')
 
+    def test_recovery_copy_unavailable_preserves_manual_configuration_and_unknown_fallback(self):
+        native = {'code': 'agent_config_edit_refused',
+                  'native': {'reason': 'recovery_copy_unavailable', 'detail': 'retention gate refused',
+                             'file': str(self.config), 'manual': self.manual}}
+        outcome = {'exit_code': 4, 'result': native}
+        result, edit, _ = self.run_setup(outcome=outcome, apply_config=True)
+        self.assertEqual(result['status'], 'manual_configuration_required')
+        self.assertEqual(result['manual'], self.manual)
+        self.assertEqual(result['native_edit'], outcome)
+        self.assertEqual(edit.call_count, 1)
+
+        for reason in (None, 'not_listed_yet'):
+            fallback_native = {'code': 'agent_config_edit_refused',
+                               'native': {'detail': 'new reason shape', 'manual': self.manual}}
+            if reason is not None:
+                fallback_native['native']['reason'] = reason
+            fallback = {'exit_code': 4, 'result': fallback_native}
+            result, edit, _ = self.run_setup(outcome=fallback, apply_config=True)
+            self.assertEqual(result['status'], 'native_setup_failed')
+            self.assertEqual(result['manual'], self.manual)
+            self.assertEqual(result['native_edit'], fallback)
+            self.assertEqual(edit.call_count, 1)
+
     def test_endpoint_must_match_the_persisted_record_and_the_approved_running_image(self):
         for persisted in ({**self.endpoint, 'url': 'http://127.0.0.1:60000/mcp'}, {**self.endpoint, 'schema': 2}):
             with self.subTest(persisted=persisted), self.assertRaisesRegex(ValueError, 'Native endpoint differs'):

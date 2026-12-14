@@ -242,6 +242,7 @@ def setup(runtime, approved, control, root, *, scope, apply_config=False, report
         else:
             reason = (outcome['result'].get('native') or {}).get('reason')
             status = {'automatic_policy': 'manual_configuration_required',
+                      'recovery_copy_unavailable': 'manual_configuration_required',
                       'conflict_retained': 'configuration_conflict_retained',
                       'outcome_unknown': 'configuration_outcome_unknown'}.get(reason, 'native_setup_failed')
     receipt = {'schema': 'airk-local-agent-setup/3', 'client': 'codex', 'config': str(config),
