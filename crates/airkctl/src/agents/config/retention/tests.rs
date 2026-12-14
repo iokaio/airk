@@ -358,14 +358,13 @@ fn config_retained_writer_preserves_open_writer_growth_and_refuses_new_admission
     )
     .unwrap_err();
     assert_eq!(refused.kind, EditFailureKind::Refused);
+    let archive = fixture.path().join(".airk/agent-edits/v1");
+    let native = archive.to_str().unwrap();
+    let displayed = native.strip_prefix(r"\\?\").unwrap_or(native);
     assert!(
-        refused.to_string().contains(
-            fixture
-                .path()
-                .join(".airk/agent-edits/v1")
-                .to_str()
-                .unwrap()
-        )
+        refused
+            .to_string()
+            .contains(&format!("from {displayed} and leave owner.json."))
     );
     assert_eq!(
         fs::metadata(&retained).unwrap().len(),
@@ -411,8 +410,9 @@ fn config_retained_writer_capacity_refuses_seventeenth_transaction_without_evict
     let archive = fixture.path().join(".airk/agent-edits/v1");
     let message = failure.to_string();
     assert!(message.contains("at most 16 recovery copies"));
-    assert!(message.contains(archive.to_str().unwrap()));
-    assert!(message.contains("leave owner.json"));
+    let native = archive.to_str().unwrap();
+    let displayed = native.strip_prefix(r"\\?\").unwrap_or(native);
+    assert!(message.contains(&format!("from {displayed} and leave owner.json.")));
     let count = fs::read_dir(&archive)
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -812,4 +812,49 @@ fn config_retained_writer_git_environment_allows_only_observation_safe_variables
             assert!(!fixture.path().join(".airk").exists());
         }
     }
+}
+
+#[test]
+fn recovery_path_display_handles_drive_and_unc_prefixes() {
+    for (original, expected) in [
+        (
+            r"\\?\C:\private\.airk\agent-edits\v1\a1\before",
+            r"C:\private\.airk\agent-edits\v1\a1\before",
+        ),
+        (
+            r"\\?\UNC\server\share\.airk\agent-edits\v1\a1",
+            r"\\server\share\.airk\agent-edits\v1\a1",
+        ),
+        (r"\\?\unc\server\share\v1", r"\\server\share\v1"),
+        (r"C:\private\before", r"C:\private\before"),
+        ("/private/before", "/private/before"),
+        (r"\\?\C:relative", r"\\?\C:relative"),
+        (r"\\?\UNC\server", r"\\?\UNC\server"),
+        (r"\\?\Volume{abc}\before", r"\\?\Volume{abc}\before"),
+        (r"\\?\C:\private.\before", r"\\?\C:\private.\before"),
+        (
+            r"\\?\UNC\server\share\private \before",
+            r"\\?\UNC\server\share\private \before",
+        ),
+        (r"\\?\C:\private\..\before", r"\\?\C:\private\..\before"),
+        (r"\\?\C:\private\NUL.txt", r"\\?\C:\private\NUL.txt"),
+        (r"\\?\C:\private\LPT¹.txt", r"\\?\C:\private\LPT¹.txt"),
+    ] {
+        assert_eq!(
+            display_recovery_path(Path::new(original)).to_str(),
+            Some(expected),
+            "{original}"
+        );
+    }
+    let within_limit = format!(r"C:\{}\before", "x".repeat(249));
+    let verbatim = format!(r"\\?\{within_limit}");
+    assert_eq!(
+        display_recovery_path(Path::new(&verbatim)),
+        Path::new(&within_limit)
+    );
+    let over_limit = format!(r"\\?\UNC\server\share\{}\before", "x".repeat(250));
+    assert_eq!(
+        display_recovery_path(Path::new(&over_limit)),
+        Path::new(&over_limit)
+    );
 }

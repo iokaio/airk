@@ -201,10 +201,78 @@ fn metadata(directory: &OpenedDirectory, path: &Path, name: &str) -> Result<Vec<
     Ok(bytes)
 }
 
+/// Present the pinned path in syntax that Windows users can paste into
+/// Explorer. A verbatim path is required if ordinary Win32 parsing could
+/// change its meaning or if it exceeds the classic MAX_PATH bound.
+pub(crate) fn display_recovery_path(path: &Path) -> PathBuf {
+    path.to_str()
+        .and_then(ordinary_recovery_spelling)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+fn ordinary_recovery_spelling(path: &str) -> Option<String> {
+    let verbatim = path.strip_prefix(r"\\?\")?;
+    let names = if verbatim
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(r"UNC\"))
+    {
+        let mut unc = verbatim[4..].splitn(3, '\\');
+        if !ordinary_win32_component(unc.next()?) || !ordinary_win32_component(unc.next()?) {
+            return None;
+        }
+        unc.next().unwrap_or_default()
+    } else if matches!(verbatim.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic())
+    {
+        &verbatim[3..]
+    } else {
+        return None;
+    };
+    if !names
+        .split_terminator('\\')
+        .all(|name| ordinary_win32_component(name) && !dos_device_name(name))
+    {
+        return None;
+    }
+    let ordinary = super::recognize::plain_path(path);
+    // MAX_PATH includes the terminating NUL.
+    (ordinary.encode_utf16().count() < 260).then_some(ordinary)
+}
+
+fn ordinary_win32_component(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(' ')
+        && !name.ends_with([' ', '.'])
+        && !name
+            .bytes()
+            .any(|byte| byte < 32 || b"<>:\"/|?*".contains(&byte))
+}
+
+fn dos_device_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|number| {
+            matches!(
+                number,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+}
+
 fn recovery_capacity(root: &Path) -> EditFailure {
     refused(format!(
         "AIRK keeps at most {MAX_TRANSACTIONS} recovery copies for this settings folder, subject to the archive size limit. Delete the numbered folders you no longer need from {} and leave owner.json.",
-        root.display()
+        display_recovery_path(root).display()
     ))
 }
 

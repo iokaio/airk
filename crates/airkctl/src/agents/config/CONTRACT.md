@@ -103,6 +103,12 @@ full `v1` path, state the 16-copy limit, and instruct the user to leave
 the lack of space. Deleting an individual recovery file does not free a
 transaction slot.
 
+On Windows, displayed copy, folder and archive paths use ordinary drive or
+UNC syntax when the ordinary spelling preserves the name and fits the Win32
+path limit. Long paths and names that Win32 would reinterpret keep their
+extended syntax. These are display paths. The writer uses the original
+pinned native paths.
+
 Tests exercise this admission in an exact child test with a private Git
 home and no inherited Git controls. The fixture redirects HOME and XDG
 configuration before starting Git or the CLI. The parent process keeps its

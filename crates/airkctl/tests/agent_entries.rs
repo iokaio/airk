@@ -257,11 +257,8 @@ fn exact_entry_cli_keeps_partial_action_receipts_and_refused_source() {
     }
     let project = Editable::new();
     let claude = project.path().join(".mcp.json");
-    std::fs::write(
-        &claude,
-        r#"{"mcpServers":{"airk-first":{"command":"airk"}}}"#,
-    )
-    .unwrap();
+    let original = r#"{"mcpServers":{"airk-first":{"command":"airk"}}}"#;
+    std::fs::write(&claude, original).unwrap();
     let copilot = project.path().join(".vscode/mcp.json");
     std::fs::create_dir_all(copilot.parent().unwrap()).unwrap();
     let conflicting = r#"{"servers":{"airk-second":{"type":"http","url":"https://127.0.0.1:62133/mcp","headers":{"Authorization":"Bearer ${input:airkToken_11111111111111111111111111111111}"}}},"inputs":[{"id":"airkToken_11111111111111111111111111111111","type":"promptString"}]}"#;
@@ -274,7 +271,16 @@ fn exact_entry_cli_keeps_partial_action_receipts_and_refused_source() {
         output.status.success(),
         "existing partial-result transport: {output:?}"
     );
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let recovery = result["actions"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("recovery")
+        .expect("the changed file has a recovery copy");
+    let copy = Path::new(recovery["path"].as_str().unwrap());
+    assert!(copy.is_absolute());
+    assert!(copy.starts_with(project.path().join(".airk/agent-edits/v1")));
+    assert_eq!(fs::read_to_string(copy).unwrap(), original);
     let actions = result["actions"].as_array().unwrap();
     assert_eq!(actions.len(), 2);
     assert_eq!(
@@ -311,17 +317,14 @@ fn exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention() {
     if !airk_ipc::test_support::enter_isolated_git_test() {
         return;
     }
-    const POLICY: &str = "Automatic config editing was refused; apply the edit manually: Automatic editing cannot safely retain a recovery copy here. Apply the agent configuration edit manually.";
     #[cfg(windows)]
     let shared_refusals = [
         "Automatic config editing was refused; apply the edit manually: parent grants foreign mutation",
         "Automatic config editing was refused; apply the edit manually: private object grants foreign access",
-        POLICY,
     ];
     #[cfg(unix)]
     let shared_refusals = [
         "Automatic config editing was refused; apply the edit manually: parent permits foreign mutation",
-        POLICY,
     ];
     for private in [false, true] {
         let temporary = tempfile::tempdir().unwrap();
@@ -337,6 +340,7 @@ fn exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention() {
         } else {
             canonical
         };
+        std::fs::write(project.join("Cargo.toml"), "[package]\n").unwrap();
         let file = project.join(".mcp.json");
         let original = b"{\"mcpServers\":{\"airk-refused\":{\"command\":\"airk\"}},\"unrelatedSecret\":\"fictional-private-field\"}\n";
         std::fs::write(&file, original).unwrap();
@@ -351,17 +355,12 @@ fn exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention() {
         let error = result["actions"][0]["error"]
             .as_str()
             .expect("retention refusal detail");
-        if private {
-            assert_eq!(error, POLICY);
-        } else {
-            // D8 checks parent mutation and private object access before Git/npm
-            // eligibility. A shared temporary target can refuse at either fence;
-            // an already protected temporary target still lacks recovery policy.
-            assert!(
-                shared_refusals.contains(&error),
-                "unexpected native refusal for {project:?}: {result}"
-            );
-        }
+        let packaging_refusal = error.contains("Package marker ") && error.contains("Cargo.toml");
+        // A shared parent can refuse before checking the package marker.
+        assert!(
+            packaging_refusal || !private && shared_refusals.contains(&error),
+            "unexpected native refusal for {project:?}: {result}"
+        );
         assert_eq!(
             result,
             json!({"schema":1,"actions":[{
@@ -417,15 +416,11 @@ fn hook_action(
 }
 
 #[test]
-fn hook_install_refuses_existing_private_profiles_without_retention_eligibility() -> Result<()> {
+fn hook_install_refuses_profiles_in_worktrees_with_unsupported_packaging() -> Result<()> {
     if !airk_ipc::test_support::enter_isolated_git_test() {
         return Ok(());
     }
-    let profiles = [
-        Editable::private(),
-        Editable::private(),
-        Editable::private(),
-    ];
+    let profiles = [Editable::new(), Editable::new(), Editable::new()];
     let homes = profiles.each_ref().map(Editable::path);
     let control = tempfile::tempdir()?;
     for (idx, client, name) in [
@@ -435,10 +430,16 @@ fn hook_install_refuses_existing_private_profiles_without_retention_eligibility(
     ] {
         let file = homes[idx].join(name);
         fs::write(&file, "{}")?;
+        fs::write(homes[idx].join("Cargo.toml"), "[package]\n")?;
         let error = hook_action(homes, control.path(), Some(client), "install").unwrap_err();
         let refusal: Value = serde_json::from_str(&error.to_string())
             .with_context(|| format!("invalid {client} hook install refusal: {error:#}"))?;
         assert_eq!(refusal["code"], "agent_config_edit_refused", "{refusal}");
+        let message = refusal["message"].as_str().unwrap();
+        assert!(
+            message.contains("Package marker ") && message.contains("Cargo.toml"),
+            "{message}"
+        );
         assert_eq!(fs::read_to_string(&file)?, "{}");
         assert!(!homes[idx].join(".airk").exists());
     }

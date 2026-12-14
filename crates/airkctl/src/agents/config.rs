@@ -47,7 +47,7 @@ pub(crate) use edit_record::Operation as EditOperation;
 pub(crate) use io::edit_file;
 pub(crate) use io::{edit_file_for, expand_user_files, path_exists, preflight_edit, read_config};
 pub(crate) use locations::{PROJECT_FILES, Platform, UserEnv, user_locations};
-pub(crate) use retention::{EditFailure, EditFailureKind};
+pub(crate) use retention::{EditFailure, EditFailureKind, display_recovery_path};
 
 /// Use the general read allowance of 125 seconds, including delivery.
 pub(crate) const CODEX_TOOL_TIMEOUT_SEC: u64 = airk_core::read_attempt::MAX_READ_BUDGET.as_secs();

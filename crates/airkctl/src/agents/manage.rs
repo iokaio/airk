@@ -215,9 +215,11 @@ fn target_file(agent: Agent, scope: Scope, project: &Path) -> Result<PathBuf, Er
 
 fn include_recovery(result: &mut Value, recovery: Option<&Path>) {
     if let Some(path) = recovery {
-        let directory = path
-            .parent()
-            .expect("retained copy has a transaction folder");
+        let directory = config::display_recovery_path(
+            path.parent()
+                .expect("retained copy has a transaction folder"),
+        );
+        let path = config::display_recovery_path(path);
         result["recovery"] = json!({
             "path": path,
             "message": format!(

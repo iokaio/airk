@@ -636,8 +636,25 @@ fn real_command_invoker_carries_exact_agent_entries_through_the_session() {
         json!({"invoke": {"argv": remove, "deadline_ms": 1000}}),
     ));
     assert_eq!(removed["outcome"]["exit_code"], 0, "{removed}");
-    let result: Value =
+    let mut result: Value =
         serde_json::from_str(removed["outcome"]["stdout"].as_str().unwrap()).unwrap();
+    let recovery = result["actions"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("recovery")
+        .expect("successful removal reports the retained copy");
+    assert_eq!(recovery.as_object().unwrap().len(), 2);
+    let copy = recovery["path"].as_str().unwrap();
+    assert!(!copy.starts_with(r"\\?\"));
+    let copy = std::path::Path::new(copy);
+    assert!(copy.is_absolute());
+    assert!(copy.starts_with(root.join(".airk/agent-edits/v1")));
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), source);
+    let directory = copy.parent().unwrap();
+    let message = recovery["message"].as_str().unwrap();
+    assert!(message.starts_with(&format!("The recovery copy at {} ", copy.display())));
+    assert!(message.contains("holds your earlier settings"));
+    assert!(message.ends_with(&format!("its folder at {}.", directory.display())));
     assert_eq!(
         result,
         json!({

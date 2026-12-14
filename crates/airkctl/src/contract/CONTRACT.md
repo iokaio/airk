@@ -1185,7 +1185,10 @@ that copy and a `message` that identifies the earlier settings and gives the
 full path of the numbered folder the user can delete when the copy is no
 longer needed. Delete the folder to free a recovery slot. The 16-copy and
 size-limit refusals name the `v1` archive and tell users to leave `owner.json`.
-Free-space refusal names the independent disk limit. Repair and remove report
+For Windows copy, transaction and archive paths, the result uses ordinary
+drive or UNC syntax when that spelling preserves the name within the Win32
+path limit. Paths that require extended syntax keep it. Free-space refusal
+names the independent disk limit. Repair and remove report
 recovery on the affected action. Connect can
 also report it in the hook result, and hook remove-all reports it for every
 successful affected client even if another client fails. The field is absent
