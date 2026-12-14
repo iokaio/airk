@@ -9,7 +9,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { retireLegacyShim } from './legacyShim';
-import { bootstrapPrerequisites, InstallerBootstrap, nativeCompletionMatches, type BootstrapAdmission, type BootstrapChoice, type BootstrapOutcome, type BootstrapPrerequisite, type SetupFailure } from './airkctl/bootstrap/controller';
+import { BootstrapAdmissionChanged, bootstrapPrerequisites, InstallerBootstrap, nativeCompletionMatches, type BootstrapAdmission, type BootstrapChoice, type BootstrapOutcome, type BootstrapPrerequisite, type SetupFailure } from './airkctl/bootstrap/controller';
 import { SystemInstaller } from './airkctl/bootstrap/system';
 import { targetOf } from './airkctl/bootstrap/release';
 // Name index modules explicitly: the isolated update loader resolves only `x`, `x.js` and
@@ -294,6 +294,7 @@ export class SplitExtension implements vscode.Disposable {
     private starting = false;
     private lastNotified?: string;
     private installDeferred = false;
+    private installCommandActive = false;
     private installReview?: { panel: vscode.WebviewPanel; update(admission: BootstrapAdmission): void };
     private attemptReview?: { panel: vscode.WebviewPanel; refresh(): Promise<void> };
     private setupAttemptId?: string;
@@ -314,11 +315,12 @@ export class SplitExtension implements vscode.Disposable {
             gate: () => !vscode.workspace.isTrusted ? 'workspace_untrusted' : !nativeExecutionAllowed() ? 'native_execution_disabled' : undefined,
             session: { label: (vscode.workspace.name ?? 'VS Code window').slice(0, 128) },
             log: line => this.output.appendLine(line),
+            beforeCheck: () => this.observePendingSetup(),
         });
         const target = targetOf(process.platform,process.arch);
         const installer = new SystemInstaller(version,target ?? 'unsupported',line => {if(!this.disposed){this.output.appendLine(line);}},message=>this.bootstrapProgress?.report({message}));
         this.bootstrap = new InstallerBootstrap({
-            admission: () => this.bootstrapAdmission(),
+            admission: async () => this.bootstrapAdmission(await this.airkctl.check()),
             manual: async () => { await vscode.env.openExternal(vscode.Uri.parse(DOWNLOAD_URL)); },
             discover: signal => installer.discover(signal),
             review: async offer => {
@@ -341,12 +343,7 @@ export class SplitExtension implements vscode.Disposable {
                     { modal: true, detail }, 'Download and install') === 'Download and install';
             },
             downloadAndVerify: (offer,signal) => installer.downloadAndVerify(offer,signal),
-            execute: (image,signal) => installer.execute(image,signal,async () => {
-                if (this.hasPendingSetup()) throw new Error('A previous AIRK setup attempt needs review.');
-                const id = randomUUID();
-                await this.context.globalState.update(INSTALL_PENDING_KEY, { id, installerExited: false });
-                this.setupAttemptId = id;
-            }),
+            execute: (image,signal) => installer.execute(image,signal, () => this.admitInstallerLaunch(signal)),
             confirmNativeSuccess: async (installer,_signal) => {
                 if(this.disposed){return false;}
                 await this.airkctl.check();
@@ -381,9 +378,7 @@ export class SplitExtension implements vscode.Disposable {
         return value !== undefined && value !== false;
     }
 
-    private async bootstrapAdmission(): Promise<BootstrapAdmission> {
-        await this.airkctl.check();
-        const state = this.airkctl.state;
+    private bootstrapAdmission(state: AirkctlState): BootstrapAdmission {
         return {
             discovery: state.kind === 'not_installed' ? 'absent' : state.kind === 'ready' || state.kind === 'stopped' ? 'installed' : 'unknown',
             supported: Boolean(targetOf(process.platform, process.arch)) && !vscode.env.remoteName,
@@ -391,6 +386,52 @@ export class SplitExtension implements vscode.Disposable {
             nativeAllowed: nativeExecutionAllowed(),
             setupActive: state.kind === 'updating' || this.hasPendingSetup(),
         };
+    }
+
+    private async admitInstallerLaunch(signal: AbortSignal): Promise<void> {
+        const admission = this.bootstrapAdmission(await this.airkctl.check());
+        if (bootstrapPrerequisites(admission).length) throw new BootstrapAdmissionChanged(admission);
+        signal.throwIfAborted();
+        const marker: SetupAttemptMarker = { id: randomUUID(), installerExited: false };
+        const storage = this.context.globalState;
+        await storage.update(INSTALL_PENDING_KEY, marker);
+        if (!sameSetupAttemptMarker(marker, storage.get(INSTALL_PENDING_KEY))) {
+            throw new BootstrapAdmissionChanged({ ...admission, setupActive: true });
+        }
+        // The storage write yielded. Check the live gates again before starting the process.
+        const trusted = vscode.workspace.isTrusted;
+        const nativeAllowed = nativeExecutionAllowed();
+        if (!trusted || !nativeAllowed || signal.aborted) {
+            await storage.update(INSTALL_PENDING_KEY, undefined);
+            signal.throwIfAborted();
+            throw new BootstrapAdmissionChanged({ ...admission, trusted, nativeAllowed });
+        }
+        this.setupAttemptId = marker.id;
+    }
+
+    private observePendingSetup(): ((state: AirkctlState) => Promise<void>) | undefined {
+        if (this.disposed || this.bootstrapProgress || this.setupAttemptId) return;
+        const storage = this.context.globalState;
+        const value = storage.get<unknown>(INSTALL_PENDING_KEY);
+        const marker = setupAttemptMarker(value);
+        if (value !== true && !marker) return;
+        return async state => {
+            if (state.kind !== 'ready' || this.disposed || this.bootstrapProgress || this.setupAttemptId) return;
+            const current = storage.get<unknown>(INSTALL_PENDING_KEY);
+            if (marker ? !sameSetupAttemptMarker(marker, current) : current !== true) return;
+            try {
+                await storage.update(INSTALL_PENDING_KEY, undefined);
+                this.refreshAttemptReview();
+            } catch (error) {
+                this.output.appendLine('AIRK setup attempt could not be cleared: ' + errorOf(error).code);
+            }
+        };
+    }
+
+    private refreshAttemptReview(): void {
+        void this.attemptReview?.refresh().catch(error => {
+            this.output.appendLine('AIRK setup review: ' + errorOf(error).code);
+        });
     }
 
     private async setupResult(outcome: BootstrapOutcome): Promise<void> {
@@ -406,6 +447,7 @@ export class SplitExtension implements vscode.Disposable {
             }
         }
         if (this.disposed) return;
+        if (id) this.refreshAttemptReview();
         if (outcome.kind === 'refused' && outcome.admission) {
             this.output.appendLine('AIRK installation: ' + outcome.detail);
             this.reviewInstallPrerequisites(outcome.admission);
@@ -469,7 +511,7 @@ export class SplitExtension implements vscode.Disposable {
             checking = true;
             failed = false;
             render();
-            try { admission = await this.bootstrapAdmission(); }
+            try { admission = this.bootstrapAdmission(await this.airkctl.check()); }
             catch (error) {
                 failed = true;
                 this.output.appendLine('AIRK setup admission: ' + errorOf(error).code);
@@ -535,15 +577,21 @@ export class SplitExtension implements vscode.Disposable {
         const refresh = async (explicit = false): Promise<void> => {
             if (checking || !panelOpen || this.disposed) return;
             eligible = undefined;
-            const pending = this.hasPendingSetup();
-            const marker = setupAttemptMarker(this.context.globalState.get<unknown>(INSTALL_PENDING_KEY));
-            const provedExit = marker?.failure && marker.installerExited;
-            const running = marker !== undefined && marker.id === this.setupAttemptId && !marker.installerExited;
-            const copy = !pending ? undefined : running ? {
-                ...setupFailureMessage['health-unconfirmed'],
-                explanation: 'AIRK is waiting for the installer to finish before it can check the service.',
-            }
-                : provedExit && marker.failure ? setupFailureMessage[marker.failure] : unknownSetupAttempt;
+            const readAttempt = () => {
+                const value = this.context.globalState.get<unknown>(INSTALL_PENDING_KEY);
+                const marker = setupAttemptMarker(value);
+                const pending = value !== undefined && value !== false;
+                const running = marker !== undefined && marker.id === this.setupAttemptId && !marker.installerExited;
+                const failure = marker?.installerExited ? marker.failure : undefined;
+                const copy = !pending ? undefined : running ? {
+                    ...setupFailureMessage['health-unconfirmed'],
+                    explanation: 'AIRK is waiting for the installer to finish before it can check the service.',
+                } : failure ? setupFailureMessage[failure] : unknownSetupAttempt;
+                return { marker, running, failure, copy };
+            };
+            const { marker, failure, copy } = readAttempt();
+            const provedExit = marker && failure;
+            let failed = false;
             if (explicit || provedExit) {
                 checking = true;
                 present(copy, 'Checking the current AIRK installation…');
@@ -551,13 +599,16 @@ export class SplitExtension implements vscode.Disposable {
                     if (observesInstallation(await this.airkctl.check()) && provedExit && sameSetupAttemptMarker(marker,
                         this.context.globalState.get<unknown>(INSTALL_PENDING_KEY))) eligible = marker;
                 } catch (error) {
+                    failed = true;
                     this.output.appendLine('AIRK setup review: ' + errorOf(error).code);
                 } finally { checking = false; }
             }
-            const reason = eligible || !pending ? '' : running
+            const current = readAttempt();
+            const reason = eligible ? '' : current.running
                 ? 'An AIRK installer is still running. Wait for it to finish, then check again.'
-                : provedExit ? 'AIRK could not confirm the current installation state. Check again before clearing this attempt.' : '';
-            present(copy, reason);
+                : failed && current.copy ? 'AIRK could not check the current installation. Check again or install manually.'
+                : current.failure ? 'AIRK could not confirm the current installation state. Check again before clearing this attempt.' : '';
+            present(current.copy, reason);
         };
         const listener = panel.webview.onDidReceiveMessage(async message => {
             if (!panelOpen || this.disposed || !message || typeof message !== 'object') return;
@@ -622,7 +673,7 @@ export class SplitExtension implements vscode.Disposable {
         // Notify once per distinct state; the site opens only on a user action.
         const key = JSON.stringify([state.kind, 'code' in state ? state.code : undefined, 'reason' in state ? state.reason : undefined]);
         // The waiting command presents its own outcome after this fresh check.
-        if (this.airkctl.checkingForCommand || advice.severity === 'none' || key === this.lastNotified) { return; }
+        if (this.starting || this.airkctl.checkingForCommand || advice.severity === 'none' || key === this.lastNotified) { return; }
         this.lastNotified = key;
         if (state.kind === 'not_installed' && setupPending) {
             this.notify('warning', 'Review the previous AIRK setup attempt before trying again.', setupRecovery);
@@ -652,11 +703,20 @@ export class SplitExtension implements vscode.Disposable {
             await this.bootstrap.choose('manual');
             return;
         }
-        if (this.bootstrapProgress) {
+        if (this.installCommandActive) {
             this.notify('info', 'Automatic AIRK setup is already running.', []);
             return;
         }
-        const admission = await this.bootstrapAdmission();
+        this.installCommandActive = true;
+        try {
+            await this.offerInstall(selected);
+        } finally {
+            this.installCommandActive = false;
+        }
+    }
+
+    private async offerInstall(selected?: 'automatic'): Promise<void> {
+        const admission = this.bootstrapAdmission(await this.airkctl.check());
         if (bootstrapPrerequisites(admission).length) {
             this.reviewInstallPrerequisites(admission);
             return;
@@ -930,7 +990,7 @@ export class SplitExtension implements vscode.Disposable {
     /** "Connect Coding Agent…" (U110): write the agent's entry for this folder with the endpoint URL and the
      * response-mode header only; agents choose their scope per call or use the workspace default. */
     async connectAgent(): Promise<void> {
-        await this.requireReady();
+        await this.requireReady('connect');
         const folders = vscode.workspace.workspaceFolders?.filter(folder => folder.uri.scheme === 'file') ?? [];
         if (!folders.length) {
             this.notify('warning', 'Open a local folder to connect an agent to it.', agentActions);
@@ -943,15 +1003,22 @@ export class SplitExtension implements vscode.Disposable {
         if (!picked) return;
         const folder = picked.folder.uri.fsPath;
         const client = await vscode.window.showQuickPick([
-            { label: 'Claude Code', client: 'claude' as Client }, { label: 'Codex', client: 'codex' as Client }, { label: 'VS Code / GitHub Copilot Chat', client: 'vscode' as Client },
+            { label: 'Claude Code', client: 'claude' as Client },
+            { label: 'Codex', client: 'codex' as Client },
+            { label: 'VS Code / GitHub Copilot Chat', client: 'vscode' as Client },
+            { label: 'Open Agents', description: 'Other agents and manual setup: Grok, Google Antigravity, Cursor, Roo Code and JetBrains Junie need manual MCP setup.' },
         ], { title: `Connect an agent to ${picked.folder.name}` });
-        if (!client) { return; }
+        if (!client) return;
+        if (!client.client) {
+            await vscode.commands.executeCommand('airk.management2.agents');
+            return;
+        }
         if (!vscode.workspace.isTrusted || !this.folders().includes(folder)) {
             this.notify('warning', 'The selected folder or workspace trust changed. Choose the folder again.', agentActions);
             return;
         }
         await connectAgent(this.airkctl, client.client, folder);
-        this.notify('info', `${client.label} is configured for ${folder}.`, agentActions);
+        this.notify('info', `${client.label} is configured for ${picked.folder.name}.`, agentActions);
     }
 
     /** VS Code MCP provider (§8.1, U110): the service's endpoint URL with the response-mode header; no credential. */
@@ -990,12 +1057,17 @@ export class SplitExtension implements vscode.Disposable {
         this.notify(advice.severity === 'none' ? 'info' : advice.severity, stateMessage(state),
             advice.actions.length ? advice.actions : ['airk.showSetup']);
     }
-    async requireReady(): Promise<void> {
+    async requireReady(action?: 'connect'): Promise<void> {
         const state = await this.airkctl.checkForCommand();
-        if (state.kind !== 'ready') {
+        if (state.kind === 'ready') return;
+        const stoppedConnect = action === 'connect' && state.kind === 'stopped';
+        const message = stoppedConnect ? 'AIRK Service is stopped. Start it before connecting a coding agent.' : stateMessage(state);
+        if (stoppedConnect) {
+            this.notify('info', message, ['airk.serviceStart']);
+        } else {
             this.notifyUnavailable(state);
-            throw Object.assign(new Error(stateMessage(state)), { alreadyNotified: true });
         }
+        throw Object.assign(new Error(message), { alreadyNotified: true });
     }
     /** Open standalone AIRK Management in the default browser. */
     async openAdmin(target: AdminTarget = { page: 'overview' }): Promise<void> {
@@ -1006,10 +1078,10 @@ export class SplitExtension implements vscode.Disposable {
         }
         await this.admin.open(target);
     }
-    async startService(): Promise<void> {
+    async startService(): Promise<boolean> {
         if (this.starting) {
             this.notify('info', 'AIRK Service is already starting.', []);
-            return;
+            return false;
         }
         this.starting = true;
         this.updateStatus(this.airkctl.state);
@@ -1017,13 +1089,14 @@ export class SplitExtension implements vscode.Disposable {
         try {
             const state = await this.airkctl.check();
             if (state.kind !== 'stopped') {
-                const advice = guidance(state);
-                this.notify('info', state.kind === 'ready' ? 'AIRK Service is already running.' : stateMessage(state), advice.actions);
-                return;
+                if (state.kind === 'ready') this.notify('info', 'AIRK Service is already running.', []);
+                else this.notifyUnavailable(state);
+                return false;
             }
             const result = await this.airkctl.start();
             if (result.class !== 'success') { throw new AirkctlCommandError(['service', 'start'], result); }
             await this.host.refresh(false);
+            return true;
         } finally {
             this.starting = false;
             if (!this.disposed) {
@@ -1063,16 +1136,25 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         try { return await action(...args); }
         catch (error) {
             if ((error as { alreadyNotified?: unknown })?.alreadyNotified === true) {
-                if (name === 'setupAgent' || name === 'manageVscodeMcp') return;
+                if (name === 'setupAgent' || name === 'reconnectAgents' || name === 'manageVscodeMcp') return;
+                if (name === 'serviceStart') return false;
                 throw error;
             }
             const detail = errorOf(error);
             extension.output.appendLine(`AIRK ${name}: ${detail.code}`);
+            if (name === 'serviceStart') {
+                const presentation = presentError(detail, { action: 'start AIRK Service' });
+                const reason = detail.code === 'service_start_failed' ? detail.message.trim() : '';
+                const message = reason ? reason[0].toUpperCase() + reason.slice(1) : presentation.message;
+                extension.notify('error', message + (/[.!?]$/.test(message) ? ' ' : '. ') + presentation.nextStep, serviceActions);
+                return false;
+            }
             if (name === 'setupAgent' || name === 'reconnectAgents' || name === 'manageVscodeMcp') {
                 const actionName = name === 'setupAgent' ? 'connect the selected agent'
                     : name === 'reconnectAgents' ? 'repair the agent connections' : 'change the Copilot connection';
                 const presentation = presentError(detail, { action: actionName });
                 extension.notify('error', presentation.message + ' ' + presentation.nextStep, agentActions);
+                if (name === 'reconnectAgents') return;
             } else {
                 const presentation = presentError(detail, { action: 'complete the service action' });
                 extension.notify('error', presentation.message + ' ' + presentation.nextStep, serviceActions);

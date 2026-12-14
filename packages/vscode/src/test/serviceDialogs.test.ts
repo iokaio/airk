@@ -19,6 +19,7 @@ const other = { ...old, serverKey: 'airk-legacy' };
 function fixture(picks: string[], confirmations: boolean[] = [], stale = false, legacyFailure = false) {
     const nativeCalls: string[][] = [];
     const quickPickLabels: string[][] = [];
+    const openAgentsDescriptions: (string | undefined)[] = [];
     const modals: { message: string; detail: string; action: string }[] = [];
     const states: unknown[] = [];
     const notices: string[] = [];
@@ -45,8 +46,9 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
             },
             };
         },
-        showQuickPick: async (items: { label: string }[]) => {
+        showQuickPick: async (items: { label: string; description?: string }[]) => {
             quickPickLabels.push(items.map(item => item.label));
+            for (const item of items) if (item.label === 'Open Agents') openAgentsDescriptions.push(item.description);
             const choice = picks.shift();
             return items.find(item => item.label === choice);
         },
@@ -119,7 +121,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
         agentReport: (_severity: string, _title: string, summary: { status: string }) => notices.push(summary.status),
         ...(!legacyFailure ? { notify: (_severity: string, message: string) => notices.push(message) } : {}),
     }) as import('../serviceExtension').SplitExtension;
-    return { extension, nativeCalls, quickPickLabels, modals, states, notices, information, warnings, commands, setupDialogs, setupPanel, setupHtml: () => setupHtml, reviewTabs, reveals: () => reveals, definitions: () => definitions };
+    return { extension, nativeCalls, quickPickLabels, openAgentsDescriptions, modals, states, notices, information, warnings, commands, setupDialogs, setupPanel, setupHtml: () => setupHtml, reviewTabs, reveals: () => reveals, definitions: () => definitions };
 }
 
 test('the old terminal command failure warns and opens local recovery without interrupting service refresh',
@@ -463,8 +465,16 @@ test('Connect shows named workspaces and clients and writes only the selected pa
     const f = fixture(['Coastal Atlas', 'Codex']);
     await f.extension.connectAgent();
     assert.deepEqual(f.quickPickLabels, [['Northwind', 'Coastal Atlas'],
-        ['Claude Code', 'Codex', 'VS Code / GitHub Copilot Chat']]);
+        ['Claude Code', 'Codex', 'VS Code / GitHub Copilot Chat', 'Open Agents']]);
     assert.deepEqual(f.nativeCalls, [['agents', 'connect', '--client', 'codex', '--project-folder', folder]]);
+    assert.deepEqual(f.notices, ['Codex is configured for Coastal Atlas.']);
+    const agents = fixture(['Coastal Atlas', 'Open Agents']);
+    await agents.extension.connectAgent();
+    assert.deepEqual(agents.openAgentsDescriptions, [
+        'Other agents and manual setup: Grok, Google Antigravity, Cursor, Roo Code and JetBrains Junie need manual MCP setup.',
+    ]);
+    assert.deepEqual(agents.commands, ['airk.management2.agents']);
+    assert.deepEqual(agents.nativeCalls, []);
     const canceled = fixture(['Coastal Atlas']);
     await canceled.extension.connectAgent();
     assert.deepEqual(canceled.nativeCalls, []);

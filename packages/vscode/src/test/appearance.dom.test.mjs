@@ -301,7 +301,7 @@ test('Management Start displays busy, then the canonical status and the result w
     assert.deepEqual(f.sent.find(message => message.type === 'service-command'), { type: 'service-command' });
     assert.equal(await browser.evaluate('(' + managementButton('Start AIRK Service') + ').disabled'), true);
     setService('ready');
-    start.resolve();
+    start.resolve(true);
     await f.wait(state => state.lifecycle?.phase === 'done' && !state.busy, 'start result');
     await f.shows('The service is running.');
     await f.shows('Start AIRK Service accepted.');
@@ -321,6 +321,15 @@ test('Management Start displays busy, then the canonical status and the result w
     });
     assert.doesNotMatch(await browser.evaluate(managementContent + '.innerText'), /lifecycle_request_in_progress/);
     assert.deepEqual(reads, ['stopped', 'ready', 'stopped', 'ready']);
+
+    setService('stopped');
+    await f.wait(state => state.ready.service === 'stopped' && !state.busy, 'stopped before reported refusal');
+    await f.click('Start AIRK Service');
+    await f.shows('Starting AIRK Service…');
+    start.resolve(false);
+    await f.wait(state => !state.lifecycle && !state.busy, 'start refusal already reported by command');
+    await f.shows('The service has stopped.');
+    assert.doesNotMatch(await browser.evaluate(managementContent + '.innerText'), /Start AIRK Service accepted/);
     assert.equal(f.sent.some(message => message.type === 'refresh'), false);
 });
 
@@ -369,6 +378,7 @@ async function lifecycleFixture(t, action, { preparationOnly = false, framed = f
         assert.equal(service, 'stopped');
         identity = { serviceInstance: replacement };
         service = 'ready';
+        return true;
     };
     const transport = framed ? framedAdmin(() => {
         const instance = identity.serviceInstance;

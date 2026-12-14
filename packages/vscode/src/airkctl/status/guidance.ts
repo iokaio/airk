@@ -10,7 +10,7 @@ export type GuidanceAction = 'airk.management2.service' | 'airk.serviceStart' | 
     | 'airk.checkAgain' | 'airk.manageWorkspaceTrust' | 'airk.enableNativeExecution' | 'airk.showExtensionOutput';
 export const ACTION_LABELS: Readonly<Record<GuidanceAction, string>> = Object.freeze({
     'airk.management2.service': 'Review Service',
-    'airk.serviceStart': 'Start',
+    'airk.serviceStart': 'Start AIRK Service',
     'airk.downloadService': 'Install AIRK Service',
     'airk.installationInstructions': 'Installation instructions',
     'airk.checkAgain': 'Check again',

@@ -10,6 +10,12 @@ type Child = { label?: string; command?: { command: string } };
 type ViewProvider = { getChildren(item?: Child): readonly Child[] | PromiseLike<readonly Child[]> };
 type Command = (...args: unknown[]) => unknown;
 
+function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>(done => { resolve = done; });
+    return { promise, resolve };
+}
+
 async function sidebarRows(provider: ViewProvider, section: string): Promise<readonly Child[]> {
     const group = (await provider.getChildren()).find(item => item.label === section);
     assert.ok(group, section + ' belongs in the sidebar.');
@@ -37,13 +43,25 @@ async function inExtension(state: AirkctlState, verify: (host: {
     releaseDiscoveries(): number;
     setupHtml(): string;
     sendSetupMessage(message: unknown): Promise<void>;
+    mark(): unknown;
+    setMark(value: unknown): void;
+    nativeInstallerLaunches(): number;
+    markWrites: unknown[];
+    closeSetupTab(): void;
 }) => Promise<void>, options: {
     check?: Error;
     start?: Error;
+    startResult?: import('../airkctl/session').InvokeResult;
     blockedSetup?: boolean;
     untrusted?: boolean;
     nativeDisabled?: boolean;
     offer?: import('../airkctl/bootstrap/controller').InstallerOffer;
+    approve?: boolean;
+    pending?: unknown;
+    competingMark?: unknown;
+    denyAtLaunch?: 'trust' | 'native' | 'installed';
+    installerRunning?: () => Promise<void>;
+    agentInventory?: unknown;
 } = {}): Promise<void> {
     const disposable = () => ({ dispose() {} });
     const commands: string[] = [];
@@ -63,13 +81,15 @@ async function inExtension(state: AirkctlState, verify: (host: {
     let startRelease: (() => void) | undefined;
     let startGate: Promise<void> | undefined;
     let installerDownloads = 0;
+    let nativeInstallerLaunches = 0;
+    let pendingMark = options.blockedSetup ? true : options.pending;
+    let nativeAllowed = !options.blockedSetup && !options.nativeDisabled;
+    const markWrites: unknown[] = [];
+    let closeSetupTab: (() => void) | undefined;
     let releaseDiscoveries = 0;
     let setupHtml = '';
     let setupMessage: ((message: unknown) => unknown) | undefined;
-    let checkEntered: (() => void) | undefined;
-    let checkRelease: (() => void) | undefined;
-    let checkGate: Promise<void> | undefined;
-    let checkError: Error | undefined;
+    let nextCheck: { entered(): void; gate: Promise<void>; error?: Error } | undefined;
     const status = { text: '', tooltip: '', command: undefined as string | undefined, show() {}, dispose() {} };
     const suppress = { name: 'fictional AIRK', fsPath: 'C:/fictional/airk' };
     const report = async (...args: string[]) => { notifications.push(args); return undefined; };
@@ -89,9 +109,12 @@ async function inExtension(state: AirkctlState, verify: (host: {
             createStatusBarItem: () => status,
             createWebviewPanel: () => {
                 installTabs++;
+                let disposeListener: (() => void) | undefined;
+                const close = () => { disposeListener?.(); };
+                closeSetupTab = close;
                 return {
-                ...disposable(), reveal: () => { reveals++; },
-                onDidDispose: disposable,
+                dispose: close, reveal: () => { reveals++; },
+                onDidDispose: (listener: () => void) => { disposeListener = listener; return disposable(); },
                 webview: {
                     set html(value: string) { setupHtml = value; },
                     onDidReceiveMessage: (listener: (message: unknown) => unknown) => {
@@ -111,7 +134,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
             showWarningMessage: async (...args: unknown[]) => {
                 if (typeof args[1] === 'object' && args[1] !== null && 'modal' in args[1]) {
                     modals.push({ message: String(args[0]), detail: String(Reflect.get(args[1], 'detail')) });
-                    return undefined;
+                    return options.approve ? args[2] : undefined;
                 }
                 return report(...args.map(String));
             },
@@ -124,7 +147,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
         workspace: {
             workspaceFolders: [],
             isTrusted: !options.blockedSetup && !options.untrusted,
-            getConfiguration: () => ({ inspect: () => ({ defaultValue: true, globalValue: !options.blockedSetup && !options.nativeDisabled }), get: (key: string) => key !== 'mcp.registrationEnabled' }),
+            getConfiguration: () => ({ inspect: () => ({ defaultValue: true, globalValue: nativeAllowed }), get: (key: string) => key !== 'mcp.registrationEnabled' }),
             onDidChangeWorkspaceFolders: disposable,
             onDidGrantWorkspaceTrust: disposable,
             onDidChangeConfiguration: disposable,
@@ -143,32 +166,37 @@ async function inExtension(state: AirkctlState, verify: (host: {
             ...original.call(loader, name, ...args) as object,
             Airkctl: class {
                 private commandChecks = 0;
-                constructor(private readonly options: Pick<AirkctlOptions, 'gate'>) {}
+                constructor(private readonly options: Pick<AirkctlOptions, 'gate' | 'beforeCheck'>) {}
                 get state() { return state; }
                 get checkingForCommand() { return this.commandChecks > 0; }
                 checkForCommand = RealAirkctl.prototype.checkForCommand;
+                session = { json: async () => options.agentInventory };
                 async openAdmin(args: readonly string[]) {
                     browserOpens.push([...args]);
                     return { class: 'success' };
                 }
                 async check() {
                     discoveryReads++;
-                    checkEntered?.();
-                    if (checkGate) await checkGate;
-                    const heldError = checkError;
-                    checkEntered = undefined;
-                    checkRelease = undefined;
-                    checkError = undefined;
-                    if (heldError) throw heldError;
+                    const afterCheck = this.options.beforeCheck?.();
+                    const held = nextCheck;
+                    nextCheck = undefined;
+                    if (held) {
+                        held.entered();
+                        await held.gate;
+                        if (held.error) throw held.error;
+                    }
                     if (options.check) throw options.check;
-                    return state;
+                    const gate = this.options.gate();
+                    const result: AirkctlState = gate ? { kind: 'gated', reason: gate } : state;
+                    await afterCheck?.(result);
+                    return result;
                 }
                 async start() {
                     nativeStarts++;
                     startEntered?.();
                     await startGate;
                     if (options.start) throw options.start;
-                    return { class: 'success' };
+                    return options.startResult ?? { class: 'success' };
                 }
                 onDidChangeState = (listener: (state: AirkctlState) => void) => {
                     stateListener = listener;
@@ -183,7 +211,20 @@ async function inExtension(state: AirkctlState, verify: (host: {
         if (name === './airkctl/bootstrap/system') return {
             SystemInstaller: class {
                 async discover() { releaseDiscoveries++; return options.offer; }
-                async downloadAndVerify() { installerDownloads++; throw Error('Declining must not download'); }
+                async downloadAndVerify(offer: import('../airkctl/bootstrap/controller').InstallerOffer) {
+                    installerDownloads++;
+                    assert.equal(pendingMark, undefined, 'Downloading must not create a setup mark.');
+                    return { offer, token: 'fixture image', images: {} };
+                }
+                async execute(_image: unknown, _signal: AbortSignal, admit: () => Promise<void>) {
+                    if (options.denyAtLaunch === 'trust') editor.workspace.isTrusted = false;
+                    if (options.denyAtLaunch === 'native') nativeAllowed = false;
+                    if (options.denyAtLaunch === 'installed') state = ready;
+                    await admit();
+                    nativeInstallerLaunches++;
+                    await options.installerRunning?.();
+                    return { exitCode: 2 };
+                }
             },
         };
         if (name === './management/index') return { registerManagementVscode: () => disposable() };
@@ -200,7 +241,14 @@ async function inExtension(state: AirkctlState, verify: (host: {
         const active = await entry.activate({
             subscriptions, extension: { packageJSON: { version: '1.9.1' } },
             extensionMode: 1, extensionUri: suppress, globalStorageUri: suppress,
-            globalState: { get: (key: string) => options.blockedSetup && key === 'airk.installation.pending' ? true : undefined },
+            globalState: {
+                get: (key: string) => key === 'airk.installation.pending' ? pendingMark : undefined,
+                update: async (key: string, value: unknown) => {
+                    assert.equal(key, 'airk.installation.pending');
+                    markWrites.push(value);
+                    pendingMark = options.competingMark ?? value;
+                },
+            },
         } as unknown as Parameters<typeof entry.activate>[0]);
         try {
             await active.whenReady();
@@ -211,23 +259,23 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 modals, output, installerDownloads: () => installerDownloads,
                 releaseDiscoveries: () => releaseDiscoveries, setupHtml: () => setupHtml,
                 sendSetupMessage: async message => { await setupMessage?.(message); },
+                mark: () => pendingMark, setMark: value => { pendingMark = value; },
+                nativeInstallerLaunches: () => nativeInstallerLaunches, markWrites,
+                closeSetupTab: () => { closeSetupTab?.(); },
                 emitState: next => { state = next; stateListener?.(next); },
                 holdStart: () => {
-                    let entered!: () => void, release!: () => void;
-                    const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
-                    startGate = new Promise<void>(resolve => { release = resolve; });
-                    startEntered = entered;
-                    startRelease = release;
-                    return { entered: enteredPromise, release: () => { startRelease?.(); startGate = undefined; } };
+                    const entered = deferred();
+                    const release = deferred();
+                    startGate = release.promise;
+                    startEntered = entered.resolve;
+                    startRelease = release.resolve;
+                    return { entered: entered.promise, release: () => { startRelease?.(); startGate = undefined; } };
                 },
                 holdCheck: error => {
-                    let entered!: () => void, release!: () => void;
-                    const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
-                    checkGate = new Promise<void>(resolve => { release = resolve; });
-                    checkEntered = entered;
-                    checkRelease = release;
-                    checkError = error;
-                    return { entered: enteredPromise, release: () => { checkRelease?.(); checkGate = undefined; } };
+                    const entered = deferred();
+                    const release = deferred();
+                    nextCheck = { entered: entered.resolve, gate: release.promise, error };
+                    return { entered: entered.promise, release: () => release.resolve() };
                 },
             });
         } finally { for (const subscription of subscriptions) subscription.dispose(); }
@@ -263,8 +311,8 @@ test('a fresh check that finds the service stopped produces one actionable notif
         } finally { probe.release(); }
         await pending;
         assert.deepEqual(host.notifications, [[
-            'AIRK: AIRK Service is installed but not running.',
-            'Start', 'Check again',
+            'AIRK: AIRK Service is stopped. Start it before connecting a coding agent.',
+            'Start AIRK Service',
         ]]);
     });
 });
@@ -298,12 +346,196 @@ test('a failed Start restores the stopped status action', async () => {
     await inExtension(stopped, async host => {
         const start = host.registered.get('airk.serviceStart');
         assert.ok(start);
-        await assert.rejects(async () => start(), /fictional start failure/);
+        const delayed = host.holdStart();
+        const pending = start();
+        await delayed.entered;
+        try {
+            assert.match(host.status.text ?? '', /starting/i);
+            assert.deepEqual(host.notifications, []);
+        } finally { delayed.release(); }
+        assert.equal(await pending, false);
+        assert.deepEqual(host.notifications, [[
+            'AIRK: AIRK could not reach its local service. Open Service and recovery, check the service, and start it if stopped.',
+            'Review Service', 'Check again',
+        ]]);
         assert.equal(host.status.command, 'airk.serviceStart');
         assert.match(String(host.status.tooltip), /Click to start AIRK Service/);
         const row = (await sidebarRows(host.provider, 'Setup')).find(item => item.label === 'AIRK Service is not running');
         assert.equal(row?.command?.command, 'airk.serviceStart');
-    }, { start: Error('fictional start failure') });
+    }, { start: Object.assign(Error('fictional start failure'), { code: 'service_unavailable' }) });
+});
+
+const setupOffer: import('../airkctl/bootstrap/controller').InstallerOffer = {
+    version: '1.9.1', target: 'x86_64-pc-windows-msvc', name: 'fixture',
+    url: 'https://example.invalid/fixture', sha256: 'a'.repeat(64), bytes: 10 * 1024 * 1024,
+    signature: 'authenticode', headlessArguments: ['--silent'],
+};
+const absent: AirkctlState = { kind: 'not_installed', predecessor: false };
+const ready: AirkctlState = { kind: 'ready', version: '1.9.1', capabilities: [], disabled: [], signature: 'signed' };
+
+test('a competing window replacing the setup mark prevents native launch', { timeout: 5000 }, async () => {
+    const competingMark = { id: 'another-window', installerExited: false };
+    await inExtension(absent, async host => {
+        await host.registered.get('airk.downloadService')!();
+        assert.equal(host.installerDownloads(), 1);
+        assert.equal(host.nativeInstallerLaunches(), 0);
+        assert.equal(host.markWrites.length, 1);
+        assert.deepEqual(host.mark(), competingMark);
+    }, { offer: setupOffer, approve: true, competingMark });
+});
+
+test('native installer launch rechecks trust, native execution and absence after staging', async t => {
+    for (const entry of [
+        ['trust', 'Trust this workspace'],
+        ['native', 'Native execution is off'],
+        ['installed', 'AIRK Service is already installed'],
+    ] as const) await t.test(entry[0], async () => {
+        await inExtension(absent, async host => {
+            await host.registered.get('airk.downloadService')!();
+            assert.equal(host.installerDownloads(), 1);
+            assert.equal(host.nativeInstallerLaunches(), 0);
+            assert.deepEqual(host.markWrites, []);
+            assert.equal(host.installTabs(), 1);
+            assert.ok(host.setupHtml().includes(entry[1]), host.setupHtml());
+        }, { offer: setupOffer, approve: true, denyAtLaunch: entry[0] });
+    });
+});
+
+test('a second Install is refused while the first command awaits initial discovery', { timeout: 5000 }, async () => {
+    await inExtension(absent, async host => {
+        const install = host.registered.get('airk.downloadService')!;
+        const check = host.holdCheck();
+        const first = install();
+        await check.entered;
+        const reads = host.discoveryReads();
+        const second = install();
+        const concurrentReads = host.discoveryReads();
+        const simultaneousNotice = host.notifications.at(-1);
+        check.release();
+        await Promise.all([first, second]);
+        assert.equal(concurrentReads, reads);
+        assert.deepEqual(simultaneousNotice, ['AIRK: Automatic AIRK setup is already running.']);
+        assert.equal(host.modals.length, 1);
+    }, { offer: setupOffer });
+});
+
+test('fresh discovery ends an unresolved recorded attempt only when AIRK is ready', async t => {
+    const states: AirkctlState[] = [ready,
+        { kind: 'stopped', version: '1.9.1', explicitlyStopped: false },
+        absent, { kind: 'updating', program: 'C:/fictional/program' }];
+    for (const mark of [true, { id: 'unproved', installerExited: false }]) {
+        for (const state of states) await t.test((mark === true ? 'legacy' : 'unproved') + ' / ' + state.kind, async () => {
+            await inExtension(state, async host => {
+                assert.deepEqual(host.mark(), state.kind === 'ready' ? undefined : mark);
+                assert.deepEqual(host.markWrites, state.kind === 'ready' ? [undefined] : []);
+            }, { pending: mark });
+        });
+    }
+});
+
+test('a ready result cannot clear a mark replaced while discovery was pending', { timeout: 5000 }, async () => {
+    await inExtension(absent, async host => {
+        const check = host.holdCheck();
+        const pending = host.registered.get('airk.checkAgain')!();
+        await check.entered;
+        const replacement = { id: 'other-window', installerExited: false };
+        try {
+            host.setMark(replacement);
+            host.emitState(ready);
+        } finally { check.release(); }
+        await pending;
+        assert.deepEqual(host.mark(), replacement);
+        assert.deepEqual(host.markWrites, []);
+    }, { pending: { id: 'original-window', installerExited: false } });
+});
+
+test('the open setup review updates when the installer exits', { timeout: 5000 }, async () => {
+    const entered = deferred();
+    const exited = deferred();
+    await inExtension(absent, async host => {
+        const pending = host.registered.get('airk.downloadService')!();
+        await entered.promise;
+        try {
+            await host.registered.get('airk.reviewSetupAttempt')!();
+            assert.match(host.setupHtml(), /An AIRK installer is still running/);
+        } finally { exited.resolve(); }
+        await pending;
+        assert.match(host.setupHtml(), /Installer stopped/);
+        assert.doesNotMatch(host.setupHtml(), /An AIRK installer is still running/);
+        assert.equal(host.installTabs(), 1);
+        assert.equal(host.nativeInstallerLaunches(), 1);
+        assert.equal((host.mark() as { installerExited: boolean }).installerExited, true);
+    }, { offer: setupOffer, approve: true, installerRunning: () => {
+        entered.resolve();
+        return exited.promise;
+    } });
+});
+
+test('a failed setup review check is visible and a late reply cannot overwrite a reopened tab', { timeout: 5000 }, async () => {
+    await inExtension(absent, async host => {
+        const review = host.registered.get('airk.reviewSetupAttempt')!;
+        await review();
+        const failed = host.holdCheck(Error('fictional review check failure'));
+        const failedReview = host.sendSetupMessage({ type: 'setup.check-again' });
+        await failed.entered;
+        try { assert.match(host.setupHtml(), /Checking the current AIRK installation/); }
+        finally { failed.release(); }
+        await failedReview;
+        assert.match(host.setupHtml(), /AIRK could not check the current installation/);
+        assert.match(host.setupHtml(), /disabled>Clear this attempt/);
+
+        const late = host.holdCheck(Error('fictional old tab check failure'));
+        const oldReview = host.sendSetupMessage({ type: 'setup.check-again' });
+        await late.entered;
+        try {
+            host.closeSetupTab();
+            await review();
+            assert.equal(host.installTabs(), 2);
+            assert.match(host.setupHtml(), /Setup outcome unknown/);
+        } finally { late.release(); }
+        const reopened = host.setupHtml();
+        await oldReview;
+        assert.equal(host.setupHtml(), reopened);
+    }, { pending: true });
+});
+
+test('Repair Agent Connections reports invalid inventory once and resolves', async () => {
+    await inExtension(ready, async host => {
+        await host.registered.get('airk.reconnectAgents')!();
+        assert.deepEqual(host.notifications, [[
+            'AIRK: AIRK could not read the agent configuration inventory.', 'Open Agents', 'Review details',
+        ]]);
+    }, { agentInventory: { entries: null } });
+});
+
+test('a native Start refusal preserves its specific reason and recovery', async () => {
+    await inExtension({ kind: 'stopped', version: '1.9.1', explicitlyStopped: false }, async host => {
+        assert.equal(await host.registered.get('airk.serviceStart')!(), false);
+        assert.deepEqual(host.notifications, [[
+            'AIRK: The AIRK service exited (exit status: 1) before it was ready. Open Service and recovery to check the current status.',
+            'Review Service', 'Check again',
+        ]]);
+    }, { startResult: { exitCode: 6, class: 'service_missing', stdout: '', stderr: '',
+        error: { airkctl_error: 1, class: 'service_missing', code: 'service_start_failed',
+            retryable: false, message: 'the AIRK service exited (exit status: 1) before it was ready' } } });
+});
+
+test('a delayed pre-Start check failure presents one notice without launching Start', { timeout: 5000 }, async () => {
+    await inExtension({ kind: 'stopped', version: '1.9.1', explicitlyStopped: false }, async host => {
+        const check = host.holdCheck(Object.assign(Error('fictional check failure'), { code: 'service_unavailable' }));
+        const pending = host.registered.get('airk.serviceStart')!();
+        await check.entered;
+        try {
+            assert.match(host.status.text ?? '', /starting/i);
+            assert.equal(host.status.command, undefined);
+            assert.deepEqual(host.notifications, []);
+        } finally { check.release(); }
+        assert.equal(await pending, false);
+        assert.equal(host.nativeStarts(), 0);
+        assert.equal(host.notifications.length, 1);
+        assert.match(host.notifications[0][0], /could not reach its local service/);
+        assert.equal(host.status.command, 'airk.serviceStart');
+    });
 });
 
 test('an unexpected startup check failure explains the actual cause and offers Check again and Show Output', async () => {
@@ -394,6 +626,27 @@ test('automatic setup shows every blocked prerequisite and its action before dis
         assert.match(host.setupHtml(), /could not check the current installation/);
         assert.match(host.setupHtml(), /disabled[^>]*>Download and install automatically/);
     }, { offer, blockedSetup: true });
+});
+
+test('a late prerequisite check cannot write to a reopened install tab', { timeout: 5000 }, async () => {
+    await inExtension({ kind: 'gated', reason: 'workspace_untrusted' }, async host => {
+        const install = host.registered.get('airk.downloadService')!;
+        await install();
+        const check = host.holdCheck(Error('fictional old install tab check failure'));
+        const pending = host.sendSetupMessage({ type: 'setup.recheck' });
+        await check.entered;
+        try {
+            assert.match(host.setupHtml(), /Checking the current AIRK installation/);
+            host.closeSetupTab();
+            await install();
+            assert.equal(host.installTabs(), 2);
+            assert.match(host.setupHtml(), /Trust this workspace/);
+        } finally { check.release(); }
+        const reopened = host.setupHtml();
+        await pending;
+        assert.equal(host.setupHtml(), reopened);
+        assert.equal(host.installerDownloads(), 0);
+    }, { blockedSetup: true });
 });
 
 test('a gated window gives one notification for each observed prerequisite', async () => {

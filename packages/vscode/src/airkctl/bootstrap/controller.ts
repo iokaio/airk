@@ -64,6 +64,13 @@ export function bootstrapPrerequisites(value: BootstrapAdmission): readonly Boot
     return problems;
 }
 
+/** The native adapter rechecks admission once its executable is ready to launch. */
+export class BootstrapAdmissionChanged extends Error {
+    constructor(readonly admission: BootstrapAdmission) {
+        super('AIRK setup prerequisites changed before launch.');
+    }
+}
+
 function refusal(value: BootstrapAdmission): Extract<BootstrapOutcome, { kind: 'refused' }> | undefined {
     const reasons = bootstrapPrerequisites(value).map(problem => problem.message);
     return reasons.length ? { kind: 'refused', detail: reasons.join('\n'), admission: value } : undefined;
@@ -112,7 +119,9 @@ export class InstallerBootstrap {
             }
         } catch (error) {
             // Cancellation after process launch is not proof of rollback or absence.
-            outcome = { kind: 'failed', failure: 'interrupted', detail: signal.aborted ? 'Installation cancelled. Check AIRK status before trying again.' : String(error), receipt, installerExited };
+            const changed = error instanceof BootstrapAdmissionChanged && refusal(error.admission);
+            outcome = changed || { kind: 'failed', failure: 'interrupted',
+                detail: signal.aborted ? 'Installation cancelled. Check AIRK status before trying again.' : String(error), receipt, installerExited };
         }
         try {
             await this.host.result(outcome);

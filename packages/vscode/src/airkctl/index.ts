@@ -29,6 +29,8 @@ export interface AirkctlOptions {
     readonly gate: () => 'workspace_untrusted' | 'native_execution_disabled' | undefined;
     readonly session?: Omit<SessionOptions, 'clientVersion'>;
     readonly log?: (line: string) => void;
+    /** Capture host state before a fresh check, then reconcile it with that check's result. */
+    readonly beforeCheck?: () => ((state: AirkctlState) => Promise<void>) | undefined;
     /** Lifecycle timer interval; 0 turns the timer off (tests drive `poll`). Default 1 s. */
     readonly noticePollMs?: number;
     /** Unix milliseconds; tests inject a clock. */
@@ -152,7 +154,9 @@ export class Airkctl {
     /** Re-run discovery: gate, verification, version handshake and service
      * status. On request ("Check again") and on bounded recovery. */
     check(): Promise<AirkctlState> {
-        this.checking ??= this.observe()
+        if (this.checking) return this.checking;
+        const afterCheck = this.options.beforeCheck?.();
+        this.checking = this.observe()
             .catch(error => {
                 // Reacquire once if the canonical installation changed during the probe.
                 if (error instanceof AirkctlUnavailable && error.reason === 'installation_changed') { return this.observe(); }
@@ -167,6 +171,10 @@ export class Airkctl {
                     return this.publish({ extensionVersion: this.options.clientVersion, gate: error.reason });
                 }
                 throw error;
+            })
+            .then(async state => {
+                await afterCheck?.(state);
+                return state;
             })
             .finally(() => { this.checking = undefined; });
         return this.checking;

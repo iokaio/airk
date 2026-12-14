@@ -457,8 +457,11 @@ export class ManagementController implements vscode.Disposable {
         this.sendAll();
         try {
             try {
-                await vscode.commands.executeCommand('airk.serviceStart');
-                if (!this.disposed) this.lifecycleNotice('start', 'Start AIRK Service accepted.', false);
+                const started = await vscode.commands.executeCommand<boolean>('airk.serviceStart');
+                if (!this.disposed) {
+                    if (started === true) this.lifecycleNotice('start', 'Start AIRK Service accepted.', false);
+                    else this.state = { ...this.state, lifecycle: undefined };
+                }
             } catch (error) {
                 if (!this.disposed) this.lifecycleNotice('start', 'AIRK could not start the service. Check the service status before trying again.', true, errorOf(error));
             }
