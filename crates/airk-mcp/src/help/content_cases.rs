@@ -183,6 +183,7 @@ const CLI_REFERENCE_GUIDES: &[&str] = &[
     "workbench-local-scoring",
     "workbench-cli",
     "workbench-terminal-chat",
+    "workbench-terminal-recovery",
 ];
 
 #[test]
@@ -440,7 +441,22 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         ),
         (
             "workbench-terminal-chat",
+            vec!["workbench --console", "F1 to browse Actions", "F8 or Ctrl+C"],
+        ),
+        (
+            "workbench-terminal-send",
             vec![
+                "frozen packet",
+                "128 active evidence items",
+                "32 removed items",
+                "/evidence trim 1 12 28",
+            ],
+        ),
+        (
+            "workbench-terminal-recovery",
+            vec![
+                "type `refresh`",
+                "/retry",
                 "copied AIRK locator from an ended turn or recording service generation",
                 "fails at transport and returns no data",
                 "leaves no trail row",

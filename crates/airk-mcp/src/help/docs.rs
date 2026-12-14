@@ -278,6 +278,12 @@ mod tests {
             ("screen context", "workbench-local-scoring"),
             ("set of indexes", "index-sets"),
             ("update AIRK", "upgrade-airk"),
+            ("open terminal Workbench", "workbench-terminal-chat"),
+            (
+                "prepare and send an interactive terminal turn",
+                "workbench-terminal-send",
+            ),
+            ("terminal Workbench recovery", "workbench-terminal-recovery"),
         ] {
             let ranked: Vec<_> = search(question)
                 .iter()

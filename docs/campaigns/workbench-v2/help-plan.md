@@ -100,7 +100,9 @@ turn supported by that screen.
 | `workbench-connect-editor` | `connect-editor` | Install or connect the bundled IDE-native interface through its compatible client, recover a failed connection, and open a cited location. The actual service state and compatibility are visible. |
 | `workbench-open-help` | `workbench-help` | Search or browse before setup, follow an exact guide citation, and use Help chat when its read-only policy is verified. Confirm whether any project scope was explicitly enabled. |
 | `workbench-cli` | — | Find CLI equivalents, text and JSON output, flags and refusal details. Include `airk workbench` and `airk workbench open` with its owner requirement. |
-| `workbench-terminal-chat` | — | Open `airk workbench`, choose the client, curate, preview, Send, stream, answer permission, control authorized children, Stop and save a decision. Only explicit Send starts the terminal turn, using the same host, evidence and receipts. |
+| `workbench-terminal-chat` | — | Open `airk workbench` and use the terminal keys to find commands, answer permissions, Stop and exit. |
+| `workbench-terminal-send` | — | Curate evidence, preview and explicitly confirm Send. Find the equivalent actions in the browser and VS Code. |
+| `workbench-terminal-recovery` | — | Restart or refresh, resolve Copilot folder trust, retry a stopped turn and reopen its recorded activity. |
 | `workbench-mcp` | — | Discover `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document` by their actual release names. Open each exact schema and confirm the applicable connection, disclosure and scope. |
 
 For stage views in the [original gallery](design/ui-mocks.md#all-screens),
@@ -362,7 +364,9 @@ Examples are starting points for the independent fixture.
 | Can I reopen records from a new workstation without the old index? | `workbench-transfer-records` |
 | How do I find covering tests? | `tests-cli` |
 | What's the local Qwen switch for ranking search results? | `workbench-local-scoring` |
-| How do I chat from a terminal with a preview and Stop? | `workbench-terminal-chat` |
+| How do I open the terminal Workbench and stop a turn? | `workbench-terminal-chat` |
+| How do I review evidence and confirm Send in the terminal? | `workbench-terminal-send` |
+| How do I recover a terminal session or inspect a trail? | `workbench-terminal-recovery` |
 | find help before choosing a project | `workbench-open-help` |
 
 Use the release publication, default Help count and byte limit, and
