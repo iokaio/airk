@@ -6,10 +6,12 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(new URL('../../admin/package.json', import.meta.url));
 const { build } = require('esbuild');
-const input = fileURLToPath(new URL('../src/workbench/composeDraft.ts', import.meta.url));
-const bundled = await build({ entryPoints: [input], bundle: true, write: false, format: 'esm', platform: 'node' });
-const actual = await import(
-  'data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].contents).toString('base64'));
+async function load(module) {
+  const input = fileURLToPath(new URL('../src/workbench/' + module + '.ts', import.meta.url));
+  const bundled = await build({ entryPoints: [input], bundle: true, write: false, format: 'esm', platform: 'node' });
+  return import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].contents).toString('base64'));
+}
+const actual = await load('composeDraft');
 const { trimSelection, evidenceText, evidenceState } = actual;
 
 test('textarea selection trims exact original UTF-8 across CRLF and non-ASCII text', () => {
@@ -115,4 +117,13 @@ test('evidenceBytesLine follows the attach switch, and editing and source labels
     saved: 'Saved setting',
     draft: 'This review',
   });
+});
+
+test('the Agent menu says what each agent needs, from the status that the service reports', async () => {
+  const { agentState } = await load('conversation');
+  for (const [available, statusLabel, expected] of [
+    [true, 'ChatGPT account', 'Ready'], [true, undefined, 'Ready'],
+    [true, 'Sign-in unverified. Ask before editing', 'Sign-in not checked'], [true, 'Sign-in and billing route unverified', 'Sign-in not checked'],
+    [false, 'Not signed in. Run `codex login`.', 'Not signed in'], [false, 'Client executable unavailable', 'Not available'],
+  ]) assert.equal(agentState({ available, statusLabel }), expected, statusLabel);
 });

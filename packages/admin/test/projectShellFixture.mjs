@@ -49,6 +49,12 @@ export async function projectShellFixture(files, { state = 'catalogued', beforeD
       requests.push(call);
       if (operation === 'project.describe') await beforeDescribe?.();
       const custom = await exchange?.(call);
+      // A live view stays open for as long as the test keeps it open.
+      if (custom?.stream) {
+        reply.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+        await custom.stream(line => reply.write(JSON.stringify(line) + '\n'));
+        return reply.end();
+      }
       const envelope = custom?.envelope ?? {
         result: await scopedResult?.(call) ?? response[operation] ?? (operation === 'catalog.page' ? respond(operation, body) : {}),
       };

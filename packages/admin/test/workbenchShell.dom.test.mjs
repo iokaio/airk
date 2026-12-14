@@ -3,12 +3,12 @@
 // while another page is on view, the links to AIRK Management, and Ctrl+K.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { browserAvailable } from '../../ui/test/browserHarness.mjs';
+import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { query } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
 import { NAME_OF, TITLE_BAR, NAV_ITEMS, MENU_ENTRY, CURRENT_ENTRIES, MAIN_HEADING, DARK_SWITCH, SEARCH_BOXES, SEARCH_BOX, MAIN_BUTTON, MESSAGE_BOX, withWorkbench } from './workbenchFixture.mjs';
 
-const options = { skip: browserAvailable ? false : 'Browser unavailable.', timeout: 60_000 };
+const options = { skip: browserSkip, timeout: 60_000 };
 
 const MENU_ENTRIES = ['Search', 'Evidence', 'Context', 'Activity', 'Records', 'Management', 'Help'];
 const PROJECT_PAGES = [

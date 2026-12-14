@@ -7,7 +7,7 @@ import { fields, nativeRoot, rootKey, rootWriteAccess, type OutlineHeading, type
 
 export type RoleRoot = { id: string; name: string; path: string };
 export function agentDisplayName(id: string): string {
-  const names: Record<string,string> = {claude:'Claude Code',codex:'Codex',copilot:'GitHub Copilot',grok:'Grok'};
+  const names: Record<string,string> = {claude:'Claude Code',codex:'Codex',copilot:'GitHub Copilot',grok:'Grok',agy:'Google Antigravity'};
   return names[id] ?? id;
 }
 export function agentDestination(agent: string, destination: string): string {

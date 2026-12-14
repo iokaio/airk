@@ -26,8 +26,7 @@ const onPages = {
 
 // How many old names each source file still writes.
 const written = {
-  'SCR-02': { 'admin/src/BrowserWorkbench.tsx': 1, 'admin/src/SearchScreen.tsx': 5, 'admin/src/WorkbenchSearchScreen.tsx': 2,
-    'admin/src/browserProjectNavigation.ts': 3, 'admin/src/workbenchSearch.ts': 6, 'ui/src/workbench/shell.ts': 1 },
+  'SCR-02': { 'admin/src/SearchScreen.tsx': 5, 'admin/src/workbenchSearch.ts': 6, 'ui/src/workbench/shell.ts': 1 },
   'SCR-03': { 'vscode/src/editorWebview/editorShell.tsx': 6, 'vscode/src/explorerSearch.ts': 1,
     'vscode/src/workbench/panel.ts': 4 },
   'SCR-05': { 'admin/src/recordSettings.tsx': 1, 'ui/src/helpRoute.ts': 1 },

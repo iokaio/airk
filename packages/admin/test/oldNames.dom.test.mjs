@@ -36,7 +36,7 @@ const screens = [
 // What is still shown, with the 1.9.1 screen that replaces it. Remove a line here
 // when that screen lands.
 const waiting = {
-  'SCR-02': ['"workspaces" in "Workspaces"', '"read scope" in "Read scope"', '"index set" in "Entire index set"'],
+  'SCR-02': ['"workspaces" in "Workspaces"'],
 };
 
 const emptyCatalog = ({ operation }) => operation === 'catalog.page'

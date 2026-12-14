@@ -441,6 +441,7 @@ COPY packages/ui/src/setupReadiness.ts ./packages/ui/src/setupReadiness.ts
 COPY packages/ui/src/workbench/caseReview.ts ./packages/ui/src/workbench/caseReview.ts
 COPY packages/ui/src/workbench/caseScreen.ts ./packages/ui/src/workbench/caseScreen.ts
 COPY packages/ui/src/workbench/composeDraft.ts ./packages/ui/src/workbench/composeDraft.ts
+COPY packages/ui/src/workbench/conversation.ts ./packages/ui/src/workbench/conversation.ts
 COPY packages/ui/src/workbench/digestText.ts ./packages/ui/src/workbench/digestText.ts
 COPY packages/ui/src/workbench/disposition.ts ./packages/ui/src/workbench/disposition.ts
 COPY packages/ui/src/workbench/dispositionScreen.ts ./packages/ui/src/workbench/dispositionScreen.ts

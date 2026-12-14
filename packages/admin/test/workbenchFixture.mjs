@@ -41,6 +41,14 @@ export const DARK_SWITCH = `((() => { const bar = ${TITLE_BAR}; return bar ? [..
 export const SEARCH_BOXES = `([...document.querySelectorAll('input[type="search"], [role="searchbox"]')].filter(node => node.checkVisibility()))`;
 export const SEARCH_BOX = `(${SEARCH_BOXES}[0])`;
 export const MAIN_BUTTON = name => `([...document.querySelectorAll('main button')].find(node => node.checkVisibility() && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
+const PANE = `document.querySelector('[aria-label="Agent conversation"]')`;
+const IN_PANE = `[...(${PANE}?.querySelectorAll('*') ?? [])].filter(node => node.checkVisibility())`;
+/** Controls and text of the conversation beside the page. */
+export const PANE_BUTTON = name => `(${IN_PANE}.find(node => node.matches('button') && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
+export const PANE_MENU = name => `(${IN_PANE}.find(node => node.matches('select') && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
+export const PANE_CHECKBOX = prefix => `(${IN_PANE}.find(node => node.matches('input[type="checkbox"]') && ${NAME_OF}(node).startsWith(${JSON.stringify(prefix)})))`;
+export const PANE_TEXT = `(${PANE}?.innerText?.replace(/\\s+/g, ' ').trim() ?? '')`;
+export const PANE_SAYS = text => `${PANE_TEXT}.includes(${JSON.stringify(text)})`;
 export const MESSAGE_BOX = `([...document.querySelectorAll('textarea')].find(node => node.checkVisibility() && ${NAME_OF}(node) === 'Message'))`;
 
 /** Passages for the selected indexes, with an origin that the project's grant accepts. */
@@ -68,8 +76,10 @@ export function passages(operation, request) {
   return value;
 }
 
-export async function withWorkbench(path, exercise, answer = () => undefined) {
+/** `exchange` sees every request first. It can refuse one or answer it with a live view. */
+export async function withWorkbench(path, exercise, answer = () => undefined, exchange) {
   const fixture = await projectShellFixture(files, {
+    exchange,
     scopedResult: async ({ operation, body }) => {
       const own = await answer(operation, body);
       if (own !== undefined) return own;

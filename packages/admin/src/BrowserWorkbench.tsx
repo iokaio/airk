@@ -15,7 +15,7 @@ import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evid
 import { array, fields, indexedVersion, publicationNotice, relativePath, string, type WriteAccess } from '../../ui/src/workbench/search';
 import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
 import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
-import { WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
+import { browserPath, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { workbenchDestination, workbenchPath } from './browserProjectNavigation';
 import { currentSession, onSessionChange } from './session';
 import { BrowserContextPage } from './BrowserContextPage';
@@ -347,7 +347,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       <AddFolderCard project={project.name} add={()=>props.showIndexes()} manage={()=>props.navigate('management')}/>
     </>}
   </>;
-  const beside = valid && inWorkbench;
+  const beside = inWorkbench && (valid || project.state === 'unindexed');
   return <>{workbench.Page({
     project: props.projectMenu, folders: props.folders, title, mainRef: props.mainRef, notice: props.notice,
     current: packet && inWorkbench ? 'context' : current,
@@ -361,7 +361,8 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       reportTurn={setTurnReport} caseActivity={shown?.kind==='case' ? caseActivity : undefined}
       reviewSummary={owner && shown?.kind === 'editorial' ? (shown.flow==='architecture'?'Decision owner · ':'Evidence note · ')+owner : undefined}
       editSelection={editSelection} scopeKey={props.scopeKey} project={project} reportAccess={setAccess}
-      inspectPacket={(value,prompt)=>setPacket(value?{value,prompt:prompt??''}:undefined)} packetOpen={!!packet} attachSource={()=>toSearch()}
-      conversationId={conversation.current} visible={valid} items={props.items} onContext={props.updateItem}/></div>,
+      inspectPacket={(value,prompt)=>setPacket(value?{value,prompt:prompt??''}:undefined)} packetOpen={!!packet} shown={beside}
+      openAgents={()=>{window.open(browserPath({space:'service',area:'manage',view:'agents'}),'_blank','noopener');}} openProfiles={()=>props.open({space:project.id,area:'manage',view:'agent-settings'})}
+      conversationId={conversation.current} visible={valid || project.state === 'unindexed'} items={props.items} onContext={props.updateItem}/></div>,
   })}</>;
 }
