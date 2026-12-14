@@ -739,9 +739,17 @@ fn current_quiescent(
         let idle = pending_job.is_none()
             && queued_jobs.is_empty()
             && queue_truncated == Some(false)
-            && observation.as_ref().is_none_or(|value| {
-                !matches!(value.job.state, JobState::Pending | JobState::Running)
-            });
+            && observation
+                .as_ref()
+                .is_none_or(|value| match value.job.state {
+                    JobState::Pending | JobState::Running => false,
+                    // The registry can settle the job before the worker's final
+                    // counters arrive. Parity needs the finished sample as well.
+                    JobState::Succeeded => {
+                        value.progress.phase == airk_core::service_progress::WorkPhase::Finished
+                    }
+                    _ => true,
+                });
         let registry = airk_store::service::registry::ServiceRegistry::open_saved_before(
             &service.control,
             Some(until),
