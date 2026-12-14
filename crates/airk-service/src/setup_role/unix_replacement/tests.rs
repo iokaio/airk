@@ -2,28 +2,29 @@
 use super::*;
 
 #[test]
-fn unix_stage_proof_combines_the_live_app_and_staged_notices_after_swap() -> Result<()> {
+fn unix_stage_proof_keeps_the_complete_candidate_separate_from_the_swap() -> Result<()> {
     use transaction::tests::{fixture, write};
     let mut fixture = fixture(false)?;
     let signing = Signing::Macos {
         team_id: "ABCDE12345".into(),
     };
     fixture.original.record.signing = signing.clone();
-    let program = PathBuf::from(&fixture.original.record.locations.program);
-    let payload = fixture.pointer.with_file_name("private-payload");
+    let stage = fixture.pointer.with_file_name("private-stage");
+    let payload = stage.join(PAYLOAD);
+    let placement = stage.join(PLACEMENT);
     let service = "AIRK.app/Contents/MacOS/airksvc";
     let client = "AIRK.app/Contents/MacOS/airk";
     let notice = "notices/about.txt";
-    let current_service = program.join(service);
+    let current_service = payload.join(service);
     let _scope = in_place_journey::scoped_platform(&fixture, current_service.clone());
 
     for (path, bytes) in [
         (current_service.clone(), b"current service".as_slice()),
-        (program.join(client), b"current client"),
-        (payload.join(service), b"previous service"),
-        (payload.join(client), b"previous client"),
+        (payload.join(client), b"current client"),
+        (placement.join(service), b"previous service"),
+        (placement.join(client), b"previous client"),
         (
-            payload.join("AIRK.app/Contents/Resources/old.txt"),
+            placement.join("AIRK.app/Contents/Resources/old.txt"),
             b"old signed resource",
         ),
         (payload.join(notice), b"current notice"),
@@ -48,14 +49,14 @@ fn unix_stage_proof_combines_the_live_app_and_staged_notices_after_swap() -> Res
     }))?;
 
     assert_eq!(
-        verify_stage(plan::Host::Macos, &payload, &program, &inventory)?,
+        verify_stage(plan::Host::Macos, &payload, &inventory)?,
         current_service
     );
-    assert_eq!(std::fs::read(payload.join(service))?, b"previous service");
+    assert_eq!(std::fs::read(placement.join(service))?, b"previous service");
     let foreign = payload.join("notices/extra.txt");
     write(&foreign, b"foreign")?;
-    let failure = verify_stage(plan::Host::Macos, &payload, &program, &inventory)
-        .expect_err("only the displaced app can contain entries from the old package");
+    let failure = verify_stage(plan::Host::Macos, &payload, &inventory)
+        .expect_err("the candidate stage must contain only the verified package");
     assert!(failure.to_string().contains("notices/extra.txt"));
     assert_eq!(std::fs::read(foreign)?, b"foreign");
     Ok(())

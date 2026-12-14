@@ -267,13 +267,15 @@ the approved predecessor. It reports changed and unlisted entries and leaves
 empty folders.
 
 macOS checks that the original program volume supports an atomic app exchange
-before admitting or draining the operation. Setup copies the app with its
-extended attributes inside the process that holds the installer lease and
-verifies the complete bundle against the signed candidate and inventory.
-The placement exchanges the verified new bundle with the verified previous
-bundle on the same volume. A repeat recognizes a complete candidate app
-in the program folder and combines it with the remaining staged files.
-The displaced app stays private until the new service is healthy. An explicit
+before admitting or draining the operation. Setup keeps the verified candidate
+app in the retained payload and makes a separate verified copy under the same
+stage's private placement folder. It copies extended attributes within the
+process that holds the installer lease. Free-space admission includes both
+copies. The recovery command always names the retained payload.
+Placement exchanges the app in the placement folder with the installed app
+on the same volume. A repeat recognizes the exact candidate in the program
+folder and leaves it in place. The displaced app stays in the private
+placement folder until the new service is healthy. An explicit
 no-start choice retains it and reports its path. A failed start keeps the
 published pair and retained files, so the original request can retry startup.
 

@@ -16,11 +16,8 @@ pub(in crate::setup_role) fn install(setup: &mut Setup) -> Result<(usize, usize)
     let owner = setup.owner.as_ref().context("placement owner missing")?;
     verify_inventory_destination(setup)?;
     let stage = load_stage(owner, setup.host)?;
-    let payload = stage
-        .operation
-        .parent()
-        .context("stage parent missing")?
-        .join(PAYLOAD);
+    let stage_root = stage.operation.parent().context("stage parent missing")?;
+    let payload = stage_root.join(PAYLOAD);
     let (prior, root) = in_place::retained_prior_inventory(setup)?;
     let program = setup.program();
     let mac = setup.host == plan::Host::Macos;
@@ -36,7 +33,7 @@ pub(in crate::setup_role) fn install(setup: &mut Setup) -> Result<(usize, usize)
         recognized(&program, &root, relative, prior.files.get(*relative), entry)?;
     }
     if setup.host == plan::Host::Macos {
-        place_app(&root, &program, &payload, &prior, &setup.inventory)?;
+        place_app(&root, &program, stage_root, &prior, &setup.inventory)?;
     }
     let temporary = format!("{}.incoming", stage_name(&setup.operation));
     for (relative, entry) in files {
@@ -369,7 +366,7 @@ fn retire(
 fn place_app(
     root: &OpenedDirectory,
     program: &Path,
-    payload: &Path,
+    stage_root: &Path,
     prior: &PayloadInventory,
     incoming: &PayloadInventory,
 ) -> Result<()> {
@@ -387,9 +384,37 @@ fn place_app(
         .context("installed signing identity missing")?;
     verify_app(&live, prior, prior_signing)
         .context("the installed AIRK.app changed. Restore AIRK.app from its original package, then run the installer again")?;
-    let staged = payload.join(APP);
-    verify_app(&staged, incoming, incoming_signing)?;
-    let stage = OpenedDirectory::open(payload)?;
+    let placement = stage_root.join(PLACEMENT);
+    let ready_app = || -> Result<OpenedDirectory> {
+        if placement
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        {
+            let stage = OpenedDirectory::open(stage_root)?;
+            private_directory(&stage, OsStr::new(PLACEMENT))?;
+            copy_app(&stage_root.join(PAYLOAD), &placement, incoming)?;
+            sync_payload(&placement)?;
+            stage.sync_all()?;
+        }
+        let stage = OpenedDirectory::open(&placement)?;
+        airk_ipc::endpoint::require_private_directory_handle(stage.as_file())?;
+        require_stage_volume(root, &stage.open_child(OsStr::new(APP))?)?;
+        let mut entries = fs::read_dir(&placement)?;
+        ensure!(
+            entries
+                .next()
+                .transpose()?
+                .is_some_and(|entry| entry.file_name() == APP)
+                && entries.next().is_none(),
+            "the placement folder contains unrecognized entries"
+        );
+        verify_app(&placement.join(APP), incoming, incoming_signing)?;
+        Ok(stage)
+    };
+    let stage = ready_app().with_context(|| format!(
+        "AIRK could not prepare the app exchange at {}. Move that folder outside the AIRK program folder and keep it, then run the recovery command again",
+        placement.display()
+    ))?;
     swap_entries(root, c"AIRK.app", &stage, c"AIRK.app")?;
     root.sync_all()?;
     stage.sync_all()?;

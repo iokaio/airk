@@ -14,6 +14,7 @@ pub(super) use place::{install, preflight_swap};
 
 const REQUEST: &str = "operation-request.json";
 const PAYLOAD: &str = "payload";
+const PLACEMENT: &str = "placement";
 const APP: &str = "AIRK.app";
 const PARTIAL: &str = "partial";
 
@@ -192,6 +193,21 @@ fn verify_unadmitted_contents(
 ) -> Result<()> {
     require_stage_volume(program, stage)?;
     let (files, directories) = files::list_program(path)?;
+    let mac = operation.requested_by == "dmg";
+    let payload_relative = |relative: &str| -> Option<String> {
+        relative
+            .strip_prefix("payload/")
+            .or_else(|| {
+                if mac {
+                    relative
+                        .strip_prefix("placement/")
+                        .filter(|name| *name == APP || inside_app(name))
+                } else {
+                    None
+                }
+            })
+            .map(str::to_owned)
+    };
     let inventory = airk_ipc::private_record::read_private_at(
         stage,
         INVENTORY_FILE,
@@ -217,10 +233,10 @@ fn verify_unadmitted_contents(
         }
         ensure!(
             inventory.as_ref().is_some_and(|inventory| {
-                if relative == PAYLOAD {
+                if relative == PAYLOAD || (mac && relative == PLACEMENT) {
                     return true;
                 }
-                let Some(name) = relative.strip_prefix("payload/") else {
+                let Some(name) = payload_relative(&relative) else {
                     return false;
                 };
                 let prefix = format!("{name}/");
@@ -239,9 +255,8 @@ fn verify_unadmitted_contents(
         if relative == REQUEST || relative == INVENTORY_FILE {
             continue;
         }
-        let expected = relative
-            .strip_prefix("payload/")
-            .and_then(|name| inventory.as_ref()?.files.get(name))
+        let expected = payload_relative(&relative)
+            .and_then(|name| inventory.as_ref()?.files.get(&name))
             .with_context(|| format!("the folder contains an unlisted file: {relative}"))?;
         let bytes = std::fs::metadata(&file)?.len();
         ensure!(
@@ -292,7 +307,13 @@ pub(super) fn check_staging_space(setup: &Setup) -> Result<()> {
         )
     })?;
     let sizes = setup.inventory.files.values().map(|file| file.bytes);
-    require_staging_space(sizes, capacity.available_to_caller_bytes)
+    let exchange_app = setup.inventory.files.iter().filter_map(|(name, file)| {
+        (setup.host == Host::Macos && inside_app(name)).then_some(file.bytes)
+    });
+    require_staging_space(
+        sizes.chain(exchange_app),
+        capacity.available_to_caller_bytes,
+    )
 }
 
 fn require_staging_space(mut sizes: impl Iterator<Item = u64>, available: u64) -> Result<()> {
@@ -368,8 +389,16 @@ pub(super) fn stage_package(setup: &Setup, program_pin: &OpenedDirectory) -> Res
         std::fs::create_dir_all(to.parent().context("staged payload parent missing")?)?;
         std::fs::copy(&from, &to).with_context(|| format!("could not stage {relative}"))?;
     }
-    verify_stage(setup.host, &payload, &payload, &setup.inventory)?;
+    verify_stage(setup.host, &payload, &setup.inventory)?;
     sync_payload(&payload)?;
+    if setup.host == Host::Macos {
+        // Keep the authenticated setup image at its original path even after
+        // the exchange puts the previous app in the placement folder.
+        private_directory(&partial, OsStr::new(PLACEMENT))?;
+        let placement = partial_path.join(PLACEMENT);
+        copy_app(&payload, &placement, &setup.inventory)?;
+        sync_payload(&placement)?;
+    }
     partial.sync_all()?;
     drop(partial);
     program_pin
@@ -639,7 +668,16 @@ pub(super) fn preadmission_stage(
     program_pin: &OpenedDirectory,
     candidate: &InstallRecord,
 ) -> Result<Pending> {
-    verified_retained_stage(program_pin, &setup.operation, candidate, setup.host, false)
+    let pending = verified_retained_stage(program_pin, &setup.operation, candidate, setup.host)?;
+    if setup.host == Host::Macos {
+        let folder = pending.operation.parent().context("stage parent missing")?;
+        verify_app(
+            &folder.join(PLACEMENT).join(APP),
+            &setup.inventory,
+            &candidate.signing,
+        )?;
+    }
+    Ok(pending)
 }
 
 pub(super) fn resume_stage(setup: &Setup) -> Result<Pending> {
@@ -655,15 +693,23 @@ pub(super) fn resume_stage(setup: &Setup) -> Result<Pending> {
         // retained stage was lost. A ready but invalid stage stays untouched.
         let partial = stage.with_extension(PARTIAL);
         if partial.symlink_metadata().is_ok() {
-            let pin = program_pin.open_child(partial.file_name().context("stage name missing")?)?;
-            airk_ipc::endpoint::require_private_directory_handle(pin.as_file())?;
-            ensure!(
-                read_stage_request(&pin)? == setup.operation,
-                "the partial stage belongs to a different request"
-            );
-            verify_unadmitted_contents(&partial, &program_pin, &pin, &setup.operation)?;
-            drop(pin);
-            std::fs::remove_dir_all(partial)?;
+            let discard = || -> Result<()> {
+                let pin =
+                    program_pin.open_child(partial.file_name().context("stage name missing")?)?;
+                airk_ipc::endpoint::require_private_directory_handle(pin.as_file())?;
+                ensure!(
+                    read_stage_request(&pin)? == setup.operation,
+                    "the partial stage belongs to a different request"
+                );
+                verify_unadmitted_contents(&partial, &program_pin, &pin, &setup.operation)?;
+                drop(pin);
+                std::fs::remove_dir_all(&partial)?;
+                Ok(())
+            };
+            discard().with_context(|| format!(
+                "The partial staging folder {} could not be verified or removed. Move it outside the AIRK program folder and keep it. Then run the same installer again and follow its recovery command",
+                partial.display()
+            ))?;
             program_pin.sync_all()?;
         }
         stage_package(setup, &program_pin)?;
@@ -703,7 +749,6 @@ fn load_stage(owner: &transaction::Owner, host: plan::Host) -> Result<Pending> {
         &owner.active.operation,
         &owner.candidate()?.record,
         host,
-        true,
     )
 }
 
@@ -712,7 +757,6 @@ fn verified_retained_stage(
     operation: &SetupOperation,
     candidate: &InstallRecord,
     host: plan::Host,
-    allow_live_app: bool,
 ) -> Result<Pending> {
     let program = Path::new(&operation.locations.program);
     let name = stage_name(operation);
@@ -746,8 +790,7 @@ fn verified_retained_stage(
     );
     pin.open_child(OsStr::new(PAYLOAD))?;
     let payload = stage.join(PAYLOAD);
-    let live = if allow_live_app { program } else { &payload };
-    let setup_image = verify_stage(host, &payload, live, &inventory)?;
+    let setup_image = verify_stage(host, &payload, &inventory)?;
     Ok(Pending {
         version: candidate.version.clone(),
         setup_image,
@@ -756,46 +799,25 @@ fn verified_retained_stage(
     })
 }
 
-/// After a Mac swap the staged app is the predecessor. Only the app's
-/// candidate files then come from the live program; other files still come
-/// from the retained candidate's stage.
-fn verify_stage(
-    host: plan::Host,
-    payload: &Path,
-    program: &Path,
-    inventory: &PayloadInventory,
-) -> Result<PathBuf> {
+/// Verify the complete retained package. The macOS exchange never changes it.
+fn verify_stage(host: plan::Host, payload: &Path, inventory: &PayloadInventory) -> Result<PathBuf> {
     let signing = inventory
         .signing
         .as_ref()
         .context("the staged package has no signing information")?;
-    let app_is_live = host == plan::Host::Macos
-        && payload != program
-        && verify_app(&payload.join(APP), inventory, signing).is_err()
-        && verify_app(&program.join(APP), inventory, signing).is_ok();
     let (staged_files, _) = files::list_program(payload).context("cannot read staged payload")?;
     for relative in staged_files {
-        if app_is_live && inside_app(&relative) {
-            continue;
-        }
         ensure!(
             inventory.files.contains_key(&relative),
             "the staging folder contains an unlisted file: {relative}"
         );
     }
-    let source = |relative: &str| {
-        if app_is_live && inside_app(relative) {
-            program
-        } else {
-            payload
-        }
-        .join(relative)
-    };
+    let source = |relative: &str| payload.join(relative);
     for (relative, entry) in &inventory.files {
         verify_file(&source(relative), entry)
             .with_context(|| format!("could not verify retained file {relative}"))?;
     }
-    if host == plan::Host::Macos && !app_is_live {
+    if host == plan::Host::Macos {
         verify_app(&payload.join(APP), inventory, signing)?;
     }
     let service = source(&inventory.executables.airk);
@@ -810,7 +832,8 @@ pub(super) fn finish_app(setup: &mut Setup) {
         return;
     }
     let stage = setup.program().join(stage_name(&setup.operation));
-    let app = stage.join(PAYLOAD).join(APP);
+    let placement = stage.join(PLACEMENT);
+    let app = placement.join(APP);
     if !app.exists() {
         return;
     }
@@ -823,14 +846,16 @@ pub(super) fn finish_app(setup: &mut Setup) {
         return;
     }
     let retire = || -> Result<()> {
-        let (original, _) = in_place::retained_prior_inventory(setup)?;
+        let (original, program) = in_place::retained_prior_inventory(setup)?;
+        let placement_pin = OpenedDirectory::open(&placement)?;
+        require_stage_volume(&program, &placement_pin.open_child(OsStr::new(APP))?)?;
         let signing = original
             .signing
             .as_ref()
             .context("original signing identity missing")?;
         verify_app(&app, &original, signing)?;
         std::fs::remove_dir_all(&app)?;
-        OpenedDirectory::open(&stage.join(PAYLOAD))?.sync_all()?;
+        placement_pin.sync_all()?;
         Ok(())
     };
     if let Err(error) = retire() {
@@ -855,8 +880,18 @@ pub(super) fn discard_stage(setup: &Setup) -> Result<()> {
     let pending = load_stage(owner, setup.host)?;
     let stage = pending.operation.parent().context("stage parent missing")?;
     let payload = stage.join(PAYLOAD);
-    if setup.host == plan::Host::Macos && std::fs::symlink_metadata(payload.join(APP)).is_ok() {
-        return Ok(());
+    if setup.host == plan::Host::Macos {
+        let placement = stage.join(PLACEMENT);
+        match std::fs::read_dir(&placement) {
+            Ok(mut entries) => {
+                if entries.next().is_some() {
+                    return Ok(());
+                }
+                std::fs::remove_dir(placement)?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
     }
     // Leave reports beside the original request on direct recovery.
     if setup.operation_path.parent() == Some(stage) && !setup.receipt.leftovers.is_empty() {
@@ -949,7 +984,9 @@ fn verify_app(app: &Path, inventory: &PayloadInventory, signing: &Signing) -> Re
     files::owned_folder(app)?;
     let (actual, directories) = files::list_program(app)?;
     for relative in directories {
-        files::owned_folder(&app.join(relative))?;
+        let directory = app.join(relative);
+        files::owned_folder(&directory)?;
+        require_stage_volume(&root, &OpenedDirectory::open(&directory)?)?;
     }
     ensure!(
         actual

@@ -2036,11 +2036,13 @@ async fn unix_prepare_retains_exact_verified_stage_before_drain() -> Result<()> 
         ".airk-replacement-{}.partial",
         interrupted.operation_id
     ));
-    airk_ipc::endpoint::prepare_root(&partial.join("payload/service"))?;
+    airk_ipc::endpoint::prepare_root(&partial.join("payload/service"))
+        .context("prepare the interrupted operation's private payload directory")?;
     write(
         &partial.join("operation-request.json"),
         &canonical(&interrupted),
-    )?;
+    )
+    .context("write the interrupted operation's request")?;
     write(
         &partial.join(INVENTORY_FILE),
         &fs::read(package_dir.join(INVENTORY_FILE))?,
@@ -2518,6 +2520,21 @@ async fn unix_same_package_plan_can_recover_a_missing_stage() -> Result<()> {
     );
     assert_eq!(fs::read(&recovery)?, canonical(&operation));
     assert_eq!(fs::read(program.join(executable))?, b"original service");
+
+    let partial = stage.with_extension("partial");
+    airk_ipc::endpoint::prepare_root(&partial)?;
+    write(&partial.join("foreign.txt"), b"keep the unverified file")?;
+    let refusal = run_unix_request(recovery.clone(), SetupMode::Complete)
+        .await
+        .unwrap_err();
+    let refusal = format!("{refusal:#}");
+    assert!(refusal.contains(&partial.display().to_string()));
+    assert!(refusal.contains("Move it outside the AIRK program folder and keep it"));
+    assert_eq!(
+        fs::read(partial.join("foreign.txt"))?,
+        b"keep the unverified file"
+    );
+    fs::rename(&partial, preview_work.join("preserved-partial-fixture"))?;
 
     run_unix_request(recovery, SetupMode::Complete).await?;
     assert_eq!(

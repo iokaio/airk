@@ -95,7 +95,8 @@ fn linux_replacement_renames_over_a_running_image_and_recovers_copy() -> Result<
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_replacement_preserves_a_signed_bundle_and_swaps_it() -> Result<()> {
+fn macos_replacement_keeps_the_printed_recovery_command_after_swap_and_failed_start() -> Result<()>
+{
     use std::process::Command;
 
     fn tool(program: &str, args: &[&OsStr]) -> Result<Vec<u8>> {
@@ -114,7 +115,23 @@ fn macos_replacement_preserves_a_signed_bundle_and_swaps_it() -> Result<()> {
         let executable = contents.join("MacOS/fixture");
         fs::create_dir_all(executable.parent().context("fixture parent missing")?)?;
         let code = folder.join("fixture.c");
-        fs::write(&code, b"int main(void) { return 0; }\n")?;
+        fs::write(
+            &code,
+            format!(
+                r#"
+#include <stdio.h>
+#include <string.h>
+int main(int argc, char **argv) {{
+    if (argc == 2 && strcmp(argv[1], "start") == 0) return 73;
+    if (argc != 5 || strcmp(argv[1], "__airk_role") != 0 ||
+        strcmp(argv[2], "setup") != 0 || strcmp(argv[3], "--operation") != 0) return 74;
+    if (!fopen(argv[4], "r")) return 75;
+    puts("{identifier}");
+    return 0;
+}}
+"#
+            ),
+        )?;
         fs::write(
             contents.join("Info.plist"),
             format!(
@@ -172,18 +189,43 @@ fn macos_replacement_preserves_a_signed_bundle_and_swaps_it() -> Result<()> {
     let program = temp.path().join("program");
     let source = temp.path().join("package");
     let stage = temp.path().join("stage");
-    fs::create_dir(&stage)?;
+    let payload = stage.join(PAYLOAD);
+    let placement = stage.join(PLACEMENT);
+    fs::create_dir_all(&payload)?;
+    fs::create_dir(&placement)?;
     fixture(&program, "test.airk.original", "original")?;
     fixture(&source, "test.airk.candidate", "candidate")?;
-    copy_bundle(&source.join(APP), &stage.join(APP))?;
-    verify(&stage, b"candidate\n")?;
+    copy_bundle(&source.join(APP), &payload.join(APP))?;
+    copy_bundle(&payload.join(APP), &placement.join(APP))?;
+    verify(&payload, b"candidate\n")?;
+    verify(&placement, b"candidate\n")?;
     verify(&program, b"original\n")?;
+
+    let request = stage.join(REQUEST);
+    fs::write(&request, b"original setup request fixture")?;
+    let relative = "AIRK.app/Contents/MacOS/fixture";
+    let original_command = recovery_command(&Pending {
+        version: "1.9.1".into(),
+        setup_image: payload.join(relative),
+        operation: request,
+        recovery_note: None,
+    });
 
     check_swap_volume(&program, ".airk-swap-fixture")?;
     let live = OpenedDirectory::open(&program)?;
-    let retained = OpenedDirectory::open(&stage)?;
-    swap_entries(&live, c"AIRK.app", &retained, c"AIRK.app")?;
+    let exchange = OpenedDirectory::open(&placement)?;
+    swap_entries(&live, c"AIRK.app", &exchange, c"AIRK.app")?;
     verify(&program, b"candidate\n")?;
-    verify(&stage, b"original\n")?;
+    verify(&placement, b"original\n")?;
+    let failed_start = Command::new(program.join(relative)).arg("start").status()?;
+    assert_eq!(failed_start.code(), Some(73));
+    verify(&payload, b"candidate\n")?;
+    assert_eq!(
+        tool(
+            "/bin/sh",
+            &[OsStr::new("-c"), OsStr::new(&original_command)]
+        )?,
+        b"test.airk.candidate\n"
+    );
     Ok(())
 }
