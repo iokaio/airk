@@ -15289,3 +15289,14 @@ Pasting by hand in Windows Terminal and conhost, a real browser launch and a sig
 - up to three characters read together with no line break count as typing, so fast typing is not taken for a paste;
 - test scripts that type without gaps use F2;
 - one live capture shows Ctrl+C stopping a turn, using the test-only launcher and a stand-in agent.
+
+**SCR-09 Terminal landed** at `7d791281a`, 18 commits. It is the first of the ten screens, without two parts that need SCR-01: the F4 setup key in the project picker and the messages of `airk open`.
+- **What changed for users.** Enter runs a typed command. Pasted text waits for review and never runs by itself. Ctrl+C stops a turn, and twice when idle it exits. The picker explains wrong entries and refreshes in place. With no usable agent the terminal opens for search only and says why. `airk workbench --web` gives a reason and a next step for each failure. Removed evidence can be restored (decision 123). `airk index status` prints a sentence, and `--output json` gives the full status.
+- **Found in review and fixed.** Pasted lines could run commands on Windows. F2 refused commands with pasted text. Fast typing could be taken for a paste. The Help topic was over the 2,000-byte limit, so it is now three topics.
+- **Windows checks on the landed commit (coordinator).** Clippy for `airkctl` and `airk-mcp`, 736 of 736 tests of both packages (20 skipped by the profile), the VS Code compile and the repository check passed.
+- **Reported by lane C on the same code before the last rebase.** 33 of 35 `airk-cli` command and error tests; paced private journeys for search, stale passages, delayed Send, Stop and exit; 29 console control observations.
+- **Open, not caused by this change.** Two `airk-cli` replacement tests cannot set up their fixture with a split runtime. The role-board 03 fixture's Codex process does not start. Role board 11 shows a relative `case-outputs/` path where its check expects only the file name. Lane C diagnoses all three in the follow-up.
+- **Not run.** Linux, macOS, the installed product, CI.
+- **Owner hand checks on the candidate.** Paste several lines, one of them `/send`, with right-click and with Ctrl+V in Windows Terminal and in conhost. Open `airk workbench --web` in a real browser and sign in.
+
+The tracker rows name the commit but stay Open until their closing check.

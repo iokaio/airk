@@ -142,18 +142,18 @@ Remedy: [project-spaces-and-terminology-fix.md](project-spaces-and-terminology-f
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
 | COP-B03 | blocker | Folder added is reported but looks unsearchable until Make readable (the Make readable part is wrong; setup creates the set) | Open | | |
-| ASTRA-020 | blocker | A newly created project does not appear in the picker | Open | | |
-| ASTRA-013 | blocker | Empty terminal picker has no route to creating a project | Open | | |
-| SOL-038 | blocker | Terminal "No projects" suggests starting an already running service | Open | | |
+| ASTRA-020 | blocker | A newly created project does not appear in the picker | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
+| ASTRA-013 | blocker | Empty terminal picker has no route to creating a project | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
+| SOL-038 | blocker | Terminal "No projects" suggests starting an already running service | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
 | AGY-BM-07 | major | Index sets versus project spaces; claims Make readable is required (wrong for new folders) | Open | | |
 | OPUS-033 | major | Folder-added result says nothing about searching it and has no Workbench link | Open | | |
-| OPUS-032 | major | Project space, index set, project and workspace all name one object | Open | | |
-| COP-M14 | major | Several names for one project and scope journey | Open | | |
-| grok-038 | major | Three different empty-state names for the same setup chain | Open | | |
-| AGY-CLI-04 | major | Empty terminal catalog shows an irrelevant start hint and no setup command | Open | | |
-| COP-M02 | major | Terminal has no setup action for an empty project or index scope | Open | | |
-| fable-TRM-01 | major | Terminal empty project list names no command | Open | | |
-| OPUS-043 | major | Terminal "No projects" and "no default read indexes" messages name no command or page | Open | | |
+| OPUS-032 | major | Project space, index set, project and workspace all name one object | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
+| COP-M14 | major | Several names for one project and scope journey | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
+| grok-038 | major | Three different empty-state names for the same setup chain | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
+| AGY-CLI-04 | major | Empty terminal catalog shows an irrelevant start hint and no setup command | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
+| COP-M02 | major | Terminal has no setup action for an empty project or index scope | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
+| fable-TRM-01 | major | Terminal empty project list names no command | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
+| OPUS-043 | major | Terminal "No projects" and "no default read indexes" messages name no command or page | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
 | fable-BMG-07 | minor | Add folder result leads nowhere; browser index detail has no Open Workbench | Open | | |
 | fable-BMG-13 | minor | "Make readable" section and catalog jargon on every index | Open | | |
 | fable-BMG-08 | minor | Same object named project space, index set, project, workspace, search scope | Open | | |
@@ -191,7 +191,7 @@ Remedy: [agent-chat-readiness-fix.md](agent-chat-readiness-fix.md).
 | COP-B04 | blocker | Browser chat asks for a terminal helper without the exact command | Open | | |
 | grok-017 | major | Helper-missing text says "local AIRK command line", not `airk workbench --web` | Open | | |
 | COP-M05 | major | Agent profiles and Feedback offer actions before helper availability is known | Open | | |
-| OPUS-045 | major | `airk workbench --web` prints nothing about keeping the terminal open or the working folder | Open | | |
+| OPUS-045 | major | `airk workbench --web` prints nothing about keeping the terminal open or the working folder | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
 | fable-VWB-14 | major | VS Code hides sign-in status and lets unavailable agents be selected | Open | | |
 | SOL-014 | major | Browser unavailable agent shows only its name; refresh switches agent silently | Open | | |
 | fable-VWB-03 | major | VS Code Preview needs folder, agents and a prior search, none stated | Open | | |
@@ -221,8 +221,8 @@ Remedy: [agent-chat-readiness-fix.md](agent-chat-readiness-fix.md).
 | fable-VWB-24 | minor | `agentDisplayName` shows Antigravity as "agy" | Open | | |
 | grok-016 | minor | `agentDisplayName` omits agy and gemini | Open | | |
 | SOL-015 | major | Compose bookmark id does not reopen the saved transcript | Open | | |
-| AGY-CLI-05 | major | Terminal Workbench hard-codes the Claude adapter | Open | | |
-| SOL-040 | major | Terminal defaults to Claude and swallows the permission failure | Open | | |
+| AGY-CLI-05 | major | Terminal Workbench hard-codes the Claude adapter | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| SOL-040 | major | Terminal defaults to Claude and swallows the permission failure | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
 | OPUS-021 | cosmetic | VS Code Tool activity shows the raw phase string | Open | | |
 | OPUS-050 | cosmetic | Attachment budget control only in VS Code; browser sends null | Open | | |
 | grok-050 | cosmetic | Browser composer has no link to agent profiles | Open | | |
@@ -411,14 +411,14 @@ Remedy: [context-briefs-conflicts-fix.md](context-briefs-conflicts-fix.md).
 | ASTRA-025 | major | Opening pinned evidence depends on the latest results | Open | | |
 | fable-VWB-06 | major | Pinned items fail after a new search and open the file, not the excerpt | Open | | |
 | SOL-029 | major | Concurrent adds can overwrite the latest intent | Open | | |
-| ASTRA-027 | major | Removing an item does not free the 128-item limit | Open | | |
-| SOL-019 | major | Removed excerpts permanently exhaust the draft | Open | | |
+| ASTRA-027 | major | Removing an item does not free the 128-item limit | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
+| SOL-019 | major | Removed excerpts permanently exhaust the draft | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
 | SOL-028 | minor | VS Code labels screen evidence as "added from search" | Open | | |
 | fable-VWB-27 | minor | Claim statements are never sent or saved | Open | | |
 | AGY-BW-12 | minor | Edit excerpt has no Cancel | Open | | |
 | ASTRA-035 | major | Scope change discards the draft without notice | Open | | |
-| SOL-041 | major | Terminal reports a successful add as a readiness failure | Open | | |
-| SOL-042 | minor | Terminal text trim refuses repeated text; numeric form undocumented | Open | | |
+| SOL-041 | major | Terminal reports a successful add as a readiness failure | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| SOL-042 | minor | Terminal text trim refuses repeated text; numeric form undocumented | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
 
 ## WP-16 · Browser Workbench routes and retained state
 
@@ -516,7 +516,7 @@ Remedy: [index-build-display-fix.md](index-build-display-fix.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| grok-known-01 | major | Progress shows 0 of 0 captured files and "Preparing changes" during a vector build | Open | | |
+| grok-known-01 | major | Progress shows 0 of 0 captured files and "Preparing changes" during a vector build | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
 | OPUS-038 | major | The same progress panel on Overview shows the same 0 of 0 display | Open | | |
 | AGY-BM-17 | minor | Browser progress and the VS Code explorer show raw counters with no denominator during a vector build | Open | | |
 
@@ -526,26 +526,26 @@ Remedy: [terminal-workbench-fix.md](terminal-workbench-fix.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| AGY-CLI-01 | blocker | Enter previews typed slash commands; only F2 runs them | Open | | |
-| AGY-CLI-02 | blocker | Ctrl+C stops instead of exiting; meaning flips when disconnected | Open | | |
-| AGY-CLI-03 | blocker | --web swallows every error and prints nothing on success | Open | | |
-| ASTRA-041 | major | Unrelated --web failures all suggest choosing a project | Open | | |
-| SOL-043 | major | Browser or helper failure reported as one sentence | Open | | |
-| grok-024 | major | --web should open the only project or the picker | Open | | |
-| AGY-CLI-06 | major | Header tab strip is decorative | Open | | |
-| AGY-CLI-07 | major | No paste event or cursor editing on Windows; one-line input display | Open | | |
-| OPUS-044 | minor | Input model: F2 runs, Enter previews, F10 exits | Open | | |
-| grok-033 | minor | Command help is easy to miss; no getting-started text | Open | | |
-| fable-TRM-03 | minor | --web refusal does not list projects or IDs | Open | | |
+| AGY-CLI-01 | blocker | Enter previews typed slash commands; only F2 runs them | Open | `7d791281a` | Terminal fix landed; paste by hand in Windows Terminal and conhost remains |
+| AGY-CLI-02 | blocker | Ctrl+C stops instead of exiting; meaning flips when disconnected | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| AGY-CLI-03 | blocker | --web swallows every error and prints nothing on success | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| ASTRA-041 | major | Unrelated --web failures all suggest choosing a project | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| SOL-043 | major | Browser or helper failure reported as one sentence | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| grok-024 | major | --web should open the only project or the picker | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| AGY-CLI-06 | major | Header tab strip is decorative | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| AGY-CLI-07 | major | No paste event or cursor editing on Windows; one-line input display | Open | `7d791281a` | Terminal fix landed; paste by hand in Windows Terminal and conhost remains |
+| OPUS-044 | minor | Input model: F2 runs, Enter previews, F10 exits | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| grok-033 | minor | Command help is easy to miss; no getting-started text | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| fable-TRM-03 | minor | --web refusal does not list projects or IDs | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
 | AGY-CLI-08 | minor | airk open prints nothing and lands on index-library; PAGES lacks agent-settings | Open | | |
-| ASTRA-042 | minor | Desktop launch failure has no fallback | Open | | |
-| ASTRA-014 | minor | Invalid picker entries disappear without feedback | Open | | |
-| SOL-039 | minor | Invalid project input clears without guidance | Open | | |
-| ASTRA-043 | minor | Only the draft tail is shown; overflow silently dropped | Open | | |
-| ASTRA-044 | minor | Palette hides most draft options | Open | | |
-| fable-TRM-02 | minor | Console and graphical feature sets differ with no parity table | Open | | |
-| AGY-CLI-09 | minor | Public send subcommand always refuses | Open | | |
-| grok-015 | minor | send refusal does not say how to get a live owner | Open | | |
+| ASTRA-042 | minor | Desktop launch failure has no fallback | Open | `7d791281a` | Terminal part landed; the rest stays with its other screens |
+| ASTRA-014 | minor | Invalid picker entries disappear without feedback | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| SOL-039 | minor | Invalid project input clears without guidance | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| ASTRA-043 | minor | Only the draft tail is shown; overflow silently dropped | Open | `7d791281a` | Terminal fix landed; paste by hand in Windows Terminal and conhost remains |
+| ASTRA-044 | minor | Palette hides most draft options | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| fable-TRM-02 | minor | Console and graphical feature sets differ with no parity table | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| AGY-CLI-09 | minor | Public send subcommand always refuses | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
+| grok-015 | minor | send refusal does not say how to get a live owner | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
 
 ## WP-20 · VS Code Management
 
