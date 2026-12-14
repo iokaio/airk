@@ -999,8 +999,8 @@ test('Workbench projects scores onto exact original code rows and leaves its ord
         scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.6 }] };
     assert.deepEqual(projectScoredCode(ranked, ordinary.results, scoring).scoredCodeIds, [second.id, first.id]);
     assert.deepEqual(ordinary.results, before);
-    assert.throws(() => projectScoredCode({ ...ranked, ranking: [{ ...ranked.ranking[0], index_id: second.indexId }, ranked.ranking[1]] },
-        ordinary.results, scoring), /not in the ordinary view/);
+    assert.deepEqual(projectScoredCode({ ...ranked, ranking: [{ ...ranked.ranking[0], index_id: second.indexId }, ranked.ranking[1]] },
+        ordinary.results, scoring).scoredCodeIds, [second.id, null], 'a score that names another index has no row');
     const { workbenchHtml } = require('../workbench/webview');
     const html = workbenchHtml('scoring-nonce');
     assert.match(html, /id="codeOrder"[^>]*>Show ordinary order/);

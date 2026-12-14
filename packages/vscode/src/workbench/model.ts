@@ -163,6 +163,8 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
             coverage:state, reasons:notice ? [notice,...reasons] : reasons, summary: ''};
     });
     const results: SearchLocation[] = [];
+    // AIRK lists a definition and its uses one by one.
+    const rows = new Map<string, number>();
     for (const [memberIndex, member] of evidence.members.entries()) {
         const index = byId.get(member.index_id);
         const head = vectorMembers[memberIndex];
@@ -184,6 +186,13 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
             const native = hit.row;
             const name = text(native.name, relative.split('/').at(-1)!);
             const {start, end} = location.indexed_range;
+            const lines = JSON.stringify([member.index_id, location.origin.source_root_id, relative, start, end]), shown = rows.get(lines);
+            if (shown !== undefined) {
+                const row = results[shown];
+                results[shown] = { ...row, mergedPointers: [...row.mergedPointers ?? [], location.result_pointer] };
+                continue;
+            }
+            rows.set(lines, results.length);
             results.push({ id: id(generation, member.index_id, memberIndex, locationIndex), generation, resultPointer: location.result_pointer, indexId: member.index_id, indexName: index.name, root: index.root, relative,
                 startLine: start, endLine: end, name, role: text(hit.role, 'Code', 128), text: text(native.why, text(native.signature, ''), 1024), sourceState: location.source_state, coverage: member.coverage,
                 truncated: native.truncated === true,

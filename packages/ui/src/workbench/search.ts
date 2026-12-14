@@ -190,7 +190,7 @@ export type SearchCoverage = {
 // Code scores carry a verified location ID. Passage scores refer directly to
 // the ordinary native ranking. Both graphical hosts retain that original list.
 export function searchResultOrder<T>(rows: readonly T[], keyOf: (row: T) => string,
-  scoring: WorkbenchSearchScoring | undefined, codeIds: readonly (string | undefined)[] | undefined, ordinary: boolean) {
+  scoring: WorkbenchSearchScoring | undefined, codeIds: readonly (string | null | undefined)[] | undefined, ordinary: boolean) {
   const original = { ordered: rows, scores: new Map<string, ScoredSearchPosition>(), canToggle: false };
   if (scoring?.state !== 'scored' || !scoring.scored.length) return original;
   if (codeIds ? codeIds.length !== scoring.scored.length : rows.length !== scoring.ordinary_count) return original;
@@ -200,8 +200,8 @@ export function searchResultOrder<T>(rows: readonly T[], keyOf: (row: T) => stri
   for (const [offset, position] of scoring.scored.entries()) {
     const id = codeIds?.[offset];
     // A scored code result without a row of its own leaves the other scores in place.
-    if (codeIds && id === undefined) continue;
-    const row = id !== undefined ? byId.get(id) : rows[position.ordinary_rank - 1];
+    if (codeIds && id == null) continue;
+    const row = id != null ? byId.get(id) : rows[position.ordinary_rank - 1];
     if (row === undefined || scores.has(keyOf(row))) return original;
     scores.set(keyOf(row), position);
     prefix.push(row);

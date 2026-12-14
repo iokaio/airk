@@ -158,22 +158,24 @@ export function bindOpenScoring(payload: Value, expected: OpenDefaultSelection |
         indexes: [...expected.indexes], projects: combined ? [...expected.projects] : [] } };
 }
 
+/** Finds the row of each scored result. The best score of a row counts. A result that is not on view has no row, and the other scores stay. */
 export function projectScoredCode(
     payload: Record<string, unknown>,
-    ordinary: readonly Pick<SearchLocation, 'id' | 'indexId' | 'resultPointer'>[],
+    ordinary: readonly Pick<SearchLocation, 'id' | 'indexId' | 'resultPointer' | 'mergedPointers'>[],
     scoring: WorkbenchSearchScoring,
 ): Pick<SearchState, 'scoredCodeIds' | 'codeScoring'> {
     if (scoring.state !== 'scored') return { codeScoring: scoring };
     const ranking = payload.ranking;
     if (!Array.isArray(ranking)) throw new Error('The native code ranking was missing.');
-    const byPointer = new Map(ordinary.map(row => [row.resultPointer, row]));
+    const byPointer = new Map(ordinary.flatMap(row => [row.resultPointer, ...row.mergedPointers ?? []].map(pointer => [pointer, row] as const)));
+    const taken = new Set<string>();
     const ids = scoring.scored.map(({ ordinary_rank }) => {
         const item = obj(ranking[ordinary_rank - 1]);
         const row = typeof item.result_pointer === 'string' && byPointer.get(item.result_pointer);
-        if (!row || row.indexId !== item.index_id) throw new Error('The scored code result was not in the ordinary view.');
+        if (!row || row.indexId !== item.index_id || taken.has(row.id)) return null;
+        taken.add(row.id);
         return row.id;
     });
-    if (new Set(ids).size !== ids.length) throw new Error('The native code ranking repeated a result.');
     return { codeScoring: scoring, scoredCodeIds: ids };
 }
 export function scoringMessage(scoring: WorkbenchSearchScoring): string {

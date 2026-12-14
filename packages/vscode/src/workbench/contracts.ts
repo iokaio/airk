@@ -17,6 +17,8 @@ export interface SearchLocation {
     readonly id: string;
     readonly generation: number;
     readonly resultPointer?: string;
+    /** Other results of AIRK with the same lines. They are one row here, the first of them. */
+    readonly mergedPointers?: readonly string[];
     readonly locator?: string;
     readonly indexId: string;
     readonly indexName: string;
@@ -156,7 +158,8 @@ export interface SearchState {
     readonly initialized: boolean;
     readonly scoring?: import('../generated/i3').WorkbenchScoringStatus;
     readonly codeScoring?: import('../generated/i3').WorkbenchSearchScoring;
-    readonly scoredCodeIds?: readonly string[];
+    /** The row of each scored result. A result without a row of its own is null. */
+    readonly scoredCodeIds?: readonly (string | null)[];
     readonly exportReady?: boolean;
     readonly error?: string;
     readonly results: readonly SearchLocation[];
