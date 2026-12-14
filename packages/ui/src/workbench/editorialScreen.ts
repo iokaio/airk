@@ -3,9 +3,9 @@ import { dispositionEvidence, evidenceText, type ContextItem } from './composeDr
 import type { ProjectDispositionOutcome } from '../../../contracts-gen/i3';
 import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
-import { blankReview, reviewLabels, reviewNote, reviewStatus, type ReviewDraft, type ReviewFlow, type ReviewStep } from './editorialReview';
+import { blankReview, missingEditorialInputs, reviewLabels, reviewNote, reviewStatus, type ReviewDraft, type ReviewFlow, type ReviewStep } from './editorialReview';
 import { indexedSourceLabel } from './roleReview';
-import { saveProjectReview, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { reviewMissingInputs, saveProjectReview, type ReviewHost, type SaveAttempt } from './reviewHost';
 export function createEditorialReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -24,7 +24,7 @@ export function createEditorialReview<N, Project extends {
     }) {
         const { project, flow, step } = props, labels = reviewLabels(flow, step);
         const [draft, setDraft] = useState<ReviewDraft>(blankReview);
-        const [editing, setEditing] = useState(false);
+        const [editing, setEditing] = useState(true);
         const [inspection, inspect] = useState<'current' | 'governing'>();
         const [saved, setSaved] = useState<{
             draft: ReviewDraft;
@@ -49,13 +49,14 @@ export function createEditorialReview<N, Project extends {
             return origin && 'index_id' in origin ? members.find(member => member.id === origin.index_id)?.name : undefined;
         }
         const sourceRoot = rootName(source);
-        const ready = !!(rootName(governing) && draft.subject.trim() && draft.firstText.trim() && draft.secondText.trim() && draft.owner.trim() && draft.rationale.trim());
+        const missing = missingEditorialInputs(draft, !!rootName(governing), !!index);
+        const ready = missing.length === 0;
         function edit<K extends keyof ReviewDraft>(field: K, value: ReviewDraft[K]) {
             setDraft(prior => ({ ...prior, [field]: value }));
             setMessage('');
         }
         async function save() {
-            if (!ready || busy || !index || !draft.author.trim())
+            if (!ready || busy)
                 return;
             const ticket = ++version.current;
             setBusy(true);
@@ -111,16 +112,17 @@ export function createEditorialReview<N, Project extends {
             h("label", null,
                 "Save in index",
                 h("select", { value: index, onChange: e => { setIndex(e.currentTarget.value); setMessage(''); } }, members.map(member => h("option", { value: member.id, key: member.id }, member.name)))),
+            step === 'decision' && h('p', null, 'This saves the decision and its sources.'),
             h("button", { type: "button", onClick: () => setEditing(false) }, "Done editing")) : null;
         const confirmed = saved && saved.draft === draft && saved.index === index && saved.items === props.items ? saved.receipt : undefined;
-        const status = reviewStatus(flow, step, ready && !!draft.author.trim() && !!index, !!confirmed);
+        const status = reviewStatus(flow, step, ready, !!confirmed);
         return fragment(workbench.Review({ flow, step, draft, status, editor: settings, action: fragment(redline &&
                         h("button", { type: "button", disabled: !governing, onClick: () => inspect(inspection === 'governing' ? undefined : 'governing') }, "Inspect cited revision"),
-                    h("button", { type: "button", class: "wk-primary", "data-review-action": step, disabled: busy || (step === 'decision' && (!ready || !draft.author.trim() || !index)), onClick: () => step === 'draft' ? props.next() : void save() }, labels.action)),
+                    h("button", { type: "button", class: "wk-primary", "data-review-action": step, disabled: busy || (step === 'decision' && !ready), onClick: () => step === 'draft' ? props.next() : void save() }, labels.action)),
                 feedback: fragment(editor,
                     message && h("p", { role: "status" }, message),
                     confirmed && savedDecisionOutcome(h, confirmed),
-                    step === 'decision' && !ready && h("p", null, "Choose a governing source and complete the review before saving.")) }),
+                    step === 'decision' && reviewMissingInputs(h, missing)) }),
             workbench.Source(source?.title ?? (redline ? 'Choose the guide passage' : 'Choose a governing source'), source
                 ? h("p", null,
                     sourceRoot,

@@ -50,6 +50,13 @@ export function reviewPresentation<N>(element: (tag: string, attrs: Record<strin
   };
 }
 
+export function reviewMissingInputs<N, Project extends { id: string }>(
+  h: ReviewHost<N, Project>['h'], missing: readonly string[],
+): N | undefined {
+  if (missing.length) return h('ul', { 'aria-label': 'Required inputs' },
+    missing.map(message => h('li', { key: message }, message)));
+}
+
 /** Retain the request identity only while the owning selection and exact save contents match. */
 export function saveProjectReview<N, Project extends {id: string}>(
   host: ReviewHost<N, Project>, project: Project, index: string, request: SaveRequest, attempt: SaveAttempt,

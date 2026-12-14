@@ -5,9 +5,9 @@ import { nativeRoot, rootKey } from './search';
 
 export type RunFlow = 'patch' | 'worksheet' | 'hold';
 export const runLabels = {
-  patch: {page:'Decide which part of the change is ready', subtitle:'Compare the candidate and governing definition with the checks on the tested revision.', section:'Patch review', rail:'Change reports', source:'Governing definition', log:'Indexed test log', disposition:'Offer the patch for code review', action:'Save review note'},
-  worksheet: {page:'Verify the disputed behavior', subtitle:'Use distinct text sentinels and inspect the indexed output from the earlier run.', section:'QA worksheet', rail:'Conflicts', source:'Earlier worksheet', log:'Indexed output', disposition:'Earlier export', action:'Inspect exported output'},
-  hold: {page:'Decide whether the patched export was verified', subtitle:'Compare the agent’s account with the recorded command and the evidence attached to it.', section:'Report beside record', rail:'Run activity', source:'Earlier worksheet', log:'Indexed retest activity', disposition:'Hold sign-off', action:'Save hold decision'},
+  patch: {page:'Review a change against its evidence', subtitle:'Compare the candidate and governing definition with the checks on the tested revision.', section:'Change review', rail:'Change reports', source:'Governing definition', log:'Indexed test log', disposition:'Offer the patch for code review', action:'Save review note'},
+  worksheet: {page:'Check expected output', subtitle:'Use distinct text sentinels and inspect the indexed output from the earlier run.', section:'QA worksheet', rail:'Conflicts', source:'Earlier worksheet', log:'Indexed output', disposition:'Earlier output', action:'Open output log'},
+  hold: {page:'Check a recorded run’s result', subtitle:'Compare the agent’s account with the recorded command and the evidence attached to it.', section:'Run review', rail:'Run activity', source:'Earlier worksheet', log:'Indexed retest activity', disposition:'Hold sign-off', action:'Save hold decision'},
 } as const;
 
 type ReportRoot = {index:string; root:string};
@@ -26,6 +26,29 @@ export type RunDraft = {
   title:string; source:string; log:string; candidate:string; scope:string; followup:string; author:string;
   present:string; absent:string; presentLabel:string; absentLabel:string; followupLabel:string;
 };
+/** Source arguments are the resolved context keys, or undefined for a missing choice. */
+export function missingRunInputs(flow: RunFlow, draft: RunDraft, selection: {
+  saveIndex: boolean; source?: string; log?: string; candidate?: string;
+}): string[] {
+  const { saveIndex, source, log, candidate } = selection;
+  if (flow === 'worksheet') return log ? [] : ['Choose the indexed output log.'];
+
+  const missing: string[] = [];
+  if (!draft.title.trim()) missing.push('Enter a review title.');
+  if (!source) missing.push('Choose the governing source.');
+  if (!log) missing.push('Choose the run log.');
+  else if (log === source) missing.push('Choose a different log from the governing source.');
+  if (flow === 'patch') {
+    if (!candidate) missing.push('Choose the candidate file.');
+    else if (candidate === source || candidate === log) missing.push('Choose a candidate file distinct from the source and log.');
+  }
+  if (!draft.scope.trim()) missing.push('Describe the build, fixture and review scope.');
+  if (!draft.followup.trim()) missing.push('Enter the open follow-up.');
+  if (!draft.author.trim()) missing.push('Enter who is recording the review.');
+  if (!saveIndex) missing.push('Choose where to save the review.');
+  return missing;
+}
+
 export const emptyRunDraft: RunDraft = {title:'',source:'',log:'',candidate:'',scope:'',followup:'',author:'',present:'',absent:'',presentLabel:'',absentLabel:'',followupLabel:''};
 
 /** A client can attribute a log to its turn, but only a native witness can supply a typed test receipt. */

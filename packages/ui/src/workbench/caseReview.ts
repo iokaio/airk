@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { TrailQueryOutcome } from '../../../contracts-gen/workbench_reads';
+import { recordId } from './disposition';
 import type { CaseRefusal, CaseSelection, CaseWitness, SourceLocator } from '../../../contracts-gen/i3';
 
 export const caseReason: Record<CaseRefusal, string> = {
@@ -15,13 +17,69 @@ export const caseReason: Record<CaseRefusal, string> = {
 };
 export const validSha = (s:string) => /^[0-9a-f]{64}$/.test(s);
 export type ReviewedInputs = { build:string; fixture:string; present:string; absent:string };
-export async function reviewedCase(project:string, witness:CaseWitness, locator:SourceLocator, inputs:ReviewedInputs):Promise<CaseSelection> {
-  if (!validSha(inputs.build) || !validSha(inputs.fixture)) throw Error('Enter both full SHA-256 values.');
-  const encoder = new TextEncoder();
-  const literals = [inputs.present, inputs.absent];
-  if (inputs.present === inputs.absent || literals.some(text=>!text || encoder.encode(text).length>128 || /\p{Cc}/u.test(text))) {
-    throw Error('Enter two distinct literals of 1 to 128 UTF-8 bytes without control characters.');
+const encoder = new TextEncoder();
+const validLiteral = (text: string) => !!text && encoder.encode(text).length <= 128 && !/\p{Cc}/u.test(text);
+
+function missingExpectedInputs(inputs: ReviewedInputs): string[] {
+  const missing: string[] = [];
+  if (!validSha(inputs.build)) missing.push('Enter the full expected executable SHA-256.');
+  if (!validSha(inputs.fixture)) missing.push('Enter the full expected fixture SHA-256.');
+  if (!validLiteral(inputs.present)) missing.push('Enter expected present text of 1 to 128 UTF-8 bytes without control characters.');
+  if (!validLiteral(inputs.absent)) missing.push('Enter expected absent text of 1 to 128 UTF-8 bytes without control characters.');
+  else if (validLiteral(inputs.present) && inputs.present === inputs.absent) missing.push('Enter different text for the present and absent checks.');
+  return missing;
+}
+
+export function missingCaseCheckInputs(inputs: ReviewedInputs, available: boolean, hasFixture: boolean): string[] {
+  const missing = missingExpectedInputs(inputs);
+  if (!available) missing.unshift('Choose a witnessed run with an available receipt.');
+  if (!hasFixture) missing.unshift('Choose the indexed fixture.');
+  return missing;
+}
+
+export function missingCaseAcceptInputs(checked: boolean, hasFixture: boolean, author: string, note: string): string[] {
+  const missing: string[] = [];
+  if (!checked) missing.push('Check this case.');
+  if (!hasFixture) missing.push('Choose the indexed fixture.');
+  if (!author.trim()) missing.push('Enter who is recording the decision.');
+  if (!note.trim()) missing.push('Enter a coverage note.');
+  return missing;
+}
+
+export type WitnessedRun = { id: string; fixture: string; format: string; observedAt: number };
+export type CaseTrailBinding = { project: string; index: string; session: string };
+export const witnessedFormat = (format: string) => format === 'manuscript_docx' ? 'Word document (DOCX)' : format;
+
+export function witnessedRunPage(outcome: TrailQueryOutcome, binding: CaseTrailBinding) {
+  if ('reason' in outcome) throw Error('Could not read the witnessed runs. Start the list again.');
+  if (outcome.index_id !== binding.index || (outcome.session_id !== binding.session &&
+      !(outcome.session_id === null && outcome.status === 'no_session'))) {
+    throw Error('The service returned activity for another folder or session.');
   }
+  if (outcome.status !== 'found' && outcome.status !== 'empty' && outcome.status !== 'no_session') {
+    throw Error(outcome.status === 'recording_off'
+      ? 'Activity recording is off for this folder.' : 'Witnessed runs are unavailable for this session.');
+  }
+  const byId = new Map<string, WitnessedRun>();
+  for (const { row } of outcome.events) {
+    const event = row.event;
+    if (event.kind !== 'case_witness' || event.project_id !== binding.project ||
+        row.index_id !== binding.index || row.session_id !== binding.session ||
+        row.status !== 'observed' || row.witness.kind !== 'workbench_host' ||
+        row.witness.observation_id !== row.id || !recordId(row.id)) continue;
+    byId.set(row.id, {
+      id: row.id, fixture: event.fixture.source_relative_path, format: witnessedFormat(event.format),
+      observedAt: row.observed_at_ms,
+    });
+  }
+  return { runs: [...byId.values()], next: outcome.next_cursor,
+    incomplete: !!(outcome.gaps.length || outcome.unavailable?.length) };
+}
+
+export async function reviewedCase(project:string, witness:CaseWitness, locator:SourceLocator, inputs:ReviewedInputs):Promise<CaseSelection> {
+  const missing = missingExpectedInputs(inputs);
+  if (missing.length) throw Error(missing.join(' '));
+  const literals = [inputs.present, inputs.absent];
   const assertions = await Promise.all(literals.map(async (text,i)=>{
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(text)));
     return {expect:i===0?'present' as const:'absent' as const,

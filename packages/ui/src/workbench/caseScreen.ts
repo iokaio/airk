@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { CaseSelection, DispositionAction, ProjectDispositionOutcome } from '../../../contracts-gen/i3';
-import { caseReason, reviewedCase, validSha, type ReviewedInputs } from './caseReview';
+import type { TrailQueryOutcome } from '../../../contracts-gen/workbench_reads';
+import { caseReason, missingCaseAcceptInputs, missingCaseCheckInputs, reviewedCase, witnessedFormat,
+    witnessedRunPage, type CaseTrailBinding, type ReviewedInputs } from './caseReview';
 import { browserId, type ContextItem } from './composeDraft';
 import { dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { indexedSourceLabel } from './roleReview';
-import type { ReviewHost, SaveAttempt } from './reviewHost';
+import { reviewMissingInputs, type ReviewHost, type SaveAttempt } from './reviewHost';
 type Run = Extract<ProjectDispositionOutcome, {
     status: 'case_run_detail';
 }>;
@@ -29,6 +31,11 @@ export function createCaseReview<N, Project extends {
     function CaseReview(props: {
         project: Project;
         items: readonly ContextItem[];
+        // A host binds this to an admitted recorded session and trail_query read.
+        witnessedRuns?: {
+            session: string;
+            read(binding: CaseTrailBinding, cursor?: string): Promise<TrailQueryOutcome>;
+        };
         search(): void;
         report(value: N | undefined): void;
         add(item: ContextItem): boolean;
@@ -37,6 +44,14 @@ export function createCaseReview<N, Project extends {
         const { project } = props, members = composerIndexes(project);
         const [index, setIndex] = useState(members[0]?.id ?? '');
         const [run, setRun] = useState(''), [record, setRecord] = useState('');
+        const listGeneration = useRef(0);
+        const [list, setList] = useState<ReturnType<typeof witnessedRunPage>>();
+        const [listing, setListing] = useState(false), [listProblem, setListProblem] = useState('');
+        const listScope = (() => {
+            if (!props.witnessedRuns || !index) return;
+            try { return JSON.stringify(projectSelection(project, [index])); }
+            catch { return; }
+        })();
         const [receipt, setReceipt] = useState<Run>(), [summary, setSummary] = useState<Summary>();
         const [savedNote, setSavedNote] = useState<string>();
         const [inputs, setInputs] = useState<ReviewedInputs>(emptyInputs);
@@ -56,6 +71,49 @@ export function createCaseReview<N, Project extends {
         const fixture = sources.find(item => item.key === fixtureKey);
         const origin = fixture?.evidence.origin;
         const fixtureOrigin = origin && 'index_id' in origin ? origin : undefined;
+        const checkMissing = missingCaseCheckInputs(inputs, receipt?.availability.status === 'qualified', !!fixtureOrigin);
+        const acceptMissing = missingCaseAcceptInputs(!!qualified, !!fixtureOrigin, author, note);
+
+        function closeList() {
+            listGeneration.current++;
+            setList(undefined);
+            setListing(false);
+            setListProblem('');
+        }
+
+        useLayoutEffect(() => {
+            closeList();
+            closeDisclosure();
+            setRun('');
+            return () => { listGeneration.current++; };
+        }, [project.id, index, listScope, props.witnessedRuns?.session]);
+
+        async function listRuns(cursor?: string) {
+            const source = props.witnessedRuns;
+            if (!source || !listScope || listing) return;
+            const ticket = ++listGeneration.current;
+            setListing(true);
+            setListProblem('');
+            try {
+                const binding = { project: project.id, index, session: source.session };
+                const outcome = await source.read(binding, cursor);
+                if (ticket !== listGeneration.current) return;
+                const page = witnessedRunPage(outcome, binding);
+                setList(previous => {
+                    if (!cursor || !previous) return page;
+                    const runs = new Map(previous.runs.map(run => [run.id, run]));
+                    page.runs.forEach(run => runs.set(run.id, run));
+                    return { ...page, runs: [...runs.values()], incomplete: previous.incomplete || page.incomplete };
+                });
+            } catch (error) {
+                if (ticket === listGeneration.current) {
+                    setListProblem(dispositionMessage(error instanceof Error ? error.message : 'Could not read witnessed runs.'));
+                }
+            } finally {
+                if (ticket === listGeneration.current) setListing(false);
+            }
+        }
+
         function invalidate() {
             generation.current++;
             setBusy(false);
@@ -71,6 +129,7 @@ export function createCaseReview<N, Project extends {
         }
         useLayoutEffect(() => {
             function clear() {
+                closeList();
                 closeDisclosure();
                 setRun('');
                 setRecord('');
@@ -109,21 +168,23 @@ export function createCaseReview<N, Project extends {
                     setBusy(false);
             }
         }
-        function showRun() {
+        function showRun(id: string) {
+            if (!recordId(id)) return;
             closeDisclosure();
+            setRun(id);
             setEditing(true);
             void perform(async (live) => {
-                const result = await call(run, { action: 'read_case_run', run_id: run });
+                const result = await call(id, { action: 'read_case_run', run_id: id });
                 if (!live())
                     return;
-                if (result.status === 'case_run_detail')
+                if (result.status === 'case_run_detail' && result.run_id === id)
                     setReceipt(result);
                 else
                     setMessage(outcomeText(result));
             });
         }
         function qualify() {
-            if (!receipt || !fixtureOrigin)
+            if (checkMissing.length || !receipt || !fixtureOrigin)
                 return;
             setQualified(undefined);
             void perform(async (live) => {
@@ -144,7 +205,7 @@ export function createCaseReview<N, Project extends {
             });
         }
         function accept() {
-            if (!qualified || !receipt || !fixtureOrigin || !author.trim() || !note.trim())
+            if (acceptMissing.length || !qualified || !receipt || !fixtureOrigin)
                 return;
             const request = { action: 'accept_case', run_id: run, case: qualified.selection, author: author.trim(), text: note.trim() } as const;
             const content = JSON.stringify([projectSelection(project, [index]), request]);
@@ -224,7 +285,6 @@ export function createCaseReview<N, Project extends {
                     h("p", null, note))));
             return () => props.report(undefined);
         }, [witness, note, summary, props.report]);
-        const available = receipt?.availability.status === 'qualified';
         const member = members.find(value => value.id === index);
         const field = (key: keyof ReviewedInputs, label: string) => h("label", null,
             label,
@@ -233,7 +293,7 @@ export function createCaseReview<N, Project extends {
                 h("div", { class: "wk-eyebrow" },
                     summary ? 'Saved Decision' : 'Review note',
                     witness ? ' · Witnessed run' : ''),
-                h("h2", null, witness ? (witness.format === 'manuscript_docx' ? 'Manuscript DOCX' : witness.format) + ' · ' + witness.fixture.source_relative_path.split('/').at(-1) : 'Review a witnessed case'),
+                h("h2", null, witness ? witnessedFormat(witness.format) + ' · ' + witness.fixture.source_relative_path.split('/').at(-1) : 'Review a witnessed test case'),
                 summary && h("div", { class: "wk-case-summary" },
                     h("strong", null,
                         "Recorded by ",
@@ -248,7 +308,7 @@ export function createCaseReview<N, Project extends {
                     h("div", { class: "wk-case-coverage" },
                         h("strong", null, "Coverage"),
                         h("p", null,
-                            witness.format === 'manuscript_docx' ? 'Manuscript DOCX' : witness.format,
+                            witnessedFormat(witness.format),
                             " \u00B7 ",
                             witness.fixture.source_relative_path,
                             " \u00B7",
@@ -263,9 +323,10 @@ export function createCaseReview<N, Project extends {
                     receipt?.availability.status === 'unavailable' && h("p", { role: "status" }, caseReason[receipt.availability.reason]),
                     snapshotNotice(receipt?.fixture_status) && h("p", { role: "status" }, snapshotNotice(receipt?.fixture_status))),
                 !summary && h("div", { class: "wk-review-controls" },
-                    h("button", { type: "button", class: "wk-primary", "data-case-action": "accept", disabled: busy || !qualified || !fixture || !author.trim() || !note.trim(), onClick: accept }, "Accept this case"),
-                    qualified && h("span", { class: "wk-badge wk-review-status" }, "Both observations recorded")),
-                h("button", { class: "wk-link", "data-case-action": "edit", "aria-expanded": editing, onClick: () => setEditing(!editing) }, editing ? 'Close review details' : 'Review details'),
+                    h("button", { type: "button", class: "wk-primary", "data-case-action": "accept", disabled: busy || acceptMissing.length > 0, onClick: accept }, "Accept this case"),
+                    qualified && h("span", { class: "wk-badge wk-review-status" }, "Both observations recorded"),
+                    reviewMissingInputs(h, acceptMissing)),
+                h("button", { class: "wk-link", "data-case-action": "edit", "aria-expanded": editing, onClick: () => { if (editing) closeList(); setEditing(!editing); } }, editing ? 'Close review details' : 'Review details'),
                 editing && h("fieldset", { class: "wk-review-editor", disabled: busy },
                     h("legend", null, "Review details"),
                     h("label", null,
@@ -280,14 +341,37 @@ export function createCaseReview<N, Project extends {
                                 setAuthor('');
                                 setNote('');
                             } }, members.map(item => h("option", { key: item.id, value: item.id }, item.name)))),
-                    h("label", null,
-                        "Witnessed run ID",
-                        h("input", { "data-case-field": "run", value: run, onInput: e => { closeDisclosure(); setRun(e.currentTarget.value); } })),
-                    h("button", { "data-case-action": "open", disabled: !recordId(run), onClick: showRun }, "Open witnessed receipt"),
+                    props.witnessedRuns ? fragment(
+                        h('button', { type: 'button', disabled: listing || !listScope, onClick: () => void listRuns() }, 'Find witnessed runs'),
+                        !listScope && h('p', null, 'Choose an available folder to read witnessed runs.'),
+                        listing && h('p', { role: 'status' }, 'Finding witnessed runs…'),
+                        listProblem && h('p', { role: 'alert' }, listProblem),
+                        list && h('section', { 'aria-label': 'Witnessed runs' },
+                            list.incomplete && h('p', null, 'Some activity is unavailable in the current scope.'),
+                            list.runs.length > 0 ? h('ul', null, list.runs.map(choice => {
+                                const date = new Date(choice.observedAt);
+                                const time = Number.isFinite(date.valueOf()) ? date.toLocaleString() : 'Date unavailable';
+                                const availability = run === choice.id && receipt
+                                    ? (receipt.availability.status === 'qualified' ? 'Receipt available' : 'Receipt unavailable')
+                                    : 'Recorded';
+                                return h('li', { key: choice.id }, h('button', { type: 'button',
+                                    'aria-pressed': run === choice.id, onClick: () => showRun(choice.id) },
+                                time + ' · ' + choice.fixture), h('span', null, ' · ' + choice.format + ' · ' + availability));
+                            })) : !listing && !list.next && h('p', null,
+                                'No witnessed runs were found in this session. Return to the run that recorded the evidence, or open a saved case decision from Records.'),
+                            list.next && h('button', { type: 'button', disabled: listing,
+                                onClick: () => void listRuns(list.next ?? undefined) }, 'Show more witnessed runs')),
+                        (listing || list || listProblem) && h('button', { type: 'button', onClick: closeList }, 'Close witnessed runs')
+                    ) : fragment(
+                        h("label", null, "Witnessed run ID",
+                            h("input", { "data-case-field": "run", value: run,
+                                onInput: e => { closeDisclosure(); setRun(e.currentTarget.value); } })),
+                        h("button", { "data-case-action": "open", disabled: !recordId(run),
+                            onClick: () => showRun(run) }, "Open witnessed receipt")),
                     witness && !summary && fragment(h("p", null,
                             "Check the expected inputs against the run of ",
                             h("code", null, witness.build.relative_path),
-                            " for Manuscript DOCX."),
+                            " for ", witnessedFormat(witness.format), "."),
                         h("label", null,
                             "Indexed fixture",
                             h("select", { "data-case-field": "source", value: fixtureKey, onChange: e => { invalidate(); setFixtureKey(e.currentTarget.value); } },
@@ -303,7 +387,8 @@ export function createCaseReview<N, Project extends {
                         h("label", null,
                             "Coverage note",
                             h("textarea", { "data-case-field": "note", value: note, onInput: e => setNote(e.currentTarget.value) })),
-                        h("button", { "data-case-action": "qualify", disabled: !available || !fixture || !validSha(inputs.build) || !validSha(inputs.fixture) || !inputs.present || !inputs.absent, onClick: qualify }, "Check this case")),
+                        h("button", { "data-case-action": "qualify", disabled: checkMissing.length > 0, onClick: qualify }, "Check this case"),
+                        reviewMissingInputs(h, checkMissing)),
                     h("label", null,
                         "Saved Decision ID",
                         h("input", { "data-case-field": "record", value: record, onInput: e => { closeDisclosure(); setRecord(e.currentTarget.value); } })),

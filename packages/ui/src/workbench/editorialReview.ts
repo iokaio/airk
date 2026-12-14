@@ -24,17 +24,30 @@ export const blankReview: ReviewDraft = {
   subject: '', firstTitle: '', firstText: '', firstWork: '', secondTitle: '', secondText: '', secondWork: '', owner: '', rationale: '', revisions: '', author: '', source: '', editedSource: '', openIssue: '',
 };
 
+export function missingEditorialInputs(draft: ReviewDraft, governingSource: boolean, saveIndex: boolean): string[] {
+  const missing: string[] = [];
+  if (!draft.subject.trim()) missing.push('Enter the question or section.');
+  if (!draft.firstText.trim()) missing.push('Describe the first option or current wording.');
+  if (!draft.secondText.trim()) missing.push('Describe the alternative or proposed wording.');
+  if (!draft.owner.trim()) missing.push('Enter the decision owner or evidence summary.');
+  if (!draft.rationale.trim()) missing.push('Describe the rationale or scope of the evidence.');
+  if (!governingSource) missing.push('Choose a governing source from this project.');
+  if (!draft.author.trim()) missing.push('Enter who is recording the review.');
+  if (!saveIndex) missing.push('Choose where to save the review.');
+  return missing;
+}
+
 export function reviewLabels(flow: ReviewFlow, step: ReviewStep) {
   if (flow === 'architecture') return {
-    page: step === 'draft' ? 'Decide the export contract' : 'Record the recommendation',
-    subtitle: step === 'draft' ? 'Compare the approved rule with the observed implementation.' : 'Keep the recommendation, governing source and decision authority together.',
+    page: step === 'draft' ? 'Compare two options and record a decision' : 'Record the recommendation',
+    subtitle: step === 'draft' ? 'Compare both options against the governing source.' : 'Keep the recommendation, governing source and decision authority together.',
     eyebrow: step === 'draft' ? 'Architecture decision' : 'Decision draft',
     first: 'Recommended remedy', second: 'Alternative remedy', note: 'Authority', owner: 'Decision owner',
     action: step === 'draft' ? 'Prepare decision record' : 'Save recommendation', disposition: 'request_owner_approval' as const,
   };
   return {
-    page: step === 'draft' ? 'Revise the compatibility guide' : 'Approve a sentence a reader can verify',
-    subtitle: step === 'draft' ? 'Redline the documentation against the governing passage.' : 'Keep the contract claim separate from the test evidence for an individual build.',
+    page: step === 'draft' ? 'Review documentation wording' : 'Approve a sentence a reader can verify',
+    subtitle: step === 'draft' ? 'Redline the documentation against the governing passage.' : 'Keep the governing source and the evidence for this revision available.',
     eyebrow: step === 'draft' ? 'Writer’s draft' : 'Editorial review',
     first: 'Earlier guide', second: 'Proposed wording', note: step === 'draft' ? 'Margin note' : 'Evidence note', owner: 'Evidence summary',
     action: step === 'draft' ? 'Review proposed wording' : 'Accept wording', disposition: 'accept_wording' as const,
@@ -65,7 +78,7 @@ export function editorialComponents<N>(h:View<N>) {
     const draftBlock = (heading:string, text:string, work:string, tone:string)=>h('article',{class:'wk-review-choice '+tone},
       h(architecture?'h3':'span',architecture?null:{class:'wk-eyebrow'},heading),h('p',null,text),work?h('strong',{class:'wk-work-required'},work):null);
     return h('section',{class:'wk-card wk-task wk-review '+(deciding?'wk-decision':'wk-drafting'),'aria-label':labels.eyebrow},
-      h('div',{class:'wk-eyebrow'},labels.eyebrow),h('h2',null,draft.subject || (architecture?'Compare two remedies':'Review the guide sentence')),
+      h('div',{class:'wk-eyebrow'},labels.eyebrow),h('h2',null,draft.subject || (architecture?'Compare two options':'Review the guide sentence')),
       h('div',{class:'wk-review-choices '+(deciding?'wk-review-pair':'wk-review-stack')},
         !deciding ? draftBlock(architecture ? draft.firstTitle || labels.first : 'Current guide',draft.firstText,draft.firstWork,architecture?'wk-remedy':'wk-earlier') : block(draft.firstTitle || labels.first,architecture?'Recommended':deciding?'Replace':'Current guide',draft.firstText || 'Enter the existing claim or recommended remedy.',architecture?'wk-remedy':'wk-earlier'),
         !deciding ? draftBlock(architecture ? draft.secondTitle || labels.second : 'Proposed wording',draft.secondText,draft.secondWork,architecture?'wk-alternative':'wk-wording') : block(draft.secondTitle || labels.second,architecture?'Alternative':'Proposed wording',draft.secondText || 'Enter the alternative or proposed wording.',architecture?'wk-alternative':'wk-wording')),
