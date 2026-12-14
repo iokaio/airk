@@ -450,10 +450,53 @@ def isolate_source(source, work, name):
     source = replace_routine(source, "function ReadUserPath(var HadValue: Boolean): String;", "  HadValue := False;\n  Result := '';")
     source = replace_routine(source, "procedure WriteUserPath(const Expected: String; ExpectedExists: Boolean;\n  const After: String; DeleteEmpty: Boolean);", "  RaiseException('Fixture attempted to write the real PATH');")
     source = replace_routine(source, "procedure RemoveAgentHooks;", "  Log('Fixture leaves agent configuration untouched');")
+    if name == "uninstall-resume":
+        source = add_hook_report_checks(source)
     source = replace_routine(source, "procedure RetirePreviousManagementShortcut;", "  Log('Fixture leaves existing shortcuts untouched');")
     if predecessor_app_id in source or re.search(r"\b(?:HKCU|HKLM|GetPreviousData|SetPreviousData|Reg[A-Z]\w+)\b|\[Registry\]", source):
         raise ValueError("fixture source retains ambient registry access")
     return source
+
+
+def add_hook_report_checks(source):
+    """Exercise the production predicate with inert captured output."""
+    header = "procedure CurStepChanged(CurStep: TSetupStep);\nbegin\n"
+    if source.count(header) != 1:
+        raise ValueError("fixture lost the install step for hook report checks")
+    checks = """procedure CheckHookRemovalReports;
+var
+  Output: TExecOutput;
+begin
+  SetArrayLength(Output.StdOut, 0);
+  Output.Error := False;
+  if HookRemovalComplete(0, Output) then RaiseException('Missing hook report accepted');
+  SetArrayLength(Output.StdOut, 1);
+  Output.StdOut[0] := '{"action":"remove-all","clients":[{"client":"claude","changed":false}],"schema":1}';
+  if not HookRemovalComplete(0, Output) then RaiseException('Complete hook report refused');
+  if HookRemovalComplete(1, Output) then RaiseException('Nonzero hook exit accepted');
+  Output.Error := True;
+  if HookRemovalComplete(0, Output) then RaiseException('Failed hook capture accepted');
+  Output.Error := False;
+  Output.StdOut[0] := '{"action":"remove-all","clients":[{"client":"claude","skipped":"fixture"}],"schema":1}';
+  if HookRemovalComplete(0, Output) then RaiseException('Skipped hook entry accepted');
+  Output.StdOut[0] := 'not a report';
+  if HookRemovalComplete(0, Output) then RaiseException('Unrelated hook output accepted');
+  Output.StdOut[0] := '{"action":"remove-all","clients":[';
+  if HookRemovalComplete(0, Output) then RaiseException('Truncated hook report accepted');
+  Output.StdOut[0] := '{"action":"remove-all","clients":[}';
+  if HookRemovalComplete(0, Output) then RaiseException('Malformed closed hook report accepted');
+  Output.StdOut[0] := '{"nested":{"action":"remove-all","clients":[],"schema":1}}';
+  if HookRemovalComplete(0, Output) then RaiseException('Nested hook report accepted');
+  Output.StdOut[0] := '{"schema":1,"action":"remove-all","clients":[]}';
+  if not HookRemovalComplete(0, Output) then RaiseException('Insertion-ordered hook report refused');
+  Output.StdOut[0] := '{"action":"remove-all","clients":[],"schema":1}';
+  SetArrayLength(Output.StdOut, 2);
+  Output.StdOut[1] := 'extra output';
+  if HookRemovalComplete(0, Output) then RaiseException('Multiline hook output accepted');
+end;
+
+"""
+    return source.replace(header, checks + header + "  if CurStep = ssInstall then CheckHookRemovalReports;\n")
 
 
 def replace_procedure(source, name, body):

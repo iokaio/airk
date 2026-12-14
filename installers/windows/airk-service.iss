@@ -1193,11 +1193,27 @@ end;
 
 { Read the one native hook report. Only direct client and skipped fields
   can leave the parser. Other fields are skipped by JSON structure. }
+function HookRemovalComplete(Code: Integer; const Output: TExecOutput): Boolean;
+var
+  Report, Suffix: String;
+begin
+  Result := False;
+  if (Code <> 0) or Output.Error or (GetArrayLength(Output.StdOut) <> 1) then Exit;
+  Report := Trim(Output.StdOut[0]);
+  { Match the compact outer report in sorted or insertion order. }
+  if Pos('{"action":"remove-all","clients":[', Report) = 1 then
+    Suffix := '],"schema":1}'
+  else if Pos('{"schema":1,"action":"remove-all","clients":[', Report) = 1 then
+    Suffix := ']}'
+  else Exit;
+  Result := (Copy(Report, Length(Report) - Length(Suffix) + 1, Length(Suffix)) = Suffix) and
+    (Pos('"skipped":', Report) = 0);
+end;
+
 procedure RemoveAgentHooks;
 var
   Code: Integer;
   Output: TExecOutput;
-  ReportComplete: Boolean;
 begin
   try
     if not ExecAndCaptureOutput(InstalledBinary('bin\airk.exe', '{#AirkCtlBinarySHA}'),
@@ -1206,11 +1222,7 @@ begin
       Log('AIRK could not start agent hook removal.');
       Exit;
     end;
-    ReportComplete := False;
-    if not Output.Error and (GetArrayLength(Output.StdOut) = 1) then
-      ReportComplete := (Trim(Output.StdOut[0]) <> '') and
-        (Pos('"skipped":', Output.StdOut[0]) = 0);
-    if (Code <> 0) or not ReportComplete then
+    if not HookRemovalComplete(Code, Output) then
       Log('AIRK could not remove every agent hook entry (exit ' + IntToStr(Code) + ').');
   except
     Log('AIRK could not capture the hook removal report.');

@@ -112,12 +112,16 @@ class ServiceInstallerSource(unittest.TestCase):
 
     def test_hook_cleanup_logs_one_fixed_notice_without_native_output(self):
         text = SCRIPT.read_text(encoding="utf-8")
-        cleanup = text[text.index("procedure RemoveAgentHooks"):text.index("function UninstallSourceImage")]
+        start = text.index("procedure RemoveAgentHooks")
+        predicate = text[text.index("function HookRemovalComplete"):start]
+        cleanup = text[start:text.index("function UninstallSourceImage")]
         self.assertIn("ExecAndCaptureOutput(InstalledBinary(", cleanup)
-        self.assertIn("if not Output.Error and (GetArrayLength(Output.StdOut) = 1) then", cleanup)
-        self.assertIn("Trim(Output.StdOut[0]) <> ''", cleanup)
-        self.assertIn("""Pos('"skipped":', Output.StdOut[0]) = 0""", cleanup)
-        self.assertIn("if (Code <> 0) or not ReportComplete then", cleanup)
+        self.assertIn("if not HookRemovalComplete(Code, Output) then", cleanup)
+        self.assertIn("(Code <> 0) or Output.Error or (GetArrayLength(Output.StdOut) <> 1)", predicate)
+        self.assertIn("""Pos('{"action":"remove-all","clients":[', Report) = 1""", predicate)
+        self.assertIn("""Pos('{"schema":1,"action":"remove-all","clients":[', Report) = 1""", predicate)
+        self.assertIn("Copy(Report, Length(Report) - Length(Suffix) + 1, Length(Suffix)) = Suffix", predicate)
+        self.assertIn("""Pos('"skipped":', Report) = 0""", predicate)
         self.assertEqual(re.findall(r"Log\(([^\n]*)\)", cleanup), [
             "'AIRK could not start agent hook removal.'",
             "'AIRK could not remove every agent hook entry (exit ' + IntToStr(Code) + ').'",
@@ -629,6 +633,9 @@ end;
             self.assertNotIn("[Run]", source)
             self.assertNotIn("WScript.Shell", source)
             self.assertNotIn("agents hooks remove-all --output json", source)
+            self.assertIn("if CurStep = ssInstall then CheckHookRemovalReports;", source)
+            self.assertIn("if HookRemovalComplete(1, Output) then", source)
+            self.assertIn("Unrelated hook output accepted", source)
 
     @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop")
     def test_noninstaller_child_inherits_the_private_desktop(self):
