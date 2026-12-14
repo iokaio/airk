@@ -206,7 +206,17 @@ test('a delayed file open shows loading, keeps Search and Message usable, ignore
       await user.press(SIDE(filePath));
       await user.see(`${CARD_SAYS('Loading file…')}`);
       gate.resolve();
+      await user.see(`${CARD_SAYS('pub const RETRY_LIMIT: u32 = 3;')} && document.activeElement === ${CARD}.querySelector('h2')`);
+
+      // A file that arrives while the person writes does not take the keyboard from the message.
+      await user.press(CARD_BUTTON('Close'));
+      gate = Promise.withResolvers();
+      await user.press(SIDE(filePath));
+      await user.see(`${CARD_SAYS('Loading file…')}`);
+      await user.type(MESSAGE_BOX, 'Meanwhile');
+      gate.resolve();
       await user.see(CARD_SAYS('pub const RETRY_LIMIT: u32 = 3;'));
+      assert.equal(await browser.evaluate(`document.activeElement === ${MESSAGE_BOX}`), true);
     }, file.answer);
   } finally {
     gate?.resolve();

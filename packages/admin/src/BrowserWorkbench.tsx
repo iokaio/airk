@@ -168,7 +168,9 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   }, [props.scopeKey]);
   useLayoutEffect(() => {
     if (!fileView?.focusSeq) return;
-    fileHeadingRef.current?.focus();
+    // A file can arrive late. It does not take the keyboard from a person who went on elsewhere.
+    const at = document.activeElement;
+    if (!at || at === document.body || at === fileOpener.current || at.matches('main')) fileHeadingRef.current?.focus();
   }, [fileView?.focusSeq]);
   // A page opened from the menu, from a link or with Back starts on that page, not in a review of it.
   useLayoutEffect(() => {
