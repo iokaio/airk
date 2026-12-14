@@ -5,7 +5,7 @@ import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
 import { indexedSourceLabel } from './roleReview';
 import { emptyRunDraft, missingRunInputs, runLabels, worksheetPassages, type RunDraft, type RunFlow, type TurnReport } from './runReview';
-import { reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
 export function createRunEvidenceReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -19,6 +19,7 @@ export function createRunEvidenceReview<N, Project extends {
         add(item: ContextItem): boolean;
         update(item: ContextItem): void;
         search(): void;
+        openRecord?(id: string): void;
     }) {
         const { flow, project, report } = props, labels = runLabels[flow];
         const [draft, setDraft] = useState<RunDraft>(emptyRunDraft);
@@ -43,6 +44,23 @@ export function createRunEvidenceReview<N, Project extends {
         const content = JSON.stringify([draft, index, retained.map(value => value.key)]);
         const sequence = useRef(0), attempt = useRef<SaveAttempt['current']>();
         useLayoutEffect(() => () => { sequence.current++; }, []);
+        async function recover() {
+            if (busy || !attempt.current?.recovery) return;
+            const ticket = ++sequence.current;
+            setBusy(true); setMessage('');
+            try {
+                const result = await checkReviewSave(host, project, attempt);
+                if (ticket !== sequence.current) return;
+                setMessage(result?.status === 'found' ? 'The review is saved in Records.'
+                    : 'The review was not found in Records. You can try saving again.');
+                if (result?.status === 'found') setRecovered(result.id);
+            } catch {
+                if (ticket === sequence.current) setMessage('Could not check Records. Check again before saving.');
+            } finally {
+                if (ticket === sequence.current) setBusy(false);
+            }
+        }
+        const [recovered, setRecovered] = useState<string>();
         function set(field: keyof RunDraft, value: string) { setDraft(old => ({ ...old, [field]: value })); setMessage(''); }
         async function save() {
             if (!ready || busy || flow === 'worksheet')
@@ -104,11 +122,15 @@ export function createRunEvidenceReview<N, Project extends {
             h("button", { type: "button", onClick: () => setEditing(false) }, "Done editing"));
         const confirmed = saved?.content === content ? saved.receipt : undefined;
         return fragment(workbench.RunReview({ flow, draft, report, log, output, candidate: candidate && indexedSourceLabel(candidate), ready, saved: !!confirmed,
-                action: h("button", { type: "button", class: "wk-primary", "data-run-action": flow, disabled: !ready || busy, onClick: () => flow === 'worksheet' ? setInspecting(inspecting === 'log' ? undefined : 'log') : void save() }, labels.action),
+                action: h("button", { type: "button", class: "wk-primary", "data-run-action": flow, disabled: busy || (!ready && !attempt.current?.recovery),
+                    onClick: () => flow === 'worksheet' ? setInspecting(inspecting === 'log' ? undefined : 'log')
+                        : attempt.current?.recovery ? void recover() : void save() }, attempt.current?.recovery ? 'Check Records' : labels.action),
                 settings: h("button", { type: "button", class: "wk-link", disabled: busy, onClick: () => setEditing(!editing), "aria-expanded": editing }, "Edit review"),
                 feedback: fragment(reviewMissingInputs(h, missing, focusInput, busy), editor,
                     message && h("p", { role: "status" }, message),
-                    confirmed && savedDecisionOutcome(h, confirmed)) }),
+                    confirmed && savedDecisionOutcome(h, confirmed),
+                    props.openRecord && (confirmed?.id || recovered) && h("button", { type: "button",
+                        onClick: () => props.openRecord!(confirmed?.id ?? recovered!) }, "Open saved review")) }),
             workbench.Source(source?.title ?? labels.source, source ? h("p", null,
                 root(source),
                 " \u00B7 ",

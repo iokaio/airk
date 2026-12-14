@@ -40,7 +40,7 @@ function scopedCounts(responses: Record<string, unknown>[]): string[] {
   });
 }
 
-export function WorkbenchGuideOutcome({ plan, result, folder }: GuideOutcome & { folder: string }): JSX.Element {
+export function WorkbenchGuideOutcome({ plan, result, folder, sources }: GuideOutcome & { folder: string; sources?: (data: Record<string, unknown>) => JSX.Element[] }): JSX.Element {
   const reports = array(result.steps).map(fields);
   const completed = reports.filter(report => report.status === 'complete').length;
   const labels = readPlanFacts(plan).steps;
@@ -68,6 +68,7 @@ export function WorkbenchGuideOutcome({ plan, result, folder }: GuideOutcome & {
       const extraPaths = [...new Set([...locations, ...filePaths])].filter(path =>
         !findings.some(finding => finding.title === path || finding.location.split(' · ')[0] === path));
       const counts = scopedCounts(responses);
+      const sourceActions = sources?.(data) ?? [];
       const namedFindings = findings.some(finding => !finding.partial && !finding.problem);
       const status = report?.status === 'complete' ? 'Completed' : report?.status === 'failed' ? 'Could not complete' : 'Did not run';
       const aggregateOnly = counts.length > 0 && !namedFindings && !extraPaths.length
@@ -84,6 +85,7 @@ export function WorkbenchGuideOutcome({ plan, result, folder }: GuideOutcome & {
             {finding.text && <p>{finding.text}</p>}
             {finding.problem && <p>{finding.problem.message} {finding.problem.nextStep}</p>}
           </li>)}</ul>}
+        {sourceActions.length > 0 && <ul aria-label="Sources">{sourceActions}</ul>}
         {extraPaths.length > 0 && <ul>{extraPaths.map(path => <li key={path}>{path}</li>)}</ul>}
         {aggregateOnly && <ul><li><strong>{folder}</strong> · This check returned a total without individual locations.</li></ul>}
       </li>;

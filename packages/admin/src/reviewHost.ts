@@ -21,5 +21,5 @@ export const reviewHost: ReviewHost<JSX.Element, KnownSpace> = {
   component: (view, props) => h(view, props),
   hooks: {useLayoutEffect, useRef, useState},
   workbench: reviewPresentation<JSX.Element>(element),
-  composerIndexes, projectSelection, projectDisposition, onSessionChange,
+  composerIndexes, projectSelection, projectDisposition, onSessionChange, verifyReviewWrites: true,
 };

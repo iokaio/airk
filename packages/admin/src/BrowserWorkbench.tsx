@@ -34,14 +34,22 @@ import { BrowserImpact } from './impact/BrowserImpact';
 import { browseWorkbenchFolders, browserWorkbenchSearch, LineRangeError, type FolderCandidate, type WorkbenchSearchResult } from './workbenchSearch';
 import { workbench } from './graphicalWorkbench';
 import { ProjectRecords } from './ProjectRecords';
+import { ProjectRunActivity } from './ProjectRunActivity';
+import type { EvidenceTask } from '../../vscode/src/workbench/evidenceReads';
+
+const legacyEvidence: Record<string, EvidenceTask> = {
+  '#code/symbols': 'airk_symbols', '#code/references': 'airk_references', '#code/outline': 'airk_outline',
+  '#evidence/inspector': 'airk_file_info',
+};
+const reviewMode = (hash: string): 'impact' | 'tests' | 'changes' => hash === '#review/impact' ? 'impact' : hash === '#review/tests' ? 'tests' : 'changes';
 import type { KnownSpace } from './recordBrowser';
 
 const pageTitle = (id: WorkbenchDestinationId) => WORKBENCH_DESTINATIONS.find(entry => entry.id === id)!.label;
 
 /** A review opened from Records or Context. It keeps what was entered while another page is on view. */
-type OpenReview = { kind: 'case' } | { kind: 'run'; flow: RunFlow } | { kind: 'editorial'; flow: ReviewFlow; step: ReviewStep };
+type OpenReview = { kind: 'case' } | { kind: 'run'; flow: RunFlow } | { kind: 'editorial'; flow: ReviewFlow; step: ReviewStep; fromRecords?: boolean };
 const reviewPage = (review: OpenReview): WorkbenchDestinationId =>
-  review.kind === 'editorial' && review.flow === 'architecture' ? 'context' : 'records';
+  review.kind === 'editorial' && review.flow === 'architecture' && !review.fromRecords ? 'context' : 'records';
 
 type OpenedFileState = {
   treeId: string;
@@ -118,9 +126,12 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   const [review, setReview] = useState<OpenReview>();
   const [reviewShown, showReview] = useState(false);
   const [caseActivity, setCaseActivity] = useState<JSX.Element>();
+  const [recordType, setRecordType] = useState<{ type: 'review_note'; sequence: number }>();
   const [turnReport,setTurnReport] = useState<TurnReport>();
   const [reviewOwner,setReviewOwner] = useState('');
-  const [facts, setFacts] = useState(false);
+  const [facts, setFacts] = useState(() =>
+    current === 'activity' && [WORKBENCH_REVIEW_ANCHOR, '#review/impact', '#review/tests'].includes(window.location.hash));
+  const [impactMode, setImpactMode] = useState(() => reviewMode(window.location.hash));
   const [access, setAccess] = useState<WriteAccess>({folder:'',enforced:false,readOnly:false});
   const [filesOpen, openFiles] = useState(false);
   const [findingFolders, setFindingFolders] = useState(false);
@@ -186,7 +197,9 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   // A page opened from the menu, from a link or with Back starts on that page, not in a review of it.
   useLayoutEffect(() => {
     setOutgoing(undefined);showReview(false);
-    setFacts(current === 'activity' && window.location.hash === WORKBENCH_REVIEW_ANCHOR);
+    const hash = window.location.hash;
+    setFacts(current === 'activity' && [WORKBENCH_REVIEW_ANCHOR, '#review/impact', '#review/tests'].includes(hash));
+    setImpactMode(reviewMode(hash));
   }, [route]);
   useLayoutEffect(() => {
     const open = Boolean(outgoing && route.area === 'workbench' && !props.setup);
@@ -208,6 +221,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     props.navigate('search');
     if (tree) issue({ sequence: ++sequence.current, tree });
   }
+  function openSavedRecord(record?: string) { props.open({ space: project.id, area: 'workbench', view: 'records', record }); }
   function openReview(next: OpenReview) {
     setOutgoing(undefined);setReview(next);showReview(true);
   }
@@ -494,7 +508,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   /** What fills the page beside the conversation. A preview opens only over the place where it was asked for. */
   const place = JSON.stringify([route, !!props.setup, shown?.kind, reviewing]);
   const title = props.setup ? 'Add a folder' : props.other?.title ?? (showingOutgoing ? 'Review outgoing message'
-    : shown?.kind === 'case' ? 'Reopen the receipt and sign off the tested case'
+    : shown?.kind === 'case' ? 'Review a witnessed test case'
     : reviewing ? reviewing.page + (ownerName ? ' for ' + ownerName : '') : pageTitle(current));
   const plain = inWorkbench && !showingOutgoing && !shown;
   const formatLines = (lines: ContextItem['evidence']['lines']) =>
@@ -678,11 +692,11 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     {valid ? <Fragment key="project">
       {outgoingView}
       {review?.kind === 'run' && <div class="wk-review-work" hidden={shown !== review}><RunEvidenceReview key={props.scopeKey+review.flow} flow={review.flow} project={project} items={props.items}
-        report={turnReport?.scope===props.scopeKey?turnReport:undefined} add={props.onContext} update={props.updateItem} search={()=>toSearch()}/></div>}
-      {review?.kind === 'case' && <div class="wk-review-work" hidden={shown !== review}><CaseReview key={props.scopeKey} project={project} items={props.items} search={()=>toSearch()}
-        report={setCaseActivity} add={props.onContext} update={props.updateItem}/></div>}
+        report={turnReport?.scope===props.scopeKey?turnReport:undefined} openRecord={openSavedRecord} add={props.onContext} update={props.updateItem} search={()=>toSearch()}/></div>}
+      {review?.kind === 'case' && <div class="wk-review-work" hidden={shown !== review}><CaseReview key={props.scopeKey} active={shown === review} project={project} items={props.items} search={()=>toSearch()}
+        report={setCaseActivity} openRecord={openSavedRecord} add={props.onContext} update={props.updateItem}/></div>}
       {review?.kind === 'editorial' && <div class="wk-review-work" hidden={shown !== review}><EditorialReview key={props.scopeKey+review.flow} project={project} flow={review.flow}
-        step={review.step} ownerChanged={setReviewOwner} items={props.items} update={props.updateItem} add={props.onContext} search={()=>toSearch()}
+        step={review.step} ownerChanged={setReviewOwner} openRecord={openSavedRecord} items={props.items} update={props.updateItem} add={props.onContext} search={()=>toSearch()}
         next={()=>openReview({ ...review, step: 'decision' })}/></div>}
       <div class="wk-work" hidden={!plain || !onSearch}>
         <BrowserSearch project={project} command={command} chatItems={props.items} inputRef={searchBox}
@@ -696,27 +710,40 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         </section>, <button type="button" onClick={()=>setSource(undefined)}>Close source</button>)}
       </div>
       {plain && current === 'evidence' && workbench.Card('Evidence desk',
-        <WorkbenchEvidenceScreen port={port} project={project.id} passages={result?.citations ?? []} showHeading={false}/>)}
+        <WorkbenchEvidenceScreen key={window.location.hash} port={port} project={project.id} passages={result?.citations ?? []}
+          initialTask={legacyEvidence[window.location.hash]} documentFacts={window.location.hash === '#docs/facts'}
+          checkCitations={window.location.hash === '#evidence/checker'} showHeading={false}/>)}
       <div class="wk-work" hidden={!plain || current !== 'context'}><BrowserContextPage key={props.scopeKey} items={props.items}
         sourceName={sourceName} update={props.updateItem} search={()=>toSearch()}
         compare={()=>openReview({ kind: 'editorial', flow: 'architecture', step: review?.kind === 'editorial' && review.flow === 'architecture' ? review.step : 'draft' })}/></div>
-      {plain && current === 'activity' && <section class="wk-card wk-task">
+      <section class="wk-card wk-task" hidden={!plain || current !== 'activity'}>
         <div class="row-actions">{([['Run activity', false], ['Impact and agent facts', true]] as const).map(([label, value]) =>
           <button key={label} type="button" aria-pressed={facts === value} onClick={() => {
             window.history.replaceState(null, '', workbenchPath(project.id, 'activity') + (value ? WORKBENCH_REVIEW_ANCHOR : ''));
+            setImpactMode('changes');
             setFacts(value);
           }}>{label}</button>)}
           <button type="button" onClick={()=>props.open({space:project.id,area:'manage',view:'agents'})}>Agent sessions</button></div>
-        <BrowserImpact key={props.scopeKey + facts} project={project} onContext={props.onContext} showHeading={false} initialScreen={facts ? 'changes' : 'trail'}/>
-      </section>}
-      {plain && route.view === 'records' && <><ProjectRecords project={project} items={props.items} bookmark={route.record}/>
-        <details class="wk-card"><summary>New review</summary><div class="row-actions">
-          <button type="button" class="wk-review-launch" data-run-open="patch" onClick={()=>openReview({kind:'run',flow:'patch'})}>Review exporter patch →</button>
-          <button type="button" data-run-open="worksheet" onClick={()=>openReview({kind:'run',flow:'worksheet'})}>Reopen earlier worksheet</button>
-          <button type="button" data-run-open="hold" onClick={()=>openReview({kind:'run',flow:'hold'})}>Review retest activity</button>
-          <button type="button" class="wk-review-launch" data-case-action="launch" onClick={()=>openReview({kind:'case'})}>Reopen a QA decision →</button>
-          <button type="button" class="wk-review-launch" onClick={()=>openReview({kind:'editorial',flow:'wording',step:review?.kind==='editorial' && review.flow==='wording'?review.step:'draft'})}>Review guide wording →</button>
-        </div></details></>}
+        <button type="button" onClick={() => {
+          setRecordType(value => ({ type: 'review_note', sequence: (value?.sequence ?? 0) + 1 }));
+          props.navigate('records');
+        }}>Saved change reviews</button>
+        <div hidden={facts}><ProjectRunActivity project={project} visible={plain && current === 'activity' && !facts}/></div>
+        {plain && current === 'activity' && facts && <BrowserImpact key={props.scopeKey} project={project} onContext={props.onContext} showHeading={false} initialScreen={impactMode}/>}
+      </section>
+      <div class="wk-work" hidden={!plain || route.view !== 'records'}>
+        <ProjectRecords project={project} typeRequest={recordType}
+          searchQuery={result?.query} add={addToContext} items={props.items} bookmark={route.area === 'workbench' && route.view === 'records' ? route.record : undefined}
+          visible={plain && route.area === 'workbench' && route.view === 'records'} open={openSavedRecord}
+          reviewLauncher={<details><summary>New review</summary><div class="row-actions">
+          <button type="button" class="wk-review-launch" data-run-open="patch" onClick={()=>openReview({kind:'run',flow:'patch'})}>Review a change against its evidence</button>
+          <button type="button" data-run-open="worksheet" onClick={()=>openReview({kind:'run',flow:'worksheet'})}>Check expected output</button>
+          <button type="button" data-run-open="hold" onClick={()=>openReview({kind:'run',flow:'hold'})}>Check a recorded run’s result</button>
+          <button type="button" class="wk-review-launch" data-case-action="launch" onClick={()=>openReview({kind:'case'})}>Review a witnessed test case</button>
+          <button type="button" onClick={()=>openReview({kind:'editorial',flow:'architecture',step:'draft',fromRecords:true})}>Compare two options and record a decision</button>
+          <button type="button" class="wk-review-launch" onClick={()=>openReview({kind:'editorial',flow:'wording',step:review?.kind==='editorial' && review.flow==='wording'?review.step:'draft'})}>Review documentation wording</button>
+        </div></details>}/>
+      </div>
     </Fragment> : inWorkbench && <>
       {onSearch && workbench.SearchForm({
         query: '', kind: 'passages', scope: '', scopes: [{ id: '', label: 'Entire project' }],
@@ -724,6 +751,14 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         type() {}, search() {}, chooseKind() {}, chooseScope() {},
       })}
       {onSearch && unindexedBanner}
+      {route.area === 'workbench' && route.view === 'records' && route.record &&
+        <section class="wk-card"><p role="status">This record cannot be opened because this project has no readable folders.</p>
+          <a href={workbenchPath(project.id, 'records')} onClick={event => {
+            if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            props.navigate('records');
+          }}>Back to Records</a>
+        </section>}
       <AddFolderCard project={project.name} add={()=>props.showIndexes()} manage={()=>props.navigate('management')}/>
     </>}
   </>;

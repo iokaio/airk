@@ -3,10 +3,10 @@ import type { CaseSelection, DispositionAction, ProjectDispositionOutcome } from
 import type { TrailQueryOutcome } from '../../../contracts-gen/workbench_reads';
 import { caseReason, missingCaseAcceptInputs, missingCaseCheckInputs, reviewedCase, witnessedFormat,
     witnessedRunPage, type CaseTrailBinding, type ReviewedInputs } from './caseReview';
-import { browserId, type ContextItem } from './composeDraft';
+import type { ContextItem } from './composeDraft';
 import { dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { indexedSourceLabel } from './roleReview';
-import { reviewMissingInputs, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
 type Run = Extract<ProjectDispositionOutcome, {
     status: 'case_run_detail';
 }>;
@@ -31,17 +31,21 @@ export function createCaseReview<N, Project extends {
     function CaseReview(props: {
         project: Project;
         items: readonly ContextItem[];
+        active?: boolean;
         // A host binds this to an admitted recorded session and trail_query read.
         witnessedRuns?: {
             session: string;
+            index?: string;
             read(binding: CaseTrailBinding, cursor?: string): Promise<TrailQueryOutcome>;
         };
         search(): void;
+        openRecord?(id: string): void;
         report(value: N | undefined): void;
         add(item: ContextItem): boolean;
         update(item: ContextItem): void;
     }): N {
-        const { project } = props, members = composerIndexes(project);
+        const { project } = props;
+        const members = composerIndexes(project).filter(member => !props.witnessedRuns?.index || member.id === props.witnessedRuns.index);
         const [index, setIndex] = useState(members[0]?.id ?? '');
         const [run, setRun] = useState(''), [record, setRecord] = useState('');
         const listGeneration = useRef(0);
@@ -96,9 +100,18 @@ export function createCaseReview<N, Project extends {
             return () => { listGeneration.current++; };
         }, [project.id, index, listScope, props.witnessedRuns?.session]);
 
+        useLayoutEffect(() => {
+            if (props.active === false) {
+                listGeneration.current++;
+                generation.current++;
+                setListing(false);
+                setBusy(false);
+            }
+        }, [props.active]);
+
         async function listRuns(cursor?: string) {
             const source = props.witnessedRuns;
-            if (!source || !listScope || listing) return;
+            if (!source || !listScope || listing || props.active === false) return;
             const ticket = ++listGeneration.current;
             setListing(true);
             setListProblem('');
@@ -213,15 +226,23 @@ export function createCaseReview<N, Project extends {
             });
         }
         function accept() {
+            if (attempt.current?.recovery) {
+                void perform(async live => {
+                    const observed = await checkReviewSave(host, project, attempt);
+                    if (!live()) return;
+                    if (observed?.status === 'case_found') {
+                        setRecord(observed.id);
+                        setSummary(observed);
+                        setMessage('The decision is saved in Records.');
+                    } else setMessage('The decision was not found in Records. You can try saving again.');
+                });
+                return;
+            }
             if (acceptMissing.length || !qualified || !receipt || !fixtureOrigin)
                 return;
             const request = { action: 'accept_case', run_id: run, case: qualified.selection, author: author.trim(), text: note.trim() } as const;
-            const content = JSON.stringify([projectSelection(project, [index]), request]);
-            if (attempt.current?.content !== content)
-                attempt.current = { content, id: browserId() };
-            const id = attempt.current.id;
             void perform(async (live) => {
-                const result = await call(id, request);
+                const result = await saveProjectReview(host, project, index, request, attempt);
                 if (!live())
                     return;
                 if (result.status === 'case_accepted' && result.case_id === receipt.receipt.case_id) {
@@ -276,7 +297,7 @@ export function createCaseReview<N, Project extends {
                     h("strong", null, "Workbench \u00B7 Opened case receipt"),
                     h("p", null, witness.fixture.source_relative_path)),
                 h("article", null,
-                    h("strong", null, "Typed receipt \u00B7 Manuscript DOCX"),
+                    h("strong", null, "Typed receipt \u00B7 Word document (DOCX)"),
                     h("p", null,
                         witness.assertions.filter(row => row.outcome === 'passed').length,
                         " of ",
@@ -331,8 +352,11 @@ export function createCaseReview<N, Project extends {
                     receipt?.availability.status === 'unavailable' && h("p", { role: "status" }, caseReason[receipt.availability.reason]),
                     snapshotNotice(receipt?.fixture_status) && h("p", { role: "status" }, snapshotNotice(receipt?.fixture_status))),
                 !summary && h("div", { class: "wk-review-controls" },
-                    h("button", { type: "button", class: "wk-primary", "data-case-action": "accept", disabled: busy || acceptMissing.length > 0, onClick: accept }, "Accept this case"),
+                    h("button", { type: "button", class: "wk-primary", "data-case-action": "accept", disabled: busy || (!attempt.current?.recovery && acceptMissing.length > 0), onClick: accept },
+                        attempt.current?.recovery ? "Check Records" : "Accept this case"),
                     qualified && h("span", { class: "wk-badge wk-review-status" }, "Both observations recorded")),
+                recordId(record) && props.openRecord && (summary || /^Case accepted/.test(message))
+                    && h("button", { type: "button", onClick: () => props.openRecord!(record) }, "Open saved decision"),
                 !summary && reviewMissingInputs(h, acceptGuidance, focusCaseInput, busy),
                 h("button", { class: "wk-link", "data-case-action": "edit", "aria-expanded": editing, onClick: () => { if (editing) closeList(); setEditing(!editing); } }, editing ? 'Close review details' : 'Review details'),
                 editing && h("fieldset", { class: "wk-review-editor", disabled: busy },
@@ -400,10 +424,10 @@ export function createCaseReview<N, Project extends {
                             h("textarea", { "data-case-field": "note", value: note, onInput: e => setNote(e.currentTarget.value) })),
                         h("button", { "data-case-action": "qualify", "data-case-field": "qualify", disabled: checkMissing.length > 0, onClick: qualify }, "Check this case"),
                         reviewMissingInputs(h, checkMissing, focusCaseInput, busy)),
-                    h("label", null,
-                        "Saved Decision ID",
-                        h("input", { "data-case-field": "record", value: record, onInput: e => { closeDisclosure(); setRecord(e.currentTarget.value); } })),
-                    h("button", { "data-case-action": "reopen", disabled: !recordId(record), onClick: reopen }, "Reopen saved Decision")),
+                    !props.openRecord && fragment(
+                        h("label", null, "Saved Decision ID",
+                            h("input", { "data-case-field": "record", value: record, onInput: e => { closeDisclosure(); setRecord(e.currentTarget.value); } })),
+                        h("button", { "data-case-action": "reopen", disabled: !recordId(record), onClick: reopen }, "Reopen saved Decision"))),
                 message && h("p", { role: "status", "data-case-status": true }, message)),
             workbench.Source(fixture ? member?.name + ' · ' + indexedSourceLabel(fixture) : 'Indexed case fixture', fixture ? h("p", null, fixture.title) : h("p", null, "Choose the fixture from indexed search results."), fragment(h("div", { class: "wk-source-actions" },
                     h("button", { disabled: !receipt, onClick: () => setInspect(!inspect) }, inspect ? 'Close receipt' : 'Open receipt'),

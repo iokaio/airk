@@ -104,14 +104,39 @@ function eventSubject(event: Observation, command: (execution: string) => string
   }
 }
 
+function eventRows(page: TrailPage) {
+  const commands = new Map(page.events.flatMap(({ row: { event } }) => event.kind === 'command_launch'
+    ? [[event.execution_id, event.command_text] as const] : []));
+  return page.events.map(({ row, snapshot_status }) => {
+    const at = Number.isSafeInteger(row.observed_at_ms) && Math.abs(row.observed_at_ms) <= 8.64e15
+      ? new Date(row.observed_at_ms) : undefined;
+    const outcome = eventOutcome(row.event);
+    return {
+      id: row.id, at, time: at ? localTime.format(at) : 'Time unavailable',
+      event: (Number.isSafeInteger(row.sequence) ? row.sequence + ' · ' : '') + eventTitles[row.event.kind],
+      subject: eventSubject(row.event, execution => commands.get(execution)),
+      outcome: outcome ? (row.status === 'asserted' ? 'Reported: ' : '') + outcome : 'Outcome not recorded.',
+      notice: snapshotNotice(snapshot_status),
+    };
+  });
+}
+
+const eventHeaders = ['Time (local)', 'Event', 'Subject', 'Outcome'] as const;
+
+/** Copy exactly the disclosed event cells that are on screen, never the retained raw trail. */
+export function shownTrailText(pages: readonly TrailPage[]) {
+  const rows = pages.flatMap(eventRows);
+  const lines = rows.map(row => [row.time, row.event, row.subject ?? '', [row.outcome, row.notice].filter(Boolean).join(' ')]
+    .map(value => value.replace(/[\t\r\n]+/g, ' ')).join('\t'));
+  return { count: rows.length, text: [eventHeaders.join('\t'), ...lines].join('\n') + '\n' };
+}
+
 export function renderTrailPage<N>(h: Parameters<typeof presentationComponents<N>>[0], page: TrailPage, options: {
   pending: boolean; onMore(cursor: string): void;
 }): N {
   const ui = presentationComponents(h);
   const cursor = page.next_cursor;
-  const events = page.events;
-  const commands = new Map(events.flatMap(({ row: { event } }) => event.kind === 'command_launch'
-    ? [[event.execution_id, event.command_text] as const] : []));
+  const events = eventRows(page);
   const unavailable = page.unavailable?.length ?? 0;
   return h('div', null,
     page.status === 'found' ? h('p', null, events.length
@@ -121,18 +146,13 @@ export function renderTrailPage<N>(h: Parameters<typeof presentationComponents<N
     unavailable ? h('p', null, (unavailable === 1 ? 'One activity is' : unavailable + ' activities are') + ' unavailable in the selected folders.') : null,
     page.gaps.length ? h('p', null, 'Some activity could not be recorded. See Details for the affected events.') : null,
     events.length ? ui.CompactTable({
-      label: 'Activity events', rows: events, key: ({ row }) => row.id,
+      label: 'Activity events', rows: events, key: row => row.id,
       columns: [
-        { label: 'Time (local)', cell: ({ row }) => Number.isSafeInteger(row.observed_at_ms) && Math.abs(row.observed_at_ms) <= 8.64e15
-          ? h('time', { dateTime: new Date(row.observed_at_ms).toISOString() }, localTime.format(row.observed_at_ms)) : 'Time unavailable' },
-        { label: 'Event', cell: ({ row }) => (Number.isSafeInteger(row.sequence) ? row.sequence + ' · ' : '') + eventTitles[row.event.kind] },
-        { label: 'Subject', cell: ({ row }) => eventSubject(row.event, execution => commands.get(execution)) },
-        { label: 'Outcome', cell: ({ row, snapshot_status }) => {
-          const outcome = eventOutcome(row.event);
-          const text = outcome ? (row.status === 'asserted' ? 'Reported: ' : '') + outcome : 'Outcome not recorded.';
-          const notice = snapshotNotice(snapshot_status);
-          return notice ? h('span', null, text + ' ', h('span', { class: 'wk-badge wk-pending' }, notice)) : text;
-        } },
+        { label: eventHeaders[0], cell: row => row.at ? h('time', { dateTime: row.at.toISOString() }, row.time) : row.time },
+        { label: eventHeaders[1], cell: row => row.event },
+        { label: eventHeaders[2], cell: row => row.subject },
+        { label: eventHeaders[3], cell: row => row.notice
+          ? h('span', null, row.outcome + ' ', h('span', { class: 'wk-badge wk-pending' }, row.notice)) : row.outcome },
       ],
     }) : null,
     cursor ? h('button', { type: 'button', disabled: options.pending, onClick: () => options.onMore(cursor) }, 'Load more activity') : null);

@@ -477,3 +477,198 @@ test('Try again on a failed project list shows loading, keeps the message and Se
     retryGate.resolve();
   }
 });
+
+const savedRow = (id, title) => ({ status: 'found', index_id: indexes[0].id, ref: { id, class: 'decision' }, owner: 'Maya',
+  record: { title, decision_owner: 'Maya', citations: [], full_text: null } });
+const packet = value => ({ status: 'tool_result', result: { structuredContent: value, content: [], isError: false } });
+const recordsPage = (rows, next = null) => packet({ schema: 'airk.workbench.read-work-list/2', result: {
+  project_id: project, disclosure: 'titles_only', records: rows, next_cursor: next,
+} });
+const activityAddress = '/admin/spaces/' + project + '/workbench/activity';
+const recordsAddress = '/admin/spaces/' + project + '/workbench/records';
+
+test('a late Records list stays off Activity, and a failed continuation preserves shown rows and Details', options, async () => {
+  const stale = Promise.withResolvers();
+  let lists = 0;
+  try {
+    await withWorkbench(recordsAddress, async ({ browser, user }) => {
+      await user.see(MAIN_SAYS('Loading project records…'));
+      await user.press(MENU_ENTRY('Activity'));
+      await user.see(`${MAIN_HEADING} === 'Activity'`);
+      await user.press(MENU_ENTRY('Records'));
+      await user.see(MAIN_SAYS('Current decision'));
+      stale.resolve();
+      await user.press(MAIN_BUTTON('Load more records'));
+      await user.see(MAIN_SAYS('This continuation expired. Reload the first page.'));
+      assert.equal(await browser.evaluate(MAIN_SAYS('Current decision')), true);
+      assert.equal(await browser.evaluate(MAIN_SAYS('Former decision')), false);
+      assert.equal(await browser.evaluate(`document.querySelector('details.airk-technical-details').checkVisibility()`), true);
+      await user.press(MAIN_BUTTON('Back to first page'));
+      await user.see(`!${MAIN_SAYS('This continuation expired. Reload the first page.')}`);
+    }, async (operation, body) => {
+      const call = body.method?.tools_call;
+      if (operation !== 'search.call' || call?.arguments.view !== 'project_list') return;
+      if (call.arguments.cursor) throw Error('Use fixture exchange for scoped refusal');
+      if (++lists === 1) {
+        await stale.promise;
+        return recordsPage([savedRow('aa'.repeat(16), 'Former decision')]);
+      }
+      return recordsPage([savedRow('bb'.repeat(16), 'Current decision')], 'opaque-next');
+    }, call => {
+      if (call.operation === 'search.call' && call.body.method?.tools_call?.arguments.cursor === 'opaque-next') return {
+        envelope: { result: { status: 'tool_result', result: { structuredContent: { schema: 'airk.workbench.read-work-list/2',
+          result: { reason: 'cursor_expired' } }, content: [], isError: false } } },
+      };
+    });
+  } finally { stale.resolve(); }
+});
+
+test('Activity discards an old session read after a newer selection and retains its roster on failed activity', options, async () => {
+  const stale = Promise.withResolvers();
+  const first = '31'.repeat(16), second = '32'.repeat(16);
+  const chosen = value => `[...document.querySelectorAll('table[aria-label="Recorded sessions"] button')].find(node => node.textContent === ${JSON.stringify(value)})`;
+  function trail(session, error) {
+    return packet({ schema: 'airk.workbench.trail-query/1', result: {
+      status: 'found', index_id: indexes[0].id, session_id: session, client_coverage: 'supported', recording: 'on', disclosed_capture: 'outline',
+      gaps: [], unavailable: [], next_cursor: null, events: error ? null : [{ row: {
+        id: session, sequence: 1, status: 'observed', observed_at_ms: 1796820000000,
+        witness: { kind: 'client_stream', client: 'codex' },
+        event: { kind: 'test_receipt', runner: 'cargo', completion: 'finished_tests', capture_state: 'unknown',
+          counts: { passed: 0, failed: 1, ignored: 0 }, failing_names: [session === first ? 'old_run' : 'current_run'] },
+      } }],
+    } });
+  }
+  let secondReads = 0;
+  try {
+    await withWorkbench(activityAddress, async ({ browser, user }) => {
+      await user.press(chosen('Session 1'));
+      await user.see(MAIN_SAYS('Reading recorded activity…'));
+      await user.press(chosen('Session 2'));
+      await user.see(MAIN_SAYS('The service returned activity for a different session.'));
+      assert.equal(await browser.evaluate(`${chosen('Session 2')}.getAttribute('aria-pressed')`), 'true');
+      await user.press(MAIN_BUTTON('Try again'));
+      await user.see(MAIN_SAYS('current_run'));
+      stale.resolve();
+      await user.press(MAIN_BUTTON('Back to Activity'));
+      await user.see(`!document.querySelector('[aria-label="Activity timeline"]')`);
+      assert.equal(await browser.evaluate(MAIN_SAYS('old_run')), false);
+    }, async (operation, request) => {
+      if (operation !== 'search.call') return;
+      const { tool, arguments: args } = request.method.tools_call;
+      if (tool === 'workbench_trail_sessions') return packet({ schema: 'airk.workbench.trail-sessions/1',
+        index_id: indexes[0].id, sessions: [first, second], next_after: null, scan_limited: false });
+      if (tool !== 'trail_query') return;
+      if (args.limit === 1) return trail(args.session);
+      if (args.session === first) await stale.promise;
+      return trail(args.session, args.session === second && ++secondReads === 1);
+    });
+  } finally { stale.resolve(); }
+});
+
+test('a decision save with a missing reply checks its exact record and never resends while the check fails', options, async () => {
+  const requests = [];
+  let openReads = 0;
+  const field = name => `document.querySelector('[data-decision-field="${name}"]')`;
+  await withWorkbench(recordsAddress, async ({ browser, user }) => {
+    await user.press(MAIN_BUTTON('New decision'));
+    await user.see(MAIN_SAYS('Enter the reviewer name.'));
+    await user.press(MAIN_BUTTON('Enter the reviewer name.'));
+    await user.see(`document.activeElement === ${field('author')}`);
+    await user.type(field('author'), 'Maya');
+    await user.type(field('note'), 'Check retry limits.');
+    await user.press(`document.querySelector('[aria-label="Review decisions"] form button.wk-primary')`);
+    await user.see(MAIN_SAYS('AIRK could not confirm the save.'));
+    await user.press(MAIN_BUTTON('Check Records'));
+    await user.see(`${MAIN_BUTTON('Check Records')} && !${MAIN_BUTTON('Check Records')}.disabled`);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests.map(({ request }) => request.action), ['save', 'reopen']);
+    await user.press(MAIN_BUTTON('Check Records'));
+    await user.see(MAIN_SAYS('The decision is saved in Records.'));
+    await user.see(MAIN_BUTTON('Open saved decision'));
+    assert.equal(await browser.evaluate(`${field('note')}.value`), 'Check retry limits.');
+    assert.deepEqual(requests.map(({ request }) => request.action), ['save', 'reopen', 'reopen']);
+    assert.equal(new Set(requests.map(row => row.id)).size, 1);
+    assert.equal(new Set(requests.map(row => row.index_id)).size, 1);
+  }, undefined, ({ operation, body }) => {
+    if (operation !== 'workbench.record.disposition') return;
+    requests.push(body);
+    if (body.request.action === 'save' || ++openReads === 1) {
+      return { status: 503, envelope: { ok: false, error: { code: 'workbench_records_request_failed', class: 'unavailable', retryable: false } } };
+    }
+    return { envelope: { result: { status: 'found', id: body.id, author: 'Maya', disposition: 'request_owner_approval',
+      saved_at_ms: 1796820000000, retention: { mode: 'until_removed' }, citations: [] } } };
+  });
+});
+
+test('a browser case review reads witnesses in its chosen recording folder and keeps a newer list after a late reply', options, async () => {
+  const delayed = Promise.withResolvers();
+  const session = '41'.repeat(16), run = '42'.repeat(16);
+  let reads = 0;
+  const request = [];
+  const runButton = `[...document.querySelectorAll('[data-case-field="run"]')].find(node => node.checkVisibility()&&node.textContent.includes("fixtures/retry.docx"))`;
+  try {
+    await withWorkbench(recordsAddress, async ({ browser, user }) => {
+      await user.open(`[...document.querySelectorAll('main details')].find(node => node.querySelector('summary')?.textContent === 'New review')`);
+      await user.press(MAIN_BUTTON('Review a witnessed test case'));
+      await user.press(MAIN_BUTTON('Find recorded sessions'));
+      await user.press(MAIN_BUTTON('Session 1'));
+      await user.press(MAIN_BUTTON('Find witnessed runs'));
+      await user.see(MAIN_SAYS('Finding witnessed runs…'));
+      await user.press(MAIN_BUTTON('Close witnessed runs'));
+      await user.press(MAIN_BUTTON('Find witnessed runs'));
+      await user.see(runButton);
+      delayed.resolve();
+      assert.equal(await browser.evaluate(`document.querySelector('input[data-case-field="run"]')`), null);
+      assert.deepEqual(request, [
+        { session, recording_index: indexes[0].id, capture: 'outline', kinds: ['case_witness'] },
+        { session, recording_index: indexes[0].id, capture: 'outline', kinds: ['case_witness'] },
+      ]);
+    }, async (operation, body) => {
+      if (operation !== 'search.call') return;
+      const { tool, arguments: args } = body.method.tools_call;
+      if (tool === 'workbench_trail_sessions') return packet({ schema: 'airk.workbench.trail-sessions/1',
+        index_id: indexes[0].id, sessions: [session], next_after: null, scan_limited: false });
+      if (tool !== 'trail_query') return;
+      const witness = { row: { id: run, index_id: indexes[0].id, session_id: session, status: 'observed',
+        observed_at_ms: 1796820000000, witness: { kind: 'workbench_host', observation_id: run },
+        event: { kind: 'case_witness', project_id: project, fixture: { source_relative_path: 'fixtures/retry.docx' }, format: 'manuscript_docx' } } };
+      let events = [witness];
+      if (args.kinds) {
+        request.push(args);
+        if (++reads === 1) { await delayed.promise; events = []; }
+      }
+      return packet({ schema: 'airk.workbench.trail-query/1', result: { status: events.length ? 'found' : 'empty',
+        index_id: indexes[0].id, session_id: session, events, gaps: [], next_cursor: null } });
+    });
+  } finally { delayed.resolve(); }
+});
+
+test('old Search and Review addresses preserve their named tool after the person opens a project', options, async () => {
+  const initial = '/admin/spaces/service/manage/search';
+  const requested = Promise.withResolvers();
+  const waiting = Promise.withResolvers();
+  let held = false;
+  try {
+    await withWorkbench(initial + '#docs/facts', async ({ browser, fixture, user }) => {
+      await requested.promise;
+      await user.see(MAIN_SAYS('Loading projects…'));
+      waiting.resolve();
+      const link = `[...document.querySelectorAll('main a')].find(node => node.checkVisibility() && node.href.endsWith('/workbench/evidence#docs/facts'))`;
+      await user.press(link);
+      await user.see(MAIN_BUTTON('Find document facts'));
+      assert.equal(await browser.evaluate('location.hash'), '#docs/facts');
+      await browser.call('Page.navigate', { url: fixture.origin + initial + '#review/tests' });
+      await user.press(`[...document.querySelectorAll('main a')].find(node => node.checkVisibility() && node.href.endsWith('/workbench/activity#review/tests'))`);
+      await user.see(`document.querySelector('main').innerText.includes('Test candidates')`);
+      assert.equal(await browser.evaluate('location.hash'), '#review/tests');
+      await browser.call('Page.navigate', { url: fixture.origin + '/admin/spaces/service/manage/records' });
+      await user.press(`[...document.querySelectorAll('main a')].find(node => node.checkVisibility() && node.href.endsWith('/workbench/records'))`);
+      await user.see(`${MAIN_HEADING} === 'Records'`);
+    }, async (operation, body) => {
+      if (operation === 'search.call' && body.method.tools_call.arguments.view === 'project_list') return recordsPage([]);
+      if (!held && operation === 'catalog.page' && body.catalog_page.request.kind === 'projects') {
+        held = true; requested.resolve(); await waiting.promise;
+      }
+    });
+  } finally { waiting.resolve(); }
+});

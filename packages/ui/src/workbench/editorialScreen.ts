@@ -5,7 +5,7 @@ import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
 import { blankReview, missingEditorialInputs, reviewLabels, reviewNote, reviewStatus, type ReviewDraft, type ReviewFlow, type ReviewStep } from './editorialReview';
 import { indexedSourceLabel } from './roleReview';
-import { reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
 export function createEditorialReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -18,6 +18,7 @@ export function createEditorialReview<N, Project extends {
         items: readonly ContextItem[];
         next(): void;
         search(): void;
+        openRecord?(id: string): void;
         add(item: ContextItem): boolean;
         update(item: ContextItem): void;
         ownerChanged(owner: string): void;
@@ -37,6 +38,23 @@ export function createEditorialReview<N, Project extends {
         const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
         const version = useRef(0), attempt = useRef<SaveAttempt['current']>();
         useLayoutEffect(() => () => { version.current++; }, []);
+        const [recovered, setRecovered] = useState<string>();
+        async function recover() {
+            if (busy || !attempt.current?.recovery) return;
+            const ticket = ++version.current;
+            setBusy(true); setMessage('');
+            try {
+                const result = await checkReviewSave(host, project, attempt);
+                if (ticket !== version.current) return;
+                setMessage(result?.status === 'found' ? 'The review is saved in Records.'
+                    : 'The review was not found in Records. You can try saving again.');
+                if (result?.status === 'found') setRecovered(result.id);
+            } catch {
+                if (ticket === version.current) setMessage('Could not check Records. Check again before saving.');
+            } finally {
+                if (ticket === version.current) setBusy(false);
+            }
+        }
         const items = props.items.filter(item => !item.evidence.removed);
         const governing = items.find(item => item.key === draft.source);
         const redline = flow === 'wording' && step === 'draft';
@@ -119,10 +137,14 @@ export function createEditorialReview<N, Project extends {
         const status = reviewStatus(flow, step, ready, !!confirmed);
         return fragment(workbench.Review({ flow, step, draft, status, editor: settings, action: fragment(redline &&
                         h("button", { type: "button", disabled: !governing, onClick: () => inspect(inspection === 'governing' ? undefined : 'governing') }, "Inspect cited revision"),
-                    h("button", { type: "button", class: "wk-primary", "data-review-action": step, disabled: busy || !ready, onClick: () => step === 'draft' ? props.next() : void save() }, labels.action)),
+                    h("button", { type: "button", class: "wk-primary", "data-review-action": step, disabled: busy || (!ready && !(step === 'decision' && attempt.current?.recovery)),
+                        onClick: () => step === 'draft' ? props.next() : attempt.current?.recovery ? void recover() : void save() },
+                    step === 'decision' && attempt.current?.recovery ? 'Check Records' : labels.action)),
                 feedback: fragment(editor,
                     message && h("p", { role: "status" }, message),
                     confirmed && savedDecisionOutcome(h, confirmed),
+                    props.openRecord && (confirmed?.id || recovered) && h("button", { type: "button",
+                        onClick: () => props.openRecord!(confirmed?.id ?? recovered!) }, "Open saved review"),
                     reviewMissingInputs(h, missing, focusInput, busy)) }),
             workbench.Source(source?.title ?? (redline ? 'Choose the guide passage' : 'Choose a governing source'), source
                 ? h("p", null,

@@ -26,6 +26,11 @@
 .wb-records :is(form, .wb-actions, .wb-lookup) { gap: var(--airk-gap); }
 .wb-records :is(form, .wb-actions, .wb-lookup) > label { display: inline-grid; gap: 2px; }
 .wb-records :is(input, select) { min-height: var(--airk-control-height); }
+.wb-records .airk-compact-table :is(th, td),
+.wb-search table[aria-label="Recorded sessions"] :is(th, td) { overflow-wrap: anywhere; }
+.wb-records .wb-lookup input[type="search"] { width: min(18ch, 100%); }
+.wb-records .wb-lookup select { width: auto; }
+.wb-records a[aria-current="true"] { font-weight: 650; }
 
 .wb-records > h2 { font-size: var(--airk-panel-heading-size); }
 .wb-recipe-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: var(--airk-gap); }

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { callProject } from './api';
 import { body } from './operations';
 import { browserResult, projectSelection } from './projectSpace';
-import { RECORD_CLASSES, type KnownSpace } from './recordBrowser';
+import { RECORD_CLASSES, type KnownSpace, type RecordDisplay } from './recordBrowser';
+import { currentSession } from './session';
 import { recordId } from './browserRoutes';
 import { searchBody } from './SearchScreen';
 import { array, fields, string } from '../../ui/src/workbench/search';
@@ -15,26 +16,32 @@ import { workbenchPresentation as ui, workbenchReadProblem } from './WorkbenchPr
 const classes = RECORD_CLASSES;
 type TransferSelection = ReturnType<typeof projectSelection>;
 type TransferRow = { id: string; index_id: string; kind: string; snapshot: string; title: string; withheld: number[] };
-type Preview = { selection: TransferSelection; class: string; identity: string; rows: TransferRow[] };
+type Preview = { selection: TransferSelection; class: string; identity: string; row: TransferRow };
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
-export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): JSX.Element {
-  const [className, setClass] = useState('review_note');
+export function WorkbenchRecordTransfer({ project, record }: { project: KnownSpace; record: RecordDisplay }): JSX.Element {
+  const className = record.ref.class;
   const [preview, setPreview] = useState<Preview>();
-  const [selected, select] = useState<TransferRow>();
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const live = useRef(true);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const running = useRef(false), generation = useRef(0);
+  useLayoutEffect(() => () => { generation.current++; }, [project, record]);
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: (current: () => boolean) => Promise<void>) {
+    if (running.current) return;
+    running.current = true;
+    const ticket = ++generation.current, session = currentSession();
+    const current = () => generation.current === ticket && currentSession() === session;
     setBusy(true);
     setProblem('');
     setNotice('');
-    try { await action(); }
-    catch (error) { if (live.current) setProblem(workbenchReadProblem(error, 'transferring a saved record')); }
-    finally { if (live.current) setBusy(false); }
+    try { await action(current); }
+    catch (error) { if (current()) setProblem(workbenchReadProblem(error, 'exporting this record')); }
+    finally {
+      running.current = false;
+      if (current()) setBusy(false);
+    }
   }
 
   async function read(selection: TransferSelection, tool: string, args: Record<string, unknown>) {
@@ -46,11 +53,11 @@ export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): J
     return result;
   }
 
-  async function review() {
+  async function review(current: () => boolean) {
     setPreview(undefined);
-    select(undefined);
     const selection = projectSelection(project, project.members.filter(member => member.roots.length).map(member => member.id));
     const grant = fields(browserResult(await callProject(project.id, 'workbench.scope', selection)));
+    if (!current()) return;
     const authority = fields(grant.selection);
     const identity = authority.scope_identity;
     if (authority.owner !== 'admin' || authority.catalog_revision !== project.revision
@@ -64,10 +71,14 @@ export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): J
       const withheld = withheldCitationOrdinals(row.citation_omission);
       return { id, index_id, kind, snapshot, title: string(row.title), withheld };
     });
-    if (live.current) setPreview({ selection, class: className, identity, rows });
+    if (!current()) return;
+    const matching = rows.filter(row => row.index_id === record.indexId && row.id === record.ref.id && row.kind === 'record');
+    if (matching.length !== 1) throw Error('This record was not available in the export preview. Review it again before downloading.');
+    setPreview({ selection, class: className, identity, row: matching[0] });
   }
 
-  async function download(row: TransferRow, reviewed: Preview) {
+  async function download(row: TransferRow, reviewed: Preview, current: () => boolean) {
+    setPreview(undefined);
     const { id, index_id, kind, snapshot } = row;
     const result = await read(reviewed.selection, 'workbench_record_export', {
       id, index_id, kind, snapshot, class: reviewed.class, scope_identity: reviewed.identity,
@@ -75,15 +86,15 @@ export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): J
     if (result.id !== id || result.class !== reviewed.class || result.snapshot !== snapshot || typeof result.bundle !== 'string') {
       throw Error('The service returned another saved record.');
     }
-    if (!live.current) return;
+    if (!current()) return;
     const url = URL.createObjectURL(new Blob([result.bundle], { type: 'application/json' }));
     try {
       const link = document.createElement('a');
       link.href = url;
       link.download = 'airk-record-' + (row.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'export') + '.json';
       link.click();
-      setNotice(row.withheld.length ? 'Downloaded with citation omissions.' : 'Downloaded the reviewed record.');
-    } finally { URL.revokeObjectURL(url); }
+      setNotice('Download started: ' + link.download + (row.withheld.length ? ' (with citation omissions).' : '.'));
+    } finally { window.setTimeout(() => URL.revokeObjectURL(url), 0); }
   }
 
   const names = createNameResolver(project.members.map(row => ({
@@ -91,35 +102,21 @@ export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): J
   })));
   const label = classes.find(([key]) => key === className)?.[1] ?? 'Saved record';
   const folder = (row: TransferRow) => names.resolve('index', row.index_id).label;
-  return <section aria-label="Record transfer">
-    <h2>Record transfer</h2>
-    <label>Record class <select value={className} disabled={busy} onChange={event => {
-      setClass(event.currentTarget.value); setPreview(undefined); select(undefined);
-    }}>{classes.map(([code, name]) => <option value={code} key={code}>{name}</option>)}</select></label>
-    <button type="button" disabled={busy || !project.members.some(member => member.roots.length)} onClick={() => void run(review)}>Review portable downloads</button>
-    {busy ? ui.LoadingState({ message: preview ? 'Preparing the record download…' : 'Finding portable records…' }) : null}
+  return <section aria-label="Export record">
+    <h3>Export record</h3>
+    {!preview && <button type="button" disabled={busy} onClick={() => void run(review)}>{problem ? 'Review record again' : 'Review record export'}</button>}
+    {busy && ui.LoadingState({ message: 'Checking the record export…' })}
     {problem && <p role="alert">{problem}</p>}
     {notice && <p role="status">{notice}</p>}
-    {preview && (preview.rows.length ? <div class="wb-list-detail">
-      <section aria-label="Available records">
-        <h3>{preview.rows.length === 1 ? '1 record available' : preview.rows.length + ' records available'}</h3>
-        {ui.CompactList({ label: 'Records available to download', items: preview.rows.map(row => ({
-          key: row.index_id + '/' + row.kind + '/' + row.id,
-          content: <button type="button" disabled={busy} aria-pressed={selected === row} onClick={() => select(row)}>
-            {row.title || label} · {folder(row)}
-          </button>,
-        })) })}
-      </section>
-      {selected ? <section aria-label="Review record download">
-        <h3>{selected.title || label}</h3>
-        <dl class="wb-transfer-facts"><dt>Class</dt><dd>{label}</dd><dt>Source folder</dt><dd>{folder(selected)}</dd>
-          <dt>Destination</dt><dd>Browser downloads</dd><dt>Records</dt><dd>1</dd>
-          <dt>Citations omitted</dt><dd>{selected.withheld.length}{selected.withheld.length ? ' outside the selected folders' : ''}</dd></dl>
-        {selected.withheld.length > 0 && <ul aria-label="Citations excluded from the download">
-          {selected.withheld.map(ordinal => <li key={ordinal}>Citation {ordinal} · Outside the selected folders</li>)}
-        </ul>}
-        <button type="button" disabled={busy} onClick={() => void run(() => download(selected, preview))}>Download record</button>
-      </section> : ui.EmptyState({ title: 'Choose a record to review its download.' })}
-    </div> : ui.EmptyState({ title: 'No records in this class are available for transfer.' }))}
+    {preview && <>
+      <dl class="wb-transfer-facts"><dt>Record</dt><dd>{preview.row.title || record.title}</dd>
+        <dt>Type</dt><dd>{label}</dd><dt>Saved under</dt><dd>{folder(preview.row)}</dd>
+        <dt>Destination</dt><dd>Browser downloads</dd><dt>Records</dt><dd>1</dd>
+        <dt>Citations omitted</dt><dd>{preview.row.withheld.length}</dd></dl>
+      {preview.row.withheld.length > 0 && <ul aria-label="Citations excluded from the download">
+        {preview.row.withheld.map(ordinal => <li key={ordinal}>Citation {ordinal} · Outside the selected folders</li>)}
+      </ul>}
+      <button type="button" disabled={busy} onClick={() => void run(current => download(preview.row, preview, current))}>Download record</button>
+    </>}
   </section>;
 }

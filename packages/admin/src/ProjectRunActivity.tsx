@@ -7,136 +7,228 @@ import { recordId } from './browserRoutes';
 import { body } from './operations';
 import { browserResult, projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
+import { currentSession } from './session';
 import { searchBody } from './SearchScreen';
-import { renderTrailPage, trailReadStatus } from '../../ui/src/workbench/runActivity';
-import { workbenchPresentation as ui } from './WorkbenchPresentation';
+import { renderTrailPage, shownTrailText, trailReadStatus } from '../../ui/src/workbench/runActivity';
+import { workbenchPresentation as ui, workbenchReadProblem } from './WorkbenchPresentation';
 
 const PAGE_SIZE = 8;
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-
+type SessionRow = { id: string; started?: number; agent?: string };
 type Roster = { ids: string[]; next?: string; limited: boolean };
-type Observation = { request: unknown; response: unknown; trail: TrailQueryResult };
+export type RecordedSession = { index: string; id: string };
 
-export function ProjectRunActivity({ project }: { project: KnownSpace }): JSX.Element {
+export async function readRecordedTrail(project: KnownSpace, { index, id }: RecordedSession,
+  options: Pick<TrailQuery, 'cursor' | 'limit' | 'kinds'> = {}) {
+  const indexes = project.members.filter(member => member.roots.length).map(member => member.id).sort();
+  if (!indexes.includes(index) || !recordId(id)) throw Error('Choose a recorded session in this project.');
+  const query: TrailQuery = { session: id, recording_index: index, capture: 'outline', ...options };
+  const request = { selection: projectSelection(project, indexes), method: body.searchCall('trail_query', query, 'full') };
+  const response = browserResult(await callProject(project.id, 'search.call', request));
+  const packet = searchBody(response);
+  if (packet.schema !== 'airk.workbench.trail-query/1' || !packet.result || typeof packet.result !== 'object') {
+    throw Error('The service did not return activity for this session.');
+  }
+  const trail = packet as unknown as TrailQueryResult;
+  if ('status' in trail.result && ((trail.result.session_id !== id && !(trail.result.session_id === null && trail.result.status === 'no_session')) || trail.result.index_id !== index
+    || !Array.isArray(trail.result.events) || (trail.result.next_cursor !== null && typeof trail.result.next_cursor !== 'string'))) {
+    throw Error('The service returned activity for a different session.');
+  }
+  return { request, response, trail };
+}
+
+async function readSessions(project: KnownSpace, index: string, after?: string): Promise<Roster> {
+  const selection = projectSelection(project, [index]);
+  const method = body.searchCall('workbench_trail_sessions', after ? { after } : {}, 'full');
+  const packet = searchBody(browserResult(await callProject(project.id, 'search.call', { selection, method })));
+  if (packet.schema !== 'airk.workbench.trail-sessions/1' || packet.index_id !== index || !Array.isArray(packet.sessions)
+    || !packet.sessions.every(recordId) || (packet.next_after !== null && (!recordId(packet.next_after) || packet.next_after === after))
+    || typeof packet.scan_limited !== 'boolean') throw Error('The service did not return sessions for this folder.');
+  return { ids: packet.sessions, next: packet.next_after ?? undefined, limited: packet.scan_limited };
+}
+
+const agents: Record<string, string> = {
+  codex: 'Codex', claude_code: 'Claude Code', copilot: 'GitHub Copilot', grok: 'Grok', antigravity: 'Google Antigravity',
+};
+const eventRow = (id: string, outcome: TrailQueryResult['result']): SessionRow => {
+  const first = 'status' in outcome ? outcome.events[0]?.row : undefined;
+  const timestamp = first?.observed_at_ms;
+  return { id, started: typeof timestamp === 'number' && Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp <= 8.64e15
+    ? timestamp : undefined, agent: first?.witness?.client ? agents[first.witness.client] : undefined };
+};
+
+export function ProjectRunActivity({ project, chooseSession, visible = true }: {
+  project: KnownSpace; chooseSession?: (session: RecordedSession) => void; visible?: boolean;
+}): JSX.Element {
   const members = project.members.filter(member => member.roots.length);
-  const [index, setIndex] = useState(members[0]?.id ?? '');
-  const [session, setSession] = useState('');
-  const [problem, setProblem] = useState('');
+  const [folder, setFolder] = useState('');
+  const index = members.some(member => member.id === folder) ? folder : members[0]?.id ?? '';
+  const [selected, setSelected] = useState('');
+  const [readProblem, setReadProblem] = useState('');
   const [pending, setPending] = useState(false);
-  const [observation, setObservation] = useState<Observation>();
+  const [observations, setObservations] = useState<Awaited<ReturnType<typeof readRecordedTrail>>[]>([]);
   const [roster, setRoster] = useState<Roster>();
-  const [rosterOffset, setRosterOffset] = useState(0);
-  const [dates, setDates] = useState<Record<string, number | null>>({});
+  const [shown, setShown] = useState(PAGE_SIZE);
+  const [annotations, setAnnotations] = useState<Record<string, SessionRow>>({});
+  const [listProblem, setListProblem] = useState('');
   const [listing, setListing] = useState(false);
-  const generation = useRef(0), rosterGeneration = useRef(0);
-  useLayoutEffect(() => () => { generation.current++; rosterGeneration.current++; }, []);
+  const generation = useRef(0), rosterGeneration = useRef(0), reading = useRef<string>(), listingNow = useRef(false);
+  const loaded = useRef('');
+  const scope = JSON.stringify([project.id, project.namespace, project.revision, project.members, index]);
+  const pendingAnnotations = useRef(new Map<string, Promise<SessionRow>>());
+  const copyTicket = useRef(0);
+  const [copyNotice, setCopyNotice] = useState('');
+  const [manualCopy, setManualCopy] = useState('');
+  useLayoutEffect(() => {
+    setCopyNotice(''); setManualCopy('');
+    return () => { copyTicket.current++; };
+  }, [scope, visible, observations]);
+  async function copyEvents() {
+    const ticket = ++copyTicket.current, session = currentSession();
+    const current = () => ticket === copyTicket.current && session === currentSession();
+    const { count, text } = shownTrailText(observations.flatMap(({ trail }) => 'status' in trail.result ? [trail.result] : []));
+    if (!visible || !count) return;
+    setCopyNotice(''); setManualCopy('');
+    try {
+      await navigator.clipboard.writeText(text);
+      if (current()) setCopyNotice('Copied ' + count + (count === 1 ? ' shown event.' : ' shown events.'));
+    } catch {
+      if (current()) { setCopyNotice('Could not copy automatically. Copy the shown results below.'); setManualCopy(text); }
+    }
+  }
 
-  async function trail(id: string, options: Pick<TrailQuery, 'cursor' | 'limit'> = {}): Promise<Observation> {
-    const query: TrailQuery = { session: id, recording_index: index, capture: 'outline', ...options };
-    const request = { selection: projectSelection(project, members.map(member=>member.id).sort()), method: body.searchCall('trail_query', query, 'full') };
-    const reply = await callProject(project.id, 'search.call', request);
-    const response = browserResult(reply);
-    const packet = searchBody(response);
-    if (packet.schema !== 'airk.workbench.trail-query/1' || !packet.result || typeof packet.result !== 'object') {
-      throw Error('The service did not return activity for this session.');
-    }
-    const outcome = packet as unknown as TrailQueryResult;
-    if ('status' in outcome.result && (outcome.result.session_id !== id || outcome.result.index_id !== index)) {
-      throw Error('The service returned activity for a different session.');
-    }
-    return { request, response, trail: outcome };
+  function clearSelection() {
+    generation.current++;
+    reading.current = undefined;
+    setSelected(''); setPending(false); setReadProblem(''); setObservations([]);
   }
 
   async function read(id: string, cursor?: string) {
-    if (pending || !recordId(id)) return;
-    const ticket = ++generation.current;
-    if (!cursor) { setSession(id); setObservation(undefined); }
-    setPending(true);
-    setProblem('');
+    const key = id + '/' + (cursor ?? '');
+    if (reading.current === key || !recordId(id) || !visible) return;
+    reading.current = key;
+    const ticket = ++generation.current, session = currentSession();
+    const current = () => ticket === generation.current && session === currentSession();
+    if (!cursor) { setSelected(id); setObservations([]); }
+    setPending(true); setReadProblem('');
     try {
-      const page = await trail(id, cursor ? { cursor } : {});
-      if (ticket === generation.current) setObservation(page);
-    } catch {
-      if (ticket === generation.current) setProblem('Could not read this session. Select it again to retry.');
+      const page = await readRecordedTrail(project, { index, id }, cursor ? { cursor } : {});
+      if (current()) setObservations(previous => cursor ? [...previous, page] : [page]);
+    } catch (error) {
+      if (current()) setReadProblem(workbenchReadProblem(error, 'reading recorded activity'));
     } finally {
-      if (ticket === generation.current) setPending(false);
+      if (current()) { reading.current = undefined; setPending(false); }
     }
   }
 
-  async function dateRows(ids: readonly string[], ticket: number) {
+  async function annotate(ids: readonly string[], current: () => boolean) {
     for (const id of ids) {
-      if (ticket !== rosterGeneration.current) return;
-      let at: number | null = null;
-      try {
-        const { trail: { result } } = await trail(id, { limit: 1 });
-        const timestamp = 'status' in result ? result.events[0]?.row.observed_at_ms : undefined;
-        if (typeof timestamp === 'number' && Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp <= 8.64e15) at = timestamp;
-      } catch { /* A roster row remains selectable when its earliest timestamp is unavailable. */ }
-      if (ticket === rosterGeneration.current) setDates(current => ({ ...current, [id]: at }));
+      if (!current()) return;
+      const key = scope + '/' + id;
+      let read = pendingAnnotations.current.get(key);
+      if (!read) {
+        read = readRecordedTrail(project, { index, id }, { limit: 1 })
+          .then(observed => eventRow(id, observed.trail.result), () => ({ id }))
+          .finally(() => pendingAnnotations.current.delete(key));
+        pendingAnnotations.current.set(key, read);
+      }
+      const row = await read;
+      if (current()) setAnnotations(previous => ({ ...previous, [id]: row }));
     }
   }
 
   async function list(after?: string) {
-    if (!index || listing) return;
-    const ticket = ++rosterGeneration.current;
+    if (!index || listingNow.current || !visible) return;
+    listingNow.current = true;
+    const ticket = ++rosterGeneration.current, session = currentSession();
+    const current = () => ticket === rosterGeneration.current && session === currentSession();
     setListing(true);
-    setProblem('');
+    setListProblem('');
     try {
-      const selection = projectSelection(project, [index]);
-      const method = body.searchCall('workbench_trail_sessions', after ? { after } : {}, 'full');
-      const packet = searchBody(browserResult(await callProject(project.id, 'search.call', { selection, method })));
-      if (packet.schema !== 'airk.workbench.trail-sessions/1' || packet.index_id !== index || !Array.isArray(packet.sessions)
-        || !packet.sessions.every(recordId) || (packet.next_after !== null && !recordId(packet.next_after))
-        || typeof packet.scan_limited !== 'boolean') throw Error('The service did not return sessions for this folder.');
-      if (ticket !== rosterGeneration.current) return;
-      setRoster({ ids: packet.sessions, next: packet.next_after ?? undefined, limited: packet.scan_limited });
-      setRosterOffset(0);
-      void dateRows(packet.sessions.slice(0, PAGE_SIZE), ticket);
-    } catch {
-      if (ticket === rosterGeneration.current) setProblem('Could not list recorded sessions. Check the selected folder and try again.');
+      const result = await readSessions(project, index, after);
+      if (!current()) return;
+      const prior = after ? roster?.ids ?? [] : [];
+      const ids = [...new Set([...prior, ...result.ids])];
+      const size = after ? shown + PAGE_SIZE : PAGE_SIZE;
+      loaded.current = scope;
+      setRoster({ ...result, ids, limited: result.limited || (after !== undefined && roster?.limited === true) });
+      setShown(size);
+    } catch (error) {
+      if (current()) setListProblem(workbenchReadProblem(error, 'listing recorded sessions'));
     } finally {
-      if (ticket === rosterGeneration.current) setListing(false);
+      if (current()) { listingNow.current = false; setListing(false); }
     }
   }
 
-  const result = observation?.trail.result;
+  useLayoutEffect(() => {
+    setListing(false);
+    setPending(false);
+    if (loaded.current !== scope) {
+      clearSelection();
+      setRoster(undefined); setAnnotations({}); setListProblem('');
+      if (visible && !chooseSession) void list();
+    }
+    return () => {
+      generation.current++; rosterGeneration.current++;
+      reading.current = undefined; listingNow.current = false;
+    };
+  }, [scope, visible]);
+
+  useLayoutEffect(() => {
+    if (!visible || !roster || loaded.current !== scope) return;
+    let live = true;
+    const session = currentSession();
+    void annotate(roster.ids.slice(0, shown).filter(id => !annotations[id]), () => live && session === currentSession());
+    return () => { live = false; };
+  }, [scope, roster, shown, visible]);
+
+  const result = observations.at(-1)?.trail.result;
   const page = result && 'status' in result ? result : undefined;
-  return <section aria-label="Run activity">
-    <h2>Run activity</h2>
-    <p>See what happened during this run.</p>
+  const repeated = page?.next_cursor && observations.some(observation =>
+    'status' in observation.trail.result && observation !== observations.at(-1) && observation.trail.result.next_cursor === page.next_cursor);
+  return <section class="wb-search" aria-label={chooseSession ? 'Find a witnessed run' : 'Run activity'}>
+    <h2>{chooseSession ? 'Choose a recorded session' : 'Recorded sessions'}</h2>
     <div class="wb-actions">
-      <label>Folder<select value={index} onChange={event => {
-        generation.current++; rosterGeneration.current++;
-        setIndex(event.currentTarget.value); setSession(''); setPending(false); setListing(false);
-        setProblem(''); setObservation(undefined); setRoster(undefined); setRosterOffset(0); setDates({});
-      }}>
+      <label>Folder<select value={index} onChange={event => setFolder(event.currentTarget.value)}>
         {members.map(member => <option value={member.id} key={member.id}>{member.name}</option>)}
       </select></label>
       <button type="button" disabled={!index || listing} onClick={() => void list()}>Find recorded sessions</button>
     </div>
-    {listing ? ui.LoadingState({ message: 'Looking for recorded sessions…' }) : null}
-    {problem ? <p role="alert">{problem}</p> : null}
-    <div class="wb-list-detail">
-      {roster ? <section aria-label="Recorded sessions">
-        {roster.ids.length ? ui.CompactList({ label: 'Recorded sessions', items: roster.ids.slice(rosterOffset, rosterOffset + PAGE_SIZE).map((id, position) => ({
-          key: id, content: <button type="button" aria-pressed={id === session} disabled={pending} onClick={() => void read(id)}>
-            Session {rosterOffset + position + 1} · {dates[id] === undefined ? 'Checking date…' : dates[id] === null
-              ? 'Date unavailable' : 'First recorded activity ' + date.format(dates[id]!)}
-          </button>,
-        })) }) : ui.EmptyState({ title: 'No recorded sessions found' })}
-        {roster.limited ? <p>The service could only check part of this folder's recording history.</p> : null}
-        {rosterOffset + PAGE_SIZE < roster.ids.length ? <button type="button" onClick={() => {
-          const offset = rosterOffset + PAGE_SIZE;
-          setRosterOffset(offset);
-          void dateRows(roster.ids.slice(offset, offset + PAGE_SIZE), ++rosterGeneration.current);
-        }}>Show more sessions</button> : roster.next ? <button type="button" disabled={listing} onClick={() => void list(roster.next)}>Show more sessions</button> : null}
-      </section> : !listing && !problem ? ui.EmptyState({ title: 'Choose a folder and find its recorded sessions.' }) : null}
-      <section aria-label="Activity timeline">
-        {pending ? ui.LoadingState({ message: 'Reading recorded activity…' }) : null}
-        {result ? <p role="status">{trailReadStatus(result)}</p> : null}
-        {page ? renderTrailPage<JSX.Element>(h, page, { pending, onMore: cursor => void read(session, cursor) }) : null}
-        {observation ? ui.TechnicalDetails({ value: { request: observation.request, response: observation.response }, filename: 'airk-run-activity.json' }) : null}
-      </section>
-    </div>
+    {listing && ui.LoadingState({ message: 'Looking for recorded sessions…' })}
+    {listProblem && <p role="alert">{listProblem} <button type="button" onClick={() => void list()}>Try again</button></p>}
+    {roster ? <>
+      {roster.ids.length ? ui.CompactTable({ label: 'Recorded sessions', rows: roster.ids.slice(0, shown), key: id => id, columns: [
+        { label: 'Run', cell: id => <button type="button" aria-pressed={selected === id}
+          onClick={() => chooseSession ? chooseSession({ index, id }) : void read(id)}>Session {roster.ids.indexOf(id) + 1}</button> },
+        { label: 'Agent', cell: id => annotations[id]?.agent ?? (annotations[id] ? 'Agent unavailable' : 'Checking…') },
+        { label: 'Folder', cell: () => members.find(member => member.id === index)?.name ?? '' },
+        { label: 'Started', cell: id => {
+          const row = annotations[id];
+          return row?.started ? date.format(row.started) : row ? 'Date unavailable' : 'Checking…';
+        } },
+      ] }) : ui.EmptyState({ title: 'No recorded sessions found' })}
+      {roster.limited && <p>The service could only check part of this folder's recording history.</p>}
+      {shown < roster.ids.length ? <button type="button" onClick={() => setShown(shown + PAGE_SIZE)}>Show more sessions</button>
+        : roster.next && <button type="button" disabled={listing} onClick={() => void list(roster.next)}>Show more sessions</button>}
+    </> : !listing && !listProblem && <p>{index ? 'Find recorded sessions in the selected folder.' : 'No project folders are available to read.'}</p>}
+    {selected && <section class="wk-card" aria-label="Activity timeline">
+      <h3>Session {roster?.ids.includes(selected) ? roster.ids.indexOf(selected) + 1 : selected}</h3>
+      <button type="button" onClick={clearSelection}>Back to Activity</button>
+      {pending && ui.LoadingState({ message: 'Reading recorded activity…' })}
+      {readProblem && <p role="alert">{readProblem} <button type="button" disabled={pending}
+        onClick={() => void read(selected, page?.next_cursor ?? undefined)}>Try again</button></p>}
+      {result && <p role="status">{trailReadStatus(result)}</p>}
+      {repeated && <p role="alert">AIRK repeated the continuation. Reopen the session to check its activity.</p>}
+      {observations.map(({ trail }, position) => 'status' in trail.result && <div key={position}>
+        {renderTrailPage<JSX.Element>(h, { ...trail.result, next_cursor: position === observations.length - 1 && !repeated
+          ? trail.result.next_cursor : null }, { pending, onMore: cursor => void read(selected, cursor) })}
+      </div>)}
+      {observations.some(({ trail }) => 'status' in trail.result && trail.result.events.length > 0) &&
+        <button type="button" onClick={() => void copyEvents()}>Copy shown results</button>}
+      {copyNotice && <p role="status">{copyNotice}</p>}
+      {manualCopy && <label>Shown activity<textarea readOnly value={manualCopy} onFocus={event => event.currentTarget.select()} /></label>}
+      {observations.length > 0 && ui.TechnicalDetails({ value: observations.map(({ request, response }) =>
+        ({ request, response })), filename: 'airk-run-activity.json' })}
+    </section>}
   </section>;
 }

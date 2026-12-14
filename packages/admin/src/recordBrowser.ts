@@ -123,6 +123,33 @@ export async function browseRecords(project: KnownSpace, filters: RecordFilters,
   return { rows, next: page.next_cursor, retained: { request, response: reply } };
 }
 
+/** Resolve an address from native, project-admitted title pages. No browser history is authority. */
+export async function findBookmarkedRecord(project: KnownSpace, id: string, current: () => boolean,
+  firstPage?: (page: RecordBrowsePage) => void): Promise<RecordDisplay | undefined> {
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  let match: RecordDisplay | undefined;
+  do {
+    if (!current()) return;
+    const page = await browseRecords(project, {}, cursor);
+    if (!current()) return;
+    if (!cursor) firstPage?.(page);
+    for (const row of page.rows) {
+      if (row.kind !== 'record' || row.record.ref.id !== id) continue;
+      if (match && (match.indexId !== row.record.indexId || match.ref.class !== row.record.ref.class)) {
+        throw Error('More than one record has this address. Open the record by its title in Records.');
+      }
+      match = row.record;
+    }
+    cursor = page.next ?? undefined;
+    if (cursor) {
+      if (seen.has(cursor) || seen.size >= 100) throw Error('AIRK could not finish checking this address. Open Records to look for the title.');
+      seen.add(cursor);
+    }
+  } while (cursor);
+  return match;
+}
+
 const FOLDER_ONLY = 'folder only ';
 /**
  * The decisions saved under one folder. A decision can cite sources in several folders, and AIRK omits it from a list

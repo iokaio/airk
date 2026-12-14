@@ -2,7 +2,7 @@
 import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest, SourceLocator } from '../../../contracts-gen/i3';
 import { dispositionEvidence, type ContextItem } from './composeDraft';
 import { dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
-import { saveProjectReview, type ReviewHost } from './reviewHost';
+import { checkReviewSave, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
 import { indexedVersion } from './search';
 import { presentationComponents } from '../presentation';
 
@@ -95,10 +95,12 @@ export function createProjectDispositions<N, Project extends {
             visible && h("p", null, text),
             visible && notice && h("span", { role: "status" }, notice));
     }
-    function ProjectDispositions({ project, items, list }: {
+    function ProjectDispositions({ project, items, list, saveOnly, openRecord }: {
         project: Project;
         items: readonly ContextItem[];
         list?(index: string, cursor?: string): Promise<ChoicePage>;
+        saveOnly?: boolean;
+        openRecord?(id: string): void;
     }): N {
         const members = composerIndexes(project);
         const [index, setIndex] = useState(members[0]?.id ?? '');
@@ -115,10 +117,11 @@ export function createProjectDispositions<N, Project extends {
         const [summary, setSummary] = useState<Summary>();
         const [savedEvidence, setSavedEvidence] = useState<SavedDecision>();
         const activeItems = items.filter(item => !item.evidence.removed);
-        const attempt = useRef<{
-            content: string;
-            id: string;
-        }>();
+        const attempt = useRef<SaveAttempt['current']>();
+        const focusInput = useReviewInputFocus(host.hooks, 'data-decision-field', true, () => {}, '.wk-decision-records');
+        const missing = [...(!index ? [{ field: 'index', message: 'Choose a folder to save this decision.' }] : []),
+            ...(!author.trim() ? [{ field: 'author', message: 'Enter the reviewer name.' }] : []),
+            ...(!note.trim() ? [{ field: 'note', message: 'Enter the review note.' }] : [])];
         const generation = useRef(0), picked = useRef(0), saving = useRef(false);
         function clear() {
             generation.current++;
@@ -154,7 +157,18 @@ export function createProjectDispositions<N, Project extends {
             setBusy(true);
             try {
                 let result: ProjectDispositionOutcome;
+                if (action === 'save' && attempt.current?.recovery) {
+                    const observed = await checkReviewSave(host, project, attempt);
+                    if (ticket !== generation.current) return;
+                    if (observed?.status === 'found') {
+                        if (choice === picked.current) setRecord(observed.id);
+                        setSummary(observed);
+                        setMessage('The decision is saved in Records.');
+                    } else setMessage('The decision was not found in Records. You can try saving again.');
+                    return;
+                }
                 if (action === 'save') {
+                    if (missing.length) return;
                     const selection = projectSelection(project, members.map(member => member.id));
                     result = await saveProjectReview(host, project, index, { action, disposition: kind, author: author.trim(), text: note.trim(),
                         evidence: dispositionEvidence(items, selection) }, attempt);
@@ -217,20 +231,20 @@ export function createProjectDispositions<N, Project extends {
         const choices = saved?.index === index ? [saved, ...choiceList.filter(row => row.id !== saved.id)] : choiceList;
         const read = (id: string) => submit(record, { action: 'read_detail', record_id: id });
         return h("section", { class: "wk-decision-records", "aria-label": "Review decisions" },
-            h("h2", null, "Review decisions"),
+            h("h2", null, saveOnly ? "New decision" : "Review decisions"),
             h("label", null,
-                "Folder ",
-                h("select", { value: index, onChange: event => { leave(); setRecord(''); setChoiceList([]); setListPages([]); setCursor(undefined); setIndex(event.currentTarget.value); } }, members.map(member => h("option", { key: member.id, value: member.id }, member.name)))),
+                saveOnly ? "Save under " : "Folder ",
+                h("select", { "data-decision-field": "index", value: index, onChange: event => { leave(); setRecord(''); setChoiceList([]); setListPages([]); setCursor(undefined); setIndex(event.currentTarget.value); } }, members.map(member => h("option", { key: member.id, value: member.id }, member.name)))),
             h("form", { onSubmit: event => { event.preventDefault(); void invoke('save'); } },
                 h("label", null,
                     "Disposition ",
                     h("select", { value: kind, onChange: event => setKind(event.currentTarget.value as Disposition) }, Object.entries(dispositionLabels).map(([id, label]) => h("option", { key: id, value: id }, label)))),
                 h("label", null,
                     "Reviewer ",
-                    h("input", { required: true, value: author, onInput: event => setAuthor(event.currentTarget.value) })),
+                    h("input", { "data-decision-field": "author", required: !attempt.current?.recovery, value: author, onInput: event => setAuthor(event.currentTarget.value) })),
                 h("label", null,
                     "Review note ",
-                    h("textarea", { required: true, value: note, onInput: event => setNote(event.currentTarget.value) })),
+                    h("textarea", { "data-decision-field": "note", required: !attempt.current?.recovery, value: note, onInput: event => setNote(event.currentTarget.value) })),
                 activeItems.length ? h("section", { "aria-label": "Citations selected for this decision" },
                     h("p", null, activeItems.length === 1 ? "1 selected citation" : activeItems.length + " selected citations"),
                     h("ul", null, activeItems.map(({ key, title, evidence }) => {
@@ -241,15 +255,21 @@ export function createProjectDispositions<N, Project extends {
                         return h("li", { key }, citationLocation(origin.source_relative_path, lines),
                             " · " + folder + " · ", indexedVersion(origin.publication.token));
                     }))) : h("p", null, "0 selected citations from this project"),
-                h("button", { disabled: busy || !index || !note.trim() || !author.trim() }, dispositionLabels[kind])),
+                saveOnly && h("p", null, "This saves the decision and its sources."),
+                saveOnly && reviewMissingInputs(h, missing, focusInput, busy),
+                h("button", { class: saveOnly ? "wk-primary" : undefined,
+                    disabled: busy || (missing.length > 0 && !attempt.current?.recovery) },
+                    attempt.current?.recovery ? "Check Records" : dispositionLabels[kind])),
             savedEvidence && savedDecisionOutcome(h, savedEvidence),
+            openRecord && (savedEvidence?.id || summary?.id) && h("button", { type: "button",
+                onClick: () => openRecord(savedEvidence?.id ?? summary!.id) }, "Open saved decision"),
             list && h("button", { type: "button", disabled: busy || !index, onClick: () => void load() }, "Find saved decisions"),
             cursor && h("button", { type: "button", disabled: busy, onClick: () => void load(cursor) }, "Show more decisions"),
-            choices.length > 0 && h("label", null, "Saved decision",
+            !saveOnly && choices.length > 0 && h("label", null, "Saved decision",
                 h("select", { value: record, onChange: event => { leave(); setRecord(event.currentTarget.value); } },
                     h("option", { value: "" }, "Choose a saved decision"),
                     choices.map(row => h("option", { key: row.id, value: row.id }, row.title)))),
-            choices.length > 0 && h("button", { type: "button", disabled: busy || !recordId(record),
+            !saveOnly && choices.length > 0 && h("button", { type: "button", disabled: busy || !recordId(record),
                 onClick: () => void invoke('reopen') }, "Open saved decision"),
             listPages.some(page => page.limited) && h("p", null, "AIRK could not list every folder of this project. Decisions with sources in other folders may be missing."),
             listPages.some(page => page.omitted) && h("p", null, "Some records are outside the selected folders or could not be verified."),

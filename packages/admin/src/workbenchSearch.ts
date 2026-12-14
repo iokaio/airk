@@ -388,6 +388,32 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
     return materialized ? verified : raw;
   };
 
+  async function openCitation(citation: SearchCitation, check: CheckCurrent) {
+    if (citation.projects.length !== 1 || citation.projects[0] !== project.id || !project.members.some(member =>
+      member.id === citation.indexId && member.roots.some(root => root.id === citation.rootId && !root.missing))) {
+      throw Error('The source is outside the current project.');
+    }
+    const selection = projectSelection(project, [citation.indexId]);
+    let native: NativePacket | undefined;
+    const input = citationRead({ path: citation.path, revision: citation.revision, hash: citation.hash,
+      start: citation.range.start, end: citation.range.end });
+    try {
+      const raw = await read(selection, input.tool, input.arguments, check, packet => { native = packet; });
+      const content = citedText(raw, citation);
+      const origin = content && !content.truncated ? contextOrigin(raw, citation) : undefined;
+      const refused = content && !origin
+        ? content.truncated
+          ? 'This passage is too long to add whole. Open the file and choose fewer lines.'
+          : 'AIRK could not confirm where this passage came from, so it cannot be added.'
+        : undefined;
+      return { content, native, origin, refused, error: content ? undefined : 'The indexed text for this exact citation is unavailable. Search again to find the current publication.' };
+    } catch (error) {
+      check();
+      if (!native) throw error;
+      return { native, error: error instanceof Error ? error.message : 'The source read failed.' };
+    }
+  }
+
   return {
     async treeWatch(check:CheckCurrent) {
       const ids=composerIndexes(project).map(row=>row.id).sort();
@@ -644,27 +670,10 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         sourceHash: /^[a-f0-9]{64}$/.test(sourceHash) ? sourceHash : undefined,
       };
     },
+    openCitation,
     async open(result: WorkbenchSearchResult, citation: SearchCitation, check: CheckCurrent) {
       if (!result.selection || !result.citations.includes(citation)) throw Error('Search again to open this citation.');
-      const selection = projectSelection(project, [citation.indexId]);
-      let native: NativePacket | undefined;
-      const input = citationRead({ path: citation.path, revision: citation.revision, hash: citation.hash,
-        start: citation.range.start, end: citation.range.end });
-      try {
-        const raw = await read(selection, input.tool, input.arguments, check, packet => { native = packet; });
-        const content = citedText(raw, citation);
-        const origin = content && !content.truncated ? contextOrigin(raw, citation) : undefined;
-        const refused = content && !origin
-          ? content.truncated
-            ? 'This passage is too long to add whole. Open the file and choose fewer lines.'
-            : 'AIRK could not confirm where this passage came from, so it cannot be added.'
-          : undefined;
-        return { content, native, origin, refused, error: content ? undefined : 'The indexed text for this exact citation is unavailable. Search again to find the current publication.' };
-      } catch (error) {
-        check();
-        if (!native) throw error;
-        return { native, error: error instanceof Error ? error.message : 'The source read failed.' };
-      }
+      return openCitation(citation, check);
     },
   };
 }

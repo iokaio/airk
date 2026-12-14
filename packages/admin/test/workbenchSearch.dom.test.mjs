@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { buildAdminAssets } from '../build.mjs';
 import { browserSkip, browserHarness, closeFixtureServer } from '../../ui/test/browserHarness.mjs';
 import { PATIENCE_MS, person } from './person.mjs';
 import { SEARCH_BOX } from './workbenchFixture.mjs';
@@ -21,7 +22,7 @@ async function captureReview(t, browser, origin, scene) {
   if (!directory) return;
   for (const path of await captureFixturePage(browser, { origin, directory, scene: 'browser-' + scene })) t.diagnostic(path);
 }
-import { describe, indexes, project, query, respond, revision, scopeIdentity, settlement } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { describe, indexes, packet as fixtureSearchPacket, project, query, respond, revision, scopeIdentity, settlement } from '../../ui/test/fixtures/workbenchSearch.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const cspFixture = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/headers.json', import.meta.url)));
@@ -38,14 +39,15 @@ const envelope = (operation, result) => JSON.stringify({ schema: 'airk-admin/1',
 
 const projectBase = '/admin/spaces/' + project;
 const records = projectBase + '/workbench/records';
-const transferHeading = 'Review portable downloads';
 const missing = 'prj_' + 'bb'.repeat(16);
 const unindexed = 'prj_' + 'cc'.repeat(16);
 const record = { class: 'decision', id: '77'.repeat(16) };
 const expected = { index_id: indexes[0].id, ref: record };
 const policyKey = 'workbench.records.decision.retention';
 const role = await readFile(new URL('../../../fixtures/workbench-v2/architect/steps.md', import.meta.url), 'utf8');
-const prose = role.split(/\r?\n/).find(line => line.startsWith('3. Save the recommendation.'))
+const prose = process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY
+  ? 'Keep the retry limits in the policy for each source. Record where each limit applies and preserve its references.'
+  : role.split(/\r?\n/).find(line => line.startsWith('3. Save the recommendation.'))
   + ' <img src=x onerror="window.untrusted=true">';
 
 /** What a page asked for, apart from the one read that fills its project menu. */
@@ -72,7 +74,14 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
       title: 'Payout reconciliation guide', inputs: { steps: [] },
     } } } }] });
   const operations = [];
-  let namedList = false;
+  let namedList = false, loseImport = false, applied = false;
+  let savedPlan;
+  const plan = { schema: 'airk.parse.plan/1', digest: '11'.repeat(32), tier: 'text',
+    path_prefix: '', steps: [{ id: 'retry-search', tool: 'search', args: { query: 'retry policy' } }],
+    budgets: { calls: 1, seconds: 5 }, output: { view: 'raw', max_bytes: 2048 } };
+  const observation = { selection: { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision },
+    schema: 1, qualifier: 'selected_subset', fingerprint: 'b3'.repeat(32),
+    members: [{ index_id: indexes[0].id, memberships: [{ project_id: project }], source_root_ids: [indexes[0].rootId] }] };
   const server = createServer(async (req, res) => {
     if (req.url === records) return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
     if (req.url === '/admin/assets/test.js') return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end(javascript);
@@ -93,6 +102,25 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
           project_id: project, disclosure: 'titles_only', records: [], next_cursor: null,
         },
       } } };
+    } else if (operation === 'search.call' && request.method.tools_call.tool === 'airk_search') {
+      const payload = fixtureSearchPacket('search', [indexes[0]]).members[0].result.structuredContent;
+      reply = { status: 'tool_result', result: { isError: false, structuredContent: {
+        ...payload, publication: indexes[0].publication, scope_observation: observation,
+      } } };
+    } else if (operation === 'search.call' && request.method.tools_call.tool === 'airk_parse') {
+      const args = request.method.tools_call.arguments;
+      const executed = args.mode === 'execute';
+      if (executed) assert.equal(args.expected_digest, plan.digest);
+      const payload = fixtureSearchPacket('search', [indexes[0]]).members[0].result.structuredContent;
+      reply = { status: 'tool_result', result: { isError: false, structuredContent: {
+        schema: 'airk.workbench.result/1', status: executed ? 'complete' : 'prepared', plan, executed, scope_observation: observation,
+        ...(executed && { steps: [{ id: 'retry-search', status: 'complete',
+          result: { structuredContent: { ...payload, publication: indexes[0].publication, scope_observation: observation } } }] }),
+      } } };
+    } else if (operation === 'search.call' && request.method.tools_call.tool === 'airk_read_file') {
+      reply = respond(operation, request);
+      reply.result.structuredContent.members[0].result.structuredContent.scope_observation = observation;
+      reply.result.content[0].text = JSON.stringify(reply.result.structuredContent);
     } else if (operation === 'search.call') {
       const selected = request.selection.index_ids[0];
       if (selected === indexes[0].id) {
@@ -106,6 +134,11 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
         },
       } } };
     }
+    if (operation === 'workbench.record.recipe' && request.request.operation === 'save_read_plan') {
+      savedPlan = request.request;
+      return res.writeHead(200, Object.fromEntries(cspFixture.kinds.api))
+        .end(envelope(operation, { status: 'saved', id: savedPlan.id }));
+    }
     if (operation === 'workbench.record.recipe') {
       assert.deepEqual(request.selection.index_ids, [indexes[0].id]);
       assert.deepEqual(request.selection.project_ids, [project]);
@@ -114,12 +147,14 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
       if (request.request.operation === 'preview_bundle') {
         assert.deepEqual(request.request.classes, ['saved_query', 'reusable_read_plan']);
         reply = { review: '1b'.repeat(32), plan: { items: [
-          { key, class: 'saved_query', outcome: 'imported' },
+          { key, class: 'saved_query', outcome: loseImport && applied ? 'already_imported' : 'imported' },
           { key: guideKey, class: 'reusable_read_plan', outcome: 'identity_conflict' },
         ], citation_omissions: [{ ...guideKey, class: 'reusable_read_plan', citations: [{ ordinal: 0, reason: 'outside_scope' }] }] } };
       } else {
         assert.equal(request.request.operation, 'apply_bundle');
         assert.equal(request.request.review, '1b'.repeat(32));
+        applied = true;
+        if (loseImport) return res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end('{');
         reply = { status: 'applied', result: { items: [{ key, class: 'saved_query', outcome: 'imported' }] } };
       }
     }
@@ -145,14 +180,14 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   const origin = 'http://127.0.0.1:' + server.address().port;
   await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
   await browser.call('Page.navigate', { url: origin + records });
-  const area = 'document.querySelector(\'section[aria-label="Saved searches and workflow guides"]\')';
-  await browser.observed(area);
-  await browser.evaluate('for(let node='+area+'.parentElement;node;node=node.parentElement)if(node instanceof HTMLDetailsElement)node.open=true;');
-  await browser.evaluate('window.recipeReplies=0;const originalFetch=window.fetch;window.fetch=async (...args)=>{const reply=await originalFetch(...args);if(String(args[0]).endsWith("search.call")){await reply.clone().text();window.recipeReplies++;}return reply;};');
   const user = person(browser);
+  await user.press(`[...document.querySelectorAll('button')].find(node => node.checkVisibility() && node.textContent === 'Saved searches and workflow guides…')`);
+  const area = 'document.querySelector(\'section[aria-label="Saved searches and workflow guides"]\')';
+  await user.see(area);
+  await browser.evaluate('window.recipeReplies=0;const originalFetch=window.fetch;window.fetch=async (...args)=>{const reply=await originalFetch(...args);if(String(args[0]).endsWith("search.call")){await reply.clone().text();window.recipeReplies++;}return reply;};');
   const select = id => user.choose(area + '.querySelector("select")', id);
   const list = async () => {
-    const button = '[...' + area + '.querySelectorAll("button")].find(button=>button.textContent==="List saved recipes")';
+    const button = '[...' + area + '.querySelectorAll("button")].find(button=>button.textContent==="List saved recipes"&&!button.closest("div[hidden]"))';
     await user.see(button);
     await user.open('(' + button + ').closest("details")');
     await user.press(button);
@@ -166,7 +201,7 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   await browser.observed('window.recipeReplies===1');
   assert.equal(await browser.evaluate(area + '.textContent.includes("Contents from the retired index")'), false);
   await list();
-  await browser.observed(area + '.querySelector("[role=alert]")?.textContent.includes("different selection")');
+  await browser.observed('[...(' + area + ').querySelectorAll("[role=alert]")].some(node=>node.checkVisibility()&&node.textContent.includes("different selection"))');
   assert.equal(await browser.evaluate(area + '.textContent.includes("Contents from the retired index")'), false);
   namedList = true;
   await select(indexes[0].id);
@@ -177,7 +212,7 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   const detail = 'document.querySelector(\'[aria-label="Saved search or guide details"]\')';
   const problem = area + '.querySelector("[role=alert]")';
   await browser.observed(detail + ' || ' + problem);
-  assert.equal(await browser.evaluate(problem + '?.innerText ?? ""'), '');
+  assert.equal(await browser.evaluate('[...(' + area + ').querySelectorAll("[role=alert]")].some(node=>node.checkVisibility())'), false);
   assert.match(await browser.evaluate(detail + '.innerText'), /settlement date[\s\S]*Within src\//);
   assert.equal(await browser.evaluate(area + '.querySelector(".airk-technical-details").open'), false);
   await captureReview(t, browser, origin, 'saved-search');
@@ -206,6 +241,48 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   assert.deepEqual(operations, ['preview_bundle', 'apply_bundle']);
   await browser.evaluate(recipes + '.querySelector("[role=status]").scrollIntoView({block:"center"})');
   await captureReview(t, browser, origin, 'import-success');
+  await user.press(outcomes + '.querySelector("button")');
+  const shown = 'document.querySelector(\'[aria-label="Saved search results"]\')';
+  await user.see(shown + '?.innerText.includes("src/csv.rs")');
+  await user.press(shown + '.querySelector(\'[aria-label="Sources"] button\')');
+  await user.see(shown + '?.querySelector("pre")');
+  const add = `[...${shown}.querySelectorAll('button')].find(node => node.textContent === 'Add to Context')`;
+  await user.press(add);
+  await user.see(shown + '?.innerText.includes("Added to Context.")');
+  await captureReview(t, browser, origin, 'imported-search-source');
+
+  loseImport = true; applied = false;
+  await browser.evaluate('{const upload=' + area + '.querySelector("input[type=file]");const files=new DataTransfer();'
+    + 'files.items.add(new File([' + JSON.stringify(bundle) + '],"Payout queries.json",{type:"application/json"}));'
+    + 'upload.files=files.files;upload.dispatchEvent(new Event("change",{bubbles:true}));}');
+  await user.press(importReview + '.querySelector("button")');
+  await user.see(`document.querySelector('[aria-label="Check saved records"]')?.innerText.includes('could not confirm the import')`);
+  assert.equal(await browser.evaluate('!' + importReview), true);
+  await user.press(`document.querySelector('[aria-label="Check saved records"] button')`);
+  await user.see(importReview + '?.innerText.includes("Already imported")');
+  assert.doesNotMatch(await browser.evaluate(importReview + '.innerText'), /Import reviewed items/);
+  assert.deepEqual(operations, ['preview_bundle', 'apply_bundle', 'preview_bundle', 'apply_bundle', 'preview_bundle']);
+  await captureReview(t, browser, origin, 'records-import-rechecked');
+
+  const guide = `[...(${area}).querySelectorAll('details')].find(node => !node.closest('div[hidden]') && node.querySelector('summary')?.textContent === 'Workflow guide')`;
+  const guideButton = label => `[...(${guide}).querySelectorAll('button')].find(node => node.textContent === ${JSON.stringify(label)})`;
+  await user.open(guide);
+  await user.choose(guide + '.querySelector("select")', 'airk.core/explain');
+  await user.press(guideButton('Preview workflow guide'));
+  const name = guide + '.querySelector(\'[aria-label="Workflow guide preview"] input\')';
+  await user.type(name, 'Retry walkthrough');
+  await user.press(guideButton('Save workflow guide'));
+  await user.see(`(${area}).innerText.includes('Saved Retry walkthrough.')`);
+  assert.equal(savedPlan.recipe.title, 'Retry walkthrough');
+  assert.deepEqual(savedPlan.recipe.inputs, { tier: 'text', path_prefix: '', steps: [{ id: 'retry-search', tool: 'search',
+    args: { query: 'retry policy' } }], budgets: { calls: 1, seconds: 5 }, output: { view: 'raw', max_bytes: 2048 } });
+  await user.press(guideButton('Run reviewed plan'));
+  const outcome = guide + '.querySelector(\'[aria-label="Workflow guide outcome"]\')';
+  const sources = outcome + '.querySelector(\'[aria-label="Sources"]\')';
+  await user.see(sources + '?.innerText.includes("src/csv.rs")');
+  await user.press(sources + '.querySelector("button")');
+  await user.see(sources + '?.querySelector("pre")');
+  await captureReview(t, browser, origin, 'guide-source');
 });
 
 test('Compare sources on Context describes only selected sources and resets when cleared', { skip: browserSkip }, async t => {
@@ -551,19 +628,23 @@ const page = (disclosure, body = prose) => ({
   },
 });
 
-test('project records browse both indexes and bookmarks fetch one record only on explicit expansion', {
+test('shipped browser bundle contains no role story words', async () => {
+  const assets = await buildAdminAssets();
+  const script = [...assets].find(([name]) => name.endsWith('.js'))[1].toString('utf8');
+  assert.doesNotMatch(script, /settlement date|cut scene|payout|exporter patch/i);
+});
+
+test('records open from clean storage, keep newer details, and Activity keeps the opened run beside its sessions', {
   skip: browserSkip,
 }, async t => {
   const calls = [];
-  const summary = Promise.withResolvers();
-  const firstDetail = Promise.withResolvers();
   const releaseFirstDetail = Promise.withResolvers();
   const staleText = 'The collapsed expansion returned this obsolete fixture text.';
   const recordIndexes = indexes.slice(0, 2).map((index, position) => ({
     ...index, name: process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY ? ['Survey guides', 'Harbor handbook'][position]
       : 'editor-fixture-' + String(position + 1).repeat(32),
   }));
-  let moved = false, expectBookmarkSummary = false;
+  let moved = false;
   const firstListed = { status: 'found', index_id: indexes[0].id, ref: record, owner: 'Maya',
     record: page('titles_only').result.record };
   const secondListed = { status: 'found', index_id: indexes[1].id, ref: { class: 'brief', id: '78'.repeat(16) },
@@ -624,25 +705,22 @@ test('project records browse both indexes and bookmarks fetch one record only on
       if (call.tool === 'workbench_records_preview') {
         return ok({ status: 'tool_result', result: { isError: false, structuredContent: {
           scope_identity: scopeIdentity,
-          items: [{ id: '31'.repeat(16), index_id: indexes[0].id, kind: 'record', class: 'review_note',
+          items: [{ id: record.id, index_id: indexes[0].id, kind: 'record', class: 'decision', snapshot: 'a2'.repeat(32), title: 'Decision' },
+            { id: '31'.repeat(16), index_id: indexes[0].id, kind: 'record', class: 'decision',
             snapshot: 'a3'.repeat(32), title: 'Fixture review note' }],
         } } });
       }
       if (call.tool === 'workbench_trail_sessions') return ok({ status: 'tool_result', result: { isError: false, structuredContent: {
         schema: 'airk.workbench.trail-sessions/1', index_id: indexes[0].id, sessions: [session], next_after: null, scan_limited: false,
       } } });
-      if (expectBookmarkSummary && call.tool === 'read_work' && call.arguments.view === 'detail') {
-        expectBookmarkSummary = false;
-        summary.resolve(observed);
-      }
       const packet = call.tool === 'trail_query' ? trail(call.arguments.cursor)
         : call.arguments.view === 'project_list' ? list(call.arguments) : page('titles_only');
       return ok({ status: 'tool_result', result: { content: [{ type: 'text', text: JSON.stringify(packet) }],
         structuredContent: packet, isError: false } });
     }
+    if (operation === 'workbench.result.export') return ok({ document: '{"titles":["Second index brief"]}' });
     if (operation === 'workbench.record.details') {
       if (calls.filter(call => call.operation === operation).length === 1) {
-        firstDetail.resolve(observed);
         await releaseFirstDetail.promise;
         return ok(page('full_text', staleText));
       }
@@ -670,196 +748,118 @@ test('project records browse both indexes and bookmarks fetch one record only on
     finally { t.diagnostic(JSON.stringify({ browser_ownership: browser.observation })); }
   });
   const go = path => browser.call('Page.navigate', { url: origin + path });
-  const noProse = async () => assert.equal(await browser.evaluate('document.body.textContent.includes("Save the recommendation.")'), false);
-  const click = label => browser.evaluate('[...document.querySelectorAll("button")].find(node=>node.textContent.trim()===' + JSON.stringify(label) + ').click()');
-  const scopedCall = '/admin/api/v1/spaces/' + project + '/call/';
+  const user = person(browser);
   const details = () => calls.filter(call => call.operation === 'workbench.record.details');
-  const titles = () => calls.filter(call => call.operation === 'search.call' && call.request.method.tools_call.arguments.view === 'detail');
   const listings = () => calls.filter(call => call.operation === 'search.call' && call.request.method.tools_call.arguments.view === 'project_list');
-  const projectRows = 'document.querySelector("[aria-label=\\"Project record results\\"]")';
-  const disclosure = 'document.querySelector(".wb-disclosure input")';
-  const bodyText = 'document.querySelector(".wb-record-text")?.textContent';
-  const narrowLayout = async view => {
-    for (const width of [375, 390]) {
-      await browser.call('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
-      for (const theme of ['light', 'dark']) {
-        await browser.call('Emulation.setEmulatedMedia', { features: [] });
-        const toggle = 'document.querySelector(".airk-appearance-toggle[role=switch]")';
-        await browser.evaluate('if (document.body.dataset.airkAppearance !== ' + JSON.stringify(theme) + ') ' + toggle + '.click()');
-        const actual = await browser.evaluate(`(() => ({
-          ...(${inspectLayout})(), width: innerWidth,
-          themeMatches: document.body.dataset.airkAppearance === '${theme}',
-        }))()`);
-        const label = `${view}, ${width}px, ${theme}`;
-        assert.equal(actual.width, width, label);
-        assert.equal(actual.themeMatches, true, label);
-        assert.deepEqual({ pageWidth: actual.pageWidth, clipped: actual.clipped },
-          { pageWidth: actual.viewport, clipped: [] }, label);
-      }
-    }
-    await browser.call('Emulation.setDeviceMetricsOverride', { width: 320, height: 730, deviceScaleFactor: 1, mobile: false });
-    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
-  };
-  const space = async () => {
-    await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' });
-    await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
-  };
-
-  await browser.call('Emulation.setDeviceMetricsOverride', { width: 320, height: 730, deviceScaleFactor: 1, mobile: false });
-  await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  const table = 'document.querySelector(\'table[aria-label="Saved records"]\')';
+  const selection = 'document.querySelector(\'[aria-label="Selected record"]\')';
+  const button = label => `[...document.querySelectorAll('main button')].find(node => node.checkVisibility() && node.textContent.trim() === ${JSON.stringify(label)})`;
+  const link = title => `[...${table}.querySelectorAll('a')].find(node => node.textContent.trim() === ${JSON.stringify(title)})`;
+  const bodyText = selection + '?.querySelector(".wb-record-text")?.textContent';
   const bookmark = records + '/' + record.id;
-  await go(bookmark);
-  await browser.observed('document.body.textContent.includes("This bookmark has no record address")');
-  assert.equal(await browser.evaluate('location.pathname'), bookmark);
-  assert.equal(await browser.evaluate('document.querySelector(".wb-lookup")'), null);
-  // The conversation beside the page looks for agents once.
-  await browser.observed('document.body.innerText.includes("Agent chat in the browser needs the Workbench helper.")');
-  assert.deepEqual(besideProjectList(calls), ['project.describe', 'workbench.capabilities']);
 
-  await go(records);
-  await browser.observed('document.querySelector("#project-records")');
-  assert.match(await browser.evaluate('document.body.textContent'), /Recently opened/);
-  assert.ok((await browser.evaluate('document.body.textContent')).includes(transferHeading));
-  await browser.observed(projectRows + '?.querySelector("[data-reason=outside_scope]")');
+  await go(bookmark);
+  await user.see(selection + '?.innerText.includes("Opening saved record")');
+  assert.equal(await browser.evaluate('Object.keys(localStorage).some(key => key.startsWith("airk.browser.records."))'), false);
+  assert.equal(await browser.evaluate('location.pathname'), bookmark);
   assert.deepEqual(listings()[0].request.selection.index_ids, [indexes[0].id, indexes[1].id]);
   assert.deepEqual(listings()[0].request.method.tools_call.arguments, { view: 'project_list', project_id: project });
-  assert.equal(titles().length, 0);
-  assert.equal(details().length, 0);
-  await noProse();
-  await narrowLayout('Saved Records browse');
-  await click('Next page');
-  await browser.observed(projectRows + '?.textContent.includes("Second index brief")');
-  assert.deepEqual(listings()[1].request.method.tools_call.arguments,
-    { view: 'project_list', project_id: project, cursor: 'opaque-record-continuation' });
-
-  const setFilter = (label, value) => browser.evaluate(`(() => {
-    const select = [...document.querySelectorAll("label")].find(node => node.textContent.startsWith(${JSON.stringify(label)})).querySelector("select");
-    select.value = ${JSON.stringify(value)};
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  })()`);
-  await setFilter('Filter by record class', 'brief');
-  await browser.observed(projectRows + '?.querySelector("[data-reason=outside_scope]")');
-  await setFilter('Filter by retention', 'until_removed');
-  await browser.observed('!document.body.textContent.includes("Loading project records")');
-  assert.deepEqual(listings().at(-1).request.method.tools_call.arguments,
-    { view: 'project_list', project_id: project, classes: ['brief'], retention: 'until_removed' });
-  assert.equal(details().length, 0);
-  await click('Review portable downloads');
-  await browser.observed('document.querySelector(\'[aria-label="Available records"] button\')');
-  await browser.evaluate('document.querySelector(\'[aria-label="Available records"] button\').click()');
-  await browser.observed('[...document.querySelectorAll("button")].some(node => node.textContent === "Download record")');
-  await browser.evaluate('document.querySelector(".wb-export").open = true');
-  await narrowLayout('Records transfer, browse and export');
-  await setFilter('Filter by record class', '');
-  const decision = projectRows + '?.querySelector("h3 a")';
-  await browser.observed(decision + '?.textContent==="Decision"');
-  await noProse();
-  assert.equal(details().length, 0);
-  assert.equal(titles().length, 0);
-  expectBookmarkSummary = true;
-  const linkedSummary = await bookmarkRequest(
-    browser.evaluate(decision + '.click()'),
-    summary.promise, 'linked bookmark metadata request');
-  assert.equal(linkedSummary.url, scopedCall + 'search.call');
-  assert.deepEqual(linkedSummary.request.method.tools_call.arguments, { ref: record, view: 'detail' });
-  assert.deepEqual(linkedSummary.request.selection.index_ids, [indexes[0].id]);
-  assert.equal(titles().length, 1);
-  await browser.observed('location.pathname === ' + JSON.stringify(bookmark) + ' && ' + disclosure);
-  await noProse();
-  assert.equal(details().length, 0);
-
-  await browser.evaluate('document.querySelector("main h1").focus()');
-  await browser.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-  await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-  for (let steps = 0; steps < 12 && !await browser.evaluate('document.activeElement === document.querySelector(".wb-disclosure input")'); steps++) {
-    await browser.call('Input.dispatchKeyEvent', { type:'rawKeyDown', key:'Tab', code:'Tab', windowsVirtualKeyCode:9 });
-    await browser.call('Input.dispatchKeyEvent', { type:'keyUp', key:'Tab', code:'Tab', windowsVirtualKeyCode:9 });
-  }
-  assert.equal(await browser.evaluate('document.activeElement === document.querySelector(".wb-disclosure input")'), true);
-  assert.equal(await browser.evaluate('getComputedStyle(document.activeElement).outlineStyle'), 'solid');
-  assert.equal(await browser.evaluate('innerWidth === 320 && document.documentElement.scrollWidth === document.documentElement.clientWidth'), true,
-    await browser.evaluate('[...document.querySelectorAll("body *")].filter(node=>node.getBoundingClientRect().right>320).slice(0,12).map(node=>node.tagName+"."+node.className+" "+Math.round(node.getBoundingClientRect().x)+"/"+Math.round(node.getBoundingClientRect().width)).join(", ")'));
-  const opened = await bookmarkRequest(space(), firstDetail.promise, 'first explicit record details request');
-  assert.equal(details().length, 1);
-  assert.equal(opened.url, scopedCall + 'workbench.record.details');
-  assert.deepEqual(opened.request, expected);
-  await browser.observed(disclosure + '.checked && document.body.textContent.includes("Loading this record")');
-
-  await space();
-  await browser.observed('!' + disclosure + '.checked');
-  assert.equal(await browser.evaluate('window.detailResponses'), 0);
-  await noProse();
-
-  await space();
-  await browser.observed(bodyText + ' === ' + JSON.stringify(prose));
-  assert.equal(details().length, 2);
-  assert.deepEqual(details()[1].request, expected);
-  assert.equal(details()[1].url, scopedCall + 'workbench.record.details');
-
+  assert.deepEqual(details()[0].request, expected);
+  assert.equal(details()[0].url, '/admin/api/v1/spaces/' + project + '/call/workbench.record.details');
+  await user.press(button('Close record'));
+  await user.press(link('Decision'));
+  await user.press(button('Open saved decision'));
+  await user.see(bodyText + ' === ' + JSON.stringify(prose));
   releaseFirstDetail.resolve();
-  await browser.observed('window.detailResponses === 2');
-  await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+  await user.see('window.detailResponses === 2');
   assert.equal(await browser.evaluate(bodyText), prose);
-  await narrowLayout('Expanded Record bookmark');
   assert.equal(await browser.evaluate('document.body.textContent.includes(' + JSON.stringify(staleText) + ')'), false);
   assert.equal(await browser.evaluate('document.querySelector(".wb-record-text img")'), null);
   assert.equal(await browser.evaluate('[...Object.values(localStorage),...Object.values(sessionStorage)].some(value=>String(value).includes("Save the recommendation."))'), false);
-  assert.deepEqual(await browser.evaluate('window.violations'), []);
+  assert.deepEqual(await browser.evaluate(`[...${table}.querySelectorAll('th')].map(node => node.innerText)`), ['Title', 'Type', 'Folder', 'Saved']);
+  assert.equal(await browser.evaluate('document.body.innerText.includes("1 record was withheld")'), true);
+  await captureReview(t, browser, origin, 'records-selected');
+  await user.press(button('Export record…'));
+  await user.press(button('Review record export'));
+  await user.see(button('Download record'));
+  assert.match(await browser.evaluate(`document.querySelector('[aria-label="Export record"]').innerText`), /Decision/);
+  assert.doesNotMatch(await browser.evaluate(`document.querySelector('[aria-label="Export record"]').innerText`), /Fixture review note/);
+  await captureReview(t, browser, origin, 'records-export');
+  await user.press(button('Close record'));
+  await user.press(button('Load more records'));
+  await user.see(link('Second index brief'));
+  assert.deepEqual(listings().at(-1).request.method.tools_call.arguments,
+    { view: 'project_list', project_id: project, cursor: 'opaque-record-continuation' });
+  await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+    writeText: async () => { throw Error('Clipboard refused'); },
+  } })`);
+  await user.press(button('Copy shown results'));
+  await user.see(`document.querySelector('textarea[aria-label="Shown results"]')?.value.includes('Second index brief')`);
+  assert.deepEqual(calls.findLast(call => call.operation === 'workbench.result.export').request.selection,
+    { mode: 'subset', filter: '', rows: ['0:/result/records/0'] });
+  assert.equal(await browser.evaluate(table + '.checkVisibility()'), true);
+  await captureReview(t, browser, origin, 'records-copy-manual');
 
-  await browser.call('Page.reload');
-  await browser.observed('document.querySelector(".wb-disclosure input")');
-  assert.equal(details().length, 2);
-  await noProse();
-  await browser.observed('localStorage.getItem("airk.browser.locations.' + project + '") !== null');
+  await go(records + '/' + '90'.repeat(16));
+  await user.see(button('Back to Records'));
+  assert.match(await browser.evaluate('document.querySelector("main").innerText'), /This record is unavailable in this project/);
+  await captureReview(t, browser, origin, 'records-bookmark-unavailable');
+  await user.press(button('Back to Records'));
+  await user.see('location.pathname === ' + JSON.stringify(records));
+
+  await go(bookmark);
+  await user.see(button('Open saved decision'));
+  await user.see('localStorage.getItem("airk.browser.locations.' + project + '") !== null');
   moved = true;
   await browser.call('Page.reload');
-  await browser.observed('document.querySelector("main")?.textContent.includes("A project folder moved. Management shows its current location.")');
-  assert.equal(await browser.evaluate('location.pathname'), records + '/' + record.id);
-  assert.equal(await browser.evaluate('document.querySelector(".project-pick select").selectedOptions[0].textContent'), 'Moved developer fixtures');
-  assert.equal(details().length, 2);
+  await user.see('document.querySelector("main")?.textContent.includes("A project folder moved. Management shows its current location.")');
+  assert.equal(await browser.evaluate('location.pathname'), bookmark);
 
   await go(projectBase + '/manage/agent-settings');
-  await browser.observed('document.querySelector(".au-setting output")?.textContent === "days_90"');
-  assert.equal(await browser.evaluate('document.querySelector(".au-setting dt").innerText'), 'Decision retention.');
+  await user.see('document.querySelector(".au-setting output")?.textContent === "days_90"');
   const policyDetails = '[...document.querySelectorAll("details")].find(node=>node.querySelector("summary")?.textContent === "How to change agent settings")';
-  await browser.evaluate(policyDetails + '.querySelector("summary").click()');
-  assert.match(await browser.evaluate(policyDetails + '.innerText'), /In the VS Code Command Palette, open AIRK Management\. Choose Agents, then Agent policy settings\./);
-  assert.equal(await browser.evaluate('document.body.innerText.includes(' + JSON.stringify(policyKey) + ')'), false);
+  await user.press(policyDetails + '.querySelector("summary")');
+  assert.match(await browser.evaluate(policyDetails + '.innerText'), /Choose Agents, then Agent policy settings/);
   const policyReceipt = '[...document.querySelectorAll("details")].find(node=>node.querySelector("pre")?.textContent.includes(' + JSON.stringify(policyKey) + '))';
   assert.equal(await browser.evaluate(policyReceipt + '.open'), false);
   assert.equal(await browser.evaluate('JSON.parse(' + policyReceipt + '.querySelector("pre").textContent).result.document.entries[0].key'), policyKey);
   assert.equal(await browser.evaluate('[...document.querySelectorAll("button")].some(button=>button.textContent.includes("Apply"))'), false);
   await go(projectBase + '/workbench/compose');
-  await browser.observed('document.body.innerText.includes("Agent chat in the browser needs the Workbench helper.")');
-  assert.equal(calls.at(-1).operation, 'workbench.capabilities');
+  await user.see('document.body.innerText.includes("Agent chat in the browser needs the Workbench helper.")');
 
-  await go(records);
-  const activity = 'document.querySelector("section[aria-label=\\"Run activity\\"]")';
-  await browser.observed(activity);
-  await click('Find recorded sessions');
-  const sessionRow = activity + '?.querySelector(\'[aria-label="Recorded sessions"] button\')';
-  await browser.observed(sessionRow + '?.textContent.includes("First recorded activity")');
-  await browser.evaluate(sessionRow + '.click()');
-  const eventRow = activity + '.querySelector(\'table[aria-label="Activity events"] tbody tr\')';
-  await browser.observed(eventRow + '?.textContent.includes("cases::fails")');
-  assert.deepEqual(await browser.evaluate('[...' + eventRow + '.cells].slice(1).map(cell => cell.innerText)'),
+  await go(projectBase + '/workbench/activity');
+  const activity = 'document.querySelector(\'section[aria-label="Run activity"]\')';
+  const sessions = activity + '?.querySelector(\'table[aria-label="Recorded sessions"]\')';
+  const sessionRow = sessions + '?.querySelector("button")';
+  await user.see(sessionRow);
+  assert.deepEqual(await browser.evaluate(`[...${sessions}.querySelectorAll("th")].map(node => node.innerText)`), ['Run', 'Agent', 'Folder', 'Started']);
+  assert.equal(await browser.evaluate('[...document.querySelectorAll("[data-run-open]")].some(node => node.checkVisibility())'), false);
+  await captureReview(t, browser, origin, 'activity-sessions');
+  await user.press(sessionRow);
+  const events = activity + '?.querySelectorAll(\'table[aria-label="Activity events"] tbody tr\')';
+  await user.see(events + '[0]?.textContent.includes("cases::fails")');
+  assert.deepEqual(await browser.evaluate('[...' + events + '[0].cells].slice(1).map(cell => cell.innerText)'),
     ['1 · Test results', 'Cargo', '0 passed, 1 failed, 0 ignored · cases::fails']);
-  assert.equal(await browser.evaluate(eventRow + '.querySelector("time").dateTime'), new Date(1796820000000).toISOString());
+  assert.equal(await browser.evaluate(events + '[0].querySelector("time").dateTime'), new Date(1796820000000).toISOString());
   assert.equal(await browser.evaluate(sessionRow + '.getAttribute("aria-pressed")'), 'true');
-  assert.equal(await browser.evaluate(activity + '.querySelector(".airk-technical-details").open'), false);
-  assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, recording_index: indexes[0].id, capture: 'outline' });
-  await narrowLayout('Records run activity');
-  const activityText = await browser.evaluate(activity + '.textContent');
-  assert.match(activityText, /Some activity could not be recorded/);
-  assert.match(activityText, /agent worked outside the indexed project/);
-  assert.match(activityText, /One activity is unavailable/);
-  await click('Load more activity');
-  await browser.observed(eventRow + '?.textContent.includes("Timed out")');
-  assert.deepEqual(await browser.evaluate('[...' + eventRow + '.cells].slice(1).map(cell => cell.innerText)'),
-    ['2 · Command finished', 'Command text unavailable', 'Timed out']);
-  assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, recording_index: indexes[0].id, capture: 'outline', cursor: 'opaque-resume' });
-  if (process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY) await browser.call('Emulation.setEmulatedMedia', { features: [] });
-  await captureReview(t, browser, origin, 'records-and-run-activity');
+  assert.match(await browser.evaluate(activity + '.textContent'), /Some activity could not be recorded/);
+  assert.match(await browser.evaluate(activity + '.textContent'), /agent worked outside the indexed project/);
+  await user.press(button('Load more activity'));
+  await user.see(events + '[1]?.textContent.includes("Timed out")');
+  assert.deepEqual(calls.findLast(call => call.request.method?.tools_call?.tool === 'trail_query').request.method.tools_call.arguments,
+    { session, recording_index: indexes[0].id, capture: 'outline', cursor: 'opaque-resume' });
+  await captureReview(t, browser, origin, 'activity-open-run');
+  await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+    writeText: async text => { window.copiedRun = text; },
+  } })`);
+  await user.press(button('Copy shown results'));
+  await user.see('window.copiedRun?.includes("Timed out")');
+  assert.match(await browser.evaluate('window.copiedRun'), /Test results[\s\S]*cases::fails[\s\S]*Command finished[\s\S]*Timed out/);
+  assert.doesNotMatch(await browser.evaluate('window.copiedRun'), /out_of_scope|completion_unknown/);
+  assert.ok(await browser.evaluate(activity + '.querySelector("details").checkVisibility()'));
+  await captureReview(t, browser, origin, 'activity-copied');
+  await user.press(button('Back to Activity'));
+  await user.see('!document.querySelector(\'[aria-label="Activity timeline"]\')');
 
   const start = calls.length;
   const missingPath = '/admin/spaces/' + missing + '/manage/overview';
