@@ -42,6 +42,7 @@ pub struct AgentManualEntry {
 #[serde(rename_all = "snake_case")]
 pub enum AgentConfigRefusalReason {
     AutomaticPolicy,
+    RecoveryCopyUnavailable,
     ConflictRetained,
     OutcomeUnknown,
 }

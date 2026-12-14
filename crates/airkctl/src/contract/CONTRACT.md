@@ -831,8 +831,10 @@ the latter uses the existing outcome-unknown exit class. Conflict explicitly
 discloses that proposed bytes may be published. Under U110 connect names no
 connection; the private manual-recovery location remains visible on later
 failure.
-Repair/remove preserve per-action errors. No restore/discard capability is
-advertised; record fixtures do not qualify native publication by themselves.
+Repair/remove preserve per-action errors and add
+`reason: recovery_copy_unavailable` only when a retention prerequisite fails
+before publication. No restore/discard capability is advertised; record
+fixtures do not qualify native publication by themselves.
 
 `fixtures/wire/airkctl_session_frames.json`, `fixtures/split/i2/exit_codes.json`,
 `fixtures/split/i2/error_lines.json`, `fixtures/split/i2/version.json`.

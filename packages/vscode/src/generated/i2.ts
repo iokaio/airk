@@ -25,7 +25,7 @@ export type AgentConfigRefusal = {
     reason: AgentConfigRefusalReason;
 };
 
-export type AgentConfigRefusalReason = "automatic_policy" | "conflict_retained" | "outcome_unknown";
+export type AgentConfigRefusalReason = "automatic_policy" | "recovery_copy_unavailable" | "conflict_retained" | "outcome_unknown";
 
 export type AgentContinuation = {
     state: "complete";

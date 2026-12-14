@@ -16,6 +16,7 @@ pub(in crate::agents) use platform::publish as exchange_retaining_original;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditFailureKind {
     Refused,
+    RecoveryCopyUnavailable,
     ConflictRetained,
     OutcomeUnknown,
 }
@@ -71,6 +72,13 @@ fn unknown_receipt(path: &Path) -> EditFailure {
 }
 fn refused(error: impl fmt::Display) -> EditFailure {
     format!("Automatic config editing was refused; apply the edit manually: {error}").into()
+}
+
+fn recovery_copy_unavailable(error: impl fmt::Display) -> EditFailure {
+    EditFailure {
+        kind: EditFailureKind::RecoveryCopyUnavailable,
+        message: format!("Automatic config editing was refused; apply the edit manually: {error}"),
+    }
 }
 
 fn same_parent(parent: &OpenedDirectory, path: &Path) -> std::io::Result<()> {
@@ -169,21 +177,29 @@ fn directory(
     let (directory, created) = match parent.open_child(OsStr::new(name)) {
         Ok(directory) => (directory, false),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
-            platform::create_directory(parent, OsStr::new(name), &path).map_err(refused)?,
+            platform::create_directory(parent, OsStr::new(name), &path)
+                .map_err(recovery_copy_unavailable)?,
             true,
         ),
         Err(error) => return Err(refused(error)),
     };
-    airk_ipc::endpoint::require_private_directory_handle(directory.as_file()).map_err(refused)?;
+    airk_ipc::endpoint::require_private_directory_handle(directory.as_file()).map_err(|error| {
+        if created {
+            recovery_copy_unavailable(error)
+        } else {
+            refused(error)
+        }
+    })?;
     Ok((directory, path, created))
 }
 
 fn write_metadata(file: &mut File, bytes: &[u8]) -> Result<()> {
-    airk_ipc::endpoint::require_private_metadata_handle(file).map_err(refused)?;
-    file.seek(SeekFrom::Start(0)).map_err(refused)?;
-    file.set_len(0).map_err(refused)?;
-    file.write_all(bytes).map_err(refused)?;
-    file.sync_all().map_err(refused)
+    airk_ipc::endpoint::require_private_metadata_handle(file).map_err(recovery_copy_unavailable)?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(recovery_copy_unavailable)?;
+    file.set_len(0).map_err(recovery_copy_unavailable)?;
+    file.write_all(bytes).map_err(recovery_copy_unavailable)?;
+    file.sync_all().map_err(recovery_copy_unavailable)
 }
 
 fn metadata(directory: &OpenedDirectory, path: &Path, name: &str) -> Result<Vec<u8>> {
@@ -270,7 +286,7 @@ fn dos_device_name(name: &str) -> bool {
 }
 
 fn recovery_capacity(root: &Path) -> EditFailure {
-    refused(format!(
+    recovery_copy_unavailable(format!(
         "AIRK keeps at most {MAX_TRANSACTIONS} recovery copies for this settings folder, subject to the archive size limit. Delete the numbered folders you no longer need from {} and leave owner.json.",
         display_recovery_path(root).display()
     ))
@@ -278,7 +294,7 @@ fn recovery_capacity(root: &Path) -> EditFailure {
 
 fn require_recovery_space(available: u64) -> Result<()> {
     if available < RESERVATION_BYTES {
-        return Err(refused(
+        return Err(recovery_copy_unavailable(
             "There is not enough free disk space to retain earlier settings.",
         ));
     }
@@ -384,14 +400,14 @@ fn install_archive_ignore(edits: &OpenedDirectory, edits_path: &Path) -> Result<
             let mut file =
                 platform::open_file(edits, OsStr::new(ARCHIVE_IGNORE), &path, true, true).map_err(
                     |error| {
-                        refused(format!(
+                        recovery_copy_unavailable(format!(
                             "Cannot create the archive ignore file without clobbering: {error}"
                         ))
                     },
                 )?;
             write_metadata(&mut file, IGNORE_BYTES)?;
             drop(file);
-            platform::flush_directory(edits, edits_path).map_err(refused)?;
+            platform::flush_directory(edits, edits_path).map_err(recovery_copy_unavailable)?;
         }
         Err(error) => {
             return Err(refused(format!(
@@ -432,38 +448,52 @@ fn open_archive(
     };
     let marker = RootMarker {
         schema: ROOT_SCHEMA.into(),
-        owner: owner().map_err(refused)?,
-        root: platform::identity(root.as_file()).map_err(refused)?,
-        parent: platform::identity(parent.as_file()).map_err(refused)?,
+        owner: owner().map_err(recovery_copy_unavailable)?,
+        root: platform::identity(root.as_file()).map_err(recovery_copy_unavailable)?,
+        parent: platform::identity(parent.as_file()).map_err(recovery_copy_unavailable)?,
     };
-    marker.validate().map_err(refused)?;
+    marker.validate().map_err(recovery_copy_unavailable)?;
     let marker_path = root_path.join("owner.json");
-    let marker_file = if new_root && new_edits {
+    let (marker_file, created_marker) = if new_root && new_edits {
         let mut file =
             platform::open_file(&root, OsStr::new("owner.json"), &marker_path, true, true)
-                .map_err(refused)?;
-        write_metadata(&mut file, &marker.encode().map_err(refused)?)?;
-        platform::flush_directory(&root, &root_path).map_err(refused)?;
-        platform::flush_directory(&edits, &edits_path).map_err(refused)?;
-        platform::flush_directory(&airk, &airk_path).map_err(refused)?;
-        platform::flush_directory(parent, parent_path).map_err(refused)?;
-        file
+                .map_err(recovery_copy_unavailable)?;
+        write_metadata(
+            &mut file,
+            &marker.encode().map_err(recovery_copy_unavailable)?,
+        )?;
+        platform::flush_directory(&root, &root_path).map_err(recovery_copy_unavailable)?;
+        platform::flush_directory(&edits, &edits_path).map_err(recovery_copy_unavailable)?;
+        platform::flush_directory(&airk, &airk_path).map_err(recovery_copy_unavailable)?;
+        platform::flush_directory(parent, parent_path).map_err(recovery_copy_unavailable)?;
+        (file, true)
     } else {
         let retained =
             RootMarker::decode(&metadata(&root, &marker_path, "owner.json")?).map_err(refused)?;
         if retained != marker {
             return Err(refused("retention root ownership binding changed"));
         }
-        platform::open_file(&root, OsStr::new("owner.json"), &marker_path, false, true)
-            .map_err(refused)?
+        (
+            platform::open_file(&root, OsStr::new("owner.json"), &marker_path, false, true)
+                .map_err(refused)?,
+            false,
+        )
     };
-    airk_ipc::endpoint::require_private_metadata_handle(&marker_file).map_err(refused)?;
+    airk_ipc::endpoint::require_private_metadata_handle(&marker_file).map_err(|error| {
+        if created_marker {
+            recovery_copy_unavailable(error)
+        } else {
+            refused(error)
+        }
+    })?;
     marker_file
         .try_lock()
         .map_err(|_| refused("another configuration edit is active"))?;
     let _lock = marker_file;
     admit(&root, &root_path, &marker, available)?;
-    eligibility.require_untracked().map_err(refused)?;
+    eligibility
+        .require_untracked()
+        .map_err(recovery_copy_unavailable)?;
     for entry in fs::read_dir(&edits_path).map_err(refused)? {
         let name = entry.map_err(refused)?.file_name();
         if name != "v1" && name != ARCHIVE_IGNORE {
@@ -491,7 +521,7 @@ impl ArchiveRoot {
         if ignore_identity(&self.edits, &self.edits_path.join(ARCHIVE_IGNORE))? != self.ignore {
             return Err(refused("The AIRK archive ignore file was replaced"));
         }
-        eligibility.revalidate().map_err(refused)
+        eligibility.revalidate().map_err(recovery_copy_unavailable)
     }
 }
 
@@ -532,16 +562,18 @@ pub(super) fn review(path: &Path, user_level: bool) -> Result<ExistingEdit> {
     {
         return Err(refused("target parent binding changed"));
     }
-    airk_ipc::endpoint::require_protected_parent_handle(parent.as_file()).map_err(refused)?;
+    airk_ipc::endpoint::require_protected_parent_handle(parent.as_file())
+        .map_err(recovery_copy_unavailable)?;
     #[cfg(windows)]
-    airk_ipc::endpoint::require_private_directory_handle(parent.as_file()).map_err(refused)?;
+    airk_ipc::endpoint::require_private_directory_handle(parent.as_file())
+        .map_err(recovery_copy_unavailable)?;
     let target_name = path
         .file_name()
         .ok_or_else(|| refused("invalid target basename"))?
         .to_owned();
     let target_path = parent_path.join(&target_name);
     super::edit_record::validate_target_basename(
-        &owner().map_err(refused)?,
+        &owner().map_err(recovery_copy_unavailable)?,
         target_name
             .to_str()
             .ok_or_else(|| refused("non-UTF-8 target basename"))?,
@@ -550,14 +582,17 @@ pub(super) fn review(path: &Path, user_level: bool) -> Result<ExistingEdit> {
     let mut source =
         platform::open_file(&parent, &target_name, &target_path, false, true).map_err(refused)?;
     #[cfg(windows)]
-    airk_ipc::endpoint::require_private_metadata_handle(&source).map_err(refused)?;
+    airk_ipc::endpoint::require_private_metadata_handle(&source)
+        .map_err(recovery_copy_unavailable)?;
     if source.metadata().map_err(refused)?.len() > MAX_INPUT_BYTES {
         return Err(refused("configuration exceeds original input bound"));
     }
-    let available = platform::available_bytes(&parent, &parent_path).map_err(refused)?;
+    let available =
+        platform::available_bytes(&parent, &parent_path).map_err(recovery_copy_unavailable)?;
     require_recovery_space(available)?;
-    platform::flush_directory(&parent, &parent_path).map_err(refused)?;
-    let eligibility = Eligibility::review(&parent_path, user_level).map_err(refused)?;
+    platform::flush_directory(&parent, &parent_path).map_err(recovery_copy_unavailable)?;
+    let eligibility =
+        Eligibility::review(&parent_path, user_level).map_err(recovery_copy_unavailable)?;
     let archive = open_archive(&parent, &parent_path, available, &eligibility)?;
     archive.revalidate(&eligibility)?;
     let permissions = source.metadata().map_err(refused)?.permissions();
@@ -636,8 +671,8 @@ pub(super) fn replace(context: ExistingEdit, after: &str, operation: Operation) 
         true,
         true,
     )
-    .map_err(refused)?;
-    let prepared_identity = platform::identity(&prepared).map_err(refused)?;
+    .map_err(recovery_copy_unavailable)?;
+    let prepared_identity = platform::identity(&prepared).map_err(recovery_copy_unavailable)?;
     let mut receipt = Receipt {
         schema: RECEIPT_SCHEMA.into(),
         transaction: eligibility.transaction,
@@ -668,13 +703,17 @@ pub(super) fn replace(context: ExistingEdit, after: &str, operation: Operation) 
         sequence: 0,
         after: None,
     };
-    receipt.validate().map_err(refused)?;
-    prepared.write_all(after.as_bytes()).map_err(refused)?;
+    receipt.validate().map_err(recovery_copy_unavailable)?;
+    prepared
+        .write_all(after.as_bytes())
+        .map_err(recovery_copy_unavailable)?;
     #[cfg(unix)]
-    prepared.set_permissions(permissions).map_err(refused)?;
+    prepared
+        .set_permissions(permissions)
+        .map_err(recovery_copy_unavailable)?;
     #[cfg(windows)]
     let _ = permissions;
-    prepared.sync_all().map_err(refused)?;
+    prepared.sync_all().map_err(recovery_copy_unavailable)?;
     drop(prepared);
     let receipt_path = transaction_path.join("receipt.json");
     let mut receipt_file = platform::open_file(
@@ -684,18 +723,27 @@ pub(super) fn replace(context: ExistingEdit, after: &str, operation: Operation) 
         true,
         true,
     )
-    .map_err(refused)?;
-    write_metadata(&mut receipt_file, &receipt.encode().map_err(refused)?)?;
-    platform::flush_directory(&transaction, &transaction_path).map_err(refused)?;
-    platform::flush_directory(root, root_path).map_err(refused)?;
+    .map_err(recovery_copy_unavailable)?;
+    write_metadata(
+        &mut receipt_file,
+        &receipt.encode().map_err(recovery_copy_unavailable)?,
+    )?;
+    platform::flush_directory(&transaction, &transaction_path)
+        .map_err(recovery_copy_unavailable)?;
+    platform::flush_directory(root, root_path).map_err(recovery_copy_unavailable)?;
     #[cfg(test)]
     super::io::observe_before_publish(&target_path);
     archive.revalidate(&eligibility)?;
     let mut started = receipt.clone();
     started.state = State::PublicationStarted;
     started.sequence = 1;
-    receipt.validate_successor(&started).map_err(refused)?;
-    write_metadata(&mut receipt_file, &started.encode().map_err(refused)?)?;
+    receipt
+        .validate_successor(&started)
+        .map_err(recovery_copy_unavailable)?;
+    write_metadata(
+        &mut receipt_file,
+        &started.encode().map_err(recovery_copy_unavailable)?,
+    )?;
     receipt = started;
     let backup_path = transaction_path.join("before");
     let result = same_parent(&parent, &parent_path)

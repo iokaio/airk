@@ -4588,13 +4588,17 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             );
         }
     }
-    // A normal shared/unreviewed whole-file target remains refused, with the
-    // exact complete manual entry available even though automatic editing failed.
+    // A private target with an excluded package marker cannot retain a recovery
+    // copy. Use a stale live-format AIRK entry so repair also attempts the edit.
     let unsafe_project = inputs.path().join("unreviewed");
-    fs::create_dir(&unsafe_project)?;
+    airk_ipc::endpoint::prepare_root(&unsafe_project)?;
+    fs::write(unsafe_project.join("Cargo.toml"), "[package]\n")?;
     let unsafe_file = unsafe_project.join(".mcp.json");
-    let original = b"{\"mcpServers\":{\"other\":{\"command\":\"node\"}}}\n";
-    fs::write(&unsafe_file, original)?;
+    let original = serde_json::to_vec(&json!({"mcpServers": {
+        "airk": {"type": "http", "url": legacy},
+        "other": {"command": "node"}
+    }}))?;
+    fs::write(&unsafe_file, &original)?;
     let unsafe_folder = unsafe_project.to_str().unwrap();
     let manual = success(ctl(&[
         "manual",
@@ -4616,14 +4620,30 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     assert_eq!(refused["code"], "agent_config_edit_refused");
     let typed: airk_core::agent_manual::AgentConfigRefusal =
         serde_json::from_value(refused["native"].clone())?;
-    assert_eq!(
-        typed.reason,
-        airk_core::agent_manual::AgentConfigRefusalReason::AutomaticPolicy
-    );
+    assert_eq!(refused["native"]["reason"], "recovery_copy_unavailable");
     assert_eq!(serde_json::to_value(typed.manual)?, manual);
     assert_eq!(typed.file, manual["file"].as_str().unwrap());
     assert_eq!(fs::read(&unsafe_file)?, original);
     assert!(!unsafe_project.join(".airk").exists());
+
+    for action in ["repair", "remove"] {
+        let result = success(ctl(&[
+            action,
+            "--project-folder",
+            unsafe_folder,
+            "--no-user",
+        ])?);
+        let actions = result["actions"].as_array().expect("agent action rows");
+        assert_eq!(actions.len(), 1, "{result}");
+        assert_eq!(actions[0]["file"], manual["file"]);
+        assert_eq!(actions[0]["serverKey"], "airk");
+        assert_eq!(actions[0]["changed"], Value::Null);
+        assert_eq!(actions[0]["reason"], "recovery_copy_unavailable");
+        assert!(actions[0]["error"].as_str().unwrap().contains("Cargo.toml"));
+        assert_eq!(result["blockers"], json!([]));
+        assert_eq!(fs::read(&unsafe_file)?, original);
+        assert!(!unsafe_project.join(".airk").exists());
+    }
 
     #[cfg(windows)]
     {

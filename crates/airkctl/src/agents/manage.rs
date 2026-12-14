@@ -27,6 +27,9 @@ fn edit_failed(error: config::EditFailure) -> ErrorLine {
         config::EditFailureKind::ConflictRetained => {
             (ExitClass::Refused, "agent_config_edit_conflict_retained")
         }
+        config::EditFailureKind::RecoveryCopyUnavailable => {
+            (ExitClass::Refused, "agent_config_edit_refused")
+        }
         config::EditFailureKind::Refused => (ExitClass::Refused, "agent_config_edit_refused"),
     };
     let reason = match error.kind {
@@ -35,6 +38,9 @@ fn edit_failed(error: config::EditFailure) -> ErrorLine {
         }
         config::EditFailureKind::ConflictRetained => {
             airk_core::agent_manual::AgentConfigRefusalReason::ConflictRetained
+        }
+        config::EditFailureKind::RecoveryCopyUnavailable => {
+            airk_core::agent_manual::AgentConfigRefusalReason::RecoveryCopyUnavailable
         }
         config::EditFailureKind::OutcomeUnknown => {
             airk_core::agent_manual::AgentConfigRefusalReason::OutcomeUnknown
@@ -49,6 +55,15 @@ fn edit_failed(error: config::EditFailure) -> ErrorLine {
     })
     .ok();
     line
+}
+
+fn annotate_recovery_copy_unavailable(action: &mut Value, error: Option<&config::EditFailure>) {
+    if error.is_some_and(|error| error.kind == config::EditFailureKind::RecoveryCopyUnavailable) {
+        action["reason"] = serde_json::to_value(
+            airk_core::agent_manual::AgentConfigRefusalReason::RecoveryCopyUnavailable,
+        )
+        .expect("agent refusal reason is serializable");
+    }
 }
 
 fn edit_failed_at(
@@ -652,6 +667,7 @@ pub fn repair(inputs: &Inputs<'_>, _replacement: Option<Incarnation>) -> Result<
             "changed": outcome.as_ref().ok().map(|edit| edit.changed),
             "error": outcome.as_ref().err().map(|error| error.to_string()),
         });
+        annotate_recovery_copy_unavailable(&mut action, outcome.as_ref().err());
         include_recovery(
             &mut action,
             outcome.ok().and_then(|edit| edit.recovery).as_deref(),
@@ -704,6 +720,7 @@ pub fn remove(
             "changed": outcome.as_ref().ok().map(|edit| edit.changed),
             "error": outcome.as_ref().err().map(|error| error.to_string()),
         });
+        annotate_recovery_copy_unavailable(&mut action, outcome.as_ref().err());
         include_recovery(
             &mut action,
             outcome.ok().and_then(|edit| edit.recovery).as_deref(),

@@ -365,7 +365,7 @@ fn exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention() {
             result,
             json!({"schema":1,"actions":[{
             "file":selector["file"],"serverKey":"airk-refused","connectionId":null,
-            "changed":null,"error":error
+            "changed":null,"error":error,"reason":"recovery_copy_unavailable"
         }],"blockers":[]})
         );
         assert_eq!(std::fs::read(&file).unwrap(), original);

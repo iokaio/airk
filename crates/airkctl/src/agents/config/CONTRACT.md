@@ -103,6 +103,13 @@ full `v1` path, state the 16-copy limit, and instruct the user to leave
 the lack of space. Deleting an individual recovery file does not free a
 transaction slot.
 
+Definitive protected-parent, private-metadata, recovery space or capacity,
+volume-durability and Git/package eligibility failures before configuration
+publication report `recovery_copy_unavailable`. Active locks, stale targets,
+unsupported scopes, retained transactions awaiting review, unreadable or
+changed retained metadata, marker corruption, unknown prior objects, target
+validation and generic refusals keep their existing classifications.
+
 On Windows, displayed copy, folder and archive paths use ordinary drive or
 UNC syntax when the ordinary spelling preserves the name and fits the Win32
 path limit. Long paths and names that Win32 would reinterpret keep their

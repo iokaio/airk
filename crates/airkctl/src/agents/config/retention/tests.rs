@@ -265,7 +265,10 @@ fn config_retained_writer_unsupported_package_refuses_before_original_bytes_or_c
     let result = io::edit_file_for(Operation::Connect, &path, Some(parent), false, |_| {
         panic!("unqualified context must not reach the source-edit callback")
     });
-    assert_eq!(result.unwrap_err().kind, EditFailureKind::Refused);
+    assert_eq!(
+        result.unwrap_err().kind,
+        EditFailureKind::RecoveryCopyUnavailable
+    );
     assert_eq!(fs::read(&path).unwrap(), b"original\n");
     assert!(!parent.join(".airk").exists());
 }
@@ -357,7 +360,7 @@ fn config_retained_writer_preserves_open_writer_growth_and_refuses_new_admission
         |_| panic!("an enlarged retained object must stop admission before source reads"),
     )
     .unwrap_err();
-    assert_eq!(refused.kind, EditFailureKind::Refused);
+    assert_eq!(refused.kind, EditFailureKind::RecoveryCopyUnavailable);
     let archive = fixture.path().join(".airk/agent-edits/v1");
     let native = archive.to_str().unwrap();
     let displayed = native.strip_prefix(r"\\?\").unwrap_or(native);
@@ -406,7 +409,7 @@ fn config_retained_writer_capacity_refuses_seventeenth_transaction_without_evict
         |_| panic!("capacity refusal must precede the next source-edit callback"),
     );
     let failure = result.unwrap_err();
-    assert_eq!(failure.kind, EditFailureKind::Refused);
+    assert_eq!(failure.kind, EditFailureKind::RecoveryCopyUnavailable);
     let archive = fixture.path().join(".airk/agent-edits/v1");
     let message = failure.to_string();
     assert!(message.contains("at most 16 recovery copies"));
@@ -465,7 +468,7 @@ fn config_retained_writer_removing_copy_below_capacity_keeps_edits_available() {
 #[test]
 fn config_retained_writer_low_space_explains_independent_refusal() {
     let failure = require_recovery_space(0).unwrap_err();
-    assert_eq!(failure.kind, EditFailureKind::Refused);
+    assert_eq!(failure.kind, EditFailureKind::RecoveryCopyUnavailable);
     assert!(failure.to_string().contains("not enough free disk space"));
 }
 
@@ -752,7 +755,7 @@ fn config_retained_writer_git_environment_allows_only_observation_safe_variables
         });
         if let Ok(name) = std::env::var(REFUSAL) {
             let failure = outcome.unwrap_err();
-            assert_eq!(failure.kind, EditFailureKind::Refused);
+            assert_eq!(failure.kind, EditFailureKind::RecoveryCopyUnavailable);
             let message = failure.to_string();
             assert!(message.contains(&name), "{message}");
             assert!(!message.contains(VALUE));
