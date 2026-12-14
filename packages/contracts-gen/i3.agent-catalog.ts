@@ -68,7 +68,8 @@ export const AGENT_CATALOG = {
             "manage_skills": true,
             "sign_in_check": false,
             "sign_in_command": "grok login",
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         },
         {
             "aliases": [
@@ -87,7 +88,8 @@ export const AGENT_CATALOG = {
             "manage_skills": true,
             "sign_in_check": false,
             "sign_in_command": "agy acp --login",
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         },
         {
             "aliases": [],
@@ -142,7 +144,8 @@ export const AGENT_CATALOG = {
             "manage_skills": false,
             "sign_in_check": false,
             "sign_in_command": null,
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         },
         {
             "aliases": [],
@@ -157,7 +160,8 @@ export const AGENT_CATALOG = {
             "manage_skills": false,
             "sign_in_check": false,
             "sign_in_command": null,
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         },
         {
             "aliases": [],
@@ -172,7 +176,8 @@ export const AGENT_CATALOG = {
             "manage_skills": false,
             "sign_in_check": false,
             "sign_in_command": null,
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         }
     ],
     "macos": [
@@ -239,7 +244,8 @@ export const AGENT_CATALOG = {
             "manage_skills": true,
             "sign_in_check": false,
             "sign_in_command": "grok login",
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         },
         {
             "aliases": [
@@ -258,7 +264,8 @@ export const AGENT_CATALOG = {
             "manage_skills": true,
             "sign_in_check": false,
             "sign_in_command": "agy acp --login",
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         },
         {
             "aliases": [],
@@ -313,7 +320,8 @@ export const AGENT_CATALOG = {
             "manage_skills": false,
             "sign_in_check": false,
             "sign_in_command": null,
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         },
         {
             "aliases": [],
@@ -328,7 +336,8 @@ export const AGENT_CATALOG = {
             "manage_skills": false,
             "sign_in_check": false,
             "sign_in_command": null,
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         },
         {
             "aliases": [],
@@ -343,7 +352,8 @@ export const AGENT_CATALOG = {
             "manage_skills": false,
             "sign_in_check": false,
             "sign_in_command": null,
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         }
     ],
     "windows": [
@@ -488,7 +498,8 @@ export const AGENT_CATALOG = {
             "manage_skills": false,
             "sign_in_check": false,
             "sign_in_command": null,
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         },
         {
             "aliases": [],
@@ -503,7 +514,8 @@ export const AGENT_CATALOG = {
             "manage_skills": false,
             "sign_in_check": false,
             "sign_in_command": null,
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         },
         {
             "aliases": [],
@@ -518,7 +530,8 @@ export const AGENT_CATALOG = {
             "manage_skills": false,
             "sign_in_check": false,
             "sign_in_command": null,
-            "workbench_modes": []
+            "workbench_modes": [],
+            "workbench_unavailable_reason": "Workbench cannot start this agent."
         }
     ]
 } as const satisfies Record<string, readonly AgentCatalogRow[]>;
