@@ -33,10 +33,11 @@ const screens = [
   ['Project with no readable index', 'unindexed', projectBase + '/workbench/search', 'Payout demo'],
 ];
 
-// What is still shown, with the 1.9.1 screen that replaces it. Remove a line here
-// when that screen lands.
+// What is still shown, with the 1.9.1 screen or package that replaces it. Remove a line
+// here when that one lands.
 const waiting = {
-  'SCR-02': ['"workspaces" in "Workspaces"'],
+  // The instructions list of a message names each activity after its Help topic, here workbench-workspaces.
+  'WP-21': ['"workspaces" in "Workspaces"'],
 };
 
 const emptyCatalog = ({ operation }) => operation === 'catalog.page'
