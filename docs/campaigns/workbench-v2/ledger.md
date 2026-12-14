@@ -15268,3 +15268,19 @@ On the Mac, 31 of 31 selected tests passed at that commit (macOS 26.5.1, Apple s
 - **May differ on any index:** used bytes, within the unchanged limit, and free-disk figures. Any other difference fails the test and names the field.
 - **Read dropped during a change.** The service drops a settings read without a reply when the catalog changes while it answers. The page repeats such a read up to two times before it says "Not reported". It never repeats a change.
 - **Deferred.** The service describes that dropped read as "outcome unknown" and not retryable, which is misleading for a read. Changing the reply stays out of 1.9.1.
+
+**SCR-09 built terminal, first review (coordinator, 13 December 2026).** The coordinator read the captures and the code at `0e4a4bb45` and approved the captures for the screens built so far. Screens 06 and 19 wait for SCR-01. The branch went back to lane C for these corrections before landing:
+- **Pasted text on Windows may still run a command.** The code treats matched key-down and key-up records as typing. The coordinator expects Windows consoles to send pasted text in that form, and Enter now runs slash commands. The pair must first reproduce or disprove this with a private console, then fix it. This is not yet confirmed by a test.
+- **F2 no longer runs a command that contains pasted text.** It ran one in 1.9.0, and commands that take an ID or a path need it. Enter on pasted text still only previews.
+- **The message for a missing agent is wrong in one case.** It says none is installed when one was found but its permission check failed.
+- **`airk index status` text output is now a sentence.** Scripts and tests that read the old text must ask for `--output json`.
+- **Still needed:** a live capture of Ctrl+C stopping a turn, and one of the project picker refreshing.
+
+Pasting by hand in Windows Terminal and conhost, a real browser launch and a signed-in browser page go on the owner's hand checklist.
+
+**SCR-06 drawings approved with corrections (coordinator, 13 December 2026).** The coordinator checked all 49 frames in dark, and samples in light and at the narrow width. Building starts after SCR-01 lands. The built pages must:
+- open each review and result beside the button that started it;
+- show each agent's own manual entry, because one drawing showed the Codex entry for Claude Code;
+- give Agent profiles its own title, a link from Agents and a way back;
+- when VS Code does not find an agent, say that it may still be installed and where to see the folders searched;
+- keep agents that Workbench cannot start out of the Workbench picker.
