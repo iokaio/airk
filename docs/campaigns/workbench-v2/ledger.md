@@ -15284,3 +15284,8 @@ Pasting by hand in Windows Terminal and conhost, a real browser launch and a sig
 - give Agent profiles its own title, a link from Agents and a way back;
 - when VS Code does not find an agent, say that it may still be installed and where to see the folders searched;
 - keep agents that Workbench cannot start out of the Workbench picker.
+
+**SCR-09 second review (coordinator, 13 December 2026).** At `af30467b6` the pair reproduced the paste defect in a private Windows pseudoconsole: one pasted line ran a search. After the fix every pasted line stayed in the input box at 80 and 120 columns. The pair reports 509 of 509 `airkctl` tests passed. The coordinator read the changes and approved them, with these points to finish before landing:
+- up to three characters read together with no line break count as typing, so fast typing is not taken for a paste;
+- test scripts that type without gaps use F2;
+- one live capture shows Ctrl+C stopping a turn, using the test-only launcher and a stand-in agent.
