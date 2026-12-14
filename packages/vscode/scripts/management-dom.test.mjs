@@ -1130,17 +1130,20 @@ window.adminReply = function(message) {
   ] });
   await browser.observed('document.querySelector(' + JSON.stringify(copilotSwitch) + ')?.disabled === true');
   await contains('Checking the Copilot connection…');
-  await show('agents', { copilotRegistration: 'untrusted', observations: [observation('agents.list', { entries: [] })] });
+  await show('agents', { copilotRegistration: 'untrusted',
+    ready: { ...baseline.ready, trusted: false }, observations: [observation('agents.list', { entries: [] })] });
   await contains('This workspace must be trusted');
   await click('Manage Workspace Trust');
-  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'copilot-trust' });
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action: 'trust-workspace' });
   await show('agents', { copilotRegistration: 'registration_disabled', observations: [observation('agents.list', { entries: [] })] });
   await click('Open Settings');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'copilot-settings' });
   await show('agents', { copilotRegistration: 'service_not_ready',
     ready: { ...baseline.ready, service: 'stopped' }, observations: [observation('agents.list', { entries: [] })] });
+  const start = '[...document.querySelectorAll("#shared-management button")].filter(button => button.textContent === "Start service")';
+  assert.equal(await browser.evaluate(start + '.length'), 1);
   await click('Start service');
-  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'service-command' });
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action: 'start-service' });
   await show('agents', { copilotRegistration: 'ready', observations: [observation('agents.list', { entries: [] })] });
   await see('document.querySelector(' + JSON.stringify(copilotSwitch) + ')?.getAttribute("aria-checked") === "true"');
   await contains('AIRK is available to Copilot in this window.');

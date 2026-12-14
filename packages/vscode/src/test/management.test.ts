@@ -307,7 +307,7 @@ test('Management applies the confirmed narrowing, clear and external WindowScope
     copilot = 'service_not_ready';
     await receive({ type: 'screen', screen: 'agents' });
     assert.equal(panelStates.at(-1)?.copilotRegistration?.state, 'service_not_ready');
-    await receive({ type: 'service-command' });
+    await receive({ type: 'setup-action', action: 'start-service' });
     assert.deepEqual(commands.slice(1), [['airk.serviceStart']]);
     assert.equal(panelStates.at(-1)?.screen, 'agents');
     assert.equal(panelStates.at(-1)?.copilotRegistration?.state, 'ready');

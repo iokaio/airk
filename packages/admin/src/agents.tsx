@@ -435,7 +435,7 @@ export type AgentConnectionView = {
   checkResult?: PublicManagementObservation;
   copilotRegistration?: string;
   copilotRegistrationPending?: boolean;
-  copilotCanStart?: boolean;
+  setupActionAvailable?: boolean;
   readConnections(): void;
   openService(): void;
   openSettings(agent: AgentCli): void;
@@ -443,9 +443,7 @@ export type AgentConnectionView = {
   check(): void;
   copilotStatus(): void;
   manageCopilot(): void;
-  manageCopilotTrust(): void;
   openCopilotSettings(): void;
-  startService(): void;
   connect(client: 'claude' | 'codex' | 'vscode', folder: string): void;
   repair(): void;
   disconnect(): void;
@@ -628,13 +626,10 @@ function CopilotRegistration({ editor }: { editor: AgentConnectionView }): JSX.E
     <button type="button" role="switch" aria-checked={ready} disabled={blocked || editor.copilotRegistrationPending}
       onClick={editor.manageCopilot}>Make AIRK available to Copilot in this window</button>
     {editor.copilotRegistrationPending ? <p role="status">Checking the Copilot connection…</p> : <p>{text}</p>}
-    {!editor.copilotRegistrationPending && state === 'untrusted'
-      && <button type="button" class="secondary" onClick={editor.manageCopilotTrust}>Manage Workspace Trust</button>}
     {!editor.copilotRegistrationPending && state === 'registration_disabled'
       && <button type="button" class="secondary" onClick={editor.openCopilotSettings}>Open Settings</button>}
-    {!editor.copilotRegistrationPending && state === 'service_not_ready' && (editor.copilotCanStart
-      ? <button type="button" class="secondary" onClick={editor.startService}>Start service</button>
-      : <button type="button" class="secondary" onClick={editor.openService}>Service and recovery</button>)}
+    {!editor.copilotRegistrationPending && state === 'service_not_ready' && !editor.setupActionAvailable
+      && <button type="button" class="secondary" onClick={editor.openService}>Service and recovery</button>}
     {!editor.copilotRegistrationPending && state === 'endpoint_unavailable'
       && <button type="button" class="secondary" onClick={editor.copilotStatus}>Check again</button>}
   </section>;

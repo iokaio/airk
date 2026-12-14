@@ -257,10 +257,7 @@ export class ManagementController implements vscode.Disposable {
             return;
         }
         if (message.type === 'service-command') {
-            const ready = this.native.readiness();
-            const copilotCanStart = this.state.screen === 'agents' && this.state.copilotRegistration?.state === 'service_not_ready'
-                && ready.trusted && ready.nativeEnabled && ready.service === 'stopped';
-            if (this.state.screen === 'service' || copilotCanStart) await this.startService();
+            if (this.state.screen === 'service') await this.startService();
             return;
         }
         if (message.type === 'copilot-status') {
@@ -283,11 +280,6 @@ export class ManagementController implements vscode.Disposable {
                     this.sendAll();
                 }
             }
-            return;
-        }
-        if (message.type === 'copilot-trust') {
-            if (this.state.screen === 'agents' && this.state.copilotRegistration?.state === 'untrusted')
-                await vscode.commands.executeCommand('workbench.trust.manage');
             return;
         }
         if (message.type === 'copilot-settings') {

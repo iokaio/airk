@@ -127,7 +127,7 @@ type SharedRequest = CatalogExportRequest | AgentRequest | { type: 'service-comm
   | ManagementSetupRequest
   | { type: 'refresh' | 'open-workbench' | 'open-guides'; }
   | { type: 'screen'; screen: 'jobs' | 'workspace' | 'service' | 'agents' }
-  | { type: 'copilot-status' | 'copilot-manage' | 'copilot-trust' | 'copilot-settings' };
+  | { type: 'copilot-status' | 'copilot-manage' | 'copilot-settings' };
 type SharedProps = { state: SharedState; send(message: SharedRequest): void };
 
 let sharedPage: { root: HTMLElement; props: SharedProps } | undefined;
@@ -182,7 +182,7 @@ function agentView(state: SharedState, send: SharedProps['send'], openSettings: 
     checks, connections, geminiSettingsObserved, action, needsCheck,
     copilotRegistration: state.copilotRegistration,
     copilotRegistrationPending: state.copilotRegistrationPending || state.lifecycle?.phase === 'pending' && state.lifecycle.action === 'start',
-    copilotCanStart: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'stopped',
+    setupActionAvailable: firstManagementSetupAction(state)?.action !== undefined,
     checkResult, checkPending: state.agentCheckPending, pending: state.busy || state.agentCheckPending,
     readFailed: latestConnectionRead?.ok === false,
     previousConnections: !!connections?.length && (latestConnectionRead?.ok === false
@@ -195,9 +195,7 @@ function agentView(state: SharedState, send: SharedProps['send'], openSettings: 
     check: () => send({ type: 'agent-clients' }),
     copilotStatus: () => send({ type: 'copilot-status' }),
     manageCopilot: () => send({ type: 'copilot-manage' }),
-    manageCopilotTrust: () => send({ type: 'copilot-trust' }),
     openCopilotSettings: () => send({ type: 'copilot-settings' }),
-    startService: () => send({ type: 'service-command' }),
     connect: (client, project) => send({ type: 'agent-connect', client, project }),
     repair: () => send({ type: 'agent-repair' }),
     disconnect: () => send({ type: 'agent-disconnect' }),

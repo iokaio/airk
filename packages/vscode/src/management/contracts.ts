@@ -147,7 +147,7 @@ export type ManagementMessage =
     | { readonly type: 'catalog-watch-status'; readonly project: string }
     | { readonly type: 'service-command' }
     | import('./pageState').ManagementSetupRequest
-    | { readonly type: 'copilot-status' | 'copilot-manage' | 'copilot-trust' | 'copilot-settings' }
+    | { readonly type: 'copilot-status' | 'copilot-manage' | 'copilot-settings' }
     | { readonly type: 'service-reconnect' }
     | { readonly type: 'copy' | 'save'; readonly selected: readonly string[]; readonly format?: ManagementExportFormat }
     | { readonly type: 'usage-document'; readonly id: string; readonly delivery: 'copy' | 'save' }
@@ -176,7 +176,7 @@ export function parseManagementMessage(value: unknown, limit?: (message: string)
     if (row.type === 'focus.resume' || row.type === 'focus.reindex' || row.type === 'focus.return')
         return Object.keys(row).length === 1 ? {type:row.type} : undefined;
     if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'service-reconnect'
-        || row.type === 'copilot-status' || row.type === 'copilot-manage' || row.type === 'copilot-trust' || row.type === 'copilot-settings'
+        || row.type === 'copilot-status' || row.type === 'copilot-manage' || row.type === 'copilot-settings'
         || row.type === 'open-guides' || row.type === 'open-workbench' || row.type === 'open-folder' || row.type === 'feedback' || row.type === 'recipes')
         return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'setup-action' && Object.keys(row).length === 2
