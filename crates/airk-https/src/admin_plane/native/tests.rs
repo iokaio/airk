@@ -661,18 +661,19 @@ async fn native_admin_serves_200_finished_reads_inside_one_deadline() {
         assert_complete(health(&plane, &session, numbered(request), shared_deadline, &count).await);
     }
     assert_eq!(count.load(Ordering::SeqCst), 200);
-    let requests = plane.native.lock().unwrap();
-    assert_eq!(requests.entries.len(), 200);
-    assert_eq!(requests.charged.load(Ordering::SeqCst), 0);
-    assert!(requests.entries.values().all(|entry| {
-        entry.body.is_none()
-            && entry.reservation.is_none()
-            && entry
-                .read_context
-                .as_ref()
-                .is_some_and(|context| context.lifetime_guard().is_none())
-    }));
-    drop(requests);
+    {
+        let requests = plane.native.lock().unwrap();
+        assert_eq!(requests.entries.len(), 200);
+        assert_eq!(requests.charged.load(Ordering::SeqCst), 0);
+        assert!(requests.entries.values().all(|entry| {
+            entry.body.is_none()
+                && entry.reservation.is_none()
+                && entry
+                    .read_context
+                    .as_ref()
+                    .is_some_and(|context| context.lifetime_guard().is_none())
+        }));
+    }
     // A cancel that arrives before its call is remembered here too, and stops that call.
     assert!(matches!(
         plane.native_cancel(session.clone(), numbered(200)),
