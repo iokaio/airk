@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
 import type { AirkctlState } from './airkctl/states';
-import { guidance } from './airkctl/status/guidance';
 
-interface SidebarState {
+interface SetupStatus {
     readonly state: AirkctlState;
-    onDidChangeState(listener: (state: AirkctlState) => void): vscode.Disposable;
+    readonly starting: boolean;
+    readonly action: string | undefined;
+    readonly message: string;
 }
 
 function setupSidebarItem(label: string, command?: string, icon?: string): vscode.TreeItem {
@@ -16,24 +17,26 @@ function setupSidebarItem(label: string, command?: string, icon?: string): vscod
     } as vscode.TreeItem;
 }
 
-export function registerSetupSidebar(source: SidebarState, stateMessage: (state: AirkctlState) => string): vscode.Disposable {
-    const changed = new vscode.EventEmitter<void>();
+export function registerSetupSidebar(current: () => SetupStatus, onDidChange: vscode.Event<void>): vscode.Disposable {
     const provider: vscode.TreeDataProvider<vscode.TreeItem> = {
-        onDidChangeTreeData: changed.event,
+        onDidChangeTreeData: onDidChange,
         getTreeItem: item => item,
         getChildren: () => {
-            const state = source.state;
-            const action = guidance(state).actions[0];
+            const { state, starting, action, message } = current();
+            const service = starting ? 'AIRK Service is starting'
+                : state.kind === 'stopped' ? 'AIRK Service is not running' : message.replace(/[.]$/, '');
+            const status = setupSidebarItem(service, starting || state.kind === 'ready' ? undefined : action,
+                starting ? 'sync~spin' : state.kind === 'ready' ? 'check' : 'circle-outline');
+            const recent = setupSidebarItem('Recent projects', undefined, 'history');
+            if (state.kind !== 'ready') recent.description = 'Recent projects appear when AIRK Service is running.';
             return [
-                setupSidebarItem(stateMessage(state).replace(/\.$/, ''), action, state.kind === 'ready' ? 'check' : 'circle-outline'),
+                status,
                 setupSidebarItem('Open Workbench', 'airk.workbench2.open', 'search'),
                 setupSidebarItem('Open Management', 'airk.management2.open', 'settings-gear'),
                 setupSidebarItem('Help', 'airk.management2.help', 'question'),
-                setupSidebarItem('Recent projects', undefined, 'history'),
+                recent,
             ];
         },
     };
-    const view = vscode.window.createTreeView('airk.workbenchLauncher', { treeDataProvider: provider });
-    const state = source.onDidChangeState(() => changed.fire());
-    return vscode.Disposable.from(state, changed, view);
+    return vscode.window.createTreeView('airk.workbenchLauncher', { treeDataProvider: provider });
 }

@@ -116,6 +116,39 @@ function statusAction(state: AirkctlState): readonly [command: string | undefine
     }
 }
 
+function automaticInstallLocations(target: string): { program: string; indexes: string; state: string; cache: string; logs: string } {
+    const home = os.userInfo().homedir;
+    if (target.endsWith('windows-msvc')) {
+        const root = path.win32.join(process.env.LOCALAPPDATA || path.win32.join(home, 'AppData', 'Local'), 'AIRK Service');
+        return {
+            program: path.win32.join(root, 'program'),
+            indexes: path.win32.join(root, 'data', 'indexes'),
+            state: path.win32.join(root, 'state', 'service'),
+            cache: path.win32.join(root, 'cache', 'service'),
+            logs: path.win32.join(root, 'logs', 'service'),
+        };
+    }
+    if (target.endsWith('apple-darwin')) {
+        const support = path.posix.join(home, 'Library/Application Support/AIRK');
+        return {
+            program: path.posix.join(support, 'program'),
+            indexes: path.posix.join(support, 'data/indexes'),
+            state: path.posix.join(support, 'state/service'),
+            cache: path.posix.join(home, 'Library/Caches/AIRK/service'),
+            logs: path.posix.join(home, 'Library/Logs/AIRK/service'),
+        };
+    }
+    const xdg = (configured: string | undefined, fallback: string) =>
+        configured && path.posix.isAbsolute(configured) ? configured : path.posix.join(home, fallback);
+    return {
+        program: path.posix.join(home, '.local/lib/airk-service'),
+        indexes: path.posix.join(xdg(process.env.XDG_DATA_HOME, '.local/share'), 'airk/indexes'),
+        state: path.posix.join(xdg(process.env.XDG_STATE_HOME, '.local/state'), 'airk/service'),
+        cache: path.posix.join(xdg(process.env.XDG_CACHE_HOME, '.cache'), 'airk/service'),
+        logs: path.posix.join(xdg(process.env.XDG_STATE_HOME, '.local/state'), 'airk/service-logs'),
+    };
+}
+
 export class SplitExtension implements vscode.Disposable {
     readonly output = vscode.window.createOutputChannel('AIRK');
     readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
@@ -124,6 +157,8 @@ export class SplitExtension implements vscode.Disposable {
     readonly admin: AdminOpener;
     readonly bootstrap: InstallerBootstrap;
     readonly definitions = new vscode.EventEmitter<void>();
+    readonly setupChanged = new vscode.EventEmitter<void>();
+    private starting = false;
     private lastNotified?: string;
     private installDeferred = false;
     private setupAttemptId?: string;
@@ -158,12 +193,23 @@ export class SplitExtension implements vscode.Disposable {
             manual: async () => { await vscode.env.openExternal(vscode.Uri.parse(DOWNLOAD_URL)); },
             discover: signal => installer.discover(signal),
             review: async offer => {
-                const home = os.userInfo().homedir;
-                const defaults = process.platform === 'win32' ? `${process.env.LOCALAPPDATA ?? path.join(home,'AppData','Local')}\\AIRK Service (program, data/indexes, state/service, cache/service, logs/service)`
-                    : process.platform === 'darwin' ? `${home}/Library/Application Support/AIRK (program, data/indexes, state/service); ${home}/Library/Caches/AIRK/service; ${home}/Library/Logs/AIRK/service`
-                    : `${home}/.local/lib/airk-service; ${process.env.XDG_DATA_HOME ?? home+'/.local/share'}/airk/indexes; ${process.env.XDG_STATE_HOME ?? home+'/.local/state'}/airk/service; ${process.env.XDG_CACHE_HOME ?? home+'/.cache'}/airk/service; ${process.env.XDG_STATE_HOME ?? home+'/.local/state'}/airk/service-logs`;
-                return await vscode.window.showWarningMessage(`Install AIRK Service ${offer.version} for ${offer.target}?`,{modal:true,
-                    detail:`Target machine: ${os.hostname()} (${process.platform}/${process.arch}). Download: ${(offer.bytes/(1024*1024)).toFixed(1)} MiB. Official iokaio/airk GitHub release with verified build provenance. ${offer.signature === 'unsigned_digest' ? 'Linux has no OS signature; integrity uses the official release digest.' : 'The platform publisher signature will be verified.'}\nDefault locations: ${defaults}\nCertificate trust is skipped. ${offer.target.endsWith('apple-darwin')?'Login startup is skipped on macOS; AIRK starts once.':'User-level login startup and service start use the installer defaults.'} Any predecessor reset requiring acknowledgement refuses this automatic attempt. Choose manual installation to select other locations.`},'Download and install') === 'Download and install';
+                const mac = offer.target.endsWith('apple-darwin');
+                const osLabel = offer.target.endsWith('windows-msvc') ? 'Windows' : mac ? 'macOS' : 'Linux';
+                const architecture = offer.target.startsWith('aarch64-') ? 'Arm64' : 'x64';
+                const size = (offer.bytes / (1024 * 1024)).toFixed(1);
+                const folders = automaticInstallLocations(offer.target);
+                this.output.appendLine('AIRK setup offer from the official iokaio/airk release with verified build provenance.');
+                this.output.appendLine(offer.signature === 'unsigned_digest' ? 'Linux installer integrity uses the release digest.'
+                    : 'The platform publisher signature will be verified before the installer runs.');
+                for (const [name, folder] of Object.entries(folders)) this.output.appendLine('AIRK setup ' + name + ' folder: ' + folder);
+                this.output.appendLine('Automatic setup adds no certificate trust. If an older installation requires reset acknowledgement, setup stops.');
+                const detail = [
+                    'Installs AIRK Service ' + offer.version + ' for this account on ' + osLabel + ' (' + architecture + '), ' + size + ' MiB, verified official release.',
+                    'Folders: ' + folders.program + '. Choose manual installation to pick other folders.',
+                    mac ? 'Starts once. macOS login startup is skipped.' : 'Starts at sign-in.',
+                ].join('\n');
+                return await vscode.window.showWarningMessage('Install AIRK Service ' + offer.version + '?',
+                    { modal: true, detail }, 'Download and install') === 'Download and install';
             },
             downloadAndVerify: (offer,signal) => installer.downloadAndVerify(offer,signal),
             execute: (image,signal) => installer.execute(image,signal,async () => {
@@ -197,7 +243,7 @@ export class SplitExtension implements vscode.Disposable {
         this.host = new AirkctlExplorerHost(context, this.airkctl, this.output);
         this.updateStatus(this.airkctl.state);
         this.status.show();
-        this.subscriptions.push(this.output, this.status, this.definitions, this.host,
+        this.subscriptions.push(this.output, this.status, this.definitions, this.setupChanged, this.host,
             this.airkctl.onDidChangeState(state => this.stateChanged(state)));
     }
 
@@ -307,7 +353,17 @@ export class SplitExtension implements vscode.Disposable {
         await refresh();
     }
 
+    get startingService(): boolean {
+        return this.starting && this.airkctl.state.kind === 'stopped';
+    }
+
     private updateStatus(state: AirkctlState): void {
+        if (this.starting && state.kind === 'stopped') {
+            this.status.text = '$(sync~spin) AIRK Service starting';
+            this.status.tooltip = 'AIRK is starting the installed service. Wait for the service check to finish.';
+            this.status.command = undefined;
+            return;
+        }
         const advice = guidance(state);
         const [command, action] = statusAction(state);
         this.status.text = advice.status;
@@ -319,6 +375,7 @@ export class SplitExtension implements vscode.Disposable {
         const advice = guidance(state);
         const setupPending = this.hasPendingSetup();
         this.updateStatus(state);
+        this.setupChanged.fire();
         void vscode.commands.executeCommand('setContext', 'airk.nativeCommandsAvailable', state.kind === 'ready');
         void vscode.commands.executeCommand('setContext', 'airk.serviceState', state.kind);
         void vscode.commands.executeCommand('setContext', 'airk.freshSetupAvailable', state.kind === 'not_installed' && !setupPending);
@@ -686,7 +743,7 @@ export class SplitExtension implements vscode.Disposable {
         if (state.kind !== 'ready') {
             const advice = guidance(state);
             this.notify(advice.severity === 'none' ? 'info' : advice.severity, stateMessage(state), advice.actions.filter(action => action !== 'airk.showExtensionOutput'));
-            throw new Error(stateMessage(state));
+            throw Object.assign(new Error(stateMessage(state)), { alreadyNotified: true });
         }
     }
     /** Open standalone AIRK Admin in the default browser. */
@@ -694,10 +751,30 @@ export class SplitExtension implements vscode.Disposable {
         await this.admin.open(target);
     }
     async startService(): Promise<void> {
-        await this.airkctl.check();
-        const result = await this.airkctl.start();
-        if (result.class !== 'success') { throw new AirkctlCommandError(['service', 'start'], result); }
-        await this.host.refresh(false);
+        if (this.starting) {
+            this.notify('info', 'AIRK Service is already starting.', []);
+            return;
+        }
+        this.starting = true;
+        this.updateStatus(this.airkctl.state);
+        this.setupChanged.fire();
+        try {
+            const state = await this.airkctl.check();
+            if (state.kind !== 'stopped') {
+                const advice = guidance(state);
+                this.notify('info', state.kind === 'ready' ? 'AIRK Service is already running.' : stateMessage(state), advice.actions);
+                return;
+            }
+            const result = await this.airkctl.start();
+            if (result.class !== 'success') { throw new AirkctlCommandError(['service', 'start'], result); }
+            await this.host.refresh(false);
+        } finally {
+            this.starting = false;
+            if (!this.disposed) {
+                this.updateStatus(this.airkctl.state);
+                this.setupChanged.fire();
+            }
+        }
     }
 
     dispose(): void {
@@ -720,7 +797,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         () => workbenchVscode.openFeedback(), (origin,text,label) => workbenchVscode.addScreenEvidence(origin,text,label));
     const workbenchVscode = registerWorkbenchVscode(context, extension.host, extension.airkctl, extension.output, management.focusIndex);
     context.subscriptions.push(workbenchVscode,management);
-    context.subscriptions.push(registerSetupSidebar(extension.airkctl, stateMessage));
+    context.subscriptions.push(registerSetupSidebar(() => {
+        const state = extension.airkctl.state;
+        return { state, starting: extension.startingService, action: statusAction(state)[0], message: stateMessage(state) };
+    }, extension.setupChanged.event));
     const safe = (name: string, action: (...args: unknown[]) => unknown) => async (...args: unknown[]) => {
         try { return await action(...args); }
         catch (error) {
@@ -775,8 +855,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
             else if (event.affectsConfiguration('airk.mcp')) { extension.definitions.fire(); }
         }));
     const ready = extension.start().catch(error => {
-        extension.output.appendLine(`AIRK service discovery: ${errorOf(error).code}`);
-        extension.notify('error', 'AIRK Service could not be found. Review the installation or check again.', serviceActions);
+            const detail = errorOf(error);
+            const presentation = presentError(detail, { action: 'check AIRK Service', dispatch: 'read' });
+            extension.output.appendLine(`AIRK service discovery: ${detail.code}`);
+            extension.notify('error', presentation.message + ' ' + presentation.nextStep,
+                ['airk.checkAgain', 'airk.showExtensionOutput']);
     });
     return {
         getServerDefinitions: async () => { await ready; return extension.provideDefinitions(); },

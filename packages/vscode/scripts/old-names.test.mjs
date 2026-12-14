@@ -93,8 +93,7 @@ test('no command, setting or walkthrough text uses a name that "project" replace
   };
   visit(manifest.contributes, '');
   assert.ok(shown.length > 20);
-  // SCR-06 renames the command that chooses what this window searches.
-  assert.deepEqual(report(shown), ['"switch workspace" in "AIRK: Switch Workspace Scope" — commands.21.title']);
+  assert.deepEqual(report(shown), []);
 });
 
 // Catches the messages that only appear after an unusual refusal. Comments,

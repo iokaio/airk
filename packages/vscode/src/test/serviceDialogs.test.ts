@@ -109,6 +109,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
             update: async (key: string, value: unknown) => { workspaceState.set(key, value); states.push(value); },
         } },
         definitions: { fire: () => { definitions++; } },
+        setupChanged: { fire() {} },
         agentReport: (_severity: string, _title: string, summary: { status: string }) => notices.push(summary.status),
         ...(!legacyFailure ? { notify: (_severity: string, message: string) => notices.push(message) } : {}),
     }) as import('../serviceExtension').SplitExtension;

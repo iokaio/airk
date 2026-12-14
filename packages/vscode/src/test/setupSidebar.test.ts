@@ -3,43 +3,103 @@ import assert from 'node:assert/strict';
 import Module from 'node:module';
 import test from 'node:test';
 
-test('the AIRK sidebar shows setup and routes without opening or closing its editor', async () => {
-    const state = { kind: 'not_installed', predecessor: false };
+import type { AirkctlState } from '../airkctl/states';
+
+type Child = { label?: string; command?: { command: string } };
+type ViewProvider = { getChildren(): readonly Child[] | PromiseLike<readonly Child[]> };
+type Command = (...args: unknown[]) => unknown;
+
+async function inExtension(state: AirkctlState, verify: (host: {
+    provider: ViewProvider;
+    commands: string[];
+    registered: Map<string, Command>;
+    notifications: string[][];
+    workbenchOpens: () => number;
+    status: { text?: string; tooltip?: string; command?: string };
+    holdStart(): { entered: Promise<void>; release(): void };
+    emitState(state: AirkctlState): void;
+    nativeStarts(): number;
+    modals: { message: string; detail: string }[];
+    output: string[];
+    installerDownloads(): number;
+    releaseDiscoveries(): number;
+    setupHtml(): string;
+}) => Promise<void>, options: {
+    check?: Error;
+    start?: Error;
+    blockedSetup?: boolean;
+    offer?: import('../airkctl/bootstrap/controller').InstallerOffer;
+} = {}): Promise<void> {
     const disposable = () => ({ dispose() {} });
     const commands: string[] = [];
+    const registered = new Map<string, Command>();
+    const notifications: string[][] = [];
+    const modals: { message: string; detail: string }[] = [];
+    const output: string[] = [];
     let workbenchOpens = 0;
-    let provider: { getChildren(): readonly { label?: string }[] | PromiseLike<readonly { label?: string }[]> } | undefined;
+    let nativeStarts = 0;
+    let provider: ViewProvider | undefined;
+    let stateListener: ((state: AirkctlState) => void) | undefined;
+    let startEntered: (() => void) | undefined;
+    let startRelease: (() => void) | undefined;
+    let startGate: Promise<void> | undefined;
+    let installerDownloads = 0;
+    let releaseDiscoveries = 0;
+    let setupHtml = '';
+    const status = { text: '', tooltip: '', command: undefined as string | undefined, show() {}, dispose() {} };
     const suppress = { name: 'fictional AIRK', fsPath: 'C:/fictional/airk' };
+    const report = async (...args: string[]) => { notifications.push(args); return undefined; };
     const editor = {
         ExtensionMode: { Production: 1, Test: 3 },
         StatusBarAlignment: { Left: 1 },
+        ProgressLocation: { Notification: 15 },
         TreeItem: class { constructor(readonly label: string) {} },
         TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
         ThemeIcon: class { constructor(readonly id: string) {} },
         EventEmitter: class { event() { return disposable(); } fire() {} dispose() {} },
         Disposable: { from: (...subscriptions: { dispose(): void }[]) => ({ dispose: () => subscriptions.forEach(item => item.dispose()) }) },
-        env: {},
+        env: options.blockedSetup ? { remoteName: 'fictional-remote' } : {},
         window: {
-            createOutputChannel: () => ({ ...disposable(), appendLine() {} }),
-            createStatusBarItem: () => ({ ...disposable(), show() {} }),
+            createOutputChannel: () => ({ ...disposable(), appendLine: (line: string) => { output.push(line); } }),
+            createStatusBarItem: () => status,
+            createWebviewPanel: () => ({
+                ...disposable(),
+                onDidDispose: disposable,
+                webview: {
+                    set html(value: string) { setupHtml = value; },
+                    onDidReceiveMessage: disposable,
+                },
+            }),
             createTreeView(view: string, options: { treeDataProvider: typeof provider }) {
                 assert.equal(view, 'airk.workbenchLauncher');
                 provider = options.treeDataProvider;
                 return { visible: true, ...disposable(), onDidChangeVisibility: disposable };
             },
             onDidChangeWindowState: disposable,
-            showInformationMessage: async () => undefined,
+            showInformationMessage: report,
+            showWarningMessage: async (...args: unknown[]) => {
+                if (typeof args[1] === 'object' && args[1] !== null && 'modal' in args[1]) {
+                    modals.push({ message: String(args[0]), detail: String(Reflect.get(args[1], 'detail')) });
+                    return undefined;
+                }
+                return report(...args.map(String));
+            },
+            showQuickPick: async (items: { value?: string }[]) =>
+                items.find(item => item.value === 'automatic'),
+            withProgress: async (_options: unknown, run: (progress: unknown, token: unknown) => unknown) =>
+                run({ report() {} }, { onCancellationRequested: disposable }),
+            showErrorMessage: report,
         },
         workspace: {
             workspaceFolders: [],
-            isTrusted: true,
-            getConfiguration: () => ({ inspect: () => ({ defaultValue: true }) }),
+            isTrusted: !options.blockedSetup,
+            getConfiguration: () => ({ inspect: () => ({ defaultValue: true, globalValue: !options.blockedSetup }), get: (key: string) => key !== 'mcp.registrationEnabled' }),
             onDidChangeWorkspaceFolders: disposable,
             onDidGrantWorkspaceTrust: disposable,
             onDidChangeConfiguration: disposable,
         },
         commands: {
-            registerCommand: disposable,
+            registerCommand: (name: string, action: Command) => { registered.set(name, action); return disposable(); },
             executeCommand: async (command: string) => { commands.push(command); },
         },
     };
@@ -51,14 +111,30 @@ test('the AIRK sidebar shows setup and routes without opening or closing its edi
         if (name === './airkctl/index') return {
             ...original.call(loader, name, ...args) as object,
             Airkctl: class {
-                state = state;
-                async check() { return state; }
-                onDidChangeState = disposable;
+                get state() { return state; }
+                async check() { if (options.check) throw options.check; return state; }
+                async start() {
+                    nativeStarts++;
+                    startEntered?.();
+                    await startGate;
+                    if (options.start) throw options.start;
+                    return { class: 'success' };
+                }
+                onDidChangeState = (listener: (state: AirkctlState) => void) => {
+                    stateListener = listener;
+                    return disposable();
+                };
                 dispose() {}
             },
         };
         if (name === './airkctl/features/explorerHost') return {
             AirkctlExplorerHost: class { async refresh() {} dispose() {} },
+        };
+        if (name === './airkctl/bootstrap/system') return {
+            SystemInstaller: class {
+                async discover() { releaseDiscoveries++; return options.offer; }
+                async downloadAndVerify() { installerDownloads++; throw Error('Declining must not download'); }
+            },
         };
         if (name === './management/index') return { registerManagementVscode: () => disposable() };
         if (name === './workbench/index') return {
@@ -68,24 +144,135 @@ test('the AIRK sidebar shows setup and routes without opening or closing its edi
         return original.call(loader, name, ...args);
     };
     try {
+        for (const file of ['../serviceExtension', '../setupSidebar']) delete require.cache[require.resolve(file)];
         const entry: typeof import('../serviceExtension') = require('../serviceExtension');
         const subscriptions: { dispose(): void }[] = [];
         const active = await entry.activate({
             subscriptions, extension: { packageJSON: { version: '1.9.1' } },
             extensionMode: 1, extensionUri: suppress, globalStorageUri: suppress,
-            globalState: { get: () => undefined },
+            globalState: { get: (key: string) => options.blockedSetup && key === 'airk.installation.pending' ? true : undefined },
         } as unknown as Parameters<typeof entry.activate>[0]);
         try {
             await active.whenReady();
             assert.ok(provider, 'Activation must register the AIRK view.');
-            const labels = (await provider.getChildren()).map(item => item.label);
-            for (const expected of ['AIRK Service is not installed', 'Open Workbench', 'Open Management', 'Recent projects']) {
-                assert.ok(labels.includes(expected), String(expected) + ' belongs in the sidebar.');
-            }
-            assert.equal(workbenchOpens, 0);
-            assert.ok(!commands.includes('workbench.action.closeSidebar'));
-        } finally {
-            for (const subscription of subscriptions) subscription.dispose();
-        }
+            await verify({
+                provider, commands, registered, notifications, status, workbenchOpens: () => workbenchOpens, nativeStarts: () => nativeStarts,
+                modals, output, installerDownloads: () => installerDownloads,
+                releaseDiscoveries: () => releaseDiscoveries, setupHtml: () => setupHtml,
+                emitState: next => { state = next; stateListener?.(next); },
+                holdStart: () => {
+                    let entered!: () => void, release!: () => void;
+                    const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
+                    startGate = new Promise<void>(resolve => { release = resolve; });
+                    startEntered = entered;
+                    startRelease = release;
+                    return { entered: enteredPromise, release: () => { startRelease?.(); startGate = undefined; } };
+                },
+            });
+        } finally { for (const subscription of subscriptions) subscription.dispose(); }
     } finally { loader._load = original; }
+}
+
+test('the AIRK sidebar shows setup and routes without opening or closing its editor', async () => {
+    await inExtension({ kind: 'not_installed', predecessor: false }, async host => {
+        const labels = (await host.provider.getChildren()).map(item => item.label);
+        for (const expected of ['AIRK Service is not installed', 'Open Workbench', 'Open Management', 'Recent projects']) {
+            assert.ok(labels.includes(expected), expected + ' belongs in the sidebar.');
+        }
+        assert.equal(host.workbenchOpens(), 0);
+        assert.ok(!host.commands.includes('workbench.action.closeSidebar'));
+    });
+});
+
+test('a command refused while the service is stopped produces one actionable notification', async () => {
+    await inExtension({ kind: 'stopped', version: '1.9.1', explicitlyStopped: false }, async host => {
+        const connect = host.registered.get('airk.setupAgent');
+        assert.ok(connect, 'Activate the actual Connect Coding Agent command.');
+        await assert.rejects(async () => connect(), /AIRK Service is installed but not running/);
+        assert.deepEqual(host.notifications, [[
+            'AIRK: AIRK Service is installed but not running.',
+            'Start', 'Check again',
+        ]]);
+    });
+});
+
+test('Start AIRK Service reports starting and removes its own action while the native reply is pending', async () => {
+    const stopped: AirkctlState = { kind: 'stopped', version: '1.9.1', explicitlyStopped: false };
+    await inExtension(stopped, async host => {
+        const start = host.registered.get('airk.serviceStart');
+        assert.ok(start, 'Activate the actual Start AIRK Service command.');
+        const gate = host.holdStart();
+        const pending = start();
+        await gate.entered;
+        assert.match(host.status.text ?? '', /starting/i);
+        assert.equal(host.status.command, undefined);
+        assert.match(String(host.status.tooltip), /Wait for the service check to finish/);
+        const row = (await host.provider.getChildren()).find(item => item.label === 'AIRK Service is starting');
+        assert.ok(row);
+        assert.equal(row.command, undefined);
+        await start();
+        assert.equal(host.nativeStarts(), 1);
+
+        gate.release();
+        await pending;
+        host.emitState({ kind: 'ready', version: '1.9.1', capabilities: [], disabled: [], signature: 'signed' });
+        assert.equal(host.status.command, 'airk.workbench2.open');
+    });
+});
+
+test('a failed Start restores the stopped status action', async () => {
+    const stopped: AirkctlState = { kind: 'stopped', version: '1.9.1', explicitlyStopped: false };
+    await inExtension(stopped, async host => {
+        const start = host.registered.get('airk.serviceStart');
+        assert.ok(start);
+        await assert.rejects(async () => start(), /fictional start failure/);
+        assert.equal(host.status.command, 'airk.serviceStart');
+        assert.match(String(host.status.tooltip), /Click to start AIRK Service/);
+        const row = (await host.provider.getChildren()).find(item => item.label === 'AIRK Service is not running');
+        assert.equal(row?.command?.command, 'airk.serviceStart');
+    }, { start: Error('fictional start failure') });
+});
+
+test('an unexpected startup check failure explains the actual cause and offers Check again and Show Output', async () => {
+    const error = Object.assign(Error('fictional startup connection failure'), { code: 'service_unavailable' });
+    await inExtension({ kind: 'checking' }, async host => {
+        assert.deepEqual(host.notifications, [[
+            'AIRK: AIRK could not reach its local service. Open Service and recovery, check the service, and start it if stopped.',
+            'Check again', 'Show Output',
+        ]]);
+    }, { check: error });
+});
+
+test('the automatic installer review uses the approved three-line decision', async t => {
+    for (const platform of [
+        { target: 'x86_64-pc-windows-msvc', label: 'Windows (x64)', folderEnd: 'AIRK Service\\program', signature: 'authenticode', start: 'Starts at sign-in.' },
+        { target: 'aarch64-apple-darwin', label: 'macOS (Arm64)', folderEnd: 'Application Support/AIRK/program',
+            signature: 'developer_id', start: 'Starts once. macOS login startup is skipped.' },
+        { target: 'x86_64-unknown-linux-gnu', label: 'Linux (x64)', folderEnd: '.local/lib/airk-service',
+            signature: 'unsigned_digest', start: 'Starts at sign-in.' },
+    ] as const) {
+        await t.test(platform.label, async () => {
+            const offer: import('../airkctl/bootstrap/controller').InstallerOffer = {
+                version: '1.9.1', target: platform.target, name: 'fixture',
+                url: 'https://example.invalid/fixture', sha256: 'a'.repeat(64), bytes: 10 * 1024 * 1024,
+                signature: platform.signature, headlessArguments: ['--silent'],
+            };
+            await inExtension({ kind: 'not_installed', predecessor: false }, async host => {
+                const install = host.registered.get('airk.downloadService');
+                assert.ok(install);
+                await install();
+                assert.equal(host.modals.length, 1);
+                assert.equal(host.modals[0].message, 'Install AIRK Service 1.9.1?');
+                const lines = host.modals[0].detail.split('\n');
+                assert.equal(lines.length, 3);
+                assert.equal(lines[0], 'Installs AIRK Service 1.9.1 for this account on ' + platform.label + ', 10.0 MiB, verified official release.');
+                assert.ok(lines[1].startsWith('Folders: ') &&
+                    lines[1].endsWith(platform.folderEnd + '. Choose manual installation to pick other folders.'), 'Show the program folder in the decision.');
+                assert.equal(lines[2], platform.start);
+                assert.ok(host.output.some(line => line.startsWith('AIRK setup indexes folder: ')), 'Put the index location in AIRK Output.');
+                assert.ok(host.output.some(line => line.includes('reset acknowledgement')), 'Put predecessor guidance in AIRK Output.');
+                assert.equal(host.installerDownloads(), 0);
+            }, { offer });
+        });
+    }
 });

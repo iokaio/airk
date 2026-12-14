@@ -545,14 +545,20 @@ class VsixContracts(unittest.TestCase):
         walkthroughs = manifest["contributes"]["walkthroughs"]
         self.assertEqual(len(walkthroughs), 1)
         steps = walkthroughs[0]["steps"]
-        self.assertEqual(len(steps), 4)
-        self.assertEqual(len({step["id"] for step in steps}), len(steps))
-        for step in steps:
-            event, = step["completionEvents"]
-            self.assertTrue(event.startswith("onCommand:"))
-            command = event.removeprefix("onCommand:")
-            self.assertIn(command, commands)
-            self.assertIn("(command:" + command + ")", step["description"])
+        expected = [
+            ("airk.installServiceStep", "airk.serviceState == ready", ["airk.downloadService", "airk.serviceStart"]),
+            ("airk.trustWorkspaceStep", "isWorkspaceTrusted && config.airk.runtime.nativeExecution",
+             ["airk.manageWorkspaceTrust", "airk.enableNativeExecution"]),
+            ("airk.indexStep", "airk.setup.indexed", ["airk.management2.indexes"]),
+            ("airk.searchStep", "airk.setup.searched", ["airk.workbench2.open"]),
+            ("airk.setupAgentStep", "airk.setup.agentConnected", ["airk.setupAgent", "airk.management2.agents"]),
+        ]
+        self.assertEqual(len(steps), len(expected))
+        for step, (identifier, context, links) in zip(steps, expected):
+            self.assertEqual(step["id"], identifier)
+            self.assertEqual(step["completionEvents"], ["onContext:" + context])
+            self.assertEqual(re.findall(r"\(command:([^\)]+)\)", step["description"]), links)
+            self.assertTrue(set(links) <= commands)
             image = step["media"]["image"]
             self.assertTrue(step["media"]["altText"])
             self.assertIn(image, {"images/" + name for name in package.ILLUSTRATIONS})
