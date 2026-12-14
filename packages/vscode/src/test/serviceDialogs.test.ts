@@ -87,6 +87,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     const extension = Object.assign(Object.create(ctor.prototype), {
         airkctl: {
             state: { kind: 'ready', capabilities: ['agents-entry-remove/1'] },
+            checkForCommand: async () => ({ kind: 'ready' }),
             check: async () => ({ kind: 'ready', version: '1.9.1', capabilities: [], disabled: [], signature: 'signed' }),
             installation: { pointer: { install_id: 'verified-fictional-installation' } },
             session: { json: async (argv: string[]) => {

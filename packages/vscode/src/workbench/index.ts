@@ -8,7 +8,6 @@ import { chooseWorkbenchExport } from './export';
 import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
 import { evidencePayload, normalizeSelection } from './evidenceReads';
 import { presentError } from '../errorCatalog';
-import { nativeExecutionAllowed } from '../nativeGate';
 import { ACTION_LABELS, guidance } from '../airkctl/status/guidance';
 import { resultWorkbenchDestinations } from '../management/impact/resultData';
 
@@ -51,9 +50,16 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
         return routed.openDestination ? routed.openDestination(destination) : panel.open();
     };
     const canSearchSelection = async (): Promise<boolean> => {
-        const state: AirkctlState = !vscode.workspace.isTrusted ? { kind: 'gated', reason: 'workspace_untrusted' }
-            : !nativeExecutionAllowed() ? { kind: 'gated', reason: 'native_execution_disabled' }
-            : airkctl.state;
+        let state: AirkctlState;
+        try {
+            state = await airkctl.checkForCommand();
+        } catch (error) {
+            const presentation = presentError(errorOf(error), { action: 'check AIRK Service', dispatch: 'read' });
+            if (await vscode.window.showErrorMessage('AIRK: ' + presentation.message + ' ' + presentation.nextStep, 'Check again') === 'Check again') {
+                await vscode.commands.executeCommand('airk.checkAgain');
+            }
+            return false;
+        }
         if (state.kind === 'ready') return true;
         const advice = guidance(state);
         const action = advice.actions.at(0);

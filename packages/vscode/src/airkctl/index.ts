@@ -53,6 +53,7 @@ export class Airkctl {
     private current: AirkctlState = { kind: 'checking' };
     private readonly listeners = new Set<(state: AirkctlState) => void>();
     private checking?: Promise<AirkctlState>;
+    private commandChecks = 0;
     /** The program folder of the replacement notice in force, if any. */
     private replacing?: string;
     private noticeTimer?: ReturnType<typeof setInterval>;
@@ -126,6 +127,22 @@ export class Airkctl {
     noteReadInterruption(): void { if (this.current.kind === 'ready') { this.readInterrupted = true; } }
 
     get state(): AirkctlState { return this.current; }
+    get checkingForCommand(): boolean { return this.commandChecks > 0; }
+
+    /** Explicit commands use current consent and refresh a non-ready observation once. */
+    async checkForCommand(): Promise<AirkctlState> {
+        const gate = this.options.gate();
+        if (gate) return { kind: 'gated', reason: gate };
+        if (this.state.kind === 'ready') return this.state;
+        this.commandChecks++;
+        try {
+            const state = await this.check();
+            const changedGate = this.options.gate();
+            return changedGate ? { kind: 'gated', reason: changedGate } : state;
+        } finally {
+            this.commandChecks--;
+        }
+    }
     /** The verified installation, after a successful check. */
     get installation(): (Verification & { state: 'verified' }) | undefined { return this.verified; }
     onDidChangeState(listener: (state: AirkctlState) => void): { dispose(): void } {

@@ -621,7 +621,8 @@ export class SplitExtension implements vscode.Disposable {
         if (state.kind === 'ready') { void this.retireStdioEntries(); }
         // Notify once per distinct state; the site opens only on a user action.
         const key = JSON.stringify([state.kind, 'code' in state ? state.code : undefined, 'reason' in state ? state.reason : undefined]);
-        if (advice.severity === 'none' || key === this.lastNotified) { return; }
+        // The waiting command presents its own outcome after this fresh check.
+        if (this.airkctl.checkingForCommand || advice.severity === 'none' || key === this.lastNotified) { return; }
         this.lastNotified = key;
         if (state.kind === 'not_installed' && setupPending) {
             this.notify('warning', 'Review the previous AIRK setup attempt before trying again.', setupRecovery);
@@ -984,18 +985,13 @@ export class SplitExtension implements vscode.Disposable {
         this.definitions.fire();
     }
 
-    private interactiveState(): AirkctlState {
-        if (!vscode.workspace.isTrusted) return { kind: 'gated', reason: 'workspace_untrusted' };
-        if (!nativeExecutionAllowed()) return { kind: 'gated', reason: 'native_execution_disabled' };
-        return this.airkctl.state;
-    }
     private notifyUnavailable(state: AirkctlState): void {
         const advice = guidance(state);
         this.notify(advice.severity === 'none' ? 'info' : advice.severity, stateMessage(state),
             advice.actions.length ? advice.actions : ['airk.showSetup']);
     }
     async requireReady(): Promise<void> {
-        const state = this.interactiveState();
+        const state = await this.airkctl.checkForCommand();
         if (state.kind !== 'ready') {
             this.notifyUnavailable(state);
             throw Object.assign(new Error(stateMessage(state)), { alreadyNotified: true });
@@ -1003,7 +999,7 @@ export class SplitExtension implements vscode.Disposable {
     }
     /** Open standalone AIRK Management in the default browser. */
     async openAdmin(target: AdminTarget = { page: 'overview' }): Promise<void> {
-        const state = this.interactiveState();
+        const state = await this.airkctl.checkForCommand();
         if (state.kind !== 'ready' && state.kind !== 'stopped') {
             this.notifyUnavailable(state);
             return;

@@ -6,6 +6,7 @@ import Module from 'node:module';
 import { Script } from 'node:vm';
 import test from 'node:test';
 import { setTimeout as simulatedDelay } from 'node:timers/promises';
+import { Airkctl, type AirkctlState } from '../airkctl';
 import { WorkbenchOwnerError } from '../airkctl/workbenchOwner';
 
 const wire = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../fixtures/wire/workbench_scope_evidence_cases.json'), 'utf8'));
@@ -540,7 +541,13 @@ test('Search Selection explains a closed gate or missing editor and never search
     };
     const editor = window.activeTextEditor;
     const { api } = loadWithVscode(f.stub);
-    const owner = api.registerWorkbenchVscode(f.context, f.host, { session: f.session, state: { kind: 'ready' } } as any, { appendLine() {} });
+    const airkctl = {
+        session: f.session, state: { kind: 'ready' },
+        options: { gate: () => f.stub.workspace.isTrusted ? undefined : 'workspace_untrusted' },
+        checkForCommand: Airkctl.prototype.checkForCommand,
+        check: async () => { assert.fail('A blocked or already ready command must not check the service.'); },
+    };
+    const owner = api.registerWorkbenchVscode(f.context, f.host, airkctl as any, { appendLine() {} });
     try {
         const search = f.commands.get('airk.workbench2.searchSelection')!;
         f.stub.workspace.isTrusted = false;
@@ -564,17 +571,41 @@ test('Search Selection explains a closed gate or missing editor and never search
     } finally { owner.dispose(); }
 });
 
-test('Workbench 2 commands open the editor panel and carry the selected query through one read only', async () => {
+test('Workbench 2 searches once after refreshing a stale stopped service', { timeout: 5000 }, async () => {
     const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
     const output: string[] = [];
-    const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session, state: { kind: 'ready' } } as any, { appendLine: (line: string) => output.push(line) });
+    let entered!: () => void, release!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let checks = 0;
+    const airkctl = {
+        session: f.session,
+        state: { kind: 'stopped', version: '1.9.1', explicitlyStopped: false } as AirkctlState,
+        options: { gate: () => undefined },
+        commandChecks: 0,
+        checkForCommand: Airkctl.prototype.checkForCommand,
+        async check(): Promise<AirkctlState> {
+            checks++;
+            entered();
+            await held;
+            this.state = { kind: 'ready', version: '1.9.1', capabilities: [], disabled: [], signature: 'signed' };
+            return this.state;
+        },
+    };
+    const owned = api.registerWorkbenchVscode(f.context, f.host, airkctl as any, { appendLine: (line: string) => output.push(line) });
     assert.deepEqual([...f.commands.keys()], [
         'airk.workbench2.exportRecords', 'airk.workbench2.runRecordRequest', 'airk.workbench2.open',
         'airk.workbench2.searchSelection', 'airk.feedback',
     ]);
     await f.commands.get('airk.workbench2.open')!(); assert.equal(f.panels.length, 1); assert.equal(f.invocations.length, 0);
     assert.match(f.panels[0].webview.html, /<body[^>]*data-airk-appearance="light"/);
-    await f.commands.get('airk.workbench2.searchSelection')!();
+    const searching = f.commands.get('airk.workbench2.searchSelection')!();
+    await started;
+    try {
+        assert.equal(f.invocations.length, 0, 'Search waits for the fresh readiness result.');
+    } finally { release(); }
+    await searching;
+    assert.equal(checks, 1);
     assert.equal(f.panels.length, 1, 'the editor panel is a singleton'); assert.equal(f.invocations.length, 1);
     assert.deepEqual(f.invocations[0].slice(0, 4), ['tools', 'call', 'airk_find_code', '--args']);
     const searchArgs = JSON.parse(f.invocations[0][f.invocations[0].indexOf('--args') + 1]);

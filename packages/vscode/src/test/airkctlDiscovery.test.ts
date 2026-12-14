@@ -418,6 +418,51 @@ test('a verified pointer with a contradictory version or unknown status cannot o
     }
 });
 
+test('an interactive command gates first and waits for one delayed startup check', { timeout: 5000 }, async () => {
+    const { host, installId } = sessionInstall();
+    const installed = serviceStatus(installId);
+    const launches: string[][] = [];
+    let gate: 'workspace_untrusted' | 'native_execution_disabled' | undefined;
+    let entered!: () => void, release!: () => void;
+    const probing = new Promise<void>(resolve => { entered = resolve; });
+    const replying = new Promise<void>(resolve => { release = resolve; });
+    const airkctl = new Airkctl({
+        clientVersion: '1.9.0', verifyHost: host, gate: () => gate, noticePollMs: 0,
+        spawner: async (_file, argv) => {
+            launches.push([...argv]);
+            if (argv[0] === 'version') return commandResult(doc({ capabilities: superset, executable_sha256: '1'.repeat(64),
+                installation: { ...installed.installation, pair: 'exact' } }));
+            entered();
+            await replying;
+            return commandResult({ ...installed, service: {
+                state: 'running', health: { instance: 'fixture' }, explicitly_stopped: false, pending_lifecycle: null,
+            } });
+        },
+    });
+    try {
+        for (const reason of ['workspace_untrusted', 'native_execution_disabled'] as const) {
+            gate = reason;
+            assert.deepEqual(await airkctl.checkForCommand(), { kind: 'gated', reason });
+            assert.equal(airkctl.state.kind, 'checking', 'A refused command did not run discovery.');
+            assert.deepEqual(launches, []);
+        }
+        gate = undefined;
+        let completed = false;
+        const pending = airkctl.checkForCommand().then(result => { completed = true; return result; });
+        await probing;
+        assert.equal(completed, false);
+        assert.equal(airkctl.checkingForCommand, true);
+        release();
+        assert.equal((await pending).kind, 'ready');
+        assert.equal(airkctl.checkingForCommand, false);
+        assert.equal((await airkctl.checkForCommand()).kind, 'ready');
+        assert.deepEqual(launches, [['version', '--output', 'json'], ['service', 'status', '--output', 'json']]);
+    } finally {
+        release();
+        airkctl.dispose();
+    }
+});
+
 test('a stopped window sees an external start through local status polling only', async () => {
     const { host, installId } = sessionInstall();
     const installed = serviceStatus(installId);

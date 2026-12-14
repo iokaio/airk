@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import Module from 'node:module';
 import test from 'node:test';
 
+import { Airkctl as RealAirkctl, type AirkctlOptions } from '../airkctl';
 import type { AirkctlState } from '../airkctl/states';
 
 type Child = { label?: string; command?: { command: string } };
@@ -27,6 +28,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
     emitState(state: AirkctlState): void;
     nativeStarts(): number;
     discoveryReads(): number;
+    browserOpens: readonly (readonly string[])[];
     installTabs(): number;
     reveals(): number;
     modals: { message: string; detail: string }[];
@@ -40,12 +42,14 @@ async function inExtension(state: AirkctlState, verify: (host: {
     start?: Error;
     blockedSetup?: boolean;
     untrusted?: boolean;
+    nativeDisabled?: boolean;
     offer?: import('../airkctl/bootstrap/controller').InstallerOffer;
 } = {}): Promise<void> {
     const disposable = () => ({ dispose() {} });
     const commands: string[] = [];
     const registered = new Map<string, Command>();
     const notifications: string[][] = [];
+    const browserOpens: (readonly string[])[] = [];
     const modals: { message: string; detail: string }[] = [];
     const output: string[] = [];
     let workbenchOpens = 0;
@@ -120,7 +124,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
         workspace: {
             workspaceFolders: [],
             isTrusted: !options.blockedSetup && !options.untrusted,
-            getConfiguration: () => ({ inspect: () => ({ defaultValue: true, globalValue: !options.blockedSetup }), get: (key: string) => key !== 'mcp.registrationEnabled' }),
+            getConfiguration: () => ({ inspect: () => ({ defaultValue: true, globalValue: !options.blockedSetup && !options.nativeDisabled }), get: (key: string) => key !== 'mcp.registrationEnabled' }),
             onDidChangeWorkspaceFolders: disposable,
             onDidGrantWorkspaceTrust: disposable,
             onDidChangeConfiguration: disposable,
@@ -138,7 +142,15 @@ async function inExtension(state: AirkctlState, verify: (host: {
         if (name === './airkctl/index') return {
             ...original.call(loader, name, ...args) as object,
             Airkctl: class {
+                private commandChecks = 0;
+                constructor(private readonly options: Pick<AirkctlOptions, 'gate'>) {}
                 get state() { return state; }
+                get checkingForCommand() { return this.commandChecks > 0; }
+                checkForCommand = RealAirkctl.prototype.checkForCommand;
+                async openAdmin(args: readonly string[]) {
+                    browserOpens.push([...args]);
+                    return { class: 'success' };
+                }
                 async check() {
                     discoveryReads++;
                     checkEntered?.();
@@ -195,7 +207,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
             assert.ok(provider, 'Activation must register the AIRK view.');
             await verify({
                 provider, commands, registered, notifications, status, workbenchOpens: () => workbenchOpens, nativeStarts: () => nativeStarts,
-                discoveryReads: () => discoveryReads, installTabs: () => installTabs, reveals: () => reveals,
+                browserOpens, discoveryReads: () => discoveryReads, installTabs: () => installTabs, reveals: () => reveals,
                 modals, output, installerDownloads: () => installerDownloads,
                 releaseDiscoveries: () => releaseDiscoveries, setupHtml: () => setupHtml,
                 sendSetupMessage: async message => { await setupMessage?.(message); },
@@ -238,11 +250,18 @@ test('the AIRK sidebar shows setup and routes without opening or closing its edi
     });
 });
 
-test('a command refused while the service is stopped produces one actionable notification', async () => {
-    await inExtension({ kind: 'stopped', version: '1.9.1', explicitlyStopped: false }, async host => {
+test('a fresh check that finds the service stopped produces one actionable notification', { timeout: 5000 }, async () => {
+    await inExtension({ kind: 'checking' }, async host => {
         const connect = host.registered.get('airk.setupAgent');
         assert.ok(connect, 'Activate the actual Connect Coding Agent command.');
-        await connect();
+        const probe = host.holdCheck();
+        const pending = connect();
+        await probe.entered;
+        try {
+            host.emitState({ kind: 'stopped', version: '1.9.1', explicitlyStopped: false });
+            assert.deepEqual(host.notifications, [], 'The pending command owns the refusal notice.');
+        } finally { probe.release(); }
+        await pending;
         assert.deepEqual(host.notifications, [[
             'AIRK: AIRK Service is installed but not running.',
             'Start', 'Check again',
@@ -390,19 +409,61 @@ test('a gated window gives one notification for each observed prerequisite', asy
     });
 });
 
-test('palette commands explain workspace trust without starting discovery', async () => {
-    await inExtension({ kind: 'ready', version: '1.9.1', capabilities: [], disabled: [], signature: 'signed' }, async host => {
+test('palette commands explain workspace trust or disabled native execution without starting discovery', async t => {
+    for (const fixture of [
+        { options: { untrusted: true, nativeDisabled: true }, reason: 'AIRK is paused until you trust this workspace.', action: 'Manage Workspace Trust' },
+        { options: { nativeDisabled: true }, reason: 'Native execution is off. AIRK cannot run on this computer from this window.', action: 'Enable Native Execution' },
+    ]) {
+        await t.test(fixture.action, async () => {
+            await inExtension({ kind: 'checking' }, async host => {
+                const readers = host.discoveryReads();
+                for (const id of ['airk.openAdmin', 'airk.setupAgent', 'airk.manageVscodeMcp']) {
+                    const command = host.registered.get(id);
+                    assert.ok(command);
+                    await command();
+                }
+                assert.deepEqual(host.notifications, Array.from({ length: 3 }, () => ['AIRK: ' + fixture.reason, fixture.action]));
+                assert.equal(host.discoveryReads(), readers);
+                assert.deepEqual(host.browserOpens, []);
+            }, fixture.options);
+        });
+    }
+});
+
+test('Connect Coding Agent rechecks a stale stopped service before deciding it is unavailable', { timeout: 5000 }, async () => {
+    await inExtension({ kind: 'stopped', version: '1.9.1', explicitlyStopped: false }, async host => {
+        const connect = host.registered.get('airk.setupAgent');
+        assert.ok(connect);
         const readers = host.discoveryReads();
-        for (const id of ['airk.openAdmin', 'airk.setupAgent', 'airk.manageVscodeMcp']) {
-            const command = host.registered.get(id);
-            assert.ok(command);
-            await command();
-        }
-        assert.deepEqual(host.notifications, [
-            ['AIRK: AIRK is paused until you trust this workspace.', 'Manage Workspace Trust'],
-            ['AIRK: AIRK is paused until you trust this workspace.', 'Manage Workspace Trust'],
-            ['AIRK: AIRK is paused until you trust this workspace.', 'Manage Workspace Trust'],
-        ]);
-        assert.equal(host.discoveryReads(), readers);
-    }, { untrusted: true });
+        const probe = host.holdCheck();
+        const pending = connect();
+        await probe.entered;
+        try {
+            assert.deepEqual(host.notifications, []);
+            host.emitState({ kind: 'ready', version: '1.9.1', capabilities: [], disabled: [], signature: 'signed' });
+        } finally { probe.release(); }
+        await pending;
+        assert.equal(host.discoveryReads(), readers + 1);
+        assert.deepEqual(host.notifications, [['AIRK: Open a local folder to connect an agent to it.', 'Open Agents']]);
+    });
+});
+
+test('Open Management in Browser waits for an in-flight startup check', { timeout: 5000 }, async () => {
+    await inExtension({ kind: 'checking' }, async host => {
+        const open = host.registered.get('airk.openAdmin');
+        assert.ok(open);
+        const readers = host.discoveryReads();
+        const probe = host.holdCheck();
+        const pending = open();
+        await probe.entered;
+        try {
+            assert.deepEqual(host.browserOpens, []);
+            assert.deepEqual(host.notifications, []);
+            host.emitState({ kind: 'ready', version: '1.9.1', capabilities: [], disabled: [], signature: 'signed' });
+        } finally { probe.release(); }
+        await pending;
+        assert.equal(host.discoveryReads(), readers + 1);
+        assert.deepEqual(host.browserOpens, [['--page', 'overview']]);
+        assert.deepEqual(host.notifications, []);
+    });
 });
