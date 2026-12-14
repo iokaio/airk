@@ -169,7 +169,7 @@ words: service status, is it running, health, service health, check service, run
 
 - `airk service status`: the installation, whether the service runs, a saved Stop, and any unfinished stop or restart. It never starts the service.
 - `airk service health`: exits nonzero unless the service is running and healthy.
-- `airk index status`: the selected index's publication, freshness, coverage and job status.
+- `airk index status`: the selected index's publication, freshness, coverage and job status. Text can summarize vector progress or readiness. Use `airk index status --output json` in scripts that read the full status.
 
 A healthy service answers requests; that alone does not show that indexing is advancing. Use `airk progress` for that. If the service is down, open the service startup guide.
 
@@ -1513,7 +1513,7 @@ words: workbench console, terminal chat, prepare and send an interactive termina
 
 Run `{{client}} workbench` or `{{client}} workbench --console`. Use `{{client}} workbench --web` for the browser and keep its terminal open while you use agent chat.
 
-In the console, press F1 to browse Actions or filter All commands. Enter runs a typed slash command or previews plain text. Pasted text stays in the composer for review. F5 previews the draft. F6 requests Send confirmation and F2 submits the typed confirmation or a selected permission answer. F8 or Ctrl+C stops a running turn. When idle, press Ctrl+C twice within two seconds to exit. Ctrl+Q and F10 also exit.
+In the console, press F1 to browse Actions or filter All commands. Enter runs a typed slash command and previews plain or pasted text. Use F2 to run a single-line slash command that includes pasted text. F5 previews the draft. F6 requests Send confirmation and F2 submits the typed confirmation or a selected permission answer. F8 or Ctrl+C stops a running turn. When idle, press Ctrl+C twice within two seconds to exit. Ctrl+Q and F10 also exit.
 
 | Task | Terminal Workbench | Browser and VS Code Workbench |
 | --- | --- | --- |
