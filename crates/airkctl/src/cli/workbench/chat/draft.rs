@@ -9,7 +9,7 @@ use airk_core::workbench_packet::{
 use airk_core::{combined_reads::QualifiedOrigin, identity::Sha256Digest};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 pub(super) const COMMANDS: &str = "/draft <prompt> | show
 /context on|off|list|budget <bytes>|add <evidence JSON>
@@ -20,10 +20,14 @@ pub(super) const COMMANDS: &str = "/draft <prompt> | show
 
 use crate::agents::skills::release_skills;
 
+const ACTIVE_EVIDENCE_LIMIT: usize = 128;
+const REMOVED_EVIDENCE_LIMIT: usize = 32;
+
 #[derive(Clone, Default)]
 pub(super) struct DraftEdits {
     pub(super) source_hashes: BTreeMap<Incarnation, (QualifiedOrigin, Sha256Digest)>,
     pub(super) screen_summaries: BTreeMap<Incarnation, String>,
+    pub(super) removed_evidence: VecDeque<EvidenceDraft>,
     base: bool,
     activity: Option<String>,
     previous_history: BTreeMap<usize, HistoryChoice>,
@@ -36,6 +40,107 @@ pub(super) enum Action {
 }
 
 impl DraftEdits {
+    pub(super) fn evidence<'a>(
+        &'a self,
+        draft: &'a TurnDraft,
+    ) -> impl Iterator<Item = &'a EvidenceDraft> {
+        draft.evidence.iter().chain(&self.removed_evidence)
+    }
+
+    pub(super) fn require_evidence_room(draft: &TurnDraft) -> Result<(), ErrorLine> {
+        if draft.evidence.len() >= ACTIVE_EVIDENCE_LIMIT {
+            return Err(ErrorLine::new(
+                ExitClass::Refused,
+                "workbench_draft_full",
+                false,
+                "The draft can hold 128 active items. Remove another evidence item first.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn discard_metadata(&mut self, key: Incarnation) {
+        self.source_hashes.remove(&key);
+        self.screen_summaries.remove(&key);
+    }
+
+    pub(super) fn keep_removed(&mut self, mut item: EvidenceDraft) {
+        item.removed = true;
+        if self.removed_evidence.len() == REMOVED_EVIDENCE_LIMIT
+            && let Some(oldest) = self.removed_evidence.pop_front()
+        {
+            self.discard_metadata(oldest.id);
+        }
+        self.removed_evidence.push_back(item);
+    }
+
+    pub(super) fn forget_removed(&mut self) {
+        while let Some(item) = self.removed_evidence.pop_front() {
+            self.discard_metadata(item.id);
+        }
+    }
+
+    pub(super) fn change_evidence(
+        &mut self,
+        draft: &mut TurnDraft,
+        key: Incarnation,
+        action: &str,
+        text: &str,
+    ) -> Result<(), ErrorLine> {
+        let active = draft.evidence.iter().position(|item| item.id == key);
+        let removed = self.removed_evidence.iter().position(|item| item.id == key);
+        match (action, text, active, removed) {
+            ("remove", "", Some(index), _) => {
+                self.keep_removed(draft.evidence.remove(index));
+                return Ok(());
+            }
+            ("restore", "", _, Some(index)) => {
+                Self::require_evidence_room(draft)?;
+                let mut item = self
+                    .removed_evidence
+                    .remove(index)
+                    .expect("position exists");
+                item.removed = false;
+                draft.evidence.push(item);
+                return Ok(());
+            }
+            ("remove", "", None, Some(_)) | ("restore", "", Some(_), None) => return Ok(()),
+            ("forget", "", Some(index), _) => {
+                draft.evidence.remove(index);
+                self.discard_metadata(key);
+                return Ok(());
+            }
+            ("forget", "", _, Some(index)) => {
+                self.removed_evidence.remove(index);
+                self.discard_metadata(key);
+                return Ok(());
+            }
+            _ => {}
+        }
+        let item = active
+            .map(|index| &mut draft.evidence[index])
+            .or_else(|| removed.and_then(|index| self.removed_evidence.get_mut(index)))
+            .ok_or_else(|| refusal("The selected evidence item is unavailable."))?;
+        let mut proposed = item.clone();
+        match (action, text) {
+            ("pin" | "unpin", "") => proposed.pinned = action == "pin",
+            ("original", "") => proposed.edit = EvidenceEdit::Original,
+            ("edit", text) => proposed.edit = EvidenceEdit::Replace(text.into()),
+            ("trim", text) => {
+                let (start, end) = word(text);
+                let (Ok(start), Ok(end)) = (start.parse(), end.parse()) else {
+                    return Err(refusal("Use two original UTF-8 byte offsets for a trim."));
+                };
+                proposed.edit = EvidenceEdit::Trim { start, end };
+            }
+            _ => return Err(refusal("Choose an evidence action from /help commands.")),
+        }
+        validate_evidence_draft(&proposed)
+            .map_err(|_| refusal("The evidence edit or trim is invalid."))?;
+        *item = proposed;
+        Ok(())
+    }
+
     pub(super) fn apply(
         &mut self,
         draft: &mut TurnDraft,
@@ -44,7 +149,11 @@ impl DraftEdits {
     ) -> Result<Action, ErrorLine> {
         match (verb, arg) {
             ("/draft", "show") => return Ok(Action::Display(json!(draft))),
-            ("/context", "list") => return Ok(Action::Display(json!(draft.evidence))),
+            ("/context", "list") => {
+                return Ok(Action::Display(json!(
+                    self.evidence(draft).collect::<Vec<_>>()
+                )));
+            }
             ("/history", "list") => return Ok(Action::Display(json!(draft.history))),
             ("/skill", "show") => return Ok(Action::Display(json!(draft.skill))),
             ("/skill", "list") => {
@@ -61,7 +170,7 @@ impl DraftEdits {
         let mut proposed = draft.clone();
         let mut edits = self.clone();
         match verb {
-            "/context" => context(&mut proposed, arg)?,
+            "/context" => edits.context(&mut proposed, arg)?,
             "/history" => edits.history(&mut proposed, arg)?,
             "/skill" => edits.skill(&mut proposed, arg)?,
             _ => proposed.prompt = arg.to_owned(),
@@ -171,60 +280,45 @@ impl DraftEdits {
         });
         Ok(())
     }
-}
 
-fn context(draft: &mut TurnDraft, arg: &str) -> Result<(), ErrorLine> {
-    let (action, rest) = word(arg);
-    match (action, rest) {
-        ("on" | "off", "") => draft.context_enabled = action == "on",
-        ("budget", rest) => {
-            let bytes = rest
-                .parse::<u32>()
-                .ok()
-                .filter(|n| (DEFAULT_ATTACHMENT_BYTES..=MAX_ATTACHMENT_BYTES).contains(n))
-                .ok_or_else(|| refusal("Use a context budget from 4096 through 32768 bytes."))?;
-            draft.attachment_budget_bytes = Some(bytes);
-        }
-        ("add", rest) => {
-            let item: EvidenceDraft = parse(rest)?;
-            if draft.evidence.len() >= 128 || draft.evidence.iter().any(|row| row.id == item.id) {
-                return Err(refusal(
-                    "Context is full or the evidence ID already exists.",
-                ));
+    fn context(&mut self, draft: &mut TurnDraft, arg: &str) -> Result<(), ErrorLine> {
+        let (action, rest) = word(arg);
+        match (action, rest) {
+            ("on" | "off", "") => draft.context_enabled = action == "on",
+            ("budget", rest) => {
+                let bytes = rest
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| (DEFAULT_ATTACHMENT_BYTES..=MAX_ATTACHMENT_BYTES).contains(n))
+                    .ok_or_else(|| {
+                        refusal("Use a context budget from 4096 through 32768 bytes.")
+                    })?;
+                draft.attachment_budget_bytes = Some(bytes);
             }
-            validate_evidence_draft(&item)
-                .map_err(|_| refusal("The evidence origin or excerpt is invalid."))?;
-            draft.evidence.push(item);
-        }
-        (action, rest) => {
-            let (key, text) = word(rest);
-            let key: Incarnation = key
-                .parse()
-                .map_err(|_| refusal("Use an evidence ID from /context list."))?;
-            let item = draft
-                .evidence
-                .iter_mut()
-                .find(|item| item.id == key)
-                .ok_or_else(|| refusal("The selected evidence item is unavailable."))?;
-            match (action, text) {
-                ("pin" | "unpin", "") => item.pinned = action == "pin",
-                ("remove" | "restore", "") => item.removed = action == "remove",
-                ("original", "") => item.edit = EvidenceEdit::Original,
-                ("edit", text) => item.edit = EvidenceEdit::Replace(text.into()),
-                ("trim", text) => {
-                    let (start, end) = word(text);
-                    let (Ok(start), Ok(end)) = (start.parse(), end.parse()) else {
-                        return Err(refusal("Use two original UTF-8 byte offsets for a trim."));
-                    };
-                    item.edit = EvidenceEdit::Trim { start, end };
+            ("add", rest) => {
+                let item: EvidenceDraft = parse(rest)?;
+                if self.evidence(draft).any(|row| row.id == item.id) {
+                    return Err(refusal("The evidence ID already exists."));
                 }
-                _ => return Err(refusal("Choose a context action from /help.")),
+                validate_evidence_draft(&item)
+                    .map_err(|_| refusal("The evidence origin or excerpt is invalid."))?;
+                if item.removed {
+                    self.keep_removed(item);
+                } else {
+                    Self::require_evidence_room(draft)?;
+                    draft.evidence.push(item);
+                }
             }
-            validate_evidence_draft(item)
-                .map_err(|_| refusal("The evidence edit or trim is invalid."))?;
+            (action, rest) => {
+                let (key, text) = word(rest);
+                let key: Incarnation = key
+                    .parse()
+                    .map_err(|_| refusal("Use an evidence ID from /context list."))?;
+                self.change_evidence(draft, key, action, text)?;
+            }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 fn word(text: &str) -> (&str, &str) {

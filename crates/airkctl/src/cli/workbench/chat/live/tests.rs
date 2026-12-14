@@ -57,7 +57,7 @@ fn witnessed_run_fixture() -> (
 
 #[test]
 fn ordinary_command_palette_shows_named_tasks_without_shell_syntax() {
-    let picker = Panels::palette("related code");
+    let picker = Panels::actions("related code", false, false, false);
     assert_eq!(picker.label, "Workbench tasks");
     assert_eq!(picker.choices.len(), 1);
     assert_eq!(picker.choices[0].command, "/related");
@@ -260,7 +260,7 @@ fn capture_windowed_console_results() {
     let available = cases.run_choices();
     let deadline = Instant::now() + Duration::from_secs(150);
     let command_lines = console_commands().collect::<Vec<_>>().join("\n");
-    let palette = Panels::palette("");
+    let palette = Panels::actions("", false, false, false);
     let tasks = palette.list(0);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -280,7 +280,7 @@ fn capture_windowed_console_results() {
             command_lines.as_str(),
             "/help commands",
         ),
-        ("Workbench tasks", tasks.as_str(), ""),
+        ("Commands", tasks.as_str(), ""),
         ("Help", help.as_str(), "/help How do I create an index?"),
     ];
     let mut page = 0;
@@ -677,6 +677,7 @@ fn console_with_active_turn(
         indexes: Vec::new(),
         adapter: "fixture".into(),
         permission: None,
+        startup_notice: None,
         read_only: true,
         allow_subagents: false,
         pending: BTreeMap::new(),
@@ -817,6 +818,91 @@ fn terminal_send_requires_a_fresh_confirmation_on_its_own_line() {
         consume_confirmation(&mut changed, "SEND 07070707"),
         Some(false)
     );
+}
+
+#[test]
+fn terminal_removed_evidence_does_not_consume_core_draft_capacity() -> anyhow::Result<()> {
+    let ident = |number| Incarnation::from_bytes([number; 16]);
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../airk-core/tests/fixtures/workbench_packet/cases-v1.json"
+    )))?;
+    let mut draft = TurnDraft {
+        revision: ident(250),
+        read_scope_id: "ab".repeat(32).parse()?,
+        destination: "Fixture review".into(),
+        prompt: "Check the active evidence.".into(),
+        context_enabled: true,
+        attachment_budget_bytes: None,
+        history: Vec::new(),
+        skill: None,
+        evidence: Vec::new(),
+    };
+    let mut edits = DraftEdits::default();
+    for number in 1..=33 {
+        let key = ident(number);
+        let item = serde_json::from_value(serde_json::json!({
+            "id": key,
+            "origin": fixture["origin"],
+            "lines": {"first": 1, "last": 2},
+            "original_text": "discarded fixture note",
+            "edit": "original",
+            "removed": false,
+            "pinned": false
+        }))?;
+        draft.evidence.push(item);
+        edits
+            .screen_summaries
+            .insert(key, format!("Retained item {number}"));
+        edits
+            .change_evidence(&mut draft, key, "remove", "")
+            .expect("an active item can be removed");
+    }
+    assert_eq!(edits.removed_evidence.len(), 32);
+    assert_eq!(edits.removed_evidence.front().unwrap().id, ident(2));
+    assert!(!edits.screen_summaries.contains_key(&ident(1)));
+
+    for number in 34..=161 {
+        draft
+            .evidence
+            .push(serde_json::from_value(serde_json::json!({
+                "id": ident(number),
+                "origin": fixture["origin"],
+                "lines": {"first": 1, "last": 2},
+                "original_text": "active fixture note",
+                "edit": "original",
+                "removed": false,
+                "pinned": false
+            }))?);
+    }
+    assert_eq!(draft.evidence.len(), 128);
+    let refused = edits
+        .change_evidence(&mut draft, ident(2), "restore", "")
+        .unwrap_err();
+    assert_eq!(refused.code, "workbench_draft_full");
+    assert_eq!(edits.removed_evidence.len(), 32);
+    assert_eq!(edits.removed_evidence.front().unwrap().id, ident(2));
+
+    let frozen = airk_core::workbench_packet::freeze_turn(&draft, draft.revision, ident(251));
+    let TurnOutcome::Ready { request, .. } = frozen.outcome else {
+        panic!("128 active items must prepare with 32 local removals");
+    };
+    let attachment = std::str::from_utf8(request.attachment_bytes())?;
+    assert!(attachment.contains("active fixture note"));
+    assert!(!attachment.contains("discarded fixture note"));
+
+    edits
+        .change_evidence(&mut draft, ident(34), "forget", "")
+        .unwrap();
+    edits
+        .change_evidence(&mut draft, ident(2), "restore", "")
+        .unwrap();
+    assert_eq!(draft.evidence.last().unwrap().id, ident(2));
+    assert!(edits.screen_summaries.contains_key(&ident(2)));
+    edits.forget_removed();
+    assert!(edits.removed_evidence.is_empty());
+    assert_eq!(edits.screen_summaries.len(), 1);
+    Ok(())
 }
 
 #[test]

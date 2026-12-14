@@ -797,18 +797,25 @@ pub(super) fn evidence_origin(item: &airk_core::workbench_packet::EvidenceDraft)
 }
 
 pub(super) fn preview_omissions(
-    evidence: &[airk_core::workbench_packet::EvidenceDraft],
+    chat: &Chat,
     receipt: &airk_core::workbench_packet::PacketReceipt,
 ) -> String {
     use airk_core::workbench_packet::OmissionReason;
-    let mut text = format!("Local omissions: {}", receipt.omissions.len());
+    let mut text = format!(
+        "Local omissions: {}",
+        receipt.omissions.len() + chat.edits.removed_evidence.len()
+    );
+    for item in &chat.edits.removed_evidence {
+        let _ = write!(text, "\n{} · Removed from the draft", evidence_origin(item));
+    }
     for (position, omitted) in receipt.omissions.iter().enumerate() {
         let numbered = || format!("Evidence {}", position + 1);
         let (label, reason) = if omitted.reason == OmissionReason::SecretRedaction {
             (numbered(), "Details withheld to protect sensitive content")
         } else {
-            let label = evidence
-                .iter()
+            let label = chat
+                .edits
+                .evidence(&chat.draft)
                 .find(|item| item.id == omitted.item_id)
                 .map_or_else(numbered, |item| evidence_origin(item).to_owned());
             let reason = if omitted.reason == OmissionReason::UserRemoved {
@@ -1096,8 +1103,17 @@ impl Panels {
             return self.body.clone();
         }
         let mut out = self.body.clone();
-        let start = selected.saturating_sub(1);
-        let end = (start + 4).min(self.choices.len());
+        let grouped = self.label == "Commands";
+        let start = if grouped {
+            0
+        } else {
+            selected.saturating_sub(1)
+        };
+        let end = if grouped {
+            self.choices.len()
+        } else {
+            (start + 4).min(self.choices.len())
+        };
         let _ = writeln!(
             out,
             "\nShowing {}–{} of {} · Up/Down selects",
@@ -1207,7 +1223,65 @@ impl Panels {
         }
     }
 
-    pub fn palette(filter: &str) -> Self {
+    pub fn actions(filter: &str, all: bool, review: bool, pending: bool) -> Self {
+        if all || !filter.is_empty() {
+            let mut panel = Self::palette(filter);
+            if all {
+                panel.label = "All commands";
+            }
+            for item in &mut panel.choices {
+                if item.command == "/send" && !review {
+                    item.label
+                        .push_str(" · Needs a reviewed preview. Run /preview first.");
+                }
+                if item.command.starts_with("/permission ") && !pending {
+                    item.label.push_str(" · No permission request is waiting.");
+                }
+            }
+            return panel;
+        }
+        let choices = [
+            ("Search · Search indexed passages", "/search"),
+            ("Search · Open a passage", "/excerpt"),
+            ("Search · Find code", "/find"),
+            ("Draft and send · Review evidence", "/evidence"),
+            ("Draft and send · Check agents", "/clients"),
+            ("Draft and send · Review permission", "/mode"),
+            ("Draft and send · Preview", "/preview"),
+            (
+                if review {
+                    "Draft and send · Send"
+                } else {
+                    "Draft and send · Send needs a reviewed preview. Run /preview first."
+                },
+                "/send",
+            ),
+            ("Records · Browse records", "/records"),
+            ("Records · Open a record", "/record"),
+            ("Help · Search release guides", "/help"),
+            ("Help · Prepare read-only Help chat", "/help-chat"),
+            ("Help · Review feedback before posting", "/feedback"),
+            ("All commands", ""),
+        ]
+        .into_iter()
+        .map(|(label, command)| Choice {
+            label: label.into(),
+            command: command.into(),
+            detail: String::new(),
+        })
+        .collect::<Vec<_>>();
+        Self {
+            label: "Commands",
+            body: "Type to filter commands.".into(),
+            choices,
+            footer: Some(
+                "Up/Down select · Enter stage or open · Esc back · F5 preview · Ctrl+C stop/exit · F1 commands",
+            ),
+            ..Self::default()
+        }
+    }
+
+    fn palette(filter: &str) -> Self {
         let filter = filter.trim_start_matches('/').to_lowercase();
         let choices = console_commands()
             .filter(|line| line.starts_with('/') && line.to_lowercase().contains(&filter))
@@ -1230,10 +1304,12 @@ impl Panels {
             body: if choices.is_empty() {
                 "No matching tasks."
             } else {
-                "Type to find a task by name."
+                "Type to filter commands."
             }
             .into(),
-            footer: Some("Up/Down Select   Enter Place in composer   Esc Back   F10 Exit"),
+            footer: Some(
+                "Up/Down select · Enter stage · Esc back · F5 preview · Ctrl+C stop/exit · F1 commands",
+            ),
             choices,
             ..Self::default()
         }
@@ -1304,10 +1380,7 @@ impl Panels {
 
     pub fn evidence(chat: &Chat) -> Self {
         use airk_core::workbench_packet::EvidenceOrigin;
-        let choices: Vec<_> = chat
-            .draft
-            .evidence
-            .iter()
+        let choices: Vec<_> = chat.edits.evidence(&chat.draft)
             .enumerate()
             .map(|(index, item)| {
                 let origin = evidence_origin(item);
@@ -1353,18 +1426,18 @@ impl Panels {
                 }
             })
             .collect();
-        let count = choices.len();
-        let noun = if count == 1 { "item" } else { "items" };
         Self {
             label: "Evidence",
             side: Some(("Draft and destination", Self::draft_summary(chat))),
             body: format!(
-                "Include context: {} · {count} {noun}",
+                "Include context: {}\n{} in context · {} removed (restorable)",
                 if chat.draft.context_enabled {
                     "On"
                 } else {
                     "Off"
-                }
+                },
+                chat.draft.evidence.len(),
+                chat.edits.removed_evidence.len()
             ),
             choices,
             footer: Some(
@@ -1467,7 +1540,7 @@ impl Panels {
         }
         lines.push(PanelLine::text(format!(
             "\n{}",
-            preview_omissions(&chat.draft.evidence, receipt)
+            preview_omissions(chat, receipt)
         )));
         let context = PanelLine::plain(&lines);
         if lines.iter().all(|line| line.badge.is_none()) {
@@ -1568,13 +1641,13 @@ impl Chat {
             let _ = write!(out, "\nIndex coverage: {ready} of {total} published");
         }
         if view == "Draft evidence"
-            && let Some(item) = self.draft.evidence.get(selected)
+            && let Some(item) = self.edits.evidence(&self.draft).nth(selected)
         {
             let _ = write!(
                 out,
                 "\nSelected evidence {} of {}",
                 selected + 1,
-                self.draft.evidence.len()
+                self.draft.evidence.len() + self.edits.removed_evidence.len()
             );
             if let airk_core::workbench_packet::EvidenceOrigin::Source(source) = &item.origin {
                 let _ = write!(out, " · Indexed version {}", source.publication.generation);

@@ -80,7 +80,7 @@ impl<'a> Screen<'a> {
             main: Region { label, text },
             side: None,
             detail: None,
-            footer: "F1 Actions  F2 Run  F5 Preview  F6 Send  F8 Stop  F10 Exit  PgUp/PgDn",
+            footer: super::COMMAND_FOOTER,
         }
     }
 }
@@ -160,6 +160,42 @@ fn paint_row(buf: &mut String, line: &str, color: bool) {
     }
 }
 
+pub(super) fn view_label(screen: &Screen<'_>) -> String {
+    if screen.scope.is_empty() {
+        screen.title.into()
+    } else {
+        format!("{} / {}", screen.scope, screen.title)
+    }
+}
+
+pub(super) fn composer_rows(input: &str, room: usize) -> Vec<String> {
+    let mut rows: Vec<_> = input
+        .rsplit('\n')
+        .take(3)
+        .map(|line| {
+            let reverse: String = safe(line, false).chars().rev().collect();
+            fit(&reverse, room).chars().rev().collect()
+        })
+        .collect();
+    rows.reverse();
+    let lines = input.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    if lines > 1 {
+        rows.push(fit(&format!("({lines} lines, F5 to review)"), room));
+    }
+    rows
+}
+
+pub(super) fn footer_rows(footer: &str, room: usize) -> Vec<String> {
+    if room < 100
+        && let Some((before, after)) = footer.split_once(" · Ctrl+C")
+    {
+        let mut rows = wrapped(before, room);
+        rows.extend(wrapped(&format!("Ctrl+C{after}"), room));
+        return rows;
+    }
+    wrapped(footer, room)
+}
+
 pub(super) fn frame(
     screen: &Screen<'_>,
     input: &str,
@@ -181,11 +217,7 @@ pub(super) fn frame(
     let mut buf = String::from("\x1b[H\x1b[2J");
     let accent = if color && !plain { "\x1b[1m" } else { "" };
     let reset = if accent.is_empty() { "" } else { "\x1b[0m" };
-    let _ = write!(
-        buf,
-        "{accent}{}{reset}",
-        fit(&format!("AIRK WORKBENCH  /  {}", screen.title), room)
-    );
+    let _ = write!(buf, "{accent}{}{reset}", fit(&view_label(screen), room));
     if rows < 9 || room < 20 {
         let _ = write!(buf, "\r\n{}", fit("Enlarge terminal. F10 exits.", room));
         return (buf, 1, 0);
@@ -198,7 +230,11 @@ pub(super) fn frame(
     if !screen.disclosures.is_empty() {
         pinned.extend(wrapped(&screen.disclosures, room));
     }
-    if rows <= 8 + pinned.len() {
+    let entry = composer_rows(input, room.saturating_sub(2));
+    let footer = footer_rows(screen.footer, room);
+    let extra = entry.len().saturating_sub(1) + footer.len().saturating_sub(1);
+    let chrome = 8 - usize::from(footer.len() > 1);
+    if rows <= chrome + pinned.len() + extra {
         buf.push_str("\r\nEnlarge terminal to see all disclosures.");
         if let Some(notice) = screen.revision_notice {
             pinned.extend(wrapped(notice, room));
@@ -208,7 +244,7 @@ pub(super) fn frame(
         }
         return (buf, 1, 0);
     }
-    let page = rows - 8 - pinned.len();
+    let page = rows - chrome - pinned.len() - extra;
     let (mut left, right, split) = if let Some(side) = &screen.side {
         if columns >= 120 && !plain {
             let split = room * 63 / 100;
@@ -240,22 +276,7 @@ pub(super) fn frame(
     let total = left.len().max(right.len());
     let start = offset.min(total.saturating_sub(page));
     let end = (start + page).min(total);
-    let nav = match screen.title {
-        "Search" | "Evidence" | "Index management" => {
-            "[Search]   Chat   Sub-agents   Records   Help"
-        }
-        "Sub-agents" => "Search   Chat   [Sub-agents]   Records   Help",
-        "Review decision" | "Turn activity" | "Accept this case" | "QA case review" | "Records"
-        | "Trail" => "Search   Chat   Sub-agents   [Records]   Help",
-        "Commands" | "Help" => "Search   Chat   Sub-agents   Records   [Help]",
-        _ => "Search   [Chat]   Sub-agents   Records   Help",
-    };
-    let _ = write!(
-        buf,
-        "\r\n{}\r\n{}\r\n",
-        fit(nav, room),
-        fit(screen.scope, room)
-    );
+    buf.push_str("\r\n\r\n");
     for line in pinned {
         let _ = write!(buf, "{line}\r\n");
     }
@@ -275,13 +296,16 @@ pub(super) fn frame(
     for _ in end - start..page {
         buf.push_str("\r\n");
     }
-    let tail = input.rsplit('\n').next().unwrap_or_default();
-    let tail: String = safe(tail, false).chars().rev().collect();
-    let tail: String = fit(&tail, room - 2).chars().rev().collect();
-    let _ = write!(
-        buf,
-        "\r\n\r\n{accent}> {reset}{tail}\r\n{}",
-        fit(screen.footer, room)
-    );
+    buf.push_str("\r\n");
+    for (index, line) in entry.iter().enumerate() {
+        if index == 0 {
+            let _ = write!(buf, "\r\n{accent}> {reset}{line}");
+        } else {
+            let _ = write!(buf, "\r\n  {line}");
+        }
+    }
+    for line in footer {
+        let _ = write!(buf, "\r\n{line}");
+    }
     (buf, page, start)
 }

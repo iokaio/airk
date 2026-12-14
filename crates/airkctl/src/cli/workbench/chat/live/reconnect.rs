@@ -6,8 +6,8 @@ use airk_core::service::WindowConnectionClass as Class;
 use std::time::{Duration, Instant};
 
 const CONNECTING: &str = "Lost connection to the Workbench service · reconnecting…";
-const FAILED: &str = "Couldn't reconnect. Your draft is kept; press R to retry or Ctrl+C to quit";
-const INVALID: &str = "Workbench protocol error. The owner reply could not be verified. Your draft is kept. Press R to reopen or Ctrl+C to quit.";
+const FAILED: &str = "Couldn't reconnect. Your draft is kept; press R to retry or Ctrl+Q to quit";
+const INVALID: &str = "Workbench protocol error. The owner reply could not be verified. Your draft is kept. Press R to reopen or Ctrl+Q to quit.";
 const BACKOFF: [Duration; 2] = [Duration::from_millis(200), Duration::from_millis(600)];
 
 pub(super) fn drop_class(error: &ErrorLine) -> Option<Class> {
@@ -44,7 +44,22 @@ fn recover<T>(
     let mut tries = 0;
     let mut due = now();
     loop {
-        match poll(manual_notice.unwrap_or(CONNECTING), editor.visible())? {
+        let notice = if editor.idle_exit.armed(now()) {
+            format!(
+                "{}\n{}",
+                manual_notice.unwrap_or(CONNECTING),
+                super::terminal::EXIT_NOTICE
+            )
+        } else {
+            manual_notice.unwrap_or(CONNECTING).into()
+        };
+        match poll(&notice, editor.visible())? {
+            Some(Input::Interrupt) => {
+                if editor.idle_exit.press(now()) {
+                    return Ok(None);
+                }
+                continue;
+            }
             Some(Input::Character('r' | 'R')) if manual_notice.is_some() => {
                 manual_notice = None;
                 tries = 0;

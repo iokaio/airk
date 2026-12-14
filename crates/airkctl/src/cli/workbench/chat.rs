@@ -26,7 +26,7 @@ pub(super) fn owner_unavailable(cx: &mut Context) -> u8 {
     unavailable(
         cx,
         "workbench_terminal_owner_unavailable",
-        "The host has not admitted a live terminal owner. A local preview grants no Send authority.",
+        "This command cannot send a turn from a preview file. Run airk workbench, then use /preview and /send to review and confirm the turn.",
     )
 }
 

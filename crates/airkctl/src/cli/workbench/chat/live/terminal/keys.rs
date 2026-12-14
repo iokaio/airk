@@ -166,7 +166,8 @@ impl Keys {
             return Some(match byte {
                 b'\r' => Input::Enter,
                 b'\n' => Input::Newline,
-                3 => Input::Stop,
+                3 => Input::Interrupt,
+                17 => Input::Quit,
                 8 | 127 => Input::Backspace,
                 b' '..=b'~' => Input::Character(char::from(byte)),
                 _ => return None,

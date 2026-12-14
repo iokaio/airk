@@ -1,7 +1,93 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::super::{Io, run_command_line};
+use super::{
+    super::{Io, run_command_line},
+    vector_status_heading,
+};
 use serde_json::Value;
 use std::ffi::OsString;
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[test]
+fn web_helper_retains_transport_failure_without_confusing_it_with_identity() {
+    let stopped = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::ConnectionRefused))
+        .context("workbench_helper_health_unavailable");
+    assert_eq!(super::web_error_code(&stopped), "service_unavailable");
+    let wrong_reply = anyhow::anyhow!("workbench_helper_health_unavailable");
+    assert_eq!(
+        super::web_error_code(&wrong_reply),
+        "workbench_helper_health_unavailable"
+    );
+}
+
+#[test]
+fn vector_index_status_distinguishes_live_build_phases() -> anyhow::Result<()> {
+    let binding = "11".repeat(32);
+    let job = serde_json::json!({
+        "id": "44".repeat(32),
+        "project": binding,
+        "kind": "vectors",
+        "state": "running",
+        "fencing_generation": 1,
+        "attempts": 1,
+        "outcome": null
+    });
+    let mut response = serde_json::json!({
+        "status": "progress",
+        "project": binding,
+        "observation": {
+            "worker": {
+                "service": "22".repeat(16),
+                "worker": "33".repeat(16),
+                "project": binding,
+                "fencing_generation": 1
+            },
+            "current_fencing_generation": 1,
+            "job": job,
+            "observed_unix_ms": 3723000,
+            "progress": {
+                "job": "44".repeat(32),
+                "grant": "55".repeat(16),
+                "sequence": 2,
+                "phase": "embedding",
+                "paused": false,
+                "stalled": false,
+                "elapsed_ms": 3000,
+                "phase_elapsed_ms": 2000,
+                "phase_totals_ms": {},
+                "last_advance_age_ms": 1000,
+                "unpaused_idle_ms": 1000,
+                "captured_files": 0,
+                "extracted_files": 0,
+                "prepared_changes": 0,
+                "committed_changes": 0,
+                "publications": 0,
+                "verified_objects": 0,
+                "indexed_files": null,
+                "total_files": null,
+                "completed_semantic_units": null,
+                "publication": null
+            }
+        }
+    });
+    let first = serde_json::from_value(response.clone())?;
+    assert_eq!(
+        vector_status_heading(&first).as_deref(),
+        Some("Building vectors · started 01:02:00 UTC · last activity 01:02:02 UTC")
+    );
+    response["vector_counts"] = serde_json::json!({
+        "vector_selected_files": 32,
+        "vector_completed_files": 9
+    });
+    let during = serde_json::from_value(response.clone())?;
+    assert_eq!(
+        vector_status_heading(&during).as_deref(),
+        Some("Vectors: 9 of 32 files")
+    );
+    response["observation"]["job"]["state"] = serde_json::json!("succeeded");
+    let settled = serde_json::from_value(response)?;
+    assert_eq!(vector_status_heading(&settled), None);
+    Ok(())
+}
 
 fn invoke(args: &[&str], input: &[u8], native_owner: bool) -> (u8, Vec<u8>, Vec<u8>) {
     let argv = std::iter::once("airk")

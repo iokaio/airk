@@ -14,13 +14,15 @@ use airk_ipc::{
     },
 };
 use anyhow::{Context, Result, bail, ensure};
-use std::{path::Path, time::Instant};
+use std::{io::Write, path::Path, time::Instant};
 use tokio::{io::AsyncWrite, sync::mpsc, time::MissedTickBehavior};
 
 pub(crate) fn open_browser(
     root: &Path,
     project: Option<QueryProjectId>,
     version: &str,
+    name: impl Fn(QueryProjectId) -> String,
+    notices: &mut dyn Write,
 ) -> Result<()> {
     #[cfg(target_os = "linux")]
     airk_process::unix_peer::require_socket_peer_proof()?;
@@ -33,29 +35,28 @@ pub(crate) fn open_browser(
         .map_err(|code| anyhow::anyhow!(code))?;
     runtime.block_on(async {
         #[cfg(windows)]
-        let health =
-            airk_ipc::control::request_once(root, ControlMethod::Health, version, None).await?;
+        let health = airk_ipc::control::request_once(root, ControlMethod::Health, version, None)
+            .await.context("workbench_helper_health_unavailable")?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let (health, health_peer) =
-            airk_ipc::control::request_once_attested(root, ControlMethod::Health, version).await?;
+            airk_ipc::control::request_once_attested(root, ControlMethod::Health, version)
+                .await.context("workbench_helper_health_unavailable")?;
         let ControlResponse::Health { observation } = health else {
-            bail!("Workbench service identity unavailable");
+            bail!("workbench_helper_health_unavailable");
         };
-        let directory = std::env::current_dir()?.canonicalize()?;
-        let working_directory = directory
-            .to_str()
-            .context("Workbench folder must be UTF-8")?
-            .into();
-        let address = endpoint::endpoint(root, "control")?;
-        let mut stream = endpoint::connect(&address).await?;
+        let directory = std::env::current_dir().and_then(|dir| dir.canonicalize())
+            .context("workbench_helper_folder_unavailable")?;
+        let working_directory = directory.to_str().context("workbench_helper_folder_encoding")?;
+        let address = endpoint::endpoint(root, "control").context("workbench_helper_connection")?;
+        let mut stream = endpoint::connect(&address).await.context("workbench_helper_connection")?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let service_peer = {
-            let peer = endpoint::server_peer(&stream)?;
+            let peer = endpoint::server_peer(&stream).context("workbench_helper_peer_unverified")?;
             ensure!(
                 health_peer.pid() == observation.process_id
                     && endpoint::same_live_peer(&health_peer, &peer)
                     && peer.image_is_current(),
-                "Workbench service peer differs"
+                "workbench_helper_peer_unverified"
             );
             peer
         };
@@ -66,21 +67,23 @@ pub(crate) fn open_browser(
                 expected_instance: Some(observation.instance),
                 method: ControlMethod::WorkbenchRegisterHelper {
                     project,
-                    working_directory,
+                    working_directory: working_directory.into(),
                     owner_id: host.owner_id,
                 },
             },
             HELPER_FRAME_DEADLINE,
         )
-        .await?;
-        let Some(ControlResponse::WorkbenchHelperRegistered { project, port }) =
-            endpoint::read_message(&mut stream, HELPER_FRAME_DEADLINE).await?
-        else {
-            bail!("Workbench helper registration refused");
+        .await.context("workbench_helper_connection")?;
+        let (project, port) = match endpoint::read_message(&mut stream, HELPER_FRAME_DEADLINE)
+            .await.context("workbench_helper_connection")?
+        {
+            Some(ControlResponse::WorkbenchHelperRegistered { project, port }) => (project, port),
+            Some(ControlResponse::Failure { code }) => bail!("{code}"),
+            _ => bail!("workbench_helper_unavailable"),
         };
         ensure!(
             port == descriptor.url.port() && observation.instance == descriptor.service_instance,
-            "Workbench listener identity changed"
+            "workbench_helper_listener_changed"
         );
         host.help_root = Some(root.to_path_buf());
         host.permission_instance = Some(observation.instance);
@@ -94,11 +97,28 @@ pub(crate) fn open_browser(
         #[cfg(windows)]
         let owner_live = || true;
         serve(stream, &mut host, owner_live, || {
-            crate::admin::open_path(root, &descriptor, &path)
-                .map_err(|error| anyhow::anyhow!(error.code))
+            let folder = terminal_line(working_directory);
+            match crate::admin::open_path(root, &descriptor, &path) {
+                Ok(()) => writeln!(
+                    notices,
+                    "Workbench is open in your browser for {}. Keep this terminal open while you use agent chat. Press Ctrl+C to stop. Agent working folder: {folder}.",
+                    name(project)
+                )?,
+                Err(error) if error.code == "admin_open_failed" => writeln!(
+                    notices,
+                    "Could not open Workbench on this desktop. Use this URL in a browser signed in to AIRK:\nhttp://127.0.0.1:{port}{path}\nKeep this terminal open while you use agent chat. Press Ctrl+C to stop."
+                )?,
+                Err(error) => bail!(error.code),
+            }
+            notices.flush()?;
+            Ok(())
         })
         .await
     })
+}
+
+fn terminal_line(value: &str) -> String {
+    value.chars().filter(|ch| !ch.is_control()).collect()
 }
 
 async fn send(output: &mut (impl AsyncWrite + Unpin), frame: &serde_json::Value) -> Result<()> {

@@ -53,7 +53,7 @@ pub(super) fn summary(review: &PermissionReview) -> String {
     use airk_core::agent_assist::settings::workbench_permissions::PermissionSource;
     let label = |level| match level {
         Level::FullAccess => "Full access",
-        Level::Automatic => "Auto",
+        Level::Automatic => "Edit automatically",
         Level::AskBeforeEditing => "Ask before editing",
     };
     let source = match review.requested.source {
@@ -92,7 +92,7 @@ impl Chat {
     pub(super) fn edit_mode_label(&self) -> &'static str {
         match self.edit_mode() {
             Some(EditMode::AskBeforeEditing) => "Ask before editing",
-            Some(EditMode::Automatic) => "Auto",
+            Some(EditMode::Automatic) => "Edit automatically",
             Some(EditMode::FullAccess) => "Full access",
             Some(EditMode::ReadOnly) => "Read only",
             None => "Permission unavailable",

@@ -161,7 +161,7 @@ pub(super) fn index(cx: &mut Context, selection: Selection, action: IndexCommand
                 }
                 arguments.insert("reply_detail".into(), detail.into());
             }
-            scoped_read(cx, selection, "airk_status", arguments, input.scope)
+            index_status(cx, selection, arguments, input.scope)
         }
         IndexCommand::Pause { scope } => {
             index_control(cx, selection, scope, |project| ControlMethod::Pause {
@@ -186,6 +186,180 @@ pub(super) fn index(cx: &mut Context, selection: Selection, action: IndexCommand
             }
         }),
     }
+}
+
+fn index_status(
+    cx: &mut Context,
+    selection: Selection,
+    arguments: Map<String, Value>,
+    scope: ReadScope,
+) -> u8 {
+    if cx.output != Output::Text
+        || !arguments.is_empty()
+        || cx.io.window.is_some()
+        || !scope.sets.is_empty()
+        || scope.workspace.is_some()
+        || selection.explicit_registration()
+    {
+        return scoped_read(cx, selection, "airk_status", arguments, scope);
+    }
+    let catalog = if scope.indexes.is_empty() && selection.catalog_project.is_none() {
+        match super::scope_selection::implicit_catalog(cx, &selection) {
+            Ok(Some(super::scope_selection::ImplicitScope::Window(catalog))) => Some(catalog),
+            Ok(_) => None,
+            Err(code) => return code,
+        }
+    } else {
+        super::scope_selection::catalog(cx, &selection, &scope).ok()
+    };
+    let Some(catalog) = catalog else {
+        return scoped_read(cx, selection, "airk_status", arguments, scope);
+    };
+    let mut status_body = Vec::new();
+    let control = catalog.control.clone();
+    let instance = catalog.instance;
+    let indexes = catalog.indexes.clone();
+    let code = {
+        let mut io = super::Io {
+            read_attempt: cx.io.read_attempt.clone(),
+            stdin: cx.io.stdin,
+            stdout: &mut status_body,
+            stderr: cx.io.stderr,
+            full_responses: cx.io.full_responses,
+            window: None,
+        };
+        super::scope_selection::catalog_read(
+            &mut Context {
+                output: Output::Text,
+                io: &mut io,
+            },
+            catalog,
+            "airk_status",
+            arguments,
+            ReadProjection::Workbench,
+        )
+    };
+    if code != ExitClass::Success.code() {
+        let output = cx.io.stdout.write_all(&status_body);
+        return if output.is_ok() {
+            code
+        } else {
+            super::written(cx, output)
+        };
+    }
+    let mut headings = Vec::new();
+    let mut progress_unavailable = false;
+    for index in &indexes {
+        let progress = crate::service::request_fenced(
+            &control,
+            airk_core::service::ControlMethod::Progress {
+                project: index.backing.binding,
+                include_vector_counts: true,
+            },
+            super::VERSION,
+            Some(instance),
+        );
+        match progress {
+            Ok(response @ ControlResponse::Progress { .. }) => {
+                if let Some(heading) = vector_status_heading(&response) {
+                    let label = if indexes.len() > 1 {
+                        format!("{}\n", record_text::safe(&index.name, false))
+                    } else {
+                        String::new()
+                    };
+                    headings.push(format!("{label}{heading}"));
+                }
+            }
+            _ => progress_unavailable = true,
+        }
+    }
+    let status = serde_json::from_slice::<Value>(&status_body).ok();
+    let ready = status
+        .as_ref()
+        .is_some_and(|body| body["semantic_readiness"]["state"] == "ready");
+    let output = if progress_unavailable {
+        let notice = writeln!(
+            cx.io.stderr,
+            "Could not verify the current vector build for every selected index."
+        );
+        if notice.is_err() {
+            return super::written(cx, notice);
+        }
+        cx.io.stdout.write_all(&status_body)
+    } else if !headings.is_empty() {
+        writeln!(
+            cx.io.stdout,
+            "{}\nRepeat this command with --output json for the full index status.",
+            headings.join("\n\n")
+        )
+    } else if ready {
+        writeln!(
+            cx.io.stdout,
+            "The vector index is ready. Repeat this command with --output json for the full index status."
+        )
+    } else {
+        cx.io.stdout.write_all(&status_body)
+    };
+    super::written(cx, output)
+}
+
+fn vector_status_heading(response: &airk_core::service::ControlResponse) -> Option<String> {
+    use airk_core::service::{JobKind, JobState};
+    let airk_core::service::ControlResponse::Progress {
+        observation,
+        pending_job,
+        vector_counts,
+        ..
+    } = response
+    else {
+        return None;
+    };
+    if let Some(observation) = observation
+        .as_ref()
+        .filter(|row| row.job.kind == JobKind::Vectors && row.job.state == JobState::Running)
+    {
+        if let Some(counts) = vector_counts {
+            return Some(format!(
+                "Vectors: {} of {} files",
+                counts.vector_completed_files, counts.vector_selected_files
+            ));
+        }
+        let start = observation
+            .observed_unix_ms
+            .checked_sub(observation.progress.elapsed_ms);
+        let last = observation
+            .progress
+            .last_advance_age_ms
+            .and_then(|age| observation.observed_unix_ms.checked_sub(age));
+        return Some(format!(
+            "Building vectors · started {} · last activity {}",
+            vector_status_time(start),
+            vector_status_time(last)
+        ));
+    }
+    pending_job
+        .as_ref()
+        .filter(|job| job.kind == JobKind::Vectors && job.state == JobState::Running)
+        .map(|_| {
+            "Building vectors · started not yet reported · last activity not yet reported".into()
+        })
+}
+
+fn vector_status_time(unix_ms: Option<u64>) -> String {
+    unix_ms
+        .and_then(|millis| i64::try_from(millis / 1000).ok())
+        .and_then(|seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok())
+        .map_or_else(
+            || "not yet reported".into(),
+            |stamp| {
+                format!(
+                    "{:02}:{:02}:{:02} UTC",
+                    stamp.hour(),
+                    stamp.minute(),
+                    stamp.second()
+                )
+            },
+        )
 }
 
 fn index_control(
@@ -365,22 +539,208 @@ fn open(
             Err(code) => return code,
         },
     };
-    match crate::workbench::open_browser(&control, project, super::VERSION) {
-        Ok(()) => 0,
-        #[cfg(target_os = "linux")]
-        Err(error) if error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>() => {
-            unavailable(
-                cx,
-                "workbench_helper_peer_proof_unavailable",
-                "The Linux kernel cannot attest to the browser helper's socket peer.",
+    let catalog = web_projects(&control).ok();
+    let name = |id| {
+        catalog
+            .as_ref()
+            .and_then(|(items, _)| items.iter().find(|item| item.id == id))
+            .map_or_else(
+                || id.to_string(),
+                |item| record_text::safe(&item.name, false).into_owned(),
             )
+    };
+    let result =
+        crate::workbench::open_browser(&control, project, super::VERSION, name, cx.io.stderr);
+    match result {
+        Ok(()) => 0,
+        Err(error)
+            if matches!(
+                error.to_string().as_str(),
+                "workbench_project_required" | "workbench_project_unavailable"
+            ) =>
+        {
+            let code = error.to_string();
+            let catalog = match catalog.as_ref() {
+                Some(catalog) => catalog,
+                None => {
+                    return unavailable(
+                        cx,
+                        &code,
+                        "Could not read the project catalog. Run airk service status, then try again.",
+                    );
+                }
+            };
+            match (project, catalog.0.as_slice(), catalog.1) {
+                (None, [only], false) => match crate::workbench::open_browser(
+                    &control,
+                    Some(only.id),
+                    super::VERSION,
+                    name,
+                    cx.io.stderr,
+                ) {
+                    Ok(()) => 0,
+                    Err(error) => report_web_error(cx, error),
+                },
+                (_, [], false) => unavailable(
+                    cx,
+                    &code,
+                    "No projects are available. Add a folder with airk open --page index-library.",
+                ),
+                (requested, projects, more) => {
+                    let mut message = if requested.is_some() {
+                        "The requested project was not found. Choose a project with --project <id>:"
+                            .to_owned()
+                    } else {
+                        "Choose a project with --project <id>:".to_owned()
+                    };
+                    use std::fmt::Write;
+                    for project in projects {
+                        let _ = write!(
+                            message,
+                            "\n  {}  {}",
+                            record_text::safe(&project.name, false),
+                            project.id
+                        );
+                    }
+                    if more {
+                        message.push_str("\nMore projects are available. Run airk workbench to browse the project picker.");
+                    }
+                    unavailable(cx, &code, &message)
+                }
+            }
         }
-        Err(_) => unavailable(
-            cx,
-            "workbench_helper_unavailable",
-            "Could not register a local Workbench helper. Open from a catalog project or name it with --project.",
-        ),
+        Err(error) => report_web_error(cx, error),
     }
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn web_projects(
+    control: &std::path::Path,
+) -> Result<(Vec<airk_core::index_catalog::QueryProject>, bool), ErrorLine> {
+    use airk_core::catalog_management::{
+        CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES,
+    };
+    let response = crate::service::request(
+        control,
+        airk_core::service::ControlMethod::CatalogPage {
+            request: CatalogPageRequest {
+                kind: CatalogKind::Projects,
+                index_id: None,
+                project_id: None,
+                after: None,
+                expected_catalog_revision: None,
+                limit: 8,
+                max_bytes: MAX_PAGE_BYTES,
+            },
+        },
+        super::VERSION,
+    )?;
+    match response {
+        airk_core::service::ControlResponse::CatalogPage { page, .. } => Ok((
+            page.items
+                .into_iter()
+                .filter_map(|item| match item {
+                    CatalogItem::Project(project) => Some(project),
+                    _ => None,
+                })
+                .collect(),
+            page.continuation.is_some(),
+        )),
+        other => Err(crate::service::refusal(&other)),
+    }
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn report_web_error(cx: &mut Context, error: anyhow::Error) -> u8 {
+    #[cfg(target_os = "linux")]
+    if error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>() {
+        return unavailable(
+            cx,
+            "workbench_helper_peer_proof_unavailable",
+            "Run airk workbench in this terminal, or use a Linux host that supports socket peer verification for browser agent chat.",
+        );
+    }
+    let code = web_error_code(&error);
+    let message = match code.as_str() {
+        "service_unavailable" | "service_channel_disconnected" => {
+            "Start the AIRK service with airk service start, then try airk workbench --web again."
+        }
+        "admin_listener_unavailable" => {
+            "The AIRK loopback listener is unavailable. Run airk service status to check the service."
+        }
+        "workbench_helper_health_unavailable" | "workbench_helper_peer_unverified" => {
+            "Could not verify the AIRK service identity. Run airk service status, then try again."
+        }
+        "workbench_helper_listener_changed" | "service_instance_changed" => {
+            "The Workbench listener changed during setup. Try airk workbench --web again."
+        }
+        "workbench_helper_folder_unavailable" => {
+            "The working folder is unavailable. Open a terminal in an accessible folder and try again."
+        }
+        "workbench_helper_folder_encoding" => {
+            "The agent working folder needs a UTF-8 path. Open a terminal in a different folder and try again."
+        }
+        "workbench_helper_busy" => {
+            "A Workbench helper is already open for this project. Use it or close its terminal and try again."
+        }
+        "admin_no_local_desktop" => {
+            "Open a terminal on this computer's graphical desktop and run airk workbench --web there. For this terminal, use airk workbench."
+        }
+        "admin_launch_refused" => {
+            "The service refused browser entry. Run airk service status, then try again."
+        }
+        "workbench_helper_connection"
+        | "Workbench service hello absent"
+        | "Workbench service hello refused"
+        | "Workbench service exited" => {
+            "The connection to Workbench ended before it was ready. Run airk service status, then try again."
+        }
+        _ => {
+            let code = if code.len() <= 64
+                && code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+            {
+                code.as_str()
+            } else {
+                "workbench_helper_unavailable"
+            };
+            return unavailable(
+                cx,
+                code,
+                &format!(
+                    "The Workbench helper could not start ({code}). Run airk service status, then try again, or use airk workbench in this terminal."
+                ),
+            );
+        }
+    };
+    unavailable(cx, &code, message)
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn web_error_code(error: &anyhow::Error) -> String {
+    use std::io::ErrorKind;
+    let stage = error.to_string();
+    if matches!(
+        stage.as_str(),
+        "workbench_helper_health_unavailable" | "workbench_helper_connection"
+    ) && let Some(io) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+    {
+        match io.kind() {
+            ErrorKind::NotFound | ErrorKind::ConnectionRefused => {
+                return "service_unavailable".into();
+            }
+            ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::NotConnected
+            | ErrorKind::UnexpectedEof
+            | ErrorKind::BrokenPipe => return "service_channel_disconnected".into(),
+            _ => {}
+        }
+    }
+    stage
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]

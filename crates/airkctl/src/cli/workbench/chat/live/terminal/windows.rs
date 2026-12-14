@@ -4,6 +4,7 @@ use super::{
     ENTER, ErrorLine, Input, LEAVE, Screen, TICK, Theme, frame, output_error, owner_error,
 };
 use std::{
+    collections::VecDeque,
     io,
     mem::zeroed,
     ptr::null_mut,
@@ -19,15 +20,15 @@ use windows_sys::Win32::{
             ENABLE_PROCESSED_OUTPUT, ENABLE_QUICK_EDIT_MODE, ENABLE_VIRTUAL_TERMINAL_INPUT,
             ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT, GetConsoleMode,
             GetConsoleScreenBufferInfo, GetConsoleScreenBufferInfoEx, GetStdHandle, INPUT_RECORD,
-            KEY_EVENT, ReadConsoleInputW, SHIFT_PRESSED, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
-            SetConsoleCtrlHandler, SetConsoleMode, WINDOW_BUFFER_SIZE_EVENT, WriteConsoleA,
-            WriteConsoleW,
+            KEY_EVENT, KEY_EVENT_RECORD, ReadConsoleInputW, SHIFT_PRESSED, STD_ERROR_HANDLE,
+            STD_INPUT_HANDLE, SetConsoleCtrlHandler, SetConsoleMode, WINDOW_BUFFER_SIZE_EVENT,
+            WriteConsoleA, WriteConsoleW,
         },
         Threading::WaitForSingleObject,
     },
     UI::Input::KeyboardAndMouse::{
         VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F2, VK_F3, VK_F5, VK_F6, VK_F8, VK_F10,
-        VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP,
+        VK_HOME, VK_NEXT, VK_PACKET, VK_PRIOR, VK_RETURN, VK_UP,
     },
 };
 
@@ -72,8 +73,81 @@ pub(in super::super) struct Terminal {
     output_mode: CONSOLE_MODE,
     entered: bool,
     high_surrogate: Option<u16>,
+    input_events: VecDeque<Input>,
     last_frame: String,
     theme: Theme,
+}
+
+fn paste_unit(key: &KEY_EVENT_RECORD) -> Option<u16> {
+    // SAFETY: the console fills this member for ReadConsoleInputW.
+    let unit = unsafe { key.uChar.UnicodeChar };
+    if key.wVirtualKeyCode == VK_RETURN {
+        Some(13)
+    } else if matches!(unit, 10 | 13 | 32..=65535)
+        || (unit != 0 && matches!(key.wVirtualKeyCode, 0 | VK_PACKET))
+    {
+        Some(unit)
+    } else {
+        None
+    }
+}
+
+fn pasted_text(keys: &[KEY_EVENT_RECORD]) -> Option<Input> {
+    // The console does not identify every clipboard event. Treat queued text
+    // bursts and synthetic Unicode records as data, including any Return.
+    let synthetic = keys
+        .iter()
+        .any(|key| matches!(key.wVirtualKeyCode, 0 | VK_PACKET));
+    if keys.len() < 2 && !synthetic {
+        return None;
+    }
+    let mut text = String::new();
+    let mut previous_cr = false;
+    let mut limited = false;
+    for ch in char::decode_utf16(keys.iter().filter_map(paste_unit))
+        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+    {
+        if ch == '\n' && previous_cr {
+            previous_cr = false;
+            continue;
+        }
+        previous_cr = ch == '\r';
+        let ch = if previous_cr { '\n' } else { ch };
+        if ch.is_control() && ch != '\n' {
+            continue;
+        }
+        if text.len() + ch.len_utf8() > super::super::INPUT_LIMIT {
+            limited = true;
+            break;
+        }
+        text.push(ch);
+    }
+    Some(Input::Paste { text, limited })
+}
+
+#[cfg(test)]
+#[test]
+fn buffered_windows_text_converts_return_into_literal_newlines() {
+    fn event(code: u16, unit: u16) -> KEY_EVENT_RECORD {
+        // SAFETY: zero is valid for the remaining numeric console event fields.
+        let mut key: KEY_EVENT_RECORD = unsafe { zeroed() };
+        key.bKeyDown = 1;
+        key.wVirtualKeyCode = code;
+        key.uChar.UnicodeChar = unit;
+        key
+    }
+    let command: Vec<_> = "/send\r\nfollow-up"
+        .encode_utf16()
+        .map(|unit| event(if unit == 13 { VK_RETURN } else { VK_PACKET }, unit))
+        .collect();
+    assert_eq!(
+        pasted_text(&command),
+        Some(Input::Paste {
+            text: "/send\nfollow-up".into(),
+            limited: false
+        })
+    );
+    assert_eq!(pasted_text(&[event(VK_RETURN, 13)]), None);
 }
 
 fn background(output: HANDLE) -> Option<Theme> {
@@ -119,6 +193,7 @@ impl Terminal {
             output_mode,
             entered: false,
             high_surrogate: None,
+            input_events: VecDeque::new(),
             last_frame: String::new(),
             theme: Theme::detect(|| background(output)),
         };
@@ -181,6 +256,9 @@ impl Terminal {
     }
 
     pub(super) fn has_pending_input(&self) -> Result<bool, ErrorLine> {
+        if !self.input_events.is_empty() {
+            return Ok(true);
+        }
         // SAFETY: input is the borrowed console handle used by read.
         match unsafe { WaitForSingleObject(self.input, 0) } {
             WAIT_TIMEOUT => Ok(false),
@@ -194,29 +272,76 @@ impl Terminal {
             self.suspend();
             return Ok(Some(Input::Quit));
         }
-        // SAFETY: wait and read use the borrowed input handle and one valid
-        // INPUT_RECORD. Only read the union after checking its event tag.
+        if let Some(event) = self.input_events.pop_front() {
+            return Ok(Some(event));
+        }
+        // SAFETY: wait and read borrow the validated input handle and a live
+        // array of INPUT_RECORDs. The tag guards each union access below.
         match unsafe { WaitForSingleObject(self.input, TICK.as_millis() as u32) } {
             WAIT_TIMEOUT => return Ok(None),
             WAIT_OBJECT_0 => {}
             _ => return Err(input_error()),
         }
-        let mut record: INPUT_RECORD = unsafe { zeroed() };
+        let mut records: [INPUT_RECORD; 256] = unsafe { zeroed() };
         let mut count = 0;
-        if unsafe { ReadConsoleInputW(self.input, &mut record, 1, &mut count) } == 0 || count != 1 {
+        if unsafe {
+            ReadConsoleInputW(
+                self.input,
+                records.as_mut_ptr(),
+                records.len() as u32,
+                &mut count,
+            )
+        } == 0
+            || count == 0
+        {
             return Err(input_error());
         }
-        if record.EventType == WINDOW_BUFFER_SIZE_EVENT as u16 {
-            self.last_frame.clear();
-            return Ok(Some(Input::Resize));
+        let mut text = Vec::new();
+        for record in &records[..count as usize] {
+            if record.EventType == KEY_EVENT as u16 {
+                let key = unsafe { record.Event.KeyEvent };
+                if key.bKeyDown == 0 {
+                    if text.last().is_some_and(|pressed: &KEY_EVENT_RECORD| {
+                        pressed.wVirtualScanCode != 0
+                            && pressed.wVirtualScanCode == key.wVirtualScanCode
+                            && pressed.wVirtualKeyCode == key.wVirtualKeyCode
+                            && !matches!(pressed.wVirtualKeyCode, 0 | VK_PACKET)
+                    }) {
+                        self.queue_text(&mut text);
+                    }
+                    continue;
+                }
+                if paste_unit(&key).is_some() {
+                    text.push(key);
+                    continue;
+                }
+                self.queue_text(&mut text);
+                if let Some(event) = self.key(key) {
+                    self.input_events.push_back(event);
+                }
+            } else if record.EventType == WINDOW_BUFFER_SIZE_EVENT as u16 {
+                self.queue_text(&mut text);
+                self.last_frame.clear();
+                self.input_events.push_back(Input::Resize);
+            }
         }
-        if record.EventType != KEY_EVENT as u16 {
-            return Ok(None);
+        self.queue_text(&mut text);
+        Ok(self.input_events.pop_front())
+    }
+
+    fn queue_text(&mut self, keys: &mut Vec<KEY_EVENT_RECORD>) {
+        if let Some(paste) = pasted_text(keys) {
+            self.high_surrogate = None;
+            self.input_events.push_back(paste);
+        } else if let Some(key) = keys.first()
+            && let Some(event) = self.key(*key)
+        {
+            self.input_events.push_back(event);
         }
-        let key = unsafe { record.Event.KeyEvent };
-        if key.bKeyDown == 0 {
-            return Ok(None);
-        }
+        keys.clear();
+    }
+
+    fn key(&mut self, key: KEY_EVENT_RECORD) -> Option<Input> {
         let unit = unsafe { key.uChar.UnicodeChar };
         let action = match key.wVirtualKeyCode {
             VK_BACK => Input::Backspace,
@@ -238,11 +363,12 @@ impl Terminal {
             VK_HOME => Input::Top,
             VK_END => Input::Bottom,
             VK_ESCAPE => Input::Clear,
-            _ if unit == 3 => Input::Stop,
-            _ => return Ok(self.character(unit).map(Input::Character)),
+            _ if unit == 3 => Input::Interrupt,
+            _ if unit == 17 => Input::Quit,
+            _ => return self.character(unit).map(Input::Character),
         };
         self.high_surrogate = None;
-        Ok(Some(action))
+        Some(action)
     }
 
     fn character(&mut self, unit: u16) -> Option<char> {

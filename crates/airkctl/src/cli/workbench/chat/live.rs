@@ -78,7 +78,7 @@ const TICK: Duration = Duration::from_millis(125);
 const INPUT_LIMIT: usize = 65_536;
 const ACTIVITY_LIMIT: usize = 128 * 1024;
 const COMMANDS: &str = concat!(
-    "Type a command and press F2. Enter previews text as a draft.\n",
+    "Enter runs a typed /command or previews text. F2 also runs typed commands.\n",
     "/search <query>      Search indexed passages\n",
     "/more                Continue the most recent Search page\n",
     "/index-setup <number>  Open index management for an unpublished Search member\n",
@@ -92,7 +92,9 @@ const COMMANDS: &str = concat!(
     "/evidence            Inspect the draft evidence\n",
     "/evidence add <screen or number>  Attach the current read or a Search passage\n",
     "/evidence pin|remove|restore <number>  Change an attachment in the draft\n",
-    "/evidence trim <number> | <text>  Keep selected text from an attachment\n",
+    "/evidence forget [number]  Forget one item or clear all removed evidence\n",
+    "/evidence trim <number> | <text>  Keep unique text from an attachment\n",
+    "/evidence trim <number> <start> <end>  Keep a range of UTF-8 bytes, for example /evidence trim 1 12 28\n",
     "/evidence original <number>  Restore the original excerpt\n",
     "/export <file>      Save the complete last result to a new JSON file\n",
     "/preview             Review the exact outgoing packet\n",
@@ -135,17 +137,7 @@ const COMMANDS: &str = concat!(
 );
 
 fn console_commands() -> impl Iterator<Item = &'static str> {
-    COMMANDS
-        .lines()
-        .chain(draft::COMMANDS.lines().filter_map(
-            |definition| match definition.split_once(' ')?.0 {
-                "/draft" => Some("/draft show          Review the local draft"),
-                "/context" => Some("/context list        Show selected context"),
-                "/history" => Some("/history list        Review selected conversation history"),
-                "/skill" => Some("/skill list          Browse available skills"),
-                _ => None,
-            },
-        ))
+    COMMANDS.lines().chain(draft::COMMANDS.lines())
 }
 
 struct ScreenRead {
@@ -261,6 +253,7 @@ struct Chat {
     indexes: Vec<airk_core::index_catalog::IndexId>,
     adapter: String,
     permission: Option<PermissionReview>,
+    startup_notice: Option<String>,
     read_only: bool,
     allow_subagents: bool,
     pending: BTreeMap<Incarnation, WorkbenchOwnerEvent>,
@@ -347,9 +340,6 @@ impl Chat {
                     "The intended working folder is unavailable.",
                 )
             })?;
-        let adapter = options.adapter.unwrap_or_else(|| "claude".into());
-        let client = Self::client_route(&adapter)?;
-        let destination = client.destination;
         let indexes = if options.index.is_empty() {
             project.default_indexes.clone()
         } else {
@@ -358,7 +348,10 @@ impl Chat {
         if indexes.is_empty() {
             return Err(owner_error(
                 "workbench_project_empty",
-                "This project has no default read indexes. Configure its indexed scope or select an index with --index.",
+                &format!(
+                    "{} has no default read indexes. Run airk open --project {} --page index-library to configure its indexed scope, or select an index with --index.",
+                    project.name, project.id
+                ),
             ));
         }
         let scope = Scope::open(control, project.id, indexes.clone(), returning)?;
@@ -366,10 +359,59 @@ impl Chat {
         let folder_name = scope.folder_name(&working_directory);
         let mut owner = Owner::open(&scope)?;
         let (read_only, requested) = permissions::startup(options.edit_mode);
-        let permission = match permissions::query(&mut owner, &scope, &adapter, requested) {
-            Err(error) if reconnect::interrupted(&error) => return Err(error),
-            result => result.ok(),
-        };
+        let clients = crate::workbench::client_routes();
+        let mut selected = None;
+        let mut startup_notice = None;
+        for client in &clients {
+            let explicit = options.adapter.as_deref();
+            if explicit.map_or(!client.available, |id| id != client.adapter_id) {
+                continue;
+            }
+            match permissions::query(&mut owner, &scope, &client.adapter_id, requested) {
+                Ok(review) if explicit.is_some() || review.effective.is_some() => {
+                    selected = Some((client, Some(review)));
+                    break;
+                }
+                Err(error) if reconnect::interrupted(&error) => return Err(error),
+                Err(error) => {
+                    startup_notice.get_or_insert_with(|| {
+                        format!("{}: {}", agent_name(&client.adapter_id), error.message)
+                    });
+                }
+                Ok(review) => {
+                    startup_notice.get_or_insert_with(|| {
+                        format!(
+                            "{}: {}",
+                            agent_name(&client.adapter_id),
+                            permissions::summary(&review)
+                        )
+                    });
+                }
+            }
+            if explicit.is_some() {
+                selected = Some((client, None));
+                break;
+            }
+        }
+        if let Some(id) = options.adapter.as_deref().filter(|id| !id.is_empty())
+            && selected.is_none()
+        {
+            return Err(owner_error(
+                "workbench_route_unavailable",
+                &format!("The agent {id} is unknown. Use /clients to choose a known client."),
+            ));
+        }
+        let (adapter, destination, write_root_enforced, permission) = selected.map_or_else(
+            || (String::new(), "Search only".into(), false, None),
+            |(client, permission)| {
+                (
+                    client.adapter_id.clone(),
+                    client.destination.clone(),
+                    client.write_root_enforced,
+                    permission,
+                )
+            },
+        );
         Ok(Self {
             owner,
             scope,
@@ -390,6 +432,7 @@ impl Chat {
             indexes,
             adapter,
             permission,
+            startup_notice,
             read_only,
             allow_subagents: false,
             pending: BTreeMap::new(),
@@ -399,7 +442,7 @@ impl Chat {
             record_addresses: Vec::new(),
             transfer_pending: None,
             children: BTreeMap::new(),
-            clients: Vec::new(),
+            clients,
             retained_result: None,
             cases: cases::CaseReview::default(),
             turn_activity: None,
@@ -410,7 +453,7 @@ impl Chat {
             screen: None,
             working_directory,
             folder_name,
-            write_root_enforced: client.write_root_enforced,
+            write_root_enforced,
             review: None,
             confirmation: None,
             active: None,
@@ -457,6 +500,7 @@ impl Chat {
         let mut selected = 0usize;
         let mut raw = false;
         let mut case_note = None;
+        let mut palette_all = false;
         let mut activity = String::new();
         let mut scroll = 0;
         let mut follow = true;
@@ -496,9 +540,19 @@ impl Chat {
             let terminal::Editor {
                 composer: input,
                 filter,
+                pasted,
+                limited,
+                idle_exit,
                 ..
             } = &mut *editor;
-            let palette = filter.as_deref().map(Panels::palette);
+            let palette = filter.as_deref().map(|query| {
+                Panels::actions(
+                    query,
+                    palette_all,
+                    self.review.is_some(),
+                    !self.pending.is_empty(),
+                )
+            });
             let observed_panels = match view {
                 "Search" if self.search.binding.is_some() => {
                     Some(Panels::search(&self.search, &self.unverified))
@@ -523,14 +577,17 @@ impl Chat {
             } else {
                 &detail
             };
-            let header = format!("{} · {}", self.project.name, agent_name(&self.adapter));
+            let header = self.project.name.as_str();
             let mut screen = if palette.is_some() {
-                display.screen("Workbench tasks", &header, body, selected)
+                display.screen("Commands", header, body, selected)
             } else if raw || display.label.is_empty() {
-                Screen::new(view, &header, if raw { "Full result" } else { view }, body)
+                Screen::new(view, header, if raw { "Full result" } else { view }, body)
             } else {
-                display.screen(view, &header, body, selected)
+                display.screen(view, header, body, selected)
             };
+            if filter.is_none() && case_note.is_none() {
+                screen.footer = terminal::COMMAND_FOOTER;
+            }
             screen.disclosures = self.disclosures(view, selected, observed_binding.as_ref());
             if filter.is_some() {
                 let notice = match view {
@@ -544,6 +601,15 @@ impl Chat {
                 }
             }
             screen.status = Some(self.terminal_status());
+            if *limited {
+                screen
+                    .disclosures
+                    .push_str("\nInput limit reached (64 KiB). Additional text was dropped.");
+            }
+            if idle_exit.armed(std::time::Instant::now()) {
+                screen.disclosures.push('\n');
+                screen.disclosures.push_str(terminal::EXIT_NOTICE);
+            }
             if filter.is_none() && !raw && view == "QA case review" {
                 screen.qualified_case = self.cases.qualified_view();
             }
@@ -573,7 +639,8 @@ impl Chat {
                 },
             )?;
             scroll = offset;
-            let composer = filter.is_none().then_some(&mut *input);
+            let composer =
+                (filter.is_none() && !*pasted && case_note.is_none()).then_some(&mut *input);
             let event = terminal::Event::poll(refresh, composer, || terminal.read())?;
             if event.checks_scope() {
                 let current = self.scope.search_binding();
@@ -638,21 +705,53 @@ impl Chat {
                 terminal::Event::Run(line) => (Input::Command, Some(line)),
                 terminal::Event::Refresh | terminal::Event::Idle => continue,
             };
+            let key = if matches!(key, Input::Interrupt) {
+                if self.active.is_some() {
+                    idle_exit.clear();
+                    *filter = None;
+                    Input::Stop
+                } else {
+                    if idle_exit.press(std::time::Instant::now()) {
+                        return Ok(());
+                    }
+                    continue;
+                }
+            } else {
+                key
+            };
             if let Some(query) = filter.as_mut() {
                 match key {
                     _ if terminal::edit_filter(query, &key) => selected = 0,
                     Input::Up => selected = selected.saturating_sub(1),
                     Input::Down => selected = selected.saturating_add(1),
+                    Input::Clear if palette_all => {
+                        palette_all = false;
+                        selected = 0;
+                    }
                     Input::Clear | Input::Commands => {
                         *filter = None;
                         selected = 0;
                     }
                     Input::Enter => {
                         if let Some(item) = display.choices.get(selected) {
-                            *input = format!("{} ", item.command);
-                            *filter = None;
+                            if item.command.is_empty() {
+                                palette_all = true;
+                            } else {
+                                *input = format!("{} ", item.command);
+                                *pasted = false;
+                                *limited = false;
+                                *filter = None;
+                            }
                             selected = 0;
                         }
+                    }
+                    Input::PageUp => {
+                        scroll = scroll.saturating_sub(page);
+                        continue;
+                    }
+                    Input::PageDown => {
+                        scroll = scroll.saturating_add(page);
+                        continue;
                     }
                     Input::Quit => return Ok(()),
                     _ => {}
@@ -714,12 +813,13 @@ impl Chat {
                         scroll = 0;
                         continue;
                     }
-                    Input::Command => {
+                    Input::Command if !*pasted => {
                         let note = submitted.as_deref().unwrap_or(input).trim();
                         if note.is_empty() {
                             continue;
                         }
                         submitted = Some(format!("/case accept {decision} Local QA | {note}"));
+                        input.clear();
                         case_note = None;
                     }
                     Input::Character(_)
@@ -727,13 +827,14 @@ impl Chat {
                     | Input::PageUp
                     | Input::PageDown
                     | Input::Quit => {}
-                    #[cfg(any(unix, test))]
                     Input::Paste { .. } => {}
                     _ => continue,
                 }
             }
             let key = match key {
-                Input::Enter if input.is_empty() && !raw && !panels.choices.is_empty() => {
+                Input::Enter
+                    if input.is_empty() && !*pasted && !raw && !panels.choices.is_empty() =>
+                {
                     input.clone_from(&panels.choices[selected].command);
                     if view == "Search" {
                         Input::Command
@@ -741,11 +842,14 @@ impl Chat {
                         continue;
                     }
                 }
+                Input::Enter | Input::Command if *pasted => Input::Preview,
                 Input::Enter => Input::Preview,
                 other => other,
             };
             match key {
-                Input::Enter => unreachable!("Enter is resolved for the focused view"),
+                Input::Enter | Input::Interrupt => {
+                    unreachable!("Enter and Ctrl+C are resolved for the focused view")
+                }
                 Input::Up => {
                     selected = selected.saturating_sub(1);
                     scroll = 0;
@@ -762,15 +866,18 @@ impl Chat {
                 #[cfg(windows)]
                 Input::Resize => {}
                 Input::Character(_) | Input::Backspace | Input::Newline => {
-                    terminal::edit_text(input, &key);
+                    *limited |= terminal::edit_text(input, &key);
+                    *pasted &= !input.is_empty();
                 }
-                #[cfg(any(unix, test))]
                 Input::Paste { .. } => {
                     self.confirmation = None;
-                    terminal::edit_text(input, &key);
+                    *pasted = true;
+                    *limited |= terminal::edit_text(input, &key);
                 }
                 Input::Clear => {
                     input.clear();
+                    *pasted = false;
+                    *limited = false;
                     self.confirmation = None;
                     panels = Panels::default();
                     view = "Activity";
@@ -778,6 +885,7 @@ impl Chat {
                 }
                 Input::Commands => {
                     *filter = Some(String::new());
+                    palette_all = false;
                     selected = 0;
                     scroll = 0;
                 }
@@ -800,6 +908,8 @@ impl Chat {
                 Input::Preview if self.confirmation.take().is_some() => {
                     panels = Panels::default();
                     input.clear();
+                    *pasted = false;
+                    *limited = false;
                     view = "Workbench response";
                     detail = "Send cancelled. Press F5 to review the existing draft.".into();
                     scroll = 0;
@@ -811,6 +921,7 @@ impl Chat {
                     let mut command = String::new();
                     if matches!(key, Input::Command) {
                         command = submitted.unwrap_or_else(|| std::mem::take(input));
+                        *limited = false;
                     } else if matches!(key, Input::Send) && input.is_empty() {
                         command.push_str("/send");
                     } else if matches!(key, Input::Stop) {
@@ -872,6 +983,8 @@ impl Chat {
                                 self.prepare(cx)
                             } else {
                                 self.draft.prompt = std::mem::take(input);
+                                *pasted = false;
+                                *limited = false;
                                 self.edit(cx)
                             }
                         }
@@ -880,6 +993,12 @@ impl Chat {
                             "Preview or clear the input before asking to Send.",
                         )),
                         _ => {
+                            if matches!(key, Input::Stop) && self.active.is_some() {
+                                console_write(writeln!(
+                                    cx.io.stderr,
+                                    "Stop requested. Ctrl+C requests Stop while a turn is active. After it settles, press Ctrl+C twice to exit."
+                                ))?;
+                            }
                             next = match command.split_whitespace().next() {
                                 Some("/send") => "Confirm Send",
                                 Some(
@@ -924,7 +1043,11 @@ impl Chat {
                         if error.code == crate::workbench::broker::BUSY {
                             self.scope.report_busy();
                         }
-                        detail = format!("{}\n{text}", error.message);
+                        detail = if text.starts_with("Evidence added (item ") {
+                            format!("{text}{}", error.message)
+                        } else {
+                            format!("{}\n{text}", error.message)
+                        };
                         view = "Workbench response";
                     } else if next == "Activity" {
                         append_activity(&mut activity, &text);
@@ -935,7 +1058,23 @@ impl Chat {
                             "Search" if self.search.binding.is_some() => {
                                 Panels::search(&self.search, &self.unverified)
                             }
-                            "Outgoing preview" if terminal::color_mode() => Panels::preview(self),
+                            "Outgoing preview" if terminal::color_mode() => {
+                                let mut preview = Panels::preview(self);
+                                if let Some(notice) = text
+                                    .lines()
+                                    .next()
+                                    .filter(|line| line.starts_with("Evidence added (item "))
+                                {
+                                    if preview.label.is_empty() {
+                                        Panels::default()
+                                    } else {
+                                        preview.body.insert_str(0, &format!("{notice}\n"));
+                                        preview
+                                    }
+                                } else {
+                                    preview
+                                }
+                            }
                             "Turn activity" => self
                                 .turn_activity
                                 .as_ref()
@@ -1004,7 +1143,7 @@ impl Chat {
             format!("{} ({})", self.project.name, self.project.id)
         };
         let mut detail = format!(
-            "Project: {project}\n{}\nClient: {}\nEdit mode: {}\nAllow sub-agents: Off\n",
+            "Project: {project}\n{}\nClient: {}\nPermission: {}\nAllow sub-agents: Off\n",
             self.write_boundary(Some(&self.working_directory), self.edit_mode()),
             agent_name(&self.adapter),
             self.edit_mode_label(),
@@ -1012,11 +1151,14 @@ impl Chat {
         if let Some(review) = &self.permission {
             detail.push_str(&permissions::label(review));
         }
-        if compact {
-            detail.push_str("\nEnter previews a draft. F6 opens Send confirmation.");
-            return detail;
+        if self.adapter.is_empty() {
+            detail.push_str("\nNo agent is installed or signed in. Search works now; run /clients to see why.\n");
         }
-        if !self.indexes.is_empty() {
+        if let Some(notice) = &self.startup_notice {
+            detail.push_str(notice);
+            detail.push('\n');
+        }
+        if !compact && !self.indexes.is_empty() {
             use std::fmt::Write;
             let _ = writeln!(
                 detail,
@@ -1024,8 +1166,7 @@ impl Chat {
                 self.indexes.len()
             );
         }
-        detail.push_str("\nType /search <query> and press F2, or type a prompt and press Enter to preview it.\nF1 lists actions.");
-        detail.push_str(" Press F6 to review confirmation after a preview.");
+        detail.push_str("\nGetting started\n/search <query>  Find indexed passages.\n/excerpt 1  Read the first passage.\n/evidence add 1  Keep the first passage in the draft.\n/preview  Review the outgoing message and evidence.\n/send  Review Send confirmation.");
         detail
     }
 
@@ -1158,7 +1299,10 @@ impl Chat {
             }
             "/help" if arg.trim() == "commands" => {
                 self.retained_result = None;
-                console_write(writeln!(cx.io.stderr, "Workbench command reference"))?;
+                console_write(writeln!(
+                    cx.io.stderr,
+                    "Workbench command reference\nF2 runs a command · F6 opens Send confirmation · F8 stops a turn · Ctrl+Q or F10 exits."
+                ))?;
                 for command in console_commands() {
                     console_write(writeln!(cx.io.stderr, "{command}"))?;
                 }
@@ -1166,6 +1310,12 @@ impl Chat {
             }
             "/help" => {
                 self.retained_result = None;
+                if arg.is_empty() {
+                    console_write(writeln!(
+                        cx.io.stderr,
+                        "F2 runs a command · F6 opens Send confirmation · F8 stops a turn · Ctrl+Q or F10 exits. Use /help commands for the command list."
+                    ))?;
+                }
                 self.help.run(cx, &self.scope, arg)
             }
             "/help-chat" if !arg.trim().is_empty() => {
@@ -1372,28 +1522,24 @@ impl Chat {
             return show_value(
                 cx,
                 &mut self.retained_result,
-                &self.draft.evidence,
+                &self.edits.evidence(&self.draft).collect::<Vec<_>>(),
                 &summary,
             );
+        }
+        if arg == "forget" {
+            self.edits.forget_removed();
+            return self.edit(cx);
         }
         let (verb, data) = arg.split_once(' ').ok_or_else(evidence_usage)?;
         if verb == "trim"
             && let Some((number, excerpt)) = data.split_once('|')
         {
-            let index = number
-                .trim()
-                .parse::<usize>()
-                .ok()
-                .and_then(|n| n.checked_sub(1))
-                .ok_or_else(evidence_usage)?;
-            let item = self
-                .draft
-                .evidence
-                .get_mut(index)
-                .ok_or_else(evidence_usage)?;
+            let item = self.evidence_item(number.trim())?;
             let excerpt = excerpt.strip_prefix(' ').unwrap_or(excerpt);
             let (start, end) = excerpt_selection(&item.original_text, excerpt)?;
-            item.edit = EvidenceEdit::Trim { start, end };
+            let key = item.id;
+            self.edits
+                .change_evidence(&mut self.draft, key, "trim", &format!("{start} {end}"))?;
             return self.edit(cx);
         }
         if verb == "add" {
@@ -1440,11 +1586,9 @@ impl Chat {
                 item.id = id()?;
                 (item, None)
             };
-            if self.draft.evidence.len() >= 128 {
-                return Err(owner_error(
-                    "workbench_draft_full",
-                    "Use /evidence forget to discard an excerpt before adding another.",
-                ));
+            let item_was_removed = item.removed;
+            if !item_was_removed {
+                DraftEdits::require_evidence_room(&self.draft)?;
             }
             airk_core::workbench_packet::validate_evidence_draft(&item)
                 .map_err(|_| evidence_usage())?;
@@ -1458,58 +1602,56 @@ impl Chat {
             if let Some(summary) = screen_summary {
                 self.edits.screen_summaries.insert(item.id, summary);
             }
-            self.draft.evidence.push(item);
-        } else {
-            let mut words = data.split_whitespace();
-            let selector = words.next().ok_or_else(evidence_usage)?;
-            let id: Incarnation = selector
-                .parse()
-                .ok()
-                .or_else(|| {
-                    let number = selector.parse::<usize>().ok()?.checked_sub(1)?;
-                    self.draft.evidence.get(number).map(|item| item.id)
-                })
-                .ok_or_else(evidence_usage)?;
-            let item = self
-                .draft
-                .evidence
-                .iter_mut()
-                .find(|item| item.id == id)
-                .ok_or_else(evidence_usage)?;
-            match (verb, words.next(), words.next(), words.next()) {
-                ("pin", None, None, None) => item.pinned = true,
-                ("unpin", None, None, None) => item.pinned = false,
-                ("remove", None, None, None) => item.removed = true,
-                ("restore", None, None, None) => item.removed = false,
-                ("original", None, None, None) => item.edit = EvidenceEdit::Original,
-                ("forget", None, None, None) => {
-                    self.edits.source_hashes.remove(&id);
-                    self.edits.screen_summaries.remove(&id);
-                    self.draft.evidence.retain(|item| item.id != id);
-                }
-                ("trim", Some(start), Some(end), None) => {
-                    let start = start.parse().map_err(|_| evidence_usage())?;
-                    let end = end.parse().map_err(|_| evidence_usage())?;
-                    item.edit = EvidenceEdit::Trim { start, end };
-                }
-                _ => return Err(evidence_usage()),
+            if item.removed {
+                self.edits.keep_removed(item);
+            } else {
+                self.draft.evidence.push(item);
             }
+            let number = if item_was_removed {
+                self.draft.evidence.len() + self.edits.removed_evidence.len()
+            } else {
+                self.draft.evidence.len()
+            };
+            console_write(writeln!(cx.io.stderr, "Evidence added (item {number})."))?;
+            return match self.edit(cx) {
+                Err(error)
+                    if self.search.passage(data).is_some()
+                        && error.code == airk_core::workbench_admission::PUBLICATION_UNVERIFIED =>
+                {
+                    self.check_search_scope()?;
+                    self.observe_read_status(None);
+                    self.confirmation = None;
+                    console_write(writeln!(
+                        cx.io.stderr,
+                        "Preview not ready: Could not verify sources. The recorded revision was kept. Press F5 to preview."
+                    ))
+                }
+                Err(mut error) if !reconnect::interrupted(&error) => {
+                    error.message = format!("Preview not ready: {}", error.message);
+                    Err(error)
+                }
+                result => result,
+            };
         }
-        match self.edit(cx) {
-            Err(error)
-                if verb == "add"
-                    && self.search.passage(data).is_some()
-                    && error.code == airk_core::workbench_admission::PUBLICATION_UNVERIFIED =>
-            {
-                self.check_search_scope()?;
-                self.observe_read_status(None);
-                self.confirmation = None;
-                console_write(writeln!(
-                    cx.io.stderr,
-                    "Evidence added with its recorded revision. Could not verify sources. Press F5 to preview."
-                ))
-            }
-            outcome => outcome,
+
+        let (selector, action) = data.split_once(' ').unwrap_or((data, ""));
+        let key = self.evidence_item(selector)?.id;
+        self.edits
+            .change_evidence(&mut self.draft, key, verb, action.trim())?;
+        self.edit(cx)
+    }
+
+    fn evidence_item(&self, selector: &str) -> Result<&EvidenceDraft, ErrorLine> {
+        let mut items = self.edits.evidence(&self.draft);
+        if let Ok(key) = selector.parse::<Incarnation>() {
+            items.find(|item| item.id == key).ok_or_else(evidence_usage)
+        } else {
+            let index = selector
+                .parse::<usize>()
+                .ok()
+                .and_then(|number| number.checked_sub(1))
+                .ok_or_else(evidence_usage)?;
+            items.nth(index).ok_or_else(evidence_usage)
         }
     }
 
@@ -1773,6 +1915,12 @@ impl Chat {
         let captured_scope = &read_binding.scope;
         self.draft.read_scope_id = captured_scope.selection.scope_identity;
         let help = is_help_draft(&self.draft);
+        if !help && self.adapter.is_empty() {
+            return Err(owner_error(
+                "workbench_edit_mode_unavailable",
+                "No agent is installed or signed in. Search works now; run /clients to see why.",
+            ));
+        }
         let edit_mode = if help {
             EditMode::ReadOnly
         } else {
@@ -2458,6 +2606,10 @@ fn show_value<T: serde::Serialize>(
     console_write(writeln!(cx.io.stderr, "{}", safe(summary, true)))
 }
 
+fn typed_slash_command(input: &str) -> bool {
+    input.starts_with('/') && !input.contains('\n')
+}
+
 fn excerpt_selection(text: &str, excerpt: &str) -> Result<(usize, usize), ErrorLine> {
     if !excerpt.is_empty()
         && let Some(start) = text.find(excerpt)
@@ -2468,7 +2620,7 @@ fn excerpt_selection(text: &str, excerpt: &str) -> Result<(usize, usize), ErrorL
     }
     Err(owner_error(
         "usage",
-        "Choose text that appears once in the original excerpt.",
+        "Choose text that appears once, or keep a byte range with /evidence trim <number> <start> <end>.",
     ))
 }
 
@@ -2576,6 +2728,7 @@ fn agent_name(id: &str) -> &str {
         "grok" => "Grok",
         "agy" => "Google Antigravity",
         "gemini" => "Gemini CLI",
+        "" => "Search only",
         _ => id,
     }
 }
@@ -2637,7 +2790,7 @@ fn render_preview(
     };
     let permission = match binding.effective_edit_mode {
         EditMode::FullAccess => "Full access",
-        EditMode::Automatic => "Auto",
+        EditMode::Automatic => "Edit automatically",
         EditMode::AskBeforeEditing => "Ask before editing",
         EditMode::ReadOnly => "Read only",
     };
@@ -2720,7 +2873,7 @@ fn render_preview(
             ))?,
         }
     }
-    let omissions = views::preview_omissions(&chat.draft.evidence, receipt);
+    let omissions = views::preview_omissions(chat, receipt);
     console_write(writeln!(
         output,
         "{}.\nAttachment: {} of {} UTF-8 bytes.\nEnter /export followed by a file path to review the complete packet. Use /send to confirm.",

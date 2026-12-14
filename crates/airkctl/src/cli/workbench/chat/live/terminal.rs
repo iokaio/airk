@@ -24,11 +24,44 @@ pub(super) use windows::Terminal;
 const ENTER: &str = "\x1b[?1049h\x1b[?25l";
 const LEAVE: &str = "\x1b[0m\x1b[?25h\x1b[?1049l";
 
+pub(super) const COMMAND_FOOTER: &str =
+    "Enter: run /command or preview text · F5 preview · Ctrl+C stop/exit · F1 commands";
+
 #[derive(Default)]
 pub(super) struct Editor {
     pub composer: String,
     pub filter: Option<String>,
     pub resuming: bool,
+    pub pasted: bool,
+    pub limited: bool,
+    pub idle_exit: IdleExit,
+}
+
+pub(super) const EXIT_NOTICE: &str = "Press Ctrl+C again within two seconds to exit.";
+
+#[derive(Default)]
+pub(super) struct IdleExit(Option<std::time::Instant>);
+
+impl IdleExit {
+    pub(super) fn press(&mut self, now: std::time::Instant) -> bool {
+        if self.armed(now) {
+            self.0 = None;
+            true
+        } else {
+            self.0 = Some(now);
+            false
+        }
+    }
+
+    pub(super) fn armed(&self, now: std::time::Instant) -> bool {
+        self.0.is_some_and(|previous| {
+            now.saturating_duration_since(previous) <= std::time::Duration::from_secs(2)
+        })
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0 = None;
+    }
 }
 
 impl Editor {
@@ -41,10 +74,15 @@ impl Editor {
         if matches!(key, Input::Quit | Input::Stop) {
             return false;
         }
+        if matches!(key, Input::Interrupt) {
+            return !self.idle_exit.press(std::time::Instant::now());
+        }
         if let Some(filter) = &mut self.filter {
             edit_filter(filter, &key);
         } else {
-            edit_text(&mut self.composer, &key);
+            self.pasted |= matches!(key, Input::Paste { .. });
+            self.limited |= edit_text(&mut self.composer, &key);
+            self.pasted &= !self.composer.is_empty();
         }
         true
     }
@@ -65,7 +103,6 @@ impl Editor {
 pub(super) fn edit_filter(filter: &mut String, key: &Input) -> bool {
     match key {
         Input::Character(_) | Input::Backspace => {}
-        #[cfg(any(unix, test))]
         Input::Paste { .. } => {}
         _ => return false,
     }
@@ -73,24 +110,21 @@ pub(super) fn edit_filter(filter: &mut String, key: &Input) -> bool {
     true
 }
 
-pub(super) fn edit_text(text: &mut String, key: &Input) {
-    match key {
-        Input::Character(ch) if text.len() + ch.len_utf8() <= super::INPUT_LIMIT => text.push(*ch),
+pub(super) fn edit_text(text: &mut String, key: &Input) -> bool {
+    let mut character = [0; 4];
+    let (added, limited) = match key {
+        Input::Character(ch) => (ch.encode_utf8(&mut character) as &str, false),
+        Input::Newline => ("\n", false),
+        Input::Paste { text, limited } => (text.as_str(), *limited),
         Input::Backspace => {
             text.pop();
+            return false;
         }
-        Input::Newline if text.len() < super::INPUT_LIMIT => text.push('\n'),
-        #[cfg(any(unix, test))]
-        Input::Paste { text: pasted, .. } => {
-            for ch in pasted.chars() {
-                if text.len() + ch.len_utf8() > super::INPUT_LIMIT {
-                    break;
-                }
-                text.push(ch);
-            }
-        }
-        _ => {}
-    }
+        _ => return false,
+    };
+    let room = super::INPUT_LIMIT.saturating_sub(text.len());
+    text.push_str(&added[..added.floor_char_boundary(room)]);
+    limited || added.len() > room
 }
 
 impl Terminal {
@@ -104,6 +138,44 @@ impl Terminal {
         self.finish_recovery_input();
         Ok(None)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn enter_submits_a_typed_command_but_leaves_pasted_or_plain_text_for_preview() {
+    let mut typed = "/search orchard".to_owned();
+    assert_eq!(
+        Event::poll(false, Some(&mut typed), || Ok(Some(Input::Enter))).unwrap(),
+        Event::Run("/search orchard".into()),
+    );
+    assert!(typed.is_empty());
+
+    let mut prose = "Search the orchard notes".to_owned();
+    assert_eq!(
+        Event::poll(false, Some(&mut prose), || Ok(Some(Input::Enter))).unwrap(),
+        Event::Key(Input::Enter),
+    );
+    assert_eq!(prose, "Search the orchard notes");
+    assert_eq!(
+        Event::poll(false, None, || Ok(Some(Input::Enter))).unwrap(),
+        Event::Key(Input::Enter),
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn idle_interrupt_requires_two_presses_within_two_seconds() {
+    use std::time::{Duration, Instant};
+    let first = Instant::now();
+    let mut exit = IdleExit::default();
+
+    assert!(!exit.press(first));
+    assert!(exit.armed(first));
+    assert!(exit.press(first + Duration::from_secs(2)));
+    assert!(!exit.armed(first + Duration::from_secs(2)));
+
+    assert!(!exit.press(first + Duration::from_secs(3)));
+    assert!(!exit.press(first + Duration::from_secs(6)));
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -127,6 +199,9 @@ impl Event {
         Ok(match (read()?, composer) {
             // Physical F2 submits once, even if its admission check refuses.
             (Some(Input::Command), Some(text)) => Self::Run(std::mem::take(text)),
+            (Some(Input::Enter), Some(text)) if super::typed_slash_command(text) => {
+                Self::Run(std::mem::take(text))
+            }
             (Some(key), _) => Self::Key(key),
             (None, _) => Self::Idle,
         })
@@ -153,7 +228,6 @@ impl Event {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Input {
     Character(char),
-    #[cfg(any(unix, test))]
     Paste {
         text: String,
         limited: bool,
@@ -165,6 +239,7 @@ pub(super) enum Input {
     Command,
     Send,
     Stop,
+    Interrupt,
     Commands,
     Full,
     Up,

@@ -1280,7 +1280,10 @@ pub(super) async fn screen_evidence_fixture() -> anyhow::Result<(Panels, Panels)
         run(&mut chat, &mut cx, "/related api/settlements.ts");
         run(&mut chat, &mut cx, "/evidence add screen");
         let screen = Panels::evidence(&chat);
-        assert_eq!(screen.body, "Include context: On · 1 item");
+        assert_eq!(
+            screen.body,
+            "Include context: On\n1 in context · 0 removed (restorable)"
+        );
         assert_eq!(screen.choices.len(), 1);
         assert_eq!(screen.choices[0].detail.matches("Related code").count(), 1);
         let line = run(&mut chat, &mut cx, "/context list");

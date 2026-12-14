@@ -1511,7 +1511,17 @@ words: workbench console, terminal chat, prepare and send an interactive termina
 
 ### Open and use the terminal console
 
-Run `{{client}} workbench` or `{{client}} workbench --console`. Use `{{client}} workbench --web` for the browser. In the console, F1 lists actions. Enter previews a draft, F6 requests Send confirmation, and F2 submits the typed confirmation or a selected permission answer.
+Run `{{client}} workbench` or `{{client}} workbench --console`. Use `{{client}} workbench --web` for the browser and keep its terminal open while you use agent chat.
+
+In the console, press F1 to browse Actions or filter All commands. Enter runs a typed slash command or previews plain text. Pasted text stays in the composer for review. F5 previews the draft. F6 requests Send confirmation and F2 submits the typed confirmation or a selected permission answer. F8 or Ctrl+C stops a running turn. When idle, press Ctrl+C twice within two seconds to exit. Ctrl+Q and F10 also exit.
+
+| Task | Terminal Workbench | Browser and VS Code Workbench |
+| --- | --- | --- |
+| Find supporting text | `/search`, `/excerpt`, `/evidence add` | Search, inspect a passage and add it to context |
+| Review and send a turn | `/preview`, `/send`, then confirm | Preview, review the outgoing context and confirm Send |
+| Inspect indexed relationships | `/read-document`, `/map`, `/tests`, `/related` | Use the available indexed read actions in each surface |
+| Allow sub-agents for a draft | `/subagents on` | Use the terminal command for this setting |
+| Review or retest a witnessed case | `/case open` | Open the available case or record views on the selected project |
 
 Review the actual client and frozen packet before confirming. The console keeps the reply, owner state and retained record references visible. With `--output json`, redirect stdout to a separate sink for typed events. Use a one-shot read or preview when the terminal is unavailable.
 
@@ -1521,7 +1531,9 @@ One explicit Send submits the approved live turn and the console reports its out
 
 Use /turn-activity during the live console session to inspect the admitted AIRK reads. After reopening the console, enter the displayed /trail SESSION command to read the same recording and continue with its native cursor. A copied AIRK locator from an ended turn or recording service generation fails at transport and returns no data. The attempt leaves no trail row.
 
-Use `/context` to add, pin, edit, trim or remove evidence, `/history` to keep or exclude entries, and `/skill` to choose a release instruction or supply explicit text. Press F1 to see the available actions. Each edit gets a fresh draft revision. If the service is stopped, use `{{client}} service start`. If the catalog is empty, configure a project with an indexed scope.
+Use `/context` to add, pin, edit, trim or remove evidence, `/history` to keep or exclude entries, and `/skill` to choose a release instruction or supply explicit text. Each edit gets a fresh draft revision. The terminal draft holds 128 active evidence items. Removing one frees a slot. Up to 32 removed items can be restored, and the oldest is dropped when that list is full. Use `/evidence forget` to clear the removed list. To trim repeated text, use its byte offsets, for example `/evidence trim 1 12 28`.
+
+If the service is stopped, run `{{client}} service start`. If the catalog is empty, choose a setup command in the picker. After setup, type `refresh` and press Enter.
 
 ## workbench-mcp
 title: How do I discover the active Workbench MCP catalog?

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Select a catalog project without starting a Workbench turn.
 use super::{
-    ErrorLine, VERSION, owner_error, service_start_hint,
+    ErrorLine, VERSION, owner_error,
     terminal::{Input, Screen, Terminal},
 };
 use airk_core::{
@@ -78,13 +78,25 @@ pub(super) fn select(
         let mut focused: usize = 0;
         let mut entry = String::new();
         let mut scroll = 0;
+        let mut notice = String::new();
+        let mut exit = super::terminal::IdleExit::default();
         loop {
-            let body = project_list(&projects, page.continuation.is_some(), focused);
-            let screen = Screen::new("Projects", "Select a project", "Projects", &body);
+            let mut body = project_list(&projects, page.continuation.is_some(), focused);
+            if !notice.is_empty() {
+                let _ = write!(body, "\n\n{notice}");
+            }
+            let mut screen = Screen::new("Project picker", "", "Projects", &body);
+            screen.footer = "Up/Down select · Enter open or run · F2 run · Ctrl+C twice to exit";
             let (page_size, offset) = terminal.paint(&screen, &entry, scroll)?;
             scroll = offset;
             match terminal.read()? {
                 Some(Input::Quit | Input::Clear) => return Ok(None),
+                Some(Input::Interrupt) => {
+                    if exit.press(std::time::Instant::now()) {
+                        return Ok(None);
+                    }
+                    notice = super::terminal::EXIT_NOTICE.into();
+                }
                 Some(Input::Character(ch)) if entry.len() < 64 => entry.push(ch),
                 Some(Input::Backspace) => {
                     let _ = entry.pop();
@@ -102,20 +114,27 @@ pub(super) fn select(
                 }
                 Some(Input::PageUp) => scroll = scroll.saturating_sub(page_size),
                 Some(Input::PageDown) => scroll = scroll.saturating_add(page_size),
-                Some(Input::Command) => {
+                Some(Input::Command | Input::Enter) => {
                     let selection = std::mem::take(&mut entry);
-                    if let Some(project) = selection
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|index| index.checked_sub(1))
-                        .and_then(|index| projects.get(index))
-                    {
-                        return Ok(Some(project.clone()));
-                    }
-                    if selection == "next" && page.continuation.is_some() {
-                        request.after = page.continuation;
-                        request.expected_catalog_revision = Some(page.revision);
-                        break;
+                    match picker_entry(
+                        selection.trim(),
+                        projects.len(),
+                        page.continuation.is_some(),
+                    ) {
+                        Ok(PickerEntry::Project(index)) => {
+                            return Ok(Some(projects[index].clone()));
+                        }
+                        Ok(PickerEntry::Next) => {
+                            request.after = page.continuation;
+                            request.expected_catalog_revision = Some(page.revision);
+                            break;
+                        }
+                        Ok(PickerEntry::Refresh) => {
+                            request.after = None;
+                            request.expected_catalog_revision = None;
+                            break;
+                        }
+                        Err(reason) => notice = reason,
                     }
                 }
                 _ => {}
@@ -124,14 +143,36 @@ pub(super) fn select(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PickerEntry {
+    Project(usize),
+    Next,
+    Refresh,
+}
+
+fn picker_entry(entry: &str, count: usize, more: bool) -> Result<PickerEntry, String> {
+    match entry {
+        "refresh" => Ok(PickerEntry::Refresh),
+        "next" if more => Ok(PickerEntry::Next),
+        "next" => Err("There is no next page.".into()),
+        _ => match entry.parse::<usize>() {
+            Ok(number) if (1..=count).contains(&number) => Ok(PickerEntry::Project(number - 1)),
+            Ok(number) if count != 0 => Err(format!(
+                "No project numbered {number}. Type a number from 1 to {count}."
+            )),
+            _ if count == 0 => {
+                Err("No projects are available. Type refresh and press Enter.".into())
+            }
+            _ => Err("Type a project number, next, or refresh.".into()),
+        },
+    }
+}
+
 fn project_list(projects: &[QueryProject], more: bool, focused: usize) -> String {
     let mut body = if projects.is_empty() {
-        format!(
-            "No projects are available. Configure a project and its indexed scope first. {}\nF10 exits.",
-            service_start_hint()
-        )
+        "Service: Running\nProjects: None\n\nAdd a folder in the browser: airk open --page index-library\nSet up and index from this terminal: airk library setup --root \"<folder>\" --apply\n\nType refresh and press Enter when a project is ready.".to_owned()
     } else {
-        "Up/Down selects · Enter opens · Type a project number and press F2. F10 exits.".to_owned()
+        "Type a project number or refresh and press Enter.".to_owned()
     };
     let start = focused.saturating_sub(2);
     for (index, project) in projects.iter().enumerate().skip(start).take(6) {
@@ -154,7 +195,7 @@ fn project_list(projects: &[QueryProject], more: bool, focused: usize) -> String
         );
     }
     if more {
-        body.push_str("\nType next and press F2 to see the next catalog page.");
+        body.push_str("\nType next and press Enter to see the next catalog page.");
     }
     body
 }
@@ -163,6 +204,23 @@ fn project_list(projects: &[QueryProject], more: bool, focused: usize) -> String
 #[test]
 fn empty_catalog_explains_the_same_recovery_command() {
     let body = project_list(&[], false, 0);
-    assert!(body.contains("Configure a project and its indexed scope"));
-    assert!(body.contains("airk service start"));
+    assert!(body.contains("airk open --page index-library"));
+    assert!(body.contains("airk library setup --root \"<folder>\" --apply"));
+    assert!(!body.contains("airk service start"));
+}
+
+#[cfg(test)]
+#[test]
+fn picker_reports_invalid_entries_and_recovery_actions() {
+    assert_eq!(picker_entry("2", 2, false), Ok(PickerEntry::Project(1)));
+    assert_eq!(
+        picker_entry("9", 2, false),
+        Err("No project numbered 9. Type a number from 1 to 2.".into())
+    );
+    assert_eq!(
+        picker_entry("next", 2, false),
+        Err("There is no next page.".into())
+    );
+    assert_eq!(picker_entry("next", 2, true), Ok(PickerEntry::Next));
+    assert_eq!(picker_entry("refresh", 0, false), Ok(PickerEntry::Refresh));
 }

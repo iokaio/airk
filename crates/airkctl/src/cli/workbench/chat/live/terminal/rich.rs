@@ -376,55 +376,21 @@ fn search_rows(page: &SearchPage, selected: usize, cols: usize, wide: bool) -> V
     rows
 }
 
-fn shell(screen: &Screen<'_>, grid: &mut [Row], cols: usize) {
+fn shell(screen: &Screen<'_>, grid: &mut [Row], cols: usize, heading_row: usize) {
     let title = screen.title;
-    let active = match title {
-        "Search" | "Evidence" | "Index management" | "Related code" | "Impact" | "Session map"
-        | "Covering tests" => "Search",
-        "Sub-agents" => "Sub-agents",
-        "Review decision" | "Turn activity" | "Accept this case" | "QA case review" | "Records"
-        | "Record transfer" | "Trail" => "Records",
-        "Commands" | "Workbench tasks" | "Help" => "Help",
-        _ => "Chat",
-    };
     grid[0] = Row::new(cols, Ink(TEXT, HEADER, 0));
-    grid[1] = Row::new(cols, Ink(MUTED, HEADER, 0));
-    let head = grid[0].text(2, "AIRK WORKBENCH", Ink(TEXT, HEADER, 1));
-    if let Some(s) = &screen.status {
-        let state = if s.active {
-            "Active turn"
-        } else {
-            "No active turn"
-        };
-        let right = cols.saturating_sub(state.len() + 2);
-        grid[0].put(
-            head + 3,
-            s.project,
-            Ink(TEXT, HEADER, 0),
-            right.saturating_sub(1),
-        );
-        grid[0].text(right, state, Ink(MUTED, HEADER, 0));
-    }
-    let mut x = 2;
-    for tab in ["Search", "Chat", "Sub-agents", "Records", "Help"] {
-        x = grid[1].badge(
-            x,
-            tab,
-            if tab == active {
-                TAB
-            } else {
-                Ink(MUTED, HEADER, 0)
-            },
-        );
+    grid[0].text(2, &super::layout::view_label(screen), Ink(TEXT, HEADER, 1));
+    if screen.status.as_ref().is_some_and(|status| status.active) {
+        grid[1].text(2, "Active turn", Ink(MUTED, CANVAS, 0));
     }
     grid[2].text(0, &"─".repeat(cols), Ink(RULE, CANVAS, 0));
-    grid[4].text(2, "▌", Ink(GREEN, CANVAS, 1));
+    grid[heading_row].text(2, "▌", Ink(GREEN, CANVAS, 1));
     let heading = match title {
         "Search" => "Find evidence",
         "Projects and scope" => "Project and scope",
         other => other,
     };
-    grid[4].text(4, heading, Ink(TEXT, CANVAS, 1));
+    grid[heading_row].text(4, heading, Ink(TEXT, CANVAS, 1));
 }
 
 fn fixed_rows(screen: &Screen<'_>, cols: usize) -> Vec<Row> {
@@ -515,48 +481,35 @@ fn fixed_rows(screen: &Screen<'_>, cols: usize) -> Vec<Row> {
     rows
 }
 
-fn composer(grid: &mut [Row], screen: &Screen<'_>, input: &str, cols: usize) {
-    let end = grid.len();
-    grid[end - 4].text(0, &"─".repeat(cols), Ink(RULE, CANVAS, 0));
-    let entry = &mut grid[end - 3];
-    *entry = Row::new(cols, NORMAL);
-    entry.text(2, "▌ >", Ink(GREEN, PANEL, 1));
-    if input.is_empty() {
-        let placeholder = if matches!(screen.title, "Commands" | "Workbench tasks") {
-            "Filter commands"
-        } else if screen.title == "Accept this case" {
-            "Type the decision note"
-        } else {
-            "Type a prompt or / for commands"
-        };
-        entry.text(6, placeholder, DIM);
-    } else {
-        let tail = input.rsplit('\n').next().unwrap_or_default();
-        let rev: String = safe(tail, false).chars().rev().collect();
-        let visible: String = fit(&rev, cols.saturating_sub(7)).chars().rev().collect();
-        entry.text(6, &visible, NORMAL);
-    }
-    let bar = &mut grid[end - 1];
-    *bar = Row::new(cols, Ink(TEXT, FOOTER, 0));
-    let mut x = 2;
-    for part in screen
-        .footer
-        .split("  ")
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-    {
-        let (key, label) = part.split_once(' ').unwrap_or((part, ""));
-        let key = if key == "Up/Down" { "↑↓" } else { key };
-        let label = match label {
-            "Place in composer" => "Stage",
-            "Stage pin/restore action" => "Stage action",
-            other => other,
-        };
-        if x + key.len() + label.len() + 3 > cols {
-            break;
+fn composer(
+    grid: &mut [Row],
+    screen: &Screen<'_>,
+    input_rows: &[String],
+    footer: &[String],
+    cols: usize,
+) {
+    grid[0].text(0, &"─".repeat(cols), Ink(RULE, CANVAS, 0));
+    for (index, line) in input_rows.iter().enumerate() {
+        let entry = &mut grid[1 + index];
+        *entry = Row::new(cols, NORMAL);
+        if index == 0 {
+            entry.text(2, "▌ >", Ink(GREEN, PANEL, 1));
         }
-        x = bar.badge(x, key, TAB);
-        x = bar.text(x, label, Ink(TEXT, FOOTER, 0)) + 2;
+        if index == 0 && line.is_empty() && input_rows.len() == 1 {
+            let placeholder = match screen.title {
+                "Commands" => "Filter commands",
+                "Accept this case" => "Type the decision note",
+                "Project picker" => "Type a project number or refresh",
+                _ => "Type a prompt or / for commands",
+            };
+            entry.text(6, placeholder, DIM);
+        } else {
+            entry.text(6, line, NORMAL);
+        }
+    }
+    for (row, text) in grid.iter_mut().skip(2 + input_rows.len()).zip(footer) {
+        *row = Row::new(cols, Ink(TEXT, FOOTER, 0));
+        row.text(2, text, Ink(TEXT, FOOTER, 0));
     }
 }
 
@@ -570,8 +523,13 @@ pub(super) fn frame(
 ) -> (String, usize, usize) {
     let cols = columns - 1;
     let mut pinned = fixed_rows(screen, cols);
-    // Five shell rows, then disclosures, a page indicator, one body row and four input rows.
-    let required = 11 + pinned.len();
+    let input_rows = super::layout::composer_rows(input, cols.saturating_sub(7));
+    let footer = super::layout::footer_rows(screen.footer, cols.saturating_sub(2));
+    let bottom = input_rows.len() + footer.len() + 2;
+    // When the footer wraps, use the blank shell row to retain the body viewport.
+    let heading_row = 4 - usize::from(footer.len() > 1);
+    let first_body = heading_row + 2 + pinned.len();
+    let required = first_body + 1 + bottom;
     if height < required {
         if let Some(notice) = screen.revision_notice {
             for line in wrapped(notice, cols - 2) {
@@ -585,9 +543,9 @@ pub(super) fn frame(
     let mut grid: Vec<Row> = (0..height)
         .map(|_| Row::new(cols, Ink(TEXT, CANVAS, 0)))
         .collect();
-    shell(screen, &mut grid, cols);
+    shell(screen, &mut grid, cols, heading_row);
     if let Some((results, _)) = screen.results {
-        grid[4].text(
+        grid[heading_row].text(
             20,
             &format!("Query: {}", results.query),
             Ink(MUTED, CANVAS, 0),
@@ -647,10 +605,9 @@ pub(super) fn frame(
     {
         left.extend(region(inspect, left_width, None));
     }
-    let first_body = 6 + pinned.len();
-    let page = height - first_body - 4;
+    let page = height - first_body - bottom;
     for (idx, row) in pinned.into_iter().enumerate() {
-        grid[5 + idx] = row;
+        grid[heading_row + 1 + idx] = row;
     }
     let total = left.len().max(right.len());
     let start = offset.min(total.saturating_sub(page));
@@ -675,7 +632,13 @@ pub(super) fn frame(
             line.place(right_x, r);
         }
     }
-    composer(&mut grid, screen, input, cols);
+    composer(
+        &mut grid[height - bottom..],
+        screen,
+        &input_rows,
+        &footer,
+        cols,
+    );
     (emit(&grid, theme), page, start)
 }
 
