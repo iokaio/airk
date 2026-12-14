@@ -90,7 +90,8 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
         await click('.wk-review-launch');
       }
     }
-    await click('.wk-review-controls .wk-link');
+    // The form is open from the start.
+    await until(selector('.wk-review-editor'));
     const draft=architect ? {
       subject:'How should Manuscript DOCX handle Cut scenes?',firstTitle:'Restore omission',firstText:'Filter scenes marked Cut in the DOCX writer. Keep §4 as written. Verify the patch against the two-scene fixture.',
       secondTitle:'Revise the contract',secondText:'Document inclusion as a product change. Maya must approve the new behavior and the guide will need a revision.',
@@ -181,7 +182,7 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
       await openDisclosure('New review');
     }
     await click('[data-run-open='+flow+']');
-    await click('.wk-run-review .wk-review-controls .wk-link');
+    await until(selector('.wk-run-review .wk-review-editor'));
     const sources=patch?{source:'Payments.xlsx',candidate:'reviews/candidate-v2.rs',log:'reviews/exporter-tests.txt'}
       :{source:'runs/qa-17.md',log:worksheet?'out/manuscript-old.docx':'runs/retest-exit-zero.md'};
     for (const [field,file] of Object.entries(sources)) await reviewSource(field,file);
