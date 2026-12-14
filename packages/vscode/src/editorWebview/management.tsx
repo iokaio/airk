@@ -14,7 +14,7 @@ import { parseEnvelope } from '../../../admin/src/envelope';
 import { JobsAndLogs } from '../../../admin/src/jobsAndLogs';
 import { Usage } from '../../../admin/src/usage';
 import { presentationComponents } from '../../../ui/src/presentation';
-import { setupReadiness } from '../../../ui/src/setupReadiness';
+import { firstUnmet, setupReadiness, type SetupFacts, type SetupRow } from '../../../ui/src/setupReadiness';
 import type { AdminUiRequest } from '../adminUiContract';
 import { PROJECT_FILES, samePath } from '../airkctl/agents/locations';
 import { createManagementPort } from './managementPort';
@@ -23,7 +23,8 @@ import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate,
 import { LocalScoring } from '../../../admin/src/localScoring';
 import { nativeScoringStatus } from '../scoringPresentation';
 import { agentConnectionsNeedCheck, focusedIndexIsPaused } from '../managementStatus';
-import type { AgentConnectionWrite, CatalogExportRequest, CopilotRegistration, IndexStatusRequest, LifecycleState, ManagementSetupRequest,
+
+import type { AgentConnectionWrite, CatalogExportRequest, CopilotRegistration, IndexStatusRequest, LifecycleState, ManagementSetupRequest, ManagementSetupView,
   PublicManagementObservation, ScoringChange, ScoringPanelState } from '../management/pageState';
 
 export { DESTINATIONS } from '../../../ui/src/destinations';
@@ -108,6 +109,7 @@ type WorkspaceWire = ScoringPanelState & {
 type WorkspaceMessage = { type: 'workspace'; indexIds: string[]; projectIds: string[]; reviewed: NonNullable<WorkspaceWire['workspaceRevision']> };
 type SharedState = WorkspaceWire & { screen: string; serviceInstance?: string; workspaceFolders: string[];
   focusedIndex?: string; error?: string; serviceAdmin?: { kind: string };
+  setup?: ManagementSetupView<SetupFacts>; indexSetup?: { folder: string; sequence: number };
   lifecycle?: LifecycleState;
   recordActivityScope?: unknown;
   recordActivityPending?: boolean;
@@ -131,7 +133,7 @@ type AgentRequest = AgentConnectionWrite | { type: 'agent-clients' | 'open-folde
 type SharedRequest = CatalogExportRequest | AgentRequest | { type: 'service-command' | 'service-reconnect' } | AdminUiRequest | IndexStatusRequest | WorkspaceMessage
   | ManagementSetupRequest
   | { type: 'refresh' | 'open-workbench' | 'open-guides'; }
-  | { type: 'screen'; screen: 'jobs' | 'workspace' | 'service' | 'agents' }
+  | { type: 'screen'; screen: 'indexes' | 'jobs' | 'workspace' | 'service' | 'agents' }
   | { type: 'copilot-status' | 'copilot-manage' | 'copilot-settings' };
 type SharedProps = { state: SharedState; send(message: SharedRequest): void };
 
@@ -207,7 +209,7 @@ function agentView(state: SharedState, send: SharedProps['send'], openSettings: 
     openProjects: () => send({ type: 'screen', screen: 'workspace' }),
     copilotRegistration: state.copilotRegistration?.state,
     copilotRegistrationPending: state.copilotRegistrationPending || state.lifecycle?.phase === 'pending' && state.lifecycle.action === 'start',
-    setupActionAvailable: firstManagementSetupAction(state)?.action !== undefined,
+    setupActionAvailable: firstGate(managementSetupRows(state))?.action !== undefined,
     checkResult, checkPending: state.agentCheckPending, pending: state.busy || state.agentCheckPending || state.agentConnectionPending,
     readFailed: latestConnectionRead?.ok === false,
     previousConnections: !!connections?.length && (latestConnectionRead?.ok === false
@@ -290,54 +292,120 @@ function EditorAgents({ state, send }: SharedProps): JSX.Element {
   } />;
 }
 
+const setupActions = {
+  R1: 'install-service', R2: 'start-service', R3: 'trust-workspace', R4: 'enable-native-execution',
+  R5: 'add-folder', R6: 'view-progress',
+} as const;
+
+function managementSetupRows(state: SharedState) {
+  const ready = state.ready;
+  const canCheckService = ready.trusted && ready.nativeEnabled;
+  const installed = ['ready', 'stopped', 'refused'].includes(ready.service) ? true
+    : ready.service === 'not_installed' ? false : undefined;
+  return setupReadiness({
+    ...(canCheckService && ready.service === 'ready' ? state.setup?.facts : undefined),
+    host: 'vscode', installed: canCheckService ? installed : undefined,
+    workspaceTrusted: ready.trusted, nativeExecution: ready.nativeEnabled,
+    serviceRunning: canCheckService
+      ? ready.service === 'ready' ? true : ['stopped', 'refused'].includes(ready.service) ? false : undefined
+      : undefined,
+  });
+}
+
+function startingSetupService(state: SharedState) {
+  return state.setup?.starting || state.lifecycle?.action === 'start'
+    && (state.lifecycle.phase === 'pending' || state.lifecycle.phase === 'preparing');
+}
+
+function setupControl(row: SetupRow, { state, send }: SharedProps) {
+  if (!row.action) return null;
+  const label = row.id === 'R5' && state.setup?.folderOpen === false ? 'Add a folder' : row.action.label;
+  if (row.id === 'R8' && state.ready.service === 'ready') {
+    return <button type="button" onClick={() => send({ type: 'screen', screen: 'workspace' })}>{label}</button>;
+  }
+  const action = setupActions[row.id as keyof typeof setupActions];
+  if (!action) return null;
+  if ((row.id === 'R5' || row.id === 'R6') && (state.ready.service !== 'ready' || state.setup?.checking || state.setup?.outdated)) return null;
+  const starting = row.id === 'R2' && startingSetupService(state);
+  return <button type="button" disabled={starting} onClick={() => send({ type: 'setup-action', action })}>
+    {starting ? 'Starting AIRK Service…' : label}</button>;
+}
+
+const firstGate = (rows: SetupRow[]) => rows.find(row => row.state === 'next'
+  && (row.id === 'R1' || row.id === 'R2' || row.id === 'R3' || row.id === 'R4'));
+
+function setupGate({ state, send }: SharedProps, rows: SetupRow[]) {
+  const row = firstGate(rows);
+  const service = state.ready.service;
+  if (row && (row.id !== 'R2' || service !== 'refused')) return {
+    sentence: row.id === 'R2' && startingSetupService(state) ? 'AIRK Service is starting.' : row.sentence,
+    control: setupControl(row, { state, send }),
+  };
+  if (!state.ready.trusted || !state.ready.nativeEnabled || service === 'ready') return;
+  if (service === 'checking' || service === 'not_observed' || service === 'updating') return {
+    sentence: service === 'updating' ? 'AIRK Service is being updated. Wait for setup to finish.' : 'Checking AIRK Service…',
+    control: null,
+  };
+  const sentence = service === 'refused' ? 'AIRK Service refused the connection.'
+    : service === 'incompatible' ? 'This version of AIRK Service cannot connect to this extension.'
+      : 'AIRK could not verify the installed service.';
+  return { sentence, control: <button type="button" onClick={() => send({ type: 'screen', screen: 'service' })}>
+    Service and recovery</button> };
+}
+
 function Overview({ state, send }: SharedProps) {
+  const rows = managementSetupRows(state);
+  const next = firstGate(rows) ?? firstUnmet(rows);
+  const gate = setupGate({ state, send }, rows);
+  const ready = state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready';
   const health = [...state.observations].reverse().find(row => row.operation === 'service.health');
-  const setup = firstManagementSetupAction(state);
-  const status = health?.ok && state.ready.service === 'ready' ? 'AIRK Service is ready.' : 'AIRK could not check the service.';
-  return <section class="panel" aria-label="Setup">
-    <h2>Setup</h2>
-    {setup ? <SetupNotice row={setup} state={state} send={send} />
-      : state.busy ? ui.LoadingState({ message: 'Checking AIRK Service…' }) : <p role="status">{status}</p>}
+  const unavailable = ready && (health?.ok === false || Boolean(state.error));
+  const pending = ready && (state.busy || state.setup?.checking);
+  const complete = ready && !next && !state.setup?.outdated;
+  const reviewService = gate && (!firstGate(rows) || next?.id === 'R2' && state.ready.service === 'refused');
+  const note = (row: SetupRow) => {
+    if (row.id === 'R2' && startingSetupService(state)) return 'AIRK Service is starting.';
+    if (row.id === 'R8' && state.setup?.projectName && row.state === 'done') return state.setup.projectName;
+    if (row.id === 'R5' && state.setup?.folderOpen === false && row.state === 'next') return 'No folder is open.';
+    if (!ready && (row.id === 'R5' || row.id === 'R6' || row.id === 'R8')) return 'When AIRK Service is running.';
+    if (row.state === 'not_known' && row.optional) return 'Not checked yet.';
+    return row.state === 'done' ? 'Done' : row.sentence;
+  };
+  return <section class="panel" aria-label="Setup checklist">
+    <h2>Setup checklist</h2>
+    {complete && <p role="status">{state.setup?.projectName
+      ? state.setup.projectName + ' is ready to search.' : 'This window is ready to search.'}</p>}
+    {pending && <p role="status">{state.busy ? 'Checking AIRK Service…' : 'Checking setup…'}</p>}
+    {unavailable && <p role="alert">AIRK could not check the service.</p>}
+    {state.setup?.outdated && <p role="status">Setup information may be out of date.</p>}
+    {reviewService && gate && <div class="actions"><p role="status">{gate.sentence}</p>{gate.control}</div>}
+    <ul class="management-setup-list">
+      {rows.map(row => <li key={row.id}>
+        <span>{row.label}{row.optional && <span class="muted"> (optional)</span>}</span>
+        <div class="actions"><span>{note(row)}</span>
+          {row === next && state.ready.service !== 'refused' && setupControl(row, { state, send })}
+          {row.id === 'R8' && row.state === 'done' && <button class="secondary" type="button"
+            onClick={() => send({ type: 'screen', screen: 'workspace' })}>Choose folders for this window</button>}
+          {row.id === 'R9' && <button class="secondary" type="button"
+            onClick={() => send({ type: 'screen', screen: 'agents' })}>Agents</button>}
+        </div>
+      </li>)}
+    </ul>
     <div class="actions">
-      <button type="button" disabled={state.busy} onClick={() => send({ type: 'refresh' })}>Check again</button>
-      <button type="button" class="secondary" onClick={() => send({ type: 'screen', screen: 'service' })}>Service and recovery</button>
-      <button type="button" class="secondary" onClick={() => send({ type: 'screen', screen: 'workspace' })}>Projects</button>
-      <button type="button" class="secondary" onClick={() => send({ type: 'screen', screen: 'agents' })}>Agents</button>
+      {complete && <button type="button" onClick={() => send({ type: 'open-workbench' })}>Open Workbench</button>}
+      <button type="button" class="secondary" disabled={pending} onClick={() => send({ type: 'refresh' })}>Check again</button>
+      {!reviewService && <button type="button" class="secondary"
+        onClick={() => send({ type: 'screen', screen: 'service' })}>Service and recovery</button>}
     </div>
   </section>;
 }
-
-const setupActions = {
-  R1: 'install-service', R2: 'start-service',
-  R3: 'trust-workspace', R4: 'enable-native-execution',
-} as const;
-
-function firstManagementSetupAction(state: SharedState) {
-  const ready = state.ready;
-  const installed = ['ready', 'stopped', 'refused'].includes(ready.service) ? true
-    : ['not_installed', 'unverified', 'incompatible'].includes(ready.service) ? false : undefined;
-  const canCheckService = ready.trusted && ready.nativeEnabled;
-  return setupReadiness({
-    host: 'vscode', installed: canCheckService ? installed : undefined,
-    workspaceTrusted: ready.trusted, nativeExecution: ready.nativeEnabled,
-    serviceRunning: canCheckService && ready.service === 'stopped' ? false : undefined,
-  }).find(candidate => candidate.state === 'next' && Object.hasOwn(setupActions, candidate.id));
-}
-
-function SetupNotice({ row, state, send }: SharedProps & { row: ReturnType<typeof firstManagementSetupAction> }) {
-  if (!row?.action) return null;
-  const action = setupActions[row.id as keyof typeof setupActions];
-  const starting = action === 'start-service' && state.lifecycle?.phase === 'pending';
-  return <section class="panel" aria-label="Set up AIRK">
-    <p role="status">{starting ? 'Starting AIRK Service…' : row.sentence}</p>
-    <button type="button" disabled={starting} onClick={() => send({ type: 'setup-action', action })}>{row.action.label}</button>
-  </section>;
-}
-
 function showPage(root: HTMLElement, { state, send }: SharedProps) {
+  const gate = state.screen !== 'service' && state.screen !== 'overview'
+    ? setupGate({ state, send }, managementSetupRows(state)) : undefined;
   const present = (page: JSX.Element) => render(<>
-    {state.screen !== 'service' && state.screen !== 'overview'
-      && <SetupNotice row={firstManagementSetupAction(state)} state={state} send={send} />}
+    {gate && <section class="panel" aria-label="Set up AIRK">
+      <p role="status">{gate.sentence}</p>{gate.control}
+    </section>}
     {page}
   </>, root);
   if (state.screen === 'overview') {
@@ -373,7 +441,13 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
     present(<>
       <div class="panel">
         <p>Open a folder in VS Code. Project scope is reviewed in the new window.</p>
-        <button type="button" class="secondary" onClick={() => send({ type: 'open-folder' })}>Open folder</button>
+        <div class="actions">
+          <button type="button" class="secondary" onClick={() => send({ type: 'open-folder' })}>Open folder</button>
+          {!gate && !state.busy && state.workspaceRevision && state.workspaceChoices.length === 0
+            && <button type="button" onClick={() => send({ type: 'setup-action', action: 'add-folder' })}>
+              {state.workspaceFolders.length ? 'Add this folder' : 'Add a folder'}
+            </button>}
+        </div>
       </div>
       <WorkspaceDefaults live={workspaceWindow(state, send)} />
     </>);
@@ -381,8 +455,12 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
   }
   if (owner.isOpen()) {
     if (state.screen === 'indexes') {
+      const prefill = state.indexSetup;
       present(<NativeCatalogExport.Provider value={capture => owner.catalogExport(capture, send)}>
-        <IndexLibrary params={libraryParams} seq={0} onActivity={job => {
+        <IndexLibrary key={prefill?.sequence ?? 0} params={prefill ? new URLSearchParams({ root: prefill.folder }) : libraryParams}
+          seq={prefill?.sequence ?? 0} onOpenItem={prefill ? selection => {
+            if (!selection) send({ type: 'screen', screen: 'indexes' });
+          } : undefined} onActivity={job => {
           selectedJob = job;
           send({ type: 'screen', screen: 'jobs' });
         }}
@@ -395,6 +473,11 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
     }
   } else {
     const indexes = state.screen === 'indexes';
+    if (gate) {
+      present(<section class="panel"><h2>{indexes ? 'Indexes' : 'Jobs and logs'}</h2>
+        <p>{indexes ? 'Your indexes appear here.' : 'Recent jobs and logs appear here.'}</p></section>);
+      return;
+    }
     present(owner.pending() || state.busy ? ui.LoadingState({ message: indexes ? 'Checking your indexes…' : 'Checking recent jobs…' })
       : ui.EmptyState({ title: indexes ? 'Indexes are unavailable' : 'Jobs are unavailable',
         description: 'Check the local service to read this page.',

@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { type CopilotRegistration, type ManagementScreen } from './contracts';
-import { ManagementController } from './panel';
+import { ManagementController, type ManagementSetupSource } from './panel';
 import { registerImpactManagement, type ScreenEvidenceSink } from './impact/impact';
 import { WorkbenchHelpPanel } from './helpPanel';
 
@@ -22,8 +22,9 @@ const COMMANDS: Readonly<Record<string, ManagementScreen | 'help'>> = {
 /** Registers the distinct native management view and its real command entry points. */
 export function registerManagementVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl,
     openFeedback: () => Promise<void>, addScreenEvidence: ScreenEvidenceSink,
-    copilot?: { registration(): Promise<CopilotRegistration>; manage(): Promise<void> }) {
-    const controller = new ManagementController(context, host, airkctl, openFeedback, copilot);
+    copilot?: { registration(): Promise<CopilotRegistration>; manage(): Promise<void> },
+    setup?: ManagementSetupSource) {
+    const controller = new ManagementController(context, host, airkctl, openFeedback, copilot, setup);
     const help = new WorkbenchHelpPanel(context, airkctl);
     const registration = vscode.Disposable.from(
         help,
@@ -32,5 +33,8 @@ export function registerManagementVscode(context: vscode.ExtensionContext, host:
         vscode.commands.registerCommand('airk.management2.readScoringStatus', () => controller.readScoringStatus()),
         ...Object.entries(COMMANDS).map(([command, screen]) => vscode.commands.registerCommand(command, () => screen === 'help' ? help.open() : controller.open(screen))),
     );
-    return Object.assign(registration,{focusIndex:controller.openFocused.bind(controller)});
+    return Object.assign(registration, {
+        focusIndex: controller.openFocused.bind(controller),
+        openIndexSetup: controller.openIndexSetup.bind(controller),
+    });
 }

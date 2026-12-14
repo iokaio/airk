@@ -411,7 +411,9 @@ test('Management Overview waits for health and keeps the separate Help action us
     assert.equal(f.state.busy, true);
     assert.deepEqual(calls, [['service.health', 'health']]);
     pendingHealth.resolve();
-    await user.see(managementContent + '.innerText.includes("AIRK Service is ready.")');
+    await user.see(managementContent + '.innerText.includes("Setup checklist") && '
+        + managementContent + '.innerText.includes("AIRK has not checked your indexes yet.") && !'
+        + managementContent + '.innerText.includes("Checking AIRK Service…")');
     assert.equal(f.state.observations.length, 1);
     assert.deepEqual(f.state.observations[0].output,
         { schema: 'airk-admin/1', ok: true, operation: 'service.health', result: { observation: { instance: identity.serviceInstance } } });

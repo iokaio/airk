@@ -8,7 +8,7 @@ import type { SetupFacts } from './setupReadiness';
 
 export const indexIdPattern = /^idx_[0-9a-f]{32}$/;
 type Session = Pick<AirkctlSession, 'control' | 'invoke' | 'json'>;
-type TextFacts = Pick<SetupFacts, 'textReady' | 'textFilesDone' | 'textFilesTotal'>;
+type TextFacts = Pick<SetupFacts, 'textReady' | 'textFilesDone' | 'textFilesTotal' | 'vectorsReady'>;
 type IndexRead = TextFacts & { removed?: true };
 export type FolderFacts = Pick<SetupFacts, 'indexCount' | 'projectHasIndex'> & { indexId?: string; projectIds?: readonly string[] };
 
@@ -75,11 +75,15 @@ function textWork(work: unknown): TextFacts {
 export async function observeSetupIndex(session: Session, indexId: string): Promise<IndexRead> {
     const readPublication = async () => {
         const tool = record(await session.json(['index', 'status', '--index', indexId]));
-        return tool.isError === false ? statusSummary(record(tool.structuredContent)).indexState : 'unknown';
+        return tool.isError === false ? statusSummary(record(tool.structuredContent)) : undefined;
     };
     const [status, detail] = await Promise.allSettled([readPublication(), catalogDetail(session, 'index', indexId)]);
     if (detail.status === 'fulfilled' && !detail.value) return { removed: true };
-    if (status.status === 'fulfilled' && status.value === 'available') return { textReady: 'ready' };
+    const published = (summary: ReturnType<typeof statusSummary>): TextFacts => ({
+        textReady: 'ready',
+        ...(summary.semantic === 'ready' ? { vectorsReady: 'ready' } : {}),
+    });
+    if (status.status === 'fulfilled' && status.value?.indexState === 'available') return published(status.value);
     const binding = detail.status === 'fulfilled' ? record(detail.value?.backing).binding : undefined;
     if (typeof binding === 'string' && /^[0-9a-f]{64}$/.test(binding)) {
         const progress = await session.control({ progress: { project: binding } });
@@ -87,11 +91,11 @@ export async function observeSetupIndex(session: Session, indexId: string): Prom
             const evidence = textWork({ progress: progress.observation, pending_job: progress.pending_job,
                 queued_jobs: progress.queued_jobs, project_paused: progress.project_paused });
             if (evidence.textReady !== undefined) return evidence;
-            if (status.status === 'fulfilled' && status.value === 'unavailable') {
+            if (status.status === 'fulfilled' && status.value?.indexState === 'unavailable') {
                 // The index may have published between the status and progress reads.
                 const current = await readPublication();
-                if (current === 'available') return { textReady: 'ready' };
-                if (current === 'unavailable') return evidence;
+                if (current?.indexState === 'available') return published(current);
+                if (current?.indexState === 'unavailable') return evidence;
             }
         }
     }
@@ -278,6 +282,8 @@ export class SetupObservationReader {
         value.textReady = text.textReady;
         value.textFilesDone = text.textFilesDone;
         value.textFilesTotal = text.textFilesTotal;
+        if (text.vectorsReady) value.vectorsReady = text.vectorsReady;
+        else delete value.vectorsReady;
     }
 
     private publish(next: SetupObservation, folderFailed: boolean, indexFailed: boolean, backedOff: boolean): void {

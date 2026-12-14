@@ -176,6 +176,66 @@ function deferred<T>() {
     return { reply, release };
 }
 
+
+test('Management Overview keeps a delayed shared setup observation and drops a late health reply after navigation', async () => {
+    const { ManagementController: Controller } = withEditor(
+        (): typeof import('../management/panel') => require('../management/panel'),
+    );
+    const health = deferred<void>();
+    const entered = deferred<void>();
+    type View = ReturnType<import('../management/panel').ManagementSetupSource['read']>;
+    const states: (ManagementState & { setup?: View })[] = [];
+    let setup: View = { facts: {}, checking: true, outdated: false, starting: false, folderOpen: true };
+    let setupChanged: (() => void) | undefined;
+    const reads: boolean[] = [];
+    const windowScope = { onDidChange: subscription };
+    const airkctl = { state: { kind: 'ready' }, onDidChangeState: subscription, session: {} };
+    const controller = new Controller({ subscriptions: [] } as unknown as import('vscode').ExtensionContext,
+        { windowScope } as unknown as AirkctlExplorerHost, airkctl as unknown as Airkctl, async () => {}, undefined, {
+            read: () => setup, changed: listener => { setupChanged = listener; return subscription(); },
+            refresh: explicit => { reads.push(explicit ?? false); }, visible: () => {},
+        });
+    const inspect = controller as unknown as {
+        native: { read(screen: string): Promise<unknown> };
+        attach(panel: import('vscode').WebviewPanel): void;
+        receive(message: ManagementMessage): Promise<void>;
+    };
+    inspect.native.read = async screen => {
+        assert.equal(screen, 'overview');
+        entered.release();
+        await health.reply;
+        return { observations: [{ operation: 'service.health', ok: true }], workspaceChoices: [], workspaceFolders: [] };
+    };
+    inspect.attach({ webview: { onDidReceiveMessage: subscription,
+        postMessage: (message: { type: string; state: ManagementState & { setup?: View } }) => {
+            if (message.type === 'state') states.push(message.state);
+        } }, onDidChangeViewState: subscription, onDidDispose: subscription } as unknown as import('vscode').WebviewPanel);
+    const opening = inspect.receive({ type: 'screen', screen: 'overview' });
+    try {
+        await entered.reply;
+        assert.deepEqual(reads, [false]);
+        assert.equal(states.at(-1)?.busy, true);
+        assert.equal(states.at(-1)?.setup?.checking, true);
+        setup = { ...setup, checking: false, facts: { indexCount: 1, textReady: 'building', textFilesDone: 96, textFilesTotal: 312 } };
+        setupChanged?.();
+        assert.equal(states.at(-1)?.setup?.facts.textFilesDone, 96);
+        assert.equal(states.at(-1)?.busy, true);
+        await inspect.receive({ type: 'screen', screen: 'indexes' });
+        assert.equal(states.at(-1)?.screen, 'indexes');
+        assert.equal(states.at(-1)?.setup, undefined);
+        const updates = states.length;
+        health.release();
+        await opening;
+        assert.equal(states.length, updates);
+        assert.equal(states.at(-1)?.observations.length, 0);
+    } finally {
+        health.release();
+        await opening;
+        controller.dispose();
+    }
+});
+
+
 function connectionFixture(t: TestContext, copilot?: () => Promise<CopilotRegistration>) {
     const states: ManagementState[] = [];
     const calls: string[][] = [];

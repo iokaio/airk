@@ -17,19 +17,30 @@ import {
 import { agentManagementConfirmation, isAgentManagementMessage } from '../airkctl/agents/management';
 import { ManagementNative } from './native';
 import { chooseWorkbenchExport, nativeExportDocument } from '../workbench/export';
-import type { CatalogExportRequest } from './pageState';
+import type { CatalogExportRequest, ManagementSetupView } from './pageState';
+import type { SetupFacts } from '../setupReadiness';
 import { manageWorkbenchRecipes, RecipeHandoffError } from '../workbenchRecipes';
 import type { CopilotRegistration } from './contracts';
 import type { AgentConnectionReviewScope } from './pageState';
 import { managementHtml } from './webview';
 import { saveReviewedFolderDefault } from '../airkctl/agents/index';
 import type { WindowScope } from '../airkctl/features/windowScope';
+import { indexIdPattern } from '../setupObservation';
+
+export interface ManagementSetupSource {
+    read(): ManagementSetupView<SetupFacts>;
+    changed: vscode.Event<void>;
+    refresh(explicit?: boolean): void;
+    visible(visible: boolean): void;
+}
 
 type Surface = vscode.WebviewPanel;
 export class ManagementController implements vscode.Disposable {
     private readonly native: ManagementNative;
     private readonly workspaceSubscription: vscode.Disposable;
     private readonly serviceSubscription: vscode.Disposable;
+    private readonly setupSubscription?: vscode.Disposable;
+    private indexSetupSequence = 0;
     private workspaceApplying = false;
     private agentDefaultReview?: {
         receipt: string; folder: string; install?: string;
@@ -54,10 +65,14 @@ export class ManagementController implements vscode.Disposable {
     };
     constructor(private readonly context: vscode.ExtensionContext, private readonly host: AirkctlExplorerHost, private readonly airkctl: Airkctl,
         private readonly openFeedback: () => Promise<void>,
-        private readonly copilot?: { registration(): Promise<CopilotRegistration>; manage(): Promise<void> }) {
+        private readonly copilot?: { registration(): Promise<CopilotRegistration>; manage(): Promise<void> },
+        private readonly setup?: ManagementSetupSource) {
         this.native = new ManagementNative({ host, airkctl });
         this.state = { ...this.state, ready: this.native.readiness(), workspaceFolders: (vscode.workspace.workspaceFolders ?? [])
             .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath) };
+        this.setupSubscription = setup?.changed(() => {
+            if (this.state.screen === 'overview') this.sendAll();
+        });
         let service = airkctl.state.kind, instance = readyServiceInstance(airkctl.state);
         this.serviceSubscription = airkctl.onDidChangeState(next => {
             const currentInstance = readyServiceInstance(next);
@@ -68,7 +83,7 @@ export class ManagementController implements vscode.Disposable {
             if (changed) this.state = { ...this.state, serviceAdmin: undefined };
             service = next.kind;
             if (currentInstance !== undefined || next.kind === 'stopped') instance = currentInstance;
-            if (changed && this.surfaces.size && (this.state.screen === 'service' || this.state.screen === 'overview' || this.state.screen === 'agents')) {
+            if (changed && this.surfaces.size) {
                 if (this.lifecycleBusy) this.serviceRefreshPending = true;
                 else void this.read();
             }
@@ -88,10 +103,20 @@ export class ManagementController implements vscode.Disposable {
         await this.open(screen,target);
     }
 
-    async open(screen: ManagementScreen = 'overview', target?:IndexFocus): Promise<void> {
+    async openIndexSetup(folder: string): Promise<void> {
+        const ready = this.native.readiness();
+        if (!ready.trusted || !ready.nativeEnabled || ready.service !== 'ready') return;
+        await this.open('indexes', undefined, { folder, sequence: ++this.indexSetupSequence });
+    }
+
+    private updateSetupVisibility(): void {
+        this.setup?.visible(this.state.screen === 'overview' && this.editor?.visible === true);
+    }
+
+    async open(screen: ManagementScreen = 'overview', target?: IndexFocus, indexSetup?: ManagementState['indexSetup']): Promise<void> {
         if (this.disposed) throw new Error('AIRK Management is closed.');
         this.focused=target;this.focusExpired=false;
-        this.state={...this.state,screen,focusedIndex:target?this.native.focusedRegistration(target)?.name:undefined,
+        this.state={...this.state,screen,indexSetup,focusedIndex:target?this.native.focusedRegistration(target)?.name:undefined,
             observations:[],workspaceChoices:[],workspaceFolders:[],workspaceRevision:undefined,busy:false,error:undefined};
         if (!this.editor) {
             const panel = vscode.window.createWebviewPanel(MANAGEMENT_VIEW_ID, 'AIRK Management', vscode.ViewColumn.Active, {
@@ -100,7 +125,11 @@ export class ManagementController implements vscode.Disposable {
             panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'images', 'airk.svg');
             this.editor = panel;
             this.attach(panel);
-            panel.onDidDispose(() => { if (this.editor === panel) this.editor = undefined; }, undefined, this.context.subscriptions);
+            panel.onDidDispose(() => {
+                if (this.editor !== panel) return;
+                this.editor = undefined;
+                this.updateSetupVisibility();
+            }, undefined, this.context.subscriptions);
         } else this.editor.reveal(vscode.ViewColumn.Active, false);
         await this.select(screen);
     }
@@ -110,7 +139,10 @@ export class ManagementController implements vscode.Disposable {
         webview.options = { enableScripts: true, enableCommandUris: false };
         webview.html = managementHtml(this.nonce(), currentAppearance());
         const appearance = bindAppearance(webview);
-        const refreshVisible = () => { if (surface.visible) appearance.refresh(); };
+        const refreshVisible = () => {
+            if (surface.visible) appearance.refresh();
+            this.updateSetupVisibility();
+        };
         const visibility = surface.onDidChangeViewState(refreshVisible);
         const messages = webview.onDidReceiveMessage((input: unknown) => {
             if (appearance.receive(input)) return;
@@ -173,6 +205,14 @@ export class ManagementController implements vscode.Disposable {
                 if (observed) this.send(webview);
                 await webview.postMessage({ type: 'management.admin-result', requestId: request.requestId, result });
             }
+            if (current() && observed?.ok && (observed.operation === 'catalog.index_setup_apply'
+                || observed.operation === 'catalog.index_setup_receipt')) {
+                const result = (observed.output as { result?: { index_id?: unknown;
+                    receipt?: { index_id?: unknown; stage?: unknown } } } | null)?.result;
+                const index = result?.index_id ?? result?.receipt?.index_id;
+                if (result?.receipt?.stage === 'ready' && typeof index === 'string' && indexIdPattern.test(index))
+                    this.setup?.refresh(true);
+            }
             if (observed && (observed.operation === 'service.stop' || observed.operation === 'service.restart')) {
                 const action = observed.operation === 'service.stop' ? 'stop' : 'restart';
                 const instance = readyServiceInstance(this.airkctl.state);
@@ -231,8 +271,20 @@ export class ManagementController implements vscode.Disposable {
             return;
         }
         if (message.type === 'open-workbench') { await vscode.commands.executeCommand('airk.workbench2.open'); return; }
-        if (message.type === 'screen') { await this.select(message.screen); return; }
-        if (message.type === 'refresh') { await this.read(); return; }
+        if (message.type === 'screen') {
+            this.state = { ...this.state, indexSetup: undefined };
+            await this.select(message.screen);
+            return;
+        }
+        if (message.type === 'refresh') {
+            if (this.state.screen === 'overview' && this.setup) {
+                const generation = this.generation;
+                await vscode.commands.executeCommand('airk.checkAgain');
+                if (this.disposed || this.generation !== generation) return;
+            }
+            await this.read();
+            return;
+        }
         if (message.type === 'copy') { await this.copy(message.selected, message.format); return; }
         if (message.type === 'save') { await this.save(message.selected, message.format); return; }
         if (message.type === 'usage-document') {
@@ -263,6 +315,13 @@ export class ManagementController implements vscode.Disposable {
                     await vscode.commands.executeCommand('airk.downloadService');
                 } else if (message.action === 'start-service' && ready.service === 'stopped') {
                     await this.startService();
+                } else if (ready.service === 'ready') {
+                    if (message.action === 'add-folder' && (this.state.screen === 'overview'
+                        || this.state.screen === 'workspace' && !this.state.busy
+                            && this.state.workspaceRevision && this.state.workspaceChoices.length === 0))
+                        await vscode.commands.executeCommand('airk.setupAddFolder');
+                    if (message.action === 'view-progress' && this.state.screen === 'overview')
+                        await vscode.commands.executeCommand('airk.setupViewProgress');
                 }
             }
             return;
@@ -667,8 +726,11 @@ export class ManagementController implements vscode.Disposable {
 
     private async select(screen: ManagementScreen): Promise<void> {
         this.generation++;
-        this.state = { ...this.state, screen, error: undefined, observations: this.focused ? [] : this.actionObservations.get(screen) ?? [],
+        this.state = { ...this.state, screen, indexSetup: screen === 'indexes' ? this.state.indexSetup : undefined,
+            error: undefined, observations: this.focused ? [] : this.actionObservations.get(screen) ?? [],
             busy: false, agentCheckPending: false, copilotRegistrationPending: false };
+        this.updateSetupVisibility();
+        if (screen === 'overview') this.setup?.refresh();
         this.sendAll(); await this.read();
     }
 
@@ -849,6 +911,7 @@ export class ManagementController implements vscode.Disposable {
     private send(webview: vscode.Webview): void {
         void webview.postMessage({ type: 'state', state: { ...structuredClone(this.state),
             serviceInstance: readyServiceInstance(this.airkctl.state),
+            ...(this.state.screen === 'overview' && this.setup ? { setup: this.setup.read() } : {}),
             ...(this.state.screen === 'records' || this.state.screen === 'agents' ? {
                 workspaceChoices: this.native.recordActivityFolders(),
                 recordActivityScope: this.host.windowScope.managementSelection() ? this.host.windowScope.retryScope() : undefined,
@@ -863,6 +926,9 @@ export class ManagementController implements vscode.Disposable {
         this.disposed = true; this.generation++; for (const surface of this.surfaces.values()) surface.dispose();
         this.lifecycleStatus?.dispose(); this.lifecycleStatus = undefined;
         this.diagnostics?.dispose();
-        this.surfaces.clear(); this.actionObservations.clear(); this.editor?.dispose(); this.editor = undefined; this.workspaceSubscription.dispose(); this.serviceSubscription.dispose(); this.native.dispose();
+        this.surfaces.clear(); this.actionObservations.clear(); this.editor?.dispose(); this.editor = undefined;
+        this.setupSubscription?.dispose();
+        this.updateSetupVisibility();
+        this.workspaceSubscription.dispose(); this.serviceSubscription.dispose(); this.native.dispose();
     }
 }

@@ -97,6 +97,7 @@ export interface ManagementState extends ScoringPanelState {
     readonly lifecycle?: LifecycleState;
     readonly serviceAdmin?: { readonly kind: 'connected' } | { readonly kind: 'reconnect'; readonly detail: string };
     readonly focusedIndex?: string;
+    readonly indexSetup?: { readonly folder: string; readonly sequence: number };
     readonly screen: ManagementScreen;
     readonly error?: string;
     readonly observations: readonly NativeObservation[];
@@ -190,7 +191,8 @@ export function parseManagementMessage(value: unknown, limit?: (message: string)
         return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'setup-action' && Object.keys(row).length === 2
         && (row.action === 'install-service' || row.action === 'start-service'
-            || row.action === 'trust-workspace' || row.action === 'enable-native-execution')) return { type: row.type, action: row.action };
+            || row.action === 'trust-workspace' || row.action === 'enable-native-execution'
+            || row.action === 'add-folder' || row.action === 'view-progress')) return { type: row.type, action: row.action };
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
     if (row.type === 'catalog-watch-status') return Object.keys(row).length === 2 && typeof row.project === 'string' && /^[0-9a-f]{64}$/.test(row.project)
         ? { type: row.type, project: row.project } : undefined;

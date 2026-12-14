@@ -53,7 +53,17 @@ export interface ManagementReadiness {
     readonly service: string;
 }
 
-export type ManagementSetupAction = 'install-service' | 'start-service' | 'trust-workspace' | 'enable-native-execution';
+export interface ManagementSetupView<Facts> {
+    readonly facts: Omit<Facts, "host" | "installed" | "serviceRunning" | "workspaceTrusted" | "nativeExecution">;
+    readonly folderOpen: boolean;
+    readonly checking: boolean;
+    readonly outdated: boolean;
+    readonly starting: boolean;
+    readonly projectName?: string;
+}
+
+export type ManagementSetupAction = 'install-service' | 'start-service' | 'trust-workspace' | 'enable-native-execution'
+    | 'add-folder' | 'view-progress';
 
 export type ManagementSetupRequest = { readonly type: 'setup-action'; readonly action: ManagementSetupAction };
 

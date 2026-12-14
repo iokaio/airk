@@ -69,10 +69,14 @@ test('recent projects retain five IDs with current names and no paths across rel
 
 test('CLI status and control distinguish published, building, failed and paused text indexes', async t => {
     const cases = [
-        { name: 'published with idle progress', published: true, state: 'idle', expected: { textReady: 'ready' } },
+        { name: 'published text and vectors with idle progress', published: true, state: 'idle',
+            expected: { textReady: 'ready', vectorsReady: 'ready' } },
+        { name: 'published text with partial vector coverage', published: true, state: 'idle', semantic: 'partial',
+            expected: { textReady: 'ready' } },
         { name: 'first build running without work in status', published: false, state: 'running',
             expected: { textReady: 'building', textFilesDone: 96, textFilesTotal: 312 } },
-        { name: 'finished since last read even if progress is older', published: true, state: 'running', expected: { textReady: 'ready' } },
+        { name: 'finished since last read even if progress is older', published: true, state: 'running',
+            expected: { textReady: 'ready', vectorsReady: 'ready' } },
         { name: 'first text build queued behind model preparation', published: false, state: 'queued',
             expected: { textReady: 'building' } },
         { name: 'failed on the first build', published: false, state: 'failed', expected: { textReady: 'failed' } },
@@ -81,6 +85,10 @@ test('CLI status and control distinguish published, building, failed and paused 
     ] as const;
     for (const example of cases) await t.test(example.name, async () => {
         const status = setupIndexStatus(example.published);
+        if ('semantic' in example) {
+            status.structuredContent.semantic_readiness.state = example.semantic;
+            status.content[0].text = JSON.stringify(status.structuredContent);
+        }
         assert.equal(Object.hasOwn(status.structuredContent, 'work'), false);
         const methods: unknown[] = [];
         const facts = await observeSetupIndex({
@@ -126,7 +134,7 @@ test('idle progress across a publication boundary reads CLI status once more', a
                 return setupIndexProgress(progress);
             },
         }, setupIndex);
-        assert.deepEqual(facts, published ? { textReady: 'ready' } : {});
+        assert.deepEqual(facts, published ? { textReady: 'ready', vectorsReady: 'ready' } : {});
         assert.deepEqual(order, ['status', 'progress', 'status']);
     });
 });

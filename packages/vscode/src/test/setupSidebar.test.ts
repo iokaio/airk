@@ -67,6 +67,9 @@ async function inExtension(state: AirkctlState, verify: (host: {
     nativeStarts(): number;
     discoveryReads(): number;
     browserOpens: readonly (readonly string[])[];
+    editorFolderOpens: readonly string[];
+    managementSetup(): ReturnType<import('../management/panel').ManagementSetupSource['read']>;
+    refreshManagementSetup(): void;
     installTabs(): number;
     reveals(): number;
     modals: { message: string; detail: string }[];
@@ -104,6 +107,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
     agentRead?(): Promise<unknown>;
     clock?: ProgressClock;
     initialSidebarVisible?: boolean;
+    pickFolder?: string;
     setup?: { folder: string; index: string; project: string; status(): Promise<SetupIndexReply>;
         inScope?: boolean | (() => boolean); notCovered?(): boolean; noProject?(): boolean; removed?(): boolean };
 } = {}): Promise<void> {
@@ -112,6 +116,8 @@ async function inExtension(state: AirkctlState, verify: (host: {
     const registered = new Map<string, Command>();
     const notifications: string[][] = [];
     const browserOpens: (readonly string[])[] = [];
+    const editorFolderOpens: string[] = [];
+    let managementSetup: import('../management/panel').ManagementSetupSource;
     const modals: { message: string; detail: string }[] = [];
     const output: string[] = [];
     const contexts = new Map<string, unknown>();
@@ -187,6 +193,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
             },
             onDidChangeWindowState: (listener: (state: { focused: boolean }) => void) => { windowFocus = listener; return disposable(); },
             showInformationMessage: report,
+            showOpenDialog: async () => options.pickFolder ? [{ scheme: 'file', fsPath: options.pickFolder }] : undefined,
             showWarningMessage: async (...args: unknown[]) => {
                 if (typeof args[1] === 'object' && args[1] !== null && 'modal' in args[1]) {
                     modals.push({ message: String(args[0]), detail: String(Reflect.get(args[1], 'detail')) });
@@ -316,7 +323,8 @@ async function inExtension(state: AirkctlState, verify: (host: {
                     } : undefined,
                     readRoute: () => ({ state: scopeIsActive() ? 'scope' : 'cleared' }),
                     searchScopeSummary: () => ({ scopeIdentity: 'fictional-scope' }),
-                    searchScopeChoices: () => ({ revision: 2, indexes: [{ id: options.setup?.index }] }),
+                    searchScopeChoices: () => ({ revision: 2, indexes: [{ id: options.setup?.index }],
+                        projects: [{ id: options.setup?.project, name: 'Harbor Atlas' }] }),
                 };
                 async refresh() {} dispose() {}
             },
@@ -340,9 +348,13 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 }
             },
         };
-        if (name === './management/index') return { registerManagementVscode: () => ({
-            ...disposable(), focusIndex: (...args: unknown[]) => { focusedJobs.push(args); },
-        }) };
+        if (name === './management/index') return { registerManagementVscode: (...args: unknown[]) => {
+            managementSetup = args[6] as typeof managementSetup;
+            return {
+                ...disposable(), focusIndex: (...target: unknown[]) => { focusedJobs.push(target); },
+                openIndexSetup: async (folder: string) => { editorFolderOpens.push(folder); },
+            };
+        } };
         if (name === './workbench/index') return {
             ...original.call(loader, name, ...args) as object,
             registerWorkbenchVscode: () => mockRegistration,
@@ -370,7 +382,9 @@ async function inExtension(state: AirkctlState, verify: (host: {
             assert.ok(provider, 'Activation must register the AIRK view.');
             await verify({
                 provider, commands, registered, notifications, status, workbenchOpens: () => workbenchOpens, nativeStarts: () => nativeStarts,
-                browserOpens, discoveryReads: () => discoveryReads, installTabs: () => installTabs, reveals: () => reveals,
+                browserOpens, editorFolderOpens, managementSetup: () => managementSetup.read(),
+                refreshManagementSetup: () => managementSetup.refresh(true),
+                discoveryReads: () => discoveryReads, installTabs: () => installTabs, reveals: () => reveals,
                 modals, output, installerDownloads: () => installerDownloads,
                 releaseDiscoveries: () => releaseDiscoveries, setupHtml: () => setupHtml,
                 sendSetupMessage: async message => { await setupMessage?.(message); },
@@ -633,7 +647,7 @@ test('sidebar and status share the first text index, file counts and scoped prog
     } }, agentInventory: checkedAgents });
 });
 
-test('Add this folder opens the prefilled form and refocus reads the new index without waiting for the focus cooldown', { timeout: 5000 }, async () => {
+test('Add this folder opens the prefilled editor and a confirmed setup refreshes the shared reader', { timeout: 5000 }, async () => {
     let unindexed = true;
     await inExtension(ready, async host => {
         await host.whenSetupChangesUntil(() => host.status.tooltip?.startsWith('This folder is not indexed.') === true);
@@ -642,15 +656,30 @@ test('Add this folder opens the prefilled form and refocus reads the new index w
         assert.equal(host.status.command, 'airk.showSetup');
         assert.equal(host.context('airk.setup.indexed'), false);
         await host.registered.get('airk.setupAddFolder')!();
-        assert.deepEqual(host.browserOpens, [['--page', 'index-library', '--for-folder', atlasSetup.folder]]);
+        assert.deepEqual(host.editorFolderOpens, [atlasSetup.folder]);
+        assert.deepEqual(host.browserOpens, []);
+        assert.equal(host.managementSetup().facts.indexCount, 0);
         unindexed = false;
-        host.refocus();
+        host.refreshManagementSetup();
         await host.whenSetupChangesUntil(() => host.status.command === 'airk.setupViewProgress');
         assert.match(host.status.tooltip ?? '', /AIRK is reading this folder[.] 2 of 11 files[.]/);
     }, { setup: { ...atlasSetup, notCovered: () => unindexed, async status() {
         assert.equal(unindexed, false);
         return buildingReply(2, 11);
     } }, agentInventory: { entries: [], blockers: [], findings: [] } });
+});
+
+test('Add a folder opens the selected local folder and cancellation leaves Management closed', async () => {
+    await inExtension(ready, async host => {
+        await host.registered.get('airk.setupAddFolder')!();
+        assert.deepEqual(host.editorFolderOpens, []);
+        assert.deepEqual(host.browserOpens, []);
+    });
+    await inExtension(ready, async host => {
+        await host.registered.get('airk.setupAddFolder')!();
+        assert.deepEqual(host.editorFolderOpens, ['C:\\Fixture\\Chosen folder']);
+        assert.deepEqual(host.browserOpens, []);
+    }, { pickFolder: 'C:\\Fixture\\Chosen folder' });
 });
 
 test('published text without a current scope offers Choose folders and retains facts after a refused read', { timeout: 5000 }, async () => {

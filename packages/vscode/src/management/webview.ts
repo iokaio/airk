@@ -26,6 +26,15 @@ ${MANAGEMENT_PAGE_STYLE}
 .airk-management .mgmt-nav-icon { display: block; flex: none; }
 .airk-management #management-settings { padding-inline-start: 8px; }
 @media (max-width: 850px) { .airk-management #management-settings { padding-inline-start: 0; } }
+.airk-management .management-setup-list { list-style: none; padding: 0; margin-block: var(--airk-gap, 6px); }
+.airk-management .management-setup-list > li {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  align-items: center; gap: var(--airk-gap, 6px); border-block-start: 1px solid var(--wk-edge);
+  padding-block: var(--airk-gap, 6px); overflow-wrap: anywhere;
+}
+@media (max-width: 650px) {
+  .airk-management .management-setup-list > li { grid-template-columns: minmax(0, 1fr); }
+}
 .airk-management .agent-list { list-style: none; padding: 0; margin-block: var(--airk-gap, 6px); }
 .airk-management .agent-line {
   display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(9rem, 1fr) minmax(12rem, 2fr);

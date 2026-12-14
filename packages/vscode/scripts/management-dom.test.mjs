@@ -159,6 +159,141 @@ test('Opening Management clears on direct entry and refresh in every editor dest
   }
 });
 
+
+test('Management checklist and notices share live readiness and keep recovery visible', {
+  skip: browserSkip,
+}, async t => {
+  const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(html));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => closeFixtureServer(server));
+  const browser = await browserHarness();
+  t.after(() => browser.close());
+  const { see, press } = person(browser);
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  await browser.call('Page.navigate', { url: origin });
+  await see('window.fixtureMessages?.some(message => message.type === "ready")');
+  const ready = { trusted: true, nativeEnabled: true, service: 'ready' };
+  const overview = { screen: 'overview', ready, busy: false, observations: [], workspaceFolders: [], workspaceChoices: [] };
+  const panel = 'document.querySelector("#shared-management")';
+  const contains = text => see(panel + '?.innerText.includes(' + JSON.stringify(text) + ')');
+  const button = label => '[...document.querySelectorAll("#shared-management button")].find(button => button.textContent.trim() === '
+    + JSON.stringify(label) + ')';
+  async function show(update) {
+    await browser.evaluate('window.dispatchEvent(new MessageEvent("message", { data: ' +
+      JSON.stringify({ type: 'state', state: { ...overview, ...update } }) + ' }))');
+  }
+  async function capture(scene) {
+    const directory = process.env.AIRK_MANAGEMENT_CAPTURE_DIR;
+    const scenes = process.env.AIRK_MANAGEMENT_CAPTURE_SCENES?.split(',');
+    if (!directory || (scenes && !scenes.includes(scene))) return;
+    const paths = await captureFixturePage(browser, { origin, directory, scene, fullPage: true });
+    t.diagnostic(JSON.stringify({ screenshots: paths }));
+  }
+
+  for (const [scene, gate, reason, label, action] of [
+    ['untrusted', { trusted: false }, 'Trust this workspace so that AIRK can work in it.', 'Manage Workspace Trust', 'trust-workspace'],
+    ['native-off', { nativeEnabled: false }, 'Turn on native execution so that VS Code can use AIRK Service.', 'Enable Native Execution', 'enable-native-execution'],
+    ['missing', { service: 'not_installed' }, 'Install AIRK Service to index and search your folders.', 'Install AIRK Service', 'install-service'],
+    ['stopped', { service: 'stopped' }, 'Start AIRK Service to search and manage your indexes.', 'Start AIRK Service', 'start-service'],
+  ]) {
+    await show({ screen: 'indexes', ready: { ...ready, ...gate } });
+    await contains(reason);
+    await contains('Your indexes appear here.');
+    assert.equal(await browser.evaluate(panel + '.innerText.includes("Check the local service")'), false);
+    await press(button(label));
+    assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action });
+    await capture('editor-setup-notice-' + scene);
+    if (scene !== 'stopped') {
+      await show({ ready: { ...ready, ...gate } });
+      await contains(reason);
+      await see(button(label) + '?.disabled === false');
+      await capture('editor-setup-overview-' + scene);
+    }
+  }
+
+  for (const [service, reason, recovery] of [
+    ['checking', 'Checking AIRK Service…', false],
+    ['updating', 'AIRK Service is being updated. Wait for setup to finish.', false],
+    ['unverified', 'AIRK could not verify the installed service.', true],
+    ['incompatible', 'This version of AIRK Service cannot connect to this extension.', true],
+    ['refused', 'AIRK Service refused the connection.', true],
+  ]) {
+    await show({ screen: 'indexes', ready: { ...ready, service } });
+    await contains(reason);
+    assert.equal(await browser.evaluate(button('Service and recovery') + ' !== undefined'), recovery);
+    await capture('editor-setup-notice-' + service);
+  }
+
+  await show({ screen: 'jobs', ready: { ...ready, service: 'stopped' } });
+  await contains('Recent jobs and logs appear here.');
+  await capture('editor-setup-jobs-stopped');
+
+  await show({ ready: { ...ready, service: 'stopped' } });
+  await contains('Setup checklist');
+  await contains('When AIRK Service is running.');
+  await contains('Not checked yet.');
+  await see(button('Start AIRK Service') + '?.disabled === false');
+  await capture('editor-setup-overview-stopped');
+  await show({ screen: 'indexes', ready: { ...ready, service: 'stopped' }, lifecycle: { action: 'start', phase: 'pending' } });
+  await contains('AIRK Service is starting.');
+  await see(button('Starting AIRK Service…') + '?.disabled === true');
+  await capture('editor-setup-notice-starting');
+
+  const observed = { folderOpen: true, checking: false, outdated: false, starting: false };
+  // Deliver the Overview read only after the waiting state is visible.
+  await show({ busy: true, setup: { ...observed, checking: true, facts: {} } });
+  await contains('Checking AIRK Service…');
+  await capture('editor-setup-overview-checking');
+  await show({ observations: [{ operation: 'service.health', ok: false, output: {}, input: {},
+    retryable: false, capturedAt: '2026-12-10T00:00:00.000Z' }], setup: { ...observed, facts: {} } });
+  await contains('AIRK could not check the service.');
+  await capture('editor-setup-overview-health-unavailable');
+  await show({ setup: { ...observed, facts: { indexCount: 1, textReady: 'building',
+    textFilesDone: 96, textFilesTotal: 312, projectHasIndex: true, windowScopeReady: true } } });
+  await contains('Reading files 96 of 312.');
+  await press(button('View progress'));
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action: 'view-progress' });
+  await capture('editor-setup-overview-indexing');
+  await show({ setup: { ...observed, outdated: true, facts: { indexCount: 1, textReady: 'building',
+    textFilesDone: 96, textFilesTotal: 312 } } });
+  await contains('Setup information may be out of date.');
+  assert.equal(await browser.evaluate(button('View progress') + ' === undefined'), true);
+  await capture('editor-setup-overview-outdated');
+
+  await show({ setup: { ...observed, folderOpen: false, facts: { indexCount: 0 } } });
+  await contains('No folder is open.');
+  await press(button('Add a folder'));
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action: 'add-folder' });
+  await capture('editor-setup-overview-no-folder');
+  await show({ setup: { ...observed, facts: { indexCount: 1, textReady: 'ready', projectHasIndex: false } } });
+  await contains('No project covers this folder.');
+  await press(button('Choose folders for this window'));
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'screen', screen: 'workspace' });
+  await capture('editor-setup-overview-no-project');
+
+  await show({ setup: { ...observed, projectName: 'Beacon Atlas', facts: { indexCount: 1, textReady: 'ready',
+    vectorsReady: 'ready', projectHasIndex: true, windowScopeReady: true, agentConnected: true } } });
+  await contains('Beacon Atlas is ready to search.');
+  await contains('Local scoring model is verified (optional)');
+  await press(button('Open Workbench'));
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
+  await capture('editor-setup-overview-ready');
+
+  await show({ screen: 'workspace', workspaceFolders: ['C:/Fixture/Beacon Atlas'],
+    workspaceRevision: { namespace: 'b'.repeat(32), revision: 1 }, workspaceChoices: [] });
+  await contains('No indexes are available yet');
+  await press(button('Add this folder'));
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action: 'add-folder' });
+  await capture('editor-setup-projects-empty');
+
+  await show({ screen: 'service', ready: { ...ready, service: 'stopped' } });
+  await see('document.querySelector("#title")?.textContent === "Service and recovery"');
+  assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Set up AIRK"]\')'), null);
+  await press('[...document.querySelectorAll("#navigation button")].find(button => button.getAttribute("aria-label") === "Help")');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-guides' });
+});
+
 test('Management scoring exposes loading, unavailable, ready, and error states with closed technical details', {
   skip: browserSkip,
 }, async t => {
@@ -387,6 +522,10 @@ window.adminReply = function(message) {
             outcome: { state: 'succeeded' } }],
         after: after === null ? '73'.repeat(32) : null } };
     }
+    if (message.operation === 'catalog.page' && f.pausePrefill) {
+      (f.heldPrefill ??= []).push(message);
+      return;
+    }
     if (message.operation === 'catalog.page') {
       const request = message.payload.body.catalog_page.request;
       const { kind } = request;
@@ -499,8 +638,11 @@ window.adminReply = function(message) {
     }
   }
 
-  await show('overview', { observations: [observation('service.health', {})] });
-  await contains('AIRK Service is ready.');
+  await show('overview', { observations: [observation('service.health', {})], setup: {
+    folderOpen: true, checking: false, outdated: false, starting: false, projectName: 'Coastal Atlas',
+    facts: { indexCount: 1, textReady: 'ready', projectHasIndex: true, windowScopeReady: true },
+  } });
+  await contains('Coastal Atlas is ready to search.');
   await capture('editor-overview-ready');
   await show('overview', { ready: { ...baseline.ready, service: 'stopped' } });
   await contains('Start AIRK Service');
@@ -1563,6 +1705,31 @@ window.adminReply = function(message) {
 
   const fill = (label, value) => type('[...document.querySelectorAll("#shared-management label.field")].find(node => node.checkVisibility() && node.textContent.trim() === '
     + JSON.stringify(label) + ')?.querySelector("input")', value);
+
+  await browser.evaluate('window.managementFixture.pausePrefill = true');
+  await show('indexes', { indexSetup: { folder, sequence: 1 } });
+  const folderField = '[...document.querySelectorAll("#shared-management label.field")].find(node => node.checkVisibility()'
+    + ' && node.textContent.trim() === "Folder to index")?.querySelector("input")';
+  const reviewButton = '[...document.querySelectorAll("#shared-management button")].find(button => button.textContent.trim() === "Review setup")';
+  await see(folderField + '?.value === ' + JSON.stringify(folder));
+  await see('window.managementFixture.heldPrefill?.length > 0 && ' + reviewButton + '?.disabled === true');
+  await capture('editor-setup-add-folder-checking');
+  await openFold('Advanced');
+  await fill('Index storage folder', 'C:/AIRK Fixture/Indexes/Coastal Atlas');
+  await browser.evaluate('(() => { const f = window.managementFixture; f.pausePrefill = false;'
+    + 'for (const message of f.heldPrefill.splice(0)) window.adminReply(message); })()');
+  await see(reviewButton + '?.disabled === false && ' + folderField + '?.value === ' + JSON.stringify(folder));
+  assert.equal(await browser.evaluate('window.fixtureMessages.some(message => message.operation === "catalog.index_setup_apply")'), false);
+  await capture('editor-setup-add-folder');
+  const screenMessages = 'window.fixtureMessages.filter(message => message.type === "screen")';
+  const beforeCancel = await browser.evaluate(screenMessages + '.length');
+  await click('Cancel');
+  await see(screenMessages + '.length === ' + (beforeCancel + 1));
+  assert.deepEqual(await browser.evaluate(screenMessages + '.at(-1)'), { type: 'screen', screen: 'indexes' });
+  await show('indexes');
+  await click('Add a folder');
+  await see('[...document.querySelectorAll("#shared-management label.field")].find(node => node.checkVisibility()'
+    + ' && node.textContent.trim() === "Folder to index")?.querySelector("input")?.value === ""');
 
   for (const [phase, notice] of [
     ['submitted', 'Folder request sent'],

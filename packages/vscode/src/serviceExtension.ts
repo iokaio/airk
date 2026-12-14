@@ -19,7 +19,8 @@ import { Airkctl, AirkctlCommandError, DOWNLOAD_URL, errorOf, type AirkctlState 
 import { systemVerifyHost } from './airkctl/verify';
 import { AirkctlExplorerHost, projectRows } from './airkctl/features/explorerHost';
 import { AdminOpener, type AdminTarget } from './airkctl/features/adminOpener';
-import { firstUnmet, setupReadiness, type SetupRow } from './setupReadiness';
+import { firstUnmet, setupReadiness, type SetupFacts, type SetupRow } from './setupReadiness';
+import type { ManagementSetupView } from './management/pageState';
 import { observeSetupAgent, observeSetupFolder, observeSetupIndex, setupProjectName, SetupObservationReader } from './setupObservation';
 import { RecentSetupProjects, type RecentSetupProject } from './recentSetupProjects';
 import { ADMIN_PAGES, type AdminPage } from './explorerContracts';
@@ -346,7 +347,8 @@ export class SplitExtension implements vscode.Disposable {
     private recentSetupReadAt = -Infinity;
     private setupExpanded = false;
     private setupScopeIndex?: string;
-    private refreshOnReturnFromFolderForm = false;
+    private setupTreeVisible = false;
+    private setupEditorVisible = false;
     private setupContexts?: string;
     private lastNotified?: string;
     private installDeferred = false;
@@ -720,9 +722,12 @@ export class SplitExtension implements vscode.Disposable {
         return vscode.workspace.workspaceFolders?.find(folder => folder.uri.scheme === 'file')?.uri.fsPath;
     }
 
-    sidebarStatus(state = this.airkctl.state): SetupStatus {
-        const base = { state, starting: this.startingService, action: statusAction(state)[0], message: stateMessage(state) };
-        if (state.kind !== 'ready' || !this.setupReader) return base;
+    managementSetup(): ManagementSetupView<SetupFacts> {
+        const folderOpen = Boolean(this.setupFolder());
+        const starting = this.startingService;
+        if (this.airkctl.state.kind !== 'ready' || !vscode.workspace.isTrusted || !nativeExecutionAllowed()) {
+            return { folderOpen, starting, checking: false, outdated: false, facts: {} };
+        }
         const observed = this.setupReader.observation;
         const scope = this.host?.windowScope;
         const selection = scope?.managementSelection();
@@ -731,10 +736,25 @@ export class SplitExtension implements vscode.Disposable {
         const windowScopeReady = observed.indexId && scopeChecked
             ? Boolean(selection?.index_ids.includes(observed.indexId)
                 && selection.project_ids.some(id => observed.projectIds?.includes(id))) : undefined;
-        const folderOpen = Boolean(this.setupFolder());
-        const rows = setupReadiness({ ...observed, host: 'vscode', installed: true, serviceRunning: true,
-            workspaceTrusted: vscode.workspace.isTrusted, nativeExecution: nativeExecutionAllowed(),
-            indexCount: folderOpen ? observed.indexCount : 0, windowScopeReady });
+        const projectId = windowScopeReady && selection?.project_ids.find(id => observed.projectIds?.includes(id));
+        const projectName = projectId && scope?.searchScopeChoices?.()?.projects.find(row => row.id === projectId)?.name;
+        return {
+            folderOpen, starting, checking: observed.checking, outdated: observed.outdated,
+            ...(typeof projectName === 'string' ? { projectName } : {}),
+            facts: { indexCount: folderOpen ? observed.indexCount : 0,
+                textReady: observed.textReady, textFilesDone: observed.textFilesDone, textFilesTotal: observed.textFilesTotal,
+                vectorsReady: observed.vectorsReady, projectHasIndex: observed.projectHasIndex, windowScopeReady,
+                agentConnected: observed.agentConnected },
+        };
+    }
+
+    sidebarStatus(state = this.airkctl.state): SetupStatus {
+        const base = { state, starting: this.startingService, action: statusAction(state)[0], message: stateMessage(state) };
+        if (state.kind !== 'ready' || !this.setupReader) return base;
+        const { folderOpen, checking, outdated, facts } = this.managementSetup();
+        const observed = { ...facts, checking, outdated };
+        const rows = setupReadiness({ ...facts, host: 'vscode', installed: true, serviceRunning: true,
+            workspaceTrusted: vscode.workspace.isTrusted, nativeExecution: nativeExecutionAllowed() });
         const first = firstUnmet(rows);
         const commands: Partial<Record<SetupRow['id'], string>> = {
             R3: 'airk.manageWorkspaceTrust', R4: 'airk.enableNativeExecution', R5: 'airk.setupAddFolder',
@@ -761,8 +781,14 @@ export class SplitExtension implements vscode.Disposable {
     }
 
     setSetupVisible(visible: boolean): void {
-        this.setupReader.setVisible(visible);
+        this.setupTreeVisible = visible;
+        this.setupReader.setVisible(this.setupTreeVisible || this.setupEditorVisible);
         if (visible && this.setupReader.observation.textReady !== 'building') this.refreshSetup();
+    }
+
+    setEditorSetupVisible(visible: boolean): void {
+        this.setupEditorVisible = visible;
+        this.setupReader.setVisible(this.setupTreeVisible || this.setupEditorVisible);
     }
 
     toggleSetupDetails(): void {
@@ -771,26 +797,20 @@ export class SplitExtension implements vscode.Disposable {
         this.setupChanged.fire();
     }
 
-    async setupAddFolder(): Promise<void> {
-        const folder = this.setupFolder() ?? (await vscode.window.showOpenDialog({
+    async setupAddFolder(open: (folder: string) => Promise<void>): Promise<void> {
+        await this.requireReady();
+        const current = this.setupFolder();
+        const chosen = current ? undefined : (await vscode.window.showOpenDialog({
             canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: 'Choose folder',
-        }))?.[0]?.fsPath;
-        if (!folder) return;
-        this.refreshOnReturnFromFolderForm = true;
-        try {
-            await this.openAdmin({ page: 'index-library', forFolder: folder });
-        } catch (error) {
-            this.refreshOnReturnFromFolderForm = false;
-            throw error;
-        }
+        }))?.[0];
+        const folder = current ?? (chosen?.scheme === 'file' ? chosen.fsPath : undefined);
+        if (folder) await open(folder);
     }
 
     setupWindowFocusChanged(focused: boolean): void {
         this.setupReader.setFocused(focused);
         if (!focused) return;
-        const explicit = this.refreshOnReturnFromFolderForm;
-        this.refreshOnReturnFromFolderForm = false;
-        if (explicit || this.setupReader.observation.textReady !== 'building') this.refreshSetup(explicit);
+        if (this.setupReader.observation.textReady !== 'building') this.refreshSetup();
     }
 
     async setupIndexFocus() {
@@ -1419,6 +1439,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         () => workbenchVscode.openFeedback(), (origin,text,label) => workbenchVscode.addScreenEvidence(origin,text,label), {
             registration: () => extension.copilotRegistration(),
             manage: () => extension.manageVscodeMcp(),
+        }, {
+            read: () => extension.managementSetup(),
+            changed: extension.setupChanged.event,
+            refresh: explicit => extension.refreshSetup(explicit),
+            visible: visible => extension.setEditorSetupVisible(visible),
         });
     const workbenchVscode = registerWorkbenchVscode(context, extension.host, extension.airkctl, extension.output, management.focusIndex);
     context.subscriptions.push(workbenchVscode,management);
@@ -1464,7 +1489,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         reviewSetupAttempt: () => extension.reviewSetupAttempt(),
         showSetup: () => vscode.commands.executeCommand('airk.workbenchLauncher.focus'),
         toggleSetupDetails: () => extension.toggleSetupDetails(),
-        setupAddFolder: () => extension.setupAddFolder(),
+        setupAddFolder: () => extension.setupAddFolder(management.openIndexSetup),
         setupViewProgress: async () => {
             try {
                 const target = await extension.setupIndexFocus();
